@@ -7,6 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { PrimaryConnectionTarget } from "../connection/model.ts";
 import { createEnvironmentProjectAtoms } from "./projectEntities.ts";
+import { buildProjectGroups } from "./projectGrouping.ts";
 import { v2Project, v2ShellSnapshot } from "./orchestrationV2TestFixtures.ts";
 
 const environmentId = EnvironmentId.make("local");
@@ -93,5 +94,80 @@ describe("project scratch identity", () => {
     } finally {
       registry.dispose();
     }
+  });
+});
+
+describe("short SSH host grouping", () => {
+  const identity = (host: string, shortHostKey?: string) => ({
+    canonicalKey: `${host}/owner/repo`,
+    locator: {
+      source: "git-remote" as const,
+      remoteName: "origin",
+      remoteUrl: "ssh://git@git-server:2222/owner/repo.git",
+    },
+    ...(shortHostKey ? { shortHostKey } : {}),
+  });
+  const groupKeys = (identities: ReadonlyArray<ReturnType<typeof identity>>) => {
+    const ids = identities.map((_, index) => EnvironmentId.make(`environment-${index}`));
+    const projects = createEnvironmentProjectAtoms({
+      catalogValueAtom: Atom.make({
+        isReady: true,
+        entries: new Map(
+          ids.map((id) => [
+            id,
+            {
+              target: new PrimaryConnectionTarget({
+                environmentId: id,
+                label: id,
+                httpBaseUrl: `https://${id}.example.test`,
+                wsBaseUrl: `wss://${id}.example.test`,
+              }),
+              profile: Option.none(),
+              enabled: true,
+            },
+          ]),
+        ),
+      }),
+      snapshotAtom: Atom.family((id: EnvironmentId) =>
+        Atom.make({
+          ...v2ShellSnapshot,
+          projects: [{ ...v2Project, repositoryIdentity: identities[ids.indexOf(id)]! }],
+        }),
+      ),
+    });
+    const registry = AtomRegistry.make();
+    try {
+      return buildProjectGroups({
+        projects: registry.get(projects.projectsAtom),
+        settings: { sidebarProjectGroupingMode: "repository", sidebarProjectGroupingOverrides: {} },
+      }).map((group) => `${group.key} x${group.members.length}`);
+    } finally {
+      registry.dispose();
+    }
+  };
+  const short = "git-server/owner/repo";
+
+  it("groups a short host with the one full name an ssh config gives it elsewhere", () => {
+    expect(
+      groupKeys([
+        identity("git-server"),
+        identity("git-server.example.ts.net", short),
+        identity("git-server.example.ts.net"),
+      ]),
+    ).toEqual(["git-server.example.ts.net/owner/repo x3"]);
+  });
+
+  it("keeps two servers behind one short host apart, and the short host with neither", () => {
+    expect(
+      groupKeys([
+        identity("git-server"),
+        identity("git-server.example.ts.net", short),
+        identity("git-server.other.ts.net", short),
+      ]),
+    ).toEqual([
+      "git-server/owner/repo x1",
+      "git-server.example.ts.net/owner/repo x1",
+      "git-server.other.ts.net/owner/repo x1",
+    ]);
   });
 });

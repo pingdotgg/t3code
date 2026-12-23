@@ -236,15 +236,12 @@ const sshResolvedRemoteUrl = Effect.fn("RepositoryIdentityResolver.sshResolvedRe
       ?.slice("hostname ".length)
       .trim()
       .toLowerCase();
-    // A `HostName` that only qualifies the written host (`git-server` to `git-server.corp.example`)
-    // is not an alias: a machine reaching it through DNS writes the same URL and needs the same key.
     if (
       hostName === undefined ||
       !SSH_HOST_NAME.test(hostName) ||
       IPV4.test(hostName) ||
       hostName === host.toLowerCase() ||
-      (!sourceControlDefinitions.findByPublicHost(hostName) &&
-        (host.includes(".") || hostName.startsWith(`${host.toLowerCase()}.`)))
+      (host.includes(".") && !sourceControlDefinitions.findByPublicHost(hostName))
     ) {
       return remoteUrl;
     }
@@ -264,6 +261,20 @@ function buildRepositoryOrigin(
   return { canonicalKey: originKey, remoteUrl: originUrl, ...(displayName ? { displayName } : {}) };
 }
 
+// A machine that reaches `git-server` through DNS keys the remote by the host as written, while
+// one whose ssh config adds the domain keys it by the full name. Only the second can tell.
+function shortHostKeyOf(groupingKey: string, writtenUrl: string): string | undefined {
+  const writtenKey = sourceControlDefinitions.repositoryKeyFromRemote(writtenUrl);
+  const [writtenHost = "", ...path] = writtenKey.split("/");
+  const [host = ""] = groupingKey.split("/");
+  // `github` for github.com is an alias, as before: no other machine reaches it without one.
+  return host.startsWith(`${writtenHost}.`) &&
+    !sourceControlDefinitions.findByPublicHost(host) &&
+    groupingKey === [host, ...path].join("/")
+    ? writtenKey
+    : undefined;
+}
+
 function buildRepositoryIdentity(input: {
   readonly remoteName: string;
   readonly remoteUrl: string;
@@ -279,6 +290,10 @@ function buildRepositoryIdentity(input: {
   const [owner] = repositoryPathSegments;
   const repositoryName = repositoryPathSegments.at(-1);
   const origin = buildRepositoryOrigin(input.originUrl, input.originKeyUrl, canonicalKey);
+  const shortHostKey = shortHostKeyOf(
+    origin?.canonicalKey ?? canonicalKey,
+    origin ? (input.originUrl ?? input.remoteUrl) : input.remoteUrl,
+  );
 
   return {
     canonicalKey,
@@ -293,6 +308,7 @@ function buildRepositoryIdentity(input: {
     ...(owner ? { owner } : {}),
     ...(repositoryName ? { name: repositoryName } : {}),
     ...(origin ? { origin } : {}),
+    ...(shortHostKey ? { shortHostKey } : {}),
   };
 }
 

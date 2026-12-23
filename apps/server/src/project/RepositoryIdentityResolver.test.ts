@@ -99,60 +99,66 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 
-  it.effect(
-    "keys one SSH remote URL alike on machines whose ssh configs resolve its host apart",
-    () =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const serverCwd = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-repository-identity-ssh-machines-test-",
+  it.effect("reports the key of the host as written when ssh config only adds a domain to it", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const serverCwd = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-repository-identity-ssh-machines-test-",
+      });
+      yield* git(serverCwd, ["init"]);
+      yield* git(serverCwd, [
+        "remote",
+        "add",
+        "origin",
+        "ssh://git@git-server:2222/owner/repo.git",
+      ]);
+
+      const shorthandCwd = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-repository-identity-ssh-shorthand-test-",
+      });
+      yield* git(shorthandCwd, ["init"]);
+      yield* git(shorthandCwd, ["remote", "add", "origin", "ssh://git@github/owner/repo.git"]);
+
+      const runner = yield* ProcessRunner.ProcessRunner;
+      const identityOnMachine = (hostName: string, cwd = serverCwd) =>
+        Effect.gen(function* () {
+          const resolver = yield* RepositoryIdentityResolver.make().pipe(
+            Effect.provideService(ProcessRunner.ProcessRunner, {
+              run: (input) =>
+                input.command === "ssh" && input.args.includes("-G")
+                  ? Effect.succeed({
+                      stdout: `user git\nhostname ${hostName}\nport 22\n`,
+                      stderr: "",
+                      code: ChildProcessSpawner.ExitCode(0),
+                      timedOut: false,
+                      stdoutTruncated: false,
+                      stderrTruncated: false,
+                      stdoutInvalidUtf8: false,
+                      stderrInvalidUtf8: false,
+                    })
+                  : runner.run(input),
+            }),
+          );
+          const identity = yield* resolver.resolve(cwd);
+          return [identity?.canonicalKey, identity?.shortHostKey];
         });
-        yield* git(serverCwd, ["init"]);
-        yield* git(serverCwd, [
-          "remote",
-          "add",
-          "origin",
-          "ssh://git@git-server:2222/owner/repo.git",
-        ]);
 
-        const shorthandCwd = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-repository-identity-ssh-shorthand-test-",
-        });
-        yield* git(shorthandCwd, ["init"]);
-        yield* git(shorthandCwd, ["remote", "add", "origin", "ssh://git@github/owner/repo.git"]);
-
-        const runner = yield* ProcessRunner.ProcessRunner;
-        const keyOnMachine = (hostName: string, cwd = serverCwd) =>
-          Effect.gen(function* () {
-            const resolver = yield* RepositoryIdentityResolver.make().pipe(
-              Effect.provideService(ProcessRunner.ProcessRunner, {
-                run: (input) =>
-                  input.command === "ssh" && input.args.includes("-G")
-                    ? Effect.succeed({
-                        stdout: `user git\nhostname ${hostName}\nport 22\n`,
-                        stderr: "",
-                        code: ChildProcessSpawner.ExitCode(0),
-                        timedOut: false,
-                        stdoutTruncated: false,
-                        stderrTruncated: false,
-                        stdoutInvalidUtf8: false,
-                        stderrInvalidUtf8: false,
-                      })
-                    : runner.run(input),
-              }),
-            );
-            return (yield* resolver.resolve(cwd))?.canonicalKey;
-          });
-
-        const withoutOverride = yield* keyOnMachine("git-server");
-        const withHostName = yield* keyOnMachine("git-server.example.ts.net");
-
-        expect(withoutOverride).toBe("git-server/owner/repo");
-        expect(withHostName).toBe(withoutOverride);
-        // An alias for another name, or for a public forge, still keys by where it points.
-        expect(yield* keyOnMachine("gitea.example.test")).toBe("gitea.example.test/owner/repo");
-        expect(yield* keyOnMachine("github.com", shorthandCwd)).toBe("github.com/owner/repo");
-      }).pipe(Effect.provide(ProcessRunner.layer)),
+      expect(yield* identityOnMachine("git-server")).toEqual(["git-server/owner/repo", undefined]);
+      // The full name stays the key: it is the forge's host and what a full URL keys by.
+      expect(yield* identityOnMachine("git-server.example.ts.net")).toEqual([
+        "git-server.example.ts.net/owner/repo",
+        "git-server/owner/repo",
+      ]);
+      // An alias for another name, or for a public forge, is not the written host.
+      expect(yield* identityOnMachine("gitea.example.test")).toEqual([
+        "gitea.example.test/owner/repo",
+        undefined,
+      ]);
+      expect(yield* identityOnMachine("github.com", shorthandCwd)).toEqual([
+        "github.com/owner/repo",
+        undefined,
+      ]);
+    }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 
   it.effect("keeps a login embedded in a remote URL out of the identity", () =>
