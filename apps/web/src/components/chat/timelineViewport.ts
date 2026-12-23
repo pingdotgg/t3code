@@ -333,7 +333,7 @@ export type TimelineFollow =
 
 export type TimelineFollowEvent =
   | { readonly type: "navigated" }
-  | { readonly type: "showedFindMatch"; readonly atEnd: boolean }
+  | { readonly type: "showedFindMatch" }
   | { readonly type: "leftFindMatch"; readonly atEnd: boolean }
   | { readonly type: "followEnd" }
   | { readonly type: "reachedEnd" }
@@ -354,7 +354,11 @@ export function transitionTimelineFollow(
       if (state.mode === "following") return { mode: "released", atEnd: true };
       return state.atFindMatch ? { mode: "released", atEnd: state.atEnd } : state;
     case "showedFindMatch":
-      return { mode: "released", atEnd: event.atEnd, atFindMatch: true };
+      return {
+        mode: "released",
+        atEnd: state.mode === "following" || state.atEnd,
+        atFindMatch: true,
+      };
     case "leftFindMatch":
       if (state.mode === "following" || !state.atFindMatch) return state;
       return event.atEnd ? FOLLOWING : { mode: "released", atEnd: false };

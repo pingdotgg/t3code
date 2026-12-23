@@ -438,21 +438,17 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     if (grew && readCurrentFollow().mode === "following") scrollToEndStable();
   }, [composerTimelineInset, readCurrentFollow, scrollToEndStable]);
 
-  const updateScrollToBottom = () => {
-    const follow = readFollow();
+  const applyEndChange = (event: TimelineFollowEvent) => {
+    const { before, after } = followStore.dispatch(visit, event);
+    if (after === before) return;
     const scroll = visitScroll();
-    if (follow.mode === "following" || follow.atEnd) {
+    if (after.mode === "following" || after.atEnd) {
+      setTimelineAnchor(releaseChatTimelineAnchor);
       scroll.showScrollDebouncer.cancel();
       setShowScrollToBottom(false);
     } else {
       scroll.showScrollDebouncer.maybeExecute();
     }
-  };
-  const applyEndChange = (event: TimelineFollowEvent) => {
-    const { before, after } = followStore.dispatch(visit, event);
-    if (after === before) return;
-    if (after.mode === "following") setTimelineAnchor(releaseChatTimelineAnchor);
-    updateScrollToBottom();
   };
   /** The view is the reader's again: at the end, they follow it. */
   const leaveFindMatch = () => applyEndChange({ type: "leftFindMatch", atEnd: !awayFromEnd() });
@@ -460,9 +456,9 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   const handleNavigation = (navigation: TimelineNavigation) => {
     cancelBoundaryScroll();
     if (navigation.source === "find") {
+      releaseFollowForNavigation({ type: "showedFindMatch" });
       // A match already in view moves nothing, so no scroll event would report where the view is.
-      releaseFollowForNavigation({ type: "showedFindMatch", atEnd: !awayFromEnd() });
-      updateScrollToBottom();
+      applyEndChange({ type: awayFromEnd() ? "leftEnd" : "reachedEnd" });
       return;
     }
     const releases = navigationReleasesFollow(navigation, {
