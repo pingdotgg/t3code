@@ -1603,9 +1603,6 @@ function runForSourcePoint(
   }
 }
 
-/** How far back `findNewestRun` looks before it reads the whole thread. */
-const NEWEST_RUN_WINDOW = 20;
-
 const DELEGATED_CHILD_RUN_WINDOW = 20;
 
 type DelegatedChildControls = ProjectionRecords<
@@ -4302,24 +4299,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       : null;
   });
 
-  /** Runs `pick`, which must choose by highest ordinal, on the newest runs before the whole thread. */
-  const findNewestRun = Effect.fn("Orchestrator.findNewestRun")(function* (
-    threadId: ThreadId,
-    pick: (runs: ReadonlyArray<OrchestrationV2Run>) => OrchestrationV2Run | null | undefined,
-  ) {
-    const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
-      latestRunLimit: NEWEST_RUN_WINDOW,
-    });
-    const newest = pick(runs) ?? null;
-    return newest !== null || runs.length < NEWEST_RUN_WINDOW
-      ? newest
-      : (pick((yield* projectionStore.getThreadRecords(threadId, ["runs"])).runs) ?? null);
-  });
-
   const awaitLatestRunCapture = Effect.fn("Orchestrator.awaitLatestRunCapture")(
     function* (threadId: ThreadId) {
-      const latest = yield* findNewestRun(threadId, latestStartedRun);
-      if (latest === null || !(yield* awaitsCheckpointCapture(latest))) return;
+      const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+        latestRun: "started",
+      });
+      const latest = latestStartedRun(runs);
+      if (latest === undefined || !(yield* awaitsCheckpointCapture(latest))) return;
       yield* effectOutbox.awaitSettled(`effect:checkpoint.capture:${latest.id}`);
     },
     (effect) => Effect.ignore(effect),
@@ -7417,35 +7403,45 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: Extract<OrchestrationV2Command, { readonly type: "thread.fork" }>,
   ) {
     const { sourcePoint, sourceThreadId } = command;
-    const { thread, checkpoints } = yield* projectionStore.getThreadRecords(
+    const checkpoints =
+      sourcePoint.type === "checkpoint"
+        ? (yield* projectionStore.getThreadRecords(sourceThreadId, ["checkpoints"], {
+            checkpointIds: [sourcePoint.checkpointId],
+          })).checkpoints
+        : [];
+    const latestExecuted = command.sideChat ? ({ includeLatestExecutedRun: true } as const) : {};
+    const { thread, runs } = yield* projectionStore.getThreadRecords(
       sourceThreadId,
-      ["checkpoints"],
-      { checkpointIds: sourcePoint.type === "checkpoint" ? [sourcePoint.checkpointId] : [] },
-    );
-    const sourceRun =
+      ["runs"],
       sourcePoint.type === "latest_stable"
-        ? yield* findNewestRun(sourceThreadId, (runs) => latestStableRun({ runs }))
-        : runForSourcePoint(
-            {
-              checkpoints,
-              runs: (yield* projectionStore.getThreadRecords(sourceThreadId, ["runs"], {
-                runIds:
-                  sourcePoint.type === "run"
-                    ? [sourcePoint.runId]
-                    : checkpoints.flatMap((checkpoint) => checkpoint.runId ?? []),
-              })).runs,
-            },
-            sourcePoint,
-          );
+        ? { latestRun: "stable", ...latestExecuted }
+        : {
+            runIds:
+              sourcePoint.type === "run"
+                ? [sourcePoint.runId]
+                : checkpoints.flatMap((checkpoint) => checkpoint.runId ?? []),
+          },
+    );
+    const sourceRun = runForSourcePoint({ checkpoints, runs }, sourcePoint);
+    const worktreePending =
+      command.sideChat === true &&
+      thread.worktreePath === null &&
+      orchestrationV2WorktreePending(
+        null,
+        sourcePoint.type === "latest_stable"
+          ? runs
+          : (yield* projectionStore.getThreadRecords(sourceThreadId, ["runs"], {
+              runStatuses: [],
+              ...latestExecuted,
+            })).runs,
+      );
     const { attempts, providerThreads, providerTurns } =
-      sourceRun === null
-        ? { attempts: [], providerThreads: [], providerTurns: [] }
-        : yield* projectionStore.getRunProviderRecords(
-            sourceThreadId,
-            sourceRun.id,
-            sourceRun.rootNodeId,
-          );
-    return { sourceRun, sourceProjection: { thread, attempts, providerThreads, providerTurns } };
+      yield* projectionStore.getProviderRecordsForRun(sourceThreadId, sourceRun ?? undefined);
+    return {
+      sourceRun,
+      worktreePending,
+      sourceProjection: { thread, attempts, providerThreads, providerTurns },
+    };
   });
 
   const dispatchThreadFork = Effect.fn("orchestrationV2.dispatch.threadFork")(function* (
@@ -7460,7 +7456,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       "orchestration_v2.source_point_type": command.sourcePoint.type,
     });
 
-    const { sourceProjection, sourceRun } = yield* readForkSource(command).pipe(
+    const { sourceProjection, sourceRun, worktreePending } = yield* readForkSource(command).pipe(
       Effect.mapError(
         (cause) => new OrchestratorProjectionError({ threadId: command.sourceThreadId, cause }),
       ),
@@ -7490,22 +7486,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     if (
       command.sideChat === true &&
-      ((sourceProjection.thread.worktreePath === null &&
-        orchestrationV2WorktreePending(
-          null,
-          (yield* projectionStore
-            .getThreadRecords(command.sourceThreadId, ["runs"], {
-              runStatuses: [],
-              includeLatestExecutedRun: true,
-            })
-            .pipe(
-              Effect.mapError(
-                (cause) =>
-                  new OrchestratorProjectionError({ threadId: command.sourceThreadId, cause }),
-              ),
-            )).runs,
-        )) ||
-        (yield* worktreeSetupTracker.workspaceIsHeld(command.sourceThreadId)))
+      (worktreePending || (yield* worktreeSetupTracker.workspaceIsHeld(command.sourceThreadId)))
     ) {
       const workspaceStatus =
         sourceProjection.thread.worktreePath === null
@@ -10762,13 +10743,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       pendingForkTransfer === undefined
         ? null
         : yield* projectionStore
-            .getThreadRecords(pendingForkTransfer.sourceThreadId, [
-              "runs",
-              "attempts",
-              "providerThreads",
-              "providerTurns",
-              "providerSessions",
-            ])
+            .getForkSourceRecords(
+              pendingForkTransfer.sourceThreadId,
+              pendingForkTransfer.sourcePoint.runId,
+            )
             .pipe(
               Effect.mapError(
                 (cause) =>
@@ -10969,15 +10947,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (changesProviderThread(projection.thread, ensuredProviderThread)) {
       yield* ensureProviderCanChange(command, projection.thread);
     }
-    const portableForkItems =
+    const portableForkHistory =
       !requiresPortableFork || sourceProjection === null || sourceRun === null
-        ? []
-        : yield* readForkHistoryItems(
-            projectionStore,
-            sourceProjection,
-            sourceRun,
-            projection.thread,
-          ).pipe(
+        ? { runs: [], items: [] }
+        : yield* Effect.gen(function* () {
+            const history = yield* projectionStore.getThreadRecords(
+              sourceProjection.thread.id,
+              ["runs", "attempts"],
+              { throughRunId: sourceRun.id, supersededAttemptsOnly: true },
+            );
+            const items = yield* readForkHistoryItems(
+              projectionStore,
+              history,
+              sourceRun,
+              projection.thread,
+            );
+            return { runs: history.runs, items };
+          }).pipe(
             Effect.mapError(
               (cause) =>
                 new OrchestratorProjectionError({ threadId: sourceProjection.thread.id, cause }),
@@ -10999,10 +10985,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               toProviderThreadId: ensuredProviderThread.id,
               fromProviderInstanceId: sourceRun.providerInstanceId,
               toProviderInstanceId: modelSelection.instanceId,
-              coveredRunOrdinals: visibleDeltaRunOrdinals(sourceProjection, portableForkItems),
+              coveredRunOrdinals: visibleDeltaRunOrdinals(
+                portableForkHistory,
+                portableForkHistory.items,
+              ),
               strategy: "full_thread_summary",
-              items: portableForkItems,
-              runs: sourceProjection.runs,
+              items: portableForkHistory.items,
+              runs: portableForkHistory.runs,
               createdAt: now,
             })
             .pipe(

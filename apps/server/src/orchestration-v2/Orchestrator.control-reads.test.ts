@@ -4118,8 +4118,8 @@ it.effect("a send to a thread with an unused fork does not read its finished run
   }).pipe(Effect.provide(layerTest)),
 );
 
-/** A thread whose stable run sits below `newerFailedRuns` failed ones. */
-const forkSourceThread = Effect.fn(function* (newerFailedRuns: number) {
+/** A thread whose stable run sits below 25 failed ones. */
+const forkSourceThread = Effect.fn(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const sql = yield* SqlClient.SqlClient;
@@ -4231,7 +4231,7 @@ const forkSourceThread = Effect.fn(function* (newerFailedRuns: number) {
     },
   });
   yield* sql`WITH RECURSIVE copies(i) AS (
-      SELECT 1 UNION ALL SELECT i + 1 FROM copies WHERE i < ${newerFailedRuns}
+      SELECT 1 UNION ALL SELECT i + 1 FROM copies WHERE i < 25
     )
     INSERT INTO orchestration_v2_projection_runs
       (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
@@ -4244,64 +4244,79 @@ const forkSourceThread = Effect.fn(function* (newerFailedRuns: number) {
 it.effect.each<{
   readonly from: "run" | "checkpoint" | "latest_stable";
   readonly sideChat?: boolean;
-  readonly newerFailedRuns?: number;
-}>([
-  { from: "run" },
-  { from: "checkpoint" },
-  { from: "latest_stable", sideChat: true },
-  // Too far back for the first read, so the whole thread is searched.
-  { from: "latest_stable", newerFailedRuns: 25 },
-])("forks a long thread from its source run: %j", (scenario) =>
-  Effect.gen(function* () {
-    const { newerFailedRuns = 19 } = scenario;
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
-    const sql = yield* SqlClient.SqlClient;
-    const { threadId, run } = yield* forkSourceThread(newerFailedRuns);
-    if (newerFailedRuns < 20) {
+}>([{ from: "run" }, { from: "checkpoint" }, { from: "latest_stable", sideChat: true }])(
+  "forks a long thread from its source run: %j",
+  (scenario) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const { threadId, run } = yield* forkSourceThread();
       // Older than every run a fork needs; reading any of these fails.
       yield* sql`INSERT INTO orchestration_v2_projection_runs
-        (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
-        VALUES ('obsolete-run', ${threadId}, 0, 'codex', 'completed', '1969-01-01T00:00:00.000Z',
-          '1969-01-01T00:00:00.000Z', '{"obsolete":true}')`;
+      (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
+      VALUES ('obsolete-run', ${threadId}, 0, 'codex', 'completed', '1969-01-01T00:00:00.000Z',
+        '1969-01-01T00:00:00.000Z', '{"obsolete":true}')`;
       yield* sql`INSERT INTO orchestration_v2_projection_run_attempts
-        (attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider,
-          provider_thread_id, status, payload_json)
-        VALUES ('obsolete-attempt', ${threadId}, 'obsolete-run', 1, 'old-node', 'codex',
-          'old-provider-thread', 'completed', '{"obsolete":true}')`;
+      (attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider,
+        provider_thread_id, status, payload_json)
+      VALUES ('obsolete-attempt', ${threadId}, 'obsolete-run', 1, 'old-node', 'codex',
+        'old-provider-thread', 'completed', '{"obsolete":true}')`;
       yield* sql`INSERT INTO orchestration_v2_projection_provider_turns
-        (provider_turn_id, thread_id, provider_thread_id, node_id, ordinal, status, payload_json)
-        VALUES ('obsolete-turn', ${threadId}, 'old-provider-thread', 'old-node', 1, 'completed',
-          '{"obsolete":true}')`;
-    }
-    const targetThreadId = ThreadId.make("thread:fork-target");
-    yield* orchestrator.dispatch({
-      type: "thread.fork",
-      commandId: CommandId.make("fork-long-thread"),
-      sourceThreadId: threadId,
-      targetThreadId,
-      sourcePoint:
-        scenario.from === "run"
-          ? { type: "run", runId: run.id }
-          : scenario.from === "checkpoint"
-            ? { type: "checkpoint", checkpointId: run.checkpointId }
-            : { type: "latest_stable" },
-      ...(scenario.sideChat ? { sideChat: true } : {}),
-      createdBy: "user",
-      creationSource: "web",
-    });
-    const { contextTransfers } = yield* projections.getThreadRecords(targetThreadId, [
-      "contextTransfers",
-    ]);
-    assert.lengthOf(contextTransfers, 1);
-    assert.deepInclude(contextTransfers[0]?.sourcePoint, {
-      threadId,
-      runId: run.id,
-      checkpointId: run.checkpointId,
-      providerTurnRef: { driver: adapter.driver, nativeId: "native:fork-turn", strength: "strong" },
-    });
-    assert.equal(contextTransfers[0]?.sourceTokenUsage?.usedTokens, 1234);
-  }).pipe(Effect.provide(layerTest)),
+      (provider_turn_id, thread_id, provider_thread_id, node_id, ordinal, status, payload_json)
+      VALUES ('obsolete-turn', ${threadId}, ${run.providerThreadId}, 'old-node', 0, 'completed',
+        '{"obsolete":true}')`;
+      const targetThreadId = ThreadId.make("thread:fork-target");
+      yield* orchestrator.dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make("fork-long-thread"),
+        sourceThreadId: threadId,
+        targetThreadId,
+        sourcePoint:
+          scenario.from === "run"
+            ? { type: "run", runId: run.id }
+            : scenario.from === "checkpoint"
+              ? { type: "checkpoint", checkpointId: run.checkpointId }
+              : { type: "latest_stable" },
+        ...(scenario.sideChat ? { sideChat: true } : {}),
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const { contextTransfers } = yield* projections.getThreadRecords(targetThreadId, [
+        "contextTransfers",
+      ]);
+      assert.lengthOf(contextTransfers, 1);
+      assert.deepInclude(contextTransfers[0]?.sourcePoint, {
+        threadId,
+        runId: run.id,
+        checkpointId: run.checkpointId,
+        providerTurnRef: {
+          driver: adapter.driver,
+          nativeId: "native:fork-turn",
+          strength: "strong",
+        },
+      });
+      assert.equal(contextTransfers[0]?.sourceTokenUsage?.usedTokens, 1234);
+
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("send-long-fork"),
+        threadId: targetThreadId,
+        messageId: MessageId.make("message:long-fork"),
+        text: "What changed?",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const { providerThreads } = yield* projections.getThreadRecords(targetThreadId, [
+        "providerThreads",
+      ]);
+      assert.deepEqual(providerThreads[0]?.forkedFrom, {
+        providerThreadId: run.providerThreadId!,
+        providerTurnId: ProviderTurnId.make("provider-turn:fork-source"),
+      });
+    }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("starts an agent pull request watch without reading runs Stop cannot have reached", () =>
