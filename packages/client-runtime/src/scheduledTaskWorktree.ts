@@ -1,10 +1,7 @@
-import {
-  trimAsciiWhitespace,
-  type ProjectId,
-  type ScheduledTaskUpsertInput,
-  type ServerSettings,
-  type VcsRef,
-} from "@t3tools/contracts";
+import { trimAsciiWhitespace, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { VcsRef } from "@t3tools/contracts/git";
+import type { ScheduledTaskUpsertInput } from "@t3tools/contracts/scheduledTask";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { refSearchMatcher, sanitizeNewRefName } from "@t3tools/shared/git";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 

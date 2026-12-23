@@ -1,4 +1,4 @@
-import type { VcsRef } from "@t3tools/contracts";
+import type { VcsRef } from "@t3tools/contracts/git";
 
 /** Refs can be paged. A configured branch outside this page still wins and is checked at creation. */
 export function resolveDefaultWorktreeBaseBranch(

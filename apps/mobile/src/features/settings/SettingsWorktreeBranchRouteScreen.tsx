@@ -1,5 +1,5 @@
 import { useNavigation } from "@react-navigation/native";
-import { AuthSettingsWriteScope } from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";

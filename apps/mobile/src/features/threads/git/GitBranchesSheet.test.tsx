@@ -1,5 +1,5 @@
 import { act, type ReactNode } from "react";
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
