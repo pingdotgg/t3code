@@ -1,21 +1,9 @@
 import { assert } from "@effect/vitest";
-import type { ProviderReplayTranscript } from "@t3tools/contracts";
+import type { ProviderReplayTranscript } from "@t3tools/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import {
-  assertBaseProjection,
-  assertRunOrdinals,
-  assertSemanticProjectionIntegrity,
-  assertTurnItemTypeSequence,
-  assertUserMessagesInclude,
-  assertVisibleTurnItemTypeSequence,
-  assertVisibleUserMessagesExclude,
-  assertVisibleUserMessagesInclude,
-  projectionFor,
-  THREAD_ROLLBACK_AFTER_PROMPT,
-  THREAD_ROLLBACK_FIRST_PROMPT,
-  THREAD_ROLLBACK_SECOND_PROMPT,
-} from "../shared.ts";
+import { projectionFor } from "../shared.ts";
+import { assertThreadRollbackOutput, ROLLBACK_REASONING_TURN } from "./codex_output.ts";
 
 function field(value: unknown, key: string): unknown {
   return typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined;
@@ -31,28 +19,12 @@ export function assertPiThreadRollbackOutput(
   result: OrchestratorV2ScenarioResult,
   transcript: ProviderReplayTranscript,
 ) {
-  assertBaseProjection({
-    result,
-    transcript,
-    runCount: 3,
-    runStatuses: ["completed", "rolled_back", "completed"],
-  });
+  assertThreadRollbackOutput(result, transcript, [
+    ROLLBACK_REASONING_TURN,
+    ROLLBACK_REASONING_TURN,
+    ROLLBACK_REASONING_TURN,
+  ]);
   const projection = projectionFor(result, transcript.scenario);
-  assertSemanticProjectionIntegrity(projection);
-  assertRunOrdinals(projection, [1, 2, 3]);
-  const turn = ["user_message", "reasoning", "assistant_message", "checkpoint"] as const;
-  assertTurnItemTypeSequence(projection, [...turn, ...turn, ...turn]);
-  assertVisibleTurnItemTypeSequence(projection, [...turn, ...turn]);
-  assertUserMessagesInclude(projection, [
-    THREAD_ROLLBACK_FIRST_PROMPT,
-    THREAD_ROLLBACK_SECOND_PROMPT,
-    THREAD_ROLLBACK_AFTER_PROMPT,
-  ]);
-  assertVisibleUserMessagesInclude(projection, [
-    THREAD_ROLLBACK_FIRST_PROMPT,
-    THREAD_ROLLBACK_AFTER_PROMPT,
-  ]);
-  assertVisibleUserMessagesExclude(projection, [THREAD_ROLLBACK_SECOND_PROMPT]);
 
   const forks = outboundOfType(transcript, "fork");
   assert.lengthOf(forks, 1, "rollback must fork the Pi session tree exactly once");
@@ -68,8 +40,4 @@ export function assertPiThreadRollbackOutput(
     0,
     "the fork already selected the rollback session file",
   );
-
-  const finalAnswer = projection.turnItems.findLast((item) => item.type === "assistant_message");
-  assert.include(finalAnswer?.text, "rollback fixture first turn complete");
-  assert.notInclude(finalAnswer?.text, "second turn");
 }

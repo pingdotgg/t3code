@@ -1,12 +1,8 @@
 import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
-import type {
-  ChatAttachment,
-  MessageId,
-  ModelSelection,
-  OrchestrationMessageContext,
-  RunId,
-  UploadChatAttachment,
-} from "@t3tools/contracts";
+import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment, UploadChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as Equal from "effect/Equal";
 import { useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-react-native";
@@ -95,6 +91,11 @@ export function useQueuedRunEdit(threadKey: string | null): QueuedRunEdit | null
   return threadKey === null ? null : (edits[threadKey] ?? null);
 }
 
+export function useQueuedRunEditSaving(threadKey: string | null): boolean {
+  const saving = useAtomValue(queuedRunEdits.savingAtom);
+  return threadKey !== null && threadKey in saving;
+}
+
 /**
  * The run started or was cancelled elsewhere. A changed edit goes back into
  * the thread's composer when that is empty; otherwise it is dropped. Either
@@ -155,6 +156,7 @@ export function beginQueuedRunEdit(
   edit: QueuedRunEdit,
   runs: QueuedRunsAtom,
 ): void {
+  if (isQueuedRunEditSaving(threadKey)) return;
   const previous = getQueuedRunEdit(threadKey);
   if (previous !== null && previous.runId !== edit.runId) {
     clearComposerDraft(queuedEditDraftKey(threadKey, previous.runId));
@@ -203,6 +205,7 @@ export function endQueuedRunEdit(
   threadKey: string,
   options?: { readonly deferAttachmentCleanup?: boolean },
 ): void {
+  if (isQueuedRunEditSaving(threadKey)) return;
   const edit = getQueuedRunEdit(threadKey);
   if (edit === null) return;
   clearComposerDraft(queuedEditDraftKey(threadKey, edit.runId), options);
