@@ -50,6 +50,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { TestClock } from "effect/testing";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -58,6 +59,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
@@ -79,6 +81,7 @@ const layerAdapterTest = Layer.merge(AdapterHarness.testLayer(), ServerSettings.
 const isProviderAdapterEventStreamError = Schema.is(
   ProviderAdapter.ProviderAdapterEventStreamError,
 );
+const defaultCodexSettings = Schema.decodeSync(CodexSettings)({});
 const encodeUnknownJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const decodeTurnCompletedNotification = Schema.decodeEffect(
   CodexSchema.V2TurnCompletedNotification,
@@ -7933,5 +7936,44 @@ describe("CodexAdapter file-change approval paths", () => {
         assert.equal(seen[0]?.kind, "file-change");
         assert.equal(seen[4]?.kind, "file-read");
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+});
+
+describe("CodexAdapter app-server environment", () => {
+  it.effect.each([
+    {
+      name: "an environment proxy",
+      platform: "linux" as const,
+      environment: { HTTP_PROXY: "http://proxy.example:8080" },
+    },
+    { name: "the macOS system proxy", platform: "darwin" as const, environment: {} },
+  ])("exempts T3's loopback MCP endpoint from $name", ({ platform, environment }) =>
+    Effect.gen(function* () {
+      let spawned: Record<string, unknown> | undefined;
+      const spawner = ChildProcessSpawner.make((command) => {
+        if (command._tag === "StandardCommand") spawned = command.options.env;
+        return Effect.die("spawn captured");
+      });
+      yield* CodexAdapter.openCodexAppServerClient({
+        instanceId: CODEX_DEFAULT_INSTANCE_ID,
+        threadId: ThreadId.make("thread-proxy"),
+        providerSessionId: ProviderSessionId.make("session-proxy"),
+        runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
+        settings: defaultCodexSettings,
+        environment,
+      }).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.provideService(
+          ProviderEventLoggers.ProviderEventLoggers,
+          ProviderEventLoggers.NoOpProviderEventLoggers,
+        ),
+        Effect.provideService(HostProcess.Platform, platform),
+        Effect.exit,
+      );
+
+      assert.isDefined(spawned);
+      const bypass = String(spawned?.NO_PROXY ?? spawned?.no_proxy ?? "").split(",");
+      assert.include(bypass, "127.0.0.1");
+    }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerAdapterTest, PortScanner.layerTest))),
   );
 });
