@@ -2,8 +2,8 @@ import { resolveChangeRequestLinkTarget } from "@t3tools/client-runtime/change-r
 import { parsePullRequestReference } from "@t3tools/client-runtime/pull-request-link-input";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, select } from "gt-i18n";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 

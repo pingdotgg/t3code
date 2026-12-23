@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { Platform } from "nitro-ui-core";
 import { type FontAsset, setDefaultTextFonts } from "nitro-ui-renderer";
 
