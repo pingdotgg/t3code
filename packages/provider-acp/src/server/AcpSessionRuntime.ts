@@ -2345,28 +2345,29 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       : selected.filter((server) => !("type" in server) || server.type !== "http");
   };
 
-  // One MCP server an agent cannot start fails the whole session/new, and agents on the ACP SDKs
-  // answer with a generic -32603 that names no server. Retrying with only T3's own server opens
-  // the session without the user's servers instead of failing every attempt the same way.
-  const createSessionKeepingOwnMcp = (
-    payload: EffectAcpSchema.NewSessionRequest,
-    create: (
-      payload: EffectAcpSchema.NewSessionRequest,
-    ) => Effect.Effect<EffectAcpSchema.NewSessionResponse, EffectAcpErrors.AcpError>,
+  // One MCP server an agent cannot start fails the whole session setup, and agents on the ACP SDKs
+  // answer with a generic -32603 that names no server. The same code also reports passing faults,
+  // so the full list is sent twice before the session is set up with only T3's own server.
+  const setUpKeepingOwnMcp = <
+    P extends { readonly mcpServers: ReadonlyArray<EffectAcpSchema.McpServer> },
+    A,
+  >(
+    payload: P,
+    setUp: (payload: P) => Effect.Effect<A, EffectAcpErrors.AcpError>,
   ) => {
     const ownServers = payload.mcpServers.filter((server) => server.name === T3_MCP_SERVER_NAME);
     const userServers = payload.mcpServers.filter((server) => server.name !== T3_MCP_SERVER_NAME);
-    return create(payload).pipe(
-      Effect.catchIf(
-        (error) =>
-          error._tag === "AcpRequestError" && error.code === -32603 && userServers.length > 0,
-        () =>
-          Effect.logWarning("acp-session.mcp-servers-dropped", {
-            droppedMcpServers: userServers.map((server) => ({
-              name: server.name,
-              transport: "type" in server ? server.type : "stdio",
-            })),
-          }).pipe(Effect.andThen(create({ ...payload, mcpServers: ownServers }))),
+    const mayBeUserServer = (error: EffectAcpErrors.AcpError) =>
+      error._tag === "AcpRequestError" && error.code === -32603 && userServers.length > 0;
+    return setUp(payload).pipe(
+      Effect.retry({ times: 1, while: mayBeUserServer }),
+      Effect.catchIf(mayBeUserServer, () =>
+        Effect.logWarning("acp-session.mcp-servers-dropped", {
+          droppedMcpServers: userServers.map((server) => ({
+            name: server.name,
+            transport: "type" in server ? server.type : "stdio",
+          })),
+        }).pipe(Effect.andThen(setUp({ ...payload, mcpServers: ownServers }))),
       ),
     );
   };
@@ -2457,7 +2458,9 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             ...additionalDirectories,
             mcpServers: sessionMcpServers(initializeResult),
           } satisfies EffectAcpSchema.LoadSessionRequest;
-          sessionSetupResult = yield* runLoadSessionWithReplayIdle(loadPayload, initializeResult);
+          sessionSetupResult = yield* setUpKeepingOwnMcp(loadPayload, (payload) =>
+            runLoadSessionWithReplayIdle(payload, initializeResult),
+          );
         } else if (initializeResult.agentCapabilities?.sessionCapabilities?.resume != null) {
           const resumePayload = {
             sessionId,
@@ -2465,10 +2468,12 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             ...additionalDirectories,
             mcpServers: sessionMcpServers(initializeResult),
           } satisfies EffectAcpSchema.ResumeSessionRequest;
-          sessionSetupResult = yield* runLoggedRequest(
-            "session/resume",
-            resumePayload,
-            withStartupTimeout("session/resume", acp.agent.resumeSession(resumePayload)),
+          sessionSetupResult = yield* setUpKeepingOwnMcp(resumePayload, (payload) =>
+            runLoggedRequest(
+              "session/resume",
+              payload,
+              withStartupTimeout("session/resume", acp.agent.resumeSession(payload)),
+            ),
           );
         } else {
           return yield* new EffectAcpErrors.AcpRequestError({
@@ -2483,7 +2488,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           mcpServers: sessionMcpServers(initializeResult),
           ...additionalDirectories,
         } satisfies EffectAcpSchema.NewSessionRequest;
-        const created = yield* createSessionKeepingOwnMcp(createPayload, (payload) =>
+        const created = yield* setUpKeepingOwnMcp(createPayload, (payload) =>
           runLoggedRequest(
             "session/new",
             payload,
@@ -2712,7 +2717,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             ...sessionSetupFields(started.initializeResult),
             mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
           } satisfies EffectAcpSchema.NewSessionRequest;
-          return createSessionKeepingOwnMcp(requestPayload, (payload) =>
+          return setUpKeepingOwnMcp(requestPayload, (payload) =>
             runLoggedRequest("session/new", payload, acp.agent.createSession(payload)),
           );
         }),
@@ -2727,7 +2732,9 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             ...sessionSetupFields(started.initializeResult),
             mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
           } satisfies EffectAcpSchema.LoadSessionRequest;
-          return runLoadSessionWithReplayIdle(requestPayload, started.initializeResult);
+          return setUpKeepingOwnMcp(requestPayload, (payload) =>
+            runLoadSessionWithReplayIdle(payload, started.initializeResult),
+          );
         }),
         Effect.flatMap((response) => adoptSession(sessionId, response)),
         Effect.tap((started) => followLateSessionLoad(started)),
@@ -2742,10 +2749,8 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             ...sessionSetupFields(started.initializeResult),
             mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
           } satisfies EffectAcpSchema.ResumeSessionRequest;
-          return runLoggedRequest(
-            "session/resume",
-            requestPayload,
-            acp.agent.resumeSession(requestPayload),
+          return setUpKeepingOwnMcp(requestPayload, (payload) =>
+            runLoggedRequest("session/resume", payload, acp.agent.resumeSession(payload)),
           );
         }),
         Effect.flatMap((response) => adoptSession(sessionId, response)),

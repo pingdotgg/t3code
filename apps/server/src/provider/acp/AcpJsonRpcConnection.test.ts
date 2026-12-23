@@ -526,50 +526,92 @@ describe("AcpSessionRuntime", () => {
     },
   );
 
-  it.effect(
-    "opens without the user's MCP servers when the agent fails session/new over them",
-    () => {
-      const requestEvents: Array<AcpSessionRuntime.AcpSessionRequestLogEvent> = [];
-      const serverNames = (event: AcpSessionRuntime.AcpSessionRequestLogEvent) =>
-        (
-          (event.payload as { mcpServers?: ReadonlyArray<{ name: string }> } | undefined)
-            ?.mcpServers ?? []
-        ).map((server) => server.name);
-      return Effect.gen(function* () {
-        const runtime = yield* AcpSessionRuntime.AcpSessionRuntime;
-        const started = yield* runtime.start();
-        expect(started.sessionId).toBe("mock-session-1");
-        const newSessions = requestEvents.filter((event) => event.method === "session/new");
-        expect(newSessions.map((event) => [event.status, serverNames(event)])).toEqual([
-          ["started", ["t3-code", "broken"]],
-          ["failed", ["t3-code", "broken"]],
-          ["started", ["t3-code"]],
-          ["succeeded", ["t3-code"]],
-        ]);
-      }).pipe(
-        Effect.provide(
-          AcpSessionRuntime.layer({
-            ...mockRuntimeOptions,
-            spawn: {
-              command: mockAgentCommand,
-              args: mockAgentArgs,
-              env: { T3_ACP_REJECT_MCP_SERVER: "broken" },
-            },
-            mcpServers: [
-              { name: "t3-code", command: "/usr/bin/node", args: [], env: [] },
-              { name: "broken", command: "/nonexistent-mcp-binary", args: [], env: [] },
-            ],
-            requestLogger: (event) =>
-              Effect.sync(() => {
-                requestEvents.push(event);
-              }),
+  describe("when the agent fails session setup with a generic internal error", () => {
+    const makeWithUserServer = Effect.fn(function* (
+      env: Record<string, string>,
+      options: Pick<
+        AcpSessionRuntime.AcpSessionRuntimeOptions,
+        "resumeSessionId" | "resumeMethod"
+      > = {},
+    ) {
+      const attempts: Array<readonly [method: string, servers: ReadonlyArray<string>]> = [];
+      const runtime = yield* AcpSessionRuntime.make({
+        ...mockRuntimeOptions,
+        ...options,
+        spawn: {
+          command: mockAgentCommand,
+          args: mockAgentArgs,
+          env: { T3_ACP_SESSION_LIFECYCLE: "1", ...env },
+        },
+        mcpServers: [
+          { name: "t3-code", command: "/usr/bin/node", args: [], env: [] },
+          { name: "user", command: "/usr/bin/node", args: [], env: [] },
+        ],
+        requestLogger: (event) =>
+          Effect.sync(() => {
+            const { mcpServers } = event.payload as {
+              mcpServers?: ReadonlyArray<{ name: string }>;
+            };
+            if (event.status === "started" && mcpServers !== undefined) {
+              attempts.push([event.method, mcpServers.map((server) => server.name)]);
+            }
           }),
-        ),
-        Effect.scoped,
-        Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-      );
-    },
-  );
+      });
+      return { runtime, attempts };
+    });
+    const fallbackAttempts = (method: string) => [
+      [method, ["t3-code", "user"]],
+      [method, ["t3-code", "user"]],
+      [method, ["t3-code"]],
+    ];
+    const testLayer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+
+    it.effect("keeps the user's MCP servers when the failure does not repeat", () =>
+      Effect.gen(function* () {
+        const { runtime, attempts } = yield* makeWithUserServer({
+          T3_ACP_SESSION_SETUP_FAILURES: "1",
+        });
+        yield* runtime.start();
+        expect(attempts).toEqual([
+          ["session/new", ["t3-code", "user"]],
+          ["session/new", ["t3-code", "user"]],
+        ]);
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
+    );
+
+    it.effect.each([
+      ["session/new", {}],
+      ["session/load", { resumeSessionId: "mock-session-1" }],
+      ["session/resume", { resumeSessionId: "mock-session-1", resumeMethod: "resume" }],
+    ] as const)("starts %s without the user's MCP servers when it repeats", ([method, options]) =>
+      Effect.gen(function* () {
+        const { runtime, attempts } = yield* makeWithUserServer(
+          { T3_ACP_REJECT_MCP_SERVER: "user" },
+          options,
+        );
+        expect((yield* runtime.start()).sessionId).toBe("mock-session-1");
+        expect(attempts).toEqual(fallbackAttempts(method));
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
+    );
+
+    it.effect("activates sessions without the user's MCP servers when it repeats", () =>
+      Effect.gen(function* () {
+        const { runtime, attempts } = yield* makeWithUserServer({
+          T3_ACP_REJECT_MCP_SERVER: "user",
+        });
+        yield* runtime.start();
+        attempts.length = 0;
+        yield* runtime.newSession();
+        yield* runtime.loadSession("mock-session-1");
+        yield* runtime.resumeSession("mock-session-1");
+        expect(attempts).toEqual([
+          ...fallbackAttempts("session/new"),
+          ...fallbackAttempts("session/load"),
+          ...fallbackAttempts("session/resume"),
+        ]);
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
+    );
+  });
 
   it.effect("supports v2 session deletion and secret-safe provider management", () => {
     const requestEvents: Array<AcpSessionRuntime.AcpSessionRequestLogEvent> = [];

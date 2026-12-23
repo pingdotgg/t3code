@@ -108,8 +108,11 @@ const newSessionErrorData =
     : Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))(
         process.env.T3_ACP_NEW_SESSION_ERROR_DATA,
       );
-// An MCP server name whose presence in session/new fails it, as an agent that cannot start it does.
+// An MCP server name whose presence in a session setup request fails it, as an agent that cannot
+// start that server does.
 const rejectedMcpServerName = process.env.T3_ACP_REJECT_MCP_SERVER;
+// How many session setup requests fail before the agent recovers, whatever servers they name.
+let sessionSetupFailuresLeft = Number(process.env.T3_ACP_SESSION_SETUP_FAILURES ?? 0);
 const failPromptOrdinal = Number(process.env.T3_ACP_FAIL_PROMPT_ORDINAL);
 const compactionPromptOrdinals = new Set(
   (process.env.T3_ACP_COMPACTION_PROMPT_ORDINALS ?? "").split(",").map(Number),
@@ -604,17 +607,27 @@ const program = Effect.gen(function* () {
     }
   });
 
+  const requireSessionSetup = Effect.fn("acpMockAgent.requireSessionSetup")(function* (
+    request: Pick<AcpSchema.ResumeSessionRequest, "mcpServers">,
+  ) {
+    if (sessionSetupFailuresLeft > 0) {
+      sessionSetupFailuresLeft -= 1;
+      return yield* AcpError.AcpRequestError.internalError("Internal error");
+    }
+    if (request.mcpServers?.some((server) => server.name === rejectedMcpServerName)) {
+      return yield* AcpError.AcpRequestError.internalError("Internal error", {
+        details: `MCP ${rejectedMcpServerName} initialize failed`,
+      });
+    }
+  });
+
   yield* agent.handleCreateSession((request) =>
     Effect.gen(function* () {
       yield* requireAuthentication();
       if (newSessionErrorData !== undefined) {
         return yield* AcpError.AcpRequestError.internalError("Internal error", newSessionErrorData);
       }
-      if (request.mcpServers?.some((server) => server.name === rejectedMcpServerName)) {
-        return yield* AcpError.AcpRequestError.internalError("Internal error", {
-          details: `MCP ${rejectedMcpServerName} initialize failed`,
-        });
-      }
+      yield* requireSessionSetup(request);
       if (antigravityProfile) {
         yield* publishAntigravityCommands(sessionId);
       }
@@ -648,6 +661,7 @@ const program = Effect.gen(function* () {
   yield* agent.handleResumeSession((request) =>
     Effect.gen(function* () {
       yield* requireAuthentication();
+      yield* requireSessionSetup(request);
       yield* agent.client.sessionUpdate({
         sessionId: request.sessionId,
         update: {
@@ -697,6 +711,7 @@ const program = Effect.gen(function* () {
 
   yield* agent.handleLoadSession((request) =>
     Effect.gen(function* () {
+      yield* requireSessionSetup(request);
       const requestedSessionId = String(request.sessionId ?? sessionId);
       sessionsLoading.add(requestedSessionId);
       if (loadedCommandNames !== undefined) {
