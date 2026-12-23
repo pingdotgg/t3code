@@ -1397,9 +1397,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     <span
       ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
       className={cn(
-        "min-w-0 text-start text-sm transition-opacity motion-reduce:transition-none",
+        "min-w-0 text-start text-sm font-normal transition-opacity motion-reduce:transition-none",
         sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, titleStretches),
-        shouldRecede ? "font-normal" : "font-medium",
+        !shouldRecede && "embolden",
         isRegeneratingTitle
           ? "relative truncate text-muted-foreground"
           : variant !== "slim"

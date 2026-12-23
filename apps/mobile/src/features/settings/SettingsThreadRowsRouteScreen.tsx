@@ -87,7 +87,8 @@ function useSampleChipContent(): ThreadRowItemContent {
   return {
     environmentId: SAMPLE_ENVIRONMENT_ID,
     title,
-    titleClassName: "text-base font-t3-medium text-foreground",
+    titleClassName: "text-base text-foreground",
+    titleEmphasized: true,
     project: {
       title: "t3code",
       projectIcon: { kind: "monogram", text: "T3", color: "blue" },

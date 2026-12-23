@@ -444,6 +444,10 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     text-overflow: ellipsis ellipsis;
   }
 }
+/* Medium-looking text at regular metrics: a heavier font-weight is wider, so toggling it rewraps. */
+@utility embolden {
+  -webkit-text-stroke: 0.02em currentColor;
+}
 @layer base {
   [class*="line-clamp-"]:not(
     [dir],

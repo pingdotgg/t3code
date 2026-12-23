@@ -106,6 +106,7 @@ import {
   searchTitleParts,
   ThreadRowLines,
   type ThreadRowItemContent,
+  ThreadRowTitle,
   TITLE_TEXT_LAYOUT,
 } from "./ThreadRowLines.tsx";
 
@@ -1053,19 +1054,17 @@ function defaultThreadCard(
           </View>
         )}
         {cardTitleParts === null ? (
-          <Text
-            fontSize={16}
-            lineHeight={TITLE_LINE_HEIGHT}
-            fontWeight={card.recede ? "regular" : "medium"}
+          <ThreadRowTitle
+            title={thread.title}
+            emphasized={!card.recede}
             color={card.muteTitle ? tone.muted : tone.foreground}
             numberOfLines={2}
+            iosRenderer="label"
             layout={CARD_TITLE_LAYOUT}
             style={
               card.fade || thread.titleRegeneration != null ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE
             }
-          >
-            {thread.title}
-          </Text>
+          />
         ) : (
           <View layout={FLEX_ONE_LAYOUT}>
             <HighlightedTitle
@@ -1765,19 +1764,16 @@ function ThreadListRowView(props: ThreadRowData) {
         )}
         <View layout={FLEX_ONE_LAYOUT}>
           {folderTitleParts === null ? (
-            <Text
-              fontSize={16}
-              lineHeight={TITLE_LINE_HEIGHT}
-              fontWeight={inFolder && !folderCard?.recede ? "medium" : "regular"}
+            <ThreadRowTitle
+              title={thread.title}
+              emphasized={inFolder && !folderCard?.recede}
               color={
                 tone.status ?? (inFolder && !folderCard?.muteTitle ? tone.foreground : tone.muted)
               }
               numberOfLines={1}
               iosRenderer="core-text"
               style={regenerating || folderCard?.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
-            >
-              {thread.title}
-            </Text>
+            />
           ) : (
             <HighlightedTitle
               parts={folderTitleParts}

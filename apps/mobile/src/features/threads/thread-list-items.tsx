@@ -72,6 +72,7 @@ import {
 } from "react";
 import {
   Platform,
+  type TextStyle,
   Pressable,
   Text as RNText,
   useWindowDimensions,
@@ -79,6 +80,7 @@ import {
   type GestureResponderEvent,
   type TextLayoutEvent,
 } from "react-native";
+import { useResolveClassNames } from "uniwind";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 
 import type { ThreadListProvider } from "../../state/thread-list-environments";
@@ -1287,9 +1289,10 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
     environmentId: pendingTask.environmentId,
     title: pendingTask.title,
     titleClassName: cn(
-      "text-base font-t3-medium",
+      "text-base",
       selected ? selectedThreadRowColors.foregroundClassName : rowAppearance.foregroundClassName,
     ),
+    titleEmphasized: true,
     project: props.project,
     projectIconFallbacks: props.projectIconFallbacks,
     branch: branch ?? null,
@@ -2336,12 +2339,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const rowItemContent: ThreadRowItemContent = {
     environmentId: thread.environmentId,
     title: thread.title,
-    titleClassName: cn(
-      "text-base",
-      !recede && "font-t3-medium",
-      titleColor,
-      isRegeneratingTitle && "opacity-55",
-    ),
+    titleClassName: cn("text-base", titleColor, isRegeneratingTitle && "opacity-55"),
+    titleEmphasized: !recede,
     project: props.project,
     projectIconFallbacks,
     branch: thread.branch,
@@ -2717,17 +2716,17 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             </>
           )}
           <View className="min-w-0 flex-1">
-            <Text
+            <ThreadRowTitle
+              emphasized={inFolder && !recede}
               className={cn(
                 "text-base",
-                inFolder && !recede && "font-t3-medium",
                 inFolder || selected ? titleColor : rowAppearance.mutedForegroundClassName,
                 (isRegeneratingTitle || (inFolder && fadeCard)) && "opacity-55",
               )}
               numberOfLines={1}
             >
               {thread.title}
-            </Text>
+            </ThreadRowTitle>
             {!inFolder && providerNameLabel ? (
               <Text
                 className={cn(
@@ -2908,6 +2907,7 @@ export interface ThreadRowItemContent {
   readonly environmentId: EnvironmentId;
   readonly title: string;
   readonly titleClassName: string;
+  readonly titleEmphasized: boolean;
   readonly project:
     | (Pick<
         ComponentProps<typeof ProjectFavicon>,
@@ -2975,6 +2975,31 @@ function ThreadWorktreeSymbol(props: {
   );
 }
 
+/** Emphasis is a hairline shadow: a heavier font is wider, so toggling it would rewrap the title. */
+function ThreadRowTitle({
+  emphasized,
+  className,
+  ...props
+}: Omit<ComponentProps<typeof Text>, "style"> & {
+  readonly emphasized: boolean;
+  readonly className: string;
+}) {
+  const { color } = useResolveClassNames(className) as TextStyle;
+  return (
+    <Text
+      {...props}
+      className={className}
+      style={emphasized ? [TITLE_EMPHASIS_STYLE, { textShadowColor: color }] : undefined}
+    />
+  );
+}
+
+const TITLE_EMPHASIS_STYLE = {
+  textShadowOffset: { width: 1 / 3, height: 0 },
+  // Android drops a shadow whose radius is zero.
+  textShadowRadius: Platform.OS === "android" ? 0.01 : 0,
+};
+
 /** Null when the thread has nothing to show for the item. */
 export function threadRowItemNode(
   token: SidebarRowToken,
@@ -2985,13 +3010,14 @@ export function threadRowItemNode(
   switch (token.id) {
     case "title":
       return (
-        <Text
+        <ThreadRowTitle
+          emphasized={content.titleEmphasized}
           className={content.titleClassName}
           numberOfLines={token.form === "truncate" ? 1 : 2}
           onTextLayout={metrics.onTitleTextLayout}
         >
           {content.title}
-        </Text>
+        </ThreadRowTitle>
       );
     case "projectIcon":
       return project ? (
