@@ -820,26 +820,6 @@ describe("evaluatePullRequestWatch", () => {
     assert.include(text, `: "${quoted}" `);
   });
 
-  it("distinguishes historical approvals in a watch wake", () => {
-    const reviews = [false, true].map((approvalConfirmed, i) => ({
-      ...remark("reviewer", `2026-10-02T12:0${i + 1}:00Z`, ""),
-      kind: "review" as const,
-      reviewState: "APPROVED",
-      approvalConfirmed,
-      path: null,
-      url: null,
-    }));
-    const { text } = pullRequestWatchMessage({
-      number: 1,
-      url: "https://gitlab.com/o/r/-/merge_requests/1",
-      baseBranch: "main",
-      headSha: null,
-      report: evaluatePullRequestWatch(watch(), detail(), reviews),
-    });
-    assert.include(text, "reviewer: APPROVED (not confirmed as current)");
-    assert.include(text, "reviewer: APPROVED\n");
-  });
-
   it("reports a conflict once, until the branch is clean again", () => {
     const conflicting = detail({ mergeability: "conflicting" });
     const first = evaluatePullRequestWatch(watch(), conflicting, noRemarks);

@@ -14,8 +14,8 @@ const comment = (id: string, author = human, reviewState: string | null = null) 
   id,
   author,
   reviewState,
-  kind: "issue-comment" as const,
-  body: "A comment",
+  kind: reviewState === null ? ("issue-comment" as const) : ("review" as const),
+  body: reviewState === null ? "A comment" : "",
   createdAt: date,
   url: null,
   path: null,
@@ -44,38 +44,26 @@ const activity: PullRequestActivity = {
 };
 
 describe("mobile activity filters", () => {
-  it("keeps bot review verdicts when bot comments are hidden", () => {
-    const result = filterPullRequestActivity(
-      {
-        ...activity,
-        comments: [
-          comment("approved", bot, "APPROVED"),
-          comment("changes", bot, "CHANGES_REQUESTED"),
-          comment("commented", bot, "COMMENTED"),
-        ],
-      },
-      DEFAULT_ACTIVITY_FILTER,
-    );
-    expect(result.activity.comments.map((entry) => entry.id)).toEqual(["approved", "changes"]);
-  });
-
-  it("keeps GitLab approval withdrawals beside the original verdict even for bots", () => {
-    const history = {
+  it("keeps bot verdicts and GitLab withdrawals under the default filters", () => {
+    const history: PullRequestActivity = {
       ...activity,
+      commentCount: 5,
       comments: [
-        { ...comment("approved", bot, "APPROVED"), kind: "review", body: "" },
-        { ...comment("withdrawn", bot, "DISMISSED"), kind: "review", body: "" },
-        { ...comment("human", human, "DISMISSED"), kind: "review", body: "" },
+        comment("approved", bot, "APPROVED"),
+        comment("changes", bot, "CHANGES_REQUESTED"),
+        comment("commented", bot, "COMMENTED"),
+        comment("withdrawn", bot, "DISMISSED"),
+        comment("human", human, "DISMISSED"),
       ],
-    } as const;
+    };
     const visible = (provider: string) =>
       filterPullRequestActivity(
         history,
         DEFAULT_ACTIVITY_FILTER,
         SourceControlProviderKind.make(provider),
       ).activity.comments.map((entry) => entry.id);
-    expect(visible("gitlab")).toEqual(["approved", "withdrawn", "human"]);
-    expect(visible("github")).toEqual(["approved"]);
+    expect(visible("github")).toEqual(["approved", "changes"]);
+    expect(visible("gitlab")).toEqual(["approved", "changes", "withdrawn", "human"]);
   });
 
   it("counts hidden comments, threads, and commits", () => {

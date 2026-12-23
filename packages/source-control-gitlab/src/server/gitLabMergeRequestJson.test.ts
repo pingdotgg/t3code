@@ -268,7 +268,7 @@ describe("decodePipelineStageChecksJson", () => {
 });
 
 describe("decodeNotesJson", () => {
-  it("keeps comments and drops GitLab's own activity notes", () => {
+  it("distinguishes approval history from authored comments and other system notes", () => {
     const notes = expectSuccess(
       decodeNotesJson(
         JSON.stringify([
@@ -280,28 +280,11 @@ describe("decodeNotesJson", () => {
           },
           {
             id: 2,
-            body: "Looks good.",
+            body: "approved this merge request",
             author: { username: "julius" },
             created_at: "2026-07-02T00:00:00Z",
           },
           { id: 3, body: "   ", created_at: "2026-07-03T00:00:00Z" },
-        ]),
-      ),
-    );
-
-    expect(notes.comments).toHaveLength(1);
-    expect(notes.comments[0]).toMatchObject({
-      id: "2",
-      kind: "issue-comment",
-      body: "Looks good.",
-    });
-    expect(notes.rawCount).toBe(3);
-  });
-
-  it("keeps approval and withdrawal notes as reviews", () => {
-    const notes = expectSuccess(
-      decodeNotesJson(
-        JSON.stringify([
           {
             id: 4,
             body: "approved this merge request",
@@ -320,9 +303,11 @@ describe("decodeNotesJson", () => {
       ),
     );
 
+    expect(notes.rawCount).toBe(5);
     expect(notes.comments).toMatchObject([
-      { id: "4", kind: "review", reviewState: "APPROVED" },
-      { id: "5", kind: "review", reviewState: "DISMISSED" },
+      { id: "2", kind: "issue-comment", body: "approved this merge request" },
+      { id: "4", kind: "review", reviewState: "APPROVED", body: "" },
+      { id: "5", kind: "review", reviewState: "DISMISSED", body: "" },
     ]);
   });
 
