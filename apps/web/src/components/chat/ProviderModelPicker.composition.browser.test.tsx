@@ -1,8 +1,12 @@
+import "~/index.css";
 import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ResolvedKeybindingsConfig,
+  type ProviderOptionSelection,
 } from "@t3tools/contracts";
+import { ComposerEffortColumn } from "./ComposerModelEffort";
+import { createModelCapabilities } from "@t3tools/shared/model";
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";
@@ -16,12 +20,55 @@ import { ProviderModelPicker } from "./ProviderModelPicker";
 
 const instanceId = ProviderInstanceId.make("codex");
 
-function Picker({ keybindings = [] }: { keybindings?: ResolvedKeybindingsConfig }) {
+function Picker({
+  keybindings = [],
+  composer = false,
+}: {
+  keybindings?: ResolvedKeybindingsConfig;
+  composer?: boolean;
+}) {
   const [model, setModel] = useState("original");
+  const [options, setOptions] = useState<ReadonlyArray<ProviderOptionSelection>>([]);
+  const effort = composer ? (
+    <ComposerEffortColumn
+      traits={{
+        provider: ProviderDriverKind.make("codex"),
+        instanceId,
+        model,
+        models: [
+          {
+            slug: model,
+            name: model,
+            isCustom: false,
+            capabilities: createModelCapabilities({
+              optionDescriptors: [
+                {
+                  id: "reasoning_effort",
+                  label: "Reasoning effort",
+                  type: "select",
+                  role: "reasoning",
+                  currentValue: "medium",
+                  options: [
+                    { id: "low", label: "Low" },
+                    { id: "medium", label: "Medium" },
+                    ...(model === "target" ? [{ id: "high", label: "High" }] : []),
+                  ],
+                },
+              ],
+            }),
+          },
+        ],
+        modelOptions: options,
+        onModelOptionsChange: (next) => setOptions(next ?? []),
+      }}
+    />
+  ) : undefined;
   return (
     <>
       <output aria-label="Selected model">{model}</output>
       <ProviderModelPicker
+        isComposerOwned={composer}
+        effortColumn={effort}
         environmentId={null}
         activeInstanceId={instanceId}
         model={model}
@@ -143,28 +190,42 @@ it("locks background scroll on the owning pop-out window instead of the main win
   expect(popout.document.body.style.overflow).toBe("");
 });
 
-it("keeps the original selection when the runway is dismissed", async () => {
-  await using screen = await render(<Picker />);
-  await page.getByRole("button", { name: "Choose model" }).click();
-  await page.getByRole("button", { name: "Model Picker" }).click();
+it("opens the warm runway directly from the composer and keeps model options in sync", async () => {
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  await page.viewport(1100, 780);
+  await using screen = await render(<Picker composer />);
+  const trigger = page.getByRole("button", { name: "Choose model" });
+  const stage = () => document.querySelector("[data-runway-stage]");
+  await vi.waitFor(() => expect(stage()?.getAttribute("aria-busy")).toBe("false"), {
+    timeout: 8000,
+  });
+  const frame = stage()?.querySelector("iframe");
+  await trigger.click();
   const dialog = page.getByRole("dialog", { name: "Model Picker" });
-  await expect.element(dialog).toHaveAttribute("aria-busy", "false");
+  await expect.element(dialog).toBeVisible();
+  await expect.element(page.getByPlaceholder("Search models...")).toBeVisible();
+  await expect
+    .element(dialog.getByRole("button", { name: "Add to favorites" }).first())
+    .toBeVisible();
+  const high = dialog.getByRole("radio", { name: "High" });
+  await expect.element(high).not.toBeInTheDocument();
+  await userEvent.keyboard("{ArrowRight}");
+  const highButton = high.element();
+  if (!(highButton instanceof HTMLElement)) throw new Error("Missing picker control");
+  await act(() => highButton.click());
+  await expect.element(high).toHaveAttribute("aria-checked", "true");
   await userEvent.keyboard("{Escape}");
   await expect.element(dialog).not.toBeInTheDocument();
   await expect
     .element(screen.getByRole("status", { name: "Selected model" }))
-    .toHaveTextContent("original");
-});
-
-it("commits the chosen catalog entry from the runway", async () => {
-  await using screen = await render(<Picker />);
-  await page.getByRole("button", { name: "Choose model" }).click();
-  await page.getByRole("button", { name: "Model Picker" }).click();
-  const dialog = page.getByRole("dialog", { name: "Model Picker" });
-  await expect.element(dialog).toHaveAttribute("aria-busy", "false");
-  await userEvent.keyboard("{ArrowRight}{Enter}");
-  await expect
-    .element(screen.getByRole("status", { name: "Selected model" }))
     .toHaveTextContent("target");
+  const triggerButton = trigger.element();
+  if (!(triggerButton instanceof HTMLElement)) throw new Error("Missing picker control");
+  await act(() => triggerButton.click());
+  expect(stage()?.querySelector("iframe")).toBe(frame);
+  await userEvent.keyboard("{Escape}");
   await expect.element(dialog).not.toBeInTheDocument();
 });

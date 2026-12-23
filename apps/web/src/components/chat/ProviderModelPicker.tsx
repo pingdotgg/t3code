@@ -1,3 +1,6 @@
+import { Dialog as BaseDialog } from "@base-ui/react/dialog";
+import { Dialog, DialogPortal, DialogTrigger, DialogBackdrop } from "../ui/dialog";
+import { RunwayStage, runwayName } from "./RunwayStage";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   type ProviderInstanceId,
@@ -246,6 +249,11 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       return;
     }
     // The column renders the new model's levels on commit.
+    if (
+      props.isComposerOwned &&
+      popupRef.current?.ownerDocument.activeElement?.closest("[data-runway-controls], iframe")
+    )
+      return;
     window.requestAnimationFrame(() => focusEffort("levels"));
   };
 
@@ -318,6 +326,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
 
   const picker = (
     <ModelPickerContent
+      runway={Boolean(props.isComposerOwned)}
       searchInputRef={searchInputRef}
       environmentId={props.environmentId}
       workspaceCwd={props.workspaceCwd ?? null}
@@ -365,6 +374,110 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         : {})}
     />
   );
+
+  if (props.isComposerOwned) {
+    const navigate = (key: string) => {
+      if (key === "Escape" || key === "Enter") setIsMenuOpen(false);
+      if (key === "ArrowLeft" || key === "ArrowRight") {
+        popupRef.current
+          ?.querySelector<HTMLButtonElement>(
+            key === "ArrowLeft" ? "[data-runway-prev]" : "[data-runway-next]",
+          )
+          ?.click();
+      }
+    };
+    return (
+      <Dialog
+        open={isMenuOpen}
+        onOpenChange={(open) => setIsMenuOpen(open && !props.disabled)}
+        onOpenChangeComplete={(open) => {
+          const target = takeOpenTarget(triggerRef.current);
+          if (open && target) openTarget(target);
+        }}
+      >
+        <DialogTrigger
+          render={
+            <ComposerControl
+              ref={triggerRef}
+              size={size}
+              disabled={props.disabled}
+              aria-label={props.triggerAriaLabel ?? triggerTooltipContent}
+              data-chat-provider-model-picker="true"
+              data-composer-shortcut={props.triggerShortcuts}
+              className={cn(
+                props.triggerClassName,
+                "order-last min-w-7! shrink gap-1.5 rounded-lg py-0 ps-0.5 pe-1.5",
+              )}
+              onClick={(event) => {
+                if (!isMenuOpen) return;
+                const target = takeOpenTarget(triggerRef.current);
+                if (!target) return;
+                (
+                  event as typeof event & { preventBaseUIHandler?: () => void }
+                ).preventBaseUIHandler?.();
+                openTarget(target);
+              }}
+            />
+          }
+        >
+          <img
+            src="/model-runway.png"
+            alt=""
+            className="size-6 shrink-0 rounded-md"
+            data-chat-provider-model-picker-icon=""
+          />
+          <span {...triggerTextProps}>{triggerText}</span>
+          {props.triggerSuffix}
+        </DialogTrigger>
+        <DialogPortal keepMounted>
+          <DialogBackdrop />
+          <BaseDialog.Popup
+            {...composerFloatingLayerProps}
+            ref={popupRef}
+            aria-label={runwayName}
+            initialFocus={() =>
+              popupRef.current?.querySelector<HTMLButtonElement>("[data-runway-done]") ?? true
+            }
+            className="fixed top-1/2 left-1/2 z-50 grid h-[min(90dvh,800px)] w-[min(94vw,940px)] -translate-1/2 grid-cols-[minmax(0,1fr)_minmax(320px,40%)] grid-rows-[minmax(0,1fr)_minmax(0,1fr)_auto] overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground shadow-2xl outline-none [-webkit-app-region:no-drag] max-sm:h-[96dvh] max-sm:grid-cols-1 max-sm:grid-rows-[minmax(0,1.3fr)_auto_minmax(0,1fr)_minmax(0,1fr)]"
+            onKeyDown={(event) => {
+              if (
+                event.target instanceof Element &&
+                event.target.closest("[data-runway-controls]") &&
+                (event.key === "ArrowLeft" || event.key === "ArrowRight")
+              ) {
+                event.preventDefault();
+                event.stopPropagation();
+                navigate(event.key);
+              }
+            }}
+          >
+            <RunwayStage
+              trigger={triggerRef}
+              open={isMenuOpen}
+              provider={activeEntry?.displayName ?? ""}
+              name={triggerLabel}
+              slug={selectedModel?.slug ?? props.model}
+              onKey={navigate}
+            />
+            {isMenuOpen && (
+              <DockedPickerContext value={{ modelLabel: triggerTitle }}>
+                {picker}
+                <div className="col-start-2 row-span-2 row-start-2 flex min-h-0 flex-col border-t border-border/70 bg-popover max-sm:col-start-1 max-sm:row-span-1 max-sm:row-start-4">
+                  <div
+                    data-model-picker-effort=""
+                    className="flex min-h-0 flex-1 flex-col bg-muted/40"
+                  >
+                    {props.effortColumn}
+                  </div>
+                  {props.footer}
+                </div>
+              </DockedPickerContext>
+            )}
+          </BaseDialog.Popup>
+        </DialogPortal>
+      </Dialog>
+    );
+  }
 
   return (
     <Popover
