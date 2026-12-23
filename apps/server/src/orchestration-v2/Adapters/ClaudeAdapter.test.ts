@@ -10362,6 +10362,42 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("a Stop of settled background work times out when Claude never confirms closing", () =>
+    Effect.gen(function* () {
+      const closeRequested = yield* Deferred.make<void>();
+      const h = yield* makeClaudeHarness({
+        query: {
+          closeEndsStream: false,
+          onClose: () => Deferred.succeed(closeRequested, undefined).pipe(Effect.asVoid),
+        },
+      });
+      const subagentStatus = () => h.harness.eventsOf("subagent.updated").at(-1)?.subagent.status;
+      yield* h.startTurn("Audit the last commits in the background.");
+      yield* h.claude.emitAndWait(
+        subagentStarted({ taskId: "unstopped-agent", toolUseId: "toolu-unstopped-agent" }),
+      );
+      yield* h.finishTurn("Launched the audit.");
+      yield* h.harness.awaitMatchingEvent(() => subagentStatus() === "running");
+
+      const stop = yield* h.runtime
+        .interruptTurn({
+          providerThread: h.lastProviderThread(),
+          providerTurnId: h.harness.terminals()[0]!.providerTurnId,
+          requestRuntimeRestart: true,
+        })
+        .pipe(Effect.result, Effect.forkScoped);
+      yield* Deferred.await(closeRequested);
+      yield* TestClock.adjust("11 seconds");
+
+      const result = yield* Fiber.join(stop);
+      assert.equal(
+        result._tag === "Failure" ? result.failure._tag : result._tag,
+        "ProviderAdapterInterruptTimeoutError",
+      );
+      assert.equal(subagentStatus(), "running");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("streams a background subagent's work while the root turn is idle", () =>
     Effect.gen(function* () {
       const TASK_ID = "task-live-idle";
