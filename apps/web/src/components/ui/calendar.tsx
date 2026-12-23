@@ -84,6 +84,9 @@ export function Calendar({
   });
   const labels: Partial<Labels> = {
     labelGrid: localized.formatCaption,
+    labelNav: () => gt`Calendar`,
+    labelPrevious: () => gt`Previous month`,
+    labelNext: () => gt`Next month`,
     labelWeekday: (day) => weekday.format(day),
     labelDayButton: (day, modifiers) =>
       [modifiers.today && gt`Today`, fullDate.format(day), modifiers.selected && gt`Selected`]
