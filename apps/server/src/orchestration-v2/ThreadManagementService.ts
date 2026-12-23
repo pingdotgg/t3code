@@ -1423,7 +1423,7 @@ const make = Effect.gen(function* () {
               messageRunIds: laterRuns.map((run) => run.id),
             })).messages;
       const answerRequestIds = laterMessages.flatMap((message) =>
-        message.creationSource === "server" && message.id.startsWith("async-answer:")
+        message.id.startsWith("async-answer:")
           ? [RuntimeRequestId.make(message.id.slice("async-answer:".length))]
           : [],
       );
@@ -1491,7 +1491,7 @@ const make = Effect.gen(function* () {
           }
           const sourceRunId = message.notification?.sourceRunId;
           if (sourceRunId !== undefined) return [sourceRunId];
-          if (message.creationSource === "server" && message.id.startsWith("async-answer:")) {
+          if (message.id.startsWith("async-answer:")) {
             const answeredRunId = answeredRunByRequestId.get(
               RuntimeRequestId.make(message.id.slice("async-answer:".length)),
             );
