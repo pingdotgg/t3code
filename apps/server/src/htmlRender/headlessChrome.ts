@@ -663,6 +663,7 @@ export const measureHtmlRender = Effect.fn("headlessChrome.measureHtmlRender")(f
   readonly noSandbox: boolean;
   readonly html: string;
   readonly widths: ReadonlyArray<number>;
+  readonly onHeight: (width: number, height: number) => void;
   readonly urlFragment: string;
 }) {
   const path = yield* Path.Path;
@@ -674,19 +675,19 @@ export const measureHtmlRender = Effect.fn("headlessChrome.measureHtmlRender")(f
   });
   const body = pageBody(input.html);
   let text = "";
-  const heights = yield* Effect.forEach(
+  yield* Effect.forEach(
     input.widths,
     (width) =>
       browser.openPage(width, "dark").pipe(
         Effect.flatMap((page) =>
           Effect.gen(function* () {
             const height = yield* page.load(body, input.urlFragment);
+            input.onHeight(width, height);
             if (width === HTML_RENDER_COLUMN_WIDTH) text = yield* page.readText;
-            return [width, height] as const;
           }).pipe(Effect.ensuring(page.close)),
         ),
       ),
-    { concurrency: MEASURE_CONCURRENCY },
+    { concurrency: MEASURE_CONCURRENCY, discard: true },
   );
-  return { heights, text };
+  return text;
 }, Effect.scoped);
