@@ -373,7 +373,7 @@ function PublishStep({
       <div className="rounded-lg border">
         <OnboardingToggleRow
           title={gt`Publish this environment`}
-          description={gt`Make this environment available to your other devices through T3 Connect.`}
+          description={gt`Use this environment from your other devices through T3 Connect. It works only while the computer is awake and T3 Code is running.`}
           checked={exposeEnvironment}
           disabled={disabled}
           onCheckedChange={onExposeEnvironmentChange}

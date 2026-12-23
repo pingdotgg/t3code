@@ -849,7 +849,7 @@ function ConfiguredCloudLinkRow({
                         : gt`T3 Connect is on. Reachability has not been checked yet.`
                     : managedTunnelOutOfSync
                       ? gt`T3 Connect is out of sync. This environment is linked only to publish agent activity, so other devices cannot connect. Turn T3 Connect on to repair it.`
-                      : gt`Make this environment available to your other devices through T3 Connect.`
+                      : gt`Use this environment from your other devices through T3 Connect. It works only while the computer is awake and T3 Code is running.`
           }
           status={operationError ?? cloudLinkState.error ?? reachabilityStatus}
           managed={managedTunnelActive ? undefined : connectDenial}

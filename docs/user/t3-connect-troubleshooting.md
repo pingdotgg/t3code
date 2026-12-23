@@ -11,9 +11,9 @@ When a connection fails, open **Settings → Environments**, select the environm
 
 ## The host's tunnel is offline
 
-T3 Connect could not reach the host's tunnel (host is asleep/offline, T3 Code isn't running, or outbound port 7844 is blocked).
+T3 Connect could not reach the host's tunnel (host is asleep, without internet, or not running T3 Code, or outbound port 7844 is blocked).
 
-1. Confirm the host is awake and running T3 Code.
+1. Confirm the host is awake, connected to the internet, and running T3 Code.
 2. Run `t3 connect status` on the host.
 3. If the host was offline for 7+ days on an older version, start and update T3 Code on the host to recreate its tunnel.
 

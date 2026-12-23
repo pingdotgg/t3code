@@ -97,7 +97,9 @@ describe("presentConnectionDiagnosis", () => {
       via: "relay",
       relayStatus: { status: "offline", endpointFailure: "tunnel_down", endpointStatus: 530 },
     });
-    expect(diagnosis?.headline).toBe("Mac mini's tunnel is offline");
+    expect(diagnosis?.headline).toBe(
+      "Mac mini may be asleep, without internet, or not running T3 Code",
+    );
     const origin = presentConnectionDiagnosis({
       hostLabel: "Mac mini",
       state: AVAILABLE_CONNECTION_STATE,

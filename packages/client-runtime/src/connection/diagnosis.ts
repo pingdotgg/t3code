@@ -24,7 +24,7 @@ export interface ConnectionDiagnosisHop {
 }
 
 export interface ConnectionDiagnosis {
-  /** Names the part that failed, e.g. "Mac mini's tunnel is offline". */
+  /** Names the part that failed, e.g. "T3 Code on Mac mini did not answer". */
   readonly headline: string;
   readonly retryAttempt: number | null;
   readonly hops: ReadonlyArray<ConnectionDiagnosisHop>;
@@ -136,7 +136,7 @@ function headline(
       return resolve(msg`T3 Connect is not turned on for ${{ host }}`);
     case "released":
     case "tunnel_down":
-      return resolve(msg`${{ host }}'s tunnel is offline`);
+      return resolve(msg`${{ host }} may be asleep, without internet, or not running T3 Code`);
     case "origin_unreachable":
       return resolve(msg`Tunnel works, but T3 Code on ${{ host }} did not answer`);
     case "invalid_response":
@@ -276,7 +276,9 @@ function steps(
     case "released":
     case "tunnel_down":
       return [
-        resolve(msg`Make sure ${{ host }} is awake and T3 Code is running on it.`),
+        resolve(
+          msg`Make sure ${{ host }} is awake, connected to the internet, and running T3 Code.`,
+        ),
         checkHost,
         resolve(
           msg`A VPN or Tailscale exit node on ${{ host }} can block the tunnel (port 7844). Turn it off or allow the tunnel.`,
