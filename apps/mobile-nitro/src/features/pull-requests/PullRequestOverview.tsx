@@ -8,7 +8,7 @@ import type {
   PullRequestListEntry,
   PullRequestMergeMethod,
   PullRequestSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { createContext, memo, useContext, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";

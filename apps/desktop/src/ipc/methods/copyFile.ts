@@ -1,4 +1,4 @@
-import { DesktopCopyFileInputSchema, DesktopCopyFileResultSchema } from "@t3tools/contracts";
+import { DesktopCopyFileInputSchema, DesktopCopyFileResultSchema } from "@t3tools/contracts/ipc";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
