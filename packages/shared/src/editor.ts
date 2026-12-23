@@ -291,6 +291,13 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
   }
   // Older Linux distributions and some setups expose only the `bin/idea.sh`-style shell launcher.
   if (platform === "linux" && jetbrains) candidates.push(`${command}.sh`);
+  // Google's Linux instructions unpack Android Studio here and leave its `bin` off PATH.
+  if (platform === "linux" && editor.id === "android-studio") {
+    for (const root of ["/opt", "/usr/local"]) {
+      const bin = path.join(root, "android-studio/bin");
+      candidates.push(path.join(bin, command), path.join(bin, `${command}.sh`));
+    }
+  }
   const probeZed = editor.id === "zed" && platform !== "win32";
   const rejected = new Set<string>();
   for (const candidate of candidates) {
