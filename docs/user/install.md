@@ -89,7 +89,7 @@ If the app crashes during launch, open **Settings → Diagnostics** on the next 
 
 ## Providers
 
-Open **Settings → Providers**, select the environment, and enable the provider you want. Installation, login, and configuration belong to that environment's machine, even when you connect from a phone or another computer. The mobile app lists each account once for all your environments: tap one, then an environment, to turn it on, sign in, or change its settings and environment variables. **Add provider** adds another account or provider to the environments you choose. Install providers, and add ChatGPT accounts and ACP agents, on web or desktop.
+Open **Settings → Providers**, select the environment, and enable the provider you want. Installation, login, and configuration belong to that environment's machine, even when you connect from a phone or another computer. The mobile app lists each account once for all your environments: tap one, then an environment, to turn it on, sign in, or change its settings and environment variables. **Add provider** adds another account or provider to the environments you choose. If Antigravity, or the Codex runtime of a ChatGPT account, is missing on an environment, you can install it there as you sign in. Add ACP agents on web or desktop.
 
 | Provider            | Install and authenticate                                                                                                                                  |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |

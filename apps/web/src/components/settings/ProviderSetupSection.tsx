@@ -1,12 +1,15 @@
 import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
 import {
   isAtomCommandInterrupted,
   settlePromise,
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import {
+  isProviderInstallActive,
+  providerInstallProgress,
+} from "@t3tools/client-runtime/provider-install";
 import {
   ANTIGRAVITY_AUTH_METHODS,
   type AntigravityAuthMethod,
@@ -119,16 +122,14 @@ function ProviderSetupActions({
   readonly authMethod: AntigravityAuthMethod;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const megabytes = new Intl.NumberFormat(useFormattingLocale(), {
     minimumFractionDigits: 1,
     maximumFractionDigits: 1,
   });
   const target = { environmentId, input: { instanceId } };
-  const authQuery = useEnvironmentQuery(serverEnvironment.providerAuthState(target), useMessages());
-  const installQuery = useEnvironmentQuery(
-    serverEnvironment.providerInstallState(target),
-    useMessages(),
-  );
+  const authQuery = useEnvironmentQuery(serverEnvironment.providerAuthState(target), m);
+  const installQuery = useEnvironmentQuery(serverEnvironment.providerInstallState(target), m);
   const auth = authQuery.data;
   const installation = installQuery.data;
   const commandOptions = { reportFailure: false, reportDefect: false };
@@ -143,10 +144,8 @@ function ProviderSetupActions({
   const [error, setError] = useState<string | null>(null);
   const authActive =
     auth?.phase === "starting" || auth?.phase === "waiting" || auth?.phase === "verifying";
-  const installActive =
-    installation?.phase === "downloading" ||
-    installation?.phase === "extracting" ||
-    installation?.phase === "verifying";
+  const installActive = isProviderInstallActive(installation);
+  const progress = providerInstallProgress(installation, "Antigravity", megabytes);
   const usesCustomBinary = Boolean(binaryPath?.trim());
   const installed =
     provider.installed || (!usesCustomBinary && installation?.installedVersion != null);
@@ -156,32 +155,21 @@ function ProviderSetupActions({
   const installationStatusMessage =
     installation === null
       ? gt("Checking the Antigravity runtime.")
-      : installation?.phase === "downloading"
-        ? installation.totalBytes === null
-          ? gt("Downloading {downloaded} MB.", {
-              downloaded: megabytes.format(installation.downloadedBytes / 1_000_000),
-            })
-          : gt("Downloading {downloaded} MB of {total} MB.", {
-              downloaded: megabytes.format(installation.downloadedBytes / 1_000_000),
-              total: megabytes.format(installation.totalBytes / 1_000_000),
-            })
-        : installation?.phase === "extracting"
-          ? gt("Extracting Antigravity.")
-          : installation?.phase === "verifying"
-            ? gt("Checking the downloaded runtime.")
-            : checking
-              ? gt("Checking {name}.", { name: "Antigravity" })
-              : installed
-                ? gt("Installed.")
-                : usesCustomBinary
-                  ? enabled
-                    ? gt("The configured Antigravity runtime is unavailable.")
-                    : gt("The configured Antigravity runtime has not been checked.")
-                  : installation?.totalBytes
-                    ? gt("{size} MB download.", {
-                        size: Math.ceil(installation.totalBytes / 1_000_000),
-                      })
-                    : gt("Not installed.");
+      : progress !== null
+        ? m(progress)
+        : checking
+          ? gt("Checking {name}.", { name: "Antigravity" })
+          : installed
+            ? gt("Installed.")
+            : usesCustomBinary
+              ? enabled
+                ? gt("The configured Antigravity runtime is unavailable.")
+                : gt("The configured Antigravity runtime has not been checked.")
+              : installation?.totalBytes
+                ? gt("{size} MB download.", {
+                    size: Math.ceil(installation.totalBytes / 1_000_000),
+                  })
+                : gt("Not installed.");
 
   async function runCommand<A, E>(
     label: string,
@@ -282,13 +270,13 @@ function ProviderSetupActions({
             ) : null}
             <div className="grid min-h-7 grid-cols-[1.75rem_minmax(0,1fr)] gap-2">
               <div className="col-start-2 row-start-1 grid">
-                {installActive && installation.operationId ? (
+                {installActive && installation?.operationId ? (
                   <Button
                     size="sm"
                     variant="outline"
                     disabled={actionsDisabled}
                     onClick={() => {
-                      const operationId = installation.operationId;
+                      const operationId = installation?.operationId;
                       if (!operationId) return;
                       void runCommand(gt("Cancelling installation"), () =>
                         cancelInstall({ environmentId, input: { instanceId, operationId } }),

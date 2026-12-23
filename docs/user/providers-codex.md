@@ -4,7 +4,7 @@ Use your ChatGPT plan or an existing Codex CLI login to run Codex in AgentVela.
 
 ## Connect with ChatGPT
 
-Connect during onboarding or in **Settings → Providers** (select your target environment first for remote machines). AgentVela manages the Codex runtime and signs you in via OpenAI.
+Connect during onboarding or in **Settings → Providers** (select your target environment first for remote machines). AgentVela manages the Codex runtime and signs you in via OpenAI. On mobile, choose **ChatGPT** under **Add provider**.
 
 - Manage shared usage and credits through **Manage usage** in AgentVela.
 - **Remote sign-in**: If sign-in doesn't return automatically, paste the full `localhost` redirect URL into the sign-in panel.

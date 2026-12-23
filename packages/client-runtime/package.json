@@ -898,6 +898,10 @@
     "./new-provider": {
       "types": "./src/newProvider.ts",
       "default": "./src/newProvider.ts"
+    },
+    "./provider-install": {
+      "types": "./src/providerInstall.ts",
+      "default": "./src/providerInstall.ts"
     }
   },
   "scripts": {
