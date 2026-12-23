@@ -4,16 +4,20 @@ import {
   CheckpointScopeId,
   CommandId,
   MessageId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
+  type ServerProvider,
+  type ServerProviderUsageWindow,
   ThreadId,
   TurnItemId,
   VcsProcessExitError,
 } from "@t3tools/contracts";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -23,13 +27,16 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as SqlError from "effect/sql/SqlError";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -195,6 +202,153 @@ it.effect(
         DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
       ),
     ),
+);
+
+it.effect("an Antigravity third-party limit holds only Claude and GPT delegates", () =>
+  Effect.gen(function* () {
+    const instanceId = ProviderInstanceId.make("antigravity");
+    const driver = ProviderDriverKind.make("antigravity");
+    const usage = (id: string, usedPercent: number, resetsAt?: string) => ({
+      id,
+      kind: id.endsWith("weekly") ? ("weekly" as const) : ("session" as const),
+      label: id,
+      usedPercent,
+      ...(resetsAt && { resetsAt }),
+    });
+    const report = (
+      defaultModel: string,
+      windows: ReadonlyArray<ServerProviderUsageWindow>,
+    ): Effect.Effect<ServerProvider> =>
+      Effect.map(DateTime.now, (now) => ({
+        instanceId,
+        driver,
+        status: "ready",
+        enabled: true,
+        installed: true,
+        version: null,
+        auth: { status: "authenticated", email: "user@example.com" },
+        checkedAt: DateTime.formatIso(now),
+        models: ["gemini-4-neon", "claude-opus-5-5", "gpt-6.3-astra"].map((slug) => ({
+          slug,
+          name: slug,
+          isCustom: false,
+          capabilities: null,
+          ...(slug === defaultModel && { aliases: ["antigravity-default"] }),
+        })),
+        slashCommands: [],
+        skills: [],
+        usageLimits: { checkedAt: DateTime.formatIso(now), windows },
+      }));
+    const current = yield* Ref.make(yield* report("claude-opus-5-5", []));
+    const changes = yield* PubSub.unbounded<ReadonlyArray<ServerProvider>>();
+    const publish = Effect.fnUntraced(function* (...args: Parameters<typeof report>) {
+      yield* TestClock.adjust("1 second");
+      const next = yield* report(...args);
+      yield* Ref.set(current, next);
+      yield* PubSub.publish(changes, [next]);
+      yield* TestClock.adjust("1 second");
+    });
+    const instance = {
+      instanceId,
+      driverKind: driver,
+      enabled: true,
+      snapshot: { getSnapshot: Ref.get(current), isAwaitingFirstCheck: Effect.succeed(false) },
+    } as unknown as ProviderInstance;
+    const layer = DelegateLaunches.layer.pipe(
+      Layer.provide(
+        Layer.merge(
+          Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
+            getInstance: () => Effect.succeed(instance),
+            listInstances: Effect.succeed([instance]),
+          } as unknown as ProviderInstanceRegistry.ProviderInstanceRegistry["Service"]),
+          Layer.succeed(ProviderRegistry.ProviderRegistry, {
+            getProviders: Effect.map(Ref.get(current), (provider) => [provider]),
+            streamChanges: Stream.fromPubSub(changes),
+          } as unknown as ProviderRegistry.ProviderRegistry["Service"]),
+        ),
+      ),
+    );
+
+    yield* Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      const started: string[] = [];
+      const start = Effect.fnUntraced(function* (model: string) {
+        const attempt = RunAttemptId.make(`${model}-${started.length}`);
+        const slot = { capacity: 4, release: Effect.void };
+        const { valid } = yield* launches.acquire(instanceId, threadId, attempt, slot, model);
+        assert.isTrue(yield* valid);
+        started.push(model);
+        yield* launches.finish(attempt, true);
+      }, Effect.scoped);
+      const reject = Effect.fnUntraced(function* (windowId: string, resetAt: string | null) {
+        const now = yield* DateTime.now;
+        const model = "claude-opus-5-5";
+        yield* launches.observe(
+          instanceId,
+          {
+            id: TurnItemId.make(windowId),
+            providerThreadId,
+            startedAt: now,
+            updatedAt: now,
+            status: "failed",
+            failure: {
+              class: "usage_limit",
+              code: "RESOURCE_EXHAUSTED",
+              message: "Third-party quota reached.",
+              retryable: true,
+              resetAt,
+            },
+          },
+          {
+            timedRetries: new Map(),
+            model,
+            modelCooldown: { model, resetAt, windowId },
+          },
+        );
+      });
+      const inHours = (hours: number) =>
+        Effect.map(DateTime.now, (now) => DateTime.formatIso(DateTime.add(now, { hours })));
+
+      yield* reject("3p-quota", yield* inHours(146));
+      yield* start("gemini-4-neon");
+      const alias = yield* Effect.forkScoped(start("antigravity-default"));
+      const gpt = yield* Effect.forkScoped(start("gpt-6.3-astra"));
+      yield* TestClock.adjust("15 minutes");
+      assert.deepEqual(started, ["gemini-4-neon"]);
+      assert.deepEqual(yield* launches.quotaBlocks, [
+        [instanceId, "claude-opus-5-5"],
+        [instanceId, "antigravity-default"],
+        [instanceId, "gpt-6.3-astra"],
+      ]);
+
+      // The waiting alias follows the default model to the open pool.
+      yield* publish("gemini-4-neon", [usage("gemini-5h", 10)]);
+      yield* Fiber.join(alias);
+      assert.deepEqual(started, ["gemini-4-neon", "antigravity-default"]);
+
+      // The pool stays held while any of its windows is spent, whichever one that is.
+      yield* publish("gemini-4-neon", [
+        usage("3p-5h", 100, yield* inHours(4)),
+        usage("3p-weekly", 90),
+      ]);
+      yield* publish("gemini-4-neon", [usage("3p-5h", 0), usage("3p-weekly", 100)]);
+      yield* TestClock.adjust("1 hour");
+      assert.lengthOf(started, 2);
+      yield* publish("gemini-4-neon", [usage("3p-5h", 0), usage("3p-weekly", 0)]);
+      yield* TestClock.adjust("2 seconds");
+      yield* Fiber.join(gpt);
+
+      // A rejection with no reset time still backs off its own pool.
+      yield* TestClock.adjust("10 minutes");
+      yield* reject("3p-5h", null);
+      yield* start("gemini-4-neon");
+      const claude = yield* Effect.forkScoped(start("claude-opus-5-5"));
+      yield* TestClock.adjust("1 second");
+      assert.notInclude(started, "claude-opus-5-5");
+      yield* TestClock.adjust("10 seconds");
+      yield* Fiber.join(claude);
+    }).pipe(Effect.provide(layer));
+  }),
 );
 
 const lockedIndexMessage =

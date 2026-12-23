@@ -129,6 +129,41 @@ const STATUS_QUOTA_ERROR = Buffer.concat([
     "RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4m42s.",
   ),
 ]);
+const THIRD_PARTY_5H_QUOTA_ERROR = errorPayload(
+  `RESOURCE_EXHAUSTED (code 429): 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 4h40m32s.\u001aHTTP 429 Too Many Requests\n\n${JSON.stringify(
+    {
+      error: {
+        code: 429,
+        details: [
+          {
+            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+            domain: "cloudcode-pa.googleapis.com",
+            metadata: {
+              model: "claude-opus-5-5-high",
+              quotaResetDelay: "4h40m32.840527775s",
+              quotaResetTimeStamp: "2026-12-19T06:33:15Z",
+              quotaWindow: "5h",
+              uiMessage: "true",
+            },
+            reason: "QUOTA_EXHAUSTED",
+          },
+          { "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "16832.840527775s" },
+        ],
+        message:
+          "5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 4h40m32s.",
+        status: "RESOURCE_EXHAUSTED",
+      },
+    },
+    null,
+    2,
+  )}\n`,
+);
+const THIRD_PARTY_STATUS_ERROR = Buffer.concat([
+  Buffer.from([0x12, 0x80]),
+  Buffer.from(
+    "RESOURCE_EXHAUSTED (code 429): Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 146h8m38s.",
+  ),
+]);
 // Antigravity 1.5 can attach the quota details only as the HTTP JSON body, pretty-printed or compact.
 const jsonQuotaError = (metadata: Record<string, string>, compact = false) => {
   const response = {
@@ -238,6 +273,18 @@ describe("watchAntigravityPromptOutcome", () => {
         ]))?.failure,
         { class: "usage_limit", resetAt: "1970-01-01T00:04:42.000Z" },
       );
+      // Only the third-party pool ran out, so the failure must not hold Gemini models.
+      for (const [error, modelCooldown] of [
+        [THIRD_PARTY_5H_QUOTA_ERROR, { resetAt: "2026-12-19T06:33:15.000Z", windowId: "3p-5h" }],
+        [THIRD_PARTY_STATUS_ERROR, { resetAt: "1970-01-07T02:08:38.000Z", windowId: "3p-quota" }],
+      ] as const) {
+        const outcome = yield* turn([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, error],
+        ]);
+        assert.deepInclude(outcome, { threadDisposition: "reusable", modelCooldown });
+        assert.equal(outcome?.failure.class, "usage_limit");
+      }
       for (const compact of [false, true]) {
         assert.deepEqual(
           yield* turn([

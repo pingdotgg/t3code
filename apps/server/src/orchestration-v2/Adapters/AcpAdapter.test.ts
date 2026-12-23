@@ -679,6 +679,7 @@ describe("AcpAdapter", () => {
         retryable: true,
         resetAt: "2030-01-01T00:00:00.000Z",
       } as const;
+      const modelCooldown = { resetAt: quota.resetAt, windowId: "pool-5h" };
       const poisoned = {
         class: "provider_error",
         message: "Saved history is unusable.",
@@ -695,7 +696,7 @@ describe("AcpAdapter", () => {
               watchedSessions.push(sessionId);
               const outcome =
                 watchedSessions.length === 1
-                  ? { failure: quota, threadDisposition: "reusable" as const }
+                  ? { failure: quota, threadDisposition: "reusable" as const, modelCooldown }
                   : watchedSessions.length >= 3
                     ? { failure: poisoned, threadDisposition: "broken" as const }
                     : undefined;
@@ -720,8 +721,9 @@ describe("AcpAdapter", () => {
       });
 
       const t1 = yield* acp.thread.turn("turn 1");
-      assert.equal(t1.terminal.status, "failed");
+      if (t1.terminal.status !== "failed") return assert.fail("expected a failed terminal");
       assert.deepEqual(t1.terminal.failure, quota);
+      assert.deepEqual(t1.terminal.modelCooldown, modelCooldown);
       const t2 = yield* acp.thread.turn("turn 2");
       assert.equal(t2.terminal.status, "completed");
       assert.deepEqual(promptRuntimes, [1, 2], "the next turn runs on a fresh runtime");
