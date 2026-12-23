@@ -1059,6 +1059,22 @@ it.live("side chats do not take room from a long thread's own conversation", () 
       // Just under what a move carries of one conversation.
       yield* earlier(threadId, "MAIN_", 34);
       yield* earlier(sideChatId, "SIDE_", 2);
+      // Twenty more side chats leave each a share smaller than one of those messages.
+      yield* Effect.forEach(
+        Array.from({ length: 20 }, (_, index) => ThreadId.make(`thread:laptop-side-chat:${index}`)),
+        (targetThreadId) =>
+          a.orchestrator.dispatch({
+            type: "thread.fork",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`command:fork:${targetThreadId}`),
+            sourceThreadId: threadId,
+            targetThreadId,
+            sourcePoint: { type: "latest_stable" },
+            title: "Another question",
+            sideChat: true,
+          }),
+      );
 
       yield* a.handoff.start({ threadId, environmentId: box.environmentId });
       const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
@@ -1073,10 +1089,14 @@ it.live("side chats do not take room from a long thread's own conversation", () 
           );
       expect(yield* carried(moved.threadId, "MAIN_")).toBe(34);
       const there = (yield* b.orchestrator.getShellSnapshot()).threads.find(
-        ({ lineage }) => lineage.sideChat === true && lineage.parentThreadId === moved.threadId,
+        ({ lineage, title }) =>
+          lineage.sideChat === true &&
+          lineage.parentThreadId === moved.threadId &&
+          title === "Side question",
       );
       if (there === undefined) return yield* Effect.die("the side chat did not move");
-      expect(yield* carried(there.id, "SIDE_")).toBe(2);
+      // Its newest message arrives cut to its share instead of the side chat arriving empty.
+      expect(yield* carried(there.id, "SIDE_")).toBe(1);
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );

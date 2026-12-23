@@ -832,7 +832,14 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         const workspaceSnapshot = providers
           .find((candidate) => candidate.instanceId === instanceId)
           ?.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd);
-        if (runtimeMode !== "full-access" && options?.length && workspaceSnapshot === undefined) {
+        // A side chat on the thread's provider has its options checked against the same catalog.
+        const picksOptions =
+          options?.length ||
+          input.sideChats?.some(
+            ({ modelSelection }) =>
+              modelSelection.instanceId === instanceId && modelSelection.options?.length,
+          );
+        if (runtimeMode !== "full-access" && picksOptions && workspaceSnapshot === undefined) {
           const scanCwd = yield* projects.workspaceScanDirectory(cwd);
           providers = yield* registry.refreshWorkspaceSnapshot({ instanceId, cwd, scanCwd });
         }

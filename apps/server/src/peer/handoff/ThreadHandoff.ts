@@ -567,7 +567,12 @@ const make = Effect.gen(function* () {
               text: message.text.slice(0, 200_000),
               createdAt: DateTime.formatIso(message.createdAt),
             };
-            bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
+            const size = () => Buffer.byteLength(JSON.stringify(imported)) + 1;
+            // A newest message larger than the whole allowance arrives cut, not missing.
+            while (messages.length === 0 && bytes + size() > maxBytes && imported.text.length > 1) {
+              imported.text = imported.text.slice(0, Math.floor(imported.text.length / 2));
+            }
+            bytes += size();
             if (bytes > maxBytes) break;
             messages.push(imported);
           }
