@@ -146,6 +146,7 @@ const MERGED_DETAIL_CACHE_TTL = Duration.minutes(10);
 const detailTimeToLive = (state: PullRequestState | undefined) =>
   state === "merged" ? MERGED_DETAIL_CACHE_TTL : DETAIL_CACHE_TTL;
 const CHECKS_CACHE_TTL = Duration.seconds(15);
+const READ_TOGETHER_MS = 1_000;
 const REPORTED_STATE_DEDUPE_MS = 5 * 60 * 1_000;
 const DIFF_CACHE_TTL = Duration.seconds(60);
 const EVERY_READ_SCOPE = "all";
@@ -2180,7 +2181,7 @@ const make = Effect.gen(function* () {
       .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
     // Hover cards on listed rows read from here. A pinned account or a mid-read refresh is another
     // scope; half the cache stays free for previews read directly.
-    if ((yield* routingCredential) === null && epochCounter === epochAtStart) {
+    if ((yield* routingCredential) === null) {
       const seeds = entries
         .slice(0, DETAIL_CACHE_CAPACITY / 2)
         .map((entry) => {
@@ -2194,12 +2195,19 @@ const make = Effect.gen(function* () {
             )?.credentialScope ?? "";
           return [
             refCacheKey(scope === "" ? entry : { ...entry, [credentialNamespace]: scope }),
-            previewFields(entry),
+            entry,
           ] as const;
         })
         .toReversed();
-      for (const [key, value] of seeds) {
-        if (!(yield* Cache.has(previewCache, key))) yield* Cache.set(previewCache, key, value);
+      for (const [key, entry] of seeds) {
+        // An open panel takes its `updatedAt` from the row too, and re-reads comments for it.
+        const held = lastGoodSummary.peek(key);
+        if (held !== undefined && entry.updatedAt > held.updatedAt) {
+          yield* dropCommentsReadBefore(key, entry.observedAt);
+        }
+        if (epochCounter === epochAtStart && !(yield* Cache.has(previewCache, key))) {
+          yield* Cache.set(previewCache, key, previewFields(entry));
+        }
       }
     }
 
@@ -4164,8 +4172,7 @@ const make = Effect.gen(function* () {
     // Clients re-read comments once per `updatedAt`, so that read must not get the comments
     // cached before it moved.
     if (held !== undefined && held.updatedAt !== next.updatedAt) {
-      yield* Cache.invalidate(activityCache, key);
-      yield* Cache.invalidate(conversationCache, key);
+      yield* dropCommentsReadBefore(key, next.observedAt);
     }
   });
   // Keep newest detail states across epochs/credentials; summary reads would mask subsequent detail changes.
@@ -4251,15 +4258,45 @@ const make = Effect.gen(function* () {
       : lastGoodDetail.serveHeld(key, read);
   };
 
-  const makeActivityCache = (mode?: "conversation") =>
-    Cache.makeWith((key: string) => activityUncached(refOfCacheKey(key), mode), {
-      capacity: DETAIL_CACHE_CAPACITY,
-      timeToLive: (exit, key) =>
-        Exit.isSuccess(exit) ? detailTimeToLive(lastGoodSummary.peek(key)?.state) : Duration.zero,
-    });
+  const makeActivityCache = Effect.fnUntraced(function* (mode?: "conversation") {
+    // Kept beside the cache so a read still running can be judged without waiting for it.
+    const startedAt = new Map<string, number>();
+    const cache = yield* Cache.makeWith(
+      (key: string) =>
+        Effect.flatMap(Clock.currentTimeMillis, (now) => {
+          startedAt.delete(key);
+          if (startedAt.size >= DETAIL_CACHE_CAPACITY) {
+            const oldest = startedAt.keys().next().value;
+            if (oldest !== undefined) startedAt.delete(oldest);
+          }
+          startedAt.set(key, now);
+          return activityUncached(refOfCacheKey(key), mode);
+        }),
+      {
+        capacity: DETAIL_CACHE_CAPACITY,
+        timeToLive: (exit, key) =>
+          Exit.isSuccess(exit) ? detailTimeToLive(lastGoodSummary.peek(key)?.state) : Duration.zero,
+      },
+    );
+    return {
+      get: (key: string) => Cache.get(cache, key),
+      dropReadBefore: (key: string, at: number) =>
+        Effect.suspend(() =>
+          (startedAt.get(key) ?? -Infinity) >= at ? Effect.void : Cache.invalidate(cache, key),
+        ),
+    };
+  });
 
   const activityCache = yield* makeActivityCache();
   const conversationCache = yield* makeActivityCache("conversation");
+  /** Keeps comments read alongside the observation: opening a pull request reads both at once. */
+  const dropCommentsReadBefore = (key: string, observedAt = Infinity) => {
+    const at = observedAt - READ_TOGETHER_MS;
+    return Effect.andThen(
+      activityCache.dropReadBefore(key, at),
+      conversationCache.dropReadBefore(key, at),
+    );
+  };
 
   const artifactsCache = yield* Cache.makeWith(
     Effect.fn("PullRequestService.artifacts")(function* ([reference, page, headSha]: readonly [
@@ -4341,7 +4378,7 @@ const make = Effect.gen(function* () {
   const activity: PullRequestService["Service"]["activity"] = (input, mode) => {
     if (typeof mode === "object") return activityUncached(input, mode);
     const key = refCacheKey(input);
-    return Cache.get(mode === "conversation" ? conversationCache : activityCache, key);
+    return (mode === "conversation" ? conversationCache : activityCache).get(key);
   };
 
   const diffCache = yield* Cache.makeWith(
