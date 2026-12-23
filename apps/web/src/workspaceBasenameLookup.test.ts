@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   agentDelegateWorktrees,
+  agentDirectoryGroups,
+  agentReplyDirectories,
   agentWorkingDirectories,
   findAgentDirectoryMatch,
   findAgentReplyFile,
@@ -259,6 +261,81 @@ describe("a reply's file in a folder a tool call named", () => {
         async (root) => ({ root, entries: [] }),
       ),
     ).toBe(file);
+  });
+});
+
+// regression: #63956 which folder wins once more than `cd /full/path` counts
+describe("agentReplyDirectories", () => {
+  const reply = { sourceThreadId: "thread", sourceItemId: "reply" };
+  const read = (
+    ...items: ReadonlyArray<{ readonly type: string; readonly [key: string]: unknown }>
+  ) =>
+    agentReplyDirectories(
+      [
+        ...items.map((item, index) => ({
+          sourceThreadId: "thread",
+          sourceItemId: `tool-${index}`,
+          item,
+        })),
+        { ...reply, item: { type: "assistant_message" } },
+      ],
+      reply,
+      "/work/app",
+    );
+  const command = (input: string, cwd?: string) => ({ type: "command_execution", input, cwd });
+
+  it("follows a relative cd, git -C and the folder a command ran in", () => {
+    expect(
+      read(
+        command("cd ../guides && ls docs; cd src; cd $HOME/x && cd nowhere"),
+        command("git -c core.pager=cat -C /work/site -C themes log"),
+        command("cd ./sub && ls", "/work/tools/"),
+      ),
+    ).toEqual({
+      changed: [],
+      ran: [
+        "/work/tools/sub",
+        "/work/tools",
+        "/work/site/themes",
+        "/work/guides/src",
+        "/work/guides",
+      ],
+      named: [],
+    });
+  });
+
+  it("keeps full-path cd folders apart from folders that were only named", () => {
+    expect(read(command("cd /old && ls /work/guides/docs //host/share /work/app/src"))).toEqual({
+      changed: ["/old"],
+      ran: [],
+      named: ["/work/guides/docs", "/work/guides", "/work"],
+    });
+  });
+
+  it("searches only where the agent ran commands, before a delegate's folder", async () => {
+    const files = new Set(["/work/docs/setup.md", "/delegate/docs/setup.md"]);
+    const searched: Array<string> = [];
+    const find = (directories: ReturnType<typeof read>) =>
+      findAgentReplyFile(
+        "setup.md",
+        [...agentDirectoryGroups(directories), () => ["/delegate"]],
+        async (roots) =>
+          roots.map((root) => `${root}/setup.md`).find((path) => files.has(path)) ?? null,
+        async (root) => {
+          searched.push(root);
+          return {
+            root,
+            entries: [...files]
+              .filter((path) => path.startsWith(`${root}/`))
+              .map((path) => ({ path: path.slice(root.length + 1), kind: "file" as const })),
+          };
+        },
+      );
+    const visits = ["/old", "/a", "/b", "/c", "/d"].map((folder) => command(`cd ${folder} && ls`));
+    expect(await find(read(...visits, command("cat /work/guides/notes.md")))).toBe(
+      "/delegate/docs/setup.md",
+    );
+    expect(searched).toEqual(["/d", "/c", "/b", "/a", "/delegate"]);
   });
 });
 

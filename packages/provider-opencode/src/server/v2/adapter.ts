@@ -1684,6 +1684,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             status === "completed" || result?.nativeTaskId !== undefined
               ? result?.metadata
               : undefined,
+          directory: state.directory,
         },
       );
       yield* emit({ type: "turn_item.updated", driver, turnItem });

@@ -2332,6 +2332,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       ...base,
       type: Schema.Literal("command_execution"),
       input: Schema.String,
+      /** The folder the command ran in, set only when it is outside the thread's own folder. */
+      cwd: Schema.optional(Schema.String),
       /** The provider returned a preview. Null when the saved path is unavailable. */
       savedOutputPath: Schema.optional(Schema.NullOr(Schema.String)),
       description: Schema.optional(Schema.String),

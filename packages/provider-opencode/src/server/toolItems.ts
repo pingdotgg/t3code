@@ -3,6 +3,7 @@ import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { parseGrepOutput } from "@t3tools/shared/grepOutput";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
+import { isAbsolutePath, isSameOrInsideProjectPath } from "@t3tools/shared/path";
 import {
   commandDescription,
   formatReadToolLabel,
@@ -350,16 +351,24 @@ export function openCodeToolTurnItem(
     readonly output: string | undefined;
     readonly completedMetadata: unknown;
     readonly files?: ReadonlyArray<{ readonly uri: string; readonly mime: string }> | undefined;
+    /** The session's folder, where a shell command runs unless its `workdir` says otherwise. */
+    readonly directory?: string | undefined;
   },
 ): OrchestrationV2TurnItem {
   const { input, output } = tool;
   switch (openCodeToolProjectionKind(tool.name)) {
     case "command_execution": {
       const exitCode = recordNumber(tool.completedMetadata, "exit", "exitCode");
+      const workdir = recordString(input, "workdir")?.trim();
+      const ranElsewhere =
+        workdir !== undefined &&
+        isAbsolutePath(workdir) &&
+        (tool.directory === undefined || !isSameOrInsideProjectPath(tool.directory, workdir));
       return {
         ...base,
         type: "command_execution",
         input: recordString(input, "command", "cmd") ?? stableJson(input),
+        ...(ranElsewhere ? { cwd: workdir } : {}),
         ...commandDescription(input),
         ...(output === undefined ? {} : { output }),
         ...(exitCode === undefined ? {} : { exitCode }),

@@ -10,7 +10,8 @@ import { MessageId, type TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   agentDelegateWorktrees,
-  agentWorkingDirectories,
+  agentDirectoryGroups,
+  agentReplyDirectories,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { T, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
@@ -83,14 +84,14 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
                 const reply = row.projectedItem;
                 if (!threadRef || !reply || !markdownCwd) return [];
                 const items = readThreadTurnItems(threadRef);
-                const visited = agentWorkingDirectories(items, reply, markdownCwd);
+                const visited = agentReplyDirectories(items, reply, markdownCwd);
                 return [
-                  () => visited,
+                  ...agentDirectoryGroups(visited),
                   async () =>
                     agentDelegateWorktrees(
                       items,
                       reply,
-                      [markdownCwd, ...visited],
+                      [markdownCwd, ...visited.changed, ...visited.ran],
                       await readEnvironmentThreadsWithFamily(
                         threadRef.environmentId,
                         reply.sourceThreadId,

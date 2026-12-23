@@ -375,7 +375,8 @@ import {
 import { environmentProjects, projectEnvironment } from "../../state/projects";
 import {
   agentDelegateWorktrees,
-  agentWorkingDirectories,
+  agentDirectoryGroups,
+  agentReplyDirectories,
   findAgentReplyFile,
   needsWorkspaceBasenameLookup,
   pickCaseInsensitiveLinkMatch,
@@ -4023,14 +4024,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               scopeThreadRef(props.environmentId, props.threadId),
             ),
           )?.projection.visibleTurnItems ?? [];
-        const visited = agentWorkingDirectories(items, reply, workspaceRoot).filter(
-          (root) => root !== workspaceRoot,
-        );
+        const directories = agentReplyDirectories(items, reply, workspaceRoot);
+        const changed = directories.changed.filter((root) => root !== workspaceRoot);
         const delegates = async () =>
           agentDelegateWorktrees(
             items,
             reply,
-            [workspaceRoot, ...visited],
+            [workspaceRoot, ...changed, ...directories.ran],
             await threadFamilies.readWithFamily(
               appAtomRegistry,
               props.environmentId,
@@ -4055,7 +4055,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         return (
           (await findAgentReplyFile(
             relativePath,
-            [() => visited, delegates],
+            [...agentDirectoryGroups({ ...directories, changed }), delegates],
             literalFile,
             searchRoot,
           )) ??

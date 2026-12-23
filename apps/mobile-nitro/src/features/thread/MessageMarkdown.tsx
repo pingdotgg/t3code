@@ -17,7 +17,8 @@ import {
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import {
   agentDelegateWorktrees,
-  agentWorkingDirectories,
+  agentDirectoryGroups,
+  agentReplyDirectories,
   findAgentReplyFile,
   needsWorkspaceBasenameLookup,
   pickCaseInsensitiveLinkMatch,
@@ -187,14 +188,13 @@ async function findReplyFile(
   const items =
     appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(threadRef))?.projection
       .visibleTurnItems ?? [];
-  const visited = agentWorkingDirectories(items, reply, workspaceRoot).filter(
-    (root) => root !== workspaceRoot,
-  );
+  const directories = agentReplyDirectories(items, reply, workspaceRoot);
+  const changed = directories.changed.filter((root) => root !== workspaceRoot);
   const delegates = async () =>
     agentDelegateWorktrees(
       items,
       reply,
-      [workspaceRoot, ...visited],
+      [workspaceRoot, ...changed, ...directories.ran],
       await threadFamilies.readWithFamily(
         appAtomRegistry,
         environmentId,
@@ -226,7 +226,7 @@ async function findReplyFile(
     ).then((result) => ({ root, entries: result._tag === "Success" ? result.value.entries : [] }));
   const found = await findAgentReplyFile(
     relativePath,
-    [() => visited, delegates],
+    [...agentDirectoryGroups({ ...directories, changed }), delegates],
     literalFile,
     searchRoot,
   );
