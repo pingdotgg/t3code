@@ -315,4 +315,25 @@ describe("math in GFM tables", () => {
       expect(checkbox?.position?.start.offset).toBe(source.indexOf("- [ ]"));
     },
   );
+
+  it("keeps parenthesized dollar units as text and formulas with brackets as math", () => {
+    const table = "| Region | Q3 ($M) | Q4 ($M) |\n|---|--:|--:|\n| EMEA | 18 | 21 |";
+    expect(parse(table).children[0]?.type).toBe("table");
+    for (const units of [
+      table,
+      "Revenue rose from Q3 ($M) to Q4 ($M) again.",
+      "Price ($/mo) versus cost ($/mo), from ($) to ($).",
+    ]) {
+      expect(formulas(units)).toEqual([]);
+    }
+    // A row may have fewer cells than the table, so a pipe in a formula stays in it.
+    const short = "| Event | Notes |\n|---|---|\n| $P(A|B)$ |";
+    expect(markdownMathRanges(short).map((range) => range.source)).toEqual(["$P(A|B)$"]);
+    for (const formula of ["$[0,1) ∪ (1,2]$", "$]0,1[$", "$]0,1) \\cup (1,2[$", "$a\\) (b$"]) {
+      expect(markdownMathRanges(`($x$) and ${formula}`).map((range) => range.source)).toEqual([
+        "$x$",
+        formula,
+      ]);
+    }
+  });
 });

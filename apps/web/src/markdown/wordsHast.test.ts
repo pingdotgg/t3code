@@ -469,6 +469,19 @@ describe("wordsHast", () => {
     expect(html).toContain('href="https://forge.dev/api/attachments/2"');
   });
 
+  it("keeps parenthesized dollar units as text and formulas with brackets as math", () => {
+    const html = (markdown: string) => toHtml(wordsHast(markdown, { ...ASSISTANT, math: true }));
+    const table = html("| Region | Q3 ($M) | Q4 ($M) |\n|---|--:|--:|\n| EMEA | 18 | 21 |");
+    expect(table).toContain("<table");
+    expect(table).toContain("Q3 ($M)");
+    expect(table).toContain("Q4 ($M)");
+    expect(table).not.toContain("<svg ");
+    expect(html("Revenue rose from Q3 ($M) to Q4 ($/mo) and ($) to ($).")).not.toContain("<svg ");
+    // A row may have fewer cells than the table, so a pipe in a formula stays in it.
+    expect(html("| Event | Notes |\n|---|---|\n| $P(A|B)$ |")).toContain('aria-label="P(A|B)"');
+    expect(html("$[0,1) ∪ (1,2]$ and $]0,1) \\cup (1,2[$").match(/<svg /g)).toHaveLength(2);
+  });
+
   it("renders math as SVG, and keeps money as text", () => {
     const html = toHtml(
       wordsHast("Costs $34.58 and $15.00, and $x^2 \\text{ for } n$ is math.\n\n$$\na\n$$", {
