@@ -680,6 +680,7 @@ const env = {
   GH_TOKEN: "t3-cloud",
   GH_PROMPT_DISABLED: "1",
   GH_NO_UPDATE_NOTIFIER: "1",
+  ...(me.google === "key" ? { GOOGLE_GEMINI_BASE_URL: `${me.hub}/model/gemini` } : {}),
 };
 const early =
   fresh && me.project?.repo && !fs.existsSync(`${WORK}/.git`)
@@ -718,7 +719,7 @@ const post = async (p, init) => {
 };
 const pairCode = async () =>
   /\/pair#token=([\w-]+)/.exec(
-    (await run(T3, ["pair", "--label", "cloud", "--base-dir", BASE], { cwd: WORK, env })).stdout,
+    (await run(T3, ["pair", "--label", "cloud", "--base-dir", BASE], { cwd: BASE, env })).stdout,
   )[1];
 async function pair() {
   const x = await post("/oauth/token", {
@@ -820,10 +821,81 @@ if (!seeded()) {
   });
   fs.writeFileSync(`${BASE}/cloud-seeded`, "[]");
 }
+var signedIn = false;
+if (me.google) await google();
 if (me.settings)
   await call("server.updateSettings", { patch: me.settings }).catch((e) =>
     note(`settings: ${e.message}`),
   );
+// ---------- Antigravity: Google's own program, signed in once on this machine and shared only by the threads on it ----------
+async function google(again = false) {
+  const agy = "/usr/local/bin/agy",
+    dir = `${BASE}/userdata/providers/antigravity/${createHash("sha256").update("antigravity").digest("hex")}`,
+    kept = "/srv/t3cloud/google",
+    signIn = /token|creds|oauth|login/i;
+  if (!fs.existsSync(agy)) return note("this machine has no Antigravity yet");
+  const files = (d, at = "") =>
+      fs
+        .readdirSync(`${d}/${at}`, { withFileTypes: true })
+        .flatMap((f) =>
+          f.isDirectory()
+            ? at.split("/").length < 3
+              ? files(d, `${at}${f.name}/`)
+              : []
+            : f.isFile() && signIn.test(f.name)
+              ? [at + f.name]
+              : [],
+        ),
+    carry = (from, to) => {
+      if (fs.existsSync(from))
+        for (const f of files(from)) {
+          fs.mkdirSync(path.dirname(`${to}/${f}`), { recursive: true, mode: 0o700 });
+          fs.copyFileSync(`${from}/${f}`, `${to}/${f}`);
+          fs.chmodSync(`${to}/${f}`, 0o600);
+        }
+    };
+  if (me.google === "account") carry(kept, dir);
+  if (again)
+    return void call("server.refreshProviders", { instanceId: "antigravity" }).catch((e) =>
+      note(`antigravity: ${e.message}`),
+    );
+  await call("server.updateSettings", {
+    patch: {},
+    providerInstanceMutation: {
+      operation: "upsert",
+      instanceId: "antigravity",
+      instance: {
+        driver: "antigravity",
+        enabled: true,
+        config: {
+          binaryPath: agy,
+          ...(me.google === "key"
+            ? { authMethod: "gemini-api-key", apiKey: me.token }
+            : { authMethod: "oauth-personal" }),
+        },
+      },
+    },
+  }).catch((e) => note(`antigravity: ${e.message}`));
+  let last = "";
+  stream("subscribeServerConfig", {}, (values) => {
+    for (const v of values) {
+      const p = (v.config?.providers ?? v.payload?.providers ?? []).find(
+        (x) => x.instanceId === "antigravity",
+      );
+      if (!p || p.status === "checking") continue;
+      const key = JSON.stringify([p.status, p.auth, p.models?.map((m) => m.slug)]);
+      if (key === last) continue;
+      last = key;
+      if (me.google === "account") {
+        if (p.auth?.status === "authenticated") carry(dir, kept);
+        else if (p.auth?.status === "unauthenticated" && signedIn)
+          fs.rmSync(kept, { recursive: true, force: true });
+        signedIn = p.auth?.status === "authenticated";
+      }
+      if (me.role !== "builder") tell({ k: "provider", v: p });
+    }
+  });
+}
 async function project(p) {
   // a thread's project arrives with its first message
   const have = seeded();
@@ -846,6 +918,77 @@ async function project(p) {
     workspaceRoot: WORK,
   });
   fs.writeFileSync(`${BASE}/cloud-seeded`, JSON.stringify([...have, p.id]));
+}
+
+/** The project, whatever it takes: a copy can fail for a moment, such as while the gateway restarts. */
+async function openProject(p) {
+  for (let i = 0; ; i++)
+    try {
+      return await project(p);
+    } catch (e) {
+      note(`project, try ${i + 1}: ${e.stderr || e.message}`);
+      if (i < 2) {
+        await delay(1500 * (i + 1));
+        continue;
+      }
+      const locked =
+        /permission denied|authentication|not found|could not read from remote|access rights/i.test(
+          `${e.stderr} ${e.message}`,
+        );
+      throw new Error(
+        locked
+          ? `T3 Cloud can't open the repository for ${p?.title}. Check that it has been given access to ${p?.repo}.`
+          : `T3 Cloud couldn't get a copy of ${p?.title}. Please send your message again.`,
+      );
+    }
+}
+/** Puts the checkout on the branch asked for, and starts a new one there if a name was given. Work that is already going is left alone. */
+async function branch(ref, make) {
+  if (!fs.existsSync(`${WORK}/.git`)) return;
+  const now = () => git(WORK, ["rev-parse", "--abbrev-ref", "HEAD"], {}, true);
+  if (ref && (await now()) !== ref && (await now()) !== make) {
+    await git(WORK, ["fetch", "-q", "origin", ref]).catch(() => {});
+    await git(WORK, ["checkout", "-q", ref]).catch(() => {
+      throw new Error(
+        `The branch ${ref} is not on the remote. Push it first, or leave the branch out.`,
+      );
+    });
+  }
+  if (make && (await now()) !== make) await git(WORK, ["checkout", "-q", "-B", make]);
+}
+
+/** A checkout for a sub-agent that starts exactly as its parent's is now: same commits, and uncommitted edits still uncommitted. */
+async function workspace(w) {
+  const dir = `${BASE}/worktrees/work/${w.id}`,
+    name = `t3/${w.id.slice(0, 8)}`;
+  if (fs.existsSync(`${dir}/.git`))
+    return { type: "existing_worktree", worktreePath: dir, branch: name };
+  const f = `${TMP}/${w.id}.bundle`;
+  fs.mkdirSync(TMP, { recursive: true });
+  fs.writeFileSync(f, Buffer.from(w.data, "base64"));
+  const take = () =>
+    git(WORK, ["fetch", "-q", "--no-tags", f, `+refs/*:refs/t3/cloud-in/${w.id}/*`]);
+  await take()
+    .catch(async () => {
+      await git(WORK, ["fetch", "-q", "origin"]);
+      await take();
+    })
+    .catch(() => {
+      throw new Error(
+        "The cloud copy of this repository lacks commits this work builds on. Push the branch, then try again.",
+      );
+    });
+  await git(WORK, ["worktree", "add", "-q", "-b", name, dir, w.snapshot]);
+  await git(dir, ["reset", "-q", w.tip]);
+  await git(WORK, ["update-ref", `refs/t3/cloud-work/${w.id}`, w.snapshot]);
+  for (const r of (
+    await git(WORK, ["for-each-ref", "--format=%(refname)", `refs/t3/cloud-in/${w.id}`])
+  )
+    .split("\n")
+    .filter(Boolean))
+    await git(WORK, ["update-ref", "-d", r]);
+  fs.rmSync(f, { force: true });
+  return { type: "existing_worktree", worktreePath: dir, branch: name };
 }
 
 // ---------- copy out ----------
@@ -979,7 +1122,9 @@ if (me.role === "builder") {
     if (
       (p.replay?.models?.length &&
         p.claudeAgent?.status === "ready" &&
-        p.codex?.status === "ready") ||
+        p.codex?.status === "ready" &&
+        p.antigravity &&
+        p.antigravity.status !== "checking") ||
       i === 239
     ) {
       tell({ k: "config", v });
@@ -1042,41 +1187,28 @@ async function handle(m) {
   await up;
   if (m.k === "do") {
     working = true;
-    for (let i = 0; ; i++)
-      try {
-        await project(m.project);
-        if (
-          m.ref &&
-          fs.existsSync(`${WORK}/.git`) &&
-          (await git(WORK, ["rev-parse", "--abbrev-ref", "HEAD"], {}, true)) !== m.ref
-        )
-          await git(WORK, ["checkout", "-q", m.ref]).catch((e) =>
-            note(`branch ${m.ref}: ${e.message}`),
-          );
-        break;
-      } catch (e) {
-        note(`project, try ${i + 1}: ${e.stderr || e.message}`);
-        if (i < 2) {
-          await delay(1500 * (i + 1));
-          continue;
-        }
-        const locked =
-            /permission denied|authentication|not found|could not read from remote|access rights/i.test(
-              `${e.stderr} ${e.message}`,
-            ),
-          defect = locked
-            ? `T3 Cloud can't open the repository for ${m.project?.title}. Check that it has been given access to ${m.project?.repo}.`
-            : `T3 Cloud couldn't get a copy of ${m.project?.title}. Please send your message again.`;
-        return tell({
-          k: "did",
-          id: m.id,
-          exit: { _tag: "Failure", cause: [{ _tag: "Die", defect }] },
-        });
-      }
+    try {
+      await openProject(m.project);
+      if (
+        m.ref &&
+        fs.existsSync(`${WORK}/.git`) &&
+        (await git(WORK, ["rev-parse", "--abbrev-ref", "HEAD"], {}, true)) !== m.ref
+      )
+        await git(WORK, ["checkout", "-q", m.ref]).catch((e) =>
+          note(`branch ${m.ref}: ${e.message}`),
+        );
+    } catch (e) {
+      return tell({
+        k: "did",
+        id: m.id,
+        exit: { _tag: "Failure", cause: [{ _tag: "Die", defect: e.message }] },
+      });
+    }
     const exit = await raw(m.tag, m.payload);
     tell({ k: "did", id: m.id, exit });
     return pack("message");
   }
+  if (m.k === "google") return google(true);
   if (m.k === "want") return watch(m.thread, false);
   if (m.k === "bye") {
     (await remote.get(m.c))?.close();
@@ -1105,9 +1237,30 @@ async function handle(m) {
     if (m.f._tag === "Request") live.set(key, used);
     return (await remote.get(m.c)).send(JSON.stringify(inside)); // answers use the address the question used
   }
+  if (m.k === "http" && m.path === "/changes") {
+    const { changes } = await import("./changes.mjs"),
+      c = await changes(known.get(m.thread)?.worktreePath ?? WORK, git).catch(
+        (e) => void note(`changes: ${e.message}`),
+      );
+    return tell({
+      k: "http",
+      id: m.id,
+      status: 200,
+      headers: { "content-type": "application/json" },
+      body: Buffer.from(
+        JSON.stringify(
+          c ? { stat: c.stat, tooBig: !!c.tooBig, patch: c.patch?.toString("base64") ?? null } : {},
+        ),
+      ).toString("base64"),
+    });
+  }
   if (m.k === "http") {
     const { proxy } = await import("./link.mjs");
-    return tell({ k: "http", id: m.id, ...(await proxy(m, { url: URL_, pairCode, project })) });
+    return tell({
+      k: "http",
+      id: m.id,
+      ...(await proxy(m, { url: URL_, pairCode, project: openProject, branch, workspace })),
+    });
   }
   if (m.k === "sleep") {
     await pack("sleep");
@@ -1125,3 +1278,10 @@ ready = true;
 fs.writeFileSync(`/run/t3cloud/${me.name}.ready`, "");
 up.ok();
 if (link.open) hello();
+if (me.spare || me.name.startsWith("r-"))
+  import("./link.mjs").then((l) => l.prepare(URL_, pairCode)); // another machine may hand work to this one
+if (me.cloud)
+  call("peerLinks.link", { url: me.hub, pairingCode: me.cloud, access: "full-access" }).then(
+    () => mark("linked"),
+    (e) => note(`cloud link: ${e.message}`),
+  ); // so this thread can hand work to the user's other machines here

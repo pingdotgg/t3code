@@ -1,3 +1,4 @@
+import { VENDORS } from "./options.js";
 // Model calls. A VM only ever holds its own short-lived slot token; the real key or subscription stays outside, and a replaced slot is cut off here too.
 const KEEP = [
   "accept",
@@ -10,6 +11,7 @@ const KEEP = [
   "user-agent",
   "x-app",
   "x-client-request-id",
+  "x-goog-api-client",
   "anthropic-dangerous-direct-browser-access",
 ];
 export const Models = {
@@ -17,7 +19,9 @@ export const Models = {
     const s = this.slot(slot),
       url = new URL(req.url),
       [, , vendor] = url.pathname.split("/"),
-      path = url.pathname.slice(`/model/${vendor}`.length) + url.search;
+      path =
+        url.pathname.slice(`/model/${vendor}`.length) +
+        url.search.replace(/([?&])key=[^&]*&?/, "$1").replace(/[?&]$/, "");
     if (!s || s.epoch !== epoch)
       return Response.json(
         {
@@ -35,19 +39,34 @@ export const Models = {
       body?.length ?? 0,
       slot,
     );
-    const key = vendor === "anthropic" ? this.env.ANTHROPIC_API_KEY : this.env.OPENAI_API_KEY; // hosted mode: our key or the customer's own
-    if (key)
-      return fetch(
-        `${vendor === "anthropic" ? "https://api.anthropic.com" : "https://api.openai.com"}${path}`,
-        {
-          method: req.method,
-          headers: {
-            ...headers,
-            ...(vendor === "anthropic" ? { "x-api-key": key } : { authorization: `Bearer ${key}` }),
-          },
-          body,
-        },
-      );
+    const v = VENDORS[vendor],
+      proxy = this.option("models") === "proxy" && vendor !== "gemini",
+      no = (message) =>
+        Response.json(
+          { type: "error", error: { type: "invalid_request_error", message } },
+          { status: 400 },
+        );
+    if (!v) return no("T3 Cloud does not know this model provider.");
+    if (!proxy) {
+      const key =
+        (await this.secret(`key.${vendor}`)) ?? this.env[`${vendor.toUpperCase()}_API_KEY`];
+      if (!key)
+        return no(
+          `Add your ${v.name} API key in T3 Cloud's options, then send your message again.`,
+        );
+      return fetch(v.base + path, {
+        method: req.method,
+        headers: { ...headers, ...(vendor === "anthropic" ? { "x-api-key": key } : v.head(key)) },
+        body,
+      });
+    }
+    const at = this.option("proxyUrl");
+    if (at)
+      return fetch(at + path, {
+        method: req.method,
+        headers: { ...headers, authorization: `Bearer ${(await this.secret("proxyKey")) ?? ""}` },
+        body,
+      });
     const find = () => this.ctx.getWebSockets("relay").find((w) => w.readyState === 1),
       link = this.get("relay") ?? {};
     let relay = find();
@@ -66,7 +85,7 @@ export const Models = {
           error: {
             type: "invalid_request_error",
             message:
-              "T3 Cloud isn't connected to a model right now. Connect one, then send your message again.",
+              "Your proxy isn't connected right now. Start it, or switch T3 Cloud's options to your own API keys, then send your message again.",
           },
         },
         { status: 400 },

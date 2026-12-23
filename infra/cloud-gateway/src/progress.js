@@ -1,6 +1,11 @@
 // What a waiting person sees, in plain words, on the same card T3 shows while it prepares a worktree.
 // Steps, in order, only those that apply: machine, restore (bring back files), checkout (copy the repository), agent.
-const AGENTS = { claudeAgent: "Claude", codex: "Codex", replay: "the test agent" };
+const AGENTS = {
+  claudeAgent: "Claude",
+  codex: "Codex",
+  antigravity: "Antigravity",
+  replay: "the test agent",
+};
 export const Progress = {
   progress(slot) {
     if (!this.setups.has(slot)) this.setups.set(slot, this.get(`setup:${slot}`) ?? null);

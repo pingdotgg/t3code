@@ -21,6 +21,12 @@ if (swapping()) {
   while (swapping()) await delay(200);
   log("waited for the disk", Date.now() - t, "ms");
 }
+const limit = "/etc/systemd/system/t3box.service.d";
+if (!fs.existsSync(`${limit}/limit.conf`)) {
+  fs.writeFileSync("/tmp/limit.conf", "[Unit]\nStartLimitIntervalSec=0\n");
+  await sudo("install", "-D", "-m", "644", "/tmp/limit.conf", `${limit}/limit.conf`);
+  await sudo("systemctl", "daemon-reload");
+} // several updates in a row must never leave this service off for good
 const DATA = "/srv/t3cloud";
 await sudo("install", "-d", "-o", "user", "-g", "user", DATA, `${DATA}/s`); // not under /home/user: Boat swaps that folder under running programs shortly after a start
 const want = await fetch(`${me.hub}/cloud/manifest.json`, { signal: AbortSignal.timeout(3000) })
@@ -275,7 +281,13 @@ async function handle(m) {
     }
     return;
   }
+  if (m.k === "net") return one("net", () => network(m));
   if (m.k === "clean") {
+    await sudo(
+      "sh",
+      "-c",
+      "tailscale logout; systemctl disable --now tailscaled; rm -rf /var/lib/tailscale",
+    ).catch(() => {}); // an identity in the shared image would be shared by every machine made from it
     for (const s of slots()) await stop(s.name);
     await sudo("rm", "-rf", DATA, BADGE, RUN);
     link.send({ k: "cleaned" });
@@ -288,10 +300,94 @@ async function handle(m) {
     over = true;
     log("this machine was replaced");
     await delay(6000);
+    await leave();
     for (const s of slots()) await stop(s.name);
     link.send({ k: "off" });
     await delay(300_000);
     await sudo("poweroff"); // normally it is deleted long before this
+  }
+}
+// ---------- the user's Tailscale network ----------
+const TS = "/usr/bin/tailscale",
+  leave = () =>
+    fs.existsSync(TS) ? run("timeout", ["8", "sudo", TS, "logout"]).catch(() => {}) : null;
+const netNow = async () => {
+  try {
+    const s = JSON.parse((await run(TS, ["status", "--json"])).stdout);
+    return {
+      state: s.BackendState,
+      ip: s.TailscaleIPs?.[0] ?? null,
+      name: s.Self?.DNSName?.replace(/\.$/, "") || s.Self?.HostName || null,
+    };
+  } catch {
+    return { state: "off" };
+  }
+};
+async function network(m) {
+  const t = performance.now(),
+    say = (o) => link.send({ k: "net", ms: Math.round(performance.now() - t), ...o });
+  if (!m.on) {
+    await leave();
+    if (fs.existsSync(TS))
+      await sudo("systemctl", "disable", "--now", "tailscaled").catch(() => {});
+    return;
+  }
+  try {
+    if (!fs.existsSync(TS))
+      await run("sh", ["-c", "curl -fsSL https://tailscale.com/install.sh | sudo sh"], {
+        timeout: 90_000,
+      });
+    await sudo("systemctl", "enable", "--now", "tailscaled");
+    let now;
+    for (let i = 0; i < 50; i++) {
+      now = await netNow();
+      if (["Running", "NeedsLogin", "Stopped", "NeedsMachineAuth"].includes(now.state)) break;
+      await delay(100);
+    }
+    if (now.state === "Running") return say({ ip: now.ip, name: now.name });
+    if (!m.key) return say({ need: true });
+    const f = `${RUN}/net.key`;
+    fs.writeFileSync(f, m.key, { mode: 0o600 });
+    try {
+      await run(
+        "sudo",
+        [
+          TS,
+          "up",
+          "--reset",
+          "--timeout=25s",
+          `--auth-key=file:${f}`,
+          `--hostname=${m.name}`,
+          "--accept-routes",
+          "--accept-dns",
+          ...(m.tag ? [`--advertise-tags=${m.tag}`] : []),
+          ...(m.server ? [`--login-server=${m.server}`] : []),
+        ],
+        { timeout: 40_000 },
+      );
+    } finally {
+      fs.rmSync(f, { force: true });
+    }
+    now = await netNow();
+    say(
+      now.state === "Running"
+        ? { ip: now.ip, name: now.name }
+        : {
+            error:
+              now.state === "NeedsMachineAuth"
+                ? "Tailscale is waiting for you to approve this machine."
+                : "Tailscale did not let this machine in.",
+          },
+    );
+  } catch (e) {
+    say({
+      error: String(e.stderr || e.message)
+        .replace(/tskey-\S+/g, "the key")
+        .trim()
+        .split("\n")
+        .at(-1)
+        .slice(0, 200),
+    });
   }
 }
 // SSH: raw bytes, each frame led by an 8-character connection id. The gateway joins them to the caller's end.

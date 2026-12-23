@@ -20,6 +20,12 @@ const OWN = {
     100,
     "Most to spend per day on machine starts beyond the plan. One costs as much as about 100 minutes of a small machine.",
   ],
+  subagentsPerSlot: [
+    4,
+    1,
+    16,
+    "Sub-agents of one parent that work side by side in one T3, each in its own checkout: more start at once, fewer share one memory limit.",
+  ],
   keepHours: [
     24,
     1,
@@ -158,7 +164,14 @@ export const Fleet = {
         const b = n && this.box(n);
         return !!b && b.state === "asleep" && now - b.at >= WARM_MS;
       },
-      keep = new Set(waiting.filter((s) => s.big && cold(s.box)).map((s) => s.box));
+      google = this.googleBox()?.name,
+      wants = new Set(
+        google ? waiting.filter((s) => this.needsGoogle(s.name)).map((s) => s.name) : [],
+      ),
+      keep = new Set([
+        ...waiting.filter((s) => s.big && cold(s.box)).map((s) => s.box),
+        ...(wants.size ? [google] : []),
+      ]);
     const threads = waiting.map((s) => ({
       id: s.name,
       projectId: s.project,
@@ -166,7 +179,7 @@ export const Fleet = {
       lastActive: s.at,
       home: s.box,
       urgent: !!s.story,
-      ...(cold(s.box) && s.big ? { pinned: s.box } : {}),
+      ...(wants.has(s.name) ? { pinned: google } : cold(s.box) && s.big ? { pinned: s.box } : {}),
     }));
     const budget = {
       startsLeftToday: b.left,
@@ -347,6 +360,11 @@ export const Fleet = {
           ? (this.q("select id, title, repo from projects where id=?", s.project ?? "")[0] ?? null)
           : null,
         plain: !!this.get(`plain:${name}`),
+        cloud:
+          s.role !== "builder" && this.option("cloudToCloud")
+            ? await sign(this.env, "pair", `${this.ctx.id.name}~${crypto.randomUUID()}`, 600_000)
+            : null,
+        google: s.role === "builder" ? "account" : this.googleMode(),
         token: await sign(this.env, "slot", `${this.ctx.id.name}~${name}~${s.epoch}`, 6 * 864e5),
       },
     });
@@ -414,11 +432,18 @@ export const Fleet = {
     }
   },
   /** A slot nobody uses yet: one already holding this project first, then any blank one, then one of this project's that is still on its way. */
-  takeSpare(project) {
+  takeSpare(project, agent) {
     const now = Date.now(),
       all = this.q(
         "select s.*, b.state bstate, b.at bat from slots s left join boxes b on b.name=s.box where s.spare=1",
-      ).filter((s) => !s.project || s.project === project),
+      ).filter(
+        (s) =>
+          (!s.project || s.project === project) &&
+          (agent !== "antigravity" ||
+            this.googleMode() !== "account" ||
+            !this.googleBox() ||
+            s.box === this.googleBox().name),
+      ),
       current = this.env.ADDON ?? "";
     const ready = (s) => {
       const w = this.slotSocket(s.name);
@@ -432,7 +457,9 @@ export const Fleet = {
     const s =
       all.find((x) => x.project && ready(x)) ??
       all.find(ready) ??
-      all.find((x) => x.project && x.state === "starting" && now - x.at < SLOT_START_MS) ??
+      all.find(
+        (x) => (x.project || x.hold > now) && x.state === "starting" && now - x.at < SLOT_START_MS,
+      ) ??
       all.find(
         (x) =>
           x.project &&
@@ -625,6 +652,7 @@ export const Fleet = {
       );
       this.log("box ready", { box: name, slots: m.slots.length });
       ws.send(JSON.stringify({ k: "keys", ssh: this.get("ssh") ?? [] }));
+      await this.joinNet(name);
       for (const { name: s } of this.q(
         "select name from slots where box=? and state='starting'",
         name,
@@ -650,6 +678,7 @@ export const Fleet = {
     }
     if (m.k === "load")
       return void this.q("update boxes set load=? where name=?", JSON.stringify(m), name);
+    if (m.k === "net") return this.fromNet(name, m);
     if (m.k === "off") return this.log("replaced box has stopped all its work", name);
     if (m.k === "note") return this.log("box note", { box: name, v: m.v });
     if (m.k === "cleaned") return this.saveBase(name);
@@ -717,7 +746,13 @@ export const Fleet = {
         await this.boat.keepOn(b.boat).catch((e) => this.log("keep on failed", String(e.message)));
       } else again = Math.min(again, 26 * 60_000);
     for (const b of this.q("select * from boxes where state in('asleep','kept')")) {
-      const left = b.at + k.keepHours * 3.6e6 - now;
+      const left =
+        b.at +
+        (b.name === this.get("google")?.box && this.googleMode() === "account"
+          ? 13 * 24
+          : k.keepHours) *
+          3.6e6 -
+        now;
       if (left > 0) {
         again = Math.min(again, left + 1000);
         continue;

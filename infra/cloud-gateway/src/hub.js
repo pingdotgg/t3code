@@ -14,6 +14,10 @@ import { Progress } from "./progress.js";
 import { Light } from "./light.js";
 import { Repo } from "./repo.js";
 import { Pulls } from "./pulls.js";
+import { Tools } from "./tools.js";
+import { Options } from "./options.js";
+import { Net } from "./net.js";
+import { Google } from "./google.js";
 const PING = '{"_tag":"Ping"}',
   PONG = '{"_tag":"Pong"}',
   PIECE = 1_000_000,
@@ -268,6 +272,7 @@ export class Hub extends DurableObject {
         who.slot,
         who.epoch,
       );
+      this.lostHttp(who.slot);
       if (code !== 4000) {
         this.log("slot socket closed", `${who.slot} ${code}`);
         if (this.unfinished(who.slot)) this.soon(400);
@@ -350,8 +355,19 @@ export class Hub extends DurableObject {
   }
   /** Apps see only agents and models this gateway can really run. */
   config() {
-    const c = this.get("config") ?? {},
-      may = this.get("models") ?? ["claude-haiku-5-5", "gpt-6-luna", "showcase"];
+    const c0 = this.get("config") ?? {},
+      own = this.get("provider:antigravity"),
+      c = {
+        ...c0,
+        providers: (c0.providers ?? []).map((p) =>
+          p.instanceId === "antigravity" && own ? own : p,
+        ),
+      },
+      may =
+        this.get("models") ??
+        (this.option("models") === "keys" ? null : ["claude-haiku-5-5", "gpt-6-luna", "showcase"]),
+      able = (c.providers ?? []).filter((p) => this.canThink(p.instanceId)),
+      shown = able.some((p) => p.instanceId !== "replay") ? able : (c.providers ?? []);
     return {
       ...c,
       serverTime: new Date().toISOString(),
@@ -365,9 +381,14 @@ export class Hub extends DurableObject {
       remoteOpenTargets: [],
       hostname: "Cloud",
       environment: this.descriptor(),
-      providers: (c.providers ?? [])
-        .map((p) => ({ ...p, models: (p.models ?? []).filter((m) => may.includes(m.slug)) }))
-        .filter((p) => p.models.length)
+      providers: shown
+        .map((p) => ({
+          ...p,
+          models: (p.models ?? []).filter(
+            (m) => !may || p.instanceId === "antigravity" || may.includes(m.slug),
+          ),
+        }))
+        .filter((p) => p.models.length || p.instanceId === "antigravity")
         .sort((a, b) => (b.instanceId === "claudeAgent") - (a.instanceId === "claudeAgent")),
     };
   }
@@ -508,6 +529,8 @@ export class Hub extends DurableObject {
           : this.fail(ws, id, e.message);
       }
     }
+    if (/^provider\.auth\./.test(tag) && p?.instanceId === "antigravity" && this.googleMode())
+      return this.googleAuth(socket, ws, id, f);
     if (tag === "assets.createUrl") {
       const u = await this.assetUrl(p);
       if (u) return this.exit(ws, id, u);
@@ -723,7 +746,10 @@ export class Hub extends DurableObject {
     this.q("update slots set quiet=? where name=? and quiet is not null", now, slot);
   }
   toSlot(thread, ws, f) {
-    const slot = this.q("select slot from threads where id=?", thread)[0]?.slot,
+    const slot =
+        thread === "google"
+          ? this.get("googleSlot")
+          : this.q("select slot from threads where id=?", thread)[0]?.slot,
       s = slot && this.slotSocket(slot);
     if (!s || !s.deserializeAttachment().ready) return false;
     s.send(JSON.stringify({ k: "rpc", c: ws, f, root: this.rootOf(slot) }));
@@ -783,7 +809,7 @@ export class Hub extends DurableObject {
       this.q("update inbox set ws=?, req=? where id=?", ws, req, p.commandId);
     else {
       slot ??=
-        this.takeSpare(p.projectId ?? null) ??
+        this.takeSpare(p.projectId ?? null, p.modelSelection?.instanceId) ??
         this.newSlot(`t-${p.threadId.slice(0, 13)}`, { project: p.projectId ?? null });
       this.q(
         "insert or ignore into threads(id, slot, project) values(?,?,?)",
@@ -1019,6 +1045,7 @@ export class Hub extends DurableObject {
       });
     }
     if (m.k === "config") return (this.set("config", m.v), this.ctx.waitUntil(this.builderDone()));
+    if (m.k === "provider") return this.fromGoogle(name, m);
     if (m.k === "http") {
       this.httpWait?.get(m.id)?.(m);
       return;
@@ -1149,6 +1176,7 @@ export class Hub extends DurableObject {
       for (const id of m.messages)
         this.q("update inbox set state='done' where message=? and state<>'done'", id);
       this.log("finished", { slot: name, runs: m.runs });
+      this.tellBoss(m.thread, now);
       if (m.idle) this.q("update slots set busy=0 where name=?", name);
       if (!this.unfinished(name)) this.q("update slots set story=null where name=?", name);
       if (m.idle) this.q("update slots set quiet=? where name=? and quiet is null", now, name);
@@ -1225,10 +1253,10 @@ export class Hub extends DurableObject {
   /** Lab only: stands in for email, chat or a payment. What arrives here cannot be taken back. */
 
   // ---------- first-time setup: needs a browser and nothing else ----------
-  async setup(tries = 1) {
+  async setup(tries = 1, as = this.env.BASE) {
     const name = this.addBox("small");
     this.q("update boxes set role='builder' where name=?", name);
-    this.set("building", { name, at: Date.now(), tries });
+    this.set("building", { name, at: Date.now(), tries, as });
     this.newSlot("build", { role: "builder" });
     this.q(
       "update slots set box=?, epoch=epoch+1, state='starting', at=? where name='build'",
@@ -1256,7 +1284,7 @@ export class Hub extends DurableObject {
   }
   async saveBase(name) {
     const b = this.box(name);
-    await this.boat.save(b.boat, this.env.BASE);
+    await this.boat.save(b.boat, this.get("building")?.as ?? this.env.BASE);
     this.set("building", { ...this.get("building"), saving: true });
     this.log("saving base");
   }
@@ -1279,10 +1307,12 @@ export class Hub extends DurableObject {
         why: String(x?.setupError ?? "too slow").slice(0, 300),
       });
       await drop();
-      if (b.tries < 2) await this.setup(b.tries + 1);
+      if (b.tries < 2) await this.setup(b.tries + 1, b.as);
       return;
     }
-    const s = await this.boat.saved(this.env.BASE).catch((e) => ({ error: String(e.message) })),
+    const s = await this.boat
+        .saved(b.as ?? this.env.BASE)
+        .catch((e) => ({ error: String(e.message) })),
       v = s.snapshot ?? s.savedSnapshot ?? s,
       st = v.status ?? v.state;
     if (this.lastSave !== st) this.log("base", st ?? s);
@@ -1313,4 +1343,8 @@ Object.assign(
   Light,
   Repo,
   Pulls,
+  Tools,
+  Options,
+  Net,
+  Google,
 );

@@ -66,7 +66,9 @@ async function route(req, env) {
   if (p.startsWith("/model/")) {
     const t =
         /^Bearer (.+)$/i.exec(req.headers.get("authorization") ?? "")?.[1] ??
-        req.headers.get("x-api-key"),
+        req.headers.get("x-api-key") ??
+        req.headers.get("x-goog-api-key") ??
+        url.searchParams.get("key"),
       [user, ...rest] = ((await verify(env, "slot", t)) ?? "").split("~");
     return user
       ? pass(user, rest.join("~"))
@@ -157,6 +159,15 @@ async function route(req, env) {
     const user = file[2] ?? inner(file[1]).split(".")[1]?.split("~")[0];
     return user ? pass(user, "") : json({}, 404);
   }
+  if (p.startsWith("/api/changes/")) {
+    const [user, id] = ((await verify(env, "changes", p.slice(13))) ?? "").split("~"),
+      patch = user && (await hub(user).file(`changes-${id}`))?.bytes;
+    return patch
+      ? new Response(patch, {
+          headers: { "content-type": "text/x-diff", "cache-control": "no-store" },
+        })
+      : new Response("These changes are no longer kept.\n", { status: 404 });
+  }
   if (p === "/hooks/boat") {
     const raw = await req.text();
     if (!(await boatWebhook(env, req, raw))) return json({}, 401);
@@ -165,12 +176,12 @@ async function route(req, env) {
   }
   if (p === "/.well-known/t3/environment") return json(await hub(env.HUB_NAME).descriptor());
   if (p === "/mcp") {
-    const user = await verify(
+    const link = await verify(
       env,
       "link",
       /^Bearer (.+)$/i.exec(req.headers.get("authorization") ?? "")?.[1],
     );
-    return user ? pass(user, "") : json({}, 401);
+    return link ? pass(link.split("~")[0], link) : json({}, 401);
   }
   if (p === "/oauth/mcp/decision" || p === "/oauth/mcp/token") {
     const body = await req.text();
@@ -225,11 +236,13 @@ async function route(req, env) {
     // an app whose laptop is linked, but which has not met this cloud itself, gets a one-time code through that link
     const user = req.headers.get("origin")
       ? null
-      : await verify(
-          env,
-          "link",
-          /^Bearer (.+)$/i.exec(req.headers.get("authorization") ?? "")?.[1],
-        );
+      : (
+          await verify(
+            env,
+            "link",
+            /^Bearer (.+)$/i.exec(req.headers.get("authorization") ?? "")?.[1],
+          )
+        )?.split("~")[0];
     return user
       ? json(
           {

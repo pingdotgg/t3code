@@ -54,7 +54,12 @@ export const Link = {
       const to = new URL(a.redirect_uri);
       to.searchParams.set(
         "code",
-        await sign(this.env, "code", `${this.ctx.id.name}~${a.code_challenge}`, 120_000),
+        await sign(
+          this.env,
+          "code",
+          `${this.ctx.id.name}~${a.code_challenge}~${d?.access ?? "full-access"}`,
+          120_000,
+        ),
       );
       to.searchParams.set("state", a.state ?? "");
       return json({ redirectTo: to.href });
@@ -62,7 +67,7 @@ export const Link = {
     if (p === "/oauth/mcp/token") {
       const f = new URLSearchParams(await req.text()),
         who = await verify(this.env, "code", f.get("code")),
-        [, challenge] = (who ?? "").split("~"),
+        [, challenge, access = "full-access"] = (who ?? "").split("~"),
         proof = b64u(
           await crypto.subtle.digest(
             "SHA-256",
@@ -74,9 +79,14 @@ export const Link = {
           { error: "invalid_grant", error_description: "That sign-in has expired." },
           400,
         );
-      this.log("environment linked");
+      this.log("environment linked", access);
       return json({
-        access_token: await sign(this.env, "link", this.ctx.id.name, 90 * DAY),
+        access_token: await sign(
+          this.env,
+          "link",
+          `${this.ctx.id.name}~${access}~${crypto.randomUUID().slice(0, 8)}`,
+          90 * DAY,
+        ),
         token_type: "Bearer",
         expires_in: 90 * 86400,
         scope: "orchestration:read orchestration:operate settings:write source-control:write",
@@ -102,14 +112,14 @@ export const Link = {
       });
     }
     if (p !== "/mcp") return json({}, 404);
-    if (
-      !(await verify(
-        this.env,
-        "link",
-        /^Bearer (.+)$/i.exec(req.headers.get("authorization") ?? "")?.[1],
-      ))
-    )
-      return json({}, 401);
+    const grant = await verify(
+      this.env,
+      "link",
+      /^Bearer (.+)$/i.exec(req.headers.get("authorization") ?? "")?.[1],
+    );
+    if (!grant) return json({}, 401);
+    const [, access = "full-access", linkId = "first"] = grant.split("~"),
+      link = { access, id: linkId };
     if (req.method !== "POST") return new Response(null, { status: 405 });
     const m = await req.json(),
       reply = (result) => json({ jsonrpc: "2.0", id: m.id, result }),
@@ -140,10 +150,16 @@ export const Link = {
     if (m.method?.startsWith("notifications/")) return new Response(null, { status: 202 });
     if (m.method !== "tools/call") return reply({});
     const { name, arguments: a = {} } = m.params;
-    if (name === "t3_project_list") return ok({ projects: this.projects(), nextCursor: null });
+    if (name === "t3_project_list")
+      return ok({ projects: await this.projectsFor(a), nextCursor: null });
+    if (typeof a.projectId === "string" && a.projectId.startsWith("repo:")) {
+      a.projectId = await this.projectOf(a.projectId.slice(5)).catch(() => null);
+      if (!a.projectId)
+        return no("invalid_request", "T3 Cloud could not open that repository on GitHub.");
+    }
     if (name === "t3_project_clone") {
       const repo = a.remoteUrl ?? `https://github.com/${a.repository}.git`,
-        cwd = `/cloud/${a.destinationPath.replace(/^~?\/*/, "")}`;
+        cwd = `/cloud/${a.destinationPath.replace(/^~?\/*(cloud\/)?/, "")}`;
       if (this.projects().some((x) => x.workspaceRoot === cwd))
         return no("invalid_request", `Destination path already exists: ${cwd}`);
       this.set(`clone:${cwd}`, repo);
@@ -168,18 +184,28 @@ export const Link = {
         }),
       );
     }
+    const [env = "", thread = ""] = (req.headers.get("t3-sender-thread") ?? "")
+        .split("/")
+        .map(decodeURIComponent),
+      headers = Object.fromEntries(KEEP.map((k) => [k, req.headers.get(k)]).filter(([, v]) => v));
+    const done = await this.tool(name, a, {
+      m,
+      req,
+      link,
+      from: { env, thread },
+      ok,
+      no,
+      encode: { headers, b64 },
+    });
+    if (done) return done;
+    if (name === "t3_attachment_prepare_upload" && a.upload?.name?.startsWith("work-")) {
+      const u = await this.fileUpload(a.upload).catch((e) => ({ error: e.message }));
+      return u.error ? no("invalid_request", u.error) : ok(u);
+    } // the code a sub-agent will work on: held here until its machine is chosen
     if (
-      ![
-        "t3_attachment_prepare_upload",
-        "t3_attachment_discard",
-        "t3_thread_import",
-        "t3_thread_read",
-      ].includes(name)
+      !["t3_attachment_prepare_upload", "t3_attachment_discard", "t3_thread_import"].includes(name)
     )
       return no("capability_denied", `${name} is not available on T3 Cloud yet.`);
-    const [env, thread] = (req.headers.get("t3-sender-thread") ?? "")
-      .split("/")
-      .map(decodeURIComponent);
     if (!thread)
       return no(
         "invalid_request",
@@ -196,12 +222,9 @@ export const Link = {
       this.log("receiving a thread", slot);
     }
     if (a.projectId) this.q("update slots set project=? where name=?", a.projectId, slot);
-    const headers = Object.fromEntries(
-        KEEP.map((k) => [k, req.headers.get(k)]).filter(([, v]) => v),
-      ),
-      project = a.projectId
-        ? this.q("select id, title, repo from projects where id=?", a.projectId)[0]
-        : null;
+    const project = a.projectId
+      ? this.q("select id, title, repo from projects where id=?", a.projectId)[0]
+      : null;
     const r = await this.viaSlot(slot, {
       method: "POST",
       path: "/mcp",
@@ -224,35 +247,55 @@ export const Link = {
     );
   },
   /** One HTTP request to the T3 inside a slot, starting it if needed. */
-  async viaSlot(slot, r) {
+  async viaSlot(slot, r, { again = false, hold = 15_000 } = {}) {
     this.httpWait ??= new Map();
     this.q("update slots set quiet=null, hold=? where name=?", Date.now() + 200_000, slot);
     const until = Date.now() + 75_000;
-    while (!this.slotSocket(slot)?.deserializeAttachment().ready) {
-      if (Date.now() > until)
-        throw new Error("The cloud could not start a machine in time. Try again.");
-      await this.ensureSlot(slot);
-      await new Promise((ok) => setTimeout(ok, 250));
-    }
-    const id = crypto.randomUUID(),
-      got = new Promise((ok, no) => {
-        const t = setTimeout(() => {
-          this.httpWait.delete(id);
-          no(new Error("The cloud machine did not answer in time."));
-        }, 100_000);
-        this.httpWait.set(id, (m) => {
-          clearTimeout(t);
-          this.httpWait.delete(id);
-          ok(m);
+    let m;
+    for (;;) {
+      while (!this.slotSocket(slot)?.deserializeAttachment().ready) {
+        if (Date.now() > until)
+          throw new Error("The cloud could not start a machine in time. Try again.");
+        await this.ensureSlot(slot);
+        await new Promise((ok) => setTimeout(ok, 250));
+      }
+      const id = crypto.randomUUID(),
+        got = new Promise((ok, no) => {
+          const t = setTimeout(() => {
+            this.httpWait.delete(id);
+            no(new Error("The cloud machine did not answer in time."));
+          }, 100_000);
+          this.httpWait.set(
+            id,
+            Object.assign(
+              (m) => {
+                clearTimeout(t);
+                this.httpWait.delete(id);
+                ok(m);
+              },
+              { slot },
+            ),
+          );
         });
-      });
-    this.slotSocket(slot).send(JSON.stringify({ k: "http", id, ...r }));
-    const m = await got;
-    this.q("update slots set quiet=?, hold=? where name=?", Date.now(), Date.now() + 15_000, slot);
-    this.soon(20_000); // long enough for the arriving thread to start its turn
+      this.slotSocket(slot).send(JSON.stringify({ k: "http", id, ...r }));
+      m = await got;
+      if (!m.lost) break;
+      if (!again)
+        throw new Error(
+          "The cloud machine stopped before it answered, so it is not known whether this was done.",
+        );
+      this.log("asking again", slot);
+      await new Promise((ok) => setTimeout(ok, 300));
+    }
+    this.q("update slots set quiet=?, hold=? where name=?", Date.now(), Date.now() + hold, slot);
+    this.soon(hold + 5_000); // long enough for the arriving thread to start its turn
     return new Response(m.status === 204 ? null : unb64(m.body), {
       status: m.status,
       headers: m.headers,
     });
+  },
+  /** Whoever waits for an answer from this slot will not get it from this run. */
+  lostHttp(slot) {
+    for (const w of [...(this.httpWait?.values() ?? [])]) if (w.slot === slot) w({ lost: true });
   },
 };

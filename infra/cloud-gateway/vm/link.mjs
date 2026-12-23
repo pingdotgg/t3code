@@ -79,13 +79,32 @@ async function open(url) {
   });
   return id;
 }
-export async function proxy(m, { url, pairCode, project }) {
+let signing;
+const signed = (url, pairCode) =>
+  (signing ??= (async () => {
+    access ??= await signIn(url, await pairCode());
+    session ??= await open(url);
+  })().finally(() => (signing = null)));
+/** Done ahead of time, because the sign-in is the slow part of the first request. */
+export const prepare = (url, pairCode) => signed(url, pairCode).catch(() => {});
+export async function proxy(m, { url, pairCode, project, branch, workspace }) {
   try {
     if (m.project) await project(m.project);
+    if (m.ref || m.make) await branch(m.ref, m.make);
+    if (m.work) {
+      const rpc = JSON.parse(Buffer.from(m.body, "base64"));
+      const a = rpc.params.arguments,
+        w = await workspace(m.work);
+      a.workspaceStrategy = w;
+      if (m.work.folder?.length > 1 && a.message)
+        a.message = a.message.replaceAll(m.work.folder.replace(/[\\/]+$/, ""), w.worktreePath);
+      /* the parent named its own folder; here that is this one */ m.body = Buffer.from(
+        JSON.stringify(rpc),
+      ).toString("base64");
+    }
     const headers = { ...m.headers };
     if (m.path === "/mcp") {
-      access ??= await signIn(url, await pairCode());
-      session ??= await open(url);
+      if (!session) await signed(url, pairCode);
       Object.assign(headers, { authorization: `Bearer ${access}`, "mcp-session-id": session });
     }
     const r = await fetch(url + m.path, {
@@ -99,6 +118,30 @@ export async function proxy(m, { url, pairCode, project }) {
       body: Buffer.from(await r.arrayBuffer()).toString("base64"),
     };
   } catch (e) {
+    const rpc = m.path === "/mcp" && JSON.parse(Buffer.from(m.body, "base64"));
+    if (rpc?.id !== undefined)
+      return {
+        status: 200,
+        headers: { "content-type": "application/json" },
+        body: Buffer.from(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: rpc.id,
+            result: {
+              isError: true,
+              content: [
+                {
+                  type: "text",
+                  text: JSON.stringify({
+                    code: "invalid_request",
+                    message: String(e.message).slice(0, 400),
+                  }),
+                },
+              ],
+            },
+          }),
+        ).toString("base64"),
+      };
     return {
       status: 502,
       headers: { "content-type": "text/plain" },

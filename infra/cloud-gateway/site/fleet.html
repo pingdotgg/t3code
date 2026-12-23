@@ -305,6 +305,115 @@
           margin: 0;
         }
       }
+      .options {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+        gap: 12px;
+        align-items: start;
+      }
+      .fold > summary {
+        font-size: 15px;
+        font-weight: 600;
+        margin: 24px 0 10px;
+        cursor: pointer;
+      }
+      .opt details {
+        grid-column: 1 / -1;
+      }
+      .more > summary {
+        color: var(--soft);
+        cursor: pointer;
+        padding: 10px 0;
+      }
+      .options fieldset {
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        background: var(--card);
+        padding: 12px 14px 4px;
+        margin: 0;
+        min-width: 0;
+      }
+      .options legend {
+        float: left;
+        width: 100%;
+        font-weight: 600;
+        padding: 0;
+      }
+      .options legend + * {
+        clear: both;
+      }
+      .opt {
+        padding: 10px 0;
+        border-bottom: 1px solid var(--line);
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 4px 12px;
+        align-items: center;
+      }
+      .opt:last-child {
+        border: 0;
+      }
+      .opt small,
+      .opt .wide {
+        grid-column: 1 / -1;
+      }
+      .opt small {
+        color: var(--soft);
+      }
+      .opt .wide {
+        display: flex;
+        gap: 8px;
+      }
+      .opt .wide input {
+        flex: 1;
+        min-width: 0;
+      }
+      .opt .is {
+        font-size: 13px;
+        display: inline-flex;
+        gap: 6px;
+        align-items: center;
+      }
+      .opt .is::before {
+        content: "";
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--warn);
+      }
+      .opt .is.good::before {
+        background: var(--good);
+      }
+      input[role="switch"] {
+        appearance: none;
+        width: 42px;
+        height: 24px;
+        border-radius: 12px;
+        padding: 0;
+        background: var(--line);
+        position: relative;
+        cursor: pointer;
+        margin: 0;
+      }
+      input[role="switch"]::after {
+        content: "";
+        position: absolute;
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        background: #fff;
+        top: 2px;
+        left: 2px;
+        transition: left 0.12s;
+        box-shadow: 0 1px 2px #0004;
+      }
+      input[role="switch"]:checked {
+        background: var(--blue);
+        border-color: var(--blue);
+      }
+      input[role="switch"]:checked::after {
+        left: 20px;
+      }
     </style>
   </head>
   <body>
@@ -325,6 +434,11 @@
         <h2>Your accounts</h2>
         <p class="soft">Kept encrypted in your own gateway. Machines never see them.</p>
         <div class="boxes" id="accounts"></div>
+        <h2>Options</h2>
+        <p class="soft">
+          Everything works without touching these. Changes take effect straight away.
+        </p>
+        <div id="options" class="options"></div>
         <section class="tiles" id="tiles" aria-label="Summary"></section>
         <h2>Machines</h2>
         <div class="boxes" id="boxes"></div>
@@ -344,25 +458,33 @@
             <tbody id="threads"></tbody>
           </table>
         </div>
-        <h2>Settings</h2>
-        <p class="soft">Changes take effect straight away.</p>
-        <div class="knobs" id="knobs"></div>
-        <h2>SSH</h2>
-        <p class="soft">
-          Machines have no open port. SSH travels through the gateway, on the connection the machine
-          dialled out.
-        </p>
-        <pre id="sshhow"></pre>
-        <label
-          >Public keys that may sign in, one per line<textarea
-            id="keys"
-            spellcheck="false"
-            placeholder="ssh-ed25519 AAAA…"
-          ></textarea>
-        </label>
-        <p><button id="savekeys">Save keys</button></p>
-        <h2>What happened</h2>
-        <pre id="log"></pre>
+        <details class="fold">
+          <summary>Fine tuning</summary>
+          <p class="soft">
+            Already set to values that tested well. Changes take effect straight away.
+          </p>
+          <div class="knobs" id="knobs"></div>
+        </details>
+        <details class="fold" id="ssh">
+          <summary>SSH</summary>
+          <p class="soft">
+            Machines have no open port. SSH travels through the gateway, on the connection the
+            machine dialled out.
+          </p>
+          <pre id="sshhow"></pre>
+          <label
+            >Public keys that may sign in, one per line<textarea
+              id="keys"
+              spellcheck="false"
+              placeholder="ssh-ed25519 AAAA…"
+            ></textarea>
+          </label>
+          <p><button id="savekeys">Save keys</button></p>
+        </details>
+        <details class="fold">
+          <summary>What happened</summary>
+          <pre id="log"></pre>
+        </details>
       </div>
       <p id="note" role="status"></p>
     </main>
@@ -457,7 +579,7 @@
             .map((x) => {
               const on = x.state === "up",
                 mine = s.slots.filter((t) => t.box === x.name);
-              return `<div class="box"><div class="row"><b>${esc(x.name)}</b>${state(x.state)}</div><div class="soft">${esc(x.type)} · ${esc(x.vm ?? "no VM yet")} · since ${ago(x.since, s.now)}${on && x.heardMsAgo != null ? ` · heard ${Math.round(x.heardMsAgo / 1000)}s ago` : ""}</div>${on && x.cpu != null ? meter("CPU", x.cpu, 1, `${Math.round(x.cpu * 100)}% of ${x.cpus} cores`) + meter("Memory", x.memUsedMb, x.memTotalMb, `${mb(x.memUsedMb)} of ${mb(x.memTotalMb)}`) : ""}<p>${mine.length ? mine.map((t) => `${esc(t.spare ? "Spare, ready for a new thread" : (t.title ?? (t.thread ? t.name : "Receiving a thread")))}${t.working ? " (working)" : ""}`).join("<br>") : '<span class="soft">No threads here</span>'}</p><div class="row wrap">${on ? `<button data-box="${esc(x.name)}" data-do="ssh">SSH</button><button data-box="${esc(x.name)}" data-do="sleep">Sleep</button><button data-box="${esc(x.name)}" data-do="lose">Replace</button>` : x.state === "kept" ? `<button data-box="${esc(x.name)}" data-do="delete">Delete</button>` : x.state === "asleep" ? `<button data-box="${esc(x.name)}" data-do="wake">Wake</button><button data-box="${esc(x.name)}" data-do="delete">Delete</button>` : ""}</div></div>`;
+              return `<div class="box"><div class="row"><b>${esc(x.name)}</b>${state(x.state)}</div><div class="soft">${esc(x.type)} · ${esc(x.vm ?? "no VM yet")} · since ${ago(x.since, s.now)}${on && x.heardMsAgo != null ? ` · heard ${Math.round(x.heardMsAgo / 1000)}s ago` : ""}</div>${on && x.cpu != null ? meter("CPU", x.cpu, 1, `${Math.round(x.cpu * 100)}% of ${x.cpus} cores`) + meter("Memory", x.memUsedMb, x.memTotalMb, `${mb(x.memUsedMb)} of ${mb(x.memTotalMb)}`) : ""}${on && x.net ? `<p class="soft">${x.net.error ? `Not on your network: ${esc(x.net.error)}` : `On your network as ${esc(x.net.name)}`}</p>` : ""}<p>${mine.length ? mine.map((t) => `${esc(t.spare ? "Spare, ready for a new thread" : (t.title ?? (t.thread ? t.name : "Receiving a thread")))}${t.working ? " (working)" : ""}`).join("<br>") : '<span class="soft">No threads here</span>'}</p><div class="row wrap">${on ? `<button data-box="${esc(x.name)}" data-do="ssh">SSH</button><button data-box="${esc(x.name)}" data-do="sleep">Sleep</button><button data-box="${esc(x.name)}" data-do="lose">Replace</button>` : x.state === "kept" ? `<button data-box="${esc(x.name)}" data-do="delete">Delete</button>` : x.state === "asleep" ? `<button data-box="${esc(x.name)}" data-do="wake">Wake</button><button data-box="${esc(x.name)}" data-do="delete">Delete</button>` : ""}</div></div>`;
             })
             .join("") || '<p class="soft">No machines. One starts when a thread needs it.</p>';
         $("threads").innerHTML =
@@ -484,6 +606,83 @@
             )
             .join("");
       }
+      let optionsDrawn;
+      async function options(list) {
+        const all = list ?? (await get("options")),
+          now = Object.fromEntries(all.map((o) => [o.id, o.value])),
+          shown = all.filter(
+            (o) =>
+              !o.when ||
+              Object.entries(o.when).every(([k, v]) => (v === "*" ? !!now[k] : now[k] === v)),
+          ),
+          groups = [...new Set(shown.map((o) => o.group))],
+          same = JSON.stringify(all);
+        if (same === optionsDrawn) return;
+        if (
+          document.activeElement?.closest("#options") &&
+          document.activeElement.matches("input:not([role=switch])")
+        )
+          return;
+        const field = (o) => {
+          const id = `o-${o.id}`;
+          if (o.kind === "switch")
+            return `<label for="${id}">${esc(o.title)}</label><input id="${id}" type="checkbox" role="switch" data-opt="${o.id}"${o.value ? " checked" : ""}>`;
+          if (o.kind === "choice")
+            return `<label for="${id}">${esc(o.title)}</label><select id="${id}" data-opt="${o.id}">${Object.entries(
+              o.values,
+            )
+              .map(
+                ([v, t]) =>
+                  `<option value="${v}"${v === o.value ? " selected" : ""}>${esc(t)}</option>`,
+              )
+              .join("")}</select>`;
+          if (o.kind === "secret" && o.set)
+            return `<span>${esc(o.title)}</span><button data-forget="${o.id}">Remove</button>`;
+          return `<label for="${id}">${esc(o.title)}</label><span></span><form class="wide" data-save="${o.id}"><input id="${id}" ${o.kind === "secret" ? 'type="password" autocomplete="off"' : `type="text" value="${esc(o.value)}" placeholder="${esc(o.place ?? "")}"`}><button>Save</button></form>`;
+        };
+        const line = (o) =>
+            `<div class="opt">${field(o)}${o.kind === "secret" && o.set ? '<span class="is good">Saved</span>' : ""}${o.state ? `<span class="is${o.state.ok ? " good" : ""}">${esc(o.state.text)}</span>` : ""}<small>${esc(o.help)}${o.link && !o.set ? ` <a href="${o.link}" target="_blank" rel="noreferrer">Get one</a>` : ""}</small></div>`,
+          open = new Set([...document.querySelectorAll(".more[open]")].map((d) => d.dataset.more));
+        optionsDrawn = same;
+        $("options").innerHTML = groups
+          .map((g) => {
+            const mine = shown.filter((o) => o.group === g),
+              more = mine.filter((o) => o.more);
+            return `<fieldset><legend>${esc(g)}</legend>${mine
+              .filter((o) => !o.more)
+              .map(line)
+              .join(
+                "",
+              )}${more.length ? `<details class="more" data-more="${esc(g)}"${open.has(g) ? " open" : ""}><summary>More</summary>${more.map(line).join("")}</details>` : ""}</fieldset>`;
+          })
+          .join("");
+      }
+      const choose = async (id, value) => {
+        const r = await post("options", { id, value });
+        if (!r.error) {
+          document.activeElement?.blur();
+          options(r);
+        } else if (id) {
+          optionsDrawn = null;
+          options();
+        }
+        return r;
+      };
+      document.addEventListener("change", (e) => {
+        const id = e.target.dataset?.opt;
+        if (id) choose(id, e.target.role === "switch" ? e.target.checked : e.target.value);
+      });
+      document.addEventListener("submit", (e) => {
+        const id = e.target.dataset?.save;
+        if (id) {
+          e.preventDefault();
+          choose(id, e.target.querySelector("input").value);
+        }
+      });
+      document.addEventListener("click", (e) => {
+        const id = e.target.dataset?.forget;
+        if (id && confirm("Remove this key?")) choose(id, "");
+      });
       async function accounts() {
         const a = await get("account"),
           b = a.boat,
@@ -517,6 +716,7 @@
             accountsShown = true;
             accounts();
           }
+          options();
           draw(s);
           $("log").textContent = l
             .reverse()
@@ -553,6 +753,7 @@
           r = e.target.closest("tr.open");
         if (b?.dataset.do === "ssh") {
           const c = $("sshhow");
+          $("ssh").open = true;
           c.scrollIntoView({ block: "center" });
           c.textContent = how(b.dataset.box);
         } else if (b?.dataset.do) {

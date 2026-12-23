@@ -44,6 +44,7 @@ export const Admin = {
           memTotalMb: load.memTotalMb ?? null,
           diskFreeMb: load.diskFreeMb ?? null,
           dollarsPerHour: DOLLARS_PER_HOUR[b.type],
+          net: this.get(`net:${b.name}`) ?? null,
         };
       });
       const slots = this.q("select * from slots").map((s) => {
@@ -67,7 +68,7 @@ export const Admin = {
           title: row?.title ?? null,
           project: names[s.project]?.title ?? null,
           model: row?.modelSelection?.model ?? null,
-          working: this.unfinished(s.name) > 0,
+          working: this.working(s.name) > 0,
           quietSince: s.quiet,
           memMb: s.state === "up" ? (live?.memMb ?? null) : 0,
           cpuSeconds: live ? Math.round(live.cpuMs / 1000) : null,
@@ -128,13 +129,14 @@ export const Admin = {
         clients: this.ctx.getWebSockets("client").length,
         modelRelay: this.ctx.getWebSockets("relay").some((w) => w.readyState === 1)
           ? "connected"
-          : this.env.ANTHROPIC_API_KEY
+          : this.option("models") === "keys"
             ? "api key"
             : "off",
         projects: Object.values(names),
       };
     }
     if (what === "account") return body ? this.connect(body) : this.account();
+    if (what === "options") return body ? this.setOption(body) : this.options();
     if (what === "disconnect") {
       if (
         body.name === "boat" &&
@@ -234,7 +236,11 @@ export const Admin = {
       }
     }
     // ---- for tests and repairs, behind the same sign-in ----
-    if (what === "setup") return { builder: await this.setup() };
+    if (what === "setup") return { builder: await this.setup(1, body?.as) };
+    if (what === "config")
+      return body?.config
+        ? (this.set("config", body.config), this.tellConfig(), { ok: true })
+        : this.get("config");
     if (what === "messages") {
       const h = this.history(a.thread) ?? [],
         all = new Map((h[0]?.projection?.messages ?? []).map((m) => [m.id, m]));
