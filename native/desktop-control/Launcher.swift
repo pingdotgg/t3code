@@ -585,6 +585,13 @@ final class Launcher: NSObject, NSTextViewDelegate {
   }()
   private let shadowView = GlassShadowView()
 
+  /// Just below the pill's left end, in global top-left points: where a reply in words hangs.
+  var replyAnchor: CGPoint {
+    let frame = panel.frame
+    let primaryHeight = NSScreen.screens.first?.frame.height ?? frame.maxY
+    return CGPoint(x: frame.minX + 4, y: primaryHeight - frame.minY - 6)
+  }
+
   private lazy var panel: KeyPanel = {
     let panel = KeyPanel(
       contentRect: NSRect(x: 0, y: 0, width: 240, height: Self.compactHeight),
@@ -867,7 +874,9 @@ final class Launcher: NSObject, NSTextViewDelegate {
     blossom.setState(voice: listening, thinking: false, speech: 0)
     guard panel.isVisible else { return }
     layout()
-    if !composing && !listening && answer.isEmpty { fadeOut(after: 2.5) }
+    // An answer in the pill's line needs time to be read; a bare "Done" does not.
+    let answered = !["Done", "Stopped", "Failed", ""].contains(word)
+    if !composing && !listening && answer.isEmpty { fadeOut(after: answered ? 10 : 2.5) }
   }
 
   func problem(_ text: String) {
@@ -941,7 +950,11 @@ final class Launcher: NSObject, NSTextViewDelegate {
     let big = composing
     let done = !working && status == "Done"
     let stopped = !working && status == "Stopped"
-    let shownStatus = listening && !composing && heardText.isEmpty ? "Listening…" : listening ? heardText : status
+    // While listening, the pill still shows what it is working on or its answer until new words arrive.
+    let saysSomething = !status.isEmpty && !done && !stopped
+    let shownStatus =
+      listening && !composing && heardText.isEmpty
+      ? (saysSomething ? status : "Listening…") : listening ? heardText : status
     let font = big ? Self.composerFont : Self.font
     func width(_ text: String) -> CGFloat {
       text.isEmpty ? 0 : ceil((text as NSString).size(withAttributes: [.font: font]).width) + 8

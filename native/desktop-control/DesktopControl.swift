@@ -511,6 +511,11 @@ func handle(_ line: String) async {
     let text = request["text"] as? String ?? ""
     onMain { launcher.agentAnswered(text) }
     answer([:])
+  case "answer":
+    let name = request["name"] as? String ?? "answer"
+    let text = request["text"] as? String ?? ""
+    onMain { inkEngine.answer(text, name: name, below: launcher.replyAnchor) }
+    answer([:])
   case "voice":
     let careful = request["careful"] as? Bool ?? false
     onMain { launcher.carefulVoice = careful }

@@ -39,6 +39,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as ServerConfig from "../config.ts";
 import * as ClickFinder from "./ClickFinder.ts";
+import { ANSWER_CALLOUT, pillTitle } from "./PillAnswer.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -245,8 +246,13 @@ export class MacHelper extends Context.Service<
       working: boolean,
       text: string,
     ) => Effect.Effect<void, DesktopControlUnavailableError>;
-    /** The agent's answer so far, shown on screen under the pill; empty clears it. */
+    /** The answer card under the pill, which Tandem now only clears (empty), as Skydive has none. */
     readonly reply: (text: string) => Effect.Effect<void, DesktopControlUnavailableError>;
+    /**
+     * The agent's reply in words: into its open `answer` callout, else a white bubble below the
+     * pill, grown in place as words arrive. Empty takes it away.
+     */
+    readonly answer: (text: string) => Effect.Effect<void, DesktopControlUnavailableError>;
     /** Whether the pill waits for finished sentences before it sends speech. */
     readonly voice: (careful: boolean) => Effect.Effect<void, DesktopControlUnavailableError>;
   }
@@ -291,29 +297,29 @@ export class Turns extends Context.Service<
 const WAITING_REPLY = "…";
 const isWaiting = (text: string) => ["…", "..."].includes(text.trim());
 
-// The agent sees only the text, so it says where the request came from and what to reach for.
-// Readability comes first: a glass card beside the thing asked about, never over it.
-const ON_SCREEN =
-  ' When I ask about something specific on screen, show the answer on screen beside it instead of only under the pill: `callout X Y W H "answer" id answer`, where X Y W H is the box around the thing it is about, in screenshot pixels. Tandem puts the words on a readable glass card next to that box without covering it, and a new `id answer` callout replaces the last one. Keep it to a sentence or two. Then reply under the pill with only a short title of a few words, not the answer again. A short reply to a general question stays under the pill only.';
+// The rules open a pill thread and return with each turn's first desktop call (so a compacted
+// context gets them back), never with every utterance: copies grow the conversation and blur with speech.
+const ON_SCREEN = ` To answer about one thing in words, you can first draw \`callout X Y W H "…" id ${ANSWER_CALLOUT}\` beside it (X Y W H: the box around it, in screenshot pixels), then reply: your reply streams into that card.`;
 
-// Speech can arrive in pieces; with careful voice on, an unfinished piece gets no answer at all.
-const fromPill = (text: string, patient: boolean, answerOnScreen = false) =>
-  `[Said or typed in the Tandem pill on my Mac, about what's on my screen. Look with desktop_observe and act with desktop_act.${
+const pillRules = (patient: boolean, answerOnScreen: boolean) =>
+  `[Tandem rules for messages from the Tandem pill on my Mac, about what's on my screen. Use desktop_observe and desktop_act when needed.${
     patient
-      ? ` When I speak, this is live speech-to-text from my microphone: words can be misheard (names especially), so read for what I most likely meant; fillers like "um" are left in; and one request can reach you as several messages while I'm still talking, each continuing the ones before. Start on your best guess at what I mean right away and keep going; when more arrives, adjust or drop what you started. Don't ask me to go on. If you can't make a reasonable guess yet, don't act: reply with only "${WAITING_REPLY}" and wait for the rest.`
+      ? ` I speak into the pill: read past likely transcription errors and fillers. A request can reach you in several messages while I'm still talking; start safe work as soon as my intent is clear and adjust when more arrives. If my intent isn't clear yet, reply only "${WAITING_REPLY}".`
       : ""
-  } Your reply is shown under the pill: when you did what I asked, reply only "Done." and don't describe it. Answer in a sentence or two only when I asked a question or you need something from me.${answerOnScreen ? ON_SCREEN : ""}]\n\n${text}`;
+  } Ask if my intent stays unclear. For actions, reply "Done." only after it worked; otherwise say briefly what remains. For a question about something on screen, call out the area (a callout, label or highlight near it, not covering controls) and answer in one or two sentences. The pill shows what you are working on; your reply in words shows in a white bubble below it. Leave useful results on screen, update or clear your marks when the subject changes, and never message anyone unless I asked.${answerOnScreen ? ON_SCREEN : ""}]`;
+
+const fromPill = (text: string, rules: string | undefined) =>
+  `${rules ?? "[From the Tandem pill.]"}\n\n${text}`;
 
 // Orchestration cannot take back a sent message, so the agent is told which request this replaces.
-const revisedFromPill = (text: string, patient: boolean, answerOnScreen: boolean) =>
+const revisedFromPill = (text: string, rules: string | undefined) =>
   fromPill(
     `[This replaces my last message from the pill, which was sent before I finished. Act on this one.]\n\n${text}`,
-    patient,
-    answerOnScreen,
+    rules,
   );
 
 const CLARIFY =
-  "[Nothing more came from the Tandem pill. If you still can't act on what I said, ask me in one short sentence for what you need; your question is shown under the pill. If you can act now, do.]";
+  "[Nothing more came from the Tandem pill. If you still can't act on what I said, ask me in one short sentence for what you need; your question shows below the pill. If you can act now, do.]";
 
 const makeTurns = Effect.fn("Turns.make")(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
@@ -328,10 +334,6 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
     unavailable(`The Hub could not ${what} the request from the pill.`);
   const patient = settings.getSettings.pipe(
     Effect.map((current) => current.desktopControlCarefulVoice),
-    Effect.orElseSucceed(() => false),
-  );
-  const answerOnScreen = settings.getSettings.pipe(
-    Effect.map((current) => current.tandemAnswerOnScreen),
     Effect.orElseSucceed(() => false),
   );
   // Pill threads work in the background: snoozed, so they never notify. Each message wakes one.
@@ -362,8 +364,6 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
     send: Effect.fn("Turns.send")(function* (threadId, text, revises) {
       const shell = yield* shellOf(threadId);
       if (shell === null) return yield* couldNot("send")();
-      const careful = yield* patient;
-      const onScreen = yield* answerOnScreen;
       const dispatch = Effect.fn("Turns.dispatch")(function* (mode: "auto" | "restart") {
         const id = yield* random.uuidV4();
         yield* threads.sendToThread({
@@ -371,10 +371,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
           commandId: CommandId.make(`desktop-pill:${id}`),
           threadId,
           messageId: MessageId.make(`${TANDEM_MESSAGE_ID_PREFIX}${id}`),
-          text:
-            revises === true
-              ? revisedFromPill(text, careful, onScreen)
-              : fromPill(text, careful, onScreen),
+          text: revises === true ? revisedFromPill(text, undefined) : fromPill(text, undefined),
           attachments: [],
           mode,
           createdBy: "user",
@@ -426,7 +423,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
           workspaceStrategy: { type: "root" },
           initialMessage: {
             messageId: MessageId.make(`${TANDEM_MESSAGE_ID_PREFIX}${id}`),
-            text: fromPill(text, careful, current?.tandemAnswerOnScreen === true),
+            text: fromPill(text, pillRules(careful, current?.tandemAnswerOnScreen === true)),
             attachments: [],
           },
           createdBy: "user",
@@ -664,6 +661,29 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   });
   // While the pill is open, its requests go to one thread (see onPrompt); closing it ends that.
   const session = yield* Ref.make<ThreadId | undefined>(undefined);
+  // What the pill says it is working on: the latest request, so a revision visibly replaces it.
+  const title = yield* Ref.make("");
+  // Threads the pill has spoken to, and the run each last had the Tandem rules in.
+  // "launched": the thread's first message carried the rules, so its first run has them already.
+  const pillThreads = yield* Ref.make(new Map<ThreadId, RunId | null | "launched" | undefined>());
+  const rulesFor = Effect.fn("DesktopControl.rulesFor")(function* (caller: Caller) {
+    const threadId = caller.threadId;
+    if (threadId === undefined) return {};
+    const seen = yield* Ref.get(pillThreads);
+    if (!seen.has(threadId)) return {};
+    const run = (yield* turns.current(threadId))?.run ?? null;
+    const last = seen.get(threadId);
+    if (last === run) return {};
+    yield* Ref.update(pillThreads, (all) => new Map(all).set(threadId, run));
+    if (last === "launched") return {};
+    const current = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
+    return {
+      tandemRules: pillRules(
+        current?.desktopControlCarefulVoice === true,
+        current?.tandemAnswerOnScreen === true,
+      ),
+    };
+  });
   // A turn that only waited for the rest of the request ends with nothing on the pill, not "Done".
   // If the rest doesn't come and the user has stopped talking, the agent is asked to clarify.
   const waiting = yield* Ref.make(new Set<ThreadId>());
@@ -684,7 +704,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       Effect.gen(function* () {
         if (threadId !== (yield* Ref.get(owner))) return;
         const word = FINISHED[status];
-        if (word === undefined) return yield* show(true, "Thinking");
+        if (word === undefined) return yield* show(true, (yield* Ref.get(title)) || "Thinking");
         const quiet = word === "Done" && (yield* Ref.get(waiting)).has(threadId);
         yield* show(false, quiet ? "" : word);
         if (quiet) yield* askLater(threadId);
@@ -693,10 +713,8 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     Effect.forkScoped,
   );
 
-  // While the pill is open, its requests go to one thread: the one using the desktop if it is
-  // running, else the session's. Closing the pill ends the session; the next request starts a thread.
-  // The session's answers show on screen under the pill, as they stream. Updates come in bursts;
-  // only the latest of each short window reaches the helper, which waits behind a running batch.
+  // As in Skydive there is no answer card: the session's reply in words streams into its open answer
+  // callout, else a bubble below the pill. Only the latest of each short window reaches the helper.
   const answered = yield* Ref.make("");
   yield* turns.answers.pipe(
     Stream.tap(({ threadId, text }) =>
@@ -715,16 +733,18 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     Stream.runForEach((batch) =>
       Effect.gen(function* () {
         const text = plainAnswer(batch.at(-1)?.text ?? "");
-        // "Done." and the like say nothing the pill's status doesn't; only words worth reading show.
-        if (wordCount(text) <= QUIET_REPLY_WORDS) return;
+        // "Done." and the like say nothing the action and the pill's status don't already.
+        if (isWaiting(text) || wordCount(text) <= QUIET_REPLY_WORDS) return;
         if ((yield* Ref.getAndSet(answered, text)) === text) return;
-        yield* helper.reply(text).pipe(Effect.ignore);
+        yield* helper.answer(text).pipe(Effect.ignore);
       }),
     ),
     Effect.forkScoped,
   );
   const onPrompt = Effect.fn("DesktopControl.onPrompt")(function* (text: string, revises: boolean) {
+    // The pill names the request it works on, so a revision visibly replaces the one before.
     yield* Ref.set(answered, "");
+    yield* Ref.set(title, pillTitle(text));
     const using = yield* Ref.get(owner);
     const running = using !== undefined && (yield* turns.current(using))?.running === true;
     const current = yield* Ref.get(session);
@@ -739,8 +759,11 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
           );
     const threadId = sent && target !== undefined ? target : yield* turns.launch(text, using);
     yield* Ref.set(session, threadId);
+    yield* Ref.update(pillThreads, (all) =>
+      all.has(threadId) ? all : new Map(all).set(threadId, sent ? undefined : "launched"),
+    );
     yield* Ref.set(owner, threadId);
-    yield* show(true, "Thinking");
+    yield* show(true, (yield* Ref.get(title)) || "Thinking");
   });
 
   const admit = Effect.fn("DesktopControl.admit")(function* (caller: Caller) {
@@ -993,6 +1016,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const py = (info.pointer.y - display.y) * size.scale;
     const onDisplay = px >= 0 && py >= 0 && px < size.width && py < size.height;
     return {
+      ...(yield* rulesFor(caller)),
       display: displayIndex,
       displays: info.displays.map((d, index) => ({
         index,
@@ -1223,9 +1247,11 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const all = parsed.lines.map(
       ({ line }, index): DesktopActLineResult => results[index] ?? { line, status: "skipped" },
     );
+    const rules = yield* rulesFor(caller);
     return stopped === undefined
-      ? { results: all }
+      ? { ...rules, results: all }
       : {
+          ...rules,
           results: all,
           stopped:
             stopped === "steer"
@@ -1449,6 +1475,8 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     request({ op: "status", working, text }, undefined).pipe(Effect.flatMap(done));
   const reply = (text: string) =>
     request({ op: "reply", text }, undefined).pipe(Effect.flatMap(done));
+  const answer = (text: string) =>
+    request({ op: "answer", name: ANSWER_CALLOUT, text }, undefined).pipe(Effect.flatMap(done));
   const voice = (careful: boolean) =>
     request({ op: "voice", careful }, Duration.seconds(10)).pipe(Effect.flatMap(done));
 
@@ -1463,6 +1491,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     openLauncher,
     status,
     reply,
+    answer,
     voice,
   });
 });
