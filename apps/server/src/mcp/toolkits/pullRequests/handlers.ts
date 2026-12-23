@@ -905,6 +905,8 @@ const make = Effect.gen(function* () {
   });
 
   const readSections = Effect.fn("PullRequestsToolkit.readSections")(function* (
+    thread: OrchestrationV2ThreadShell,
+    target: ResolvedTarget,
     ref: PullRequestRef,
     cwd: string,
     sections: ReadonlyArray<PullRequestReadSection>,
@@ -925,6 +927,7 @@ const make = Effect.gen(function* () {
     if (continuation && continuation.headSha !== detail.headSha) {
       return yield* new PullRequestCursorInvalidError({});
     }
+    yield* watches.observeChecks(thread, target, detail);
     const artifacts =
       wants("artifacts") || artifact !== undefined
         ? yield* readArtifacts(
@@ -1351,6 +1354,8 @@ const make = Effect.gen(function* () {
         return {
           ...identityOf(target),
           ...(yield* readSections(
+            thread,
+            target,
             ref,
             thread.worktreePath ?? project.workspaceRoot,
             sections,

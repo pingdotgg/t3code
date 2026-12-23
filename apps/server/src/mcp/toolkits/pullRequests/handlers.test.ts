@@ -219,12 +219,6 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       }),
     ),
     Layer.succeed(
-      PullRequestWatchService.PullRequestWatchService,
-      PullRequestWatchService.PullRequestWatchService.of({
-        setWatching: () => Effect.die("unused"),
-      }),
-    ),
-    Layer.succeed(
       ProjectService.ProjectService,
       ProjectService.ProjectService.of({
         ...realProjects,
@@ -331,6 +325,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
   const toolkit = yield* PullRequestsToolkit.pipe(
     Effect.provide(
       McpToolAccess.HandlersLayer.layer(PullRequestsHandlers.layer).pipe(
+        Layer.provide(PullRequestWatchService.layer),
         Layer.provide(layerDependencies),
       ),
     ),

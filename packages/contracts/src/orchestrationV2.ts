@@ -4262,6 +4262,14 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     /** A push may change the head. A CI rerun keeps it. */
     afterPush: Schema.optional(Schema.Literal(true)),
+    /** A PR read can see a short rerun entirely between watch sweeps. */
+    observed: Schema.optional(
+      Schema.Struct({
+        ...ThreadPullRequestKey.fields,
+        headSha: TrimmedNonEmptyString,
+        pending: Schema.Array(TrimmedNonEmptyString),
+      }),
+    ),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.pull-request-watch.sync"),
@@ -4275,6 +4283,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
      * makes the read's answer describe the old head, so the cleared answer stays.
      */
     checksPendingBefore: Schema.optional(Schema.Boolean),
+    owedChecksBefore: Schema.optional(Schema.Boolean),
     /** A second push can replace the first while checks are still unanswered. */
     pushedAtBefore: Schema.optional(IsoDateTime),
     /** With `watch: null`, the state the ended watch keeps instead of its last saved one. */
@@ -4287,6 +4296,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
           startedAt: IsoDateTime,
           watch: Schema.NullOr(ThreadPullRequestWatch),
           checksPendingBefore: Schema.optional(Schema.Boolean),
+          owedChecksBefore: Schema.optional(Schema.Boolean),
           pushedAtBefore: Schema.optional(IsoDateTime),
           endedWatch: Schema.optional(ThreadPullRequestWatch),
           includesRemarks: Schema.optional(Schema.Boolean),
