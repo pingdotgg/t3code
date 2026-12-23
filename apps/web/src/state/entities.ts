@@ -8,6 +8,7 @@ import type {
   EnvironmentProject,
   EnvironmentThread,
   EnvironmentThreadShell,
+  EnvironmentThreadOutline,
   EnvironmentThreadStructure,
   ThreadStructure,
   ThreadStructureVisibleTurnItem,
@@ -321,6 +322,51 @@ export function useQuietThreadProjection(
 ): EnvironmentThreadStructure | null {
   return useAtomValue(
     ref === null ? EMPTY_THREAD_PROJECTION_ATOM : environmentThreadDetails.quietThreadAtom(ref),
+  );
+}
+
+/** The structure without rows and nodes, held through tool starts and finishes; see ThreadOutline. */
+export function useThreadOutline(ref: ScopedThreadRef | null): EnvironmentThreadOutline | null {
+  return useAtomValue(
+    ref === null ? EMPTY_THREAD_PROJECTION_ATOM : environmentThreadDetails.threadOutlineAtom(ref),
+  );
+}
+
+const nullSelections = new WeakMap<object, Atom.Atom<unknown>>();
+
+function nullSelectionAtom<S, A>(select: (value: S) => A, empty: S): Atom.Atom<A> {
+  let atom = nullSelections.get(select);
+  if (atom === undefined) {
+    atom = Atom.make(() => select(empty));
+    nullSelections.set(select, atom);
+  }
+  return atom as Atom.Atom<A>;
+}
+
+/**
+ * One value read from the thread's structure, held while it stays equal: a tool start or finish
+ * that leaves it alone does not render the caller. `select` must keep its identity between renders.
+ */
+export function useThreadStructureValue<A>(
+  ref: ScopedThreadRef | null,
+  select: (structure: ThreadStructure | null) => A,
+): A {
+  return useAtomValue(
+    ref === null
+      ? nullSelectionAtom(select, null)
+      : environmentThreadDetails.structureValueAtom(ref, select),
+  );
+}
+
+/** As `useThreadStructureValue`, over the rows `useQuietThreadVisibleTurnItems` returns. */
+export function useQuietThreadVisibleTurnItemsValue<A>(
+  ref: ScopedThreadRef | null,
+  select: (rows: ReadonlyArray<ThreadStructureVisibleTurnItem>) => A,
+): A {
+  return useAtomValue(
+    ref === null
+      ? nullSelectionAtom(select, EMPTY_VISIBLE_TURN_ITEMS)
+      : environmentThreadDetails.quietVisibleTurnItemsValueAtom(ref, select),
   );
 }
 
