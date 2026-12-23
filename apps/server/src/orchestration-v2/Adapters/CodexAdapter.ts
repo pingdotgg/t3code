@@ -8821,6 +8821,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     const claimed = yield* turnTerminalizationPermit.withPermits(1)(
                       Effect.gen(function* () {
                         if (
+                          Deferred.isDoneUnsafe(stop) ||
                           (yield* Ref.get(activeTurns)).get(terminal.nativeTurnId) !== context ||
                           goalStops.has(nativeThreadId) ||
                           (yield* Ref.get(interruptingNativeTurns)).has(terminal.nativeTurnId)
@@ -8836,7 +8837,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                         return true;
                       }),
                     );
-                    if (!claimed) return;
+                    if (!claimed) {
+                      if (Deferred.isDoneUnsafe(stop)) {
+                        yield* finalizeCodexTurn({
+                          ...terminal,
+                          status: "interrupted",
+                          completedAt: yield* DateTime.now,
+                        });
+                      }
+                      return;
+                    }
                     // Notifications before the RPC response also take the terminalization permit.
                     yield* startNativeTurn(
                       {
@@ -10390,9 +10400,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               unloadingThreads.add(unloadInput.providerThread.id);
               // A retry ends here unless its turn/start is already sent. A sent one is a running
               // turn: it stays open until Codex confirms the unload, and when the unload fails.
+              const startSent =
+                (yield* Ref.get(pendingRootTurns)).get(nativeThreadId)?.startSent === true;
               for (const context of [
                 ...(yield* Ref.get(activeTurns)).values(),
-                turnContinuations.get(nativeThreadId)?.context,
+                startSent ? undefined : turnContinuations.get(nativeThreadId)?.context,
               ]) {
                 if (
                   context?.turnRetryStop !== undefined &&
@@ -10439,10 +10451,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               // Force stop can unload one thread while the shared session stays alive.
               // A stopped start can no longer register on this attachment.
               const retry = turnContinuations.get(nativeThreadId);
-              if (
-                retry?.context.turnRetryPending !== undefined &&
-                Deferred.isDoneUnsafe(retry.stop)
-              ) {
+              if (retry?.context.turnRetryPending !== undefined) {
+                yield* Deferred.fail(retry.stop, retryStopped);
                 yield* Deferred.fail(retry.unloaded, retryStopped);
                 yield* Deferred.await(retry.context.turnRetryPending);
               }
