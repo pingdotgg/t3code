@@ -12,6 +12,31 @@ import {
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
 
+const DRIVER_FAMILY: Readonly<Record<string, WrappedFamily>> = {
+  claudeAgent: "claude",
+  codex: "codex",
+  antigravity: "gemini",
+  cursor: "cursor",
+  opencode: "opencode",
+  kiro: "kiro",
+  muse: "muse",
+  pi: "pi",
+  fx: "fx",
+};
+
+export function wrappedFamilyOf(driver: string | null, model: string): WrappedFamily {
+  if (/claude/i.test(model)) return "claude";
+  if (/gemini/i.test(model)) return "gemini";
+  if (/gpt|codex/i.test(model)) return "codex";
+  if (/grok/i.test(model)) return "cursor";
+  if (/muse/i.test(model)) return "muse";
+  return (driver !== null && DRIVER_FAMILY[driver]) || "other";
+}
+
+/** "Claude Opus 5.5" and "Gemini 3.8 Flash (High)" are "Opus 5.5" and "Gemini 3.8 Flash" here. */
+export const wrappedModelName = (name: string) =>
+  name.replace(/^Claude /u, "").replace(/ \((?:Minimal|Low|Medium|High|Max)\)$/u, "");
+
 /** How much time one bar covers. Most people are new, so short histories use weeks or days. */
 export type WrappedUnit = "month" | "week" | "day";
 

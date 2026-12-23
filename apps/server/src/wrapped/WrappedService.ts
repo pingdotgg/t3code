@@ -1,15 +1,10 @@
-import {
-  WrappedFamily,
-  type WrappedHistory,
-  type WrappedModel,
-  WrappedReadError,
-} from "@t3tools/contracts";
+import { type WrappedHistory, type WrappedModel, WrappedReadError } from "@t3tools/contracts";
 import { readOnly } from "@t3tools/shared/nodeSqliteClient";
 import { COMPARED_FROM, WRAPPED_FROM, WRAPPED_UNTIL } from "@t3tools/shared/wrappedEveryone";
+import { wrappedFamilyOf } from "@t3tools/shared/wrappedReport";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -46,19 +41,6 @@ interface TaskRow {
   readonly toDriver: string | null;
   readonly toModel: string | null;
 }
-
-const isWrappedFamily = Schema.is(WrappedFamily);
-
-const familyOf = (driver: string | null, slug: string): WrappedFamily => {
-  if (/claude/i.test(slug)) return "claude";
-  if (/gemini/i.test(slug)) return "gemini";
-  if (/gpt|codex/i.test(slug)) return "codex";
-  if (/grok/i.test(slug)) return "cursor";
-  if (/muse/i.test(slug)) return "muse";
-  if (driver === "claudeAgent") return "claude";
-  if (driver === "antigravity") return "gemini";
-  return isWrappedFamily(driver) ? driver : "other";
-};
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -157,7 +139,7 @@ const make = Effect.gen(function* () {
       const known = modelIndexes.get(named.name);
       if (known !== undefined) return known;
       modelIndexes.set(named.name, models.length);
-      return models.push({ name: named.name, family: familyOf(driver, named.slug) }) - 1;
+      return models.push({ name: named.name, family: wrappedFamilyOf(driver, named.slug) }) - 1;
     };
 
     return {
@@ -170,7 +152,10 @@ const make = Effect.gen(function* () {
         return {
           t: thread(row.threadId),
           at: Date.parse(row.sentAt),
-          f: named === undefined ? familyOf(row.driver, row.model ?? "") : models[named]!.family,
+          f:
+            named === undefined
+              ? wrappedFamilyOf(row.driver, row.model ?? "")
+              : models[named]!.family,
           // A thread without stored runs only knows the last model it used.
           ...(row.runId === null || named === undefined ? {} : { m: named }),
           ...(row.source === "mobile" ? { phone: 1 } : {}),

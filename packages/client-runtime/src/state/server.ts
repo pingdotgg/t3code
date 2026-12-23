@@ -60,6 +60,7 @@ import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
 import { sameData } from "./sameData.ts";
+import { readWrappedThreadHistory } from "./wrappedThreadHistory.ts";
 import {
   allWorkflowRunNodes,
   groupWorkflowRuns,
@@ -1821,6 +1822,14 @@ export function createServerEnvironmentAtoms<R, E>(
     wrappedHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:wrapped-history",
       tag: WS_METHODS.serverGetWrappedHistory,
+      execute: (input) =>
+        request(WS_METHODS.serverGetWrappedHistory, input).pipe(
+          Effect.catchCauseIf(
+            (cause) => isUnknownRequestTag(cause),
+            (cause) =>
+              readWrappedThreadHistory().pipe(Effect.catchCause(() => Effect.failCause(cause))),
+          ),
+        ),
     }),
     resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:resource-telemetry",
