@@ -125,7 +125,11 @@ import {
   desktopNetworkAccessStateAtom,
   refreshDesktopNetworkAccessState,
 } from "~/state/desktopNetworkAccess";
-import { desktopWslAccessStateAtom, refreshDesktopWslState } from "~/state/desktopWslState";
+import {
+  desktopWslAccessStateAtom,
+  refreshDesktopWslState,
+  setDesktopWslState,
+} from "~/state/desktopWslState";
 import { useDesktopUpdateState } from "~/state/desktopUpdate";
 import {
   type EnvironmentPresentation,
@@ -880,11 +884,10 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       return;
     setIsUpdatingWslBackend(true);
     setDesktopWslMutationError(null);
-    const settled = await settlePromise(async () => {
-      await apply();
-      refreshDesktopWslState();
-    });
-    if (settled._tag === "Failure") {
+    const settled = await settlePromise(apply);
+    if (settled._tag === "Success") {
+      setDesktopWslState(settled.value);
+    } else {
       const error = Cause.squash(settled.cause);
       const message =
         error instanceof Error
@@ -970,7 +973,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     if (change.kind === "disable") {
       void applyWslSettingChange(async () => {
         const next = await desktopBridge.setWslBackendEnabled(false);
-        if (change.wasWslOnly) {
+        if (next.wslOnly) {
           return await desktopBridge.setWslOnly(false);
         }
         return next;

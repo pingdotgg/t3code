@@ -44,6 +44,7 @@ const { registry, phaseAtoms, configAtoms, runAttachmentUploadCycle, uploadCache
 );
 
 vi.mock("app-t3uikit", () => ({ T3UIKit: vi.fn() }));
+vi.mock("nitro-ui-core", () => ({ Platform: { OS: "ios" } }));
 vi.mock("./preferences.ts", () => ({
   readPreferences: () => ({ resizeImageAttachments: true }),
 }));

@@ -107,6 +107,8 @@ export function ChoiceRow(props: {
   readonly description?: string;
   readonly selected: boolean;
   readonly disabled?: boolean;
+  /** Drawn as disabled while it can still be pressed. */
+  readonly dimmed?: boolean;
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
@@ -114,7 +116,7 @@ export function ChoiceRow(props: {
     <RowBody
       title={props.title}
       {...(props.description === undefined ? {} : { description: props.description })}
-      {...(props.disabled === undefined ? {} : { disabled: props.disabled })}
+      disabled={props.disabled === true || props.dimmed === true}
       trailing={
         props.selected ? <Icon name="checkmark" size={17} color={theme.primaryText} /> : undefined
       }
