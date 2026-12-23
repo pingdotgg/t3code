@@ -437,7 +437,10 @@ function NameForm({
           <T context="verb, join a shared thread">Join</T>
         </Button>
         <p className="text-xs text-muted-foreground">
-          <T>The owner sees your name and approves each message before the agent gets it.</T>
+          <T>
+            The owner sees your name. Anything you send waits for the owner before the agent gets
+            it.
+          </T>
         </p>
       </form>
     </main>
@@ -446,7 +449,7 @@ function NameForm({
 
 /** The owner's timeline, read-only, with the guest's own messages and composer below it. */
 function GuestThread({
-  view: { shareId, title, expiresAt, messages, model },
+  view: { shareId, title, access, expiresAt, messages, model },
   projection,
   awaitingRowIds,
   historyControls,
@@ -507,7 +510,13 @@ function GuestThread({
           >
             {({ scrollToEnd }) => (
               <div className={cn(LANE, "shrink-0 pb-4")}>
-                <GuestComposer shareId={shareId} model={model} onSent={scrollToEnd} />
+                {access === "view" ? (
+                  <p className="rounded-xl border border-border/80 bg-card/50 px-3.5 py-2.5 text-center text-xs text-muted-foreground">
+                    <T>You can watch this thread. The owner has not let you send messages.</T>
+                  </p>
+                ) : (
+                  <GuestComposer shareId={shareId} model={model} onSent={scrollToEnd} />
+                )}
               </div>
             )}
           </ReadOnlyThreadTimeline>
