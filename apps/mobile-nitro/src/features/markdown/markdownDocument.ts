@@ -1047,14 +1047,12 @@ function markdownForAndroid(markdown: string): string {
     if (node.type === "image") {
       edits.push({ start, end, content: source.slice(start, end).replace(/\\&/g, "&") });
     } else if (node.type === "link" && source[start] === "[") {
-      const image = holdsImage(node);
       const words = plainText(node).replace(/\s+/g, " ").trim();
-      const labelEnd = node.children.at(-1)?.position?.end.offset ?? start + 1;
-      const destination = source.slice(labelEnd, end);
-      // A named Markdown link stays as written; a converted `<a>` has its address in `<>`.
-      if (words && !image && !destination.startsWith("](<")) return;
       // An image without a name leaves the address, and a link with nothing in it goes.
-      const label = (words || (image ? node.url : "")).replace(/[\\[\]`|]/g, "\\$&");
+      const label = (words || (holdsImage(node) ? node.url : "")).replace(/[\\[\]`|]/g, "\\$&");
+      // The parsed label ends before the indent or quote marker of a "]" on its own line.
+      const labelEnd = node.children.at(-1)?.position?.end.offset ?? start + 1;
+      const destination = source.slice(source.indexOf("](", labelEnd), end);
       const content = label && `[${label}${destination.replace(/\\&|&amp;/g, "&")}`;
       edits.push({ start, end, content });
     } else if ("children" in node) node.children.forEach(visit);
