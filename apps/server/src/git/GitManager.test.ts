@@ -109,7 +109,10 @@ interface FakeProviderScenario {
   prListByRepository?: Record<string, ReadonlyArray<FakeChangeRequest>>;
   defaultBranch?: string;
   pullRequest?: FakeChangeRequest;
-  repositoryCloneUrls?: Record<string, { url: string; sshUrl: string }>;
+  repositoryCloneUrls?: Record<
+    string,
+    { url: string; sshUrl: string; forkedFrom?: ReadonlyArray<string> }
+  >;
   failWith?: string;
   failAfterCalls?: number;
   /** Check out the pull request head from its pull ref: fast-forward only unless forced. */
@@ -6331,22 +6334,21 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         originDir,
       );
 
-      const { manager } = yield* makeManager({
-        providerScenario: {
-          pullRequest: {
-            number: 123,
-            title: "App PR",
-            url: "https://github.com/acme/app/pull/123",
-            baseRefName: "main",
-            headRefName: "feature/pr-fork",
-            state: "open",
-            isCrossRepository: true,
-            headRepositoryNameWithOwner: "octocat/app",
-            headRepositoryOwnerLogin: "octocat",
-          },
-          repositoryCloneUrls: { "octocat/app": { url: forkDir, sshUrl: forkDir } },
+      const providerScenario = {
+        pullRequest: {
+          number: 123,
+          title: "App PR",
+          url: "https://github.com/acme/app/pull/123",
+          baseRefName: "main",
+          headRefName: "feature/pr-fork",
+          state: "open",
+          isCrossRepository: true,
+          headRepositoryNameWithOwner: "octocat/app",
+          headRepositoryOwnerLogin: "octocat",
         },
-      });
+        repositoryCloneUrls: { "octocat/app": { url: forkDir, sshUrl: forkDir } },
+      } satisfies FakeProviderScenario;
+      const { manager } = yield* makeManager({ providerScenario });
 
       const outcome = yield* preparePullRequestThread(manager, {
         cwd: repoDir,
@@ -6356,6 +6358,24 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
       expect(outcome._tag).toBe("Failure");
       expect((yield* runGit(repoDir, ["remote"])).stdout.trim()).toBe("origin");
+
+      // The same checkout is accepted once the host says it is a renamed fork of acme/app.
+      const url = "https://github.com/acme/unrelated";
+      const { manager: forkManager } = yield* makeManager({
+        providerScenario: {
+          ...providerScenario,
+          repositoryCloneUrls: {
+            ...providerScenario.repositoryCloneUrls,
+            "acme/unrelated": { url, sshUrl: url, forkedFrom: ["acme/app"] },
+          },
+        },
+      });
+      const prepared = yield* preparePullRequestThread(forkManager, {
+        cwd: repoDir,
+        reference: "https://github.com/acme/app/pull/123",
+        mode: "worktree",
+      });
+      expect(prepared.worktreePath).not.toBeNull();
     }),
   );
 

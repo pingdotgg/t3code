@@ -155,7 +155,7 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
             environmentId: params.environmentId,
             threadId: beginNewChatFromPullRequest({
               environmentId: params.environmentId,
-              projectId: params.projectId,
+              projectId: pr.projectId,
               pullRequestReference: pr.url,
             }).threadId,
           }

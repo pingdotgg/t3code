@@ -17,6 +17,7 @@ import * as Order from "effect/Order";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -4371,6 +4372,72 @@ export const make = Effect.gen(function* () {
     return { pullRequest };
   }, asUserAction);
 
+  // Reads can borrow any checkout on the host, but a checkout writes the PR's history into `cwd`.
+  const ensureCheckoutOfPullRequestRepository = Effect.fn(
+    "GitManager.ensureCheckoutOfPullRequestRepository",
+  )(function* (cwd: string, url: string) {
+    const link = sourceControlDefinitions.parseChangeRequestUrl(url)?.link;
+    const key = pullRequestRepositoryKey(url);
+    if (link === undefined || key === null) return;
+    const canonical = (value: string) =>
+      sourceControlDefinitions.canonicalRepositoryKey(value.toLowerCase());
+    const wanted = canonical(key);
+    const remotes = yield* gitCore.execute({
+      operation: "GitManager.preparePullRequestThread.remoteUrls",
+      cwd,
+      args: ["config", "-z", "--get-regexp", "^remote\\..*\\.url$"],
+      allowNonZeroExit: true,
+    });
+    const isRemote = remotes.stdout
+      .split("\u0000")
+      .some(
+        (entry) =>
+          canonical(
+            sourceControlDefinitions.repositoryKeyFromRemote(entry.slice(entry.indexOf("\n") + 1)),
+          ) === wanted,
+      );
+    if (isRemote) return;
+
+    // Only the primary remote: an earlier misplaced checkout can have added the PR's fork as another.
+    const { repositoryNameWithOwner: repository } = yield* resolveRemoteRepositoryContext(
+      cwd,
+      yield* gitCore.resolvePrimaryRemoteName(cwd).pipe(Effect.orElseSucceed(() => null)),
+    );
+    const provider = yield* sourceControlProvider(cwd);
+    const owner = yield* changeRequestProvider(cwd, url);
+    // Another forge's pull request belongs here only when this checkout is that repository's mirror.
+    if (
+      owner.kind !== provider.kind &&
+      repository?.toLowerCase() === link.repository.toLowerCase()
+    ) {
+      return;
+    }
+    // The host knows a renamed repository, an SSH alias, and whose fork a checkout is.
+    const found =
+      repository === null || owner.kind !== provider.kind
+        ? Result.succeed(null)
+        : yield* provider.getRepositoryCloneUrls({ cwd, repository }).pipe(Effect.result);
+    if (Result.isSuccess(found) && found.success !== null) {
+      const { nameWithOwner, forkedFrom, url: webUrl } = found.success;
+      const own = sourceControlDefinitions.repositoryKeyFromRemote(webUrl).toLowerCase();
+      if (canonical(own) === wanted) return;
+      if (
+        own.endsWith(`/${nameWithOwner.toLowerCase()}`) &&
+        forkedFrom?.some(
+          (from) => canonical(`${own.slice(0, -nameWithOwner.length)}${from}`) === wanted,
+        )
+      ) {
+        return;
+      }
+    }
+    return yield* new GitManagerError({
+      operation: "preparePullRequestThread",
+      cwd,
+      detail: `This project is not a checkout of ${link.repository}. Add a project for ${link.repository}, then check out pull request #${link.number} there.`,
+      ...(Result.isFailure(found) ? { cause: found.failure } : {}),
+    });
+  });
+
   const ensureNoTrackedChanges = Effect.fn("ensureNoTrackedChanges")(function* (
     cwd: string,
     pullRequestNumber: number,
@@ -4432,6 +4499,10 @@ export const make = Effect.gen(function* () {
         reference: normalizedReference,
       });
       const pullRequest = toResolvedPullRequest(pullRequestSummary);
+      // Any other reference is looked up in this checkout's own repository.
+      if (sourceControlDefinitions.parseChangeRequestUrl(normalizedReference) !== null) {
+        yield* ensureCheckoutOfPullRequestRepository(input.cwd, pullRequest.url);
+      }
 
       if (input.mode === "local") {
         yield* ensureNoTrackedChanges(input.cwd, pullRequest.number);

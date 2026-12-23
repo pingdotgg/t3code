@@ -30,6 +30,11 @@ export interface SourceControlProviderContext {
   readonly requestedHost?: string;
 }
 
+export interface SourceControlRepositoryLookup extends SourceControlRepositoryCloneUrls {
+  /** `nameWithOwner` of each repository this one is a fork of, as far as the host reports them. */
+  readonly forkedFrom?: ReadonlyArray<string>;
+}
+
 export interface SourceControlRefSelector {
   readonly refName: string;
   readonly owner?: string;
@@ -243,7 +248,7 @@ export class SourceControlProvider extends Context.Service<
       readonly repository: string;
       /** The host the repository is on. Without it, the checkout's host. */
       readonly host?: string;
-    }) => Effect.Effect<SourceControlRepositoryCloneUrls, SourceControlProviderError>;
+    }) => Effect.Effect<SourceControlRepositoryLookup, SourceControlProviderError>;
     readonly createRepository: (input: {
       readonly cwd: string;
       readonly repository: string;

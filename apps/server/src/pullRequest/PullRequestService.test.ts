@@ -1541,6 +1541,34 @@ it.effect("routes a hosted reference to another repository through a project on 
   }),
 );
 
+it.effect("names the renamed repository's checkout as the pull request's project", () =>
+  Effect.gen(function* () {
+    const service = yield* makeService({
+      projects: ["unrelated", "app", "web"].map((id) =>
+        project({ id, title: id, workspaceRoot: `/${id}`, repository: `acme/${id}` }),
+      ),
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: () =>
+            Effect.succeed({
+              ...hostedChangeRequest("Body"),
+              number: 7,
+              url: "https://github.com/acme/app/pull/7",
+            }),
+        }),
+      ],
+    });
+    const detail = yield* service.detail({
+      projectId: "web" as ProjectId,
+      host: "github.com",
+      repository: "old-org/app",
+      number: 7,
+    });
+    assert.strictEqual(detail.projectId, "app");
+    assert.strictEqual(detail.workspaceRoot, "/app");
+  }),
+);
+
 it.effect("routes Azure reads and writes through the requested organization's checkout", () =>
   Effect.gen(function* () {
     const seen: string[] = [];

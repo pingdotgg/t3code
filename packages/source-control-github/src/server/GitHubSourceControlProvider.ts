@@ -26,7 +26,6 @@ import {
   trimAsciiWhitespace,
   type ChangeRequest,
   type SourceControlProviderDiscoveryItem,
-  type SourceControlRepositoryCloneUrls,
 } from "@t3tools/contracts";
 import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -464,14 +463,24 @@ const RawRepositorySchema = Schema.Struct({
   html_url: TrimmedNonEmptyString,
   ssh_url: TrimmedNonEmptyString,
   default_branch: Schema.optional(Schema.NullOr(Schema.String)),
+  parent: Schema.optional(Schema.NullOr(Schema.Struct({ full_name: TrimmedNonEmptyString }))),
+  // The root of the fork network, which differs from the parent for a fork of a fork.
+  source: Schema.optional(Schema.NullOr(Schema.Struct({ full_name: TrimmedNonEmptyString }))),
 });
 const decodeRawRepository = decodeJsonResult(RawRepositorySchema);
 const decodeRepositoryId = decodeJsonResult(Schema.Struct({ id: Schema.Number }));
 
 function repositoryCloneUrls(
   raw: typeof RawRepositorySchema.Type,
-): SourceControlRepositoryCloneUrls {
-  return { nameWithOwner: raw.full_name, url: raw.html_url, sshUrl: raw.ssh_url };
+): SourceControlProvider.SourceControlRepositoryLookup {
+  return {
+    nameWithOwner: raw.full_name,
+    url: raw.html_url,
+    sshUrl: raw.ssh_url,
+    ...(raw.parent || raw.source
+      ? { forkedFrom: [raw.parent, raw.source].flatMap((from) => (from ? [from.full_name] : [])) }
+      : {}),
+  };
 }
 
 const decodeViewerLogin = decodeJsonResult(Schema.Struct({ login: TrimmedNonEmptyString }));

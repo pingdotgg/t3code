@@ -323,6 +323,7 @@ const isBitbucketApiError = Schema.is(BitbucketApiError);
 
 const RawBitbucketRepositorySchema = Schema.Struct({
   full_name: TrimmedNonEmptyString,
+  parent: Schema.optional(Schema.NullOr(Schema.Struct({ full_name: TrimmedNonEmptyString }))),
   links: Schema.Struct({
     html: Schema.optional(
       Schema.Struct({
@@ -403,7 +404,7 @@ export class BitbucketApi extends Context.Service<
       readonly cwd: string;
       readonly context?: SourceControlProvider.SourceControlProviderContext;
       readonly repository: string;
-    }) => Effect.Effect<SourceControlRepositoryCloneUrls, BitbucketApiError>;
+    }) => Effect.Effect<SourceControlProvider.SourceControlRepositoryLookup, BitbucketApiError>;
     readonly createRepository: (input: {
       readonly cwd: string;
       readonly repository: string;
@@ -514,7 +515,7 @@ function parseBitbucketRemoteUrl(remoteUrl: string): BitbucketRepositoryLocator 
 
 function normalizeRepositoryCloneUrls(
   raw: typeof RawBitbucketRepositorySchema.Type,
-): SourceControlRepositoryCloneUrls {
+): SourceControlProvider.SourceControlRepositoryLookup {
   const httpClone =
     raw.links.clone?.find((entry) => entry.name.toLowerCase() === "https")?.href ??
     raw.links.html?.href;
@@ -524,6 +525,7 @@ function normalizeRepositoryCloneUrls(
     nameWithOwner: raw.full_name,
     url: httpClone ?? raw.links.html?.href ?? raw.full_name,
     sshUrl: sshClone ?? httpClone ?? raw.full_name,
+    ...(raw.parent ? { forkedFrom: [raw.parent.full_name] } : {}),
   };
 }
 

@@ -125,7 +125,7 @@ export function usePullRequestThreads(
         ? scopedThreadKey(target.environmentId, ThreadId.make(thread.id))
         : createNewTaskDraft({
             environmentId: target.environmentId,
-            projectId: target.input.projectId,
+            projectId: pr.projectId,
           });
       if (!thread)
         updateComposerDraftSettings(draftKey, {
