@@ -15,7 +15,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { VoiceBridgeSnapshot, VoiceLiveSessionId } from "@t3tools/contracts/voiceBridge";
 import { Link } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, useGT, Var } from "gt-react";
 import {
   AudioLinesIcon,
