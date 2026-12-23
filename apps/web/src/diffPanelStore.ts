@@ -52,6 +52,8 @@ interface DiffPanelStoreState {
   branchBaseRefByThreadKey: Record<string, string | null>;
   /** A tracked repository the Git scopes read instead of the thread's folder. */
   gitRepositoryPathByThreadKey: Record<string, string>;
+  /** The checkout DiffPanel last resolved, including a plain folder's unsaved first repository. */
+  lastDisplayedGitRepositoryPathByThreadKey: Record<string, string | null>;
   selectGitScope: (ref: ScopedThreadRef, scope: "branch" | "unstaged") => void;
   selectDefaultScope: (ref: ScopedThreadRef) => void;
   setDefaultScope: (scope: DiffPanelDefaultScope) => void;
@@ -62,6 +64,7 @@ interface DiffPanelStoreState {
   /** Records the checkout the commit came from; null is the thread's folder. */
   selectCommit: (ref: ScopedThreadRef, sha: string, repositoryPath: string | null) => void;
   selectGitRepository: (ref: ScopedThreadRef, repositoryPath: string | null) => void;
+  setLastDisplayedGitRepositoryPath: (ref: ScopedThreadRef, repositoryPath: string | null) => void;
   reconcileTurnSelection: (ref: ScopedThreadRef, availableTurnIds: ReadonlyArray<RunId>) => void;
   removeThread: (ref: ScopedThreadRef) => void;
 }
@@ -119,6 +122,7 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
       defaultScope: "branch",
       branchBaseRefByThreadKey: {},
       gitRepositoryPathByThreadKey: {},
+      lastDisplayedGitRepositoryPathByThreadKey: {},
       selectGitScope: (ref, scope) => set((state) => withScope(state, ref, scope)),
       selectDefaultScope: (ref) => set((state) => withScope(state, ref, state.defaultScope)),
       setDefaultScope: (defaultScope) => set({ defaultScope }),
@@ -210,6 +214,19 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
             repositoryPath,
           ),
         })),
+      setLastDisplayedGitRepositoryPath: (ref, repositoryPath) =>
+        set((state) => {
+          const threadKey = scopedThreadKey(ref);
+          if (state.lastDisplayedGitRepositoryPathByThreadKey[threadKey] === repositoryPath) {
+            return state;
+          }
+          return {
+            lastDisplayedGitRepositoryPathByThreadKey: {
+              ...state.lastDisplayedGitRepositoryPathByThreadKey,
+              [threadKey]: repositoryPath,
+            },
+          };
+        }),
       reconcileTurnSelection: (ref, availableTurnIds) => {
         const state = get();
         const threadKey = scopedThreadKey(ref);
@@ -233,7 +250,8 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
           if (
             !(threadKey in state.byThreadKey) &&
             !(threadKey in state.branchBaseRefByThreadKey) &&
-            !(threadKey in state.gitRepositoryPathByThreadKey)
+            !(threadKey in state.gitRepositoryPathByThreadKey) &&
+            !(threadKey in state.lastDisplayedGitRepositoryPathByThreadKey)
           ) {
             return state;
           }
@@ -242,7 +260,14 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
             state.branchBaseRefByThreadKey;
           const { [threadKey]: _removedRepository, ...gitRepositoryPathByThreadKey } =
             state.gitRepositoryPathByThreadKey;
-          return { byThreadKey, branchBaseRefByThreadKey, gitRepositoryPathByThreadKey };
+          const { [threadKey]: _removedDisplayed, ...lastDisplayedGitRepositoryPathByThreadKey } =
+            state.lastDisplayedGitRepositoryPathByThreadKey;
+          return {
+            byThreadKey,
+            branchBaseRefByThreadKey,
+            gitRepositoryPathByThreadKey,
+            lastDisplayedGitRepositoryPathByThreadKey,
+          };
         }),
     }),
     {
@@ -256,6 +281,7 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
         defaultScope: state.defaultScope,
         branchBaseRefByThreadKey: state.branchBaseRefByThreadKey,
         gitRepositoryPathByThreadKey: state.gitRepositoryPathByThreadKey,
+        lastDisplayedGitRepositoryPathByThreadKey: state.lastDisplayedGitRepositoryPathByThreadKey,
       }),
     },
   ),
@@ -349,6 +375,17 @@ export function selectThreadDisplayedGitRepositoryPath(
   const threadKey = scopedThreadKey(ref);
   return threadKey in state.displayedGitRepositoryPathByThreadKey
     ? state.displayedGitRepositoryPathByThreadKey[threadKey]
+    : undefined;
+}
+
+export function selectThreadLastDisplayedGitRepositoryPath(
+  state: Pick<DiffPanelStoreState, "lastDisplayedGitRepositoryPathByThreadKey">,
+  ref: ScopedThreadRef | null | undefined,
+): string | null | undefined {
+  if (!ref) return undefined;
+  const threadKey = scopedThreadKey(ref);
+  return threadKey in state.lastDisplayedGitRepositoryPathByThreadKey
+    ? state.lastDisplayedGitRepositoryPathByThreadKey[threadKey]
     : undefined;
 }
 

@@ -7,6 +7,7 @@ import {
   resolveToolCallDiffTarget,
   selectThreadDiffPanelSelection,
   selectThreadGitRepositoryPath,
+  selectThreadLastDisplayedGitRepositoryPath,
   useDiffPanelSessionStore,
   useDiffPanelStore,
 } from "./diffPanelStore";
@@ -21,6 +22,7 @@ describe("diffPanelStore", () => {
       defaultScope: "branch",
       branchBaseRefByThreadKey: {},
       gitRepositoryPathByThreadKey: {},
+      lastDisplayedGitRepositoryPathByThreadKey: {},
     });
     useDiffPanelSessionStore.setState({
       collapsedFileKeysByScopeKey: {},
@@ -178,6 +180,19 @@ describe("diffPanelStore", () => {
     store.selectGitRepository(other, "/work/api");
     store.removeThread(other);
     expect(repository(other)).toBeNull();
+  });
+
+  it("keeps the checkout DiffPanel last resolved across a reload", () => {
+    const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
+    const store = useDiffPanelStore.getState();
+    store.setLastDisplayedGitRepositoryPath(ref, "/work/api");
+    expect(selectThreadLastDisplayedGitRepositoryPath(useDiffPanelStore.getState(), ref)).toBe(
+      "/work/api",
+    );
+    store.removeThread(ref);
+    expect(
+      selectThreadLastDisplayedGitRepositoryPath(useDiffPanelStore.getState(), ref),
+    ).toBeUndefined();
   });
 
   it("opens threads on the scope picked last and keeps a thread's base ref", () => {

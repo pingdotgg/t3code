@@ -23,6 +23,7 @@ import {
 import {
   selectThreadDisplayedGitRepositoryPath,
   selectThreadGitRepositoryPath,
+  selectThreadLastDisplayedGitRepositoryPath,
   useDiffPanelSessionStore,
   useDiffPanelStore,
 } from "../../diffPanelStore";
@@ -184,8 +185,18 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       useDiffPanelSessionStore.getState(),
       activeThreadRef,
     );
+    const lastDisplayedPath = selectThreadLastDisplayedGitRepositoryPath(store, activeThreadRef);
+    // Prefer the checkout on screen. A stale saved path can name a repository that left the list.
+    const currentPath =
+      displayedPath !== undefined
+        ? displayedPath
+        : lastDisplayedPath !== undefined
+          ? lastDisplayedPath
+          : savedPath;
+    const identityUnknown =
+      displayedPath === undefined && lastDisplayedPath === undefined && savedPath === null;
     // A plain folder can show its first repository without saving that path.
-    if ((savedPath ?? displayedPath ?? null) !== repositoryPath) {
+    if (!identityUnknown && currentPath !== repositoryPath) {
       store.selectBranchBaseRef(activeThreadRef, null);
     }
     store.selectGitRepository(activeThreadRef, repositoryPath);

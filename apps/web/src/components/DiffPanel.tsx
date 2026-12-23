@@ -453,6 +453,9 @@ export default function DiffPanel({
     useDiffPanelSessionStore
       .getState()
       .setDisplayedGitRepositoryPath(panelThreadRef, gitRepository?.repositoryPath ?? null);
+    useDiffPanelStore
+      .getState()
+      .setLastDisplayedGitRepositoryPath(panelThreadRef, gitRepository?.repositoryPath ?? null);
   }, [panelThreadRef, gitRepositoryResolving, gitRepository?.repositoryPath]);
   const gitCwd = gitRepositoryResolving ? null : (gitRepository?.cwd ?? activeCwd);
   const isGitRepo = threadFolderIsRepo || gitRepository !== null;
@@ -1293,13 +1296,13 @@ export default function DiffPanel({
   };
   const selectBranchBaseRef = (baseRef: string | null) => {
     if (!panelThreadRef) return;
-    // A plain folder starts on its first repository without saving that path. Record it with a
-    // custom base so reopening Changes on the same repository keeps the comparison.
+    // Record the checkout on screen with a custom base, including a plain folder's first
+    // repository and a fallback after the saved repository left the candidate list.
     if (
       baseRef !== null &&
-      gitRepositoryPath === null &&
       !threadFolderIsRepo &&
-      gitRepository !== null
+      gitRepository !== null &&
+      gitRepositoryPath !== gitRepository.repositoryPath
     ) {
       useDiffPanelStore
         .getState()
