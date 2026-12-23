@@ -327,6 +327,12 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         { key: "ctrl+shift+tab", command: "thread.previous", when: "isDesktop && !terminalFocus" },
       ];
       assert.deepEqual(yield* tabRulesAfterUpgrade([...saved, ...narrowed]), narrowed);
+
+      // A direction the user moved to another key keeps only that key.
+      const remapped: KeybindingRule = { key: "ctrl+alt+y", command: "thread.next" };
+      assert.deepEqual(yield* tabRulesAfterUpgrade([...saved, remapped]), [
+        { key: "ctrl+shift+tab", command: "thread.previous", when: "isDesktop" },
+      ]);
     }).pipe(Effect.provide(layerKeybindings())),
   );
 

@@ -107,6 +107,8 @@ function defaultKeybinding(command: KeybindingRule["command"], key: string): Key
 const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
   readonly id: string;
   readonly match: KeybindingRule;
+  /** Skips commands with any saved rule besides `match`, since the user changed those. */
+  readonly onlyStock?: true;
   readonly add?: KeybindingRule;
   readonly replaceWith?: KeybindingRule;
 }> = [
@@ -125,11 +127,13 @@ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
   {
     id: "thread.next:add-ctrl+tab",
     match: defaultKeybinding("thread.next", "mod+shift+]"),
+    onlyStock: true,
     add: defaultKeybinding("thread.next", "ctrl+tab"),
   },
   {
     id: "thread.previous:add-ctrl+shift+tab",
     match: defaultKeybinding("thread.previous", "mod+shift+["),
+    onlyStock: true,
     add: defaultKeybinding("thread.previous", "ctrl+shift+tab"),
   },
   {
@@ -506,16 +510,16 @@ const make = Effect.gen(function* () {
     return configState;
   });
 
-  const revalidateAndEmit = upsertSemaphore.withPermits(1)(
-    Effect.gen(function* () {
-      const previousState = yield* Ref.get(lastEmittedStateRef);
-      const configState = yield* reloadConfigState;
-      if (!(previousState && isSameKeybindingsConfigState(previousState, configState))) {
-        yield* emitChange(configState);
-      }
-      return configState;
-    }),
-  );
+  const reloadAndEmitIfChanged = Effect.gen(function* () {
+    const previousState = yield* Ref.get(lastEmittedStateRef);
+    const configState = yield* reloadConfigState;
+    if (!(previousState && isSameKeybindingsConfigState(previousState, configState))) {
+      yield* emitChange(configState);
+    }
+    return configState;
+  });
+
+  const revalidateAndEmit = upsertSemaphore.withPermits(1)(reloadAndEmitIfChanged);
 
   const syncDefaultKeybindingsOnStartup = upsertSemaphore.withPermits(1)(
     Effect.gen(function* () {
@@ -545,7 +549,6 @@ const make = Effect.gen(function* () {
             issues: runtimeConfig.issues,
           },
         );
-        yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);
         return;
       }
       const customConfig = runtimeConfig.keybindings;
@@ -575,17 +578,23 @@ const make = Effect.gen(function* () {
         }
         missingDefaults.push(defaultRule);
       }
-      const matchedDefaults = pendingLateDefaults.filter(({ match }) =>
-        customConfig.some((entry) => isSameKeybindingRule(entry, match)),
+      const matchedDefaults = pendingLateDefaults.filter(
+        ({ match, onlyStock }) =>
+          customConfig.some((entry) => isSameKeybindingRule(entry, match)) &&
+          !(
+            onlyStock &&
+            customConfig.some(
+              (entry) => entry.command === match.command && !isSameKeybindingRule(entry, match),
+            )
+          ),
       );
-      for (const { add, replaceWith } of matchedDefaults) {
+      for (const { add } of matchedDefaults) {
         if (
           add &&
           !customConfig.some(
             (entry) =>
               hasSameShortcutContext(entry, add) ||
-              // A skipped add also skips its replacement, so those only yield to a disabled rule.
-              isSameKeybindingRule(entry, { ...add, when: replaceWith ? "false" : entry.when }),
+              isSameKeybindingRule(entry, { ...add, when: "false" }),
           )
         ) {
           missingDefaults.push(add);
@@ -637,6 +646,7 @@ const make = Effect.gen(function* () {
             runtimeConfig.entries[index],
         );
         yield* writeConfigAtomically([...defaultsToAppend, ...updatedConfig]);
+        yield* reloadAndEmitIfChanged;
       }
       const settledLateDefaults = pendingLateDefaults.filter(
         (late) => !late.add || !skippedDefaults.includes(late.add),
@@ -647,7 +657,6 @@ const make = Effect.gen(function* () {
           ...settledLateDefaults.map((late) => late.id),
         ]);
       }
-      yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);
     }),
   );
 
@@ -778,7 +787,6 @@ const make = Effect.gen(function* () {
       yield* Ref.set(lastEmittedStateRef, initialState);
       // Its synced file writes can take tens of milliseconds; clients get what it adds as a change.
       yield* syncDefaultKeybindingsOnStartup.pipe(
-        Effect.andThen(revalidateAndEmit),
         Effect.ignoreCause({ log: true }),
         Effect.forkIn(watcherScope),
       );
