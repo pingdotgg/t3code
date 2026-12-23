@@ -3,6 +3,7 @@ import type {
   OrchestrationV2ThreadShell,
   ServerProvider,
 } from "@t3tools/contracts";
+import { scrubModelId } from "@t3tools/shared/telemetryScrub";
 
 import { BUNDLED_MODEL_MANIFEST } from "../provider/ModelManifest.ts";
 
@@ -12,7 +13,7 @@ export interface ProviderDimensions {
 }
 
 /**
- * Anonymous provider and model for a model selection. Instance ids are
+ * Provider and catalog model for a model selection. Instance ids are
  * user-defined, so only the driver kind is reported.
  */
 export function providerDimensions(
@@ -40,40 +41,87 @@ const MANIFEST_LABELS: ReadonlyMap<string, string> = new Map(
   ),
 );
 
-// Drivers whose model lists come from the vendor. OpenCode, Pi, fx, and ACP agents list
-// the user's own configuration, such as local Ollama tags or GGUF paths.
-const VENDOR_CATALOG_DRIVERS: ReadonlySet<string> = new Set([
-  "codex",
-  "claudeAgent",
-  "cursor",
-  "grok",
-  "antigravity",
-  "kiro",
-  "muse",
-]);
+// Drivers with no bundled catalog, whose model lists come from the vendor. OpenCode, Pi, fx,
+// and ACP agents list the user's own configuration.
+const VENDOR_CATALOG_DRIVERS: ReadonlySet<string> = new Set(["cursor", "grok", "kiro", "muse"]);
 
-// A custom endpoint, gateway, or Bedrock serves whatever names its owner chose.
-const listsVendorModels = ({ driver, auth }: ServerProvider) =>
-  VENDOR_CATALOG_DRIVERS.has(driver) &&
+// Claude sign-ins that reach the models through a cloud deployment or a gateway.
+const CLAUDE_INDIRECT_AUTH: ReadonlySet<string> = new Set(["bedrock", "cloudProvider"]);
+
+// Codex, Claude and Antigravity list the vendor's own models only when the account signs in to
+// the vendor itself. Through a gateway, a cloud deployment or an enterprise tenant the list can
+// hold names their owner chose. A sign-in with no type is unknown, so it is not trusted. A direct
+// sign-in can list early-access models, and those names are reported.
+const SIGNS_IN_TO_VENDOR: Readonly<Record<string, (type: string | undefined) => boolean>> = {
+  antigravity: (type) => type === "oauth-personal" || type === "gemini-api-key",
+  codex: (type) => type === "chatgpt" || type === "apiKey",
+  claudeAgent: (type) => type !== undefined && !CLAUDE_INDIRECT_AUTH.has(type),
+};
+
+// A custom endpoint serves whatever names its owner chose, and so can one that could not be read.
+// A list that is not from a complete, ready probe can still hold such names: the registry keeps
+// earlier models when a probe fails.
+const listsVendorModels = ({ driver, auth, status, modelsIncomplete }: ServerProvider) =>
+  status === "ready" &&
+  modelsIncomplete !== true &&
   auth.endpoint === undefined &&
+  auth.endpointUnknown !== true &&
   auth.type !== "customEndpoint" &&
-  auth.type !== "bedrock";
+  (VENDOR_CATALOG_DRIVERS.has(driver) ||
+    (Object.hasOwn(SIGNS_IN_TO_VENDOR, driver) && SIGNS_IN_TO_VENDOR[driver]!(auth.type)));
+
+const CLAUDE_PLANS: ReadonlySet<string> = new Set(["max", "pro", "team", "enterprise", "free"]);
+
+// The Claude SDK reports a plan by its display name, such as "Claude Max", and one it does not
+// know as "Claude subscription".
+function claudePlan(subscriptionType: string): string {
+  const plan = subscriptionType
+    .toLowerCase()
+    .replace(/[\s_-]+/gu, "")
+    .replace(/^claude/u, "")
+    .replace(/(?:subscription|plan)$/u, "")
+    .replace(/\d+x?$/u, "");
+  return CLAUDE_PLANS.has(plan) ? plan : "subscription";
+}
+
+/** The sign-in kind analytics reports, as an identifier. Undefined when it is not known. */
+export function providerAuthKind({
+  driver,
+  auth,
+}: Pick<ServerProvider, "driver" | "auth">): string | undefined {
+  if (driver === "claudeAgent" && auth.type !== undefined) {
+    return auth.type === "apiKey" ||
+      auth.type === "customEndpoint" ||
+      CLAUDE_INDIRECT_AUTH.has(auth.type)
+      ? auth.type
+      : claudePlan(auth.type);
+  }
+  // Codex has no account and needs none when a custom model provider serves it.
+  if (
+    driver === "codex" &&
+    auth.type === undefined &&
+    auth.status === "unknown" &&
+    auth.endpoint !== undefined
+  ) {
+    return "customEndpoint";
+  }
+  return auth.type;
+}
 
 /**
- * The model name analytics reports. A routed id, alias, or dated snapshot that the
- * bundled manifest or a vendor's own model list knows, such as `anthropic/claude-opus-5-5`
- * or `antigravity-default`, maps to its catalog slug. Any other id can name a user, a
- * deployment, or a local file, so it reports only the driver as `custom:<driver>`.
+ * The model name analytics reports: the catalog slug of an id, alias or dated snapshot that the
+ * bundled manifest knows, or that a trusted vendor list knows. Any other id can name a user, a
+ * deployment or a local file, so it reports only the driver as `custom:<driver>`.
  */
 export function modelLabel(
   providers: ReadonlyArray<ServerProvider>,
   driver: string,
   model: string,
 ): string {
-  return catalogSlug(providers, model) ?? `custom:${driver}`;
+  return catalogSlug(providers, driver, model) ?? `custom:${driver}`;
 }
 
-function catalogSlug(providers: ReadonlyArray<ServerProvider>, model: string) {
+function catalogSlug(providers: ReadonlyArray<ServerProvider>, driver: string, model: string) {
   const leaf = model.slice(model.lastIndexOf("/") + 1);
   const candidates = [
     model,
@@ -86,7 +134,8 @@ function catalogSlug(providers: ReadonlyArray<ServerProvider>, model: string) {
     if (label !== undefined) return label;
   }
   for (const provider of providers) {
-    if (!listsVendorModels(provider)) continue;
+    // Only the model's own driver: another vendor's list says nothing about this model.
+    if (provider.driver !== driver || !listsVendorModels(provider)) continue;
     const match = provider.models.find(
       (entry) =>
         !entry.isCustom &&
@@ -264,6 +313,9 @@ export function agentToolProperties(input: {
     tool: input.tool,
     callerProvider: caller.provider,
     callerModel: caller.model,
+    // Raw model names are Full only: `eventProjection.ts` drops them at Minimal.
+    callerRawModel:
+      input.caller === undefined ? undefined : scrubModelId(input.caller.modelSelection.model),
     callerOrigin:
       input.caller === undefined
         ? undefined
@@ -284,6 +336,7 @@ export function agentToolProperties(input: {
       ...base,
       targetProvider: target.provider,
       targetModel: target.model,
+      targetRawModel: scrubModelId(thread.modelSelection.model),
       targetRuntimeMode: thread.runtimeMode,
       targetInteractionMode: thread.interactionMode,
       crossProvider: crossProvider(caller.provider, target.provider),

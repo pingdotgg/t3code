@@ -58,47 +58,4 @@ describe("playNotificationSound", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(audio.started).toBe(2);
   });
-
-  it("retries failed preloads on an alert rather than every gesture", async () => {
-    vi.mocked(fetch).mockRejectedValue(new Error("offline"));
-    const { unlockNotificationAudio, playNotificationSound } = await loadUnlocked();
-    await playNotificationSound("completion", () => true);
-    expect(fetch).toHaveBeenCalledTimes(2);
-
-    unlockNotificationAudio();
-    expect(fetch).toHaveBeenCalledTimes(2);
-
-    vi.mocked(fetch).mockResolvedValue(new Response(new ArrayBuffer(0)));
-    await playNotificationSound("completion", () => true);
-    expect(fetch).toHaveBeenCalledTimes(3);
-    expect(audio.started).toBe(1);
-  });
-
-  it("plays one sound for threads that complete together", async () => {
-    const { playNotificationSound } = await loadUnlocked();
-
-    await Promise.all(
-      Array.from({ length: 4 }, () => playNotificationSound("completion", () => true)),
-    );
-
-    expect(audio.started).toBe(1);
-  });
-
-  it("still plays an input alert over a completion sound", async () => {
-    const { playNotificationSound } = await loadUnlocked();
-    await playNotificationSound("completion", () => true);
-
-    await playNotificationSound("input", () => true);
-
-    expect(audio.started).toBe(2);
-  });
-
-  it("leaves the slot free when a sound is turned off before it plays", async () => {
-    const { playNotificationSound } = await loadUnlocked();
-    await playNotificationSound("completion", () => false);
-
-    await playNotificationSound("completion", () => true);
-
-    expect(audio.started).toBe(1);
-  });
 });

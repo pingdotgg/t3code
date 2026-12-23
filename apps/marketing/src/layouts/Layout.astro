@@ -73,6 +73,9 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script is:inline>
+      document.documentElement.classList.add("js");
+    </script>
     <meta name="description" content={description} />
     {noindex ? <meta name="robots" content="noindex" /> : <link rel="canonical" href={canonicalUrl} />}
     <meta property="og:type" content="website" />
@@ -147,6 +150,7 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
               </details>
             )}
             <a class="nav-link" href="/docs">{t.docs}</a>
+            <a class="nav-link" href="https://app.t3.codes">{t.webApp}</a>
             <a class="nav-link" href={downloadHref}>{t.download}</a>
             <a
               class="nav-stars"
@@ -647,14 +651,41 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
   }
 
   @media (max-width: 820px) {
+    /* The apps disable page scripts in Legal, but WKWebView can still report scripting support. */
+    html:not(.js) .legal-document-page .nav {
+      display: none;
+    }
+
     .nav-inner,
     .footer-inner {
       padding-left: 20px;
       padding-right: 20px;
     }
 
-    .legal-document-page .nav {
+    .nav-inner {
+      gap: 8px;
+    }
+
+    .nav-right {
+      gap: 0;
+      flex-basis: 248px;
+      justify-content: space-between;
+    }
+
+    .nav-link,
+    .nav-stars {
+      padding: 0 5px;
+      line-height: 34px;
+    }
+
+    .nav-lang-current,
+    .nav-lang-chevron {
       display: none;
+    }
+
+    .nav-lang-trigger {
+      height: 34px;
+      padding: 0 8px;
     }
 
     /* The trigger sits near the left on narrow screens, so the menu opens rightward. */
@@ -682,25 +713,32 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
     }
   }
 
-  @media (max-width: 420px) {
-    .nav-inner {
-      gap: 12px;
-    }
-
-    .nav-lang-current,
-    .nav-lang-chevron {
-      display: none;
-    }
-
-    .nav-lang-trigger {
-      height: 34px;
-      padding: 0 8px;
+  /* With the star count in the row, 248px would squash the language button to nothing. */
+  @media (min-width: 601px) and (max-width: 820px) {
+    .nav-right {
+      flex-basis: auto;
+      gap: 8px;
     }
   }
 
-  /* No room beside Docs and Download; the footer still links GitHub. */
   @media (max-width: 600px) {
     .nav-stars {
+      display: none;
+    }
+  }
+
+  @media (max-width: 420px) {
+    .nav-inner {
+      padding-inline: 12px;
+    }
+
+    .nav-link {
+      font-size: 12px;
+    }
+  }
+
+  @media (max-width: 360px) {
+    .nav-brand-name {
       display: none;
     }
   }

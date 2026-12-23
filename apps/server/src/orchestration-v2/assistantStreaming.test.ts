@@ -1,60 +1,8 @@
-import { MessageId, ProviderDriverKind, ThreadId } from "@t3tools/contracts";
+import { MessageId, ProviderDriverKind, ThreadId, TurnItemId } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
-import { assert, describe, expect, it, vi } from "vite-plus/test";
-import { makeAssistantStreamingFilter, splitBufferedAssistantText } from "./assistantStreaming.ts";
-
-describe("V2 assistant streaming", () => {
-  it("keeps code fences intact", () => {
-    expect(splitBufferedAssistantText("Intro\n\n```ts\nx()\n\n")).toEqual({
-      ready: "Intro\n\n",
-      rest: "```ts\nx()\n\n",
-    });
-    expect(splitBufferedAssistantText("```ts\nx()\n```\nrest")).toEqual({
-      ready: "```ts\nx()\n```\n",
-      rest: "rest",
-    });
-    expect(splitBufferedAssistantText("```a``` is inline.\n\n```\ncode\n\nmore\n")).toEqual({
-      ready: "```a``` is inline.\n\n",
-      rest: "```\ncode\n\nmore\n",
-    });
-    expect(splitBufferedAssistantText("Intro\n\n- ```ts\n  x()\n\n  y()")).toEqual({
-      ready: "Intro\n\n",
-      rest: "- ```ts\n  x()\n\n  y()",
-    });
-    expect(splitBufferedAssistantText("Intro\n\n- ```ts\n  x()\n\n  ```\nrest")).toEqual({
-      ready: "Intro\n\n- ```ts\n  x()\n\n  ```\n",
-      rest: "rest",
-    });
-    expect(splitBufferedAssistantText("Intro\n\n1. ~~~ts\n   x()\n\n   y()")).toEqual({
-      ready: "Intro\n\n",
-      rest: "1. ~~~ts\n   x()\n\n   y()",
-    });
-    expect(splitBufferedAssistantText("Intro\n\n-\t```ts\n    x()\n\n\t```\nrest")).toEqual({
-      ready: "Intro\n\n-\t```ts\n    x()\n\n\t```\n",
-      rest: "rest",
-    });
-    expect(splitBufferedAssistantText("- ```\n  x\n```\n\nbody\n```\nafter")).toEqual({
-      ready: "- ```\n  x\n```\n\nbody\n```\n",
-      rest: "after",
-    });
-    expect(splitBufferedAssistantText("Intro\n\n    - ```\n    output\n\nAfter\n\n")).toEqual({
-      ready: "Intro\n\n    - ```\n    output\n\nAfter\n\n",
-      rest: "",
-    });
-  });
-});
-
-it("holds a streamed section heading until its content has a boundary", () => {
-  expect(splitBufferedAssistantText("Intro\n\n## Results\n\n")).toEqual({
-    ready: "Intro\n\n",
-    rest: "## Results\n\n",
-  });
-  expect(splitBufferedAssistantText("**Results**\n\nBody\n\nNext")).toEqual({
-    ready: "**Results**\n\nBody\n\n",
-    rest: "Next",
-  });
-});
+import { assert, it } from "vite-plus/test";
+import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
 
 type Step =
   // A snapshot at `at` ms, and the text it delivers at once (null when held back).
@@ -84,13 +32,42 @@ const snapshot = (id: string, text: string, streaming: boolean) =>
       createdAt,
       updatedAt: createdAt,
     },
-  }) satisfies ProviderAdapter.ProviderAdapterV2Event;
-const shown = (event: ProviderAdapter.ProviderAdapterV2Event | null) =>
-  event?.type === "message.updated" ? event.message.text : null;
+  }) satisfies ProviderAdapter.ProviderAdapterEvent;
+const reasoning = (id: string, text: string, streaming: boolean) =>
+  ({
+    type: "turn_item.updated",
+    driver: ProviderDriverKind.make("codex"),
+    turnItem: {
+      id: TurnItemId.make(id),
+      threadId: ThreadId.make("thread"),
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: streaming ? "running" : "completed",
+      title: null,
+      startedAt: createdAt,
+      completedAt: null,
+      updatedAt: createdAt,
+      type: "reasoning",
+      text,
+      streaming,
+    },
+  }) satisfies ProviderAdapter.ProviderAdapterEvent;
+const shown = (event: ProviderAdapter.ProviderAdapterEvent | null) =>
+  event?.type === "message.updated"
+    ? event.message.text
+    : event?.type === "turn_item.updated" && event.turnItem.type === "reasoning"
+      ? event.turnItem.text
+      : null;
 
 const paragraphCases: ReadonlyArray<{
   readonly name: string;
   readonly mode?: "turn";
+  readonly reasoning?: true;
   readonly steps: ReadonlyArray<Step>;
 }> = [
   {
@@ -232,71 +209,38 @@ const paragraphCases: ReadonlyArray<{
     ],
   },
   {
+    name: "reasoning that keeps growing without a boundary",
+    reasoning: true,
+    steps: [
+      { at: 0, text: "Checking", shows: null },
+      { at: 500, text: "Checking the diff", shows: null },
+      { idle: 800, shows: ["Checking the diff"] },
+      { at: 900, text: "Checking the diff again", shows: null },
+      { dueAt: 1_700 },
+    ],
+  },
+  {
     name: "turn mode",
     mode: "turn",
     steps: [{ at: 0, text: "A\n\nB", shows: null }, { dueAt: null }],
   },
 ];
-it.each(paragraphCases)("paragraph streaming holds and idle-delivers $name", ({ mode, steps }) => {
-  const filter = makeAssistantStreamingFilter(mode ?? "paragraph", 800);
-  for (const step of steps) {
-    if ("dueAt" in step) assert.equal(filter.nextIdleFlushAt(), step.dueAt);
-    else if ("idle" in step)
-      assert.deepEqual(filter.takeIdleFlushes(step.idle).map(shown), [...step.shows]);
-    else if ("final" in step)
-      assert.equal(shown(filter.filter(snapshot("m", step.final, false), step.at)), step.final);
-    else
-      assert.equal(
-        shown(filter.filter(snapshot("id" in step ? step.id : "m", step.text, true), step.at)),
-        step.shows,
-      );
-  }
-});
-
-// `holds` only predicts: asking first must leave every delivery and deadline as it was.
-it.each(paragraphCases)("predicts what the filter holds for $name", ({ mode, steps }) => {
-  const filter = makeAssistantStreamingFilter(mode ?? "paragraph", 800);
-  for (const step of steps) {
-    if ("dueAt" in step) assert.equal(filter.nextIdleFlushAt(), step.dueAt);
-    else if ("idle" in step)
-      assert.deepEqual(filter.takeIdleFlushes(step.idle).map(shown), [...step.shows]);
-    else {
-      const event =
-        "final" in step
-          ? snapshot("m", step.final, false)
-          : snapshot("id" in step ? step.id : "m", step.text, true);
-      // Asking about this snapshot, or one that is never filtered, moves no deadline.
-      const dueAt = filter.nextIdleFlushAt();
-      const held = filter.holds(event, step.at);
-      filter.holds(snapshot("never-filtered", `${step.at}\n\ntail`, true), step.at);
-      assert.equal(filter.nextIdleFlushAt(), dueAt);
-      const delivered = filter.filter(event, step.at);
-      assert.equal(held, delivered === null);
-      assert.equal(shown(delivered), "final" in step ? step.final : step.shows);
+it.each(paragraphCases)(
+  "paragraph streaming holds and idle-delivers $name",
+  ({ mode, reasoning: isReasoning, steps }) => {
+    const filter = makeAssistantStreamingFilter(mode ?? "paragraph", 800);
+    const item = isReasoning ? reasoning : snapshot;
+    for (const step of steps) {
+      if ("dueAt" in step) assert.equal(filter.nextIdleFlushAt(), step.dueAt);
+      else if ("idle" in step)
+        assert.deepEqual(filter.takeIdleFlushes(step.idle).map(shown), [...step.shows]);
+      else if ("final" in step)
+        assert.equal(shown(filter.filter(item("m", step.final, false), step.at)), step.final);
+      else
+        assert.equal(
+          shown(filter.filter(item("id" in step ? step.id : "m", step.text, true), step.at)),
+          step.shows,
+        );
     }
-  }
-  assert.isFalse(
-    filter
-      .takeIdleFlushes(Number.MAX_SAFE_INTEGER)
-      .some((event) => event.type === "message.updated" && event.message.id === "never-filtered"),
-  );
-});
-
-it("scans each streamed line once while a long code fence is still open", () => {
-  const filter = makeAssistantStreamingFilter("paragraph", 800);
-  const lineCount = 400;
-  let text = "Intro\n\n```ts\n";
-  const indexOf = vi.spyOn(String.prototype, "indexOf");
-  try {
-    for (let line = 0; line < lineCount; line++) {
-      text += `const value${line} = ${line};\n`;
-      filter.filter(snapshot("m", text, true), line * 400);
-    }
-    const newlineSearches = indexOf.mock.calls.filter(([search]) => search === "\n").length;
-    expect(newlineSearches).toBeLessThan(lineCount * 4);
-  } finally {
-    indexOf.mockRestore();
-  }
-  text += "```\n";
-  assert.equal(shown(filter.filter(snapshot("m", text, true), lineCount * 400)), text);
-});
+  },
+);

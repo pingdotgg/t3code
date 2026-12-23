@@ -3,6 +3,7 @@ import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 import { expect } from "e2e";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { T3_HOME } from "../e2e.config.ts";
@@ -95,6 +96,24 @@ test(
         ).toBeVisible();
       } finally {
         await app.screenshot("codex-provider-status-after-terminal-login");
+      }
+
+      await runPromise(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const home = path.join(T3_HOME, "fresh-codex-home");
+          yield* fs.rename(home, path.join(T3_HOME, "previous-codex-home"));
+          yield* fs.makeDirectory(home);
+        }),
+      );
+      const status = screen
+        .getByText(/^(?:Authenticated · OpenAI API Key|Not authenticated)$/)
+        .first();
+      try {
+        await expect.soft(status).toHaveText("Not authenticated");
+      } finally {
+        await app.screenshot("codex-provider-status-after-home-replacement");
       }
     } finally {
       await runPromise(

@@ -4,6 +4,7 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 
 import { maskMarkdownFrontmatter } from "./markdownFrontmatter.ts";
+import { markdownLinkDestinationScanner } from "./markdownLinks.ts";
 import { parseMarkdownWithMath } from "./markdownMath.ts";
 
 // About one screen of rendered Markdown; parsing costs up to ~40 ms per KB with tables and math.
@@ -25,6 +26,18 @@ const LIST_ITEM = /^( {0,3}(?:[-*+]|\d{1,9}[.)]))([ \t]+|(?=\r?$))/;
 const NESTED_LIST_MARKER = /([-*+]|\d{1,9}[.)])([ \t]+|(?=\r?$))/gy;
 const BLOCK_QUOTE = /^ {0,3}>/;
 const DISPLAY_MATH_OPEN = /^ {0,3}\$\$/;
+// Only as many `$` close this, but the scan below takes the first `$$`.
+const LONG_MATH_OPEN = /^ {0,3}\${3}/;
+const BRACKET_MATH_OPEN = /^ {0,3}\\\[[ \t]*\r?$/;
+// A bare quoted `$$` that closes display math leaves no paragraph for the next line to continue.
+const QUOTED_MATH_FENCE = /^ {0,3}\$\$[ \t]*\r?$/;
+// An unescaped `$$` ending the line closes display math; an escaped `\$$` does not.
+const DISPLAY_MATH_CLOSE = /(?:^|[^\\$]|\\\$)(?:\\\\)*\$\$[ \t]*\r?$/;
+// `$$x$$ text` is a paragraph that starts with inline math, not a display math block.
+const INLINE_MATH_LINE = /^ {0,3}(\${2,})[^$\r\n].*?(?<!\$)\1(?!\$)(?=[ \t]*[^ \t\r\n])/;
+// Text after the closing `$$` makes the preview render the lines since `$$` as a paragraph, not display math.
+// A run starts only after a non-`$` (or an escaped `$`), so a long `$` run is not retried at every offset.
+const INLINE_MATH_CLOSE = /(?:^|[^\\$]|\\\$)(?:\\\\)*\${2,}(?!\$)[ \t]*[^ \t\r\n]/;
 // CommonMark HTML blocks of types 1-5 and display math run past blank lines until their closer.
 const SPANNING_BLOCKS: ReadonlyArray<readonly [open: RegExp, close: RegExp]> = [
   [/^ {0,3}<(?:script|pre|style|textarea)(?=[ \t>]|\r?$)/i, /<\/(?:script|pre|style|textarea)>/i],
@@ -34,7 +47,13 @@ const SPANNING_BLOCKS: ReadonlyArray<readonly [open: RegExp, close: RegExp]> = [
   [/^ {0,3}<!\[CDATA\[/, /\]\]>/],
   [/^ {0,3}<![A-Za-z]/, />/],
   [DISPLAY_MATH_OPEN, /\$\$/],
+  [BRACKET_MATH_OPEN, /\\\][ \t]*\r?$/],
 ];
+// With math off, `$$` and `\[` are plain text.
+const TEXT_SPANNING_BLOCKS = SPANNING_BLOCKS.filter(
+  ([open]) => open !== DISPLAY_MATH_OPEN && open !== BRACKET_MATH_OPEN,
+);
+const spanningBlocks = (math: boolean) => (math ? SPANNING_BLOCKS : TEXT_SPANNING_BLOCKS);
 
 // CommonMark type-6 block tags start an HTML block even with trailing text or across lines.
 const HTML_BLOCK_TAG =
@@ -44,6 +63,11 @@ const INLINE_HTML_TAG =
 // CommonMark type-7 HTML blocks require a complete standalone open or closing tag on the line.
 const HTML_STANDALONE_TAG = new RegExp(`^ {0,3}${INLINE_HTML_TAG.source}[ \t]*\r?$`);
 const BLANK_LINE = /^[ \t]*\r?$/;
+// A tab after `>` is left in the content, so tab-indented quote lines never count as headings.
+const QUOTE_MARKERS = /^(?: {0,3}> ?)+/;
+const INDENTED_CODE = /^(?: {4}| {0,3}\t)/;
+const QUOTED_FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*\r?$/;
+const QUOTED_BLANK_LINE = /^(?: {0,3}>)+[ \t]*\r?$/;
 const closesAtBlankLine = (next: string) => BLANK_LINE.test(next);
 const neverCloses = () => false;
 const flowParser = unified().use(remarkParse).use(remarkGfm).freeze();
@@ -55,8 +79,10 @@ const MIN_FLOW_PARSE_COST = 512;
 const SETEXT_EQUALS = /^ {0,3}=+[ \t]*\r?$/;
 // A plain line in this position cannot be a table, link definition, or block opener.
 const PLAIN_PROSE = /^ {0,3}[\p{L}\p{N}][^|\r]*\r?$/u;
-// "inline-code" is a paragraph line that starts inside a code span opened on an earlier line.
-type FlowLineKind = "indented-code" | "paragraph" | "inline-code";
+// "inline-code" is a paragraph line that starts inside a code span opened on an earlier line,
+// "comment" a line that starts inside an HTML comment opened on an earlier one.
+// "code-end" is the last non-blank line of a code block nested in a list item or quote.
+type FlowLineKind = "indented-code" | "paragraph" | "inline-code" | "comment" | "code-end";
 
 /** Classifies candidate lines in ascending, 1-based order, with one parse budget per document. */
 export function markdownFlowLineLookup(source: string) {
@@ -107,12 +133,26 @@ function classifyFlowLines(source: string) {
       for (let line = position.start.line + 1; line <= position.end.line; line++) {
         kinds.set(line, "inline-code");
       }
+    } else if (node.type === "html" && position && node.value.startsWith("<!--")) {
+      for (let line = position.start.line + 1; line <= position.end.line; line++) {
+        kinds.set(line, "comment");
+      }
     } else if (node.type === "code" && position && i < topLevelCount) {
-      const first = source[(position.start.offset ?? 0) + bomOffset];
+      // From the line start, so a fence indented one to three spaces counts too.
+      const first = source[(position.start.offset ?? 0) - position.start.column + 1 + bomOffset];
       if (first !== " " && first !== "\t") continue;
       for (let line = position.start.line; line <= position.end.line; line++) {
         kinds.set(line, "indented-code");
       }
+    } else if (node.type === "code" && position) {
+      // Nested code ends on its last non-blank line, closer or not. A fence's first line opens it;
+      // an indented block's first line is already code.
+      const start = (position.start.offset ?? 0) + bomOffset;
+      const text = source.slice(start, (position.end.offset ?? 0) + bomOffset).trimEnd();
+      const last = position.start.line + text.split(/\r\n?|\n/u).length - 1;
+      const first = position.start.line + (source[start] === " " || source[start] === "\t" ? 0 : 1);
+      for (let at = first; at < last; at++) kinds.set(at, "indented-code");
+      kinds.set(last, "code-end");
     } else if ("children" in node) nodes.push(...node.children);
   }
   return kinds;
@@ -151,23 +191,37 @@ function openedWrappers(line: string): number {
   return opened;
 }
 
+// Every opener below starts with one of these after at most three spaces, so prose skips them.
+const CLOSER_MARKERS = new Set(["`", "~", "<", "$", "\\"]);
+const NON_PARAGRAPH_MARKERS = new Set([...CLOSER_MARKERS, "#", ">", "-", "*", "_"]);
+const THEMATIC_MARKERS = new Set(["-", "*", "_"]);
+
+function markerAfterIndent(text: string): string {
+  let i = 0;
+  while (i < 3 && text.charCodeAt(i) === 32) i++;
+  return text.charAt(i);
+}
+
 /** Whether `text` opens a block that ends a paragraph and is not one itself. */
-function opensNonParagraph(text: string): boolean {
+function opensNonParagraph(text: string, math: boolean): boolean {
+  if (!NON_PARAGRAPH_MARKERS.has(markerAfterIndent(text))) return false;
   return (
     ATX_HEADING.test(text) ||
     THEMATIC_BREAK.test(text) ||
     BLOCK_QUOTE.test(text) ||
     FENCE_OPEN.test(text) ||
     HTML_BLOCK_TAG.test(text) ||
-    SPANNING_BLOCKS.some(([open]) => open.test(text))
+    spanningBlocks(math).some(([open]) => open.test(text))
   );
 }
 
 /** Null means the block ends on this line. Undefined means no block opens. */
-function blockCloser(line: string): ((line: string) => boolean) | null | undefined {
+function blockCloser(line: string, math: boolean): ((line: string) => boolean) | null | undefined {
+  if (!CLOSER_MARKERS.has(markerAfterIndent(line))) return undefined;
   const fence = FENCE_OPEN.exec(line)?.[1];
   if (fence) {
     return (next) => {
+      if (markerAfterIndent(next) !== fence[0]) return false;
       const match = FENCE_OPEN.exec(next);
       const closer = match?.[1];
       return (
@@ -179,7 +233,7 @@ function blockCloser(line: string): ((line: string) => boolean) | null | undefin
       );
     };
   }
-  for (const [open, close] of SPANNING_BLOCKS) {
+  for (const [open, close] of spanningBlocks(math)) {
     const opener = open.exec(line)?.[0];
     if (opener === undefined) continue;
     return close.test(line.slice(opener.length)) ? null : (next) => close.test(next);
@@ -217,7 +271,8 @@ const LINK_TITLE_START = /^[ \t]*(["'(])/;
 // Definitions past this are not repeated into every piece; their parse cost would outweigh links.
 const SHARED_DEFINITIONS_MAX_CHARS = 16 * 1024;
 const SHARED_FOOTNOTES_MAX_CHARS = 64 * 1024;
-const FOOTNOTE_DEFINITION_START = /^ {0,3}\[\^((?:[^\s\\[\]]|\\.)+)\]:/;
+// Like micromark, labels end only at ASCII space, tab or line endings; other whitespace is part of them.
+const FOOTNOTE_DEFINITION_START = /^ {0,3}\[\^((?:[^ \t\n\r\\[\]]|\\[^\r\n])+)\]:/;
 const FOOTNOTE_CONTINUATION_INDENT = /^(?: {4}| {0,3}\t)/;
 // Quote and list markers before a line's content; a definition after them belongs to a container.
 const CONTAINER_MARKERS = /^(?: {0,3}(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])[ \t]+))+/;
@@ -265,23 +320,31 @@ function definitionLabel(
 const hasDefinitionLabel = (lines: readonly string[], start: number) =>
   definitionLabel(lines, start) !== undefined;
 
-function endsDefinitionRun(line: string) {
+function endsDefinitionRun(line: string, texDelimiters: boolean) {
   // The preview treats display math as a block even when plain Remark would consume its opener.
+  // Only web's renderer reads `\[` as math; mobile's md4c keeps it as a definition destination.
   return (
     BLANK_LINE.test(line) ||
+    BLOCK_QUOTE.test(line) ||
     ATX_HEADING.test(line) ||
     THEMATIC_BREAK.test(line) ||
     FENCE_OPEN.test(line) ||
-    DISPLAY_MATH_OPEN.test(line)
+    DISPLAY_MATH_OPEN.test(line) ||
+    (texDelimiters && BRACKET_MATH_OPEN.test(line))
   );
 }
 
-function findTitleEnd(lines: readonly string[], start: number, opener: RegExpExecArray) {
+function findTitleEnd(
+  lines: readonly string[],
+  start: number,
+  opener: RegExpExecArray,
+  texDelimiters: boolean,
+) {
   const closer = opener[1] === "(" ? ")" : opener[1];
   let column = opener[0].length;
   for (let index = start; index < lines.length; index++) {
     const line = lines[index]!;
-    if (endsDefinitionRun(line)) return;
+    if (endsDefinitionRun(line, texDelimiters)) return;
     for (; column < line.length; column++) {
       const char = line[column];
       if (char === closer) return BLANK_LINE.test(line.slice(column + 1)) ? index : undefined;
@@ -291,7 +354,7 @@ function findTitleEnd(lines: readonly string[], start: number, opener: RegExpExe
   }
 }
 
-function readLinkDefinitions(lines: readonly string[], start: number) {
+function readLinkDefinitions(lines: readonly string[], start: number, texDelimiters: boolean) {
   const definitions = new Map<number, { text?: string; end: number; identifier: string }>();
   let chars = lines[start]!.length;
   if (chars >= SHARED_DEFINITIONS_MAX_CHARS) return definitions;
@@ -299,7 +362,7 @@ function readLinkDefinitions(lines: readonly string[], start: number) {
   let capped = false;
   for (; end < lines.length; end++) {
     const line = lines[end]!;
-    if (endsDefinitionRun(line)) break;
+    if (endsDefinitionRun(line, texDelimiters)) break;
     chars += line.length + 1;
     if (chars >= SHARED_DEFINITIONS_MAX_CHARS) {
       capped = true;
@@ -332,7 +395,7 @@ function readLinkDefinitions(lines: readonly string[], start: number) {
     } else {
       const titleStart = definitions.get(start)!.end + 1;
       const opener = LINK_TITLE_START.exec(lines[titleStart]!)!;
-      const titleEnd = findTitleEnd(lines, titleStart, opener);
+      const titleEnd = findTitleEnd(lines, titleStart, opener, texDelimiters);
       if (titleEnd !== undefined && titleEnd >= end) {
         const full = definitionParser.parse(lines.slice(start, titleEnd + 1).join("\n"))
           .children[0];
@@ -345,21 +408,26 @@ function readLinkDefinitions(lines: readonly string[], start: number) {
   return definitions;
 }
 
-function isSpanningBlockOpen(line: string): boolean {
+function isSpanningBlockOpen(line: string, math: boolean): boolean {
   const firstChar = line.trimStart()[0];
-  if (firstChar !== "<" && firstChar !== "$") return false;
-  return SPANNING_BLOCKS.some(([open]) => open.test(line));
+  if (firstChar !== "<" && firstChar !== "$" && firstChar !== "\\") return false;
+  return spanningBlocks(math).some(([open]) => open.test(line));
 }
 
-/** Bullet markers whose content starts at `column`, nesting items past five columns. */
-function listItemPrefix(column: number): string {
+/** An empty list item whose content column is `column`, nesting bullets past eleven columns. */
+function emptyListItemOpener(column: number): string {
   let prefix = "";
   let remaining = column;
-  for (; remaining > 5; remaining -= 2) prefix += "- ";
-  return `${prefix}-${" ".repeat(remaining - 1)}`;
+  for (; remaining > 11; remaining -= 2) prefix += "- ";
+  // An empty item's content starts one column after its marker: `-` or `1.` through `100000000.`.
+  return remaining <= 2 ? `${prefix}-` : `${prefix}1${"0".repeat(remaining - 3)}.`;
 }
 
-function interruptsFootnoteDefinition(line: string): boolean {
+function interruptsFootnoteDefinition(
+  line: string,
+  math: boolean,
+  paragraphOpen: boolean,
+): boolean {
   return (
     (line.includes("[^") && FOOTNOTE_DEFINITION_START.test(line)) ||
     ATX_HEADING.test(line) ||
@@ -368,29 +436,14 @@ function interruptsFootnoteDefinition(line: string): boolean {
     FOOTNOTE_BLOCK_INTERRUPT.test(line) ||
     HTML_BLOCK_TAG.test(line) ||
     HTML_STANDALONE_TAG.test(line) ||
-    isSpanningBlockOpen(line)
+    // Inline `$$` math only continues a footnote lazily when a paragraph is open to take it.
+    (isSpanningBlockOpen(line, math) && !(paragraphOpen && INLINE_MATH_LINE.test(line)))
   );
 }
 
-/** End of a link destination's `)` from `start`, or -1 for titles and nested parentheses. */
-function linkDestinationEnd(text: string, start: number): number {
-  // Every scan stops at the next `(`, so the scans of one paragraph do not overlap.
-  let j = start;
-  if (text[j] === "<") {
-    for (j++; j < text.length && text[j] !== ">"; j++) {
-      if (text[j] === "<" || text[j] === "\n") return -1;
-      if (text[j] === "\\") j++;
-    }
-    return text[j + 1] === ")" ? j + 1 : -1;
-  }
-  for (; j < text.length; j++) {
-    const c = text[j]!;
-    if (c === ")") return j;
-    // Parsing turns NUL into U+FFFD, which a destination may contain.
-    if (c === "(" || /[\x01-\x20\x7f]/.test(c)) return -1;
-    if (c === "\\") j++;
-  }
-  return -1;
+function opensFootnoteParagraph(content: string, math: boolean): boolean {
+  const block = content.trimStart();
+  return block !== "" && !interruptsFootnoteDefinition(block, math, true);
 }
 
 // Mirrors micromark's normalizeIdentifier so chunks match footnotes exactly as one render would.
@@ -407,8 +460,15 @@ function readContainedFootnotes(lines: readonly string[], start: number) {
   const found = new Map<number, number>();
   let tree;
   try {
-    // Parse as the preview does, so quoted display math stays math.
-    tree = parseMarkdownWithMath(lines.join("\n"));
+    // Parse with math so quoted display math stays math, as in the preview. remark-math ends a
+    // note at `$$x$$ text`, which the preview keeps in it, so that line's first `$` is masked.
+    const parsed = lines.map((line) => {
+      const content = containedContent(line);
+      return INLINE_MATH_LINE.test(content)
+        ? line.slice(0, line.length - content.length) + content.replace("$", "x")
+        : line;
+    });
+    tree = parseMarkdownWithMath(parsed.join("\n"));
   } catch {
     // Deeply nested containers can exhaust the parser's stack; those definitions stay local.
     return found;
@@ -431,7 +491,7 @@ function readContainedFootnotes(lines: readonly string[], start: number) {
 
 // Quote, list and footnote openers before a line's content, so a nested definition label shows.
 const CONTAINED_PREFIX =
-  /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])|\[\^(?:[^\s\\[\]]|\\.)+\]:))*[ \t]*/;
+  /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])|\[\^(?:[^ \t\n\r\\[\]]|\\[^\r\n])+\]:))*[ \t]*/;
 const containedContent = (line: string) => line.slice(CONTAINED_PREFIX.exec(line)![0].length);
 // What could end or decode differently in an angle-bracket destination or a quoted title.
 const DEFINITION_LITERAL_ESCAPES = /[\\<>"&]/g;
@@ -476,13 +536,18 @@ function readContainedLinks(lines: readonly string[], start: number) {
   return found;
 }
 
-const TABLE_URI_AUTOLINK = /<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\x00-\x20<>]*>/y;
+const URI_AUTOLINK = /<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\x00-\x20\x7f<>]*>/y;
 const TABLE_EMAIL_AUTOLINK =
   /<[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*>/y;
 const TABLE_HTML_OPEN_TAG =
   /<[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:[^ \t"'=<>`]+|'[^']*'|"[^"]*"))?)*[ \t]*\/?>/y;
 const TABLE_HTML_CLOSE_TAG = /<\/[A-Za-z][A-Za-z0-9-]*[ \t]*>/y;
 const TABLE_HTML_DECLARATION = /<![A-Za-z][^>]*>/y;
+const INLINE_HTML_SPANS = [
+  ["<!--", "-->"],
+  ["<?", "?>"],
+  ["<![CDATA[", "]]>"],
+] as const;
 
 function isAsciiDigit(ch: string | undefined): boolean {
   return ch !== undefined && ch >= "0" && ch <= "9";
@@ -493,8 +558,14 @@ function isDollarMathCloser(
   after: string | undefined,
   openWhitespace: boolean,
 ): boolean {
+  if (before === "\r" || before === "\n") return false;
   if (isAsciiDigit(after)) return false;
-  if (before === "," && !openWhitespace && after !== undefined && !" \t.,;:)]}".includes(after)) {
+  if (
+    before === "," &&
+    !openWhitespace &&
+    after !== undefined &&
+    !" \t\r\n.,;:)]}".includes(after)
+  ) {
     return false;
   }
   const closeWhitespace = before === " " || before === "\t" || (before === "," && openWhitespace);
@@ -563,7 +634,7 @@ interface TableMathScanState {
   bracketFailedUntil: number;
 }
 
-function matchTableTexMathEnd(
+function matchTexMathEnd(
   text: string,
   start: number,
   next: "(" | "[",
@@ -639,7 +710,7 @@ function findTableRowLiteralRanges(text: string): ReadonlyArray<readonly [number
     if (ch === "\\") {
       const next = text[i + 1];
       if (next === "(" || next === "[") {
-        const closed = matchTableTexMathEnd(text, i, next, mathState);
+        const closed = matchTexMathEnd(text, i, next, mathState);
         if (closed !== -1) {
           i = closed;
           continue;
@@ -705,7 +776,7 @@ function findTableRowLiteralRanges(text: string): ReadonlyArray<readonly [number
           else unclosedCdata = true;
         }
       } else {
-        end = matchStickyAt(TABLE_URI_AUTOLINK, text, i);
+        end = matchStickyAt(URI_AUTOLINK, text, i);
         if (end === -1) end = matchStickyAt(TABLE_EMAIL_AUTOLINK, text, i);
         if (end === -1) end = matchStickyAt(TABLE_HTML_OPEN_TAG, text, i);
         if (end === -1) end = matchStickyAt(TABLE_HTML_CLOSE_TAG, text, i);
@@ -734,8 +805,16 @@ function findTableRowLiteralRanges(text: string): ReadonlyArray<readonly [number
   return ranges;
 }
 
-function splitTableCells(line: string): string[] {
+function splitTableCells(line: string, math: boolean): string[] {
   const trimmed = line.replace(/^[ \t]+|(?<![ \t\r])[ \t\r]+$/g, "");
+  const cells =
+    trimmed.includes("\\") || (math && trimmed.includes("$"))
+      ? scanTableCells(trimmed, math)
+      : trimmed.split("|");
+  return cells.slice(cells[0] === "" ? 1 : 0, cells.at(-1) === "" ? -1 : cells.length);
+}
+
+function scanTableCells(trimmed: string, math: boolean): string[] {
   const cells: string[] = [];
   let cellStart = 0;
   const mathState: TableMathScanState = {
@@ -756,8 +835,8 @@ function splitTableCells(line: string): string[] {
     const ch = trimmed[i];
     if (ch === "\\") {
       const next = trimmed[i + 1];
-      if ((next === "(" || next === "[") && !isInLiteralRange(i)) {
-        const closed = matchTableTexMathEnd(trimmed, i, next, mathState);
+      if (math && (next === "(" || next === "[") && !isInLiteralRange(i)) {
+        const closed = matchTexMathEnd(trimmed, i, next, mathState);
         if (closed !== -1) {
           i = closed;
           continue;
@@ -766,7 +845,7 @@ function splitTableCells(line: string): string[] {
       i++;
       continue;
     }
-    if (ch === "$") {
+    if (math && ch === "$") {
       let run = 1;
       while (trimmed[i + run] === "$") run++;
       if (!isInLiteralRange(i)) {
@@ -785,30 +864,81 @@ function splitTableCells(line: string): string[] {
     }
   }
   cells.push(trimmed.slice(cellStart));
-  return cells.slice(cells[0] === "" ? 1 : 0, cells.at(-1) === "" ? -1 : cells.length);
+  return cells;
 }
 
-/** Finds matching footnote references in body prose, skipping escapes, code spans, inline math, HTML tags and comments, and link destinations. */
+function indexDollarMathClosers(text: string, singleLine: boolean): ReadonlyMap<number, number> {
+  // A failed closer can still open math. Index the next run of each width before a barrier.
+  const closers = new Map<number, number>();
+  const previousRuns = new Map<number, number>();
+  for (const { 0: marker, index } of text.matchAll(/\r\n?|\n|`|:\/\/|\\[^\r\n`:]|\$+/g)) {
+    if (marker[0] === "$") {
+      const previous = previousRuns.get(marker.length);
+      if (previous !== undefined) closers.set(previous, index);
+      previousRuns.set(marker.length, index);
+    } else if (marker[0] === "\r" || marker[0] === "\n") {
+      if (singleLine) previousRuns.clear();
+      else previousRuns.delete(1);
+    } else if (marker[0] !== "\\") {
+      previousRuns.clear();
+    }
+  }
+  return closers;
+}
+
+const QUOTE_BOUNDARY = /\n {0,3}>/;
+const IMAGE_REF_LABEL = /\[((?:[^\\[\]]|\\[^\r\n]|\\(?=[\r\n])){1,999})\]/y;
+
+/** Finds matching footnote references in body prose, skipping escapes, code spans, inline math, raw HTML (tags, comments, processing instructions, CDATA, declarations), link destinations, image alt text, and URI autolinks. */
 function extractFootnoteRefs(
   text: string,
   definedKeys: ReadonlySet<string>,
+  definedLinkIds: ReadonlySet<string>,
+  math: boolean,
   tableCell = false,
 ): string[] {
   if (!text.includes("[^")) return [];
   const refs: string[] = [];
-  // Scans that found no close mark where later ones would fail too, so no text is rescanned.
-  let mathUnclosedUntil = -1;
+  let dollarMathClosers: ReadonlyMap<number, number> | undefined;
   let texMathState: Pick<TableMathScanState, "parenFailedUntil" | "bracketFailedUntil"> | undefined;
-  let commentUnclosed = false;
-  // Unmatched `[`; a `](` without one is literal text, not the start of a destination.
-  let openBrackets = 0;
+  const unclosedHtmlOpeners = new Set<string>();
+  let lastCloseAngle: number | undefined;
+  // Unmatched openers: -1 for `[`, or `refs.length` at `![` so a valid image drops its alt's refs.
+  const openBrackets: number[] = [];
+  let imageBracket = -1;
+  // Openers below this depth sit before a quote boundary, so they cannot be images.
+  let boundaryDepth = 0;
+  let scanLink: ReturnType<typeof markdownLinkDestinationScanner> | undefined;
+  const linkEnd = (at: number) => {
+    const dst = text[at] === "(" && (scanLink ??= markdownLinkDestinationScanner(text))(at);
+    return dst && (text[dst.hrefStart] !== "<" || text.slice(dst.hrefStart, dst.hrefEnd) === "<>")
+      ? dst.end - 1
+      : -1;
+  };
+  const imageEnd = (at: number) => {
+    const end = linkEnd(at);
+    if (end !== -1) return QUOTE_BOUNDARY.test(text.slice(at, end)) ? -1 : end;
+    if (text[at] !== "[") return -1;
+    IMAGE_REF_LABEL.lastIndex = at;
+    const label = IMAGE_REF_LABEL.exec(text)?.[1];
+    return label &&
+      label.length <= LINK_LABEL_MAX_CHARS &&
+      !QUOTE_BOUNDARY.test(label) &&
+      definedLinkIds.has(footnoteLabelKey(label).toLowerCase())
+      ? IMAGE_REF_LABEL.lastIndex - 1
+      : -1;
+  };
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
+    if (ch === "\n") {
+      if (QUOTE_BOUNDARY.test(text.slice(i, i + 5))) boundaryDepth = openBrackets.length;
+      continue;
+    }
     if (ch === "\\") {
       const next = text[i + 1];
-      if (tableCell && (next === "(" || next === "[")) {
+      if (math && (next === "(" || next === "[")) {
         texMathState ??= { parenFailedUntil: 0, bracketFailedUntil: 0 };
-        const end = matchTableTexMathEnd(text, i, next, texMathState);
+        const end = matchTexMathEnd(text, i, next, texMathState);
         if (end !== -1) {
           i = end;
           continue;
@@ -839,54 +969,65 @@ function extractFootnoteRefs(
       else i += ticks - 1;
       continue;
     }
-    if (ch === "$" && text[i + 1] !== "$" && i >= mathUnclosedUntil) {
-      const next = text[i + 1];
-      if (next !== undefined && next !== " " && next !== "\t" && next !== "\n") {
-        let j = i + 1;
-        let closed = -1;
-        while (j < text.length && text[j] !== "\n") {
-          if (text[j] === "\\") {
-            j += 2;
-            continue;
-          }
-          if (
-            text[j] === "$" &&
-            text[j + 1] !== "$" &&
-            text[j - 1] !== " " &&
-            text[j - 1] !== "\t"
-          ) {
-            closed = j;
-            break;
-          }
-          j++;
+    if (math && ch === "$") {
+      let run = 1;
+      while (text[i + run] === "$") run++;
+      const next = text[i + run];
+      const openWhitespace = next === " " || next === "\t" || next === ",";
+      if (next !== "\r" && next !== "\n" && (run > 1 || !openWhitespace)) {
+        dollarMathClosers ??= indexDollarMathClosers(text, tableCell);
+        const closer = dollarMathClosers.get(i);
+        if (
+          closer !== undefined &&
+          isDollarMathCloser(text[closer - 1], text[closer + run], openWhitespace)
+        ) {
+          i = closer;
         }
-        if (closed !== -1) {
-          i = closed;
-          continue;
-        }
-        mathUnclosedUntil = j;
       }
+      i += run - 1;
+      continue;
     }
     if (ch === "<") {
-      INLINE_HTML_TAG.lastIndex = i;
-      if (INLINE_HTML_TAG.test(text)) {
-        i = INLINE_HTML_TAG.lastIndex - 1;
+      let end = matchStickyAt(URI_AUTOLINK, text, i);
+      if (end === -1) end = matchStickyAt(INLINE_HTML_TAG, text, i);
+      if (end !== -1) {
+        i = end - 1;
         continue;
       }
-      if (!commentUnclosed && text.startsWith("<!--", i)) {
-        const close = text.indexOf("-->", i + 2);
+      const span = INLINE_HTML_SPANS.find(([open]) => text.startsWith(open, i));
+      if (span && !unclosedHtmlOpeners.has(span[0])) {
+        const close = text.indexOf(span[1], i + 2);
         if (close !== -1) {
-          i = close + 2;
+          i = close + span[1].length - 1;
           continue;
         }
-        commentUnclosed = true;
+        unclosedHtmlOpeners.add(span[0]);
+      }
+      if (!span && i < (lastCloseAngle ??= text.lastIndexOf(">"))) {
+        end = matchStickyAt(TABLE_HTML_DECLARATION, text, i);
+        if (end !== -1) {
+          i = end - 1;
+          continue;
+        }
       }
     }
-    if (ch === "[" && text[i + 1] !== "^") openBrackets++;
-    if (ch === "]" && openBrackets > 0) {
-      openBrackets--;
-      const end = text[i + 1] === "(" ? linkDestinationEnd(text, i + 2) : -1;
+    if (ch === "!" && text[i + 1] === "[") {
+      if (text[i + 2] === "^") {
+        imageBracket = i + 1;
+      } else {
+        openBrackets.push(refs.length);
+        i++;
+        continue;
+      }
+    }
+    if (ch === "[" && text[i + 1] !== "^") openBrackets.push(-1);
+    if (ch === "]" && openBrackets.length > 0) {
+      const opener = openBrackets.pop()!;
+      const refStart = openBrackets.length < boundaryDepth ? -1 : opener;
+      boundaryDepth = Math.min(boundaryDepth, openBrackets.length);
+      const end = refStart >= 0 ? imageEnd(i + 1) : linkEnd(i + 1);
       if (end !== -1) {
+        if (refStart >= 0) refs.length = refStart;
         i = end;
         continue;
       }
@@ -901,15 +1042,20 @@ function extractFootnoteRefs(
           j += 2;
           continue;
         }
-        if (c === "]" || c === "[" || /\s/.test(c)) break;
+        if (c === "]" || c === "[" || /[ \t\n\r]/.test(c)) break;
         j++;
       }
-      if (j > i + 2 && text[j] === "]") {
-        const label = text.slice(i + 2, j);
-        if (definedKeys.has(footnoteLabelKey(label))) {
-          refs.push(label);
-        }
+      const label = j > i + 2 && text[j] === "]" ? text.slice(i + 2, j) : undefined;
+      const isImage = i === imageBracket;
+      if (
+        label !== undefined &&
+        definedKeys.has(footnoteLabelKey(label)) &&
+        !(isImage && imageEnd(j + 1) !== -1)
+      ) {
+        refs.push(label);
         i = j;
+      } else {
+        openBrackets.push(isImage ? refs.length : -1);
       }
     }
   }
@@ -939,14 +1085,25 @@ export interface SplitMarkdown {
  * definitions and footnote definitions are collected so references resolve across pieces;
  * duplicate heading slugs still restart per piece.
  */
-export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): SplitMarkdown {
-  return splitMarkdownBlocks(text, targetChars);
+export function splitMarkdown(
+  text: string,
+  targetChars = CHUNK_TARGET_CHARS,
+  // Match the renderer: with math off, `$…$` and `\(…\)` are text and their footnotes render.
+  // Web renders with remark-math, so it parses HTML flow with math too; mobile's md4c renderer does not.
+  {
+    math = true,
+    mathHtmlBlocks = false,
+  }: { readonly math?: boolean; readonly mathHtmlBlocks?: boolean } = {},
+): SplitMarkdown {
+  return splitMarkdownBlocks(text, targetChars, undefined, math, mathHtmlBlocks);
 }
 
 function splitMarkdownBlocks(
   text: string,
   targetChars: number,
   knownLines?: Map<number, FlowLineKind>,
+  math = true,
+  mathHtmlBlocks = false,
 ): SplitMarkdown {
   const mayHaveFootnotes = text.includes("[^") && text.includes("]:");
   const chunks: MarkdownChunk[] = [];
@@ -962,6 +1119,7 @@ function splitMarkdownBlocks(
   let chunkStartLine = 0;
   let first = true;
   let closes: ((line: string) => boolean) | null = null;
+  let displayMathStart = -1;
   let ambiguousHtml = false;
   let blockIndent = 0;
   let afterBlankLine = false;
@@ -981,10 +1139,30 @@ function splitMarkdownBlocks(
   let previousIndent = 0;
   // Prose after a quote line may be its lazy continuation, which an underline cannot end.
   let afterQuote = false;
+  // A quoted heading, break or fence leaves no paragraph for the next line to continue.
+  let afterClosedQuoteLeaf = false;
+  // The quote depth of the previous line when it was quoted paragraph text a setext underline can end.
+  let afterQuotedTextDepth = 0;
+  // List items inside a quote own its later lines, so their underlines are not quoted headings.
+  let afterQuotedList = false;
+  // A quoted paragraph that opens with a link definition never becomes setext heading content.
+  let afterQuotedDefinition = false;
+  // A `$$` inside a quoted fence is code; a shallower quote line ends the fence with its quote.
+  let quotedFence: { marker: string; depth: number } | undefined;
+  // Remark-math's quoted `$$` can turn the quoted lines after it into paragraph text.
+  let quotedMath = false;
+  // Quote depth of the bare `$$` that opened display math, or -1 after a `$$` line this scan cannot pair.
+  let quotedMathDepth = 0;
+  let openedDollarMath = false;
+  // Set once the renderer may disagree about which `$$` is open; no later math then ends a block.
+  let mathOutOfSync = false;
   let definitionChars = 0;
   let footnoteChars = 0;
   let footnoteCapExceeded = false;
   let openWrappers = 0;
+  // The content column of the list item whose HTML block opened last, and the count before it.
+  let itemHtmlIndent = 0;
+  let wrappersBeforeItemHtml = 0;
   let heldCut = 0;
   let inFootnoteDef = false;
   let activeFootnoteLabel: string | null = null;
@@ -998,7 +1176,10 @@ function splitMarkdownBlocks(
   let containedLinksParsedThrough = -1;
   // No quote or list started before this line is still open.
   let containerBoundary = 0;
+  // Content column of a list item whose fence closed, so its later lines stay in one container.
+  let closedListFenceIndent = 0;
   let pendingFootnoteBlanks: string[] = [];
+  let footnoteParagraphOpen = false;
 
   const finishFootnoteDef = () => {
     if (activeFootnoteLabel !== null && activeFootnoteLines !== null) {
@@ -1067,7 +1248,10 @@ function splitMarkdownBlocks(
   let afterClosedBlock = false;
   let afterPlainProse = false;
   const resetFlow = (start: number, closesContainers = true) => {
-    if (closesContainers) containerBoundary = start;
+    if (closesContainers) {
+      containerBoundary = start;
+      closedListFenceIndent = 0;
+    }
     flowStart = start;
     parsedThrough = start;
     htmlStarts = undefined;
@@ -1082,7 +1266,12 @@ function splitMarkdownBlocks(
       const nextLine = sourceLines[next];
       if (nextLine === undefined) break;
       if (next === end) {
-        if (!CONTAINER_MARKERS.test(nextLine) && opensNonParagraph(nextLine)) break;
+        if (
+          !CONTAINER_MARKERS.test(nextLine) &&
+          !INLINE_MATH_LINE.test(nextLine) &&
+          opensNonParagraph(nextLine, math)
+        )
+          break;
       } else if (!(CONTAINER_MARKERS.test(nextLine) || /^[ \t]/.test(nextLine))) {
         // After blank lines only indented or container lines can continue it.
         break;
@@ -1138,7 +1327,15 @@ function splitMarkdownBlocks(
     const line = knownLines && first ? sourceLine.replace(/^\uFEFF/, "") : sourceLine;
     const chars = lineStarts[lineIndex]! - lineStarts[chunkStartLine]!;
     const blank = BLANK_LINE.test(line);
-    const whitespace = /^[ \t]*/.exec(line)![0];
+    let whitespaceEnd = 0;
+    for (let code = line.charCodeAt(0); code === 32 || code === 9;) {
+      code = line.charCodeAt(++whitespaceEnd);
+    }
+    const whitespace = line.slice(0, whitespaceEnd);
+    const lineMarker = markerAfterIndent(line);
+    const atxHeading = lineMarker === "#" && ATX_HEADING.test(line);
+    const thematicBreak = THEMATIC_MARKERS.has(lineMarker) && THEMATIC_BREAK.test(line);
+    const quoteLine = lineMarker === ">";
     const indent = indentationColumn(whitespace);
     const afterEmptyListItem =
       emptyListItem && !blank && indent < (nestedListIndents.at(-1) ?? listContentIndent);
@@ -1153,8 +1350,20 @@ function splitMarkdownBlocks(
     const continued = whitespace.includes("\t")
       ? " ".repeat(indent) + line.slice(whitespace.length)
       : line;
+    // A wrapper the item's HTML left open ends with the item. Past a blank line or out of the
+    // HTML block itself, an outdented line cannot be the item's lazy text.
+    if (
+      itemHtmlIndent &&
+      !blank &&
+      indent < itemHtmlIndent &&
+      (afterBlankLine || closes === closesAtBlankLine)
+    ) {
+      openWrappers = Math.min(openWrappers, wrappersBeforeItemHtml);
+      itemHtmlIndent = 0;
+    }
     if (closes && blockIndent && !blank && indent < blockIndent) {
       closes = null;
+      displayMathStart = -1;
       blockIndent = 0;
       afterHeading = true;
       resetFlow(lineIndex);
@@ -1165,25 +1374,57 @@ function splitMarkdownBlocks(
     let interruptedFootnote = false;
     let closedBlock = false;
     let plainProse = false;
+    let closedQuoteLeaf = false;
+    let closesQuotedMath = false;
+    let quotedTextDepth = 0;
+    let quotedList = false;
+    let quotedDefinition = false;
     let setextHeading = false;
 
     // A block at the margin after a blank line closes every quote and list.
+    // The first line may have lost a BOM, so test the raw line before the second.
     if (
       lineIndex > 0 &&
-      BLANK_LINE.test(sourceLines[lineIndex - 1]!) &&
+      (knownLines && lineIndex === 1 ? BLANK_LINE.test(sourceLines[0]!) : afterBlankLine) &&
       /^[^\s>]/.test(line) &&
       !CONTAINER_MARKERS.test(line)
     ) {
       containerBoundary = lineIndex;
+      closedListFenceIndent = 0;
+    } else if (closedListFenceIndent > 0 && !blank && indent < closedListFenceIndent) {
+      // An outdented block has left the item; a closed fence leaves no paragraph to continue lazily.
+      containerBoundary = lineIndex;
+      closedListFenceIndent = 0;
     }
     shareContainedLinkAt(lineIndex, closes === null && lineIndex > definitionEnd);
 
     if (closes !== null) {
+      // After a blank line the lines are separate blocks (code, lists), not one paragraph.
+      if (blank) displayMathStart = -1;
       if (closes(continued)) {
+        if (
+          openedDollarMath &&
+          (INLINE_MATH_CLOSE.test(continued) || !DISPLAY_MATH_CLOSE.test(continued))
+        ) {
+          openedStandaloneBlock = false;
+          mathOutOfSync = true;
+        }
+        if (displayMathStart >= 0 && isBodyLine !== null && INLINE_MATH_CLOSE.test(continued)) {
+          for (let i = displayMathStart; i <= lineIndex; i++) {
+            const candidate = sourceLines[i]!;
+            if (!BLANK_LINE.test(candidate)) {
+              isBodyLine[i] = ATX_HEADING.test(candidate) ? 2 : 1;
+            }
+          }
+        }
+        // A fence closed inside a list item leaves the item open.
+        const itemIndent = blockIndent;
         closes = null;
+        displayMathStart = -1;
         blockIndent = 0;
         closedBlock = true;
-        resetFlow(lineIndex + 1);
+        resetFlow(lineIndex + 1, itemIndent === 0);
+        if (itemIndent > 0) closedListFenceIndent = itemIndent;
       } else if (
         knownLines &&
         !ambiguousHtml &&
@@ -1209,7 +1450,7 @@ function splitMarkdownBlocks(
           containedFootnoteEnd = -1;
         }
       } else if (inFootnoteDef) {
-        if (BLANK_LINE.test(line)) {
+        if (blank) {
           pendingFootnoteBlanks.push(line);
           handledAsFootnote = true;
         } else if (pendingFootnoteBlanks.length > 0) {
@@ -1218,12 +1459,17 @@ function splitMarkdownBlocks(
               activeFootnoteLines.push(...pendingFootnoteBlanks, line);
             }
             pendingFootnoteBlanks = [];
+            footnoteParagraphOpen = opensFootnoteParagraph(line, math);
             handledAsFootnote = true;
           } else {
             finishFootnoteDef();
             afterBlankLine = true;
           }
-        } else if (FOOTNOTE_CONTINUATION_INDENT.test(line) || !interruptsFootnoteDefinition(line)) {
+        } else if (FOOTNOTE_CONTINUATION_INDENT.test(line)) {
+          if (activeFootnoteLines !== null) activeFootnoteLines.push(line);
+          footnoteParagraphOpen = opensFootnoteParagraph(line, math);
+          handledAsFootnote = true;
+        } else if (!interruptsFootnoteDefinition(line, math, footnoteParagraphOpen)) {
           if (activeFootnoteLines !== null) activeFootnoteLines.push(line);
           handledAsFootnote = true;
         } else {
@@ -1256,7 +1502,7 @@ function splitMarkdownBlocks(
         if (cutPoint && openWrappers === 0) flush(lineIndex);
         else if (cutPoint) heldCut = lineIndex;
 
-        if (isBodyLine !== null && !BLANK_LINE.test(line)) {
+        if (isBodyLine !== null && !blank) {
           if (!(inList ? BODY_CODE_INDENT : FOOTNOTE_CONTINUATION_INDENT).test(line)) {
             inIndentedCode = false;
             inList = LIST_ITEM_START.test(line) || (inList && !afterBlankLine);
@@ -1274,11 +1520,11 @@ function splitMarkdownBlocks(
           !fnMatch &&
           !containerMarkers &&
           !dedented &&
-          !whitespace.includes("\t") &&
           FOOTNOTE_DEFINITION_START.test(line.slice(whitespace.length));
         const containedStart =
           containerMarkers?.length ?? (listedFootnote ? whitespace.length : -1);
         let footnoteLine = line;
+        let footnoteOffset = lineStarts[lineIndex]!;
         if (containedStart >= 0 && FOOTNOTE_DEFINITION_START.test(line.slice(containedStart))) {
           if (lineIndex > containedFootnotesParsedThrough) {
             // Parse this container's lines once; past the cap its definitions stay local.
@@ -1312,7 +1558,14 @@ function splitMarkdownBlocks(
             fnMatch = FOOTNOTE_DEFINITION_START.exec(line.slice(containedStart));
             containedFootnoteEnd = containedEnd;
             // Rebuild the item around the definition so its later lines keep their meaning.
-            if (listedFootnote) footnoteLine = listItemPrefix(indent) + line.slice(indent);
+            // The definition goes on the line after an empty item so its extra indent survives.
+            if (listedFootnote) {
+              const itemColumn = nestedListIndents.findLast((column) => column <= indent);
+              const opener = `${emptyListItemOpener(Math.max(itemColumn ?? listContentIndent, indent - 3))}\n`;
+              footnoteLine = opener + " ".repeat(indent) + line.slice(whitespace.length);
+              // Shift the span so offsets past the rebuilt indent still map to the file.
+              footnoteOffset -= opener.length + indent - whitespace.length;
+            }
           }
           skippedContainedFootnote = containedFootnotesSkipped;
         }
@@ -1320,11 +1573,15 @@ function splitMarkdownBlocks(
           const label = fnMatch[1]!;
           const key = footnoteLabelKey(label);
           inFootnoteDef = true;
+          footnoteParagraphOpen = opensFootnoteParagraph(
+            fnMatch.input.slice(fnMatch[0].length),
+            math,
+          );
           if (!seenFootnoteKeys.has(key)) {
             seenFootnoteKeys.add(key);
             activeFootnoteLabel = label;
             activeFootnoteLines = [footnoteLine];
-            activeFootnoteOffset = lineStarts[lineIndex]!;
+            activeFootnoteOffset = footnoteOffset;
           } else {
             activeFootnoteLabel = null;
             activeFootnoteLines = null;
@@ -1340,7 +1597,6 @@ function splitMarkdownBlocks(
           handledAsFootnote = true;
         } else {
           const afterStandaloneBlock = afterHeading && openedStandaloneBlock && dedented;
-          const thematicBreak = THEMATIC_BREAK.test(line);
           // Find the item this line can continue without dropping deeper items on lazy prose.
           let survivingItems = dedented ? 0 : nestedListIndents.length;
           for (let start = 0; start < survivingItems;) {
@@ -1352,7 +1608,7 @@ function splitMarkdownBlocks(
             ? 0
             : (nestedListIndents[survivingItems - 1] ?? listContentIndent);
           const canStartBlock = indent - contentColumn <= 3;
-          const content = canStartBlock ? line.slice(whitespace.length) : "";
+          const content = canStartBlock ? line.slice(whitespaceEnd) : "";
           const staysInContainer =
             listContentIndent === Infinity ||
             (!dedented && survivingItems === nestedListIndents.length);
@@ -1363,7 +1619,8 @@ function splitMarkdownBlocks(
             previousIndent - contentColumn <= 3 &&
             (content.includes("|") || content.includes(":")) &&
             TABLE_DELIMITER.test(content) &&
-            splitTableCells(sourceLines[lineIndex - 1]!).length === splitTableCells(content).length;
+            splitTableCells(sourceLines[lineIndex - 1]!, math).length ===
+              splitTableCells(content, math).length;
           const continuesTable: boolean =
             paragraphOpen && staysInContainer && (inTable || startsTable);
           // An underline below a table row or a list item's lazy continuation is just text.
@@ -1377,18 +1634,18 @@ function splitMarkdownBlocks(
           const item = thematicBreak ? null : LIST_ITEM.exec(content);
           const marker = item?.[1];
           let itemContent = item ? content.slice(item[0].length) : "";
-          const itemIsEmpty = BLANK_LINE.test(itemContent);
+          const itemIsEmpty = item !== null && BLANK_LINE.test(itemContent);
           const opensItem: boolean =
             item !== null &&
             (!paragraphOpen ||
               (dedented && listContentIndent !== Infinity) ||
               survivingItems < nestedListIndents.length ||
-              (afterQuote && !BLOCK_QUOTE.test(line)) ||
+              (afterQuote && !quoteLine) ||
               (!itemIsEmpty && (!/^\d/.test(marker!) || /^1[.)]$/.test(marker!))));
           if (
             survivingItems < nestedListIndents.length &&
             !blank &&
-            (opensItem || !paragraphOpen || afterBlankLine || opensNonParagraph(content))
+            (opensItem || !paragraphOpen || afterBlankLine || opensNonParagraph(content, math))
           ) {
             // Lazy paragraph continuation can be outdented without ending the nested item.
             nestedListIndents.length = survivingItems;
@@ -1433,7 +1690,10 @@ function splitMarkdownBlocks(
           } else if (
             dedented &&
             !blank &&
-            (!paragraphOpen || afterBlankLine || afterStandaloneBlock || opensNonParagraph(line))
+            (!paragraphOpen ||
+              afterBlankLine ||
+              afterStandaloneBlock ||
+              opensNonParagraph(line, math))
           ) {
             // Dedented prose can still be a lazy continuation until a block boundary.
             listContentIndent = Infinity;
@@ -1447,11 +1707,10 @@ function splitMarkdownBlocks(
               : "";
           const listCloser =
             fenceIndent &&
+            CLOSER_MARKERS.has(markerAfterIndent(fenceContent)) &&
             (FENCE_OPEN.test(fenceContent) ||
-              SPANNING_BLOCKS.some(
-                ([open]) => open !== DISPLAY_MATH_OPEN && open.test(fenceContent),
-              ))
-              ? blockCloser(fenceContent)
+              TEXT_SPANNING_BLOCKS.some(([open]) => open.test(fenceContent)))
+              ? blockCloser(fenceContent, math)
               : null;
           const indentedCode: boolean =
             !canStartBlock &&
@@ -1465,25 +1724,55 @@ function splitMarkdownBlocks(
                   afterClosedBlock)));
           // Indented code has no closing marker. Reprocess the first dedented line outside it.
           blockIndent = indentedCode ? contentColumn + 4 : listCloser ? fenceIndent : 0;
+          // A new item's first line starts a block, so HTML there is a block as on a line of its own.
+          // The line lookup parses each piece, and its cuts and parse budget stay as they are.
+          const htmlOnMarkerLine =
+            !knownLines &&
+            itemFenceIndent > 0 &&
+            !listCloser &&
+            itemContent.startsWith("<") &&
+            (HTML_BLOCK_TAG.test(itemContent) || HTML_STANDALONE_TAG.test(itemContent));
           const closer: ReturnType<typeof blockCloser> = indentedCode
             ? neverCloses
             : listCloser
               ? (next: string) => listCloser(next.slice(fenceIndent))
-              : blockCloser(line);
+              : htmlOnMarkerLine
+                ? closesAtBlankLine
+                : blockCloser(line, math);
+          // Mobile's renderer reads `$$` lines as paragraph text, and a one-line `$$x$$` is inline math.
+          const opensDisplayMath: boolean =
+            Boolean(closer) &&
+            math &&
+            mathHtmlBlocks &&
+            (DISPLAY_MATH_OPEN.test(line) || BRACKET_MATH_OPEN.test(line));
+          openedDollarMath = opensDisplayMath && DISPLAY_MATH_OPEN.test(line);
+          if (
+            LONG_MATH_OPEN.test(line) ||
+            // Indented math can belong to a list item and end with it, which this scan does not see.
+            (opensDisplayMath && line.startsWith(" ")) ||
+            (closer === null &&
+              DISPLAY_MATH_OPEN.test(line) &&
+              !DISPLAY_MATH_CLOSE.test(line) &&
+              !INLINE_MATH_LINE.test(line))
+          ) {
+            mathOutOfSync = true;
+          }
+          // An undefined closer means this line holds no fence or spanning opener.
           openedStandaloneBlock =
             Boolean(listCloser) ||
-            (FENCE_OPEN.test(line) && (dedented || /^ ?[`~]/.test(line))) ||
-            SPANNING_BLOCKS.some(([open]) => open !== DISPLAY_MATH_OPEN && open.test(line));
+            (opensDisplayMath && !mathOutOfSync) ||
+            (closer !== undefined &&
+              ((FENCE_OPEN.test(line) && (dedented || /^ ?[`~]/.test(line))) ||
+                TEXT_SPANNING_BLOCKS.some(([open]) => open.test(line))));
           closes = closer ?? null;
+          displayMathStart =
+            !indentedCode && !listCloser && closes !== null && DISPLAY_MATH_OPEN.test(line)
+              ? lineIndex
+              : -1;
           closedBlock = closer === null;
-          if (
-            closer === null ||
-            setextHeading ||
-            ATX_HEADING.test(line) ||
-            THEMATIC_BREAK.test(line)
-          ) {
+          if (closer === null || setextHeading || atxHeading || thematicBreak) {
             resetFlow(lineIndex + 1);
-          } else if (closer === undefined && HTML_STANDALONE_TAG.test(line)) {
+          } else if (closer === undefined && lineMarker === "<" && HTML_STANDALONE_TAG.test(line)) {
             // Type-7 HTML cannot interrupt prose. Keep ambiguous tags beyond the parse
             // budget with their following lines, as a cut could expose literal HTML as Markdown.
             if (htmlStarts === undefined && lineIndex > flowStart) {
@@ -1498,7 +1787,7 @@ function splitMarkdownBlocks(
                 if (
                   ATX_HEADING.test(next) ||
                   THEMATIC_BREAK.test(next) ||
-                  blockCloser(next) !== undefined
+                  blockCloser(next, math) !== undefined
                 ) {
                   end++;
                   break;
@@ -1510,7 +1799,11 @@ function splitMarkdownBlocks(
               if (lineIndex < end) {
                 const flowText = sourceLines.slice(flowStart, end).join("\n");
                 parseBudget -= flowText.length;
-                const flow = flowParser.parse(flowText);
+                // Quoted display math can end before a raw HTML line that plain Remark reads as lazy text.
+                const flow =
+                  mathHtmlBlocks && math
+                    ? parseMarkdownWithMath(flowText)
+                    : flowParser.parse(flowText);
                 for (const node of flow.children) {
                   if (node.type === "html" && node.position) {
                     htmlStarts.add(flowStart + node.position.start.line - 1);
@@ -1528,6 +1821,12 @@ function splitMarkdownBlocks(
             }
             if (lineIndex === flowStart || htmlStarts?.has(lineIndex)) closes = closesAtBlankLine;
             else if (lineIndex >= parsedThrough) ambiguousHtml = true;
+          }
+          if (closes === closesAtBlankLine && !knownLines) {
+            // An HTML block in a list item also ends where the item does.
+            blockIndent = fenceIndent;
+            itemHtmlIndent = fenceIndent;
+            wrappersBeforeItemHtml = openWrappers;
           }
           if (knownLines && !ambiguousHtml && openWrappers === 0 && dedented && closes === null) {
             // An ordered list can interrupt a paragraph only when it starts at 1.
@@ -1549,6 +1848,7 @@ function splitMarkdownBlocks(
               afterBlankLine ||
               lineIndex === definitionEnd + 1 ||
               afterHeading ||
+              (afterClosedQuoteLeaf && !quoteLine) ||
               interruptedFootnote)
           ) {
             let definition = pendingDefinitions?.get(lineIndex);
@@ -1557,7 +1857,11 @@ function splitMarkdownBlocks(
               definitionChars < SHARED_DEFINITIONS_MAX_CHARS &&
               hasDefinitionLabel(sourceLines, lineIndex)
             ) {
-              pendingDefinitions = readLinkDefinitions(sourceLines, lineIndex);
+              pendingDefinitions = readLinkDefinitions(
+                sourceLines,
+                lineIndex,
+                math && mathHtmlBlocks,
+              );
               definition = pendingDefinitions.get(lineIndex);
             }
             if (definition) {
@@ -1576,13 +1880,82 @@ function splitMarkdownBlocks(
             (item && opensItem
               ? !BLANK_LINE.test(itemContent) &&
                 !startsIndentedCode &&
-                !opensNonParagraph(itemContent)
-              : !opensNonParagraph(line));
+                !opensNonParagraph(itemContent, math)
+              : !opensNonParagraph(line, math));
           inTable = continuesTable && paragraphOpen && !item;
           // Later `>` lines continue the quote's paragraph; only the first one interrupts.
-          const opensQuote = BLOCK_QUOTE.test(line) && !afterQuote;
-          afterQuote =
-            BLOCK_QUOTE.test(line) || (afterQuote && paragraphOpen && !(item && opensItem));
+          const opensQuote = quoteLine && !afterQuote;
+          afterQuote = quoteLine || (afterQuote && paragraphOpen && !(item && opensItem));
+          const quoted = quoteLine ? QUOTE_MARKERS.exec(line)![0] : undefined;
+          const quotedContent = quoted === undefined ? "" : line.slice(quoted.length);
+          const depth = quoted?.split(">").length ?? 0;
+          const inQuotedFence = quotedFence?.depth === depth;
+          if (quotedFence?.depth === depth) {
+            const closer = QUOTED_FENCE_CLOSE.exec(quotedContent)?.[1];
+            if (
+              closer !== undefined &&
+              closer[0] === quotedFence.marker[0] &&
+              closer.length >= quotedFence.marker.length
+            ) {
+              quotedFence = undefined;
+            }
+          } else if (quoted === undefined) {
+            quotedFence = undefined;
+            quotedMath = false;
+            quotedMathDepth = 0;
+          } else {
+            const marker = FENCE_OPEN.exec(quotedContent)?.[1];
+            quotedFence = marker === undefined ? undefined : { marker, depth };
+            quotedMath ||= math && DISPLAY_MATH_OPEN.test(quotedContent);
+            if (depth < quotedMathDepth) quotedMathDepth = 0;
+            if (math && QUOTED_MATH_FENCE.test(quotedContent)) {
+              closesQuotedMath = quotedMathDepth > 0;
+              if (quotedMathDepth >= 0) quotedMathDepth = closesQuotedMath ? 0 : depth;
+            } else if (quotedContent.includes("$$")) {
+              quotedMathDepth = -1;
+            }
+          }
+          const quotedProse =
+            quoted !== undefined &&
+            !inQuotedFence &&
+            !quotedMath &&
+            !BLANK_LINE.test(quotedContent);
+          closedQuoteLeaf =
+            quoted !== undefined &&
+            !quotedMath &&
+            (ATX_HEADING.test(quotedContent) ||
+              THEMATIC_BREAK.test(quotedContent) ||
+              FENCE_OPEN.test(quotedContent) ||
+              (quotedProse &&
+                depth === afterQuotedTextDepth &&
+                SETEXT_UNDERLINE.test(quotedContent)));
+          if (mathHtmlBlocks && closesQuotedMath && !mathOutOfSync) closedQuoteLeaf = true;
+          const lazyQuoteLine =
+            quoted === undefined &&
+            afterQuote &&
+            !blank &&
+            !LIST_ITEM.test(line) &&
+            !opensNonParagraph(line, math);
+          quotedList =
+            quoted === undefined
+              ? lazyQuoteLine && afterQuotedList
+              : afterQuotedList || LIST_ITEM.test(quotedContent);
+          const quotedParagraphLine =
+            quotedProse &&
+            !closedQuoteLeaf &&
+            !quotedList &&
+            (depth === afterQuotedTextDepth || !INDENTED_CODE.test(quotedContent)) &&
+            !opensNonParagraph(quotedContent, math);
+          quotedDefinition =
+            (quotedParagraphLine &&
+              (afterQuotedDefinition ||
+                (depth !== afterQuotedTextDepth && LINK_DEFINITION_START.test(quotedContent)))) ||
+            (lazyQuoteLine && afterQuotedDefinition);
+          if (quotedParagraphLine && !quotedDefinition) {
+            quotedTextDepth = depth;
+          } else if (lazyQuoteLine) {
+            quotedTextDepth = afterQuotedTextDepth;
+          }
           const containedFootnote =
             listContentIndent !== Infinity &&
             indent >= listContentIndent &&
@@ -1594,11 +1967,12 @@ function splitMarkdownBlocks(
             !isDefinition &&
             !containedFootnote &&
             !skippedContainedFootnote &&
-            !BLANK_LINE.test(line) &&
-            !isSpanningBlockOpen(line)
+            !blank &&
+            !(quoteLine && QUOTED_BLANK_LINE.test(line)) &&
+            (!isSpanningBlockOpen(line, math) || INLINE_MATH_LINE.test(line))
           ) {
             isBodyLine[lineIndex] =
-              ATX_HEADING.test(line) || thematicBreak || setextHeading
+              atxHeading || thematicBreak || setextHeading
                 ? 2
                 : (item && opensItem) || opensQuote
                   ? 3
@@ -1628,15 +2002,19 @@ function splitMarkdownBlocks(
     previousIndent = indent;
     if (afterBlankLine) {
       ambiguousHtml = false;
+      quotedFence = undefined;
+      quotedMath = false;
+      quotedMathDepth = 0;
       resetFlow(lineIndex + 1, false);
     }
+    afterClosedQuoteLeaf = closedQuoteLeaf;
+    afterQuotedTextDepth = quotedTextDepth;
+    afterQuotedList = quotedList;
+    afterQuotedDefinition = quotedDefinition;
     afterHeading =
       !handledAsFootnote &&
       closes === null &&
-      (openedStandaloneBlock ||
-        setextHeading ||
-        ATX_HEADING.test(line) ||
-        THEMATIC_BREAK.test(line));
+      (openedStandaloneBlock || setextHeading || atxHeading || thematicBreak);
   }
   if (inFootnoteDef) finishFootnoteDef();
   flush(sourceLines.length);
@@ -1654,25 +2032,48 @@ function splitMarkdownBlocks(
       if (chunks[index]!.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) return [];
       const refs: string[] = [];
       let block: string[] = [];
+      let blockQuoteDepth = 0;
       const flushBlock = () => {
         if (block.length === 0) return;
-        refs.push(...extractFootnoteRefs(block.join("\n"), capturedFootnoteKeys));
+        refs.push(
+          ...extractFootnoteRefs(block.join("\n"), capturedFootnoteKeys, sharedIdentifiers, math),
+        );
         block = [];
       };
       let tableColumns = 0;
       for (let i = start; i < end; i++) {
         if (isBodyLine[i] === 4) {
           flushBlock();
-          const cells = splitTableCells(sourceLines[i]!);
+          const cells = splitTableCells(sourceLines[i]!, math);
           if (i === start || isBodyLine[i - 1] !== 4) tableColumns = cells.length;
           for (const cell of cells.slice(0, tableColumns))
-            refs.push(...extractFootnoteRefs(cell, capturedFootnoteKeys, true));
+            refs.push(
+              ...extractFootnoteRefs(cell, capturedFootnoteKeys, sharedIdentifiers, math, true),
+            );
           continue;
         }
         // Headings and breaks stand alone; a list item or quote ends the paragraph before it
         // but its own text can run on, so code spans cannot pair across these boundaries.
         if (isBodyLine[i] === 2 || isBodyLine[i] === 3) flushBlock();
-        if (isBodyLine[i]) block.push(sourceLines[i]!);
+        if (isBodyLine[i]) {
+          const line = sourceLines[i]!;
+          const markers = QUOTE_MARKERS.exec(line)?.[0] ?? "";
+          const content = line.slice(markers.length);
+          const afterHeading =
+            block.length > 0 && ATX_HEADING.test(containedContent(sourceLines[i - 1]!));
+          if (afterHeading && !markers) flushBlock();
+          if (block.length === 0)
+            blockQuoteDepth = CONTAINED_PREFIX.exec(line)![0].split(">").length;
+          // Markers left on a line that may start a new block keep images from closing across it.
+          const continues =
+            block.length > 0 &&
+            !afterHeading &&
+            markers.split(">").length <= blockQuoteDepth &&
+            !content.includes("|") &&
+            !SETEXT_UNDERLINE.test(content) &&
+            !interruptsFootnoteDefinition(content, math, true);
+          block.push(continues ? content : line);
+        }
         if (isBodyLine[i] === 0 || isBodyLine[i] === 2) flushBlock();
       }
       flushBlock();

@@ -29,6 +29,7 @@ const IGNORED_QUALIFIERS = new Set(
 // `\"` escapes a quote unless a space, comma or the end follows: then it closes after a literal `\`.
 const QUOTED = String.raw`"((?:[^"\\]|\\"(?![\s,]|$)|\\)*)"`;
 const QUERY_TOKEN = new RegExp(String.raw`(?:[^\s"]|${QUOTED})+`, "g");
+const QUOTED_PHRASE = new RegExp(String.raw`^${QUOTED}$`);
 const QUOTED_OR_STRAY_QUOTE = new RegExp(String.raw`${QUOTED}|"`, "g");
 const LIST_ITEM = new RegExp(String.raw`(?:[^,"]|${QUOTED})+`, "g");
 const MAX_QUALIFIER_VALUES = 10;
@@ -70,7 +71,8 @@ export function parsePullRequestQuery(raw: string): {
   const text: string[] = [];
   const labels: string[][] = [];
   const excludedLabels: string[] = [];
-  // `null` once two different logins are named: GitHub ORs them, the contract carries one.
+  // `null` once two different logins are named: GitHub ORs them, the contract carries one, so
+  // the parse names no author but keeps the key to still outrank the menu's.
   let author: string | null | undefined;
   let draft: PullRequestListFilters["draft"];
   let review: PullRequestListFilters["review"];
@@ -90,7 +92,8 @@ export function parsePullRequestQuery(raw: string): {
       }
       case "author": {
         if (negated) continue;
-        const login = boundedText(value, MAX_QUALIFIER_LENGTH);
+        // `@me` stays as typed: without a known viewer it reaches GitHub, which reads it as you.
+        const login = boundedText(value.replace(/^@(?!me$)(?=[^\s@])/iu, ""), MAX_QUALIFIER_LENGTH);
         if (author === undefined) author = login;
         else if (author === null || authorKey(author) !== authorKey(login)) author = null;
         continue;
@@ -125,7 +128,7 @@ export function parsePullRequestQuery(raw: string): {
         if (IGNORED_QUALIFIERS.has(qualifierKey)) continue;
         // GitHub also scopes PR searches with `type:pr`; keep other `type:*` tokens as labels.
         if (!negated && qualifierKey === "type" && value.toLowerCase() === "pr") continue;
-        if (!value.startsWith("/")) {
+        if (!value.startsWith("/") && !/^[A-Za-z]:\\/.test(token)) {
           const namespace = `${qualifier?.[2] ?? ""}:`;
           const names = boundedNames(
             splitQualifierList(`${namespace}${qualifier?.[3] ?? ""}`)
@@ -140,7 +143,9 @@ export function parsePullRequestQuery(raw: string): {
           continue;
         }
     }
-    text.push(token);
+    // Hosts search the text as words or quote it whole, so a phrase's own quotes would be searched.
+    const words = QUOTED_PHRASE.test(token) ? qualifierValue(token) : token;
+    if (words.length > 0) text.push(words);
   }
   return {
     text: boundedText(text.join(" "), MAX_TEXT_LENGTH),
@@ -151,7 +156,7 @@ export function parsePullRequestQuery(raw: string): {
       ...(excludedLabels.length === 0
         ? {}
         : { excludedLabels: uniqueBy(excludedLabels, labelKey).slice(0, MAX_QUALIFIER_VALUES) }),
-      ...(typeof author === "string" ? { author } : {}),
+      ...(author === undefined ? {} : { author: author ?? undefined }),
       ...(draft === undefined ? {} : { draft }),
       ...(review === undefined ? {} : { review }),
       ...(checks === undefined ? {} : { checks }),
@@ -182,9 +187,10 @@ export function combinePullRequestFilters(
     [...(menuFilters.excludedLabels ?? []), ...(typed.excludedLabels ?? [])],
     labelKey,
   );
+  const { author, ...rest } = { ...menuFilters, ...typed };
   return {
-    ...menuFilters,
-    ...typed,
+    ...rest,
+    ...(author === undefined ? {} : { author }),
     ...(labels.length === 0 ? {} : { labels }),
     ...(excludedLabels.length === 0 ? {} : { excludedLabels }),
   };
@@ -209,13 +215,18 @@ function menuAuthor(author: string | undefined): string | undefined {
   return author !== undefined && authorKey(author) === "me" ? "me" : author;
 }
 
+/** Two different typed authors apply as either one, which the menu's single author cannot show. */
+export function typedAuthorsConflict(typed: PullRequestListFilters): boolean {
+  return "author" in typed && typed.author === undefined;
+}
+
 export function pullRequestMenuFilters(
   typed: PullRequestListFilters,
   menuFilters: PullRequestListFilters,
 ): PullRequestListFilters {
   return {
     ...menuFilters,
-    author: menuAuthor(typed.author ?? menuFilters.author),
+    author: menuAuthor("author" in typed ? typed.author : menuFilters.author),
     draft: typed.draft ?? menuFilters.draft,
     review: typed.review ?? menuFilters.review,
     checks: typed.checks ?? menuFilters.checks,
@@ -224,34 +235,35 @@ export function pullRequestMenuFilters(
 
 /**
  * Picking another menu value takes the matching typed qualifier out of the query: left in, it
- * would keep outranking whatever the menu stores.
+ * would keep outranking whatever the menu stores. A reset replaces every menu qualifier, including
+ * a stored author hidden behind two conflicting typed ones.
  */
 export function applyPullRequestFilterChange(
   query: string,
   menuFilters: PullRequestListFilters,
   next: PullRequestListFilters,
+  reset = false,
 ) {
   const typed = parsePullRequestQuery(query).filters;
   const shown = pullRequestMenuFilters(typed, menuFilters);
   const changed = (key: MenuQualifier) =>
-    (key === "author" ? menuAuthor(next.author) : next[key]) !== shown[key];
-  const replaced = MENU_QUALIFIERS.filter((key) => typed[key] !== undefined && changed(key));
+    reset || (key === "author" ? menuAuthor(next.author) : next[key]) !== shown[key];
+  // Not just `typed`: two different typed authors parse to no author, yet still need replacing.
+  const replaced = MENU_QUALIFIERS.filter(changed);
   const removes = (token: string) => {
     const filters = parsePullRequestQuery(token).filters;
     return replaced.some((key) => filters[key] !== undefined);
   };
+  const cuts = [...query.matchAll(QUERY_TOKEN)].filter((match) => removes(match[0]));
   return {
     // Cut by source span so text the tokenizer skips, like an unclosed quote, stays as typed.
     query:
-      replaced.length === 0
+      cuts.length === 0
         ? query
-        : [...query.matchAll(QUERY_TOKEN)]
+        : cuts
             .reduceRight(
               (rest, match) =>
-                removes(match[0])
-                  ? rest.slice(0, match.index) +
-                    rest.slice(match.index + match[0].length).trimStart()
-                  : rest,
+                rest.slice(0, match.index) + rest.slice(match.index + match[0].length).trimStart(),
               query,
             )
             .trim(),
