@@ -87,17 +87,18 @@ describe("ResetCreditCoordinator", () => {
           windows: [{ id: "weekly", kind: "weekly" as const, label: "Weekly", usedPercent }],
         },
       });
-      const stale = limits("t0", 80);
+      const live = limits("live", 0);
       const run = (freshFrom: number) =>
         Effect.gen(function* () {
           const probes = yield* Ref.make(0);
           const refresh = Ref.updateAndGet(probes, (n) => n + 1).pipe(
-            // The first read fails and republishes; later ones succeed with the old usage.
-            Effect.map((n) => (n === 1 ? stale : limits(`t${n}`, n >= freshFrom ? 0 : 80))),
+            // The first read fails and republishes a live update; later ones succeed with the old usage.
+            Effect.map((n) => (n === 1 ? live : limits(`t${n}`, n >= freshFrom ? 0 : 80))),
           );
           const fiber = yield* ResetCreditCoordinator.refreshAfterRedemption({
             outcome: "reset",
-            before: stale,
+            before: limits("t0", 80),
+            getSnapshot: Effect.succeed(live),
             refresh,
           }).pipe(Effect.forkChild);
           yield* TestClock.adjust("1 minute");
