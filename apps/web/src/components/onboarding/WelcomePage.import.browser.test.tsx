@@ -721,4 +721,9 @@ it("runs one missing tool's install at a time", async () => {
   await act(async () => appAtomRegistry.set(runningTerminalIds, [terminalId]));
   await act(async () => appAtomRegistry.set(runningTerminalIds, []));
   expect(button("Install").disabled).toBe(false);
+  // Git's install failed, so its row offers it again and runs it in a new terminal.
+  expect(pageText()).not.toContain("Installing…");
+  await click("Install");
+  await vi.waitFor(() => expect(state.writeTerminal).toHaveBeenCalledTimes(2));
+  expect(state.openTerminal.mock.calls[1]![0].input.terminalId).not.toBe(terminalId);
 });

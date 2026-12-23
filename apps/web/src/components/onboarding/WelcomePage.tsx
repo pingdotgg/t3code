@@ -580,6 +580,8 @@ function PrerequisitesSection({
   const [fixing, setFixing] = useState<HostPrerequisite | null>(null);
   // One fix runs at a time: opening another terminal would stop the running one.
   const [fixEnded, setFixEnded] = useState(false);
+  // Installing again needs a new terminal, even for the same tool.
+  const [fixAttempt, setFixAttempt] = useState(0);
   const recheck = useEffectEvent(prerequisites.refresh);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an installer that runs in its own window ends unseen, so returning to this window checks again
   useEffect(() => {
@@ -607,11 +609,12 @@ function PrerequisitesSection({
           detail={reasons[item.kind]}
           fix={item.fix}
           canRun={canOperateTerminal && serverConfig !== null}
-          running={fixing?.kind === item.kind}
+          running={fixing?.kind === item.kind && !fixEnded}
           blocked={fixing !== null && !fixEnded}
           onRun={() => {
             setFixing(item);
             setFixEnded(false);
+            setFixAttempt((value) => value + 1);
           }}
           onSkip={() => prerequisites.skip(item.kind)}
         />
@@ -631,7 +634,7 @@ function PrerequisitesSection({
       ) : null}
       {fixing !== null && fixing.fix.type === "command" && serverConfig !== null ? (
         <AgentInstallTerminal
-          key={fixing.kind}
+          key={fixAttempt}
           session={{
             environmentId,
             agent: HOST_PREREQUISITE_NAMES[fixing.kind],
@@ -1846,8 +1849,13 @@ function AgentInstallTerminal({
     } else if (commandStartedRef.current) {
       commandStartedRef.current = false;
       handleCommandFinished();
+    } else if (run && setupState === "ready") {
+      // A command that ends between two process checks is never seen running. Slow hosts check
+      // seconds apart, and ending too early would let Install stop a running command.
+      const timeout = setTimeout(handleCommandFinished, 30_000);
+      return () => clearTimeout(timeout);
     }
-  }, [commandRunning]);
+  }, [commandRunning, run, setupState]);
 
   // StrictMode can finish a cancelled open after replacement setup; it must not close or pre-type into that
   // session.
