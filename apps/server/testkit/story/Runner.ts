@@ -6,6 +6,7 @@ import {
   type OrchestrationV2StoredEvent,
   ProjectId,
   ProviderInstanceId,
+  ScheduledTask,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Quiescence from "@t3tools/shared/Quiescence";
@@ -19,6 +20,7 @@ import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -38,6 +40,10 @@ import { describeStep, renderReport, StepFailed, type StepReport, StoryFailure }
 import type { Step, Steps } from "./Step.ts";
 import * as StubAdapter from "./StubAdapter.ts";
 import { type CommandContext, projectionOf } from "./ThreadCommands.ts";
+
+const encodeScheduleJson = Schema.encodeEffect(
+  Schema.fromJsonString(ScheduledTask.fields.schedule),
+);
 
 /** Real time a step may take before the story fails with a report instead of hanging. */
 const STEP_TIMEOUT = "5 seconds";
@@ -419,6 +425,36 @@ const run = Effect.fn("Story.run")(function* (
       case "Advance": {
         yield* TestClock.adjust(step.by);
         return yield* settle;
+      }
+      case "ScheduledTask": {
+        const now = DateTime.formatIso(yield* DateTime.now);
+        const scheduleJson = yield* encodeScheduleJson(step.schedule).pipe(Effect.orDie);
+        return yield* sql`INSERT INTO scheduled_tasks ${sql.insert({
+          task_id: step.taskId,
+          title: step.taskId,
+          prompt: step.taskId,
+          enabled: 1,
+          schedule_json: scheduleJson,
+          project_id: commandContext.defaultProjectId,
+          thread_id: null,
+          workspace_strategy_json: '{"type":"root"}',
+          // Queued deliveries read only the schedule.
+          model_selection_json: '{"instanceId":"codex","model":"test-model"}',
+          runtime_mode: "full-access",
+          interaction_mode: "default",
+          created_by: "user",
+          creation_source: "web",
+          created_at: now,
+          updated_at: now,
+          next_run_at: null,
+          last_run_at: null,
+          last_run_status: "never",
+          last_run_error: null,
+          run_count: 0,
+        })}`.pipe(
+          Effect.asVoid,
+          Effect.mapError((cause) => new StepFailed({ message: String(cause) })),
+        );
       }
       case "Reconcile": {
         if (step.abortInFlightCalls) {

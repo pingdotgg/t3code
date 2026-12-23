@@ -83,10 +83,12 @@ import { MAX_OVERDUE_ARM_MS } from "../orchestration-v2/usageLimitRecovery.ts";
 import {
   currentFixedTimeSlot,
   isMissedFixedTimeRun,
+  isOutsideIntervalWindow,
   isSameSchedule,
   nextScheduledRunAt,
   rezonedFixedTimeSlot,
 } from "./Schedule.ts";
+import { directRunFireKey } from "./ScheduledOccurrence.ts";
 import {
   redactHeaders,
   redactQuery,
@@ -112,8 +114,6 @@ export const WEBHOOK_ROUTE_PREFIX = "/api/hooks";
 /** The task a create carrying this idempotency key writes, and rewrites when the key is replayed. */
 export const scheduledTaskIdForCommand = (commandId: CommandId) =>
   ScheduledTaskId.make(`scheduled-task:${commandId}`);
-const directRunFireKey = (taskId: ScheduledTaskId, startedAt: DateTime.DateTime, trigger: string) =>
-  `${taskId}:${DateTime.toEpochMillis(startedAt)}:${trigger}`;
 const directRunCommandIds = (taskId: ScheduledTaskId, startedAt: DateTime.DateTime) =>
   ["scheduled", "manual"].map(
     (trigger) => `scheduled-task:${directRunFireKey(taskId, startedAt, trigger)}`,
@@ -1543,6 +1543,15 @@ export const layer = Layer.effect(
         ) {
           return { task: active, threadId: null, dispatchFailed: false };
         }
+        // A timed run found outside its window waits for the next opening instead of starting.
+        if (
+          trigger === "scheduled" &&
+          Option.isSome(parsedNextRunAt) &&
+          isOutsideIntervalWindow(active.schedule, parsedNextRunAt.value, startedAt)
+        ) {
+          yield* rescheduleMissedRun(active, startedAt, "outside time window");
+          return { task: active, threadId: null, dispatchFailed: false };
+        }
         // A thread that stays busy would otherwise collect one copy of the
         // prompt per interval. A failed read falls through to the normal send.
         const checksQueuedRun =
@@ -1634,6 +1643,18 @@ export const layer = Layer.effect(
           (yield* findTask(active.id))?.updatedAt !== active.updatedAt
         ) {
           return { task: active, threadId: null, dispatchFailed: false };
+        }
+        // A gate can run until the window closes; the run then waits for the next opening.
+        if (
+          trigger === "scheduled" &&
+          active.gateScript !== undefined &&
+          Option.isSome(parsedNextRunAt)
+        ) {
+          const checkedAt = DateTime.max(startedAt, yield* localNow);
+          if (isOutsideIntervalWindow(active.schedule, parsedNextRunAt.value, checkedAt)) {
+            yield* rescheduleMissedRun(active, checkedAt, "outside time window");
+            return { task: active, threadId: null, dispatchFailed: false };
+          }
         }
         // Reject queued deliveries after pause, same-id recreation or trigger changes.
         if (webhook !== undefined) {

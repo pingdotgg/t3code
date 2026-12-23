@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId, ScheduledTaskId } from "@t3tools/contracts";
+import { MessageId, ProviderInstanceId, ScheduledTaskId } from "@t3tools/contracts";
+import { afterEach, vi } from "vite-plus/test";
 
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
@@ -8,6 +9,8 @@ const altModel = { instanceId: ProviderInstanceId.make("codex_alt"), model: "gpt
 const claudeModel = { instanceId: ProviderInstanceId.make("claude"), model: "claude-sonnet-4-6" };
 
 describe("Spec: Queue and Holds", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
   it.effect.each(["provider_error", "usage_limit"] as const)(
     "holds a queued message after a %s failure until resumed or reset passes",
     (failureClass) => {
@@ -309,4 +312,61 @@ describe("Spec: Queue and Holds", () => {
       Story.runs(t1, ["completed", "completed", "cancelled"]),
     );
   });
+  it.effect(
+    "drops a timed scheduled run that waited past its window before switching to it",
+    () => {
+      vi.stubEnv("TZ", "UTC");
+      const story = Story.make({
+        name: "queue-scheduled-window",
+        defaultModel: codexModel,
+        providers: {
+          codex: { driver: "codex" },
+          codex_alt: { driver: "codex" },
+        },
+      });
+      const t1 = Thread.ref("scheduled-window");
+      const taskId = ScheduledTaskId.make("task:window");
+      const delivery = (trigger: "scheduled" | "manual", startedAt: number) => ({
+        scheduledTaskId: taskId,
+        messageId: MessageId.make(`scheduled-task-message:${taskId}:${startedAt}:${trigger}`),
+      });
+      return story(
+        // The story clock starts at 00:00 UTC, inside the window.
+        Story.scheduledTask(taskId, {
+          type: "interval",
+          everyMs: 60 * 60_000,
+          window: { start: "00:00", end: "01:00" },
+        }),
+        Story.runningTurn(t1, "busy"),
+        Story.when(
+          Thread.queue(t1, "timed run", { ...delivery("scheduled", 0), modelSelection: altModel }),
+          Thread.queue(t1, "run now", delivery("manual", 0)),
+        ),
+        Story.advance("61 minutes"),
+        // The timed run is dropped before its provider switch: codex is never unloaded for it.
+        // Run now was an explicit request, so it still starts.
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, /run now/, { provider: story.providers.codex }),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["completed", "cancelled", "completed"]),
+
+        // The next day's run inside the window switches providers and starts as usual.
+        Story.advance("23 hours"),
+        Story.when(Thread.send(t1, "busy again")),
+        Story.turnStarts(t1, "busy again"),
+        Story.when(
+          Thread.queue(t1, "next timed run", {
+            ...delivery("scheduled", 1),
+            modelSelection: altModel,
+          }),
+        ),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.call(story.providers.codex.unloadThread, { threadId: t1 }),
+        Story.succeed(story.providers.codex.unloadThread),
+        Story.turnStarts(t1, /next timed run/, { provider: story.providers.codex_alt }),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["completed", "cancelled", "completed", "completed", "completed"]),
+      );
+    },
+  );
 });

@@ -14,6 +14,74 @@ function effectiveIntervalMs(everyMs: number): number {
   return Math.max(everyMs, MIN_SCHEDULED_TASK_INTERVAL_MS);
 }
 
+function nextIntervalSlot(
+  interval: number,
+  from: DateTime.DateTime,
+  intervalDueAt: DateTime.DateTime | undefined,
+): DateTime.DateTime {
+  if (intervalDueAt === undefined) return DateTime.addDuration(from, interval);
+  // Count from the slot that was due, so a late poll or a slow dispatch does not push
+  // every later occurrence back; slots that already passed are skipped.
+  const elapsed = DateTime.toEpochMillis(from) - DateTime.toEpochMillis(intervalDueAt);
+  if (elapsed < 0) return intervalDueAt;
+  return DateTime.addDuration(from, interval - (elapsed % interval));
+}
+
+type IntervalWindow = NonNullable<Extract<ScheduledTaskSchedule, { type: "interval" }>["window"]>;
+
+interface ParsedWindow {
+  readonly start: { readonly hour: number; readonly minute: number };
+  readonly startMs: number;
+  readonly endMs: number;
+  readonly weekdays: ReadonlySet<number> | null;
+}
+
+function parseWindow(window: IntervalWindow): ParsedWindow | null {
+  const start = parseTimeOfDay(window.start);
+  const end = parseTimeOfDay(window.end);
+  if (start === null || end === null) return null;
+  return {
+    start,
+    startMs: (start.hour * 60 + start.minute) * MINUTE_MS,
+    endMs: (end.hour * 60 + end.minute) * MINUTE_MS,
+    weekdays: window.weekdays && window.weekdays.length > 0 ? new Set(window.weekdays) : null,
+  };
+}
+
+/** Whether the wall time of `instant` falls in the window: the start is inside, the end is not. */
+function isInsideWindow(instant: DateTime.DateTime, window: ParsedWindow): boolean {
+  const parts = DateTime.toParts(instant);
+  if (window.weekdays !== null && !window.weekdays.has(parts.weekDay)) return false;
+  const time = ((parts.hour * 60 + parts.minute) * 60 + parts.second) * 1000 + parts.millisecond;
+  return time >= window.startMs && time < window.endMs;
+}
+
+/**
+ * The first window opening after `from`. A start that daylight saving moves past the end does
+ * not open that day, and a start in the repeated fall-back hour also opens on its later copy.
+ */
+function nextWindowStart(from: DateTime.DateTime, window: ParsedWindow): DateTime.DateTime | null {
+  const fromMs = DateTime.toEpochMillis(from);
+  // A skipped start can leave the only allowed weekday two weeks out.
+  for (let offset = 0; offset <= 14; offset += 1) {
+    for (const disambiguation of ["compatible", "later"] as const) {
+      // Set day and time together so the zone resolves once, as fixed-time slots do.
+      const opening = DateTime.mutate(
+        from,
+        (date) => {
+          date.setUTCDate(date.getUTCDate() + offset);
+          date.setUTCHours(window.start.hour, window.start.minute, 0, 0);
+        },
+        { disambiguation },
+      );
+      if (DateTime.toEpochMillis(opening) > fromMs && isInsideWindow(opening, window)) {
+        return opening;
+      }
+    }
+  }
+  return null;
+}
+
 export function nextScheduledRunAt(
   schedule: ScheduledTaskSchedule,
   from: DateTime.DateTime,
@@ -29,13 +97,12 @@ export function nextScheduledRunAt(
   }
   if (schedule.type === "interval") {
     // Intervals advance elapsed time, including across daylight-saving changes.
-    const interval = effectiveIntervalMs(schedule.everyMs);
-    if (intervalDueAt === undefined) return DateTime.addDuration(from, interval);
-    // Count from the slot that was due, so a late poll or a slow dispatch does not push
-    // every later occurrence back; slots that already passed are skipped.
-    const elapsed = DateTime.toEpochMillis(from) - DateTime.toEpochMillis(intervalDueAt);
-    if (elapsed < 0) return intervalDueAt;
-    return DateTime.addDuration(from, interval - (elapsed % interval));
+    const next = nextIntervalSlot(effectiveIntervalMs(schedule.everyMs), from, intervalDueAt);
+    if (schedule.window === undefined) return next;
+    const window = parseWindow(schedule.window);
+    if (window === null) return null;
+    // A slot outside the window moves to the next opening, which anchors the cadence again.
+    return isInsideWindow(next, window) ? next : nextWindowStart(from, window);
   }
 
   const time = parseTimeOfDay(schedule.timeOfDay);
@@ -94,10 +161,25 @@ function weekdayKey(weekdays: ReadonlyArray<number> | undefined): string {
   return unique.join(",");
 }
 
+function sameWindow(a: IntervalWindow | undefined, b: IntervalWindow | undefined): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  const aWindow = parseWindow(a);
+  const bWindow = parseWindow(b);
+  return (
+    aWindow !== null &&
+    bWindow !== null &&
+    aWindow.startMs === bWindow.startMs &&
+    aWindow.endMs === bWindow.endMs &&
+    weekdayKey(a.weekdays) === weekdayKey(b.weekdays)
+  );
+}
+
 export function isSameSchedule(a: ScheduledTaskSchedule, b: ScheduledTaskSchedule): boolean {
   if (a.type === "interval") {
     return (
-      b.type === "interval" && effectiveIntervalMs(a.everyMs) === effectiveIntervalMs(b.everyMs)
+      b.type === "interval" &&
+      effectiveIntervalMs(a.everyMs) === effectiveIntervalMs(b.everyMs) &&
+      sameWindow(a.window, b.window)
     );
   }
   if (a.type === "webhook") return b.type === "webhook";
@@ -124,6 +206,33 @@ export function isMissedFixedTimeRun(
 ): boolean {
   if (schedule.type !== "fixed_time") return false;
   return DateTime.toEpochMillis(now) - DateTime.toEpochMillis(dueAt) > MISSED_FIXED_TIME_GRACE_MS;
+}
+
+/**
+ * Whether a windowed interval occurrence due at `dueAt` may no longer start at `now`: the
+ * window is closed, or the occurrence belongs to an earlier opening. Missed ticks are not made
+ * up; the next run waits for its slot. Intervals without a window are never outside.
+ */
+export function isOutsideIntervalWindow(
+  schedule: ScheduledTaskSchedule,
+  dueAt: DateTime.DateTime,
+  now: DateTime.DateTime,
+): boolean {
+  if (schedule.type !== "interval" || schedule.window === undefined) return false;
+  const window = parseWindow(schedule.window);
+  if (window === null || !isInsideWindow(now, window)) return true;
+  // Read the due time on the clock `now` is read on. A window ends the day it opens.
+  const localDueAt = DateTime.isZoned(now)
+    ? DateTime.setZone(dueAt, now.zone)
+    : DateTime.toUtc(dueAt);
+  const due = DateTime.toParts(localDueAt);
+  const today = DateTime.toParts(now);
+  return (
+    due.year !== today.year ||
+    due.month !== today.month ||
+    due.day !== today.day ||
+    !isInsideWindow(localDueAt, window)
+  );
 }
 
 /**
