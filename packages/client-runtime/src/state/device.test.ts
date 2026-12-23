@@ -30,6 +30,7 @@ it.each([
     false,
   ],
   ["a phone when Android withholds the model", "", { ...phone, name: "Google Pixel 7" }, true],
+  ["an emulator when Android withholds the model", "", emulator, false],
   ["an iOS device when Android withholds the model", "", { platform: "ios", id: "sim" }, false],
   [
     "a phone seen from a client that is not on Android",

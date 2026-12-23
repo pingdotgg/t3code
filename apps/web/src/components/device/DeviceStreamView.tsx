@@ -32,9 +32,6 @@ import { isPressMove } from "~/lib/pressPointer";
 const NO_SESSION_ATOM = Atom.make<DeviceStreamSession | null>(null).pipe(
   Atom.withLabel("device-stream:none"),
 );
-const NO_OWN_MODEL_ATOM = Atom.make(AsyncResult.success<string | null>(null)).pipe(
-  Atom.withLabel("own-android-model:none"),
-);
 /** Outlives a view just long enough to move a device between the panel and the floating player. */
 const mirrorConfirmedAtom = Atom.family((deviceKey: string) =>
   Atom.make(false).pipe(
@@ -130,11 +127,10 @@ export function DeviceStreamView(props: {
   const resolve = useStableCallback(useMessages());
   const ownViewId = useId();
   const viewId = props.viewId ?? ownViewId;
-  const ownModel = useAtomValue(
-    props.platform === "android" ? ownAndroidModelAtom : NO_OWN_MODEL_ATOM,
-  );
+  const ownModel = useAtomValue(ownAndroidModelAtom);
   const deviceKey = deviceScreenKey(props.environmentId, props.hostId, props.deviceId);
   const [mirrorConfirmed, setMirrorConfirmed] = useAtom(mirrorConfirmedAtom(deviceKey));
+  // The stream does not wait for the model: a mirror of this device does no harm until it is touched.
   const ownDevice =
     AsyncResult.isSuccess(ownModel) &&
     !mirrorConfirmed &&
@@ -146,7 +142,7 @@ export function DeviceStreamView(props: {
     });
   const ownDeviceNotice = gt`This looks like the device you're using. Mirroring it here can stop T3 Code from responding to touches.`;
   const session = useAtomValue(
-    access && props.visible && AsyncResult.isSuccess(ownModel) && !ownDevice
+    access && props.visible && !ownDevice
       ? deviceStreamSessionAtom({
           resolve,
           environmentId: props.environmentId,
