@@ -54,6 +54,14 @@ describe("pull request body segmentation", () => {
       },
       { id: "markdown:2", kind: "markdown", text: "After", sourceOffset: 89 },
     ]);
+    expect(split("https://github.com/owner/repo/assets/45952064/1a1842fb")).toEqual([
+      {
+        id: "attachment:0",
+        kind: "attachment",
+        url: "https://github.com/owner/repo/assets/45952064/1a1842fb",
+        media: "unknown",
+      },
+    ]);
   });
 
   it("places each prose run at its offset in the body, including inside a media table", () => {
@@ -315,6 +323,14 @@ describe("pull request body segmentation", () => {
       const media = split(body).filter((segment) => segment.kind === "attachment");
       expect(media, JSON.stringify(eol)).toEqual([]);
     }
+    const item = `- a\n  <div>x</div>\n- Example <!--\n${old}\n-->\n`;
+    // The lookup keeps an item's HTML open to the blank line. Ending it with the item would spend
+    // the parse budget on short pieces, or leave the comment in a piece too long to parse.
+    expect(split(`${item.repeat(33)}\n${"x".repeat(15_000)}`)).toHaveLength(1);
+    for (const html of ["<div>x</div>", "<div>"]) {
+      const fence = `~~~text\n\n${"x".repeat(17_000)}\n~~~`;
+      expect(split(`- a\n  ${html}\n- Example <!--\n${old}\n-->\n${fence}`), html).toHaveLength(1);
+    }
   });
 
   it("settles a comment without spending the parse budget of a later code span", () => {
@@ -521,8 +537,53 @@ describe("change request media urls", () => {
     ["/api/attachments/attach_1", "https://git.cafe/api/attachments/attach_1"],
     ["docs/a.png", "docs/a.png"],
   ])("resolves %s against the forge", (url, expected) => {
-    expect(resolveChangeRequestMediaUrl(url, "https://git.cafe/pingdotgg/t3code/pulls/31251")).toBe(
-      expected,
-    );
+    const changeRequest = {
+      provider: "gitcafe",
+      url: "https://git.cafe/pingdotgg/t3code/pulls/31251",
+    };
+    expect(resolveChangeRequestMediaUrl(url, changeRequest)).toBe(expected);
+  });
+
+  // regression: GitLab's project-relative `/uploads/<secret>/<name>` resolved against the origin
+  it.each([
+    [
+      "merge_requests/7",
+      `/uploads/${"0".repeat(32)}/shot.png`,
+      `https://gitlab.example.com/group/Sub/app/uploads/${"0".repeat(32)}/shot.png`,
+    ],
+    [
+      "merge_requests/7",
+      "/-/project/42/uploads/x/a.png",
+      "https://gitlab.example.com/-/project/42/uploads/x/a.png",
+    ],
+    [
+      "issues/3",
+      `/uploads/${"0".repeat(32)}/shot.png`,
+      `https://gitlab.example.com/group/Sub/app/uploads/${"0".repeat(32)}/shot.png`,
+    ],
+  ])("resolves GitLab's %s page link %s against the project", (page, url, expected) => {
+    const changeRequest = {
+      provider: "gitlab",
+      url: `https://gitlab.example.com/group/Sub/app/-/${page}`,
+    };
+    expect(resolveChangeRequestMediaUrl(url, changeRequest)).toBe(expected);
+  });
+
+  it("lifts a video GitLab writes as an image, for clients whose image view cannot play it", () => {
+    const upload = (name: string) => `/uploads/${"0".repeat(32)}/${name}`;
+    const project = "https://gitlab.example.com/group/app";
+    const changeRequest = { provider: "gitlab", url: `${project}/-/merge_requests/7` };
+    const body = `![clip](${upload("clip.mp4")})\n\n![shot](${upload("shot.png")})`;
+    expect(
+      splitPullRequestBody(
+        body,
+        () => [],
+        (url) => resolveChangeRequestMediaUrl(url, changeRequest),
+      ),
+    ).toMatchObject([
+      { kind: "attachment", media: "video", label: "clip", url: project + upload("clip.mp4") },
+      { kind: "markdown", text: `![shot](${upload("shot.png")})` },
+    ]);
+    expect(splitPullRequestBody(body, () => [])).toMatchObject([{ kind: "markdown", text: body }]);
   });
 });
