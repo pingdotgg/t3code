@@ -29,7 +29,7 @@ import {
   getComposerDraftSnapshot,
   type ComposerDraftInsertion,
 } from "./use-composer-drafts";
-import { followedDraftKey, startComposerDraftOperation } from "./composerDraftOperations";
+import { startComposerDraftOperation } from "./composerDraftOperations";
 import { getQueuedRunEdit, keptQueuedEditAttachments } from "./queued-run-edit";
 import { loadResizeImageAttachments } from "./preferences";
 import type { AttachPreviewFile } from "../lib/mediaActionsSource";
@@ -67,11 +67,10 @@ export function useComposerAttachmentActions(props: {
       return 0;
     }
     const edit = readEdit();
-    const target = followedDraftKey(signal) ?? key;
-    return appendComposerDraftAttachments(target, attachments, {
+    return appendComposerDraftAttachments(key, attachments, {
       appendReference: true,
       skipImageReferencesWithoutText: true,
-      ...(target === key ? { insertion } : {}),
+      insertion,
       maxAttachments:
         edit === null
           ? PROVIDER_SEND_TURN_MAX_ATTACHMENTS
@@ -82,7 +81,7 @@ export function useComposerAttachmentActions(props: {
   };
   // A picker may finish after its draft was discarded or the composer moved off it.
   const withDraftOperation = async <T>(key: string, work: (signal: AbortSignal) => Promise<T>) => {
-    const operation = startComposerDraftOperation(key, { followsDraft: true });
+    const operation = startComposerDraftOperation(key);
     return work(operation.signal).finally(operation.finish);
   };
   const report = (title: string, error: string | null | undefined, rejected: number) => {

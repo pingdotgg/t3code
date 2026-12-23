@@ -24,14 +24,10 @@ import {
 
 import { referencedComposerContext, uploadedComposerContext } from "../lib/composerContext";
 import { appAtomRegistry } from "./atom-registry";
-import {
-  abortComposerDraftOperations,
-  moveComposerDraftOperations,
-} from "./composerDraftOperations";
+import { abortComposerDraftOperations } from "./composerDraftOperations";
 import { queuedEditDraftKey } from "./queued-edit-draft-key";
 import { setThreadComposerError } from "./thread-composer-error";
 import {
-  appendComposerDraftAttachments,
   clearComposerDraft,
   getComposerDraftSnapshot,
   mergeComposerDraftContent,
@@ -102,9 +98,8 @@ export function useQueuedRunEditSaving(threadKey: string | null): boolean {
 
 /**
  * The run started or was cancelled elsewhere. A changed edit goes back into
- * the thread's composer when that is empty; otherwise its text is dropped and
- * the files added to it join the thread's draft. Either way the thread says
- * so, wherever the user is when it happens.
+ * the thread's composer when that is empty; otherwise it is dropped. Either
+ * way the thread says so, wherever the user is when it happens.
  */
 function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
   const editDraftKey = queuedEditDraftKey(threadKey, edit.runId);
@@ -144,23 +139,14 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
     }).catch((error: unknown) => {
       console.warn("[queued-run-edit] could not persist the recovered edit", error);
     });
-  } else {
-    appendComposerDraftAttachments(threadKey, editDraft.attachments, {
-      restore: true,
-      appendReference: true,
-      skipImageReferencesWithoutText: true,
-    });
   }
-  moveComposerDraftOperations(editDraftKey, threadKey);
   clearComposerDraft(editDraftKey, { deferAttachmentCleanup: recovery === "kept" });
   if (recovery === "clean") return;
   setThreadComposerError(
     threadKey,
     recovery === "kept"
       ? msg("That message already started. Your edit is back in the composer.")
-      : editDraft.attachments.length > 0
-        ? msg("That message already started. The files you added are in the composer.")
-        : msg("That message already started, so the edit was discarded."),
+      : msg("That message already started, so the edit was discarded."),
   );
 }
 
