@@ -11,6 +11,28 @@ import {
 } from "@t3tools/shared/markdownClipboard";
 import { markdownTree, wordsHast } from "./markdown/wordsHast";
 
+it("keeps checkbox states as text in the rich copy without copying controls", () => {
+  const root = document.createElement("div");
+  root.innerHTML = `<ul><li><input type="checkbox" checked disabled> Ship</li></ul>
+    <table><tbody><tr><td><input type="checkbox"></td></tr></tbody></table>
+    <input type="checkbox" aria-hidden="true"><input type="text">`;
+  document.body.append(root);
+  try {
+    const selection = window.getSelection()!;
+    selection.selectAllChildren(root);
+    const payload = chatMarkdownClipboardPayload(selection);
+    expect(payload?.text).toContain("[x] Ship");
+    expect(payload?.text).toContain("[ ]");
+    const html = new DOMParser().parseFromString(payload!.html, "text/html");
+    expect(html.querySelector("li")?.textContent).toBe("[x] Ship");
+    expect(html.querySelector("td")?.textContent).toBe("[ ]");
+    expect(html.querySelector("input")).toBeNull();
+    expect(html.body.textContent?.match(/\[[x ]\]/g)).toEqual(["[x]", "[ ]"]);
+  } finally {
+    root.remove();
+  }
+});
+
 describe("restoring pasted Markdown links", () => {
   it.each([
     {

@@ -1445,6 +1445,10 @@ function sanitizedHtmlFrom(container: Element): string {
       }
       continue;
     }
+    if (node.tagName === "INPUT" && !isSkippedElement(node, true)) {
+      node.replaceWith(checkboxMarker(node));
+      continue;
+    }
     node.remove();
   }
   return `<meta charset="utf-8">${container.innerHTML}`;
