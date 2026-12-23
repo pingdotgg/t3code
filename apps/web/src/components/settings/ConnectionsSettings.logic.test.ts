@@ -1,8 +1,9 @@
 import type { DesktopUpdateState } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { ServerClientSessionRecord } from "~/environments/primary";
 import {
   isServerNetworkAccessible,
+  parsePairingUrlFields,
   resolveCurrentOriginPairingUrl,
   resolveLocalVersionStatusLabel,
   selectQrEndpointOption,
@@ -53,6 +54,21 @@ describe("resolveCurrentOriginPairingUrl", () => {
     ["https://host.example.ts.net/settings", "https://host.example.ts.net/pair#token=abc"],
   ])("from %s", (href, expected) => {
     expect(resolveCurrentOriginPairingUrl("abc", href)).toBe(expected);
+  });
+});
+
+describe("parsePairingUrlFields", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("uses http for a private network pairing url pasted without a scheme", () => {
+    vi.stubGlobal("window", { location: { origin: "https://app.t3.codes" } });
+
+    expect(parsePairingUrlFields("10.0.0.10:3773/pair#token=pairing-token")).toEqual({
+      host: "http://10.0.0.10:3773",
+      pairingCode: "pairing-token",
+    });
   });
 });
 
