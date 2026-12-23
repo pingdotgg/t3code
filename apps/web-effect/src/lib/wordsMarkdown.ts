@@ -1,4 +1,5 @@
 import { githubHeadingSlug, splitMarkdownBlocks } from "@t3tools/shared/markdownStreamBlocks";
+import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import { Command, Component, Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
@@ -488,7 +489,8 @@ function renderUncachedWordsHtml(
         : {}),
     };
     const render = (source: string) => decoder.decode(wordsRenderToHtml(source, options));
-    const source = markdown;
+    // An agent's reply: a Codex question block that ends it renders without its `:::` lines.
+    const source = insights && !userMessage ? blankCodexQuestionFences(markdown) : markdown;
     const insight = openInsights ? insightSource(source, render) : null;
     const probeSource = preview || userMessage ? null : rawBreakProbeSource(source);
     const probe =

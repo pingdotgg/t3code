@@ -452,3 +452,14 @@ it.live.each([
       expect(container.innerHTML).toContain(`https://gitlab.example.com/group/app${upload}`);
     }),
 );
+
+it("renders a Codex question block that ends a reply without its delimiters, as apps/web (#63464)", () => {
+  const reply =
+    ":::question_for_user{recommend=1}\n\n### How often?\n\n1. **Weekly**\n   _Every Friday._\n\n:::";
+  const html = renderWordsHtml(reply, false, false, true, true);
+  expect(html).toContain("How often?</h3>");
+  expect(html).toContain("<strong>Weekly</strong>");
+  expect(html).not.toContain(":::");
+  // Outside an agent's reply, as a sent message, it stays as written.
+  expect(renderWordsHtml(reply, false, true)).toContain(":::question_for_user");
+});
