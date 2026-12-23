@@ -744,6 +744,11 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
     );
     yield* fileSystem.writeFileString(path.join(cwd, "élan.txt"), "!élan\nhello\n");
     yield* fileSystem.writeFileString(path.join(cwd, "other.txt"), "!élan\nhello\nfunción {a,b}\n");
+    const loneWords = ["!lone", "src/*", "*.md", "!x\\new"];
+    const loneFiles = ["lone.md", "other.md", "src/lone.rs"];
+    for (const file of loneFiles) {
+      yield* fileSystem.writeFileString(path.join(cwd, file), loneWords.join("\n"));
+    }
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
     // fff reads files newest first, so words.md's 100 capped matches can come before notes.md.
     const search = (query: string, wholeWord = false, caseSensitive = false) =>
@@ -854,6 +859,62 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
         expected,
       );
     }
+    for (const query of loneWords) {
+      for (const caseSensitive of [false, true]) {
+        const result = yield* searchIndex.searchContents({
+          query,
+          limit: 10,
+          caseSensitive,
+          wholeWord: false,
+          useRegex: false,
+        });
+        const files = result.matches.map((match) => match.path).toSorted();
+        expect({ query, caseSensitive, files }).toEqual({ query, caseSensitive, files: loneFiles });
+      }
+    }
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.live("does not retry an unchanged literal fallback query", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-retry-guard-" });
+    const grepAsync = vi.fn(async () => ({
+      ok: true as const,
+      value: {
+        items: [],
+        totalMatched: 0,
+        totalFilesSearched: 0,
+        totalFiles: 0,
+        filteredFileCount: 0,
+        nextCursor: null,
+        regexFallbackError: "invalid literal fallback",
+      } satisfies GrepResult,
+    }));
+    const finder = {
+      destroy: vi.fn(),
+      waitForIndexReady: async () => ({ ok: true as const, value: true }),
+      getScanProgressAsync: async () => ({ ok: true as const, value: { isScanning: false } }),
+      watchAsync: async () => ({ ok: true as const, value: () => undefined }),
+      grepAsync,
+    } as unknown as FileFinder;
+    const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content").pipe(
+      Effect.provideService(WorkspaceSearchIndex.FileFinderCreate, () => ({
+        ok: true,
+        value: finder,
+      })),
+    );
+
+    const result = yield* searchIndex.searchContents({
+      query: "foo\\N",
+      limit: 10,
+      caseSensitive: false,
+      wholeWord: false,
+      useRegex: false,
+    });
+
+    expect(result).toMatchObject({ matches: [], regexFallbackError: "invalid literal fallback" });
+    expect(grepAsync).toHaveBeenCalledTimes(1);
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
