@@ -176,17 +176,14 @@ const pendingThreadsAtom = Atom.family((failed: readonly PendingThread[]) =>
       if (!entry.conflict) return entry;
       const { thread } = entry;
       const current = serverThread(get, thread);
+      // A missing row is not a move. It returns when the thread leaves the archive.
       if (
-        current &&
-        current.group?.id === thread.group?.id &&
-        current.group?.name === thread.group?.name
+        !current ||
+        (current.group?.id === thread.group?.id && current.group?.name === thread.group?.name)
       ) {
         return entry;
       }
-      return {
-        thread: current ? { ...thread, group: current.group } : thread,
-        conflict: false,
-      };
+      return { thread: { ...thread, group: current.group }, conflict: false };
     });
   }),
 );
