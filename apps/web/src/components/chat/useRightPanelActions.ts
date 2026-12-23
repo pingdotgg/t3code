@@ -20,7 +20,12 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { selectThreadGitRepositoryPath, useDiffPanelStore } from "../../diffPanelStore";
+import {
+  selectThreadDisplayedGitRepositoryPath,
+  selectThreadGitRepositoryPath,
+  useDiffPanelSessionStore,
+  useDiffPanelStore,
+} from "../../diffPanelStore";
 import { type ThreadPanelPresentation } from "../../rightPanelLayout";
 import {
   selectSelectedRightPanelSurface,
@@ -174,7 +179,13 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const openRepositoryChangesFromThreadPanel = (repositoryPath: string) => {
     if (!activeThreadRef || !diffAvailable) return;
     const store = useDiffPanelStore.getState();
-    if (selectThreadGitRepositoryPath(store, activeThreadRef) !== repositoryPath) {
+    const savedPath = selectThreadGitRepositoryPath(store, activeThreadRef);
+    const displayedPath = selectThreadDisplayedGitRepositoryPath(
+      useDiffPanelSessionStore.getState(),
+      activeThreadRef,
+    );
+    // A plain folder can show its first repository without saving that path.
+    if ((savedPath ?? displayedPath ?? null) !== repositoryPath) {
       store.selectBranchBaseRef(activeThreadRef, null);
     }
     store.selectGitRepository(activeThreadRef, repositoryPath);

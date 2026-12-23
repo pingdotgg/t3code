@@ -274,6 +274,9 @@ interface DiffPanelSessionStoreState {
   // Null follows the diffIgnoreWhitespace setting until the panel toggle is used.
   ignoreWhitespace: boolean | null;
   setIgnoreWhitespace: (ignoreWhitespace: boolean) => void;
+  /** The checkout DiffPanel is reading, including a plain folder's unsaved first repository. */
+  displayedGitRepositoryPathByThreadKey: Record<string, string | null>;
+  setDisplayedGitRepositoryPath: (ref: ScopedThreadRef, repositoryPath: string | null) => void;
 }
 
 // Session-only so folds and the whitespace toggle survive right-panel switches without
@@ -301,6 +304,18 @@ export const useDiffPanelSessionStore = create<DiffPanelSessionStoreState>()((se
     }),
   ignoreWhitespace: null,
   setIgnoreWhitespace: (ignoreWhitespace) => set({ ignoreWhitespace }),
+  displayedGitRepositoryPathByThreadKey: {},
+  setDisplayedGitRepositoryPath: (ref, repositoryPath) =>
+    set((state) => {
+      const threadKey = scopedThreadKey(ref);
+      if (state.displayedGitRepositoryPathByThreadKey[threadKey] === repositoryPath) return state;
+      return {
+        displayedGitRepositoryPathByThreadKey: {
+          ...state.displayedGitRepositoryPathByThreadKey,
+          [threadKey]: repositoryPath,
+        },
+      };
+    }),
 }));
 
 export function selectThreadDiffPanelSelection(
@@ -324,6 +339,17 @@ export function selectThreadGitRepositoryPath(
   ref: ScopedThreadRef | null | undefined,
 ): string | null {
   return ref ? (state.gitRepositoryPathByThreadKey[scopedThreadKey(ref)] ?? null) : null;
+}
+
+export function selectThreadDisplayedGitRepositoryPath(
+  state: Pick<DiffPanelSessionStoreState, "displayedGitRepositoryPathByThreadKey">,
+  ref: ScopedThreadRef | null | undefined,
+): string | null | undefined {
+  if (!ref) return undefined;
+  const threadKey = scopedThreadKey(ref);
+  return threadKey in state.displayedGitRepositoryPathByThreadKey
+    ? state.displayedGitRepositoryPathByThreadKey[threadKey]
+    : undefined;
 }
 
 export function resolveToolCallDiffTarget(

@@ -447,6 +447,13 @@ export default function DiffPanel({
     (taskFolderQuery.isPending || projectFoldersQuery.isPending);
   const gitRepository =
     savedGitRepository ?? (threadFolderIsRepo ? null : (gitRepositories[0] ?? null));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records the checkout DiffPanel is reading so Changes can tell an implicit first repository from a switch
+  useEffect(() => {
+    if (!panelThreadRef || gitRepositoryResolving) return;
+    useDiffPanelSessionStore
+      .getState()
+      .setDisplayedGitRepositoryPath(panelThreadRef, gitRepository?.repositoryPath ?? null);
+  }, [panelThreadRef, gitRepositoryResolving, gitRepository?.repositoryPath]);
   const gitCwd = gitRepositoryResolving ? null : (gitRepository?.cwd ?? activeCwd);
   const isGitRepo = threadFolderIsRepo || gitRepository !== null;
   const turnDiffSummaries = useThreadCheckpointSummaries(threadRef);
@@ -1286,6 +1293,18 @@ export default function DiffPanel({
   };
   const selectBranchBaseRef = (baseRef: string | null) => {
     if (!panelThreadRef) return;
+    // A plain folder starts on its first repository without saving that path. Record it with a
+    // custom base so reopening Changes on the same repository keeps the comparison.
+    if (
+      baseRef !== null &&
+      gitRepositoryPath === null &&
+      !threadFolderIsRepo &&
+      gitRepository !== null
+    ) {
+      useDiffPanelStore
+        .getState()
+        .selectGitRepository(panelThreadRef, gitRepository.repositoryPath);
+    }
     useDiffPanelStore.getState().selectBranchBaseRef(panelThreadRef, baseRef);
   };
   const selectGitRepository = (value: string) => {

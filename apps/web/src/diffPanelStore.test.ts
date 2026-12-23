@@ -25,6 +25,7 @@ describe("diffPanelStore", () => {
     useDiffPanelSessionStore.setState({
       collapsedFileKeysByScopeKey: {},
       knownFileKeysByScopeKey: {},
+      displayedGitRepositoryPathByThreadKey: {},
     });
   });
 
