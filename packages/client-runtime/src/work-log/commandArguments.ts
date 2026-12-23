@@ -223,7 +223,7 @@ const OPTION_WRAPPERS: ReadonlyMap<string, { complete: RegExp; valued: RegExp }>
     },
   ],
   ["setsid", { complete: /^(?:-[cfw]+|--(?:ctty|fork|wait))$/u, valued: /^$/u }],
-  ["caffeinate", { complete: /^-(?:[dimsu]+|[dimsu]*t\d+)$/u, valued: /^-[dimsu]*t$/u }],
+  ["caffeinate", { complete: /^-(?:[dimsu]+|[dimsu]*[tw]\d+)$/u, valued: /^-[dimsu]*[tw]$/u }],
   [
     "ionice",
     {
