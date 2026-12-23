@@ -93,6 +93,7 @@ import {
 } from "@t3tools/provider-core/server/handoffBudget";
 import {
   deliverContextHandoffs,
+  isLeadingControlMessage,
   isSlashCommandMessage,
   scheduledResponseContext,
   withInlineContext,
@@ -1895,6 +1896,12 @@ export const layer: Layer.Layer<
       let effectiveHandoffs = handoffs;
       let resumeFellBack = false;
       const slashCommand = isSlashCommandMessage(providerMessage);
+      // A control is matched at the start of the prompt even where a skill runs after history.
+      const mustLeadPrompt = (candidate: typeof providerMessage) =>
+        isSlashCommandMessage(candidate) &&
+        (session.providerSession.capabilities.turns.runsSlashCommandsAnywhereInPrompt !== true ||
+          isLeadingControlMessage(candidate));
+      const leadingCommand = mustLeadPrompt(providerMessage);
       const goalDriver =
         session.driver === "codex" ||
         session.driver === "claudeAgent" ||
@@ -2277,7 +2284,7 @@ export const layer: Layer.Layer<
                   }),
                 ];
           // History delivery (inline or injected) is text only, so missed images ride on prompts
-          // until a later run's is accepted. Slash command starts carry none. A missed run's
+          // until a later run's is accepted. Commands that must lead carry none. A missed run's
           // own accepted attempt predates its unsent steering input, so it does not count.
           const runsById = new Map(projection.runs.map((source) => [source.id, source]));
           const messagesById = new Map(projection.messages.map((message) => [message.id, message]));
@@ -2287,7 +2294,7 @@ export const layer: Layer.Layer<
             const source = runsById.get(attempt.runId);
             if (source === undefined) continue;
             const message = messagesById.get(source.userMessageId);
-            if (message !== undefined && isSlashCommandMessage(message)) continue;
+            if (message !== undefined && mustLeadPrompt(message)) continue;
             lastPromptOrdinal = Math.max(lastPromptOrdinal, source.ordinal);
           }
           const attachments = missedHistory.flatMap((item) =>
@@ -2864,7 +2871,8 @@ export const layer: Layer.Layer<
             handoffs: [...handoffs, ...resumedRetryHandoff.handoffs],
             providerThread: { ...resumed.success, id: providerThread.id },
             budget: context.budget,
-            deferInline: slashCommand,
+            deferInline: leadingCommand,
+            deferIfOverBudget: slashCommand,
             alreadyDeliveredItemIds: context.deliveredItemIds,
             persist: () => Effect.void,
           }).pipe(
@@ -3351,9 +3359,12 @@ export const layer: Layer.Layer<
           const retryHandoffIds = new Set(retryHandoff.handoffs.map((handoff) => handoff.id));
           // Delivery is what first stores a retry handoff; every other one is already stored.
           const unstoredHandoffIds = new Set(retryHandoffIds);
+          const deferInline = compact || leadingCommand;
           const delivery = yield* deliverContextHandoffs({
             handoffs: [...effectiveHandoffs, ...retryHandoff.handoffs],
-            deferInline: compact || slashCommand,
+            deferInline,
+            // A skill whose history cannot fit still runs; the history waits as it did before.
+            deferIfOverBudget: slashCommand,
             providerThread: targetThread,
             runId: run.id,
             budget: deliveryTarget.budget,
@@ -3386,9 +3397,9 @@ export const layer: Layer.Layer<
           // A handoff an earlier session took goes back to pending until this session takes it.
           const redeliveredSideChatHandoff =
             activeSideChatHandoff?.delivery === undefined ? undefined : pendingSideChatHandoff;
+          // The side chat digest is not quoted, so a command in it would run next to a skill.
           const deferSideChatContext =
             activeSideChatHandoff !== undefined && (compact || slashCommand);
-          // Like history, the side chat context waits for a turn that sends a prompt.
           const sideChatContext =
             activeSideChatHandoff === undefined || deferSideChatContext
               ? ""
@@ -3409,19 +3420,18 @@ export const layer: Layer.Layer<
           const startInput = noteContinuation ? promptedInput : turnInput;
           const { resume: _resume, ...contextInput } = startInput;
           const { message: resumeMessage, resume: _resumeIntent, ...resumeInput } = startInput;
-          const missedAttachments =
-            compact || slashCommand
-              ? []
-              : pendingAttachments(retryHandoff).filter(
-                  (missed) =>
-                    !turnInput.message.attachments.some((current) => current.id === missed.id),
-                );
+          const missedAttachments = deferInline
+            ? []
+            : pendingAttachments(retryHandoff).filter(
+                (missed) =>
+                  !turnInput.message.attachments.some((current) => current.id === missed.id),
+              );
           // Like pending history, pending images need a prompt; native resume carries none.
           const prompted = context !== "" || missedAttachments.length > 0;
           // A resume that must be prompted still needs a request, or the agent has nothing to do.
           const requestText =
             turnInput.resume && prompted && userText === "" ? RESUME_PROMPT : userText;
-          const text = slashCommand ? userText : withInlineContext(context, requestText);
+          const text = deferInline ? userText : withInlineContext(context, requestText);
           const operation =
             turnInput.resume && !prompted
               ? (session.resumeTurn?.({ ...resumeInput, messageId: resumeMessage.messageId }) ??

@@ -8,6 +8,7 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import { ContextHandoffBudgetError } from "@t3tools/provider-core/server/failure";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { isProviderCommand } from "./runOutput.ts";
 import {
   historyCost,
   renderHistory,
@@ -20,11 +21,24 @@ const SLASH_COMMAND = /^\s*\/[^\s/]+(?:\s|$)/u;
 const QUOTED_SLASH_COMMAND = /(?<=^|\s)\/(?=[^\s/]+(?:\s|$))/gu;
 const quoteSlashCommands = (text: string) => text.replace(QUOTED_SLASH_COMMAND, "/\u2060");
 
-/** Providers only run a native command that opens the prompt, so its turn defers inline context to the next one. */
+/** A leading slash command. Whether it has to stay first depends on the provider and the command. */
 export const isSlashCommandMessage = (message: {
   readonly role: string;
   readonly text: string;
 }): boolean => message.role === "user" && SLASH_COMMAND.test(message.text);
+
+const COMPACT_COMMAND = /^\/compact(?:\s|$)/iu;
+
+/**
+ * A control that T3 Code or an adapter matches at the start of the prompt (`/goal`, `/logout`,
+ * `/compact` with or without instructions), so it stays first on every provider.
+ */
+export const isLeadingControlMessage = (message: {
+  readonly text: string;
+  readonly attachments?: ReadonlyArray<unknown> | undefined;
+}): boolean =>
+  isProviderCommand(message) ||
+  ((message.attachments?.length ?? 0) === 0 && COMPACT_COMMAND.test(message.text.trim()));
 
 /** The provider prompt for a turn that carries inline context ahead of the user's text. */
 export const withInlineContext = (context: string, userText: string): string =>
@@ -49,6 +63,8 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     readonly runId?: RunId;
     readonly budget: number | Effect.Effect<number, BudgetError>;
     readonly deferInline?: boolean;
+    /** Over budget, send the prompt without the history and keep it pending instead of failing. */
+    readonly deferIfOverBudget?: boolean;
     readonly alreadyDeliveredItemIds: ReadonlySet<string>;
     readonly inject?: (
       history: ProviderAdapter.ProviderAdapterHistoricalContext,
@@ -113,7 +129,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       budget,
     });
     if (historyCost(selected.messages, selected.context) > budget) {
-      if (input.deferInline)
+      if (input.deferInline || input.deferIfOverBudget)
         return { context: "", delivered: Effect.void, unsent: Effect.void, inlineHandoffs: [] };
       return yield* new ContextHandoffBudgetError();
     }
