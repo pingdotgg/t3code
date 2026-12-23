@@ -55,8 +55,9 @@ function environmentProjectsPending(connection: SupervisorConnectionState): bool
     case "available":
     case "connected":
       return true;
-    // Past two attempts it counts as off, also while it retries, so the answer does not flip.
+    // It gets three attempts. Past those it counts as off, so later retries do not flip the answer.
     case "connecting":
+      return connection.attempt <= 3;
     case "backoff":
       return connection.attempt <= 2;
     case "offline":
