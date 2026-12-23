@@ -280,9 +280,14 @@ export const restartBlockers = Effect.gen(function* () {
       COUNT(*) AS threads,
       COUNT(*) FILTER (WHERE EXISTS (
         SELECT 1 FROM orchestration_v2_projection_runtime_requests AS request
-        WHERE request.thread_id = blocked.thread_id
-          AND request.status = 'pending'
+        WHERE request.status = 'pending'
           AND request.kind NOT IN ('dynamic_tool_call', 'auth_refresh')
+          AND (request.thread_id = blocked.thread_id OR request.thread_id IN (
+            -- A Codex subagent asks in its own thread.
+            SELECT child_thread_id FROM orchestration_v2_projection_subagents
+            WHERE thread_id = blocked.thread_id AND origin = 'provider_native'
+              AND status IN ('pending', 'running', 'waiting')
+          ))
       ) OR EXISTS (
         SELECT 1
         FROM orchestration_v2_projection_provider_threads AS provider_thread,

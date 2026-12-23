@@ -296,10 +296,15 @@ it.effect("a restart waits for what it would cut off, and says how much of it ne
     // The turn ended, and its provider reports the subagent only as a subagent.
     yield* insertRun("subagent", "completed");
     yield* sql`INSERT INTO orchestration_v2_projection_subagents (
-      subagent_id, thread_id, parent_node_id, provider, origin, status, updated_at, payload_json
-    ) VALUES ('subagent-1', 'subagent', 'node-1', 'acpRegistry', 'provider_native', 'running',
-      ${at}, '{}')`;
+      subagent_id, thread_id, parent_node_id, provider, origin, status, child_thread_id, updated_at,
+      payload_json
+    ) VALUES ('subagent-1', 'subagent', 'node-1', 'codex', 'provider_native', 'running',
+      'subagent-child', ${at}, '{}')`;
     expect(yield* KeepAwake.restartBlockers).toEqual({ threads: 3, needsInput: 0 });
+    yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests (
+      runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json
+    ) VALUES ('request-0', 'subagent-child', 'node-1', 'command', 'pending', ${at}, '{}')`;
+    expect(yield* KeepAwake.restartBlockers).toEqual({ threads: 3, needsInput: 1 });
 
     yield* insertRun("approval", "running");
     yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests (
@@ -315,7 +320,7 @@ it.effect("a restart waits for what it would cut off, and says how much of it ne
     yield* sql`INSERT INTO orchestration_v2_projection_turn_items (
       turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json
     ) VALUES ('item-1', 'secret', 'run-secret', 1, 'secret_request', 'waiting', ${at}, '{}')`;
-    expect(yield* KeepAwake.restartBlockers).toEqual({ threads: 6, needsInput: 3 });
+    expect(yield* KeepAwake.restartBlockers).toEqual({ threads: 6, needsInput: 4 });
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
