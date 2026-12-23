@@ -528,8 +528,8 @@ function usePullRequestSearch(input: {
   readonly repository: string | null;
   readonly links: ReadonlyArray<ThreadPullRequestLink>;
   readonly query: string | null;
+  readonly resolve: MessageResolver;
 }) {
-  const m = useMessages();
   const [settled, setSettled] = useState(input.query);
   useEffect(() => {
     const timer = setTimeout(() => setSettled(input.query), PULL_REQUEST_SEARCH_DEBOUNCE_MS);
@@ -563,7 +563,7 @@ function usePullRequestSearch(input: {
   const listed = list?.entries ?? [];
   const error =
     ready && AsyncResult.isFailure(result)
-      ? formatQueryError(result.cause, m)
+      ? formatQueryError(result.cause, input.resolve)
       : (list?.errors[0]?.message ?? null);
   const pending = !ready || AsyncResult.isInitial(result) || result.waiting;
   if (/^\d*$/.test(input.query)) {
@@ -775,6 +775,7 @@ function MenuPopover(props: {
     repository: props.repository,
     links: threadShell?.pullRequests ?? [],
     query: trigger.kind === "pull-request" ? trigger.query : null,
+    resolve: m,
   });
   // Thread mentions rank by recency as of when the menu opened.
   const [now] = useState(() => Date.now());

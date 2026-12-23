@@ -113,7 +113,13 @@ function gitLabProviderFailure(
 ): PullRequestProviderFailure {
   if (error._tag === "GitLabCliUnavailableError") return { reason: "missing-tool" };
   if (error._tag === "GitLabCliAuthenticationError") return { reason: "unauthenticated" };
-  if (error._tag === "GitLabCliRateLimitError") return { reason: "rate-limited" };
+  if (error._tag === "GitLabCliRateLimitError") {
+    // An endpoint's own limit must not pause the host's other reads.
+    return {
+      reason: "rate-limited",
+      ...(error.endpointOnly === true ? { rateLimitResource: "endpoint" } : {}),
+    };
+  }
   if (error._tag === "GitLabMergeRequestNotFoundError") return { reason: "not-found" };
   if (
     error._tag === "GitLabCliCommandError" &&
@@ -242,22 +248,14 @@ export const make = Effect.gen(function* () {
       return invalidate.pipe(Effect.andThen(write(input)), Effect.ensuring(invalidate));
     };
 
-  const fail =
-    (operation: string, search?: string) =>
-    (error: GitLabPullRequestCli.GitLabPullRequestCliError) => {
-      const failure = gitLabProviderFailure(error);
-      return new PullRequestProviderError({
-        provider: SourceControlProviderKind.make("gitlab"),
-        operation,
-        ...failure,
-        // GitLab limits searches on their own, so a refused one must not pause the host's other reads.
-        ...(failure.reason === "rate-limited" && search?.trim()
-          ? { rateLimitResource: "search" }
-          : {}),
-        detail: error.detail,
-        cause: error,
-      });
-    };
+  const fail = (operation: string) => (error: GitLabPullRequestCli.GitLabPullRequestCliError) =>
+    new PullRequestProviderError({
+      provider: SourceControlProviderKind.make("gitlab"),
+      operation,
+      ...gitLabProviderFailure(error),
+      detail: error.detail,
+      cause: error,
+    });
 
   // Optional endpoints may lose part of the activity, but an unusable CLI or account must
   // reach the caller so it can report authentication failures and pause a throttled host.
@@ -416,7 +414,7 @@ export const make = Effect.gen(function* () {
             })),
           ),
         ),
-        Effect.mapError(fail("listChangeRequests", input.query)),
+        Effect.mapError(fail("listChangeRequests")),
       ),
 
     getFileStats: (input) =>
@@ -704,7 +702,7 @@ export const make = Effect.gen(function* () {
           search: input.query,
           sigil: input.sigil,
         })
-        .pipe(Effect.mapError(fail("searchRepositoryReferences", input.query))),
+        .pipe(Effect.mapError(fail("searchRepositoryReferences"))),
 
     setReviewerRequest: writing((input) =>
       cli
