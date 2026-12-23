@@ -407,6 +407,8 @@ interface LiveSessionEntry {
   readonly idleThreadUnloads: ReadonlyMap<ProviderThreadId, IdleThreadUnload>;
   /** The machine's address each thread's connection was opened from, to notice that it is dead. */
   readonly internetAddressByThread: Map<ThreadId, string | undefined>;
+  /** Threads that opened this session for a turn that has not started. */
+  readonly startingThreadIds: Set<ThreadId>;
 }
 
 interface IdleThreadUnload {
@@ -3029,7 +3031,10 @@ export const layerWithOptions = (
                   // start instead of running it on a runtime being torn down.
                   Effect.flatMap((marked) =>
                     marked
-                      ? Effect.void
+                      ? Effect.map(Ref.get(sessions), (current) => {
+                          const entry = current.get(sessionKey(providerSessionId));
+                          entry?.startingThreadIds.delete(input.threadId);
+                        })
                       : Effect.fail(
                           new ProviderAdapter.ProviderAdapterTurnStartError({
                             driver: runtime.driver,
@@ -3947,6 +3952,18 @@ export const layerWithOptions = (
                 // A session that is kept waits this once, then has a new connection.
                 existing?.internetAddressByThread.set(input.threadId, dead ? now : last);
               }
+              if (existing?.runtime.programReplaced && (yield* existing.runtime.programReplaced)) {
+                const { idleFiber, startingThreadIds } = existing;
+                // A thread between its open and its turn does not count as busy yet.
+                const starting = [...startingThreadIds].some((id) => id !== input.threadId);
+                if (idleFiber !== null && !starting) {
+                  yield* releaseIfStillIdle({
+                    providerSessionId: input.providerSessionId,
+                    idleFiber,
+                  });
+                }
+                existing = (yield* Ref.get(sessions)).get(key);
+              }
               // An exclusive runtime can capture its launch directory for later native restarts.
               // Shared sessions may legitimately serve threads in different directories.
               const workspaceChanged =
@@ -3995,7 +4012,10 @@ export const layerWithOptions = (
                 });
                 yield* touchActivity(input.providerSessionId);
                 const live = (yield* Ref.get(sessions)).get(key);
-                if (live?.runtime === existing.runtime) return existing.exposedRuntime;
+                if (live?.runtime === existing.runtime) {
+                  live.startingThreadIds.add(input.threadId);
+                  return existing.exposedRuntime;
+                }
                 // Released before the attach could hold it: open a fresh session instead.
               }
 
@@ -4137,6 +4157,7 @@ export const layerWithOptions = (
                 pinnedSinceMs: null,
                 idleThreadUnloads: new Map(),
                 internetAddressByThread: new Map(),
+                startingThreadIds: new Set([input.threadId]),
               };
               // Publish the entry and its generation in one step, so an interruption cannot leave a
               // live replacement whose release still looks stale.
