@@ -1040,6 +1040,12 @@ export function HandoffsSlide({ report, vp }: SlideProps) {
   const [from, to] = [format.nickname(most!.from.name), format.nickname(most!.to.name)];
   const [giver, taker] = from === to ? [most!.from.name, most!.to.name] : [from, to];
 
+  const takerName = (
+    <Named family={most!.to.family} color="inherit">
+      {taker}
+    </Named>
+  );
+
   const nodes = (side: "from" | "to"): ReadonlyArray<FlowNode> => {
     const byName = new Map<string, FlowNode>();
     for (const pair of pairs) {
@@ -1143,13 +1149,7 @@ export function HandoffsSlide({ report, vp }: SlideProps) {
               {giver}
             </Named>
           </Var>{" "}
-          keeps{" "}
-          <Var>
-            <Named family={most!.to.family} color="inherit">
-              {taker}
-            </Named>
-          </Var>{" "}
-          busy.
+          keeps <Var>{takerName}</Var> busy.
         </T>
       }
       line={
