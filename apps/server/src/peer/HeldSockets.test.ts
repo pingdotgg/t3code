@@ -17,6 +17,7 @@ import { HttpRouter, HttpServer } from "effect/http";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as SessionStore from "../auth/SessionStore.ts";
 import * as HeldSockets from "./HeldSockets.ts";
 import {
   descriptorOf,
@@ -71,9 +72,15 @@ const serve = (linkedOrigin: string, expiresAt = "2126-01-01T00:00:00.000Z") =>
     const { host } = new URL(
       HttpServer.formatAddress(Context.get(services, HttpServer.HttpServer).address),
     );
-    const session = yield* auth.issueSession({ scopes: [AuthOrchestrationOperateScope] });
-    const connect = Effect.fnUntraced(function* (received: number) {
-      const { ticket } = yield* auth.issueWebSocketTicket(session, { use: "media" });
+    const sessions = Context.get(services, SessionStore.SessionStore);
+    const signIn = sessions.issue({
+      scopes: [AuthOrchestrationOperateScope],
+      method: "dpop-access-token",
+      proofKeyThumbprint: "phone-key",
+    });
+    const session = yield* signIn;
+    const connect = Effect.fnUntraced(function* (received: number, as = session) {
+      const { ticket } = yield* auth.issueWebSocketTicket(as, { use: "media" });
       const query = `held=phone-0123456789abcdef&received=${received}`;
       const socket = yield* Effect.acquireRelease(
         Effect.sync(
@@ -102,7 +109,7 @@ const serve = (linkedOrigin: string, expiresAt = "2126-01-01T00:00:00.000Z") =>
       );
       return { socket, next, nextFrame };
     });
-    return { auth, connect, session };
+    return { auth, connect, session, signIn };
   });
 
 const openFrame = (outbox: HeldOutbox, url: string) =>
@@ -185,6 +192,56 @@ it.live("opening a socket id that is in use ends that socket instead of leaving 
     expect(text(yield* client.nextFrame)).toBe('{"code":1008,"reason":"socket in use"}');
     yield* Effect.promise(() => closed);
     expect(peer.accepted).toHaveLength(1);
+  }).pipe(Effect.scoped),
+);
+
+it.live("a device that renewed its sign-in gets its sockets back, and the new one ends them", () =>
+  Effect.gen(function* () {
+    const peer = yield* servePeer;
+    const { auth, connect, signIn } = yield* serve(peer.origin);
+    const before = yield* connect(0);
+    yield* before.next;
+    before.socket.send(openFrame(new HeldOutbox(), `${peer.origin.replace("http", "ws")}/ws`));
+    const upstream = yield* Effect.promise(() => peer.first);
+    before.socket.terminate();
+
+    const renewed = yield* signIn;
+    const after = yield* connect(0, renewed);
+    expect(yield* after.next).toBe('{"resumed":true,"received":1}');
+    const closed = new Promise<void>((resolve) => upstream.on("close", () => resolve()));
+    yield* auth.revokeSession(renewed.sessionId);
+    yield* Effect.promise(() => closed);
+  }).pipe(Effect.scoped),
+);
+
+it.live("a busy machine is let go while the client is away, and waits for one that is slow", () =>
+  Effect.gen(function* () {
+    const peer = yield* servePeer;
+    const { connect } = yield* serve(peer.origin);
+    const slow = yield* connect(0);
+    yield* slow.next;
+    slow.socket.send(openFrame(new HeldOutbox(), `${peer.origin.replace("http", "ws")}/ws`));
+    const upstream = yield* Effect.promise(() => peer.first);
+    const closed = new Promise<void>((resolve) => upstream.on("close", () => resolve()));
+    const chunk = new Uint8Array(64 * 1024);
+    for (let sent = 0; sent < 800; sent++) upstream.send(chunk);
+    for (let seen = 0; seen < 4; seen++) yield* slow.nextFrame;
+    // Reading has stopped, so most of the 50 MB is still at the machine that sent it.
+    expect(upstream.bufferedAmount).toBeGreaterThan(20 * 1024 * 1024);
+    expect(upstream.readyState).toBe(NodeWS.WebSocket.OPEN);
+
+    slow.socket.terminate();
+    yield* Effect.promise(() => closed);
+    const back = yield* connect(0);
+    yield* back.next;
+    let bytes = 0;
+    let last = yield* back.nextFrame;
+    while (last?.kind !== HeldFrameKind.Close) {
+      bytes += last?.payload.byteLength ?? 0;
+      last = yield* back.nextFrame;
+    }
+    expect(text(last)).toBe('{"code":1013,"reason":"too far behind"}');
+    expect(bytes).toBeLessThan(1024 * 1024);
   }).pipe(Effect.scoped),
 );
 

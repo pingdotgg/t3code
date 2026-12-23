@@ -1,5 +1,6 @@
 // Keeps a client's sockets to linked environments open while the client is away.
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
+import * as NodeWS from "@effect/platform-node/NodeWS";
 import {
   AuthOrchestrationOperateScope,
   type AuthSessionId,
@@ -13,8 +14,10 @@ import {
   HeldFrameKind,
   HeldOutbox,
 } from "@t3tools/shared/heldSockets";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -29,14 +32,16 @@ import * as Socket from "effect/socket/Socket";
 
 import { authenticateMediaRequest } from "../auth/http.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
-import { upstreamWebSocketConstructor } from "../device/DeviceHubProxy.ts";
 import { requestUrl } from "../requestUrl.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 
-/** Most returns come within an hour, and holding costs no more memory the longer it lasts. */
-const HOLD = "60 minutes";
+/** Counted from the client's last message, since a lost phone may never close its connection. */
+const HOLD = Duration.minutes(60);
 const MAX_SOCKETS = 32;
-/** Reading a socket pauses at this much unconfirmed. Messages stay whole, so the last may exceed it. */
+/**
+ * How much of a socket may be unconfirmed. Beyond it, reading waits for a client that is here, and
+ * the socket closes for one that is away: a fresh catch-up is smaller than a long replay.
+ */
 const WINDOW_BYTES = 256 * 1024;
 
 const decodeTarget = Schema.decodeUnknownEffect(
@@ -59,16 +64,17 @@ interface Held {
   received: number;
   /** The client's current connection; undefined while it is away. */
   line: Queue.Queue<Uint8Array | string> | undefined;
-  /** Identifies the current absence, so an earlier one's timer does not end this one. */
-  absence: object | undefined;
+  lastHeardAt: number;
+  /** Ends what is held once the sign-in ends or the client stays silent. */
+  watch: Fiber.Fiber<unknown> | undefined;
 }
 
 export class HeldSockets extends Context.Service<
   HeldSockets,
   {
     /**
-     * Serves one client connection until it ends. The same `heldId` from the same sign-in takes
-     * its sockets back; another one ends them, because that client has started afresh.
+     * Serves one client connection until it ends. The same `heldId` from the same device takes its
+     * sockets back; another one ends them, because that client has started afresh.
      */
     readonly serve: (input: {
       readonly sessionId: AuthSessionId;
@@ -76,7 +82,7 @@ export class HeldSockets extends Context.Service<
       /** How many numbered frames the client has received under this id. */
       readonly received: number;
       readonly client: Socket.Socket;
-    }) => Effect.Effect<void, Socket.SocketError>;
+    }) => Effect.Effect<void, Socket.SocketError | SessionStore.SessionCredentialInternalError>;
   }
 >()("t3/peer/HeldSockets") {}
 
@@ -84,16 +90,16 @@ const make = Effect.gen(function* () {
   const peerLinks = yield* PeerLinks.PeerLinks;
   const sessions = yield* SessionStore.SessionStore;
   const serviceScope = yield* Effect.scope;
-  const heldBySession = new Map<AuthSessionId, Held>();
+  const heldByOwner = new Map<string, Held>();
 
   const send = (held: Held, kind: number, socket: number, payload: Uint8Array | string) => {
     const bytes = held.outbox.add({ kind, socket, ack: held.received }, payload);
     if (held.line !== undefined) Queue.offerUnsafe(held.line, bytes);
   };
 
-  const end = (sessionId: AuthSessionId, held: Held) =>
+  const end = (owner: string, held: Held) =>
     Effect.suspend(() => {
-      if (heldBySession.get(sessionId) === held) heldBySession.delete(sessionId);
+      if (heldByOwner.get(owner) === held) heldByOwner.delete(owner);
       if (held.line !== undefined) Queue.shutdownUnsafe(held.line);
       return Scope.close(held.scope, Exit.void);
     });
@@ -128,7 +134,8 @@ const make = Effect.gen(function* () {
       return send(held, HeldFrameKind.Close, id, encodeJson(target.refused));
     }
     const socket = yield* Socket.makeWebSocket(target.url).pipe(
-      Effect.provide(upstreamWebSocketConstructor),
+      // Unlike the global WebSocket, `ws` stops receiving when it is not read.
+      Effect.provide(NodeWS.layerWebSocketConstructor),
     );
     const reader = yield* socket.reader;
     const writer = yield* socket.writer;
@@ -143,7 +150,12 @@ const make = Effect.gen(function* () {
         const kind = typeof message === "string" ? HeldFrameKind.Text : HeldFrameKind.Binary;
         send(held, kind, id, message);
       }
-      if (held.outbox.waitingBytes(id) >= WINDOW_BYTES) upstream.room.closeUnsafe();
+      if (held.outbox.waitingBytes(id) < WINDOW_BYTES) continue;
+      if (held.line === undefined) {
+        const reason = "too far behind";
+        return send(held, HeldFrameKind.Close, id, encodeJson({ code: 1013, reason }));
+      }
+      upstream.room.closeUnsafe();
     }
   });
 
@@ -199,26 +211,12 @@ const make = Effect.gen(function* () {
     Queue.offerUnsafe(upstream.toPeer, text ? decoder.decode(frame.payload) : frame.payload);
   });
 
-  const start = Effect.fnUntraced(function* (sessionId: AuthSessionId, id: string) {
-    const held: Held = {
-      id,
-      scope: yield* Scope.fork(serviceScope),
-      outbox: new HeldOutbox(),
-      upstreams: new Map(),
-      received: 0,
-      line: undefined,
-      absence: undefined,
-    };
-    heldBySession.set(sessionId, held);
-    // Signing out, or a sign-in that runs out, ends what is held, also while the client is away.
-    yield* sessions
-      .awaitInvalidation(sessionId)
-      .pipe(
-        Effect.ignoreCause({ log: true }),
-        Effect.andThen(Effect.forkIn(end(sessionId, held), serviceScope)),
-        Effect.forkIn(held.scope),
-      );
-    return held;
+  const silentTooLong = Effect.fnUntraced(function* (held: Held) {
+    while (true) {
+      const left = held.lastHeardAt + Duration.toMillis(HOLD) - (yield* Clock.currentTimeMillis);
+      if (left <= 0) return;
+      yield* Effect.sleep(Duration.millis(left));
+    }
   });
 
   const serve: HeldSockets["Service"]["serve"] = Effect.fn("HeldSockets.serve")(function* ({
@@ -227,45 +225,81 @@ const make = Effect.gen(function* () {
     received,
     client,
   }) {
+    // T3 Connect gives a device a new session at each renewal; its key stays the same.
+    const proofKey = yield* sessions.proofKeyThumbprintOf(sessionId);
+    const owner = Option.match(proofKey, {
+      onNone: () => `session:${sessionId}`,
+      onSome: (key) => `key:${key}`,
+    });
     const reader = yield* client.reader;
     const writer = yield* client.writer;
     const line = yield* Queue.unbounded<Uint8Array | string>();
+    const scope = yield* Scope.fork(serviceScope);
+    const now = yield* Clock.currentTimeMillis;
     // Looked up only now: a client that fails to connect leaves nothing behind.
-    const current = heldBySession.get(sessionId);
+    const current = heldByOwner.get(owner);
     const resumed = current?.id === heldId;
-    if (current !== undefined && !resumed) yield* end(sessionId, current);
-    const held = resumed ? current : yield* start(sessionId, heldId);
+    const held: Held = resumed
+      ? current
+      : {
+          id: heldId,
+          scope,
+          outbox: new HeldOutbox(),
+          upstreams: new Map(),
+          received: 0,
+          line: undefined,
+          lastHeardAt: now,
+          watch: undefined,
+        };
+    heldByOwner.set(owner, held);
     if (held.line !== undefined) Queue.shutdownUnsafe(held.line);
     confirm(held, received);
     Queue.offerUnsafe(line, encodeJson({ resumed, received: held.received }));
     Queue.offerAllUnsafe(line, held.outbox.waiting());
     held.line = line;
-    held.absence = undefined;
+    held.lastHeardAt = now;
 
     const write = Queue.take(line).pipe(Effect.flatMap(writer.write), Effect.forever);
     const read = Effect.gen(function* () {
       while (true) {
+        let numbered = false;
         for (const message of yield* reader.pull) {
           const frame = typeof message === "string" ? undefined : decodeHeldFrame(message);
+          if (frame === undefined) continue;
+          numbered ||= frame.kind !== HeldFrameKind.Ack;
           // Whole, or a replaced connection could count a frame it never acted on.
-          if (frame !== undefined) yield* Effect.uninterruptible(receive(held, frame));
+          yield* Effect.uninterruptible(receive(held, frame));
         }
+        held.lastHeardAt = yield* Clock.currentTimeMillis;
+        if (!numbered) continue;
         const ack = { kind: HeldFrameKind.Ack, socket: 0, seq: 0, ack: held.received };
         Queue.offerUnsafe(line, encodeHeldFrame(ack));
       }
     });
-    return yield* Effect.raceFirst(read, write).pipe(
+    const takeOver = Effect.gen(function* () {
+      if (resumed) yield* Scope.close(scope, Exit.void);
+      else if (current !== undefined) yield* end(owner, current);
+      // The newest sign-in decides, also while the client is away.
+      const previousWatch = held.watch;
+      held.watch = yield* Effect.raceFirst(
+        sessions.awaitInvalidation(sessionId).pipe(Effect.ignoreCause({ log: true })),
+        silentTooLong(held),
+      ).pipe(
+        Effect.andThen(Effect.forkIn(end(owner, held), serviceScope)),
+        Effect.forkIn(held.scope),
+      );
+      if (previousWatch !== undefined) yield* Fiber.interrupt(previousWatch);
+    });
+    return yield* Effect.gen(function* () {
+      yield* Effect.uninterruptible(takeOver);
+      return yield* Effect.raceFirst(read, write);
+    }).pipe(
       Effect.ensuring(
-        Effect.suspend(() => {
-          if (held.line !== line) return Effect.void;
+        Effect.sync(() => {
+          if (held.line !== line) return;
           held.line = undefined;
-          const absence = (held.absence = {});
-          return Effect.sleep(HOLD).pipe(
-            Effect.andThen(
-              Effect.suspend(() => (held.absence === absence ? end(sessionId, held) : Effect.void)),
-            ),
-            Effect.forkIn(serviceScope),
-          );
+          // A socket that was waiting for this client now goes by the rule for an absent one.
+          for (const upstream of held.upstreams.values()) upstream.room.openUnsafe();
         }),
       ),
     );

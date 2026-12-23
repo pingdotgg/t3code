@@ -11,7 +11,7 @@ export const HeldFrameKind = {
   Binary: 3,
   /** Payload: `HeldSocketClose` as JSON. */
   Close: 4,
-  /** Only confirms; not numbered. */
+  /** Only confirms; not numbered. Sent for numbered frames only: confirming an Ack never ends. */
   Ack: 5,
 } as const;
 

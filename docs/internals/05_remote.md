@@ -57,7 +57,8 @@ linked to, and hand over what arrived in the meantime.
   token for a held socket, but it can read what it forwards. That fits one person's machines, not
   guests.
 - **The hold ends with the client's sign-in**, also while it is away, so a lost device is cut off
-  as before.
+  as before. T3 Connect gives a device a new session at each renewal, so a hold belongs to the
+  device's key and follows its newest session.
 - **Direct routes stay the fallback.** A client must connect directly when the holding server does
   not answer.
 
