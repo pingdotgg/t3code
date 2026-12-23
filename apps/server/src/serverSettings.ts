@@ -85,6 +85,16 @@ import {
   SECRET_REDACTED,
   type SettingsSecret,
 } from "./settingsSecrets.ts";
+import { SETTINGS_CONCURRENT_WRITE_ATTEMPTS, withSettingsFileLock } from "./settingsFileLock.ts";
+
+class SettingsFileChangedError extends Schema.TaggedError<SettingsFileChangedError>()(
+  "SettingsFileChangedError",
+  { settingsPath: Schema.String },
+) {
+  override get message(): string {
+    return `${this.settingsPath} changed while saving.`;
+  }
+}
 
 export {
   resolveReviewGuideModelSelection,
@@ -1070,41 +1080,127 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  // The file before this write, parsed; only read when policy defaults need it.
-  const readStoredSettings = Effect.gen(function* () {
-    if (!(yield* readConfigExists)) return undefined;
-    const parsed = decodeSettingsFileJsonExit(yield* readRawConfig);
-    return Exit.isSuccess(parsed) ? parsed.value : undefined;
-  });
-
-  const writeSettingsAtomically = Effect.fnUntraced(
-    function* (settings: ServerSettings) {
-      const stripped = stripDefaultServerSettings(settings, managed.defaults) ?? {};
-      const sparseSettingsJson = yield* encodeServerSettingsJson(
-        managed.keepStored === undefined
-          ? stripped
-          : managed.keepStored(stripped, settings, yield* readStoredSettings, (key) =>
-              ATOMIC_SETTINGS_KEYS.has(key),
-            ),
-      );
-
-      return yield* writeFileStringAtomically({
-        filePath: settingsPath,
-        contents: `${sparseSettingsJson}\n`,
-      }).pipe(
-        Effect.provideService(FileSystem.FileSystem, fs),
-        Effect.provideService(Path.Path, pathService),
-      );
-    },
+  const readOptionalRawConfig = fs.readFileString(settingsPath).pipe(
+    Effect.asSome,
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound",
+      () => Effect.succeedNone,
+    ),
     Effect.mapError(
       (cause) =>
         new ServerSettingsError({
           settingsPath,
-          operation: "write-file",
+          operation: "read-file",
           cause,
         }),
     ),
   );
+
+  const withFileLock = <A>(
+    effect: Effect.Effect<A, ServerSettingsError>,
+  ): Effect.Effect<A, ServerSettingsError> =>
+    withSettingsFileLock(settingsPath, () => effect).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, pathService),
+      Effect.catchTags({
+        SettingsFileLockBusyError: (cause) =>
+          Effect.fail(new ServerSettingsError({ settingsPath, operation: "write-file", cause })),
+        SettingsFileLockError: ({ cause }) =>
+          Effect.fail(new ServerSettingsError({ settingsPath, operation: "write-file", cause })),
+      }),
+    );
+
+  const retryOnSettingsFileChanged = <A>(
+    effect: Effect.Effect<A, ServerSettingsError | SettingsFileChangedError>,
+  ): Effect.Effect<A, ServerSettingsError> =>
+    effect.pipe(
+      Effect.retry({
+        times: SETTINGS_CONCURRENT_WRITE_ATTEMPTS - 1,
+        while: (error) => error._tag === "SettingsFileChangedError",
+      }),
+      Effect.catchTags({
+        SettingsFileChangedError: (cause) =>
+          Effect.fail(new ServerSettingsError({ settingsPath, operation: "write-file", cause })),
+      }),
+    );
+
+  const parseStoredSettings = (raw: Option.Option<string>) => {
+    if (Option.isNone(raw)) return undefined;
+    const parsed = decodeSettingsFileJsonExit(raw.value);
+    return Exit.isSuccess(parsed) ? parsed.value : undefined;
+  };
+
+  const writeSettingsAtomically = Effect.fnUntraced(function* (
+    settings: ServerSettings,
+    expectedRaw: Option.Option<string>,
+  ) {
+    const stripped = stripDefaultServerSettings(settings, managed.defaults) ?? {};
+    const sparseSettingsJson = yield* encodeServerSettingsJson(
+      managed.keepStored === undefined
+        ? stripped
+        : managed.keepStored(stripped, settings, parseStoredSettings(expectedRaw), (key) =>
+            ATOMIC_SETTINGS_KEYS.has(key),
+          ),
+    ).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ServerSettingsError({
+            settingsPath,
+            operation: "write-file",
+            cause,
+          }),
+      ),
+    );
+    const contents = `${sparseSettingsJson}\n`;
+
+    yield* writeFileStringAtomically({
+      filePath: settingsPath,
+      contents,
+      // A process suspended past its lock lease loses it, and an external writer may skip the
+      // lock, so the file can still change until the rename.
+      beforeRename: readOptionalRawConfig.pipe(
+        Effect.flatMap((currentRaw) =>
+          Equal.equals(currentRaw, expectedRaw)
+            ? Effect.void
+            : Effect.fail(new SettingsFileChangedError({ settingsPath })),
+        ),
+      ),
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, pathService),
+      Effect.catchTags({
+        PlatformError: (cause) =>
+          Effect.fail(
+            new ServerSettingsError({
+              settingsPath,
+              operation: "write-file",
+              cause,
+            }),
+          ),
+      }),
+    );
+    return contents;
+  });
+
+  const hasPendingInlineSecrets = (settings: ServerSettings) => {
+    let found = false;
+    mapSettingsSecrets(settings, (secret) => {
+      if (secret.kind === "field" && !secret.redacted && secret.value.length > 0) found = true;
+      return secret;
+    });
+    return found;
+  };
+
+  const readStoredMcpSecretNames = Effect.fn("serverSettings.readStoredMcpSecretNames")(function* (
+    settings: ServerSettings,
+  ) {
+    const stored = new Set<string>();
+    for (const secretName of mcpServerSecretNames(settings)) {
+      const value = yield* secretStore.get(secretName).pipe(Effect.option);
+      if (Option.isNone(value) || Option.isSome(value.value)) stored.add(secretName);
+    }
+    return stored;
+  });
 
   const moveInlineSettingsSecrets = Effect.fn("serverSettings.moveInlineSettingsSecrets")(
     function* (settings: ServerSettings) {
@@ -1138,11 +1234,7 @@ const make = Effect.gen(function* () {
       // MCP values written into the file stay as written: T3 Code never rewrites a value it was given.
       // A redacted value with nothing stored (a server renamed by hand) shows as empty, so the
       // file stops claiming a secret the server can't send. A failed read counts as stored.
-      const stored = new Set<string>();
-      for (const secretName of mcpServerSecretNames(withMoved)) {
-        const value = yield* secretStore.get(secretName).pipe(Effect.option);
-        if (Option.isNone(value) || Option.isSome(value.value)) stored.add(secretName);
-      }
+      const stored = yield* readStoredMcpSecretNames(withMoved);
       const checked = forgetMissingMcpServerSecrets(withMoved, stored);
       if (checked.missing.length > 0) {
         yield* Effect.logWarning("MCP server secrets missing from the secret store", {
@@ -1153,14 +1245,26 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const loadSettingsFromDisk = Effect.gen(function* () {
+  const loadSettingsFromDiskOnce = Effect.fn("serverSettings.loadSettingsFromDisk")(function* (
+    lockHeld: boolean,
+  ): Effect.fn.Return<
+    {
+      readonly settings: ServerSettings;
+      readonly parseFailure: Option.Option<unknown>;
+      readonly raw: Option.Option<string>;
+    },
+    ServerSettingsError | SettingsFileChangedError
+  > {
     let settings = managed.defaults;
     let legacyProviders: Readonly<Record<string, unknown>> | undefined;
     let legacySourceControl: Parameters<typeof migrateLegacySourceControlSettings>[1] = {};
     let parseFailure = Option.none<unknown>();
+    let raw = Option.none<string>();
 
     if (yield* readConfigExists) {
-      const file = decodeSettingsFile(yield* readRawConfig, managed);
+      const rawContent = yield* readRawConfig;
+      raw = Option.some(rawContent);
+      const file = decodeSettingsFile(rawContent, managed);
       if (file.legacy !== undefined) {
         legacyProviders = file.legacy.providers;
         legacySourceControl = { bitbucket: file.legacy.bitbucket, github: file.legacy.github };
@@ -1243,6 +1347,24 @@ const make = Effect.gen(function* () {
     const folded = settingsFileTrusted
       ? foldLegacyProjectSettings(loaded, legacyProjectRows)
       : loaded;
+    const hasLegacySourceControlKeys =
+      settingsFileTrusted &&
+      (legacySourceControl.bitbucket !== undefined || legacySourceControl.github !== undefined);
+    // Keep the unlocked load read-only so migration secret writes run once under the lock.
+    if (!lockHeld) {
+      const hasMigrationCandidate =
+        settingsFileTrusted &&
+        (folded !== loaded ||
+          legacyProviders !== undefined ||
+          hasLegacySourceControlKeys ||
+          hasPendingInlineSecrets(folded) ||
+          forgetMissingMcpServerSecrets(folded, yield* readStoredMcpSecretNames(folded)).missing
+            .length > 0);
+      if (hasMigrationCandidate) {
+        return yield* withFileLock(retryOnSettingsFileChanged(loadSettingsFromDiskOnce(true)));
+      }
+      return { settings: folded, parseFailure, raw };
+    }
     // Remove retired keys only after copying secrets and writing the new file; failures retry on next load.
     const legacySecretsCopied = yield* Effect.forEach(
       settingsFileTrusted
@@ -1261,10 +1383,7 @@ const make = Effect.gen(function* () {
           ),
         ),
     ).pipe(Effect.map((copied) => copied.every(Boolean)));
-    const hasLegacySourceControl =
-      settingsFileTrusted &&
-      legacySecretsCopied &&
-      (legacySourceControl.bitbucket !== undefined || legacySourceControl.github !== undefined);
+    const hasLegacySourceControl = hasLegacySourceControlKeys && legacySecretsCopied;
     const sourceControlMigration = hasLegacySourceControl
       ? migrateLegacySourceControlSettings(folded, legacySourceControl)
       : { settings: folded, secretMoves: [] };
@@ -1276,22 +1395,25 @@ const make = Effect.gen(function* () {
       (settingsFileTrusted && legacyProviders !== undefined) ||
       hasLegacySourceControl
     ) {
-      yield* writeSettingsAtomically(migrated);
+      const written = yield* writeSettingsAtomically(migrated, raw);
+      raw = Option.some(written);
       for (const move of sourceControlMigration.secretMoves) {
         yield* secretStore.remove(move.from).pipe(Effect.ignore);
       }
     }
-    return { settings: migrated, parseFailure };
+    return { settings: migrated, parseFailure, raw };
   });
+
+  const loadSettingsFromDisk = retryOnSettingsFileChanged(loadSettingsFromDiskOnce(false)).pipe(
+    Effect.map((loaded) => loaded.settings),
+  );
 
   const settingsCache = yield* Cache.makeWith((_key: typeof cacheKey) => loadSettingsFromDisk, {
     capacity: 1,
     timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
   });
 
-  const getSettingsFromCache = Cache.get(settingsCache, cacheKey).pipe(
-    Effect.map((loaded) => loaded.settings),
-  );
+  const getSettingsFromCache = Cache.get(settingsCache, cacheKey);
   const reloadSettings = Cache.invalidate(settingsCache, cacheKey).pipe(
     Effect.andThen(Cache.get(settingsCache, cacheKey)),
   );
@@ -1590,88 +1712,100 @@ const make = Effect.gen(function* () {
     guard?: (current: ServerSettings) => boolean,
   ): Effect.Effect<ServerSettings, ServerSettingsError> =>
     writeSemaphore.withPermits(1)(
-      Effect.gen(function* () {
-        const { settings: current, parseFailure } = yield* reloadSettings;
-        if (Option.isSome(parseFailure)) {
-          return yield* new ServerSettingsError({
-            settingsPath,
-            operation: "read-file",
-            cause: parseFailure.value,
-          });
-        }
-        if (guard) {
-          // Stored settings contain redaction markers in place of the credentials being compared.
-          const snapshot = yield* getMaterializedSettings;
-          if (!guard(snapshot)) return snapshot;
-        }
-        // An older client echoes a reference as the redacted marker; restore it before vetting so
-        // a removed provider's reference is cleared below rather than restored by persistence.
-        const updated = withoutRedirectedSecrets(
-          current,
-          withEchoedObservabilityUrls(
-            current,
-            withEchoedSecretReferences(current, yield* update(current)),
-          ),
-        );
-        // Vet before secrets: a variable the policy hides from clients is not one they removed.
-        const vetted = managed.vetWrite(current, yield* normalizeServerSettings(updated), patch);
-        if (vetted._tag === "Locked") {
-          return yield* new ServerSettingsError({
-            settingsPath,
-            operation: "write-managed-setting",
-            managedSetting: vetted.path,
-            managedBy: managedPolicy?.organization,
-          });
-        }
-        const vettedProviders = managedProviders.vetWrite(current, vetted.settings);
-        if (vettedProviders._tag === "Locked") {
-          return yield* new ServerSettingsError({
-            settingsPath,
-            operation: "write-managed-setting",
-            managedSetting: vettedProviders.path,
-            managedBy: managedPolicy?.organization,
-          });
-        }
-        if (vettedProviders._tag === "Disallowed") {
-          return yield* new ServerSettingsError({
-            settingsPath,
-            operation: "use-disallowed-provider",
-            providerInstanceId: vettedProviders.instanceId,
-            providerLabel: vettedProviders.label,
-            managedBy: managedPolicy?.organization,
-          });
-        }
-        // After vetting, which can keep stored variables a policy hides from clients.
-        const persisted = yield* persistSettingsSecrets(
-          current,
-          withoutRemovedSecretProviderReferences(current, vettedProviders.settings),
-        );
-        const next = yield* normalizeServerSettings(persisted.settings);
-        const resolved = yield* Effect.uninterruptibleMask(() =>
+      withFileLock(
+        retryOnSettingsFileChanged(
           Effect.gen(function* () {
-            yield* bumpSecretWriteGeneration;
-            const rollbackSecretChanges = yield* applySettingsSecretChanges(persisted.changes);
-            const materializedExit = yield* Effect.exit(materializeSettingsSecrets(next));
-            if (Exit.isFailure(materializedExit)) {
-              yield* rollbackSecretChanges;
-              return yield* Effect.failCause(materializedExit.cause);
+            const {
+              settings: current,
+              parseFailure,
+              raw: expectedRaw,
+            } = yield* loadSettingsFromDiskOnce(true);
+            yield* Cache.set(settingsCache, cacheKey, current);
+            if (Option.isSome(parseFailure)) {
+              return yield* new ServerSettingsError({
+                settingsPath,
+                operation: "read-file",
+                cause: parseFailure.value,
+              });
             }
-            const writeExit = yield* Effect.exit(writeSettingsAtomically(next));
-            if (Exit.isFailure(writeExit)) {
-              yield* rollbackSecretChanges;
-              return yield* Effect.failCause(writeExit.cause);
+            if (guard) {
+              // Stored settings contain redaction markers in place of the credentials being compared.
+              const snapshot = yield* getMaterializedSettings;
+              if (!guard(snapshot)) return { resolved: snapshot, changed: false };
             }
-            yield* Cache.set(settingsCache, cacheKey, {
-              settings: next,
-              parseFailure: Option.none(),
-            });
-            materialized = { source: next, value: toEffective(materializedExit.value) };
-            return materialized.value;
-          }).pipe(Effect.ensuring(bumpSecretWriteGeneration)),
-        );
-        yield* emitChange(resolved);
-        return resolved;
-      }),
+            // An older client echoes a reference as the redacted marker; restore it before vetting so
+            // a removed provider's reference is cleared below rather than restored by persistence.
+            const updated = withoutRedirectedSecrets(
+              current,
+              withEchoedObservabilityUrls(
+                current,
+                withEchoedSecretReferences(current, yield* update(current)),
+              ),
+            );
+            // Vet before secrets: a variable the policy hides from clients is not one they removed.
+            const vetted = managed.vetWrite(
+              current,
+              yield* normalizeServerSettings(updated),
+              patch,
+            );
+            if (vetted._tag === "Locked") {
+              return yield* new ServerSettingsError({
+                settingsPath,
+                operation: "write-managed-setting",
+                managedSetting: vetted.path,
+                managedBy: managedPolicy?.organization,
+              });
+            }
+            const vettedProviders = managedProviders.vetWrite(current, vetted.settings);
+            if (vettedProviders._tag === "Locked") {
+              return yield* new ServerSettingsError({
+                settingsPath,
+                operation: "write-managed-setting",
+                managedSetting: vettedProviders.path,
+                managedBy: managedPolicy?.organization,
+              });
+            }
+            if (vettedProviders._tag === "Disallowed") {
+              return yield* new ServerSettingsError({
+                settingsPath,
+                operation: "use-disallowed-provider",
+                providerInstanceId: vettedProviders.instanceId,
+                providerLabel: vettedProviders.label,
+                managedBy: managedPolicy?.organization,
+              });
+            }
+            // After vetting, which can keep stored variables a policy hides from clients.
+            const persisted = yield* persistSettingsSecrets(
+              current,
+              withoutRemovedSecretProviderReferences(current, vettedProviders.settings),
+            );
+            const next = yield* normalizeServerSettings(persisted.settings);
+            const resolved = yield* Effect.uninterruptibleMask(() =>
+              Effect.gen(function* () {
+                yield* bumpSecretWriteGeneration;
+                const rollbackSecretChanges = yield* applySettingsSecretChanges(persisted.changes);
+                const materializedExit = yield* Effect.exit(materializeSettingsSecrets(next));
+                if (Exit.isFailure(materializedExit)) {
+                  yield* rollbackSecretChanges;
+                  return yield* Effect.failCause(materializedExit.cause);
+                }
+                const writeExit = yield* Effect.exit(writeSettingsAtomically(next, expectedRaw));
+                if (Exit.isFailure(writeExit)) {
+                  yield* rollbackSecretChanges;
+                  return yield* Effect.failCause(writeExit.cause);
+                }
+                yield* Cache.set(settingsCache, cacheKey, next);
+                materialized = { source: next, value: toEffective(materializedExit.value) };
+                return materialized.value;
+              }).pipe(Effect.ensuring(bumpSecretWriteGeneration)),
+            );
+            return { resolved, changed: true };
+          }),
+        ),
+      ).pipe(
+        Effect.tap(({ resolved, changed }) => (changed ? emitChange(resolved) : Effect.void)),
+        Effect.map(({ resolved }) => resolved),
+      ),
     );
 
   const withSettingsSnapshot: ServerSettingsService["Service"]["withSettingsSnapshot"] = (use) =>
@@ -1680,7 +1814,7 @@ const make = Effect.gen(function* () {
   // Changes carry secrets read under the lock, so a late consumer can't pair them with a later save.
   const revalidateAndEmit = writeSemaphore.withPermits(1)(
     Effect.gen(function* () {
-      const { settings } = yield* reloadSettings;
+      const settings = yield* reloadSettings;
       const value = yield* getMaterializedSettings.pipe(
         Effect.catch((error) =>
           Effect.logWarning("failed to materialize settings secrets", {
