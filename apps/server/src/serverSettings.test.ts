@@ -1,21 +1,21 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { SimlockDeviceHostConfig } from "@t3tools/contracts/device";
+import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProjectScript } from "@t3tools/contracts/project";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import {
   DEFAULT_SERVER_SETTINGS,
-  type ManagedPolicyDocument,
-  ModelSelection,
-  ProjectId,
-  ProjectScript,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  SecretProviderId,
   ServerSettings,
   ServerSettingsPatch,
   UsageLimitSourceConfig,
-  UsageLimitSourceId,
-  type SettingsSecretValue,
-  type SimlockDeviceHostConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import type { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
+import { mcpServerStartsEagerly } from "@t3tools/shared/agentTools";
 import { createModelSelection } from "@t3tools/shared/model";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -1635,6 +1635,29 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         },
       });
 
+      // A client edits one server with its secret redacted; the secret and the other servers stay.
+      const edited = {
+        enabled: true,
+        transport: {
+          ...linear.transport,
+          url: "https://mcp.linear.app/v2",
+          headers: [
+            { name: "Authorization", value: "", sensitive: true, valueRedacted: true as const },
+          ],
+        },
+      };
+      const { projectSettingsOverrides } = yield* serverSettings.updateSettings({
+        setProjectMcpServer: { projectId: project, name: "linear", server: edited },
+      });
+      const after = projectSettingsOverrides[project]?.mcpServers;
+      assert.deepStrictEqual(after?.docs, { enabled: false });
+      const transport = after?.linear?.transport;
+      assert.isTrue(transport?.type === "http" && transport.url === edited.transport.url);
+      assert.strictEqual(
+        transport?.type === "http" ? transport.headers[0]?.value : undefined,
+        "Bearer lin-secret",
+      );
+
       const removal = { removeProjectMcpServer: { projectId: project, name: "linear" } };
       yield* serverSettings.updateProjectMcpServer(project, "docs", null);
       const removed = yield* serverSettings.updateSettings(removal);
@@ -2061,6 +2084,55 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         const stored = JSON.parse(yield* fs.readFileString(config.settingsPath));
         assert.isTrue(stored.enableAgentDeviceAccess);
       }).pipe(Effect.provide(layerServerSettings(policy))),
+    );
+
+    it.effect(
+      "a locked startup list overrides a project's stored choice, which stays on disk",
+      () =>
+        Effect.gen(function* () {
+          const service = yield* ServerSettingsModule.ServerSettingsService;
+          const config = yield* ServerConfig.ServerConfig;
+          const fs = yield* FileSystem.FileSystem;
+          const projectId = ProjectId.make("project-startup");
+          const files = {
+            enabled: true,
+            transport: { type: "stdio" as const, command: "files-mcp", args: [], env: [] },
+          };
+          yield* fs.writeFileString(
+            config.settingsPath,
+            JSON.stringify({
+              projectSettingsOverrides: {
+                [projectId]: { mcpServers: { files: { ...files, eager: false } } },
+              },
+            }),
+          );
+          const settings = yield* service.getSettings;
+          assert.isTrue(mcpServerStartsEagerly(settings, projectId, "files"));
+
+          // A client changing another project setting sends back the whole entry as it reads it.
+          yield* service.updateSettings({
+            projectSettingsOverrides: {
+              [projectId]: {
+                ...settings.projectSettingsOverrides[projectId],
+                defaultAutoPull: true,
+              },
+            },
+          });
+          yield* service.updateProjectMcpServer(projectId, "files", { ...files, enabled: false });
+          const stored = JSON.parse(yield* fs.readFileString(config.settingsPath));
+          assert.deepInclude(stored.projectSettingsOverrides[projectId].mcpServers.files, {
+            enabled: false,
+            eager: false,
+          });
+        }).pipe(
+          Effect.provide(
+            layerServerSettings({
+              schemaVersion: 1,
+              organization: "Example Corp",
+              settings: { eagerMcpServers: { value: ["files"], locked: true } },
+            }),
+          ),
+        ),
     );
 
     it.effect(
