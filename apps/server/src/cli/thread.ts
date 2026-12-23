@@ -483,13 +483,15 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
   const selectProject = Effect.fnUntraced(function* (matches: typeof roots) {
     const [first, second] = matches;
     if (first === undefined) return yield* projectNotFound();
-    if (second?.root !== first.root || contains(first.project.workspaceRoot, requestedPath)) {
+    // A Windows registration can keep different casing from the path returned by realPath.
+    const sameRoot = (value: string) => path.relative(first.root, value) === "";
+    if (!second || !sameRoot(second.root) || contains(first.project.workspaceRoot, requestedPath)) {
       return first.project;
     }
     // An unregistered symlink can lead into a folder registered under several names.
     // Prefer the physical path if registered, never the first alias in list order.
-    const tied = matches.filter(({ root }) => root === first.root);
-    const physical = tied.find(({ project }) => project.workspaceRoot === first.root);
+    const tied = matches.filter(({ root }) => sameRoot(root));
+    const physical = tied.find(({ project }) => sameRoot(project.workspaceRoot));
     if (physical) return physical.project;
     const names = tied.map(({ project }) => `${project.title} (${project.id})`);
     return yield* new ThreadUsageError({
