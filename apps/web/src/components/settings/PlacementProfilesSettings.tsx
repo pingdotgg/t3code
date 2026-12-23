@@ -35,6 +35,7 @@ import {
   replacePlacementEntrySelection,
   setPlacementEntryEnabled,
 } from "./PlacementProfilesSettings.logic";
+import { PlacementRulesSettings } from "./PlacementRulesSettings";
 import { SettingsGroup } from "./SettingsGroup";
 import { useSettingsScope } from "./SettingsScopeContext";
 import {
@@ -57,6 +58,7 @@ export function PlacementProfilesSettingsPanel() {
   return (
     <SettingsPageContainer className="@container/profiles">
       <PlacementProfilesSettings />
+      <PlacementRulesSettings />
     </SettingsPageContainer>
   );
 }

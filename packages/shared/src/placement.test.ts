@@ -7,6 +7,7 @@ import {
   type ModelSelection,
   type PlacementEntry,
   type PlacementProfile,
+  type PlacementRule,
   type ServerProvider,
   type ServerProviderUsageWindow,
   type UsageLimitSourceAccount,
@@ -22,6 +23,7 @@ import {
   placementReturnTarget,
   PLACEMENT_RETURN_IDLE_MS,
   placementAdmission,
+  placementBankedReset,
   placementWaitTarget,
   placementCommandProvider,
   placementProfileOfTags,
@@ -117,6 +119,7 @@ const rank = (input: {
   accounts: UsageLimitSourceAccount[];
   load?: (selection: ModelSelection) => PlacementLoad;
   policy?: Partial<typeof DEFAULT_PLACEMENT_POLICY>;
+  rule?: PlacementRule;
 }) =>
   rankPlacementProfile({
     id: "coding",
@@ -126,6 +129,15 @@ const rank = (input: {
     sources: hub(input.accounts),
     now,
     load: input.load ?? (() => ({ running: 0 })),
+    ...(input.rule === undefined
+      ? {}
+      : {
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            providerInstances: { [provider.instanceId]: { driver: provider.driver } },
+            placementRules: { "claudeAgent/claude-david": input.rule },
+          },
+        }),
   });
 
 describe("rankPlacementProfile", () => {
@@ -389,6 +401,48 @@ describe("rankPlacementProfile", () => {
     expect(decision.ranked.map((entry) => entry.state)).toEqual(["ok", "disabled", "exhausted"]);
   });
 
+  it.each([
+    { left: "both above", session: 60, weekly: 60, state: "ok", resets: undefined },
+    { left: "5-hour at it", session: 78, weekly: 60, state: "over_threshold", resets: hours(3) },
+    { left: "weekly at it", session: 60, weekly: 89.5, state: "over_threshold", resets: hours(72) },
+    // Both must reset before the account runs again.
+    { left: "both at it", session: 90, weekly: 95, state: "over_threshold", resets: hours(72) },
+  ])(
+    "keeps an account's minimums with $left, and gives new work to the next one",
+    ({ session, weekly, state, resets }) => {
+      const decision = rank({
+        rule: { minSessionPercent: 20, minWeeklyPercent: 10 },
+        entries: [
+          { selection: david, enabled: true },
+          { selection: one, enabled: true },
+        ],
+        accounts: [
+          account("david", david.model, windows(session, weekly)),
+          account("one", one.model, windows(90, 10)),
+        ],
+      });
+      const own = decision.ranked.find((entry) => entry.selection.model === david.model);
+      expect(own?.state).toBe(state);
+      expect(own?.keepsMinimum?.resetsAt).toBe(resets);
+      expect(decision.next).toEqual(resets === undefined ? david : one);
+    },
+  );
+
+  it("leaves a minimum room for the pace of the threads running there", () => {
+    const own = (running: number, minSessionPercent: number, session: number) =>
+      rank({
+        rule: { minSessionPercent },
+        entries: [{ selection: david, enabled: true }],
+        accounts: [account("david", david.model, windows(session, 10))],
+        load: () => ({ running, burnPerThreadPerHour: 50 }),
+      }).ranked.find((entry) => entry.selection.model === david.model);
+    // 50% an hour for six minutes is 5% a thread, on top of the 3% floor.
+    expect(own(1, 20, 70)?.state).not.toBe("over_threshold");
+    expect(own(3, 20, 70)?.state).toBe("over_threshold");
+    // A minimum close to everything still lets the rest be used.
+    expect(own(3, 90, 0)?.keepsMinimum).toBeUndefined();
+  });
+
   it("reads a window whose reset has passed as unused", () => {
     const decision = rank({
       entries: [{ selection: david, enabled: true }],
@@ -477,6 +531,78 @@ describe("placementSelectionOutOfUsage", () => {
       },
     ]);
     expect(placementSelectionOutOfUsage(agy, [provider], sources, now)).toBe(true);
+  });
+});
+
+describe("placementBankedReset", () => {
+  const option = (refills: "session" | "weekly" | "fable" | "full") => ({
+    creditId: refills,
+    label: refills,
+    description: refills,
+    refills,
+    availableCount: 1,
+  });
+  const reset = (
+    limits: ServerProviderUsageWindow[],
+    resetCredits: UsageLimitSourceAccount["usageLimits"]["resetCredits"],
+  ) => {
+    const base = account("david", david.model, limits);
+    const sources = hub([{ ...base, usageLimits: { ...base.usageLimits, resetCredits } }]).map(
+      (source) => ({ ...source, origin: "http://hub" }),
+    );
+    const through = (endpoint: string) => {
+      const instance = { ...provider, auth: { ...provider.auth, endpoint } };
+      const input = placementBankedReset(david, [instance], sources, now)?.input;
+      return input && "creditId" in input ? input.creditId : null;
+    };
+    // A hub the instance does not send to can list the same model for someone else's account.
+    expect(through("http://other")).toBeNull();
+    return through("http://hub");
+  };
+  const claudeCredits = (...refills: Parameters<typeof option>[0][]) => ({
+    availableCount: refills.length,
+    options: refills.map(option),
+  });
+
+  it.each([
+    { spent: windows(99, 99), banked: ["full"] as const, uses: null },
+    { spent: windows(100, 40), banked: ["full", "session"] as const, uses: "session" },
+    { spent: windows(40, 100), banked: ["full", "weekly"] as const, uses: "weekly" },
+    { spent: windows(100, 100), banked: ["session", "weekly", "full"] as const, uses: "full" },
+    // A 5-hour reset does nothing for a spent week, nor a weekly one for a spent session.
+    { spent: windows(100, 100), banked: ["session"] as const, uses: null },
+    { spent: windows(100, 40), banked: ["weekly", "fable"] as const, uses: null },
+    // Its reset has passed, so the account already has room.
+    { spent: windows(100, 40, 72, -1), banked: ["session"] as const, uses: null },
+  ])("spends $uses of $banked", ({ spent, banked, uses }) => {
+    expect(reset(spent, claudeCredits(...banked))).toBe(uses);
+  });
+
+  it("takes the next credit where one reset clears every window", () => {
+    expect(reset(windows(100, 40), { availableCount: 2, nextCreditId: "c-1" })).toBe("c-1");
+    expect(reset(windows(100, 40), { availableCount: 0 })).toBeNull();
+  });
+
+  it("uses none while a pool has an account whose usage is unknown", () => {
+    const spent = account("a", david.model, windows(100, 40));
+    const resetCredits = { availableCount: 1, nextCreditId: "c-1" };
+    const pool = (...members: UsageLimitSourceAccount[]) =>
+      placementBankedReset(
+        david,
+        [{ ...provider, auth: { ...provider.auth, endpoint: "http://hub" } }],
+        hub([{ ...spent, usageLimits: { ...spent.usageLimits, resetCredits } }, ...members]).map(
+          (source) => ({ ...source, origin: "http://hub" }),
+        ),
+        now,
+      );
+    const unread = account("b", david.model, []);
+    expect(pool()).not.toBeNull();
+    expect(
+      pool({
+        ...unread,
+        usageLimits: { ...unread.usageLimits, unavailable: { reason: "probeFailed" } },
+      }),
+    ).toBeNull();
   });
 });
 

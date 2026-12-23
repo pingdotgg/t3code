@@ -29,6 +29,7 @@ import {
   RunId,
   RunAttemptId,
   NodeId,
+  PLACEMENT_MINIMUM_FAILURE_CODE,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -64,6 +65,8 @@ import {
   ThreadWorktreeRestore,
 } from "../workspace/restoreMissingWorktree.ts";
 import type * as TaskFolders from "../workspace/TaskFolders.ts";
+import { PlacementBookRef, placementMinimumHold } from "../placement/PlacementBook.ts";
+import { placementProfileOfTags } from "@t3tools/shared/placement";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
 import { withMessageReferences } from "./NotificationMailbox.ts";
@@ -432,6 +435,13 @@ const startFailureMessage = (error: Error): string => {
         : error.message)
   );
 };
+
+/** A usage limit that ends a run before its provider hears of it. */
+interface StartLimit {
+  readonly code: string;
+  readonly message: string;
+  readonly resetAt?: string;
+}
 
 export interface ProviderTurnStartServiceV2Shape {
   readonly start: (input: {
@@ -3699,9 +3709,9 @@ export const layer: Layer.Layer<
         attemptId,
         rootNodeId,
         message,
-        heldUntil,
+        limit,
       }: Parameters<ProviderTurnStartServiceV2Shape["failStartingRun"]>[0] & {
-        readonly heldUntil?: string;
+        readonly limit?: StartLimit;
       }) {
         const projection = yield* projectionStore.getTurnStartContext(threadId, runId);
         const run = projection.runs.find((candidate) => candidate.id === runId);
@@ -3730,7 +3740,7 @@ export const layer: Layer.Layer<
           providerInstanceId: run.providerInstanceId,
           itemProviderThreadId: run.providerThreadId,
           item:
-            heldUntil === undefined
+            limit === undefined
               ? {
                   type: "error",
                   title: "Turn failed to start",
@@ -3738,13 +3748,11 @@ export const layer: Layer.Layer<
                 }
               : {
                   type: "error",
-                  title: "Usage limit reached",
-                  failure: makeProviderFailure({
-                    class: "usage_limit",
-                    code: "delegateLaunchHeld",
-                    message: `${run.modelSelection.model} is at its usage limit, so this delegate did not start.`,
-                    resetAt: heldUntil,
-                  }),
+                  title:
+                    limit.code === PLACEMENT_MINIMUM_FAILURE_CODE
+                      ? "Account minimum reached"
+                      : "Usage limit reached",
+                  failure: makeProviderFailure({ class: "usage_limit", ...limit }),
                 },
         });
       },
@@ -3757,6 +3765,51 @@ export const layer: Layer.Layer<
           ),
         ),
     );
+
+    /** Ends a profile thread's turn before it starts on an account at the minimum its rule keeps. */
+    const heldAtMinimum = Effect.fn("ProviderTurnStartService.heldAtMinimum")(function* (
+      thread: OrchestrationV2ThreadProjection["thread"],
+      runId: RunId,
+    ) {
+      const profileId = placementProfileOfTags(thread.tags);
+      if (profileId === null || Option.isNone(providerRegistry)) return false;
+      const settings = yield* serverSettings.getSettings;
+      if (Object.keys(settings.placementRules).length === 0) return false;
+      const { runs, messages } = yield* projectionStore.getThreadRecords(
+        thread.id,
+        ["runs", "messages"],
+        { runIds: [runId], messageRunIds: [runId], messageRoles: ["user"] },
+      );
+      const run = runs[0];
+      if (run?.status !== "starting" || run.activeAttemptId === null || run.rootNodeId === null) {
+        return false;
+      }
+      const message = messages.find((candidate) => candidate.id === run.userMessageId);
+      // Compacting is how a thread leaves an account at its minimum, or waits there cheaply.
+      if (message !== undefined && isCompactionCommandMessage(message)) return false;
+      const hold = placementMinimumHold(yield* PlacementBookRef, {
+        profileId,
+        settings,
+        providers: yield* providerRegistry.value.getProviders,
+        now: DateTime.toEpochMillis(yield* DateTime.now),
+        projectId: thread.projectId,
+        arriving: thread.id,
+        selection: run.modelSelection,
+      });
+      if (hold === undefined) return false;
+      yield* failStartingRun({
+        threadId: thread.id,
+        runId,
+        attemptId: run.activeAttemptId,
+        rootNodeId: run.rootNodeId,
+        limit: {
+          code: PLACEMENT_MINIMUM_FAILURE_CODE,
+          message: `${run.modelSelection.model} is at the minimum its rule keeps: ${hold.reason} Pick the model outside its profile to use it anyway.`,
+          ...(hold.resetsAt === undefined ? {} : { resetAt: hold.resetsAt }),
+        },
+      });
+      return true;
+    });
 
     const startWithWorkspaceLease: ProviderTurnStartServiceV2Shape["start"] = Effect.fn(
       "ProviderTurnStartService.start",
@@ -3771,6 +3824,7 @@ export const layer: Layer.Layer<
           // Storage cleanup removes worktrees under the same lease. Only startup
           // holds it; the provider turn runs after it is released.
           let { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);
+          if (yield* heldAtMinimum(thread, input.runId)) return;
           let admission;
           if (input.launchSlot && isDelegatedAppThread(thread)) {
             const { runs, messages } = yield* projectionStore.getThreadRecords(
@@ -3878,7 +3932,11 @@ export const layer: Layer.Layer<
                     runId: input.runId,
                     attemptId: queuedRun.activeAttemptId,
                     rootNodeId: queuedRun.rootNodeId,
-                    heldUntil: resetAt,
+                    limit: {
+                      code: "delegateLaunchHeld",
+                      message: `${queuedRun.modelSelection.model} is at its usage limit, so this delegate did not start.`,
+                      resetAt,
+                    },
                   }),
           }),
           Effect.catchCauseIf(

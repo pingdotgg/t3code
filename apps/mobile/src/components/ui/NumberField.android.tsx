@@ -7,6 +7,8 @@ import type { NumberFieldProps } from "./NumberField.types";
 
 export function NumberField(props: NumberFieldProps) {
   const gt = useGT();
+  const step = props.step ?? 1;
+  const shown = `${props.value}${props.unit ?? ""}`;
   const adjust = (amount: number) => {
     if (props.disabled) return;
     const next = Math.max(props.min, Math.min(props.max, props.value + amount));
@@ -24,22 +26,22 @@ export function NumberField(props: NumberFieldProps) {
         icon="minus"
         accessibilityLabel={gt`Decrease ${{ label: props.label }}`}
         disabled={props.disabled || props.value <= props.min}
-        onPress={() => adjust(-1)}
+        onPress={() => adjust(-step)}
       />
       <AppText
         textRole="body"
-        className="min-w-8 text-center"
+        className={props.unit ? "min-w-10 text-center" : "min-w-8 text-center"}
         style={{ fontVariant: ["tabular-nums"] }}
-        accessibilityLabel={gt`${{ label: props.label }}: ${{ value: props.formatValue?.(props.value) ?? props.value }}`}
+        accessibilityLabel={gt`${{ label: props.label }}: ${{ value: props.formatValue?.(props.value) ?? shown }}`}
         accessibilityLiveRegion="polite"
       >
-        {props.value}
+        {shown}
       </AppText>
       <IconButton
         icon="plus"
         accessibilityLabel={gt`Increase ${{ label: props.label }}`}
         disabled={props.disabled || props.value >= props.max}
-        onPress={() => adjust(1)}
+        onPress={() => adjust(step)}
       />
     </View>
   );

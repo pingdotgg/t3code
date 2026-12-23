@@ -480,6 +480,10 @@
       "types": "./src/state/pullRequests.ts",
       "default": "./src/state/pullRequests.ts"
     },
+    "./state/placement-rules": {
+      "types": "./src/state/placementRules.ts",
+      "default": "./src/state/placementRules.ts"
+    },
     "./state/project-grouping": {
       "types": "./src/state/projectGrouping.ts",
       "default": "./src/state/projectGrouping.ts"

@@ -54,12 +54,17 @@ export function claudeScopedWindowId(displayName: string): string {
   return `${SCOPED_WINDOW_PREFIX}${scopeToken(displayName)}`;
 }
 
+/** Whether a weekly window is one model's own allowance, not the account's. */
+export function isModelScopedWindow(window: Pick<ServerProviderUsageWindow, "id">) {
+  return window.id.startsWith(SCOPED_WINDOW_PREFIX);
+}
+
 /** A model-scoped weekly allowance blocks only its own model; an unknown model is not blocked. */
 export function windowLimitsModel(
   window: Pick<ServerProviderUsageWindow, "id">,
   model: string | null,
 ): boolean {
-  if (!window.id.startsWith(SCOPED_WINDOW_PREFIX)) return true;
+  if (!isModelScopedWindow(window)) return true;
   return model !== null && scopeToken(model).includes(window.id.slice(SCOPED_WINDOW_PREFIX.length));
 }
 
@@ -139,7 +144,7 @@ export function exhaustedUsageWindow(
       .sort((a, b) => (Date.parse(b.resetsAt ?? "") || 0) - (Date.parse(a.resetsAt ?? "") || 0));
     switch (provider?.driver) {
       case "claudeAgent":
-        return limits.find(({ id }) => !id.startsWith(SCOPED_WINDOW_PREFIX));
+        return limits.find((window) => !isModelScopedWindow(window));
       case "cursor":
         if (
           !windows.some(({ id }) => id === "apiPercentUsed") ||

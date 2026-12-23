@@ -166,6 +166,7 @@ export function claudeResetCreditsToContract(
         {
           creditId: target.id,
           ...RESET_KINDS[kind],
+          refills: kind,
           availableCount: grants.reduce((sum, grant) => sum + grant.resets_left, 0),
           ...(optionExpiresAt ? { expiresAt: optionExpiresAt } : {}),
         },

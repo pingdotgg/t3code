@@ -1,20 +1,29 @@
 import {
   CommandId,
   EventId,
+  isCompactionCommandMessage,
   isPlacementProfileEntry,
   MessageId,
   type ModelSelection,
   type OrchestrationV2ThreadShell,
   PLACEMENT_COMPACTION_MESSAGE_ID_PREFIX,
+  PLACEMENT_MINIMUM_FAILURE_CODE,
+  type ProviderConsumeResetCreditInput,
   type RunId,
   type ServerProvider,
+  type ServerProviderResetCredits,
   type ServerSettings as ServerSettingsData,
   type ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
 import {
   isPlacementSession,
+  type PlacementBankedReset,
+  type PlacementEntryDecision,
+  type PlacementReading,
   placementAcceptsNewWork,
+  placementAccountKey,
+  placementBankedReset,
   placementEntryKey,
   placementMoveTarget,
   placementProfileOfTags,
@@ -41,6 +50,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { queuedRunsInDeliveryOrder } from "../orchestration-v2/QueuedRunOrder.ts";
 import { limitRecoveryCommand } from "../orchestration-v2/usageLimitRecovery.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -59,8 +69,11 @@ import {
   type PlacementBook,
   PlacementBookRef,
   placementCooldownKey,
+  peerLimitedUntil,
   placementLimitedUntil,
+  placementRefilledSince,
   recordPlacementLimit,
+  recordPlacementRefill,
   recordSessionSample,
   recordUnroutableEntry,
   recordWeeklySample,
@@ -72,6 +85,55 @@ const encodeSettingsFingerprint = (value: unknown) => JSON.stringify(value);
 /** A usage-limit failure this recent is moved; older ones are left to limit recovery. */
 const LIMIT_FAILURE_WINDOW_MS = 10 * 60_000;
 const MAX_CAPACITY_WAIT_MS = 5 * 60 * 60_000;
+/** How long a spent account's threads stay for its banked reset, until its usage shows the refill. */
+const BANKED_RESET_HOLD_MS = 90_000;
+/** After such a wait ended without a reset, before a spent reading starts another. */
+const BANKED_RESET_RECHECK_MS = 2 * 60_000;
+/** The same once a reset was used, and for a refusal that no reading confirmed. */
+const BANKED_RESET_RETRY_MS = 10 * 60_000;
+
+/** The models the profiles may place work on. */
+const enabledSelections = (settings: ServerSettingsData): ReadonlyArray<ModelSelection> =>
+  Object.values(settings.placementProfiles).flatMap((profile) =>
+    profile.entries.flatMap((entry) =>
+      !isPlacementProfileEntry(entry) && entry.enabled ? [entry.selection] : [],
+    ),
+  );
+
+const sameResetAccount = (a: ProviderConsumeResetCreditInput, b: ProviderConsumeResetCreditInput) =>
+  "sourceId" in a
+    ? "sourceId" in b && a.sourceId === b.sourceId && a.accountId === b.accountId
+    : !("sourceId" in b) && a.instanceId === b.instanceId;
+
+/** Whether a credit banked at `was` has been used since, whatever the usage says yet. */
+const creditUsed = (was: ServerProviderResetCredits, now: ServerProviderResetCredits) =>
+  now.availableCount < was.availableCount ||
+  (now.options === undefined && now.nextCreditId !== was.nextCreditId);
+
+/** Whether usage dropped since and nothing is spent any more; another window's own reset is no refill. */
+const showsRefill = (before: PlacementReading | null, now: PlacementReading | null) =>
+  before !== null &&
+  now !== null &&
+  !now.windows.some((window) => isUsageSpent(window.usedPercent)) &&
+  before.windows.some((window) =>
+    now.windows.some(
+      (current) => current.id === window.id && current.usedPercent + 0.5 < window.usedPercent,
+    ),
+  );
+
+/** An account that ran out while a banked reset could bring it back. */
+interface PendingReset {
+  /** Its threads wait for the refill until then, instead of moving. */
+  readonly until: number;
+  readonly banked: PlacementBankedReset;
+  /** The latest reading before the refill. */
+  before: PlacementReading | null;
+  nextReadAt: number;
+  /** A credit was used, here or elsewhere, so this wait uses no other. */
+  used: boolean;
+  /** When a reset used here applied, and when the spent windows would have reset. */
+  applied: { readonly at: number; readonly resets: ReadonlyArray<number> } | null;
+}
 
 /** The limit-recovery choice for this failed run's reset, if one was made. */
 const recoveryOf = (thread: OrchestrationV2ThreadShell) => {
@@ -83,6 +145,10 @@ const recoveryOf = (thread: OrchestrationV2ThreadShell) => {
     : null;
 };
 
+/** The thread without the snooze limit recovery gave it for a reset it no longer waits for. */
+const withoutRecoverySnooze = (thread: OrchestrationV2ThreadShell) =>
+  recoveryOf(thread)?.snooze ? { ...thread, snoozedUntil: null } : thread;
+
 /** Armed by a recovery sweep (`limitRecoveryCommand`), not by a person or Stop. */
 const sweepArmed = (recovery: { readonly requestId?: string | undefined }) =>
   recovery.requestId?.startsWith("limit-arm:") === true;
@@ -93,12 +159,29 @@ const recoveryOwnsResume = (thread: OrchestrationV2ThreadShell) => {
   return recovery !== null && (recovery.autoResume || !sweepArmed(recovery));
 };
 
+/** Before the reset a run waits for, only a person's choice keeps it from resuming. */
+const resumesEarly = (thread: OrchestrationV2ThreadShell, nowMs: number) => {
+  const recovery = recoveryOf(thread);
+  if (thread.latestRunStopRequested === true) return false;
+  if (recovery === null) return true;
+  return recovery.autoResume ? Date.parse(recovery.resetAt) > nowMs : sweepArmed(recovery);
+};
+
+/** Placement refused this run: its account was at the minimum its rule keeps. */
+const stoppedAtMinimum = (thread: OrchestrationV2ThreadShell) =>
+  thread.status === "failed" && thread.lastErrorCode === PLACEMENT_MINIMUM_FAILURE_CODE;
+
+const failedAtOf = (thread: OrchestrationV2ThreadShell) =>
+  DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt);
+
 interface Move {
   readonly runId: RunId;
   readonly from: ModelSelection;
   readonly to: ModelSelection;
   readonly reason: string;
   readonly at: string;
+  /** The account is at its minimum and no other takes the thread: it compacts and waits there. */
+  readonly pauses?: boolean;
 }
 
 /** A move carried by the thread's queue: `/compact` on `from`, then the continuation on `to`. */
@@ -118,7 +201,15 @@ export function shortAccountLabel(selection: ModelSelection) {
 const inPlace = (move: { readonly from: ModelSelection; readonly to: ModelSelection }) =>
   sameEntry(move.from, move.to);
 
-export function continuationText(from: ModelSelection, to: ModelSelection, reason: string) {
+export function continuationText(
+  from: ModelSelection,
+  to: ModelSelection,
+  reason: string,
+  kind: "move" | "pause" = "move",
+) {
+  if (kind === "pause") {
+    return `Continue where you left off. Placement paused this thread on ${label(to)}: ${reason.replace(/\.$/, "")}. Your earlier progress is above; check what the last step finished before you repeat it.`;
+  }
   if (inPlace({ from, to })) {
     return `Continue where you left off. Placement compacted this thread on ${label(to)}: ${reason.replace(/\.$/, "")}. Your earlier progress is above; check what the last step finished before you repeat it.`;
   }
@@ -177,6 +268,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
 ) {
   const settingsService = yield* ServerSettings.ServerSettingsService;
   const registry = yield* ProviderRegistry.ProviderRegistry;
+  const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const usageSources = yield* UsageLimitSources.UsageLimitSources;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const threads = yield* ThreadManagement.ThreadManagementService;
@@ -192,11 +284,14 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
   let lastProfileFingerprint = "";
   let lastReadingRequestMs = -Infinity;
   const scope = yield* Effect.scope;
+  const currentTime = Effect.map(DateTime.now, (now) =>
+    options?.nowMs ? options.nowMs() : DateTime.toEpochMillis(now),
+  );
 
   const recordMoveNotice = Effect.fnUntraced(function* (
     thread: OrchestrationV2ThreadShell,
     move: {
-      readonly kind?: "move" | "restart" | "gave_up" | undefined;
+      readonly kind?: "move" | "restart" | "gave_up" | "pause" | "resume" | undefined;
       readonly runId: RunId | null;
       readonly from: ModelSelection;
       readonly to: ModelSelection;
@@ -210,13 +305,15 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     const title =
       move.kind === "gave_up"
         ? `Stopped restarting on ${shortAccountLabel(move.from)}`
-        : move.kind === "restart"
-          ? inPlace(move)
-            ? `Restarted on ${shortAccountLabel(move.to)}`
-            : `Restarted ${shortAccountLabel(move.from)} → ${shortAccountLabel(move.to)}`
-          : inPlace(move)
-            ? `Compacted on ${shortAccountLabel(move.to)}`
-            : `${shortAccountLabel(move.from)} → ${shortAccountLabel(move.to)}`;
+        : move.kind === "pause" || move.kind === "resume"
+          ? `${move.kind === "pause" ? "Paused" : "Continued"} on ${shortAccountLabel(move.to)}`
+          : move.kind === "restart"
+            ? inPlace(move)
+              ? `Restarted on ${shortAccountLabel(move.to)}`
+              : `Restarted ${shortAccountLabel(move.from)} → ${shortAccountLabel(move.to)}`
+            : inPlace(move)
+              ? `Compacted on ${shortAccountLabel(move.to)}`
+              : `${shortAccountLabel(move.from)} → ${shortAccountLabel(move.to)}`;
     yield* eventSink.value
       .write({
         events: [
@@ -389,31 +486,41 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
    * Counts a move in the load the rest of this sweep decides with, so an account sheds only the
    * threads it cannot carry and its target fills up as threads arrive.
    */
-  const countMove = (from: ModelSelection | null, to: ModelSelection) => {
-    if (from !== null) {
-      const key = placementEntryKey(from);
-      book.running.set(key, Math.max(0, (book.running.get(key) ?? 0) - 1));
+  const countMove = (threadId: ThreadId, to: ModelSelection | null) => {
+    const from = book.countedOn.get(threadId);
+    if (from !== undefined) {
+      book.running.set(from, Math.max(0, (book.running.get(from) ?? 0) - 1));
+      book.countedOn.delete(threadId);
     }
+    if (to === null) return;
     const key = placementEntryKey(to);
     book.running.set(key, (book.running.get(key) ?? 0) + 1);
+    book.countedOn.set(threadId, key);
   };
 
-  const continueOn = Effect.fnUntraced(function* (thread: OrchestrationV2ThreadShell, move: Move) {
+  const continueOn = Effect.fnUntraced(function* (
+    thread: OrchestrationV2ThreadShell,
+    move: Move,
+    resumed = false,
+  ) {
     const key = `${thread.id}:${move.runId}`;
     yield* threads.dispatch({
       type: "message.dispatch",
       commandId: CommandId.make(`placement-move:${key}`),
       messageId: MessageId.make(`placement-move:${key}`),
       threadId: thread.id,
-      expectedLatestRunId: move.runId,
+      // The Continue button's way, which ends limit recovery's snooze and passes queued messages.
+      ...(resumed
+        ? { manualContinuationOfRunId: move.runId }
+        : { expectedLatestRunId: move.runId }),
       modelSelection: move.to,
-      text: continuationText(move.from, move.to, move.reason),
+      text: resumed ? "" : continuationText(move.from, move.to, move.reason),
       attachments: [],
       dispatchMode: { type: "start_immediately" },
       createdBy: "user",
       creationSource: "server",
     });
-    yield* recordMoveNotice(thread, move);
+    yield* recordMoveNotice(thread, resumed ? { ...move, kind: "resume" } : move);
     yield* notifyParent(thread, move).pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("placement.parent-notice-failed", { threadId: thread.id, cause }),
@@ -482,7 +589,9 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     move: Move,
     compactOnFrom: boolean,
   ) {
-    if (inPlace(move) && !compactOnFrom) return "its account has no usage left to compact with";
+    if (inPlace(move) && !compactOnFrom && move.pauses !== true) {
+      return "its account has no usage left to compact with";
+    }
     const key = `${thread.id}:${move.runId}`;
     const compactMessageId = compactOnFrom
       ? MessageId.make(`${PLACEMENT_COMPACTION_MESSAGE_ID_PREFIX}${key}`)
@@ -495,7 +604,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       {
         messageId: continueMessageId,
         modelSelection: move.to,
-        text: continuationText(move.from, move.to, move.reason),
+        text: continuationText(move.from, move.to, move.reason, move.pauses ? "pause" : "move"),
       },
     ]);
     queuedMoves.set(thread.id, { ...move, compactMessageId, continueMessageId });
@@ -506,16 +615,18 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
         commandId: CommandId.make(`placement-interrupt:${thread.id}:${move.runId}`),
         threadId: thread.id,
         runId: move.runId,
-        reason: inPlace(move)
-          ? `Placement: compacting before the limit. ${move.reason}`
-          : `Placement: moving to ${label(move.to)}. ${move.reason}`,
+        reason: move.pauses
+          ? `Placement: pausing at the account's minimum. ${move.reason}`
+          : inPlace(move)
+            ? `Placement: compacting before the limit. ${move.reason}`
+            : `Placement: moving to ${label(move.to)}. ${move.reason}`,
       })
       .pipe(
         Effect.catchCause((cause) =>
           Effect.logInfo("placement.interrupt-skipped", { threadId: thread.id, cause }),
         ),
       );
-    yield* recordMoveNotice(thread, move);
+    yield* recordMoveNotice(thread, move.pauses ? { ...move, kind: "pause" } : move);
     yield* notifyParent(thread, move).pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("placement.parent-notice-failed", { threadId: thread.id, cause }),
@@ -595,11 +706,12 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
               projectId: thread.projectId,
             });
       const target = decision?.ranked.find((entry) => sameEntry(entry.selection, move.to));
+      if (decision === null || target === undefined) continue;
+      // A paused thread's account takes nothing now. Its turn is held at its start, which is what
+      // arms the resume.
       if (
-        decision === null ||
-        target === undefined ||
-        !placementAcceptsNewWork(target) ||
-        placementLimitedUntil(book, move.to, nowMs) !== null
+        move.pauses !== true &&
+        (!placementAcceptsNewWork(target) || placementLimitedUntil(book, move.to, nowMs) !== null)
       ) {
         continue;
       }
@@ -613,7 +725,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
           threadId,
           ...(thread.latestRunId === null ? {} : { expectedLatestRunId: thread.latestRunId }),
           modelSelection: move.to,
-          text: continuationText(move.from, move.to, move.reason),
+          text: continuationText(move.from, move.to, move.reason, move.pauses ? "pause" : "move"),
           attachments: [],
           dispatchMode: { type: "start_immediately" },
           createdBy: "user",
@@ -625,6 +737,196 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
           ),
         );
     }
+  });
+
+  /** Whether the run failed on a limit a banked reset has cleared since. */
+  const metRefilledLimit = (thread: OrchestrationV2ThreadShell) => {
+    const failedAt = failedAtOf(thread);
+    const requestedAt =
+      thread.latestRunRequestedAt == null
+        ? failedAt
+        : DateTime.toEpochMillis(thread.latestRunRequestedAt);
+    return placementRefilledSince(book, thread.modelSelection, { requestedAt, failedAt });
+  };
+
+  /**
+   * Whether the limit that stopped the run may be gone before its reset: a banked reset refilled
+   * the account, or the account's rule or usage changed. The account's own state then decides.
+   */
+  const limitLifted = (
+    thread: OrchestrationV2ThreadShell,
+    settings: ServerSettingsData,
+    providers: ReadonlyArray<ServerProvider>,
+    nowMs: number,
+  ) => {
+    if (thread.status !== "failed" || thread.lastErrorClass !== "usage_limit") return false;
+    const failedAt = failedAtOf(thread);
+    if (metRefilledLimit(thread)) {
+      const reset = Date.parse(thread.usageLimitResetAt ?? "");
+      // Once its reset passed, whether a run resumes was settled then.
+      return Number.isFinite(reset) ? reset > nowMs : nowMs - failedAt <= LIMIT_FAILURE_WINDOW_MS;
+    }
+    if (!stoppedAtMinimum(thread) || nowMs - failedAt < SWEEP_EVERY_MS) return false;
+    // An unread account ranks as free, so only a reading or a rule without a minimum counts.
+    const rule = settings.placementRules[placementAccountKey(thread.modelSelection)];
+    const reading = placementReading(thread.modelSelection, providers, book.sources, nowMs);
+    return (
+      (rule?.minSessionPercent === undefined && rule?.minWeeklyPercent === undefined) ||
+      (reading !== null && reading.windows.length > 0)
+    );
+  };
+
+  /** Accounts waiting for a banked reset, by `placementAccountKey`. */
+  const pendingResets = new Map<string, PendingReset>();
+  /** When a spent reading, and when only a refusal, may start each account's next wait. */
+  const nextReset = new Map<string, { readonly spent: number; readonly refused: number }>();
+
+  const resetWaitOver = (nowMs: number) =>
+    [...pendingResets.values()].some((pending) => nowMs >= pending.until);
+
+  /** Whether the thread's account is about to come back by a banked reset, so it stays there. */
+  const waitsForBankedReset = (
+    thread: OrchestrationV2ThreadShell,
+    own: PlacementEntryDecision | undefined,
+    nowMs: number,
+  ) => {
+    const pending = pendingResets.get(placementAccountKey(thread.modelSelection));
+    if (pending === undefined || nowMs >= pending.until) return false;
+    return isLive(thread)
+      ? own?.state === "exhausted"
+      : thread.lastErrorClass === "usage_limit" && !stoppedAtMinimum(thread);
+  };
+
+  const redeem = Effect.fnUntraced(function* (input: ProviderConsumeResetCreditInput) {
+    if ("sourceId" in input) return (yield* usageSources.consumeResetCredit(input)).outcome;
+    const instance = yield* instances.getInstance(input.instanceId);
+    if (instance?.consumeResetCredit === undefined) return "noCredit" as const;
+    return yield* instance.consumeResetCredit(input.creditId);
+  });
+
+  /**
+   * Uses a banked reset on each account that ran out, where its rule says so. A credit cannot be
+   * given back and every linked environment sees the same account run out, so one is used only on
+   * a reading taken just now, and not while one used elsewhere has yet to show.
+   */
+  const useBankedResets = Effect.fnUntraced(function* (
+    selections: ReadonlyArray<ModelSelection>,
+    settings: ServerSettingsData,
+    loadedProviders: ReadonlyArray<ServerProvider>,
+    nowMs: number,
+  ) {
+    let providers = loadedProviders;
+    for (const account of pendingResets.keys()) {
+      if (!selections.some((selection) => placementAccountKey(selection) === account)) {
+        pendingResets.delete(account);
+      }
+    }
+    for (const selection of selections) {
+      const account = placementAccountKey(selection);
+      if (settings.placementRules[account]?.useBankedResets !== true) {
+        pendingResets.delete(account);
+        continue;
+      }
+      const bankedReset = (at: number, ifSpent?: "session" | "weekly") =>
+        placementBankedReset(selection, providers, book.sources, at, ifSpent);
+      const readingAt = (at: number) => placementReading(selection, providers, book.sources, at);
+      let known = pendingResets.get(account);
+      if (known === undefined) {
+        const next = nextReset.get(account);
+        // A provider can refuse a run, here or on a linked environment, before a reading shows
+        // the account spent.
+        const refused =
+          nowMs >= (next?.refused ?? 0) &&
+          (placementLimitedUntil(book, selection, nowMs) !== null ||
+            peerLimitedUntil(book, selection, nowMs) !== null);
+        const banked =
+          (nowMs >= (next?.spent ?? 0) ? bankedReset(nowMs) : null) ??
+          (refused ? (bankedReset(nowMs, "session") ?? bankedReset(nowMs, "weekly")) : null);
+        if (banked === null) continue;
+        known = {
+          until: nowMs + BANKED_RESET_HOLD_MS,
+          banked,
+          before: readingAt(nowMs),
+          nextReadAt: nowMs,
+          used: false,
+          applied: null,
+        };
+        pendingResets.set(account, known);
+      }
+      const pending = known;
+      const finish = (at: number, used: boolean) => {
+        pendingResets.delete(account);
+        nextReset.set(account, {
+          spent: at + (used ? BANKED_RESET_RETRY_MS : BANKED_RESET_RECHECK_MS),
+          refused: at + BANKED_RESET_RETRY_MS,
+        });
+      };
+      /** Ends the wait once the usage shows the refill, whichever machine used the reset. */
+      const settled = (at: number) => {
+        const now = readingAt(at);
+        if (!showsRefill(pending.before, now)) {
+          pending.before = now ?? pending.before;
+          return false;
+        }
+        recordPlacementRefill(book, selection, selections, {
+          ...(pending.applied ?? { at, resets: [] }),
+          shownAt: at,
+        });
+        finish(at, true);
+        return true;
+      };
+      const readAndUse = Effect.gen(function* () {
+        pending.nextReadAt = nowMs + SWEEP_EVERY_MS;
+        yield* "sourceId" in pending.banked.input
+          ? usageSources.refresh
+          : registry.refreshUsageLimits(pending.banked.input.instanceId, { fresh: true });
+        providers = yield* registry.getProviders;
+        book.sources = yield* usageSources.current;
+        // The refresh takes a while, and the rule or the profiles may have changed meanwhile.
+        const current = yield* settingsService.getSettings;
+        if (
+          current.placementRules[account]?.useBankedResets !== true ||
+          !enabledSelections(current).some((other) => placementAccountKey(other) === account)
+        ) {
+          pendingResets.delete(account);
+          return;
+        }
+        const readAt = yield* currentTime;
+        if (settled(readAt) || pending.used) return;
+        const due = bankedReset(readAt);
+        // A pool can name another of its accounts now, which this refresh may not have read.
+        if (due === null || !sameResetAccount(pending.banked.input, due.input)) return;
+        pending.used = creditUsed(pending.banked.credits, due.credits);
+        if (pending.used || !(due.checkedAt > pending.banked.checkedAt)) return;
+        pending.used = true;
+        const resets = (pending.before?.windows ?? []).flatMap((window) => {
+          const reset = Date.parse(window.resetsAt ?? "");
+          return isUsageSpent(window.usedPercent) && Number.isFinite(reset) ? [reset] : [];
+        });
+        const outcome = yield* redeem(due.input).pipe(
+          Effect.catchCause((cause) =>
+            Effect.as(Effect.logWarning("placement.banked-reset-failed", { account, cause }), null),
+          ),
+        );
+        if (outcome !== null) yield* Effect.logInfo("placement.banked-reset", { account, outcome });
+        providers = yield* registry.getProviders;
+        book.sources = yield* usageSources.current;
+        const at = yield* currentTime;
+        // Any other outcome can also mean that another machine was faster; the usage tells.
+        if (outcome === "reset" || outcome === "alreadyRedeemed") {
+          pending.applied = { at, resets };
+          recordPlacementRefill(book, selection, selections, { at, shownAt: at, resets });
+        }
+        settled(at);
+      });
+      if (settled(nowMs)) continue;
+      const expired = nowMs >= pending.until;
+      if (expired || nowMs >= pending.nextReadAt) yield* readAndUse;
+      if (expired && pendingResets.get(account) === pending) {
+        finish(yield* currentTime, pending.used);
+      }
+    }
+    return providers;
   });
 
   /**
@@ -642,20 +944,33 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     if (thread.latestRunId === null) return false;
     const failureKey = `${thread.id}:${thread.latestRunId}`;
     if (handledFailures.has(failureKey)) return true;
-    if ((yield* restartRefusalReason(thread, nowMs)) !== null) return false;
     const decision = decideProfile(book, {
       profileId,
       settings,
       providers,
       now: nowMs,
       projectId: thread.projectId,
+      arriving: thread.id,
     });
     if (decision === null) return false;
+    const own = decision.ranked.find((entry) => sameEntry(entry.selection, thread.modelSelection));
+    const lifted = limitLifted(thread, settings, providers, nowMs);
+    const waits =
+      waitsForBankedReset(thread, own, nowMs) &&
+      !(lifted && own !== undefined && placementAcceptsNewWork(own));
+    const refusalOf = (candidate: OrchestrationV2ThreadShell) =>
+      restartRefusalReason(lifted || waits ? withoutRecoverySnooze(candidate) : candidate, nowMs);
+    if ((yield* refusalOf(thread)) !== null) return false;
+    // It neither moves nor reports back as failed.
+    if (waits) return true;
+    const keepsResume = (candidate: OrchestrationV2ThreadShell) =>
+      lifted ? !resumesEarly(candidate, nowMs) : recoveryOwnsResume(candidate);
     const history = restartHistory.get(thread.id) ?? [];
     const outcome: DelegateRestartOutcome = evaluateDelegateRestart({
       thread,
-      failedAt: DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt),
+      failedAt: failedAtOf(thread),
       usageLimitResetAt: Date.parse(thread.usageLimitResetAt ?? ""),
+      limitLifted: lifted,
       decision,
       policy: settings.placementPolicy,
       history,
@@ -684,7 +999,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     if (outcome.type === "waiting_for_reset") yield* waitForReset(thread, settings, nowMs);
     if (outcome.type !== "restart") return false;
     const sameAccount = sameEntry(outcome.to, thread.modelSelection);
-    if (sameAccount && recoveryOwnsResume(thread)) return false;
+    if (sameAccount && keepsResume(thread)) return false;
     // Re-read right before dispatch: the thread may have moved on since the snapshot.
     const fresh = (yield* projections.getShellSnapshot({ location: "active" })).threads.find(
       (candidate) => candidate.id === thread.id,
@@ -695,8 +1010,8 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       fresh.latestRunId !== thread.latestRunId ||
       !sameEntry(fresh.modelSelection, thread.modelSelection) ||
       placementProfileOfTags(fresh.tags) !== profileId ||
-      (sameAccount && recoveryOwnsResume(fresh)) ||
-      (yield* restartRefusalReason(fresh, nowMs)) !== null
+      (sameAccount && keepsResume(fresh)) ||
+      (yield* refusalOf(fresh)) !== null
     ) {
       return false;
     }
@@ -708,9 +1023,10 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
         commandId: CommandId.make(`placement-restart:${failureKey}`),
         messageId: MessageId.make(`placement-restart:${failureKey}`),
         threadId: thread.id,
-        expectedLatestRunId: runId,
+        ...(lifted && sameAccount
+          ? { manualContinuationOfRunId: runId, text: "" }
+          : { expectedLatestRunId: runId, text: outcome.prompt }),
         modelSelection: outcome.to,
-        text: outcome.prompt,
         attachments: [],
         dispatchMode: { type: "start_immediately" },
         createdBy: "user",
@@ -749,10 +1065,29 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       Effect.map(({ runs }) => runs.some((run) => run.status === "queued")),
       Effect.orElseSucceed(() => true),
     );
+  const isCompacting = (thread: OrchestrationV2ThreadShell) =>
+    projections
+      .getThreadRecords(thread.id, ["runs", "messages", "turnItems"], {
+        runIds: thread.activeRunId === null ? [] : [thread.activeRunId],
+        messageRunIds: thread.activeRunId === null ? [] : [thread.activeRunId],
+        messageRoles: ["user"],
+        turnItemRunIds: [thread.activeRunId],
+        turnItemTypes: ["compaction"],
+      })
+      .pipe(
+        Effect.map(({ runs, messages, turnItems }) => {
+          // The agent also compacts by itself in the middle of a turn.
+          if (turnItems.some((item) => item.status === "running")) return true;
+          const active = runs.find((run) => run.id === thread.activeRunId);
+          const prompt = messages.find((message) => message.id === active?.userMessageId);
+          return prompt !== undefined && isCompactionCommandMessage(prompt);
+        }),
+        Effect.orElseSucceed(() => false),
+      );
   const compactedWindow = new Map<ThreadId, { model: string; reset: string }>();
 
   const sweepOnce = Effect.fn("PlacementWorker.sweep")(function* () {
-    const nowMs = options?.nowMs ? options.nowMs() : DateTime.toEpochMillis(yield* DateTime.now);
+    const nowMs = yield* currentTime;
     const settings = yield* settingsService.getSettings;
     const shell = yield* projections.getShellSnapshot({ location: "active" });
     // Share provider rejections across all profile paths.
@@ -763,6 +1098,8 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       const failedAt = DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt);
       if (isUnroutable(thread)) recordUnroutableEntry(book, thread.modelSelection, failedAt);
       if (thread.status !== "failed" || thread.lastErrorClass !== "usage_limit") continue;
+      // The provider never refused it, and linked environments keep to their own rules.
+      if (stoppedAtMinimum(thread) || metRefilledLimit(thread)) continue;
       recordPlacementLimit(
         book,
         thread.modelSelection,
@@ -774,9 +1111,14 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     // A change to the profile threads is acted on at once; otherwise every 30 seconds.
     const fingerprint = `${profileThreadFingerprint(shell.threads)}\n${encodeSettingsFingerprint({
       profiles: settings.placementProfiles,
+      rules: settings.placementRules,
       policy: settings.placementPolicy,
     })}`;
-    if (fingerprint === lastProfileFingerprint && nowMs - lastSweepMs < SWEEP_EVERY_MS) {
+    if (
+      fingerprint === lastProfileFingerprint &&
+      nowMs - lastSweepMs < SWEEP_EVERY_MS &&
+      !resetWaitOver(nowMs)
+    ) {
       yield* settleQueuedMoves(shell.threads, settings, nowMs);
       return;
     }
@@ -785,28 +1127,37 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
 
     if (Object.keys(settings.placementProfiles).length === 0) {
       queuedMoves.clear();
+      pendingResets.clear();
       return;
     }
-    const providers = yield* registry.getProviders;
+    const entries = new Map<string, ModelSelection>();
+    for (const profile of Object.values(settings.placementProfiles)) {
+      for (const entry of profile.entries) {
+        if (isPlacementProfileEntry(entry)) continue;
+        entries.set(placementEntryKey(entry.selection), entry.selection);
+      }
+    }
     book.sources = yield* usageSources.current;
+    // Before anything moves: a thread whose account comes back stays there.
+    const providers = yield* useBankedResets(
+      enabledSelections(settings),
+      settings,
+      yield* registry.getProviders,
+      nowMs,
+    );
 
     yield* settleQueuedMoves(shell.threads, settings, nowMs, providers);
 
     // Load: every live run counts against its account, whatever started it.
     book.running.clear();
+    book.countedOn.clear();
     for (const thread of shell.threads) {
       if (!isLive(thread)) continue;
+      const move = queuedMoves.get(thread.id);
+      // A paused thread's continuation does not start, so it no longer counts.
+      if (move?.pauses) continue;
       // A thread on its way out still runs here until its continuation starts on the target.
-      const key = placementEntryKey(queuedMoves.get(thread.id)?.to ?? thread.modelSelection);
-      book.running.set(key, (book.running.get(key) ?? 0) + 1);
-    }
-    const entries = new Map<string, ModelSelection>();
-    for (const profile of Object.values(settings.placementProfiles)) {
-      for (const entry of profile.entries) {
-        if (!isPlacementProfileEntry(entry)) {
-          entries.set(placementEntryKey(entry.selection), entry.selection);
-        }
-      }
+      countMove(thread.id, move?.to ?? thread.modelSelection);
     }
     const spent = new Map<string, number>();
     for (const [key, selection] of entries) {
@@ -917,6 +1268,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
         providers,
         now: nowMs,
         projectId: thread.projectId,
+        ...(isLive(thread) ? {} : { arriving: thread.id }),
       });
       if (decision === null) continue;
       const handedOff = handovers.get(thread.id);
@@ -932,6 +1284,46 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       const currentTarget = decision.ranked.find((entry) =>
         sameEntry(entry.selection, thread.modelSelection),
       );
+      if (
+        !isLive(thread) &&
+        currentTarget !== undefined &&
+        placementAcceptsNewWork(currentTarget) &&
+        thread.latestRunId !== null &&
+        limitLifted(thread, settings, providers, nowMs) &&
+        resumesEarly(thread, nowMs) &&
+        movesNow(withoutRecoverySnooze(thread), nowMs)
+      ) {
+        const failureKey = `${thread.id}:${thread.latestRunId}`;
+        if (handledFailures.has(failureKey)) continue;
+        handledFailures.add(failureKey);
+        yield* continueOn(
+          thread,
+          {
+            runId: thread.latestRunId,
+            from: thread.modelSelection,
+            to: thread.modelSelection,
+            reason: stoppedAtMinimum(thread)
+              ? "Its account is above its minimum again."
+              : "A banked reset refilled its account.",
+            at: DateTime.formatIso(DateTime.makeUnsafe(nowMs)),
+          },
+          true,
+        ).pipe(
+          Effect.andThen(Effect.sync(() => countMove(thread.id, thread.modelSelection))),
+          Effect.tapError(() => Effect.sync(() => handledFailures.delete(failureKey))),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("placement.resume-failed", { threadId: thread.id, cause }),
+          ),
+        );
+        continue;
+      }
+      if (waitsForBankedReset(thread, currentTarget, nowMs)) continue;
+      // Placement stopped this run itself, so it also resumes it, however far the reset is. Limit
+      // recovery may have snoozed it first, without a resume.
+      if (!isLive(thread) && stoppedAtMinimum(thread) && !movesNow(thread, nowMs)) {
+        yield* waitForReset(thread, settings, nowMs);
+        continue;
+      }
       if (
         !isLive(thread) &&
         thread.status === "failed" &&
@@ -976,13 +1368,18 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
                     state: "unavailable" as const,
                     reason: `Its provider could not route ${thread.modelSelection.model}.`,
                   }
-                : { ...entry, state: "exhausted" as const, reason: "It hit its usage limit." }
+                : {
+                    ...entry,
+                    state: "exhausted" as const,
+                    reason: entry.keepsMinimum?.reason ?? "It hit its usage limit.",
+                  }
               : entry,
           ),
         };
         const target = placementMoveTarget(failed, thread.modelSelection);
         if (target === null) {
           waitingForCapacity.set(thread.id, thread.latestRunId);
+          if (stoppedAtMinimum(thread)) yield* waitForReset(thread, settings, nowMs);
           continue;
         }
         waitingForCapacity.delete(thread.id);
@@ -994,7 +1391,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
           reason: target.reason,
           at: DateTime.formatIso(DateTime.makeUnsafe(nowMs)),
         }).pipe(
-          Effect.andThen(Effect.sync(() => countMove(null, target.to))),
+          Effect.andThen(Effect.sync(() => countMove(thread.id, target.to))),
           Effect.catchCause((cause) =>
             Effect.logWarning("placement.limit-move-failed", { threadId: thread.id, cause }),
           ),
@@ -1017,8 +1414,21 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       const canCompact =
         placementLimitedUntil(book, thread.modelSelection, nowMs) === null &&
         !placementSelectionOutOfUsage(thread.modelSelection, providers, book.sources, nowMs);
-      const planned = placementMoveTarget(decision, thread.modelSelection, { planned: true });
+      const minimum = own?.state === "over_threshold" ? own.keepsMinimum : undefined;
+      // The turn start holds a turn at the minimum itself, so one still starting is not queued
+      // behind here. A compaction may go below the minimum; it is what makes leaving cheap.
+      if (
+        minimum !== undefined &&
+        ((thread.activityRunStatus ?? thread.status) === "starting" ||
+          (yield* isCompacting(thread)))
+      ) {
+        continue;
+      }
+      const planned =
+        placementMoveTarget(decision, thread.modelSelection, { planned: true }) ??
+        (minimum === undefined ? null : placementMoveTarget(decision, thread.modelSelection));
       const sameInstanceRunToLimit =
+        minimum === undefined &&
         own?.state === "over_threshold" &&
         planned !== null &&
         planned.to.instanceId === thread.modelSelection.instanceId;
@@ -1026,13 +1436,16 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
         own?.state === "over_threshold" &&
         own.compactBeforeLimit !== undefined &&
         (book.running.get(placementEntryKey(thread.modelSelection)) ?? 0) <= 1;
-      const target = sameInstanceRunToLimit
-        ? null
-        : !weeklyCompactInPlace && planned !== null
-          ? planned
-          : canCompact && compactReason !== undefined && !Equal.equals(previous, window)
-            ? { to: thread.modelSelection, reason: compactReason }
-            : null;
+      const pauses = minimum !== undefined && planned === null;
+      const target = pauses
+        ? { to: thread.modelSelection, reason: minimum.reason }
+        : sameInstanceRunToLimit
+          ? null
+          : !weeklyCompactInPlace && planned !== null
+            ? planned
+            : canCompact && compactReason !== undefined && !Equal.equals(previous, window)
+              ? { to: thread.modelSelection, reason: compactReason }
+              : null;
       if (target === null) {
         // The account finishes this turn but takes no new one, so the next turn moves. Compact
         // right after this answer, while the prompt cache is warm, so the next account starts small.
@@ -1081,16 +1494,20 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
         to: target.to,
         reason: target.reason,
         at: DateTime.formatIso(DateTime.makeUnsafe(nowMs)),
+        pauses,
       };
-      const started = yield* startMove(thread, move, canCompact).pipe(
+      // A thread that already compacted in this window pauses as it is.
+      const compacts = canCompact && !(pauses && Equal.equals(previous, window));
+      const started = yield* startMove(thread, move, compacts).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("placement.move-start-failed", { threadId: thread.id, cause }).pipe(
             Effect.as(false),
           ),
         ),
       );
-      if (started === true && inPlace(move)) compactedWindow.set(thread.id, window);
-      else if (started === true) countMove(move.from, move.to);
+      if (started !== true) continue;
+      if (inPlace(move)) compactedWindow.set(thread.id, window);
+      if (!inPlace(move) || pauses) countMove(thread.id, pauses ? null : move.to);
     }
   });
 
@@ -1100,7 +1517,9 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     heartbeat: lock.withPermits(1)(
       Effect.gen(function* () {
         const now = options?.nowMs?.() ?? DateTime.toEpochMillis(yield* DateTime.now);
-        if (lastSweepMs === 0 || now - lastSweepMs >= SWEEP_EVERY_MS) yield* sweepOnce();
+        if (lastSweepMs === 0 || now - lastSweepMs >= SWEEP_EVERY_MS || resetWaitOver(now)) {
+          yield* sweepOnce();
+        }
       }),
     ),
   };

@@ -28,6 +28,8 @@ export const ServerProviderResetCreditOption = Schema.Struct({
   creditId: TrimmedNonEmptyString,
   label: TrimmedNonEmptyString,
   description: TrimmedNonEmptyString,
+  /** What it refills: a reset for one window leaves the others as they are. */
+  refills: Schema.optional(Schema.Literals(["session", "weekly", "fable", "full"])),
   availableCount: NonNegativeInt,
   expiresAt: Schema.optional(IsoDateTime),
 });
