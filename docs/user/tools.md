@@ -7,9 +7,11 @@ never into settings.json. You can also edit the environment's `<t3-home>/userdat
 (`~/.t3/userdata/settings.json` by default) yourself. T3 Code reads the file as soon as it's saved.
 Agent sessions get the change when they next start.
 
-The mobile app has the same page, and you can add, edit and remove servers there too.
+The mobile app lists each server once for all your environments. Tap one to sign in, change it, or add
+it to more environments. A server's saved secrets stay on the environment that has them, so adding it
+to another one asks for them again.
 
-**Found in your agents** in Settings → Tools lists the servers Claude, Codex, Grok Build, Kiro,
+**Found in your agents** lists the servers Claude, Codex, Grok Build, Kiro,
 Antigravity and fx load from their own config files on that environment. **Add** copies one
 into T3 Code's list, so every agent gets it. `${NAME}` references come along; keys and other values
 written into the agent's config don't, so the form asks for them again. T3 Code never changes those

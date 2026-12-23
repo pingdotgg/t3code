@@ -19,7 +19,7 @@ const readWslState: Effect.Effect<
   const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const wslEnvironment = yield* DesktopWslServices.DesktopWslEnvironment;
   const wslBackend = yield* DesktopWslServices.DesktopWslBackend;
-  const settings = yield* appSettings.get;
+  const settings = yield* appSettings.getPreferences;
   const available = settings.localEnvironmentEnabled && (yield* wslEnvironment.recheckAvailability);
   // Listing distros without WSL runs the wsl.exe install stub, which prompts to install WSL.
   const distros = available ? yield* wslEnvironment.listDistros : [];
@@ -51,14 +51,13 @@ export const setWslBackendEnabled = makeIpcMethod({
     const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
     const wslBackend = yield* DesktopWslServices.DesktopWslBackend;
     const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
-    const previousSettings = yield* appSettings.get;
+    const previousSettings = yield* appSettings.getPreferences;
     const updateSettings = enabled
       ? appSettings.setWslBackendEnabled(true)
       : appSettings.applyWslWindowsFallback;
     const change = yield* updateSettings;
-    const settings = yield* appSettings.get;
     const changedWslOnlyPrimary = enabled
-      ? settings.wslOnly
+      ? change.settings.wslOnly
       : previousSettings.wslBackendEnabled && previousSettings.wslOnly;
     if (changedWslOnlyPrimary && change.changed) {
       const state = yield* readWslState;
@@ -80,7 +79,7 @@ export const setWslDistro = makeIpcMethod({
     const wslBackend = yield* DesktopWslServices.DesktopWslBackend;
     const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
     const change = yield* appSettings.setWslDistro(distro);
-    const settings = yield* appSettings.get;
+    const { settings } = change;
     // WSL-only primary backends capture their distro at startup; relaunch to change it.
     if (settings.wslBackendEnabled && settings.wslOnly && change.changed) {
       const state = yield* readWslState;
