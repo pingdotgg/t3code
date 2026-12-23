@@ -3,6 +3,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   normalizeProviderAccentColor,
   resolveProviderInstanceDisplayName,
+  resolveProviderInstanceInitials,
   shouldShowInstanceBadge,
 } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -158,6 +159,7 @@ function normalizeServerProviders(config: ServerConfig | null | undefined) {
     return {
       ...candidate,
       driverKind: candidate.driver,
+      displayName: resolveProviderInstanceDisplayName(candidate),
       accentColor: normalizeProviderAccentColor(candidate.accentColor),
       acpRegistryAgentId: typeof agentId === "string" ? agentId.trim() || undefined : undefined,
     };
@@ -169,6 +171,7 @@ export interface SubagentProviderLookup {
     ProviderInstanceId,
     {
       readonly provider: ReturnType<typeof normalizeServerProviders>[number];
+      readonly badgeText: string;
       readonly showBadge: boolean;
     }
   >;
@@ -181,11 +184,16 @@ export function buildSubagentProviderLookup(
   const providers = normalizeServerProviders(config);
   const byInstanceId = new Map<
     ProviderInstanceId,
-    { readonly provider: (typeof providers)[number]; readonly showBadge: boolean }
+    {
+      readonly provider: (typeof providers)[number];
+      readonly badgeText: string;
+      readonly showBadge: boolean;
+    }
   >();
   for (const provider of providers) {
     byInstanceId.set(provider.instanceId, {
       provider,
+      badgeText: resolveProviderInstanceInitials(provider, providers),
       showBadge: shouldShowInstanceBadge(provider, providers),
     });
   }
@@ -199,6 +207,7 @@ export function resolveSubagentProviderFromLookup(
   const entry = lookup.byInstanceId.get(subagent.providerInstanceId);
   return {
     provider: entry?.provider,
+    badgeText: entry?.badgeText,
     showBadge: entry?.showBadge ?? false,
     driver:
       entry?.provider.driver ?? (subagent.remoteChild === undefined ? subagent.driver : undefined),
@@ -222,6 +231,7 @@ export function useSubagentProvider(
   );
   return {
     provider,
+    badgeText: provider && resolveProviderInstanceInitials(provider, providers),
     showBadge: provider !== undefined && shouldShowInstanceBadge(provider, providers),
     driver: provider?.driver ?? (subagent.remoteChild === undefined ? subagent.driver : undefined),
   };
@@ -234,7 +244,7 @@ export function SubagentProviderMark(props: {
   readonly size: number;
 }) {
   const theme = useTheme();
-  const { provider, showBadge, driver } = props.provider;
+  const { provider, badgeText, showBadge, driver } = props.provider;
   const name = provider ? resolveProviderInstanceDisplayName(provider) : null;
   return showBadge && provider && name !== null ? (
     <ProviderInstanceIcon
@@ -243,6 +253,7 @@ export function SubagentProviderMark(props: {
       size={props.size}
       displayName={name}
       accentColor={provider.accentColor}
+      badgeText={badgeText}
       showBadge
     />
   ) : driver === undefined ? (

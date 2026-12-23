@@ -6,7 +6,9 @@ import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import {
   hasInstanceBadge,
+  resolveProviderInstanceInitials,
   shouldShowInstanceBadge,
+  sortProviderInstanceEntries,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
@@ -84,6 +86,10 @@ export function ThreadRelationshipIcon({
           acpRegistryAgentId={entry?.acpRegistryAgentId}
           acpRegistryIconUrl={entry?.acpRegistryIconUrl ?? provider?.iconUrl}
           showBadge={showInstanceBadge}
+          badgeText={
+            entry &&
+            resolveProviderInstanceInitials(entry, sortProviderInstanceEntries(providerEntries))
+          }
           size="compact"
           iconClassName={iconClassName}
           className="z-auto"

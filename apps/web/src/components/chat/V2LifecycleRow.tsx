@@ -70,7 +70,9 @@ import {
   brandProviderInstanceEntries,
   deriveProviderInstanceEntries,
   hasInstanceBadge,
+  resolveProviderInstanceInitials,
   shouldShowInstanceBadge,
+  sortProviderInstanceEntries,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
 import { formatShortTimestamp } from "../../timestampFormat";
@@ -269,6 +271,7 @@ function SubagentAvatar({
   displayName,
   iconUrl,
   accentColor,
+  badgeText,
   showBadge,
   anyInstanceBadge,
   status,
@@ -278,6 +281,7 @@ function SubagentAvatar({
   displayName?: string | undefined;
   iconUrl?: string | undefined;
   accentColor?: string | undefined;
+  badgeText?: string | undefined;
   showBadge: boolean;
   anyInstanceBadge: boolean;
   status?: OrchestrationV2TurnItem["status"] | undefined;
@@ -302,6 +306,7 @@ function SubagentAvatar({
           accentColor={accentColor}
           acpRegistryIconUrl={iconUrl}
           showBadge={showBadge}
+          badgeText={badgeText}
           badgePlacement={plain ? "inline" : "corner"}
           size="compact"
           className="z-auto"
@@ -366,6 +371,11 @@ export function EnvironmentSubagentAvatar({
     const entry = all.find((candidate) => candidate.instanceId === providerInstanceId);
     return entry !== undefined && shouldShowInstanceBadge(entry, all);
   });
+  const badgeText = useAtomValue(providersAtom, (providers) => {
+    const all = sortProviderInstanceEntries(entries(providers));
+    const entry = all.find((candidate) => candidate.instanceId === providerInstanceId);
+    return entry && resolveProviderInstanceInitials(entry, all);
+  });
   const anyInstanceBadge = useAtomValue(providersAtom, (providers) =>
     hasInstanceBadge(entries(providers)),
   );
@@ -381,6 +391,7 @@ export function EnvironmentSubagentAvatar({
       displayName={displayName}
       iconUrl={iconUrl}
       accentColor={accentColor}
+      badgeText={badgeText}
       showBadge={showBadge}
       anyInstanceBadge={anyInstanceBadge}
     />
@@ -927,6 +938,10 @@ function HandoffEndpoint(props: {
             acpRegistryAgentId={entry?.acpRegistryAgentId}
             acpRegistryIconUrl={entry?.acpRegistryIconUrl}
             showBadge={showBadge}
+            badgeText={
+              entry &&
+              resolveProviderInstanceInitials(entry, sortProviderInstanceEntries(props.entries))
+            }
             size="compact"
             indicatorBackground="var(--background)"
           />

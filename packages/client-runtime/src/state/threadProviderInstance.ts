@@ -6,6 +6,7 @@ import type { EnvironmentThreadShell } from "./models.ts";
 import {
   normalizeProviderAccentColor,
   resolveProviderInstanceDisplayName,
+  resolveProviderInstanceInitials,
   shouldShowInstanceBadge,
 } from "./providerInstanceDisplay.ts";
 import type { ThreadListProvider } from "./threadListEnvironments.ts";
@@ -14,6 +15,7 @@ import type { ThreadListProvider } from "./threadListEnvironments.ts";
 export interface ThreadRowProviderInstance {
   readonly driverKind: ProviderDriverKind;
   readonly displayName: string;
+  readonly initials: string;
   readonly accentColor?: string | undefined;
   readonly showBadge: boolean;
 }
@@ -27,21 +29,22 @@ export function resolveThreadProviderInstance(
   const instanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
   const snapshot = providers.find((provider) => provider.instanceId === instanceId);
   if (!snapshot) return null;
-  const entry = {
-    driverKind: snapshot.driver,
-    displayName: resolveProviderInstanceDisplayName(snapshot),
-    accentColor: normalizeProviderAccentColor(snapshot.accentColor),
-  };
+  const badgeEntry = (provider: ThreadListProvider) => ({
+    instanceId: provider.instanceId,
+    driverKind: provider.driver,
+    displayName: resolveProviderInstanceDisplayName(provider),
+    accentColor: normalizeProviderAccentColor(provider.accentColor),
+    enabled: provider.enabled,
+    acpRegistryAgentId: provider.acpRegistryAgentId,
+  });
+  const entry = badgeEntry(snapshot);
+  const entries = providers.map(badgeEntry);
   return {
-    ...entry,
-    showBadge: shouldShowInstanceBadge(
-      { ...entry, enabled: snapshot.enabled, acpRegistryAgentId: snapshot.acpRegistryAgentId },
-      providers.map((provider) => ({
-        driverKind: provider.driver,
-        enabled: provider.enabled,
-        acpRegistryAgentId: provider.acpRegistryAgentId,
-      })),
-    ),
+    driverKind: entry.driverKind,
+    displayName: entry.displayName,
+    accentColor: entry.accentColor,
+    initials: resolveProviderInstanceInitials(entry, entries),
+    showBadge: shouldShowInstanceBadge(entry, entries),
   };
 }
 

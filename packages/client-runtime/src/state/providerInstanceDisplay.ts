@@ -51,7 +51,8 @@ function providerInstanceWords(label: string): string[] {
       .split(/\s+/u)
       .map((word) => word.replace(/^['’]+|['’]+$/gu, ""))
       .filter(hasVisibleGlyph);
-  let words = toWords(label.normalize("NFC").replace(/[^\P{P}'’]+/gu, " "));
+  // Hermes never matches [^\P{P}'’], so a lookahead keeps the apostrophes.
+  let words = toWords(label.normalize("NFC").replace(/(?:(?!['’])\p{P})+/gu, " "));
   if (words.length === 1) words = toWords(words[0]!.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2"));
   return words;
 }

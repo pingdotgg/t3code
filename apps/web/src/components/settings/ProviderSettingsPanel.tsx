@@ -102,6 +102,12 @@ import {
   type ProviderSettingsUpdateCandidate,
 } from "../ProviderUpdateLaunchNotification.logic";
 import { ProviderUpdatesAction } from "../ProviderUpdatesAction";
+import {
+  brandProviderInstanceEntries,
+  deriveProviderInstanceEntries,
+  resolveProviderInstanceInitials,
+  sortProviderInstanceEntries,
+} from "../../providerInstances";
 import { Button } from "../ui/button";
 import {
   Empty,
@@ -825,6 +831,9 @@ export function EnvironmentProviderSettings({
   // resolveModelPreferences falls back to a fresh `[]`; keep it stable for the rows.
   const favorites = settings.favorites.length > 0 ? settings.favorites : NO_FAVORITES;
 
+  const providerEntries = sortProviderInstanceEntries(
+    brandProviderInstanceEntries(deriveProviderInstanceEntries(serverProviders), settings),
+  );
   const renderProviderInstance = (row: ProviderInstanceRowModel, mode: "list" | "editor") => {
     const enablement = resolveProviderInstanceEnablement(
       settings,
@@ -832,6 +841,7 @@ export function EnvironmentProviderSettings({
       projectIds.length > 0 ? projectIds : null,
       supportsProjectProviderOverrides,
     );
+    const entry = providerEntries.find((candidate) => candidate.instanceId === row.instanceId);
     return (
       <ProviderInstanceRow
         key={row.instanceId}
@@ -846,6 +856,7 @@ export function EnvironmentProviderSettings({
         readOnly={readOnly}
         canWriteSettings={canWriteSettings}
         liveProvider={serverProviders.find((candidate) => candidate.instanceId === row.instanceId)}
+        badgeText={entry && resolveProviderInstanceInitials(entry, providerEntries)}
         isUpdateDispatching={updatingProviderInstanceIds.has(row.instanceId)}
         showProjectOverride={enablement.projectScoped}
         projectOverridden={enablement.overridden}
@@ -1148,6 +1159,7 @@ function ProviderInstanceRow({
   readOnly,
   canWriteSettings,
   liveProvider,
+  badgeText,
   isUpdateDispatching,
   showProjectOverride,
   projectOverridden,
@@ -1170,6 +1182,7 @@ function ProviderInstanceRow({
   readonly readOnly: boolean;
   readonly canWriteSettings: boolean;
   readonly liveProvider: ServerProvider | undefined;
+  readonly badgeText: string | undefined;
   readonly isUpdateDispatching: boolean;
   readonly showProjectOverride: boolean;
   readonly projectOverridden: boolean;
@@ -1242,6 +1255,7 @@ function ProviderInstanceRow({
       instance={instance}
       driverOption={driverOption}
       liveProvider={liveProvider}
+      badgeText={badgeText}
       mode={mode}
       selected={selected}
       onSelect={mode === "list" ? () => actions.selectInstance(instanceId) : undefined}
