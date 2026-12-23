@@ -805,6 +805,56 @@ it.live("a thread whose subagents were stopped moves with their task and their w
   ).pipe(Effect.provide(layerTestHost)),
 );
 
+it.live("a thread's side chats move with it and keep their history", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      const sideChatId = ThreadId.make("thread:laptop-side-chat");
+      yield* a.orchestrator.dispatch({
+        type: "thread.fork",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:side-chat:fork"),
+        sourceThreadId: threadId,
+        targetThreadId: sideChatId,
+        sourcePoint: { type: "latest_stable" },
+        title: "Side question",
+        sideChat: true,
+      });
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:side-chat:send"),
+        threadId: sideChatId,
+        messageId: MessageId.make("message:side-chat:1"),
+        text: "SIDE_QUESTION: is the retry count configurable?",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* idle(a.orchestrator, sideChatId);
+
+      yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      if (moved?.state !== "departed") return yield* Effect.die("the thread did not move");
+
+      const { threads } = yield* b.orchestrator.getShellSnapshot();
+      const sideChats = threads.filter(
+        ({ lineage }) => lineage.sideChat === true && lineage.parentThreadId === moved.threadId,
+      );
+      expect(sideChats.map(({ title }) => title)).toEqual(["Side question"]);
+      const there = yield* b.orchestrator.getThreadProjection(sideChats[0]!.id);
+      expect(there.messages.some(({ text }) => text.includes("SIDE_QUESTION"))).toBe(true);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
 it.live("moves only this No project folder and resumes once after a lost reply", () =>
   Effect.scoped(
     Effect.gen(function* () {
