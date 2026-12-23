@@ -147,7 +147,7 @@ export function evaluatePullRequestWatch(
   const failedBefore = failedChecks;
   const newlyFailed = failed.filter((check) => !failedBefore.includes(check.name));
   let toldFailed = false;
-  if (checks.length > 0) {
+  if (checks.length > 0 || held.length > 0) {
     // A run awaiting approval waits on a person, like a review, so only running checks count.
     // An unfinished baseline read keeps the seed below for the next one.
     checksPending =
@@ -277,7 +277,7 @@ export function evaluatePullRequestWatch(
           : [...new Set([...told, ...gateNames])];
   }
 
-  // Told under names of their own, so a held status passing later is still news.
+  // Told under a name that replaces the check's own, so a held status passing later is still news.
   const heldName = (check: PullRequestCheck) => `${check.name} (held)`;
   const newlyHeld = held.filter((check) => !passedChecks.includes(heldName(check)));
   const nowIso = DateTime.formatIso(DateTime.makeUnsafe(now));
@@ -294,7 +294,10 @@ export function evaluatePullRequestWatch(
   const timedOut = !unread && awaitedMs >= PULL_REQUEST_WATCH_NO_CHECKS_MS;
   if (newlyHeld.length > 0 && (checks.length > 0 ? passedNow && !unread : timedOut)) {
     changes.push({ kind: "checks-awaiting-approval", checks: newlyHeld });
-    passedChecks = [...new Set([...passedChecks, ...newlyHeld.map(heldName)])];
+    passedChecks = [
+      ...passedChecks.filter((name) => !newlyHeld.some((check) => check.name === name)),
+      ...newlyHeld.map(heldName),
+    ];
   }
   if (timedOut) {
     if (held.length === 0 && detail.capabilities.checksAlwaysReport === true) {
@@ -304,8 +307,6 @@ export function evaluatePullRequestWatch(
     checksPending = false;
   } else if (checksAwaitedSince !== null) {
     checksPending = true;
-  } else if (checks.length === 0 && held.length > 0) {
-    checksPending = false;
   }
 
   const own = (detail.viewer ?? detail.author?.login)?.toLowerCase();

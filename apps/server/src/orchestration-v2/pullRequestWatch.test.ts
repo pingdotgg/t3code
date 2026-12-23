@@ -758,6 +758,23 @@ describe("evaluatePullRequestWatch", () => {
         { kind: "checks-finished", passed: 2, failing: [broken] },
       ],
     );
+    // A retry can fail between two reads, so being held clears the failure before it.
+    const alone = [broken, gate, broken].map((apply) => detail({ checks: [apply] }));
+    const kinds: string[][] = [];
+    alone.reduce((from, read) => {
+      const report = evaluatePullRequestWatch(from, read, noRemarks);
+      kinds.push(report.changes.map((change) => change.kind));
+      return report.next;
+    }, watch());
+    assert.deepEqual(kinds, [["checks-failed"], [], ["checks-failed"]]);
+    // A new plan can hold a status that passed. Once that is told, passing again is news.
+    const passed = evaluatePullRequestWatch(watch(), applied, noRemarks);
+    const replanned = evaluatePullRequestWatch(passed.next, done, noRemarks);
+    assert.deepInclude(replanned.changes, { kind: "checks-awaiting-approval", checks: [gate] });
+    assert.deepEqual(
+      evaluatePullRequestWatch(replanned.next, applied, noRemarks).changes,
+      passed.changes,
+    );
 
     // CI can finish before the watch starts. The hold is told even when the start could not be read.
     const fresh = watch({ awaitingBaseline: "all" });
