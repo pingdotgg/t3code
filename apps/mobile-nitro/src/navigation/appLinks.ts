@@ -100,6 +100,8 @@ export type SettingsLinkScreen =
       readonly name: Exclude<
         keyof SettingsRoutes,
         | "Environment"
+        | "AccessEnvironment"
+        | "AccessClient"
         | "PairingLink"
         | "AddEnvironment"
         | "ServerSettings"
