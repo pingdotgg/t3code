@@ -3,7 +3,7 @@ import {
   fetchAppStoreUpdate,
   storePageUrl,
 } from "@t3tools/client-runtime/app-store";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { Platform } from "nitro-ui-core";
 
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
