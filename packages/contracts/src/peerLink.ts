@@ -30,12 +30,17 @@ export const PeerLinkSummary = Schema.Struct({
   ...PeerLink.fields,
   status: PeerLinkStatus,
   /**
-   * `lastError` is only that the peer answered but its last MCP session did not start. Pairing
-   * does not use that session, so it still works through the link.
+   * The peer answers, but its last MCP session did not start. Apart from `lastError`, which
+   * clients take as a link that cannot pair: pairing does not use that session.
    */
-  sessionNotStarted: Schema.optionalKey(Schema.Boolean),
+  sessionWarning: Schema.optionalKey(Schema.String),
 });
 export type PeerLinkSummary = typeof PeerLinkSummary.Type;
+
+/** What last went wrong with a link, for showing: its own error, else a session warning. */
+export const peerLinkTrouble = (
+  link: Pick<PeerLinkSummary, "lastError" | "sessionWarning">,
+): string | null => link.lastError ?? link.sessionWarning ?? null;
 
 /**
  * A link's name only, for a client that may read threads here but not manage access: enough to

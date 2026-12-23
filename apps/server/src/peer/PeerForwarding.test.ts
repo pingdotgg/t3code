@@ -604,7 +604,7 @@ const makeLaptop = Effect.gen(function* () {
       }),
       Effect.provideService(McpSchema.McpServerClient, mcpClient),
     );
-  /** What `t3 environment list` shows: links of its own over this environment's stored state. */
+  /** What `t3 environment list` reads: links of its own over this environment's stored state. */
   const listFromCli = layerLinkingEnvironment(
     laptop,
     Layer.succeed(
@@ -682,8 +682,9 @@ it.effect("a reachable link still shows that its MCP session just failed to star
       expect(yield* a.listFromCli).toMatchObject([
         {
           status: "reachable",
-          lastError: PeerLinks.SESSION_NOT_STARTED,
-          sessionNotStarted: true,
+          // Clients from before the warning drop a pairing route over any `lastError`.
+          lastError: null,
+          sessionWarning: PeerLinks.SESSION_NOT_STARTED,
         },
       ]);
 
@@ -699,7 +700,7 @@ it.effect("a reachable link still shows that its MCP session just failed to star
       expect((yield* list).structuredContent).toMatchObject({
         links: [{ status: "reachable", lastError: null }],
       });
-      expect(yield* a.listFromCli).toMatchObject([{ status: "reachable", lastError: null }]);
+      expect((yield* a.listFromCli)[0]).not.toHaveProperty("sessionWarning");
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

@@ -9,6 +9,7 @@ import {
   OrchestratorMcpThreadWaitInput,
   OrchestratorMcpThreadWaitResult,
   type PeerLinkError,
+  peerLinkTrouble,
   RuntimeMode,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -315,7 +316,7 @@ const make = Effect.gen(function* () {
           status: link.status,
           access: link.access,
           expiresAt: DateTime.formatIso(link.expiresAt),
-          lastError: link.lastError,
+          lastError: peerLinkTrouble(link),
         })),
         notListed: NOT_LISTED,
       };

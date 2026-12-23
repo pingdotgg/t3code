@@ -4,6 +4,7 @@ import {
   linkOriginIsFenced,
   type OrchestrationV2ThreadShell,
   type PeerLinkSummary,
+  peerLinkTrouble,
   type PeerLinkThreadInput,
   type ScopedThreadRef,
   type ServerConfig,
@@ -370,7 +371,8 @@ export function peerLinkHealth(link: PeerLinkSummary, now: DateTime.Utc): PeerLi
     return { kind: "expired" };
   }
   if (link.status === "unreachable") return { kind: "unreachable", detail: link.lastError };
-  if (link.lastError !== null) return { kind: "failing", detail: link.lastError };
+  const trouble = peerLinkTrouble(link);
+  if (trouble !== null) return { kind: "failing", detail: trouble };
   const days = Math.ceil(Duration.toDays(DateTime.distance(now, link.expiresAt)));
   return { kind: "reachable", expiresInDays: days <= EXPIRY_WARNING_DAYS ? days : null };
 }
@@ -379,7 +381,7 @@ export function peerLinkHealth(link: PeerLinkSummary, now: DateTime.Utc): PeerLi
 export function peerLinkCanPair(link: PeerLinkSummary, health: PeerLinkHealth): boolean {
   return (
     link.access === "full-access" &&
-    (health.kind === "reachable" || (health.kind === "failing" && link.sessionNotStarted === true))
+    (health.kind === "reachable" || (health.kind === "failing" && link.lastError === null))
   );
 }
 

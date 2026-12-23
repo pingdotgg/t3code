@@ -182,7 +182,7 @@ describe("linkThroughRoutes", () => {
             link("supervised", { access: "approval-required" }),
             link("down", { status: "unreachable" }),
             link("revoked", { lastError: "The link was revoked there." }),
-            link("stalled", { lastError: "No session started.", sessionNotStarted: true }),
+            link("stalled", { sessionWarning: "No session started." }),
             link("lapsed", { expiresAt: now }),
           ],
         },

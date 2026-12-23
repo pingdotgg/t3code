@@ -332,7 +332,7 @@ describe("fleetLinkOffer", () => {
       expect(through([environment("mbp"), nucbox]), why).toMatchObject(["pairing-code", {}]);
     }
     // Pairing does not go through the MCP session that did not start.
-    const stalled = { ...full, lastError: "No session started.", sessionNotStarted: true };
+    const stalled = { ...full, sessionWarning: "No session started." };
     expect(through([environment("mbp"), environment("nucbox", [stalled])])).toMatchObject([
       "through-link",
       {},

@@ -5,6 +5,7 @@ import {
   PeerLinkError,
   peerLinkFailureKind,
   type PeerLinkSummary,
+  peerLinkTrouble,
 } from "@t3tools/contracts";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
@@ -285,7 +286,10 @@ const environmentListCommand = Command.make("list", { ...authLocationFlags, json
       flags,
       (links) =>
         Effect.gen(function* () {
-          const listed = yield* links.list;
+          const listed = (yield* links.list).map((link) => ({
+            ...link,
+            lastError: peerLinkTrouble(link),
+          }));
           yield* Console.log(flags.json ? `${yield* encodeLinks(listed)}\n` : formatLinks(listed));
         }),
       { quietLogs: flags.json },

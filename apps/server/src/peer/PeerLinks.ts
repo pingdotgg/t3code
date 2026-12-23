@@ -64,6 +64,13 @@ const LIST_PROBE_TIMEOUT = Duration.seconds(3);
 const SESSION_FAILURE_TTL = Duration.minutes(10);
 export const SESSION_NOT_STARTED =
   "The linked environment answered a reachability check, then did not start a session. It may be waking up or restarting.";
+/** How `last_error` keeps such a failure: the message, then when it happened. */
+const storedSessionFailure = (at: DateTime.Utc) =>
+  `${SESSION_NOT_STARTED} (${DateTime.formatIso(at)})`;
+const sessionFailedAt = (lastError: string | null) =>
+  lastError?.startsWith(SESSION_NOT_STARTED)
+    ? DateTime.make(lastError.slice(SESSION_NOT_STARTED.length + 2, -1))
+    : Option.none();
 
 /** Node's TLS verification code in a failed request's cause chain, if any. */
 const certificateErrorCode = (error: unknown) => {
@@ -135,8 +142,8 @@ export class PeerLinks extends Context.Service<
       outcome: { readonly error: string | null },
     ) => Effect.Effect<void>;
     /**
-     * Records that the peer answered but started no MCP session. Listed only while the peer
-     * answers, until a later call succeeds or it is a few minutes old.
+     * Records in the background that the peer answered but started no MCP session. Listed only
+     * while the peer answers, until a later call succeeds or it is a few minutes old.
      */
     readonly recordSessionNotStarted: (environmentId: EnvironmentId) => Effect.Effect<void>;
     /** Records a later end the peer gives the link's session: using a link renews it there. */
@@ -157,8 +164,6 @@ interface PeerLinkRow {
   readonly expires_at: string;
   readonly last_reached_at: string | null;
   readonly last_error: string | null;
-  /** Absent when a newer CLI reads the database of a server that has not updated yet. */
-  readonly session_failed_at?: string | null;
   readonly fenced: number;
 }
 
@@ -256,6 +261,7 @@ const linkLimitsHold = (peer: { readonly capabilities: ExecutionEnvironmentCapab
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const scope = yield* Effect.scope;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
@@ -341,7 +347,8 @@ const make = Effect.gen(function* () {
       // like an expired link, only a new pairing code brings it back.
       expiresAt: DateTime.makeUnsafe(row.fenced === 1 ? row.expires_at : row.linked_at),
       lastReachedAt: row.last_reached_at === null ? null : DateTime.makeUnsafe(row.last_reached_at),
-      lastError: row.last_error,
+      // Not an error of the link itself; `statusOf` lists it apart, while it is recent.
+      lastError: Option.isSome(sessionFailedAt(row.last_error)) ? null : row.last_error,
     } satisfies PeerLink;
   }, Effect.catch(failStorage));
 
@@ -664,16 +671,6 @@ const make = Effect.gen(function* () {
           WHERE environment_id = ${link.environmentId}
         `.pipe(Effect.ignoreCause({ log: true }), Effect.as({ ...link, label }));
 
-  /** A call that succeeded, or linking again, since the failure moved `lastReachedAt` past it. */
-  const sessionJustFailed = (row: PeerLinkRow, link: PeerLink, now: DateTime.Utc) => {
-    if (row.session_failed_at == null) return false;
-    const failedAt = DateTime.makeUnsafe(row.session_failed_at);
-    return (
-      (link.lastReachedAt === null || DateTime.isGreaterThan(failedAt, link.lastReachedAt)) &&
-      DateTime.isLessThan(now, DateTime.addDuration(failedAt, SESSION_FAILURE_TTL))
-    );
-  };
-
   const statusOf = Effect.fn("PeerLinks.statusOf")(function* (
     row: PeerLinkRow,
     link: PeerLink,
@@ -688,11 +685,13 @@ const make = Effect.gen(function* () {
       ),
     ).pipe(Effect.timeoutOption(LIST_PROBE_TIMEOUT), Effect.orElseSucceed(Option.none));
     if (Option.isNone(answered)) return { ...link, status: "unreachable" };
+    const failedAt = sessionFailedAt(row.last_error);
     return {
       ...(yield* withLabel(link, answered.value.label)),
       status: "reachable",
-      ...(link.lastError === null && sessionJustFailed(row, link, now)
-        ? { lastError: SESSION_NOT_STARTED, sessionNotStarted: true }
+      ...(Option.isSome(failedAt) &&
+      DateTime.isLessThan(now, DateTime.addDuration(failedAt.value, SESSION_FAILURE_TTL))
+        ? { sessionWarning: SESSION_NOT_STARTED }
         : {}),
     };
   });
@@ -896,13 +895,17 @@ const make = Effect.gen(function* () {
   ) =>
     DateTime.now.pipe(
       Effect.flatMap(
+        // An error of the link itself, such as a refusal, says more and stays.
         (now) => sql`
-          UPDATE peer_environment_links SET session_failed_at = ${DateTime.formatIso(now)}
+          UPDATE peer_environment_links SET last_error = ${storedSessionFailure(now)}
           WHERE environment_id = ${environmentId}
+            AND (last_error IS NULL OR last_error LIKE ${`${SESSION_NOT_STARTED}%`})
         `,
       ),
-      Effect.asVoid,
       Effect.ignoreCause({ log: true }),
+      // The failed call does not wait. Started at once, so a later success is written after it.
+      Effect.forkIn(scope, { startImmediately: true }),
+      Effect.asVoid,
     );
 
   const recordExpiry: PeerLinks["Service"]["recordExpiry"] = (environmentId, expiresAt) =>
