@@ -283,7 +283,15 @@ it.each(["before", "after"])(
       });
       appAtomRegistry.set(link(host), 1);
       expect(cancelRecording).not.toHaveBeenCalled();
-      if (when === "before") mocks.fetch.mockResolvedValueOnce(readyStatus());
+      if (when === "before") {
+        mocks.fetch.mockResolvedValueOnce(
+          Response.json({ supported: false, reason: "Speech is turned off." }),
+        );
+        await expect(recording.transcribe("file:///voice.m4a", options)).rejects.toMatchObject({
+          code: "unavailable",
+        });
+        mocks.fetch.mockResolvedValueOnce(readyStatus());
+      }
       mocks.fetch.mockResolvedValueOnce(Response.json({ text: "kept" }));
       await expect(recording.transcribe("file:///voice.m4a", options)).resolves.toBe("kept");
       expect(new Headers(mocks.fetch.mock.lastCall![1]?.headers).get("authorization")).toBe(

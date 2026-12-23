@@ -53,9 +53,9 @@ export function createEnvironmentTranscriber(input: {
         async transcribe(uri, { signal }) {
           try {
             await ready;
-          } catch (error) {
+          } catch {
             check(signal);
-            if (refusesVoiceTranscription(error)) throw error;
+            // Ask again even after a refusal: the host may have been fixed before this Retry.
             ready = prepare(signal);
             await ready;
           }
