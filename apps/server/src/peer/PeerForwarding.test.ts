@@ -626,7 +626,7 @@ const failureOf = (result: McpSchema.CallToolResult) => {
 it.effect("an agent here works on a linked environment's threads within its own modes", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { a, seen } = yield* setupLinked("auto");
+      const { a, b, seen } = yield* setupLinked("auto");
 
       const listed = yield* a.call("thread:laptop-full", "t3_environment_links", {});
       expect(listed.structuredContent).toMatchObject({
@@ -690,6 +690,19 @@ it.effect("an agent here works on a linked environment's threads within its own 
         `thread.stop ${boxThread}`,
         `delegated-tasks.stop ${boxThread}`,
       ]);
+
+      // Once the box revokes the link and turns a call away, the list says so with the reason.
+      yield* b.auth.revokeSession((yield* b.linkedSessions)[0]!.sessionId);
+      const refused = yield* a.call("thread:laptop-full", "t3_thread_list", {
+        environmentId: box.environmentId,
+        projectId: boxProject,
+      });
+      expect(failureOf(refused)).toMatchObject({ code: "capability_denied" });
+      const relisted = yield* a.call("thread:laptop-full", "t3_environment_links", {});
+      expect(relisted.isError).toBe(false);
+      expect(relisted.structuredContent).toMatchObject({
+        links: [{ status: "failing", lastError: expect.stringContaining("revoked there") }],
+      });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

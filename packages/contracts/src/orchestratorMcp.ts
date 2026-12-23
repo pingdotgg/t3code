@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import { AuthMcpClientAccess } from "./auth.ts";
+import { PeerLinkListedStatus } from "./peerLink.ts";
 import {
   ContextTransferId,
   EnvironmentId,
@@ -916,8 +917,11 @@ export type OrchestratorMcpThreadHandoffResult = typeof OrchestratorMcpThreadHan
 export const OrchestratorMcpEnvironmentLink = Schema.Struct({
   environmentId: EnvironmentId,
   label: Schema.String,
-  /** Whether it answered just now. An expired link must be linked again there. */
-  status: Schema.Literals(["reachable", "unreachable", "expired"]),
+  /**
+   * Whether it answered just now. An expired link must be linked again there; a failing one
+   * answers but turned the last call away, and `lastError` says why.
+   */
+  status: PeerLinkListedStatus,
   /** The most the linked environment lets this one's agents do there. */
   access: AuthMcpClientAccess,
   expiresAt: IsoDateTime,

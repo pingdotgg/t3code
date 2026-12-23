@@ -22,13 +22,18 @@ export const PeerLink = Schema.Struct({
 });
 export type PeerLink = typeof PeerLink.Type;
 
-/**
- * Whether a link can be used now, as worked out when it is listed. `failing` is a peer that
- * answers while the link's last call was turned away, as after the peer revoked the link:
- * `lastError` says why, and the next call that goes through clears it.
- */
-export const PeerLinkStatus = Schema.Literals(["reachable", "unreachable", "failing", "expired"]);
+/** Whether a link can be used now, as worked out when it is listed. */
+export const PeerLinkStatus = Schema.Literals(["reachable", "unreachable", "expired"]);
 export type PeerLinkStatus = typeof PeerLinkStatus.Type;
+
+/**
+ * A link's status as agents and the command line are told it. `failing` is a peer that answers
+ * while the link's last call was turned away, as after the peer revoked the link: `lastError`
+ * says why, and the next call that goes through clears it. Clients are sent `reachable` for it
+ * (`PeerLinkSummary`), which ones built before it can read, and work it out from `lastError`.
+ */
+export const PeerLinkListedStatus = Schema.Literals([...PeerLinkStatus.literals, "failing"]);
+export type PeerLinkListedStatus = typeof PeerLinkListedStatus.Type;
 
 export const PeerLinkSummary = Schema.Struct({
   ...PeerLink.fields,

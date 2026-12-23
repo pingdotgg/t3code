@@ -873,29 +873,6 @@ it.effect("naming a machine that is already linked returns the link at once, wit
   ),
 );
 
-it.effect("a link the peer turned away goes through the card, so the user can link it again", () =>
-  withBoth((a, b) =>
-    Effect.gen(function* () {
-      yield* seedThread(a);
-      yield* linkTo(a.links, b, "read-only");
-      yield* a.links.recordOutcome(box.environmentId, {
-        error: "The linked environment no longer accepts this link.",
-        startedAt: yield* DateTime.now,
-      });
-      const asked = yield* a.call({ environmentId: box.environmentId });
-      expect(asked.structuredContent).toMatchObject({ status: "pending" });
-      const card = yield* pendingCard(a);
-
-      yield* a.requests.answer({
-        threadId,
-        turnItemId: card.id,
-        answer: { type: "use-existing", environmentId: box.environmentId },
-      });
-      expect(yield* cardOf(a)).toMatchObject({ linkStatus: "failed" });
-    }),
-  ),
-);
-
 it.effect("a link that expired goes through the card, so the user can link it again", () =>
   withBoth((a, b) =>
     Effect.gen(function* () {

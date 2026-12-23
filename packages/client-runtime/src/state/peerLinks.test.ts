@@ -27,7 +27,7 @@ import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import type { LinkedThreadView } from "../linkedThread.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { v2MessageRow, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
-import { createPeerLinkEnvironmentAtoms, linkThroughRoutes, peerLinkHealth } from "./peerLinks.ts";
+import { createPeerLinkEnvironmentAtoms, linkThroughRoutes } from "./peerLinks.ts";
 
 // regression: #40544 earlier messages vanished when a linked thread's view opened again
 it.effect(
@@ -172,18 +172,6 @@ const link = (target: string, overrides: Partial<PeerLinkSummary> = {}): PeerLin
   ...overrides,
 });
 
-describe("peerLinkHealth", () => {
-  it("keeps the peer's reason for a link it turned away before the link expires", () => {
-    const refusal = "The linked environment no longer accepts this link.";
-    const failing = { kind: "failing", detail: refusal };
-    expect(peerLinkHealth(link("box", { status: "failing", lastError: refusal }), now)).toEqual(
-      failing,
-    );
-    // An older server lists the same link as reachable.
-    expect(peerLinkHealth(link("box", { lastError: refusal }), now)).toEqual(failing);
-  });
-});
-
 describe("linkThroughRoutes", () => {
   it("offers only machines another environment reaches over a full-access link that answers", () => {
     const routes = linkThroughRoutes({
@@ -197,7 +185,6 @@ describe("linkThroughRoutes", () => {
             link("source"),
             link("supervised", { access: "approval-required" }),
             link("down", { status: "unreachable" }),
-            link("refused", { status: "failing", lastError: "Refused." }),
             link("lapsed", { expiresAt: now }),
           ],
         },

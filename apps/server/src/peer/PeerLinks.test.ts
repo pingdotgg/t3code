@@ -1,6 +1,7 @@
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
+import { PeerLinkSummary } from "@t3tools/contracts/peerLink";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
@@ -489,6 +490,8 @@ it.effect("resolves a link at its answering address without waiting out a sleepi
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+const encodeForClients = Schema.encodeEffect(Schema.Array(PeerLinkSummary));
+
 it.effect("tells the agent to link again once the peer revokes the link or it expires", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -508,15 +511,23 @@ it.effect("tells the agent to link again once the peer revokes the link or it ex
       const [refused] = yield* a.links.list;
       expect(refused?.status).toBe("failing");
       expect(refused?.lastError).toContain("revoked there");
-      // Keeping a link that is turned away would leave its pairing code unused.
+      // Clients are sent what ones built before `failing` can read, and go by the reason.
+      // One row they could not read would lose them the healthy ones beside it.
+      const healthy = { ...refused!, status: "reachable" as const, lastError: null };
+      const forClients = yield* encodeForClients(
+        [healthy, refused!].map(PeerLinks.summaryForClients),
+      );
+      expect(forClients).toMatchObject([
+        { status: "reachable", lastError: null },
+        { status: "reachable", lastError: refused!.lastError },
+      ]);
+      // A refusal is no proof the credential is gone: a kept link keeps its pairing code unused.
       const kept = yield* a.links.linkUnlessLinked({
         url: b.url,
         pairingCode: (yield* b.auth.issuePairingCredential()).credential,
         access: "auto",
       });
-      expect(kept.alreadyLinked).toBe(false);
-      yield* probe(a);
-      expect((yield* a.links.list).map((link) => link.status)).toEqual(["reachable"]);
+      expect(kept.alreadyLinked).toBe(true);
 
       const beforeRelink = yield* DateTime.now;
       yield* TestClock.adjust(Duration.seconds(1));

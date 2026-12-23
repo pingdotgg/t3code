@@ -12,6 +12,7 @@ import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
 import {
   type PeerLink,
   type PeerLinkCreateInput,
+  type PeerLinkListedStatus,
   type PeerLinkName,
   type PeerLinkSummary,
   PeerLinkError,
@@ -91,6 +92,17 @@ export interface ResolvedPeerLink {
   readonly capabilities: ExecutionEnvironmentCapabilities;
 }
 
+/** A link with the status agents and the command line are told. */
+export interface ListedPeerLink extends PeerLink {
+  readonly status: PeerLinkListedStatus;
+}
+
+/** The link as clients are sent it: `failing` is theirs to work out from `lastError`. */
+export const summaryForClients = (link: ListedPeerLink): PeerLinkSummary => ({
+  ...link,
+  status: link.status === "failing" ? "reachable" : link.status,
+});
+
 /** What a link's session is called in the peer's Connections, before this environment's label. */
 export const LINK_CLIENT_NAME_PREFIX = PEER_LINK_CLIENT_NAME_PREFIX;
 
@@ -107,13 +119,13 @@ export class PeerLinks extends Context.Service<
     readonly disabled?: string | undefined;
     readonly link: (input: PeerLinkCreateInput) => Effect.Effect<PeerLink, PeerLinkError>;
     /**
-     * Links like `link`, except that a machine whose link has not expired, and whose last
-     * call was not turned away, is left as it is, with its pairing code unused.
+     * Links like `link`, except that a machine whose link has not expired is
+     * left as it is, with its pairing code unused.
      */
     readonly linkUnlessLinked: (
       input: PeerLinkCreateInput,
     ) => Effect.Effect<{ readonly link: PeerLink; readonly alreadyLinked: boolean }, PeerLinkError>;
-    readonly list: Effect.Effect<ReadonlyArray<PeerLinkSummary>, PeerLinkError>;
+    readonly list: Effect.Effect<ReadonlyArray<ListedPeerLink>, PeerLinkError>;
     /** The unexpired links' names, from what is stored, without asking any peer. */
     readonly names: Effect.Effect<ReadonlyArray<PeerLinkName>, PeerLinkError>;
     /** The stored link, without asking the peer whether it answers. */
@@ -560,9 +572,7 @@ const make = Effect.gen(function* () {
       stored !== undefined && DateTime.isGreaterThan(stored.expiresAt, yield* DateTime.now)
         ? stored
         : undefined;
-    if (keepLinked && current !== undefined && current.lastError === null) {
-      return { link: current, alreadyLinked: true };
-    }
+    if (keepLinked && current !== undefined) return { link: current, alreadyLinked: true };
     // Anything can answer as a linked machine, so an address alone renews its
     // link only where the link already reaches it, and never moves it.
     if (
@@ -667,7 +677,7 @@ const make = Effect.gen(function* () {
   const statusOf = Effect.fn("PeerLinks.statusOf")(function* (
     link: PeerLink,
     now: DateTime.Utc,
-  ): Effect.fn.Return<PeerLinkSummary> {
+  ): Effect.fn.Return<ListedPeerLink> {
     if (DateTime.isLessThanOrEqualTo(link.expiresAt, now)) return { ...link, status: "expired" };
     // A race over no addresses never settles.
     if (link.urls.length === 0) return { ...link, status: "unreachable" };
