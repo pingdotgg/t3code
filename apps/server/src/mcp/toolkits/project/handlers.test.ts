@@ -15,6 +15,7 @@ import {
   type OrchestrationV2ThreadShell,
   type RuntimeMode,
   type ServerProvider,
+  type ServerSettings,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -53,6 +54,9 @@ const clientLaunchHarness = (input: {
   /** Where Settings saves a project's model; the legacy project field stays null. */
   readonly overrideModel?: ModelSelection;
   readonly defaultAutoPull?: boolean;
+  readonly placementProfiles?: ServerSettings["placementProfiles"];
+  /** Collects the tags set on launched threads. */
+  readonly tagged?: Array<string>;
   readonly launched: Array<ThreadLaunch.ThreadLaunchInput>;
   readonly workspaceRoot?: string;
   readonly checkWorktreeBase?: ThreadLaunch.ThreadLaunchService["Service"]["checkWorktreeBase"];
@@ -87,6 +91,9 @@ const clientLaunchHarness = (input: {
     settings: {
       fallbackModelSelection: input.fallbackModel ?? null,
       ...(input.defaultAutoPull === undefined ? {} : { defaultAutoPull: input.defaultAutoPull }),
+      ...(input.placementProfiles === undefined
+        ? {}
+        : { placementProfiles: input.placementProfiles }),
       ...(input.defaultRuntimeMode === undefined
         ? {}
         : { defaultRuntimeMode: input.defaultRuntimeMode }),
@@ -136,6 +143,12 @@ const clientLaunchHarness = (input: {
     Effect.map(ThreadManagement.ThreadManagementService, (real) =>
       ThreadManagement.ThreadManagementService.of({
         ...real,
+        dispatch: (command) => {
+          if (command.type !== "thread.tag.set" || input.tagged === undefined)
+            return real.dispatch(command);
+          input.tagged.push(command.tag);
+          return Effect.succeed({ sequence: 1, storedEvents: [] });
+        },
         // A thread exists once a launch started it.
         getThreadShell: (threadId) => {
           if (threadId === input.callerThread?.id) return Effect.succeed(input.callerThread);
@@ -1096,6 +1109,65 @@ it.effect("a project read reports the automatic pull that Settings applies", () 
       const result = yield* call("t3_project_read", { projectId });
 
       expect(result.at(-1)?.result).toMatchObject({ id: projectId, autoPull: true });
+    }),
+  ),
+);
+
+it.effect("a thread an agent launches joins the agent's profile, unless it names a model", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("claudeAgent");
+      const account = { instanceId, model: "claude-opus" };
+      const callerThread = {
+        ...liveThreadShell(ThreadId.make("thread:caller")),
+        tags: ["placement:review"],
+      };
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const tagged: Array<string> = [];
+      const { projectId, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        tagged,
+        callerThread,
+        placementProfiles: {
+          review: { label: "Review", entries: [{ selection: account, enabled: true }] },
+        },
+        providers: [
+          {
+            instanceId,
+            driver: ProviderDriverKind.make("claudeAgent"),
+            enabled: true,
+            installed: true,
+            status: "ready",
+            version: null,
+            auth: { status: "authenticated" },
+            checkedAt: "2026-01-01T00:00:00Z",
+            models: [{ slug: account.model, name: "Opus", isCustom: false, capabilities: null }],
+            slashCommands: [],
+            skills: [],
+          },
+        ],
+      });
+      const launch = (params: object = {}) =>
+        call("t3_thread_launch", { title: "Fix", projectId, message: "Fix the bug", ...params });
+
+      yield* launch();
+      expect(launched.at(-1)?.modelSelection).toEqual(account);
+      expect(tagged).toEqual(["placement:review"]);
+
+      const pinned = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-pinned" };
+      yield* launch({ modelSelection: pinned });
+      expect(launched.at(-1)?.modelSelection).toEqual(pinned);
+      yield* launch({ placementProfile: "" });
+      expect(launched.at(-1)?.modelSelection).toEqual(callerThread.modelSelection);
+      expect(launched).toHaveLength(3);
+      expect(tagged).toEqual(["placement:review"]);
+
+      // On the caller's own account it keeps the effort picked there, as a subagent does.
+      const raised = { ...account, options: [{ id: "effort", value: "max" }] };
+      callerThread.modelSelection = raised;
+      yield* launch();
+      expect(launched.at(-1)?.modelSelection).toEqual(raised);
     }),
   ),
 );
