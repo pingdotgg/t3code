@@ -40,9 +40,11 @@ import type {
   PullRequestUpdateMethod,
   PullRequestViewerPermissions,
   PullRequestVisibility,
-  SourceControlProviderKind,
-} from "@t3tools/contracts";
-import { SourceControlProviderKind as SourceControlProviderKindSchema } from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import {
+  type SourceControlProviderKind,
+  SourceControlProviderKind as SourceControlProviderKindSchema,
+} from "@t3tools/contracts/sourceControl";
 
 export class PullRequestProviderError extends Schema.TaggedError<PullRequestProviderError>()(
   "PullRequestProviderError",
@@ -253,7 +255,11 @@ export function tailLogLines(
   text: string,
   lines: number,
 ): { readonly log: string; readonly truncated: boolean } {
-  const all = text.replace(/\n$/, "").split("\n");
+  const body = text.endsWith("\n") ? text.slice(0, -1) : text;
+  // Earlier lines cannot survive the character cap. Retain the preceding code unit
+  // so clipping still knows whether the first visible character splits a surrogate pair.
+  const window = lines > 0 && Number.isInteger(lines) ? body.slice(-LOG_TAIL_MAX_CHARS - 1) : body;
+  const all = window.split("\n");
   const log = all.slice(-lines).join("\n");
   if (log.length <= LOG_TAIL_MAX_CHARS) return { log, truncated: all.length > lines };
   const start = log.length - LOG_TAIL_MAX_CHARS;
@@ -468,6 +474,12 @@ export interface PullRequestProviderApi {
     readonly filters?: PullRequestListFilters | undefined;
   }) => Effect.Effect<ProviderBatchedChangeRequestPage, PullRequestProviderError>;
 
+  /**
+   * For a provider that keeps what belongs to a row of a listing until the row moves. Called when
+   * somebody refreshes, because a renamed label moves no row. A finished turn does not call it.
+   */
+  readonly forgetListedChangeRequests?: Effect.Effect<void>;
+
   /** One call reads as one account, like `listChangeRequestsAcross`. */
   readonly listChangeRequestStats?: (input: {
     readonly cwd: string;
@@ -556,13 +568,20 @@ export interface PullRequestProviderApi {
     mode?: "conversation",
   ) => Effect.Effect<PullRequestThreadCommentsResult, PullRequestProviderError>;
 
+  /** Whether a background read would go out now, past any quota reserve or pause. Sends nothing. */
+  readonly admitsRead?: (input: ProviderRepositoryRef) => Effect.Effect<boolean>;
+
   /** Read fresh before writes; client permissions may be stale or bypassed. */
   readonly getViewerPermissions: (
     input: ProviderRepositoryRef & {
       readonly number: number;
       readonly includeUpdateBranch?: boolean;
     },
-  ) => Effect.Effect<PullRequestViewerPermissions, PullRequestProviderError>;
+  ) => Effect.Effect<
+    /** `headSha` is the head in this same read, from a host whose answer includes it. */
+    PullRequestViewerPermissions & { readonly headSha?: string | null | undefined },
+    PullRequestProviderError
+  >;
 
   readonly getDiff: (
     input: ProviderRepositoryRef & {

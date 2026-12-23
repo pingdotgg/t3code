@@ -2,9 +2,9 @@ import * as NodeNet from "node:net";
 
 import {
   connectReachabilityHelpUrl,
-  type EnvironmentConnectReachability,
   formatConnectReachable,
-} from "@t3tools/contracts";
+  type EnvironmentConnectReachability,
+} from "@t3tools/contracts/environmentHttp";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import { readTailscaleExitNode, type TailscaleExitNode } from "@t3tools/tailscale";
@@ -21,8 +21,10 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
-import { ChildProcessSpawner } from "effect/process";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { RuntimeConnectTunnel } from "../serverRuntimeState.ts";
@@ -501,19 +503,10 @@ const make = Effect.gen(function* () {
   // Runs inside the check span; the runtime restart has its own. Returns the streak a dead
   // connector just started and when to confirm it.
   const restartDeadConnector = Effect.fnUntraced(function* (
-    facts: ReachabilityFacts,
-    result: EnvironmentConnectReachability,
+    dead: ManagedEndpointRuntime.ConnectorFacts | null,
     order: number,
   ) {
     const now = yield* Clock.currentTimeMillis;
-    const { connector } = facts;
-    const dead =
-      result.status === "unreachable" &&
-      result.cause === "no_connector" &&
-      connector !== null &&
-      (connector.readyConnections ?? 0) > 0
-        ? connector
-        : null;
     return yield* SynchronizedRef.modifyEffect(deadConnectorRef, (current) =>
       Effect.gen(function* () {
         const healthy = yield* Ref.get(lastHealthyOrder);
@@ -579,7 +572,13 @@ const make = Effect.gen(function* () {
         : [current, Option.some({ order, tunnel, result, hostname })],
     );
     if (previous === null) return result;
-    const started = yield* restartDeadConnector(facts, result, order);
+    const dead =
+      result.status === "unreachable" &&
+      result.cause === "no_connector" &&
+      (facts.connector?.readyConnections ?? 0) > 0
+        ? facts.connector
+        : null;
+    const started = yield* restartDeadConnector(dead, order);
     // Nothing else would look again until the next periodic check.
     if (started !== null) {
       const confirm = SynchronizedRef.get(deadConnectorRef).pipe(
@@ -589,8 +588,9 @@ const make = Effect.gen(function* () {
       );
       yield* Effect.sleep(started.after).pipe(Effect.andThen(confirm), Effect.forkIn(scope));
     }
-    // On wake the route can return without cloudflared ever changing readiness.
-    if (retryNetwork && facts.endpoint?.kind === "network_unreachable") {
+    // The edge can catch up after registration, or the route can return after wake,
+    // without cloudflared ever changing readiness.
+    if (retryNetwork && (dead !== null || facts.endpoint?.kind === "network_unreachable")) {
       yield* Effect.sleep(NETWORK_RECHECK_DELAY).pipe(
         Effect.andThen(Ref.get(checkCounter)),
         Effect.flatMap((latest) => (latest === order ? runCheck(false) : Effect.void)),

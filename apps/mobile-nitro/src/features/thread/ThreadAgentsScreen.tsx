@@ -3,30 +3,32 @@ import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   deriveWorkflowGroups,
+  isActiveSubagentStatus,
   projectedSubagentsToRuntime,
   type SubagentWorkflowGroup,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
   deriveThreadSubagentsOverviewCached,
+  deriveThreadTurnSubagents,
   hasAnyThreadSubagents,
   resolveThreadSubagentsPillSegment,
   type SubagentThreadTarget,
   subagentThreadTarget,
   type ThreadSubagentOverviewRow,
+  type ThreadTurnSubagents,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type {
-  EnvironmentId,
-  OrchestrationProjectShell,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadShell,
-  ProjectId,
-  ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, part, plural } from "gt-i18n";
 import { useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -82,7 +84,7 @@ const EMPTY_SUBAGENTS_SOURCE_ATOM = Atom.make<Pick<
 > | null>(null);
 const EMPTY_DESCENDANT_SUBAGENTS_ATOM = Atom.make<ReadonlyArray<OrchestrationV2ThreadShell>>([]);
 const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null);
-const EMPTY_FAMILY_ATOM = Atom.make(AsyncResult.initial<never, never>());
+const NO_FAMILY_READ_ATOM = Atom.make(AsyncResult.initial());
 const NO_FAMILY_MOUNT_ATOM = Atom.make(null);
 const NO_PRESENTATIONS_ATOM: typeof environmentPresentations.presentationsAtom = Atom.make(
   new Map(),
@@ -102,6 +104,12 @@ function useMountThreadFamily(threadRef: ScopedThreadRef | null, scope: "badge" 
 
 export function useThreadHasSubagents(threadRef: ScopedThreadRef | null): boolean {
   useMountThreadFamily(threadRef, "badge");
+  const familySettled = useAtomValue(
+    threadRef === null
+      ? NO_FAMILY_READ_ATOM
+      : threadFamilies.familyAtom(threadRef.environmentId, threadRef.threadId),
+    (result) => threadFamilyRead(result) === "settled",
+  );
   const subagentsSource = useAtomValue(
     threadRef === null
       ? EMPTY_SUBAGENTS_SOURCE_ATOM
@@ -125,8 +133,29 @@ export function useThreadHasSubagents(threadRef: ScopedThreadRef | null): boolea
       currentThreadId: threadRef.threadId,
       projection: subagentsSource,
       shells: descendantShells,
+      childShellsComplete: familySettled,
     });
-  }, [descendantShells, hasRunningSubagent, subagentsSource, threadRef]);
+  }, [descendantShells, familySettled, hasRunningSubagent, subagentsSource, threadRef]);
+}
+
+/** This turn's agents, without the archived children the agents screen leaves out. */
+function useThreadTurnSubagents(threadRef: ScopedThreadRef): ThreadTurnSubagents | null {
+  const familySettled = useAtomValue(
+    threadFamilies.familyAtom(threadRef.environmentId, threadRef.threadId),
+    (result) => threadFamilyRead(result) === "settled",
+  );
+  const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));
+  const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(threadRef));
+  return useMemo(
+    () =>
+      subagentsSource === null
+        ? null
+        : deriveThreadTurnSubagents(subagentsSource, {
+            shells: descendantShells,
+            childShellsComplete: familySettled,
+          }),
+    [descendantShells, familySettled, subagentsSource],
+  );
 }
 
 /**
@@ -164,6 +193,8 @@ export function useLinkedThreadReach(
   );
   return { ownConnection, isLinked: (id: EnvironmentId) => linked.has(id) };
 }
+
+const SECTION_GAP = 16;
 
 type AgentNode = {
   readonly row: ThreadSubagentOverviewRow;
@@ -401,8 +432,7 @@ function AgentRowBody(props: {
   );
 }
 
-const EARLIER_AGENTS_PAGE_SIZE = 20;
-
+/** Every agent running in the thread, whichever turn or parent agent started it. */
 export function useThreadActiveAgentCount(target: ScopedThreadRef | null): number {
   const m = useMessages();
   const subagentsSource = useAtomValue(
@@ -423,7 +453,7 @@ export function useThreadActiveAgentCount(target: ScopedThreadRef | null): numbe
   );
   const childShellsComplete = useAtomValue(
     target === null
-      ? EMPTY_FAMILY_ATOM
+      ? NO_FAMILY_READ_ATOM
       : threadFamilies.familyAtom(target.environmentId, target.threadId),
     (result) => threadFamilyRead(result) === "settled",
   );
@@ -433,7 +463,6 @@ export function useThreadActiveAgentCount(target: ScopedThreadRef | null): numbe
     projection: subagentsSource,
     shells: descendantShells,
     childShellsComplete,
-    includeEarlier: false,
     resolve: m,
   });
   return Math.max(overview.liveCount, runningSubagentCount);
@@ -473,7 +502,6 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
   const envProjects = useAtomValue(
     environmentProjects.environmentProjectsAtom(threadRef.environmentId),
   );
-  const [earlierLimit, setEarlierLimit] = useState(0);
 
   const providerLookup = useMemo(() => buildSubagentProviderLookup(serverConfig), [serverConfig]);
   const projectsById = useMemo(() => {
@@ -499,11 +527,9 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
         projection: subagentsSource,
         shells: descendantShells,
         childShellsComplete: familyReadState === "settled",
-        includeEarlier: earlierLimit > 0,
-        earlierLimit: earlierLimit > 0 ? earlierLimit : undefined,
         resolve: m,
       }),
-    [descendantShells, earlierLimit, familyReadState, m, subagentsSource, threadRef.threadId],
+    [descendantShells, familyReadState, m, subagentsSource, threadRef.threadId],
   );
   const sections = useMemo(() => agentSections(overview.rows), [overview.rows]);
   const reachSubagents = useMemo(
@@ -516,6 +542,9 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     [overview.rows, overview.workflowMemberDescendants],
   );
   const reach = useLinkedThreadReach(threadRef.environmentId, reachSubagents);
+  const [selectedPhaseByWorkflow, setSelectedPhaseByWorkflow] = useState<
+    Readonly<Record<string, string | null>>
+  >({});
 
   const open = (target: SubagentThreadTarget, title: string) => {
     if (target.linked !== undefined) {
@@ -598,7 +627,9 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
             : {}),
         }}
       />
-      <ScrollPage gap={16} paddingHorizontal={20} paddingTop={8} paddingBottom={24}>
+      {/* A thread keeps every agent it ever started. Each top-level agent is a List cell of its
+        own, so only the ones on screen are mounted; a card's cells join into one card. */}
+      <ScrollPage lazy paddingHorizontal={20} paddingTop={8} paddingBottom={24}>
         {sections.length === 0 ? (
           <Text
             key="empty"
@@ -610,97 +641,73 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
             {m(msg("No agents yet"))}
           </Text>
         ) : (
-          sections.map((section) =>
-            section.kind === "workflow" ? (
-              <ThreadWorkflowGroup
-                key={section.node.row.key}
-                environmentId={threadRef.environmentId}
-                subagent={section.subagent}
-                group={section.group}
-                memberDescendants={overview.workflowMemberDescendants}
-                renderDescendants={(rows) => (
-                  <AgentBranches nodes={nestAgentRows(rows)} level={1} tree={tree} />
-                )}
-                onOpen={(childThreadId: ThreadId, title: string) =>
-                  open({ environmentId: threadRef.environmentId, threadId: childThreadId }, title)
-                }
-              />
-            ) : (
-              <TreeCard key={section.nodes[0]!.row.key}>
-                {section.nodes.map((node, index) => (
-                  <View key={node.row.key}>
+          sections.flatMap((section, sectionIndex) => {
+            const sectionGap = sectionIndex === sections.length - 1 ? 0 : SECTION_GAP;
+            if (section.kind === "workflow") {
+              const workflowKey = section.node.row.key;
+              return (
+                <View key={workflowKey} layout={{ paddingBottom: sectionGap }}>
+                  <ThreadWorkflowGroup
+                    environmentId={threadRef.environmentId}
+                    subagent={section.subagent}
+                    group={section.group}
+                    selectedPhase={selectedPhaseByWorkflow[workflowKey] ?? null}
+                    onSelectPhase={(phase) =>
+                      setSelectedPhaseByWorkflow((current) => ({
+                        ...current,
+                        [workflowKey]: phase,
+                      }))
+                    }
+                    memberDescendants={overview.workflowMemberDescendants}
+                    renderDescendants={(rows) => (
+                      <AgentBranches nodes={nestAgentRows(rows)} level={1} tree={tree} />
+                    )}
+                    onOpen={(childThreadId: ThreadId, title: string) =>
+                      open(
+                        { environmentId: threadRef.environmentId, threadId: childThreadId },
+                        title,
+                      )
+                    }
+                  />
+                </View>
+              );
+            }
+            return section.nodes.map((node, index) => {
+              const last = index === section.nodes.length - 1;
+              return (
+                <View key={node.row.key} layout={{ paddingBottom: last ? sectionGap : 0 }}>
+                  <TreeCard joinsAbove={index > 0} joinsBelow={!last}>
                     {index === 0 ? null : (
                       <View layout={{ height: 1 }} style={{ background: theme.separator }} />
                     )}
                     <AgentSubtree node={node} level={0} branch={null} tree={tree} />
-                  </View>
-                ))}
-              </TreeCard>
-            ),
-          )
+                  </TreeCard>
+                </View>
+              );
+            });
+          })
         )}
-        {overview.remainingEarlierCount > 0 ? (
-          <TreeCard key="load-earlier">
-            <Pressable
-              onPress={() => setEarlierLimit((current) => current + EARLIER_AGENTS_PAGE_SIZE)}
-            >
-              <View
-                layout={{
-                  minHeight: 44,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  paddingHorizontal: 16,
-                  paddingVertical: 12,
-                }}
-              >
-                <Text fontSize={13} fontWeight="medium" color={theme.muted}>
-                  {`${m(msg("Load earlier"))} (${overview.remainingEarlierCount})`}
-                </Text>
-              </View>
-            </Pressable>
-          </TreeCard>
-        ) : null}
       </ScrollPage>
     </View>
   );
 }
 
 /**
- * apps/mobile's floating status pills above the composer: this turn's agents ("2/3", opening the
- * agents screen) beside the queue.
+ * apps/mobile's floating status pills above the composer: the agents running in the thread, or
+ * this turn's finished ones, opening the agents screen, beside the queue.
  */
 export function ThreadStatusPills(props: {
   readonly threadRef: ScopedThreadRef;
   readonly queuedCount: number;
+  readonly hasSubagents: boolean;
   readonly onOpenAgents?: (() => void) | undefined;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const subagentsSource = useAtomValue(
-    environmentThreadDetails.subagentsSourceAtom(props.threadRef),
-  );
-  const descendantShells = useAtomValue(
-    environmentThreadShells.descendantSubagentsAtom(props.threadRef),
-  );
-  const runningSubagentCount = useAtomValue(
-    environmentThreadShells.quietThreadShellAtom(props.threadRef),
-    (shell) => shell?.runningSubagentCount ?? 0,
-  );
-  const childShellsComplete = useAtomValue(
-    threadFamilies.familyAtom(props.threadRef.environmentId, props.threadRef.threadId),
-    (result) => threadFamilyRead(result) === "settled",
-  );
-  const turn = useAtomValue(environmentThreadDetails.turnSubagentsAtom(props.threadRef));
-  const overview = deriveThreadSubagentsOverviewCached({
-    currentThreadId: props.threadRef.threadId,
-    projection: subagentsSource,
-    shells: descendantShells,
-    childShellsComplete,
-    includeEarlier: false,
-    resolve: m,
-  });
-  const agents = resolveThreadSubagentsPillSegment({ overview, turn, runningSubagentCount }, m);
+  const turn = useThreadTurnSubagents(props.threadRef);
+  const liveCount = useThreadActiveAgentCount(props.threadRef);
+  const agents = props.hasSubagents ? resolveThreadSubagentsPillSegment(liveCount, turn, m) : null;
   if (agents === null) return <QueuedPill target={props.threadRef} count={props.queuedCount} />;
   const label =
     agents.active && props.queuedCount > 0
@@ -750,14 +757,16 @@ export function ThreadStatusPills(props: {
   );
 }
 
-/** Inline workflow cards rendered in the thread above the composer when workflows are active in the turn. */
+/** Cards above the composer for running workflows. The turn also lists finished ones, which would pile up over the chat. */
 export function ThreadInlineWorkflowCards(props: { readonly threadRef: ScopedThreadRef }) {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const openInspectorPreview = useThreadInspectorPreviewOpener();
   const turn = useAtomValue(environmentThreadDetails.turnSubagentsAtom(props.threadRef));
-  const subagents = turn?.subagents ?? [];
   const workflowEntries = useMemo(() => {
+    const subagents = (turn?.subagents ?? []).filter(
+      (subagent) => subagent.workflow !== undefined && isActiveSubagentStatus(subagent.status),
+    );
     const groups = new Map(
       deriveWorkflowGroups(projectedSubagentsToRuntime(subagents), m).map((group) => [
         group.workflow.id,
@@ -768,7 +777,7 @@ export function ThreadInlineWorkflowCards(props: { readonly threadRef: ScopedThr
       const group = groups.get(subagent.id);
       return group === undefined ? [] : [{ subagent, group }];
     });
-  }, [m, subagents]);
+  }, [m, turn]);
 
   if (workflowEntries.length === 0) return null;
   return (
