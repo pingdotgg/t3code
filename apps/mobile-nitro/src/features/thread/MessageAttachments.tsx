@@ -11,7 +11,7 @@ import type { View as NativeView } from "nitro-ui-renderer/hybrids";
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrlState } from "../../state/assets.ts";
+import { useAssetUrlState, useImageAssetUrlState } from "../../state/assets.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -87,7 +87,7 @@ export function AttachmentImage(props: {
   const open = useOpenAttachment(props.threadRef);
   const { environmentId } = props.threadRef;
   const resource = attachmentResource(attachment);
-  const state = useAssetUrlState(environmentId, resource);
+  const state = useImageAssetUrlState(environmentId, resource);
   const url = state._tag === "Success" ? state.url : null;
   const loader = useAssetImageLoader(environmentId, resource, state);
   const cacheKey = `${props.threadRef.environmentId}:attachment:${attachment.id}`;
