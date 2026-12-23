@@ -1,4 +1,3 @@
-import { addChangesToUnreadPreferences } from "@t3tools/client-runtime/unread-preferences";
 import { T3Voice } from "app-t3voice";
 import { Atom } from "effect/reactivity";
 import { Appearance } from "nitro-ui-renderer";
@@ -80,9 +79,7 @@ async function writePreferences(): Promise<void> {
     // Unlike the launch read, this one rejects when the file is there but unreadable. The save
     // then fails, and the next one tries again with every change so far.
     const raw = await t3Platform().readCacheFile(PREFERENCES_FILE);
-    if (raw !== undefined) {
-      applyLoaded(addChangesToUnreadPreferences(decodePreferences(raw), unread));
-    }
+    if (raw !== undefined) applyLoaded(decodePreferences(raw, unread));
     unread = null;
   }
   await t3Platform().writeCacheFile(PREFERENCES_FILE, encodePreferences(readPreferences()));
