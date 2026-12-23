@@ -9,6 +9,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse, HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
@@ -336,6 +337,36 @@ it.effect("mints a T3 Connect credential under the host's device approval settin
       assert.lengthOf(markers, 2);
       assert.match(markers[0]!, /^cloud-mint-jti-[0-9a-f]{64}$/);
       assert.match(markers[1]!, /^cloud-mint-nonce-[0-9a-f]{64}$/);
+    }),
+  ),
+);
+
+it.effect.each([
+  { direction: "71 seconds slow", relaySeconds: 71, hostSeconds: 0 },
+  { direction: "6 hours fast", relaySeconds: 0, hostSeconds: 21_600 },
+])("blames the host clock for a refused proof when it is $direction", (clocks) =>
+  withService({}, ({ link }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(clocks.hostSeconds * 1_000);
+      const proof = yield* signRelayJwt({
+        privateKey: cloudMintKeys.privateKey,
+        typ: RELAY_MINT_REQUEST_TYP,
+        payload: {
+          iss: "https://relay.test",
+          aud: "t3-env:environment-1",
+          sub: "cloud-user-1",
+          jti: "mint-jti-1",
+          iat: clocks.relaySeconds,
+          exp: clocks.relaySeconds + 60,
+          environmentId: "environment-1",
+          clientProofKeyThumbprint: "client-jkt",
+          cnf: { jkt: "client-jkt" },
+          nonce: "mint-nonce-1",
+          scope: ["environment:connect"],
+        },
+      }).pipe(Effect.provide(NodePlatformCrypto.layerSignature));
+      const error = yield* link.mintCredential({ proof }).pipe(Effect.flip);
+      assert.match(`${error.message} ${JSON.stringify(error)}`, /clock/i);
     }),
   ),
 );
