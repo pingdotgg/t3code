@@ -529,6 +529,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   const scopeUnit = scopedLaunch.unit;
   const stopper = createScopeStopper(agentScope, scopeUnit);
   yield* Scope.addFinalizer(runtimeScope, stopper.stop());
+  const hostPlatform = yield* HostProcess.Platform;
   const child = yield* spawner
     .spawn(
       ChildProcess.make(scopedSpawnCommand.command, scopedSpawnCommand.args, {
@@ -536,7 +537,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         env: {
           ...options.spawn.env,
           ...scopedLaunch.env,
-          ...gitMaintenanceEnv(commandLookupEnv, process.platform),
+          ...gitMaintenanceEnv(commandLookupEnv, hostPlatform),
         },
         extendEnv: spawnExtendsEnv(options.spawn),
         shell: scopedSpawnCommand.shell,
