@@ -173,8 +173,8 @@ export function summarizeT3ToolCalls(
     });
   const pullRequestIds = () =>
     targetIds((input) =>
-      // The server cuts a long input down to a summary without the number.
-      input.truncated === true
+      // Without a number the server reads the branch's PR anew on each call, or cut the input down.
+      input.number === undefined
         ? undefined
         : [
             input.environmentId,
