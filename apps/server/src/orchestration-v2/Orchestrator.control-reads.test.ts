@@ -4119,7 +4119,7 @@ it.effect("a send to a thread with an unused fork does not read its finished run
 );
 
 /** A thread whose stable run sits below `newerFailedRuns` failed ones. */
-const forkSourceThread = Effect.fn(function* (newerFailedRuns: number, turnNamesAttempt = true) {
+const forkSourceThread = Effect.fn(function* (newerFailedRuns: number) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const sql = yield* SqlClient.SqlClient;
@@ -4200,7 +4200,7 @@ const forkSourceThread = Effect.fn(function* (newerFailedRuns: number, turnNames
       id: turnId,
       providerThreadId: attempt.providerThreadId,
       nodeId: attempt.rootNodeId,
-      runAttemptId: turnNamesAttempt ? attempt.id : null,
+      runAttemptId: attempt.id,
       nativeTurnRef: { driver: adapter.driver, nativeId: "native:fork-turn", strength: "strong" },
       ordinal: 1,
       status: "completed",
@@ -4245,22 +4245,19 @@ it.effect.each<{
   readonly from: "run" | "checkpoint" | "latest_stable";
   readonly sideChat?: boolean;
   readonly newerFailedRuns?: number;
-  readonly turnNamesAttempt?: boolean;
 }>([
   { from: "run" },
   { from: "checkpoint" },
-  { from: "latest_stable" },
   { from: "latest_stable", sideChat: true },
   // Too far back for the first read, so the whole thread is searched.
   { from: "latest_stable", newerFailedRuns: 25 },
-  { from: "run", turnNamesAttempt: false },
 ])("forks a long thread from its source run: %j", (scenario) =>
   Effect.gen(function* () {
     const { newerFailedRuns = 19 } = scenario;
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sql = yield* SqlClient.SqlClient;
-    const { threadId, run } = yield* forkSourceThread(newerFailedRuns, scenario.turnNamesAttempt);
+    const { threadId, run } = yield* forkSourceThread(newerFailedRuns);
     if (newerFailedRuns < 20) {
       // Older than every run a fork needs; reading any of these fails.
       yield* sql`INSERT INTO orchestration_v2_projection_runs

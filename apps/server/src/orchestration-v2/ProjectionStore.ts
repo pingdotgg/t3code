@@ -1212,7 +1212,7 @@ export interface ProjectionStoreV2Shape {
   readonly getRunProviderRecords: (
     threadId: ThreadId,
     runId: RunId,
-    nodeId: NodeId,
+    nodeId: NodeId | null,
   ) => Effect.Effect<
     ProjectionRecords<"runs" | "nodes" | "providerThreads" | "providerTurns" | "attempts">,
     ProjectionStoreV2Error
@@ -10337,7 +10337,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       function* (threadId, runId, nodeId) {
         const controls = yield* getThreadRecords(threadId, ["runs", "nodes"], {
           runIds: [runId],
-          nodeIds: [nodeId],
+          nodeIds: nodeId === null ? [] : [nodeId],
         });
         const run = controls.runs[0];
         const attemptIds = run?.activeAttemptId == null ? [] : [run.activeAttemptId];

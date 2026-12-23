@@ -7437,32 +7437,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             },
             sourcePoint,
           );
-    const attemptIds = sourceRun?.activeAttemptId == null ? [] : [sourceRun.activeAttemptId];
-    const { attempts, providerThreads, providerTurns } = yield* projectionStore.getThreadRecords(
-      sourceThreadId,
-      ["attempts", "providerThreads", "providerTurns"],
-      {
-        attemptIds,
-        providerThreadIds: sourceRun?.providerThreadId == null ? [] : [sourceRun.providerThreadId],
-        providerTurnAttemptIds: attemptIds,
-      },
-    );
-    // An attempt can name a turn that does not name it back; `providerTurnForRun` accepts both.
-    const namedTurnIds = attempts.flatMap((attempt) => attempt.providerTurnId ?? []);
-    return {
-      sourceRun,
-      sourceProjection: {
-        thread,
-        attempts,
-        providerThreads,
-        providerTurns:
-          providerTurns.length > 0 || namedTurnIds.length === 0
-            ? providerTurns
-            : (yield* projectionStore.getThreadRecords(sourceThreadId, ["providerTurns"], {
-                providerTurnIds: namedTurnIds,
-              })).providerTurns,
-      },
-    };
+    const { attempts, providerThreads, providerTurns } =
+      sourceRun === null
+        ? { attempts: [], providerThreads: [], providerTurns: [] }
+        : yield* projectionStore.getRunProviderRecords(
+            sourceThreadId,
+            sourceRun.id,
+            sourceRun.rootNodeId,
+          );
+    return { sourceRun, sourceProjection: { thread, attempts, providerThreads, providerTurns } };
   });
 
   const dispatchThreadFork = Effect.fn("orchestrationV2.dispatch.threadFork")(function* (
