@@ -1695,7 +1695,7 @@ describe("local placement worker", () => {
         nowMs: () => now,
         sources: readings(100, 1),
         onRefresh: (hub) => {
-          hub.sources = readings(now - start > 90_000 ? 0 : 100, redeemed.length === 0 ? 1 : 0);
+          hub.sources = readings(now - start > 85_000 ? 0 : 100, redeemed.length === 0 ? 1 : 0);
         },
       });
       now += 1_000;
@@ -1703,8 +1703,9 @@ describe("local placement worker", () => {
       expect(redeemed).toHaveLength(1);
       now += 20_000;
       state.thread = outOfUsage(now, { latestRunRequestedAt: DateTime.makeUnsafe(start) });
-      for (const later of [0, 30_000, 30_000, 30_000]) {
+      for (const later of [0, 30_000, 30_000, 10_000]) {
         now += later;
+        yield* worker.heartbeat;
         yield* worker.sweep();
       }
       expect(dispatched.map((cmd) => [cmd.modelSelection, cmd.manualContinuationOfRunId])).toEqual([
