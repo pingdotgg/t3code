@@ -59,6 +59,7 @@ import { copyContextMenuImage } from "./ContextMenuImage.ts";
 import { installMainWindowRemoteRequestHeaderPolicy } from "./RemoteRequestHeaders.ts";
 import { resolveSpellCheckerLanguages } from "./SpellCheckerLanguages.ts";
 import { holdBackgroundThrottlingOff } from "./backgroundThrottling.ts";
+import { recoverStalledRendering } from "./stalledRendering.ts";
 import { renderHtml } from "../DesktopHtml.ts";
 import connectingTemplate from "./connecting.html?raw";
 
@@ -1477,6 +1478,24 @@ export const make = Effect.gen(function* () {
   yield* powerMonitor.onSimpleEvent("resume", () => {
     runFork(dispatchRendererEvent(SYSTEM_RESUME_CHANNEL, undefined, { reveal: false }));
   });
+  if (environment.platform === "darwin") {
+    let renderingCheck: Fiber.Fiber<void> | undefined;
+    // Display sleep without system sleep emits no "resume".
+    yield* powerMonitor.onSimpleEvent("unlock-screen", () => {
+      renderingCheck?.interruptUnsafe();
+      renderingCheck = runFork(
+        currentMainWindow.pipe(
+          Effect.flatMap(
+            Option.match({
+              onNone: () => Effect.void,
+              onSome: (window) => recoverStalledRendering(window, electronApp.getAppMetrics),
+            }),
+          ),
+          Effect.ignoreCause({ log: true }),
+        ),
+      );
+    });
+  }
 
   return DesktopWindow.of({
     createMain: createMain.pipe(Effect.flatMap(requireWindow)),
