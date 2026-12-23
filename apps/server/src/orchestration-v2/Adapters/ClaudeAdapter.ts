@@ -6266,6 +6266,8 @@ interface ActiveClaudeTurnContext {
   heldResult: SDKResultMessage | undefined;
   // Claude can run another model than requested, such as when an organization disallows it.
   executedModel: string | undefined;
+  // Fast was on when the turn started and has stayed on; turning it on later does not count.
+  fastRequested: boolean;
 }
 
 interface ActiveClaudeProviderRetry {
@@ -7314,6 +7316,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             Option.getOrUndefined(availability)?.autoDisabledBy,
           );
           const nativeItemId = `auto-mode-unavailable:${turn.providerTurnId}`;
+          yield* emitSystemNotice(turn, nativeItemId, notice);
+        });
+        const emitSystemNotice = Effect.fnUntraced(function* (
+          turn: ActiveClaudeTurnContext,
+          nativeItemId: string,
+          notice: string,
+        ) {
           const now = yield* DateTime.now;
           yield* emitProviderEvent({
             type: "turn_item.updated",
@@ -7350,8 +7359,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           live: ClaudeLiveQueryContext,
           message: SDKMessage,
         ) {
-          const requested = live.selection.settings.fastMode === true;
-          const notice = requested ? claudeFastModeNotice(message) : null;
+          // A wake replays later and may have run before Fast was turned on.
+          if (isClaudeProviderContinuationTurn(turn.input)) return;
+          const notice = turn.fastRequested ? claudeFastModeNotice(message) : null;
           if (notice === undefined) return;
           // A reply served fast, or turning Fast off, makes the next refusal news again.
           if (notice === null) {
@@ -7372,36 +7382,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (oldest !== undefined) announcedFastModeNotices.delete(oldest);
           }
           const nativeItemId = `fast-mode:${turn.providerTurnId}`;
-          const now = yield* DateTime.now;
-          yield* emitProviderEvent({
-            type: "turn_item.updated",
-            driver: CLAUDE_PROVIDER,
-            turnItem: {
-              id: idAllocator.derive.turnItemFromProviderItem({
-                driver: CLAUDE_PROVIDER,
-                nativeItemId,
-              }),
-              threadId: turn.input.threadId,
-              runId: turn.input.runId,
-              nodeId: turn.input.rootNodeId,
-              providerThreadId: turn.input.providerThread.id,
-              providerTurnId: turn.providerTurnId,
-              nativeItemRef: {
-                driver: CLAUDE_PROVIDER,
-                nativeId: nativeItemId,
-                strength: "weak",
-              },
-              parentItemId: null,
-              ordinal: yield* resolveItemOrdinal(turn, nativeItemId),
-              type: "system_notice",
-              status: "completed",
-              title: notice,
-              message: notice,
-              startedAt: now,
-              completedAt: now,
-              updatedAt: now,
-            },
-          });
+          yield* emitSystemNotice(turn, nativeItemId, notice);
         });
         const openedNativeThreads = yield* Ref.make(new Set<string>());
         const markOpenedNativeThread = (nativeThreadId: string) =>
@@ -16069,6 +16050,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           // The running turn reads the new model's point on its next usage.
           const turn = yield* Ref.get(activeTurn);
           if (turn !== null) autoCompactThresholdReads.delete(turn);
+          if (selection.settings.fastMode !== true) {
+            announcedFastModeNotices.delete(live.nativeThreadId);
+            if (turn !== null) turn.fastRequested = false;
+          }
         });
         const applySelectionLive = (
           live: ClaudeLiveQueryContext,
@@ -17030,6 +17015,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               unresolvedToolUseBatches: new Map(),
               heldResult: undefined,
               executedModel: undefined,
+              fastRequested: querySession.selection.settings.fastMode === true,
             };
             if (
               !(yield* backgroundCompactionEnabled) ||
