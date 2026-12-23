@@ -331,7 +331,8 @@ const sentEntry = ({ instance }: SentProvider): NewProviderEntry => ({
     config: configOf(instance),
     environment: instance.environment,
   },
-  texts: EMPTY_PROVIDER_DRAFT,
+  // Its own revision, so inputs that keep their text are mounted again with what was sent.
+  texts: { ...EMPTY_PROVIDER_DRAFT, revision: -1 },
   named: true,
   secrets: {},
 });
