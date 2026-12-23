@@ -230,6 +230,21 @@ export function classifyReachability(
   );
 }
 
+/** When the current run of checks that reached the edge but found no tunnel connection began. */
+function nextNotConnectedSince(
+  { managedTunnelConfigured, connector, endpoint, edgeReachable }: ReachabilityFacts,
+  previous: number | null,
+  now: number,
+): number | null {
+  // A stuck connector is restarted every few minutes; that does not end the run.
+  if (connector === null) return managedTunnelConfigured ? previous : null;
+  const answered = endpoint?.kind === "status" && endpoint.status !== 530;
+  if ((connector.readyConnections ?? 0) > 0 || edgeReachable !== true || answered) return null;
+  if (previous !== null && previous >= connector.configuredAt) return previous;
+  // An unknown count can continue a run but not begin one.
+  return connector.readyConnections === 0 ? now : null;
+}
+
 /** The loud diagnosis the CLI prints and the server logs. */
 export function formatReachabilityFailure(result: Unreachable): string {
   return [
@@ -326,6 +341,7 @@ const make = Effect.gen(function* () {
       readonly tunnel: CheckedTunnel;
       readonly hostname: string | null;
       readonly result: EnvironmentConnectReachability;
+      readonly notConnectedSince: number | null;
     }>(),
   );
   const checkCounter = yield* Ref.make(0);
@@ -348,8 +364,6 @@ const make = Effect.gen(function* () {
     restartAfterMillis: Duration.toMillis(DEAD_CONNECTOR_RESTART_AFTER),
     restartOrder: 0,
   });
-  // Kept across connector restarts, since a stuck connector is restarted every few minutes.
-  const notConnectedSince = yield* Ref.make<number | null>(null);
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const hostPlatform = yield* HostProcess.Platform;
   const hostEnv = yield* HostProcess.Environment;
@@ -509,24 +523,6 @@ const make = Effect.gen(function* () {
     };
   });
 
-  const isConnectorStalled = Effect.fnUntraced(function* (facts: ReachabilityFacts) {
-    const now = yield* Clock.currentTimeMillis;
-    const since = yield* Ref.updateAndGet(notConnectedSince, (current) => {
-      // A restarting connector reports no count yet; that does not end the stall.
-      if (facts.managedTunnelConfigured && (facts.connector?.readyConnections ?? null) === null) {
-        return current;
-      }
-      return facts.connector?.readyConnections === 0 && facts.edgeReachable === true
-        ? (current ?? now)
-        : null;
-    });
-    return (
-      facts.connector?.readyConnections === 0 &&
-      since !== null &&
-      now - since >= Duration.toMillis(STALLED_CONNECTOR_AFTER)
-    );
-  });
-
   const isLatest = (order: number) =>
     SubscriptionRef.get(latestRef).pipe(
       Effect.map((latest) => Option.isNone(latest) || latest.value.order <= order),
@@ -583,13 +579,28 @@ const make = Effect.gen(function* () {
     retryNetwork: boolean,
   ): Effect.fn.Return<EnvironmentConnectReachability> {
     const order = yield* Ref.updateAndGet(checkCounter, (count) => count + 1);
-    const gathered = yield* gatherFacts;
-    const facts = { ...gathered, connectorStalled: yield* isConnectorStalled(gathered) };
+    const facts = yield* gatherFacts;
     const tunnel: CheckedTunnel = {
       configured: facts.managedTunnelConfigured,
       connectorPid: facts.connector?.pid ?? null,
     };
-    const result = classifyReachability(facts, DateTime.formatIso(yield* DateTime.now));
+    const hostname = facts.connector?.hostname ?? null;
+    const now = yield* DateTime.now;
+    const { previous, result } = yield* SubscriptionRef.modify(latestRef, (current) => {
+      const nowMillis = DateTime.toEpochMillis(now);
+      const last = Option.getOrNull(current);
+      const since = nextNotConnectedSince(facts, last?.notConnectedSince ?? null, nowMillis);
+      const connectorStalled =
+        since !== null && nowMillis - since >= Duration.toMillis(STALLED_CONNECTOR_AFTER);
+      const result = classifyReachability({ ...facts, connectorStalled }, DateTime.formatIso(now));
+      const superseded = last !== null && last.order > order;
+      return [
+        { previous: superseded ? null : current, result },
+        superseded
+          ? current
+          : Option.some({ order, tunnel, result, hostname, notConnectedSince: since }),
+      ];
+    });
     if (result.status === "reachable") {
       yield* Ref.update(lastHealthyOrder, (healthy) => Math.max(healthy, order));
     }
@@ -598,12 +609,6 @@ const make = Effect.gen(function* () {
     if (result.status === "reachable" || result.cause === "not_linked") {
       yield* saveUptime(secrets);
     }
-    const hostname = facts.connector?.hostname ?? null;
-    const previous = yield* SubscriptionRef.modify(latestRef, (current) =>
-      Option.isSome(current) && current.value.order > order
-        ? [null, current]
-        : [current, Option.some({ order, tunnel, result, hostname })],
-    );
     if (previous === null) return result;
     const dead =
       result.status === "unreachable" &&
