@@ -1,6 +1,8 @@
 import { CommandId, type ModelSelection, type RunId, type ThreadId } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import {
   WS_METHODS,
@@ -21,6 +23,7 @@ import {
 } from "./runtime.ts";
 import { waitForTitleRegenerationOutcome } from "./threadTitleRegeneration.ts";
 import {
+  type ForkThreadFromRunInput,
   type InterruptThreadTurnInput,
   type UpdateThreadMetadataInput,
   archiveThread,
@@ -183,6 +186,29 @@ export function createThreadEnvironmentAtoms<R, E>(
     );
   });
 
+  // An inherited reply is forked from the thread that owns its run, the only source a server
+  // without inherited fork points accepts. Once that thread is deleted, the thread showing the
+  // reply is the source.
+  const forkFromRun = Effect.fn("ThreadCommands.forkFromRun")(function* (
+    input: ForkThreadFromRunInput & { readonly shownThreadId: ThreadId },
+  ) {
+    const { shownThreadId, ...fork } = input;
+    if (shownThreadId === fork.sourceThreadId) return yield* forkThreadFromRun(fork);
+    const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+    const threads = yield* EnvironmentThreads.EnvironmentThreads;
+    const owner = yield* Stream.runHead(
+      threads.changes({
+        environmentId: supervisor.target.environmentId,
+        threadId: fork.sourceThreadId,
+      }),
+    );
+    return yield* forkThreadFromRun(
+      Option.isSome(owner) && owner.value.status === "deleted"
+        ? { ...fork, sourceThreadId: shownThreadId }
+        : fork,
+    );
+  });
+
   const armTitleRegeneration = Effect.fn("ThreadCommands.armTitleRegeneration")(function* (input: {
     readonly threadId: ThreadId;
   }) {
@@ -285,7 +311,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     dismissUserInput: threadCommand("dismiss-user-input", dismissThreadUserInput),
     revertCheckpoint: threadCommand("revert-checkpoint", revertThreadCheckpoint),
     stopSession: threadCommand("stop-session", stopThreadSession),
-    forkFromRun: threadCommand("fork-from-run", forkThreadFromRun, (input) => input.sourceThreadId),
+    forkFromRun: threadCommand("fork-from-run", forkFromRun, (input) => input.sourceThreadId),
     forkSideChat: threadCommand("fork-side-chat", forkSideChat, (input) => input.sourceThreadId),
     mergeBack: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:merge-back",

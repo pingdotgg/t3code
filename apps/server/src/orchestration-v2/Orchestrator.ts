@@ -2251,6 +2251,45 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       .findThread(threadId)
       .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
 
+  /**
+   * The fork ancestor whose run `runId` is part of the history `thread` shows, deleted or not.
+   * A deleted ancestor keeps its content while a live fork shows it.
+   */
+  const inheritedRunSource = Effect.fn("Orchestrator.inheritedRunSource")(
+    function* (thread: OrchestrationV2AppThread, runId: RunId) {
+      const seen = new Set([thread.id]);
+      let current = thread;
+      while (
+        current.forkedFrom?.type === "run" &&
+        current.lineage.sideChat !== true &&
+        !seen.has(current.forkedFrom.threadId)
+      ) {
+        const sourceThreadId = current.forkedFrom.threadId;
+        seen.add(sourceThreadId);
+        if ((yield* projectionStore.getForkSourceRunIds(current.id)).includes(runId)) {
+          return yield* projectionStore
+            .getThreadRecords(sourceThreadId, [
+              "runs",
+              "providerThreads",
+              "providerTurns",
+              "attempts",
+            ])
+            .pipe(
+              Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }),
+            );
+        }
+        const source = yield* projectionStore.findThread(sourceThreadId);
+        if (source === null) return null;
+        current = source;
+      }
+      return null;
+    },
+    (effect, thread) =>
+      effect.pipe(
+        Effect.mapError((cause) => new OrchestratorProjectionError({ threadId: thread.id, cause })),
+      ),
+  );
+
   /** Side chats live inside their parent, so deleting or archiving the parent takes them too. */
   const liveSideChatIds = Effect.fn("Orchestrator.liveSideChatIds")(
     function* (threadId: ThreadId) {
@@ -7094,7 +7133,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
 
-    const sourceRun = runForSourcePoint(sourceProjection, command.sourcePoint);
+    const ownRun = runForSourcePoint(sourceProjection, command.sourcePoint);
+    // A run the source inherited is forked where it lives, in the ancestor that owns it.
+    const inheritedRunId =
+      ownRun === null && command.sourcePoint.type === "run" ? command.sourcePoint.runId : null;
+    const runSource =
+      (inheritedRunId === null
+        ? null
+        : yield* inheritedRunSource(sourceProjection.thread, inheritedRunId)) ?? sourceProjection;
+    const sourceRun = ownRun ?? runSource.runs.find((run) => run.id === inheritedRunId) ?? null;
 
     // A side chat may open during the parent's first turn; it starts from a digest instead.
     if (
@@ -7115,7 +7162,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     const sourceProviderThread =
-      sourceRun === null ? undefined : providerThreadForRun(sourceProjection, sourceRun);
+      sourceRun === null ? undefined : providerThreadForRun(runSource, sourceRun);
     const now = command.createdAt ?? (yield* DateTime.now);
     const emitEvent = emit(events, command);
     const transferId = yield* mapDispatchError(command)(
@@ -7142,13 +7189,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         sourceRun,
         sourceProviderThread,
         sourceTokenUsage:
-          sourceRun === null
-            ? undefined
-            : providerTurnForRun(sourceProjection, sourceRun)?.tokenUsage,
+          sourceRun === null ? undefined : providerTurnForRun(runSource, sourceRun)?.tokenUsage,
         canonicalSourcePoint:
           sourceRun === null
             ? { threadId: sourceProjection.thread.id }
-            : contextSourcePointForRun(sourceProjection, sourceRun),
+            : contextSourcePointForRun(runSource, sourceRun),
         transferId,
         targetThreadId: command.targetThreadId,
         ...(command.title === undefined ? {} : { title: command.title }),
@@ -10137,7 +10182,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       pendingForkTransfer === undefined
         ? null
         : yield* projectionStore
-            .getThreadRecords(pendingForkTransfer.sourceThreadId, [
+            .getThreadRecords(pendingForkTransfer.sourcePoint.threadId, [
               "runs",
               "attempts",
               "providerThreads",
@@ -10148,7 +10193,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               Effect.mapError(
                 (cause) =>
                   new OrchestratorProjectionError({
-                    threadId: pendingForkTransfer.sourceThreadId,
+                    threadId: pendingForkTransfer.sourcePoint.threadId,
                     cause,
                   }),
               ),
@@ -10364,7 +10409,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : yield* contextHandoffService
             .prepareProviderHandoff({
               threadId: command.threadId,
-              sourceThreadId: sourceProjection.thread.id,
               targetRunId: runId,
               transferId: pendingForkTransfer.id,
               fromProviderThreadIds:

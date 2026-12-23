@@ -571,6 +571,7 @@ function AssistantForkButton(props: {
   readonly buttonSize: number;
   readonly iconSize: number;
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;
+  readonly shownThreadId: ThreadId;
   readonly sourceTitle: string;
 }) {
   const support = useV2ItemSupport({
@@ -579,7 +580,11 @@ function AssistantForkButton(props: {
     sourceItemId: props.projectedItem.sourceItemId,
   });
   const gt = useGT();
-  const { fork, busy } = useForkFromRun(props.environmentId, props.sourceTitle);
+  const { fork, busy } = useForkFromRun(
+    props.environmentId,
+    props.shownThreadId,
+    props.sourceTitle,
+  );
   const canFork = canForkProjectedAssistantItem({
     projectedItem: props.projectedItem,
     capabilities: support.providerSession?.capabilities,
@@ -2218,6 +2223,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
               buttonSize={props.replyActionSize.button}
               iconSize={props.replyActionSize.icon}
               projectedItem={message.projectedItem}
+              shownThreadId={props.threadId}
               sourceTitle={props.threadTitle}
             />
           ) : null}

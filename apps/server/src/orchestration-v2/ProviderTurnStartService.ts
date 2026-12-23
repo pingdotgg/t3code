@@ -2363,7 +2363,7 @@ export const layer: Layer.Layer<
       const loadProviderThread = Effect.gen(function* () {
         if (nativeForkTransfer !== undefined) {
           let sourceProjection = yield* projectionStore.getThreadRecords(
-            nativeForkTransfer.sourceThreadId,
+            nativeForkTransfer.sourcePoint.threadId,
             ["runs", "providerThreads", "attempts", "providerTurns"],
           );
           const sourceRun = sourceProjection.runs.find(
@@ -2411,7 +2411,7 @@ export const layer: Layer.Layer<
                 .map((attempt) => attempt.id),
             );
             const sourceMessage = (yield* projectionStore.getThreadRecords(
-              nativeForkTransfer.sourceThreadId,
+              nativeForkTransfer.sourcePoint.threadId,
               ["messages"],
               { messageIds: [sourceRun.userMessageId] },
             )).messages.find((message) => message.id === sourceRun.userMessageId);
@@ -2449,7 +2449,7 @@ export const layer: Layer.Layer<
             }).message;
             sourceProjection = {
               ...sourceProjection,
-              ...(yield* projectionStore.getThreadRecords(nativeForkTransfer.sourceThreadId, [
+              ...(yield* projectionStore.getThreadRecords(nativeForkTransfer.sourcePoint.threadId, [
                 "runs",
                 "attempts",
               ])),

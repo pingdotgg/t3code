@@ -89,7 +89,7 @@ export function latestProviderTurnTokenUsage(
       (transfer) =>
         transfer.type === "fork" &&
         transfer.targetThreadId === projection.thread.id &&
-        transfer.sourceThreadId === forkedFrom.threadId &&
+        transfer.sourcePoint.threadId === forkedFrom.threadId &&
         transfer.sourcePoint.runId === forkedFrom.runId &&
         transfer.sourceProviderInstanceId === projection.thread.modelSelection.instanceId &&
         (transfer.status === "pending" || transfer.resolution?.strategy === "native_fork"),

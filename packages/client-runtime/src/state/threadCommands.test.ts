@@ -44,6 +44,7 @@ import * as ThreadCommandQueue from "./threadCommandQueue.ts";
 import * as EnvironmentShells from "./environmentShells.ts";
 import * as EnvironmentThreads from "./environmentThreads.ts";
 import type * as ThreadHistoryController from "./threadHistoryController.ts";
+import { EMPTY_ENVIRONMENT_THREAD_STATE, type EnvironmentThreadStatus } from "./threadState.ts";
 
 const ENVIRONMENT_ID = EnvironmentId.make("remote");
 const THREAD_ID = ThreadId.make("thread");
@@ -95,6 +96,7 @@ let randomCalls = 0;
 const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (options?: {
   readonly loadEarlier?: () => Effect.Effect<ThreadHistoryController.ThreadHistoryLoadEarlierResult>;
   readonly reconcilePendingWork?: (threadId: ThreadId) => Effect.Effect<void>;
+  readonly threadStatus?: (threadId: ThreadId) => EnvironmentThreadStatus;
   readonly connected?: boolean;
   /** Shared between harnesses to stand in for a restart. */
   readonly storage?: { value: string | null };
@@ -203,7 +205,13 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
           Layer.succeed(
             EnvironmentThreads.EnvironmentThreads,
             EnvironmentThreads.EnvironmentThreads.of({
-              changes: () => Stream.die("unused"),
+              changes: ({ threadId }) =>
+                options?.threadStatus === undefined
+                  ? Stream.die("unused")
+                  : Stream.make({
+                      ...EMPTY_ENVIRONMENT_THREAD_STATE,
+                      status: options.threadStatus(threadId),
+                    }),
               loadEarlier: () => options?.loadEarlier?.() ?? Effect.die("unused"),
               reconcilePendingWork: ({ threadId }) =>
                 options?.reconcilePendingWork?.(threadId) ?? Queue.offer(reconciled, threadId),
@@ -303,6 +311,53 @@ describe("history loading", () => {
       expect(first.command).toMatchObject({ type: "message.dispatch", threadId: THREAD_ID });
       expect(second.command).toMatchObject({ type: "run.interrupt", threadId: controlThreadId });
       expect(results.map((value) => value._tag)).toEqual(["Success", "Success", "Success"]);
+    }),
+  );
+});
+
+describe("fork from an inherited reply", () => {
+  const OWNER_ID = ThreadId.make("owner");
+  const forkedSource = Effect.fn("forkedSource")(function* (ownerStatus: EnvironmentThreadStatus) {
+    const h = yield* makeHarness({ threadStatus: () => ownerStatus });
+    const result = yield* Effect.forkChild(
+      Effect.exit(
+        h.commands.forkFromRun.run(h.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: {
+            shownThreadId: THREAD_ID,
+            sourceThreadId: OWNER_ID,
+            targetThreadId: ThreadId.make("fork"),
+            runId: RunId.make("inherited-run"),
+          },
+        }),
+      ),
+      { startImmediately: true },
+    );
+    const request = yield* Queue.take(h.requests);
+    yield* Deferred.succeed(request.reply, { sequence: 1 });
+    expect((yield* Fiber.join(result))._tag).toBe("Success");
+    return request.command;
+  });
+
+  // A server without inherited fork points finds the run only in the thread that owns it.
+  it.effect("names the thread that owns the run while it exists", () =>
+    Effect.gen(function* () {
+      expect(yield* forkedSource("live")).toMatchObject({
+        type: "thread.fork",
+        sourceThreadId: OWNER_ID,
+        sourcePoint: { type: "run", runId: "inherited-run" },
+      });
+      expect(yield* forkedSource("empty")).toMatchObject({ sourceThreadId: OWNER_ID });
+    }),
+  );
+
+  it.effect("names the thread showing the reply once the owner is deleted", () =>
+    Effect.gen(function* () {
+      expect(yield* forkedSource("deleted")).toMatchObject({
+        type: "thread.fork",
+        sourceThreadId: THREAD_ID,
+        sourcePoint: { type: "run", runId: "inherited-run" },
+      });
     }),
   );
 });

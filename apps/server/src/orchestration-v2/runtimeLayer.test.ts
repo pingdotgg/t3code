@@ -1254,6 +1254,25 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
           }),
         );
       assert.equal(result, "created");
+
+      // The fork hangs under the thread it was made from; its history stays with the owner.
+      const grandchild = yield* (yield* ProjectionStore.ProjectionStoreV2).getThreadRecords(
+        ThreadId.make("inherited-fork-grandchild"),
+        ["contextTransfers"],
+      );
+      assert.equal(grandchild.thread.lineage.parentThreadId, childThreadId);
+      assert.deepEqual(grandchild.thread.forkedFrom, {
+        type: "run",
+        threadId: sourceThreadId,
+        runId: inherited.runId,
+      });
+      assert.deepEqual(
+        grandchild.contextTransfers.map((transfer) => [
+          transfer.sourceThreadId,
+          transfer.sourcePoint.threadId,
+        ]),
+        [[childThreadId, sourceThreadId]],
+      );
     }),
   );
 });

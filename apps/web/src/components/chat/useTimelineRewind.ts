@@ -196,6 +196,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     const result = await forkThreadFromRun({
       environmentId,
       input: {
+        shownThreadId: activeThread.id,
         sourceThreadId: input.sourceThreadId,
         targetThreadId,
         runId: input.runId,

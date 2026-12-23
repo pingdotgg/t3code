@@ -1140,7 +1140,11 @@ function ThreadDetailBody(
     props.queuedRunEdit === null &&
     props.activePendingApproval === null &&
     props.activePendingUserInput === null;
-  const { fork, busy: forking } = useForkFromRun(props.environmentId, props.selectedThread.title);
+  const { fork, busy: forking } = useForkFromRun(
+    props.environmentId,
+    props.selectedThread.id,
+    props.selectedThread.title,
+  );
   const forkTargetAtom = environmentThreadDetails.latestForkTargetAtom(
     canRunThreadCommand ? props.selectedThreadDetailRef : null,
   );

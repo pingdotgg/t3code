@@ -136,7 +136,8 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         forkedFrom:
           sourceRun === null
             ? null
-            : { type: "run", threadId: input.sourceProjection.thread.id, runId: sourceRun.id },
+            : // Inherited history stays with the ancestor that owns it; lineage names the source.
+              { type: "run", threadId: input.canonicalSourcePoint.threadId, runId: sourceRun.id },
         createdAt: input.createdAt,
         updatedAt: input.createdAt,
         archivedAt: null,
