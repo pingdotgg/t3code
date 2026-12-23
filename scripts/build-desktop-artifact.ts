@@ -57,12 +57,14 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
-import type { PlatformError } from "effect/PlatformError";
+import type * as PlatformError from "effect/PlatformError";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Command, Flag } from "effect/cli";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 const LINUX_ICON_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512] as const;
 const DESKTOP_APP_ID = "com.t3tools.t3code";
@@ -1684,6 +1686,22 @@ export const pruneOnnxBindings = Effect.fn("pruneOnnxBindings")(function* (
   }
 });
 
+// The server loads the Cursor SDK with require(), which resolves to dist/cjs. The npm package
+// repeats the same code as ES modules and as a Bun bundle.
+export const pruneCursorSdkBuilds = Effect.fn("pruneCursorSdkBuilds")(function* (stageDir: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const dist = yield* assertStagedPathWithinStageDir(
+    stageDir,
+    path.join(stageDir, "node_modules/@cursor/sdk/dist"),
+    "prune Cursor SDK builds",
+  );
+  if (!(yield* fs.exists(path.join(dist, "cjs/index.js")))) return;
+  for (const build of ["esm", "bundled"]) {
+    yield* fs.remove(path.join(dist, build), { recursive: true, force: true });
+  }
+});
+
 export function createStageWorkspaceConfig(input: {
   readonly platform: typeof BuildPlatform.Type;
   readonly arch: typeof BuildArch.Type;
@@ -2279,7 +2297,7 @@ export const copyDirectoryPreservingSymlinks = Effect.fn("copyDirectoryPreservin
       function* (
         sourceDirectory: string,
         destinationDirectory: string,
-      ): Effect.fn.Return<void, PlatformError | BundleNotSelfContainedError> {
+      ): Effect.fn.Return<void, PlatformError.PlatformError | BundleNotSelfContainedError> {
         for (const { name: entry, type } of yield* fs.readDirectoryEntries(sourceDirectory)) {
           const sourceEntry = path.join(sourceDirectory, entry);
           const destinationEntry = path.join(destinationDirectory, entry);
@@ -3330,6 +3348,7 @@ export const stageWindowsServerSidecar = Effect.fn("stageWindowsServerSidecar")(
   );
 
   yield* pruneOnnxBindings(serverStageDir, "win", input.arch);
+  yield* pruneCursorSdkBuilds(serverStageDir);
   yield* Effect.log("[desktop-artifact] Packing server.asar...");
   yield* fs.makeDirectory(path.dirname(input.asarPath), { recursive: true });
   yield* packWindowsServerAsar({
@@ -4262,8 +4281,10 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   );
   yield* stageClerkPasskeyNativeBinaries(stageAppDir, options.platform, options.arch);
   yield* stageKeyringNativeBinaries(stageAppDir, options.platform, options.arch);
-  if (options.platform !== "win")
+  if (options.platform !== "win") {
     yield* pruneOnnxBindings(stageAppDir, options.platform, options.arch);
+    yield* pruneCursorSdkBuilds(stageAppDir);
+  }
 
   if (options.platform === "win" && windowsServerAsarPath) {
     yield* stageWindowsServerSidecar({
