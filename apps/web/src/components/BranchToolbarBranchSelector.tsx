@@ -39,6 +39,7 @@ import {
   type DraftId,
 } from "../composerDraftStore";
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
+import { useThreadShellOrDetail } from "../hooks/useThreadShellOrDetail";
 import { readLocalApi } from "../localApi";
 import { useOpenPrLink } from "../lib/openPullRequestLink";
 import { usePaginatedBranches } from "../state/queries";
@@ -168,15 +169,16 @@ export function BranchToolbarBranchSelector({
     reportFailure: false,
   });
   const threadRef = scopeThreadRef(environmentId, threadId);
-  const serverThread = useQuietThreadShell(threadRef);
-  const serverSession = serverThread?.runtime ?? null;
+  const serverThreadShell = useQuietThreadShell(threadRef);
+  const serverThread = useThreadShellOrDetail(threadRef);
+  const serverSession = serverThreadShell?.runtime ?? null;
   const draftThread = useComposerDraftStore((store) =>
     draftId ? store.getDraftSession(draftId) : store.getDraftThreadByRef(threadRef),
   );
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
 
   const activeProjectRef = serverThread
-    ? scopeProjectRef(serverThread.environmentId, serverThread.projectId)
+    ? scopeProjectRef(environmentId, serverThread.projectId)
     : draftThread
       ? scopeProjectRef(draftThread.environmentId, draftThread.projectId)
       : null;
@@ -207,7 +209,7 @@ export function BranchToolbarBranchSelector({
 
   const readLatestThreadState = () =>
     readThreadShell(threadRef) ??
-    serverThread ?? { runtime: null, worktreePath: activeWorktreePath };
+    serverThreadShell ?? { runtime: null, worktreePath: activeWorktreePath };
 
   const setThreadBranch = (
     branch: string | null,

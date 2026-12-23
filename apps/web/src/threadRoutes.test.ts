@@ -164,7 +164,7 @@ describe("threadRoutes", () => {
     ).toBe("ready");
   });
 
-  it.each(["missing", "deleted", "archived"] as const)(
+  it.each(["missing", "deleted"] as const)(
     "redirects an unlisted thread only after detail confirms it is %s",
     (outcome) => {
       const route = {
@@ -196,17 +196,44 @@ describe("threadRoutes", () => {
                   status: "live",
                   data: Option.some({
                     ...projection,
-                    thread: {
-                      ...projection.thread,
-                      deletedAt: outcome === "deleted" ? removedAt : null,
-                      archivedAt: outcome === "archived" ? removedAt : null,
-                    },
+                    thread: { ...projection.thread, deletedAt: removedAt },
                   }),
                 },
         }),
       ).toBe("missing");
     },
   );
+
+  it("keeps an archived thread open through a resync, unless archiving it closes the view", () => {
+    const projection = makeThreadProjectionFixture();
+    const archived = Option.some({
+      ...projection,
+      thread: { ...projection.thread, archivedAt: DateTime.makeUnsafe("2026-01-02T00:00:00Z") },
+    });
+    const show = (
+      detail: Partial<EnvironmentThreadState>,
+      shellStatus: "live" | "synchronizing" = "live",
+      closesWhenArchived = false,
+    ) =>
+      resolveThreadRouteRenderState({
+        bootstrapComplete: isThreadRouteSnapshotAuthoritative(shellStatus),
+        serverThreadExists: false,
+        serverThreadDeleted: false,
+        unlistedThreadDetail: { ...EMPTY_ENVIRONMENT_THREAD_STATE, data: archived, ...detail },
+        draftThreadExists: false,
+        closesWhenArchived,
+      });
+    const error = Option.some(new ThreadSyncError({ detail: "Connection interrupted" }));
+
+    expect(show({ status: "live" })).toBe("ready");
+    // The thread's own stream resumes, then the whole environment reconnects.
+    expect(show({ status: "synchronizing" })).toBe("ready");
+    expect(show({ status: "cached", error })).toBe("ready");
+    expect(show({ status: "synchronizing" }, "synchronizing")).toBe("ready");
+    expect(show({ status: "deleted", data: Option.none() })).toBe("missing");
+
+    expect(show({ status: "live" }, "live", true)).toBe("missing");
+  });
 
   it("opens a thread the saved list left out from its saved conversation while the list is not live", () => {
     const projection = makeThreadProjectionFixture();
@@ -229,8 +256,8 @@ describe("threadRoutes", () => {
     expect(show(saved)).toBe("ready");
     // A listed thread of a switched-off environment opens too.
     expect(show(saved, true)).toBe("ready");
-    expect(show(savedArchived)).toBe("loading");
-    expect(show(savedArchived, true)).toBe("unreachable");
+    expect(show(savedArchived)).toBe("ready");
+    expect(show(savedArchived, true)).toBe("ready");
   });
 
   it("waits for the live shell before redirecting a deleted thread", () => {

@@ -144,6 +144,13 @@ export function ThreadRouteView({
     unlistedThreadRef?.threadId ?? null,
   );
   useOpenThreadFamily(serverThreadRef, bootstrapComplete && unlistedThreadRef !== null);
+  // Archiving the open thread leaves it, while a link to an archived one opens it. A saved list can
+  // predate the archive, so only a live row counts as listed.
+  const routeKey = serverThreadRef === null ? null : scopedThreadKey(serverThreadRef);
+  const [listedKey, setListedKey] = useState<string | null>(null);
+  const nextListedKey =
+    (bootstrapComplete && serverThreadShell !== null) || listedKey === routeKey ? routeKey : null;
+  if (nextListedKey !== listedKey) setListedKey(nextListedKey);
   const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
   const unlistedThread = Option.getOrNull(Option.map(unlistedThreadDetail.data, (p) => p.thread));
   const unlistedParentKey =
@@ -172,6 +179,7 @@ export function ThreadRouteView({
     serverThreadDeleted: serverThreadShell?.deletedAt != null,
     unlistedThreadDetail,
     draftThreadExists: draftThread !== null,
+    closesWhenArchived: nextListedKey !== null,
     environmentUnreachable,
   });
   const loadFailure = useThreadLoadFailure(

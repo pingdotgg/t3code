@@ -44,6 +44,7 @@ import type { Unresolved } from "~/i18n/messages";
 import { pullRequestLinkPanelTarget, useOpenPrLink } from "~/lib/openPullRequestLink";
 import { preloadPullRequestDetailPanel } from "../chat/rightPanelSurfacePreload";
 import { useClientSettings } from "~/hooks/useSettings";
+import { useThreadShellOrDetail } from "~/hooks/useThreadShellOrDetail";
 import { usePrimaryEnvironmentId } from "~/state/environments";
 import {
   linkedThreadPullRequestReference,
@@ -554,7 +555,8 @@ const linkedLiveStatusesAtom = Atom.family((key: string) => {
 function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThreadRef }) {
   const gt = useGT();
   const resolve = useMessages();
-  const thread = useQuietThreadShell(threadRef);
+  const shell = useQuietThreadShell(threadRef);
+  const thread = useThreadShellOrDetail(threadRef);
   const issues = thread?.issues ?? [];
   const projects = useProjects();
   const [sort, setSort] = useLocalStorage(SORT_STORAGE_KEY, "updated", SortSchema);
@@ -650,7 +652,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
     );
   };
   const supportsWatch = capabilities?.threadPullRequestWatch === true;
-  const canStartWatch = thread !== null && canStartThreadPullRequestWatch(thread);
+  const canStartWatch = shell !== null && canStartThreadPullRequestWatch(shell);
   const handleUnlink = (link: ThreadPullRequestLink) => {
     void unlink({
       environmentId: threadRef.environmentId,
