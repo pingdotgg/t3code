@@ -1256,8 +1256,11 @@ function linkScanSource(text: string) {
   return { markdown: blanked + text.slice(copied), boundaries };
 }
 
-// Also after quote, list and footnote markers.
-const DEFINITION = /^(?:[ \t>*+\-\d.)]|\[\^[^[\]]*\]:)*\[((?:[^[\]\\]|\\.)+)\]:/gm;
+// Also after quote, list and footnote markers. `[a]: see the notes` is prose: only a title can
+// follow the destination.
+const DEFINITION =
+  /^(?:[ \t>*+\-\d.)]|\[\^[^[\]]*\]:)*\[((?:[^[\]\\]|\\.)+)\]:(?![ \t]*(?:\r?\n[ \t>]*)?[^ \t\r\n<>][^ \t\r\n]{0,199}[ \t]+[^ \t\r\n"'(])/gm;
+const labelKey = (label: string) => label.trim().replace(/\s+/g, " ").toLowerCase().toUpperCase();
 
 // Labels may nest balanced brackets (`[the [docs] guide](...)`), and the composer escapes them
 // (`[\[id\].tsx](...)`), so `\[` and `\]` never count. A blank line ends the paragraph and its labels.
@@ -1319,8 +1322,11 @@ function visitLinkTails(
       if (!destination || destination.end > nextBoundary) continue;
       if ("spaced" in destination) {
         // `[a](/b c.md)` where `[a]:` is defined is a reference today.
-        defined ??= new Set(Array.from(markdown.matchAll(DEFINITION), ([, label]) => label!));
-        if (defined.has(markdown.slice(opener.start + (image ? 2 : 1), match.index))) continue;
+        defined ??= new Set(
+          Array.from(markdown.matchAll(DEFINITION), ([, label]) => labelKey(label!)),
+        );
+        if (defined.has(labelKey(markdown.slice(opener.start + (image ? 2 : 1), match.index))))
+          continue;
       }
       // Deactivate older links without dropping enclosing image labels.
       if (!image) generation++;
