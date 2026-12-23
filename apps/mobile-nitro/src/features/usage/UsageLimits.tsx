@@ -451,9 +451,7 @@ const LimitPoolCard = memo(function LimitPoolCard(props: {
           <EllipsisMenu
             accessibilityTitle={m(msg("More actions"))}
             items={[{ id: "other-models", title: m(msg("Other models")), on: showOtherModels }]}
-            onSelect={() =>
-              void savePreferences({ usageLimitsShowOtherModels: !showOtherModels })
-            }
+            onSelect={() => void savePreferences({ usageLimitsShowOtherModels: !showOtherModels })}
           />
         </View>
       ) : null}

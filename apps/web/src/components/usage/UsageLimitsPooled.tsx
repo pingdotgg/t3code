@@ -17,7 +17,13 @@ import { T, Var, useGT, useMessages, plural, part } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import * as Schema from "effect/Schema";
-import { AlertTriangleIcon, EllipsisIcon, ExternalLinkIcon, InfoIcon, TicketIcon } from "lucide-react";
+import {
+  AlertTriangleIcon,
+  EllipsisIcon,
+  ExternalLinkIcon,
+  InfoIcon,
+  TicketIcon,
+} from "lucide-react";
 import {
   createContext,
   Fragment,
@@ -829,7 +835,7 @@ function PoolSection({
                 <Button
                   variant="ghost-muted"
                   size="icon-xs"
-                  className="ms-auto"
+                  className="-my-0.5 ms-auto"
                   aria-label={gt`More actions for ${{ label }}`}
                 />
               }
