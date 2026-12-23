@@ -166,6 +166,7 @@ const assertShellIndexCoversShells = Effect.fnUntraced(function* () {
       .pipe(Effect.withTracer(tracer));
     assert.deepEqual(targeted.threads.map(awareness), [awareness(shell)]);
     assert.deepEqual(targeted.threads[0]?.archivedAt, shell.archivedAt);
+    assert.equal(targeted.threads[0]?.runningSubagentCount, shell.runningSubagentCount ?? 0);
   }
   assert.isFalse(statements.some((statement) => /COUNT\(\*\)|GROUP BY/i.test(statement)));
   // The relay reads this per thread event; the event log is not awareness state.
@@ -3939,7 +3940,26 @@ it.effect("SQL snapshot windows leave handoff bodies in SQLite without changing 
       ),
     );
 
-    const window = yield* store.getThreadSnapshotWindow(threadId, { rowLimit: 10 });
+    const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+    const window = yield* store.getThreadSnapshotWindow(threadId, { rowLimit: 10 }).pipe(
+      Effect.provideService(Statement.CurrentTransformer, (statement) => {
+        statements.push(statement.compile());
+        return Effect.succeed(statement);
+      }),
+    );
+    const [query, params] = statements.find(([text]) =>
+      text.includes("orchestration_v2_projection_context_handoffs AS handoff"),
+    )!;
+    const sql = yield* SqlClient.SqlClient;
+    const plan = yield* sql.unsafe<{ readonly detail: string }>(
+      `EXPLAIN QUERY PLAN ${query}`,
+      params,
+    );
+    // Covering: SQLite never loads the stored bodies to answer it.
+    assert.include(
+      plan.map((row) => row.detail).join("\n"),
+      "USING COVERING INDEX orchestration_v2_projection_context_handoffs_window_idx",
+    );
     const windowHandoffs = window.projection.contextHandoffs;
     assert.deepEqual(
       windowHandoffs.map((row) => row.id),
@@ -7824,6 +7844,38 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         ),
         [archivedThreadId],
       );
+
+      // A page can cut through a timestamp tie whose ids sort differently in SQLite and JS.
+      const childId = ThreadId.make("thread:sql-project-shell:a-Z");
+      const stepId = ThreadId.make("thread:sql-project-shell:step");
+      for (const id of [childId, ThreadId.make("thread:sql-project-shell:side"), stepId]) {
+        yield* projectionStore.apply(
+          threadCreatedEvent(
+            `event:${id}:created`,
+            makeThread(id, DateTime.makeUnsafe(now), {
+              projectId,
+              lineage: {
+                parentThreadId: activeThreadId,
+                rootThreadId: activeThreadId,
+                relationshipToParent: id === childId ? "subagent" : "fork",
+                sideChat: id !== childId && id !== stepId,
+                workflowStep: id === stepId,
+              },
+            }),
+          ),
+        );
+      }
+      const expected = [activeThreadId, forkThreadId, childId].sort((a, b) => b.localeCompare(a));
+      for (let cursor = 0; cursor <= expected.length; cursor++) {
+        const page = yield* projectionStore.listActiveThreadPage({ projectId, cursor, limit: 1 });
+        assert.equal(page.total, expected.length);
+        assert.deepEqual(
+          page.threads.map(({ id }) => id),
+          expected.slice(cursor, cursor + 1),
+        );
+      }
+      // Later tests in this shared store expect only listed threads in awareness snapshots.
+      yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${now} WHERE thread_id = ${stepId}`;
     }),
   );
 
@@ -10993,7 +11045,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         recovery.runs.map((run) => run.id),
         [firstRunId, secondRunId],
       );
-      assert.lengthOf(statements, 2);
+      assert.lengthOf(statements, 1);
+      assert.include(statements[0]!, "orchestration_v2_projection_threads");
       for (const statement of statements.filter((query) => query.includes("turn_items"))) {
         const plan = (yield* sql.unsafe<{ readonly detail: string }>(
           `EXPLAIN QUERY PLAN ${statement}`,
