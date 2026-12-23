@@ -19367,14 +19367,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               cause: "Another run took over the thread during the worktree handoff.",
             });
           }
-          const automatic = !("text" in command.continuation);
-          if (
-            run === undefined ||
-            (automatic && (run.status !== "running" || run.providerThreadId === null)) ||
-            (yield* stopReachedRun(command, command.threadId, run.id))
-          ) {
+          const stopped = yield* stopReachedRun(
+            command,
+            command.threadId,
+            command.continuation.resumeRunId,
+          );
+          if ("text" in command.continuation) {
+            // An explicit prompt still runs when its caller ended without a Stop.
+            if (stopped) continuation = undefined;
+          } else if (stopped || run?.status !== "running" || run.providerThreadId === null) {
             continuation = undefined;
-          } else if (automatic && continuation !== undefined) {
+          } else if (continuation !== undefined) {
             continuation = {
               ...continuation,
               modelSelection: run.modelSelection,
