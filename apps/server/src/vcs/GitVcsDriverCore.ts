@@ -2429,13 +2429,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const result = yield* executeGit(
       "GitVcsDriver.resolveCurrentUpstream",
       cwd,
-      ["rev-parse", "--symbolic-full-name", spec, "refs/remotes/origin/HEAD"],
+      [
+        "rev-parse",
+        "--revs-only",
+        ...(branch === undefined ? [] : [`refs/heads/${branch}`, spec]),
+        "--symbolic-full-name",
+        spec,
+        "refs/remotes/origin/HEAD",
+        "--",
+      ],
       { allowNonZeroExit: true },
     );
-    const [upstreamLine = "", originHeadLine = ""] = result.stdout.split("\n", 2);
+    const lines = result.stdout.split("\n");
+    const [headCommit, upstreamCommit] = branch === undefined ? [] : lines.splice(0, 2);
+    const [upstreamLine = "", originHeadLine = ""] = lines;
     const upstreamRef = parseCurrentUpstreamRef(upstreamLine, spec);
     return {
       upstreamRef,
+      atUpstream: headCommit !== undefined && headCommit === upstreamCommit,
       originDefault:
         upstreamRef === null
           ? undefined
@@ -2681,7 +2692,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       allowNonZeroExit: true,
       // Only `git config` honors this selector. Fetch reads the normal config stack.
       env: override("GIT_CONFIG", undefined),
-    });
+    }).pipe(Effect.provideService(GitVcsDriver.RepositoryHooks, { _tag: "all" }));
     const unreadable = new GitCommandError({
       ...gitCommandContext({ operation, cwd, args }),
       detail: "Could not read SSH settings for background Git fetch.",
@@ -4342,10 +4353,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // branch's upstream or divergence. `<branch>@{upstream}` rejects a full ref.
     const statusBranch = headRef.startsWith("refs/heads/") && branch ? branch : undefined;
     // `%(upstream:remotename)` is empty exactly when `@{upstream}` does not resolve.
-    const { upstreamRef: currentUpstreamRef, originDefault } =
-      upstreamRemoteName === ""
-        ? { upstreamRef: null, originDefault: undefined }
-        : yield* readCurrentUpstreamRefAndOriginDefault(cwd, statusBranch);
+    const {
+      upstreamRef: currentUpstreamRef,
+      originDefault,
+      atUpstream,
+    } = upstreamRemoteName === ""
+      ? { upstreamRef: null, originDefault: undefined, atUpstream: false }
+      : yield* readCurrentUpstreamRefAndOriginDefault(cwd, statusBranch);
     let upstreamRef = currentUpstreamRef;
     // Trimming a remote that starts with Unicode whitespace can leave a leading slash.
     if (currentUpstreamRef?.startsWith("/")) {
@@ -4354,7 +4368,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     let aheadCount = 0;
     let behindCount = 0;
 
-    if (upstreamRef) {
+    if (upstreamRef && (requireDivergence || !atUpstream)) {
       const divergence = yield* executeGit(
         "GitVcsDriver.statusDetailsRemote.divergence",
         cwd,
@@ -4383,7 +4397,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           stderrLength: divergence.stderr.length,
         });
       }
-    } else if (branch && (includeAheadOfDefault || forPush)) {
+    } else if (!upstreamRef && branch && (includeAheadOfDefault || forPush)) {
       // Pushing without an upstream still needs this count to tell whether there is anything to push.
       aheadCount = yield* computeAheadCountAgainstBase(
         cwd,
