@@ -968,6 +968,27 @@ it.live("a moved side chat keeps its own mode and still knows its parent", () =>
         targetThreadId: moved.threadId,
         sourcePoint: { type: "latest_stable" },
       });
+      yield* b.orchestrator.dispatch({
+        ...user,
+        type: "message.dispatch",
+        commandId: CommandId.make("command:main:after-merge"),
+        threadId: moved.threadId,
+        messageId: MessageId.make("message:main:after-merge"),
+        text: "AFTER_MERGE: what did the side chat find?",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* until(b.orchestrator, moved.threadId, ({ runs }) =>
+        runs.some(
+          (run) => run.userMessageId === "message:main:after-merge" && run.status === "completed",
+        ),
+      );
+      const merged = (yield* Ref.get(turns)).findLast(
+        (turn) => turn.threadId === moved.threadId,
+      )?.text;
+      expect(merged).toContain("AFTER_MERGE");
+      expect(merged).toContain("FOLLOW_UP");
+      expect(merged).toContain("SIDE_QUESTION");
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );

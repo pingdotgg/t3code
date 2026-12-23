@@ -11093,10 +11093,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const sourceRuns = mergeBackSourceProjection.runs.filter(
         (run) => run.ordinal <= mergeBackSourceRun.ordinal,
       );
-      const rawItems = yield* readHandoffItems(
-        mergeBackSourceProjection.thread.id,
-        sourceRuns.map((run) => run.id),
-      );
+      const rawItems = yield* readHandoffItems(mergeBackSourceProjection.thread.id, [
+        // A side chat that moved here has its earlier messages as imported history.
+        ...(mergeBackSourceProjection.thread.historyOrigin === "v1_import" ? [null] : []),
+        ...sourceRuns.map((run) => run.id),
+      ]);
       const { turnItems } = turnItemsSinceContextBoundary({
         runs: sourceRuns,
         turnItems: rawItems,
