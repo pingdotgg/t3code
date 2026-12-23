@@ -152,6 +152,7 @@ function GridRow(props: {
   readonly onPress: () => void;
 }) {
   const { row } = props;
+  const { name, detail } = row.grid ?? row;
   return (
     <RowPressable
       accessibilityRole="button"
@@ -163,11 +164,11 @@ function GridRow(props: {
         {props.leading}
         <View className="min-w-0 flex-1 pl-2">
           <Text textRole="body" numberOfLines={1}>
-            {row.name}
+            {name}
           </Text>
-          {row.detail === undefined ? null : (
+          {detail === undefined ? null : (
             <Text textRole="caption" numberOfLines={1} className="text-foreground-muted">
-              {row.detail}
+              {detail}
             </Text>
           )}
         </View>

@@ -81,7 +81,7 @@ export function ToolsServerScreen() {
         <SettingsPage lazy>
           <Note>
             {tools.online.length === 0
-              ? m(msg("Use the filter above to select a connected environment."))
+              ? m(msg("Connect an environment to change its settings."))
               : m(msg("This MCP server no longer exists."))}
           </Note>
         </SettingsPage>
