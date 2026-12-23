@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { compactT3McpToolOutput } from "@t3tools/shared/toolOutput";
+
 import { summarizeT3ToolCalls, type T3ToolSummaryCall } from "./t3ToolSummary.ts";
 
 function completed(input: unknown, output?: unknown): T3ToolSummaryCall {
@@ -7,6 +9,50 @@ function completed(input: unknown, output?: unknown): T3ToolSummaryCall {
 }
 
 describe("summarizeT3ToolCalls", () => {
+  it("counts each pull request and issue once, however its calls named it", () => {
+    const pullRequest = (number: number) =>
+      compactT3McpToolOutput("pull_request_read", {
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number,
+        url: `https://github.com/pingdotgg/t3code/pull/${number}`,
+        state: "open",
+      });
+    expect(
+      summarizeT3ToolCalls("read-pr", [
+        completed({}, pullRequest(42)),
+        completed({ include: ["diff"] }, pullRequest(42)),
+        completed({ url: "https://github.com/pingdotgg/t3code/pull/42" }, pullRequest(42)),
+        completed({ number: 7 }, pullRequest(7)),
+      ]).label,
+    ).toBe("Read 2 pull requests");
+    const issue = (scope: string) =>
+      compactT3McpToolOutput("comment_on_issue", {
+        projectId: "project-1",
+        tracker: "linear",
+        host: "linear.app",
+        scope,
+        key: "ENG-7",
+      });
+    expect(
+      summarizeT3ToolCalls("comment-issue", [
+        completed({ key: "ENG-7" }, issue("eng")),
+        completed({ url: "https://linear.app/t3/issue/ENG-7" }, issue("eng")),
+        completed({ key: "ENG-7", projectId: "project-2" }, issue("ops")),
+      ]).label,
+    ).toBe("Commented on 2 issues");
+    // History stored before results named their target: the input tells calls apart, and a call
+    // that names nothing counts on its own.
+    expect(
+      summarizeT3ToolCalls("update-pr", [
+        completed({ number: 42, title: "a" }, { state: "open" }),
+        completed({ number: 42, addLabels: ["b"] }, { state: "open" }),
+        completed({ title: "c" }),
+        completed({ title: "d" }),
+      ]).label,
+    ).toBe("Updated 3 pull requests");
+  });
+
   it("excludes failed and unfinished sends even if the provider reports completed", () => {
     const calls: T3ToolSummaryCall[] = [
       completed({ threadId: "success" }, { messageId: "ok", threadId: "success" }),

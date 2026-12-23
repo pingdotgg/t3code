@@ -60,6 +60,31 @@ describe("compactDynamicToolOutput", () => {
     expect(homeWidgetIdFromToolItem({ toolName, output: wire })).toBe("home-widget:1");
   });
 
+  it("keeps the pull request or issue a counted tool resolved, and only for those tools", () => {
+    const pullRequest = {
+      host: "github.com",
+      repository: "pingdotgg/t3code",
+      number: 42,
+      url: "https://github.com/pingdotgg/t3code/pull/42",
+      title: "dropped",
+    };
+    expect(compactDynamicToolOutput(pullRequest, "mcp__t3-code__pull_request_update")).toEqual({
+      host: "github.com",
+      repository: "pingdotgg/t3code",
+      number: 42,
+    });
+    expect(
+      compactDynamicToolOutput(
+        { projectId: "p", tracker: "linear", host: "linear.app", scope: "eng", key: "ENG-7" },
+        "set_issue_state",
+      ),
+    ).toEqual({ tracker: "linear", host: "linear.app", scope: "eng", key: "ENG-7" });
+    expect(compactDynamicToolOutput({ ...pullRequest, number: "42" }, "pull_request_read")).toBe(
+      undefined,
+    );
+    expect(compactDynamicToolOutput(pullRequest, "some_server.fetch")).toBe(undefined);
+  });
+
   it("keeps explicit envelope failure while dropping error text and arbitrary output", () => {
     for (const failure of [
       { isError: true },

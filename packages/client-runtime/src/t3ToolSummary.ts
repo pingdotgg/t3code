@@ -108,12 +108,55 @@ function countEntities(ids: ReadonlyArray<string | undefined>): number {
   );
 }
 
+interface ReadCall {
+  readonly input: Record<string, unknown> | undefined;
+  readonly output: Record<string, unknown> | undefined;
+}
+
+/**
+ * The pull request or issue a call was about. The server resolves a target the input leaves to the
+ * thread's branch or project, so its result wins; the input stands in for a call without one.
+ */
+function targetId({ input, output }: ReadCall): string | undefined {
+  const host = id(output?.host);
+  if (host !== undefined) {
+    const repository = id(output?.repository);
+    if (repository !== undefined && typeof output?.number === "number") {
+      return `${host}\n${repository}\n${output.number}`;
+    }
+    const tracker = id(output?.tracker);
+    const scope = id(output?.scope);
+    const key = id(output?.key);
+    if (tracker !== undefined && scope !== undefined && key !== undefined) {
+      return `${tracker}\n${host}\n${scope}\n${key}`.toLowerCase();
+    }
+  }
+  if (input?.url === undefined && input?.number === undefined && input?.key === undefined) {
+    return undefined;
+  }
+  return [
+    "input",
+    input.environmentId,
+    input.threadId,
+    input.projectId,
+    input.host,
+    input.repository,
+    input.url,
+    input.number,
+    input.key,
+  ]
+    .join("\n")
+    .toLowerCase();
+}
+
+/** Calls that name no target count one each, as the server may have resolved each differently. */
+function countTargets(calls: ReadonlyArray<ReadCall>): number {
+  return calls.length < 2 ? calls.length : countEntities(calls.map(targetId));
+}
+
 /** One PR per single call; a batch counts what its result reports. Null when a count was lost. */
 function pullRequestCount(
-  calls: ReadonlyArray<{
-    readonly input: Record<string, unknown> | undefined;
-    readonly output: Record<string, unknown> | undefined;
-  }>,
+  calls: ReadonlyArray<ReadCall>,
   countKey: "linkedCount" | "unlinkedCount",
 ): number | null {
   let count = 0;
@@ -832,7 +875,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "watch-pr": {
-      const count = selected.length;
+      const count = countTargets(selected);
       label = done
         ? resolve(
             msg`${plural(
@@ -855,7 +898,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "unwatch-pr": {
-      const count = selected.length;
+      const count = countTargets(selected);
       label = done
         ? resolve(
             msg`${plural(
@@ -878,7 +921,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "read-pr-guide": {
-      const count = selected.length;
+      const count = countTargets(selected);
       label = done
         ? resolve(
             msg`${plural(
@@ -924,7 +967,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "read-issue": {
-      const count = selected.length;
+      const count = countTargets(selected);
       label = done
         ? resolve(
             msg`${plural(
@@ -970,7 +1013,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "comment-issue": {
-      const count = selected.length;
+      const count = countTargets(selected);
       label = done
         ? resolve(
             msg`${plural(
@@ -993,7 +1036,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "set-issue-state": {
-      const count = selected.length;
+      const count = countTargets(selected);
       label = done
         ? resolve(
             msg`${plural(
@@ -2396,7 +2439,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "read-pr": {
-      const count = selected.length;
+      const count = countTargets(selected);
       label = done
         ? resolve(
             msg`${plural(
@@ -2510,7 +2553,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "update-pr": {
-      const count = selected.length;
+      const count = countTargets(selected);
       label = done
         ? resolve(
             msg`${plural(
@@ -2694,7 +2737,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "review-pr": {
-      const count = selected.length;
+      const count = countTargets(selected);
       label = done
         ? resolve(
             msg`${plural(

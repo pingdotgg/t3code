@@ -68,6 +68,13 @@ interface CompactToolOutput {
   checks?: Array<{ rerun: boolean }>;
   sentMessage?: string;
   homeWidgetId?: string;
+  /** With `repository` and `number`, the pull request a call resolved to; with `tracker`, `scope` and `key`, the issue. */
+  host?: string;
+  repository?: string;
+  number?: number;
+  tracker?: string;
+  scope?: string;
+  key?: string;
 }
 
 function readResult(value: unknown, budget: ResultReadBudget, depth = 0): ResultEnvelope {
@@ -162,11 +169,25 @@ export const THREAD_ACTION_TOOLS: ReadonlySet<string> = new Set([
   "t3_thread_interrupt",
 ]);
 
+/** T3 tools whose work log label counts the pull requests or issues its calls were about. */
+const TARGET_COUNTED_TOOLS: ReadonlySet<string> = new Set([
+  "pull_request_read",
+  "pull_request_update",
+  "pull_request_review",
+  "watch_pull_request",
+  "unwatch_pull_request",
+  "read_pull_request_guide",
+  "read_issue",
+  "comment_on_issue",
+  "set_issue_state",
+]);
+
 export function compactDynamicToolOutput(
   value: unknown,
   toolName?: string | null,
 ): CompactToolOutput | undefined {
-  const readsThread = resolveT3McpToolId(toolName) === "t3_thread_read";
+  const tool = resolveT3McpToolId(toolName) ?? "";
+  const readsThread = tool === "t3_thread_read";
   const budget: ResultReadBudget = {
     // Thread-read pages can exceed the generic envelope budget before JSON escaping.
     remainingBytes: readsThread ? 128 * 1024 : MAX_PARSED_BYTES,
@@ -182,7 +203,7 @@ export function compactDynamicToolOutput(
       if (id !== undefined) output[key] = id;
     }
     if (
-      THREAD_ACTION_TOOLS.has(resolveT3McpToolId(toolName) ?? "") &&
+      THREAD_ACTION_TOOLS.has(tool) &&
       typeof data.link === "string" &&
       data.link.length <= 2048
     ) {
@@ -196,6 +217,24 @@ export function compactDynamicToolOutput(
     if (typeof data.created === "boolean") output.created = data.created;
     if (data.state === "open" || data.state === "closed" || data.state === "merged") {
       output.state = data.state;
+    }
+    if (TARGET_COUNTED_TOOLS.has(tool)) {
+      // A call can leave its target to the thread's branch or project, so only the result names it.
+      const host = boundedId(data.host);
+      const repository = boundedId(data.repository);
+      const tracker = boundedId(data.tracker);
+      const scope = boundedId(data.scope);
+      const key = boundedId(data.key);
+      if (host !== undefined && repository !== undefined && Number.isSafeInteger(data.number)) {
+        Object.assign(output, { host, repository, number: data.number });
+      } else if (
+        host !== undefined &&
+        tracker !== undefined &&
+        scope !== undefined &&
+        key !== undefined
+      ) {
+        Object.assign(output, { host, tracker, scope, key });
+      }
     }
     const guides = readEntries(data.guides, (entry) =>
       entry.outcome === "started" || entry.outcome === "running" || entry.outcome === "failed"
