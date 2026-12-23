@@ -262,6 +262,9 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
             .authorizeDpopHttp({
               expectedEnvironmentId: input.prepared.environmentId,
               ...(rejectedAccessToken === undefined ? {} : { rejectedAccessToken }),
+              ...(input.prepared.target._tag === "RelayConnectionTarget"
+                ? {}
+                : { directHttpBaseUrl: httpBaseUrl }),
             })
             .pipe(Effect.mapError(authFetchError));
           // A learned direct route keeps its own origin; only the token renews.
@@ -297,7 +300,10 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
           authorization?._tag === "Dpop" &&
           rejectedAccessToken === undefined &&
           result.failure._tag === "EnvironmentAuthInvalidError" &&
-          result.failure.reason === "invalid_credential"
+          result.failure.reason === "invalid_credential" &&
+          (authorization.directConnection === undefined ||
+            (result.failure.credentialFailureReason !== "session_revoked" &&
+              result.failure.dpopFailureReason === undefined))
         ) {
           rejectedAccessToken = authorization.accessToken;
           continue;

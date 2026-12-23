@@ -12,6 +12,7 @@ import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
   subagentResultForRun,
 } from "@t3tools/provider-core/server/subagentProjection";
+import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import * as Digest from "effect/crypto/Digest";
@@ -22,6 +23,7 @@ import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import { OrchestratorCommandRejectedError } from "../orchestration-v2/Orchestrator.ts";
@@ -45,6 +47,7 @@ import { withoutRoutineSpans } from "@t3tools/shared/observability";
 
 // A turn can run for hours. Each look is bounded so a wait that lost its event is asked again.
 const WAIT_SLICE = Duration.minutes(10);
+const ISSUE_LINK_TIMEOUT = Duration.seconds(30);
 
 // A message refused before it was stored says why (such as its length), so the script can fix it.
 const isRejected = Schema.is(OrchestratorCommandRejectedError);
@@ -73,7 +76,9 @@ const make = Effect.gen(function* () {
   const linked = yield* WorkflowAgentLinks.make;
   const forge = yield* WorkflowForge;
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
-  // A tracker that is down must not cost the step its agent.
+  const scope = yield* Effect.scope;
+  // The step records its turn only once `start` returns, so a slow or down tracker must not
+  // hold that up or cost the step its agent.
   const showIssue = (issue: IssueAddress | undefined, threadId: string) =>
     issue === undefined
       ? Effect.void
@@ -94,12 +99,20 @@ const make = Effect.gen(function* () {
               source: "agent",
             }),
           ),
+          Effect.timeout(ISSUE_LINK_TIMEOUT),
           Effect.catch((error) =>
             Effect.logWarning("Could not link a workflow agent's thread to its issue", {
               threadId,
               cause: error,
             }),
           ),
+          Effect.onInterrupt(() =>
+            Effect.logWarning("Stopped linking a workflow agent's thread to its issue", {
+              threadId,
+            }),
+          ),
+          Effect.forkIn(scope),
+          Effect.asVoid,
         );
   // What the agent opened or linked while it worked is part of what its step touched.
   const noteLinked = (threadId: ThreadId, sinceMillis: number | undefined) =>
@@ -312,7 +325,27 @@ const make = Effect.gen(function* () {
         if (run.status !== "completed") {
           // Interrupted or cancelled is someone stopping it; the rest is the turn dying.
           const ending = run.status === "failed" ? ("failed" as const) : ("stopped" as const);
-          return { ending, detail: run.status, reply: "" };
+          const records = yield* threads
+            .getThreadRecords(threadId, ["turnItems"], {
+              turnItemRunId: run.id,
+              turnItemTypes: ["error"],
+            })
+            .pipe(Effect.mapError(failed("Could not read the turn's failure")), Effect.result);
+          if (Result.isFailure(records)) {
+            // A stopped turn only needs the detail for display. A failed turn needs it to decide
+            // whether to start another turn.
+            if (ending === "stopped") return { ending, detail: run.status, reply: "" };
+            return { ending: "unreadable" as const, detail: records.failure.reason, reply: "" };
+          }
+          const items = records.success.turnItems;
+          const error = items.findLast((item) => item.type === "error")?.failure.message;
+          const limited = latestRootProviderFailure(run, items)?.class === "usage_limit";
+          return {
+            ending,
+            detail: error ? `${run.status}: ${error}` : run.status,
+            reply: "",
+            ...(limited ? { usageLimited: true } : {}),
+          };
         }
         const records = yield* threads
           .getThreadRecords(threadId, ["messages", "turnItems", "providerTurns"], {

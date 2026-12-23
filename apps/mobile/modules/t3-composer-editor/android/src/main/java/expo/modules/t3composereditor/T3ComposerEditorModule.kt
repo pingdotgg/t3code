@@ -167,6 +167,9 @@ class T3ComposerEditorModule : Module() {
       Prop("placeholder") { view: T3ComposerEditorView, placeholder: String ->
         view.setPlaceholder(placeholder)
       }
+      Prop("placeholderHint") { view: T3ComposerEditorView, placeholderHint: String ->
+        view.setPlaceholderHint(placeholderHint)
+      }
       Prop("fontFamily") { view: T3ComposerEditorView, fontFamily: String ->
         view.setFontFamily(fontFamily)
       }
@@ -232,6 +235,9 @@ class T3ComposerEditorModule : Module() {
       }
       AsyncFunction("blur") { view: T3ComposerEditorView ->
         view.blurEditor()
+      }
+      AsyncFunction("readState") { view: T3ComposerEditorView ->
+        view.readState()
       }
       AsyncFunction("setSelection") { view: T3ComposerEditorView, start: Int, end: Int ->
         view.setSelection(start, end)

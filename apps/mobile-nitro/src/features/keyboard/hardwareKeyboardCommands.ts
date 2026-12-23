@@ -13,6 +13,7 @@ export {
   getRegisteredHardwareKeyboardCommands,
   nextEnvironmentId,
   subscribeToHardwareKeyboardCommandRegistrations,
+  threadJumpHints,
   threadJumpIndex,
   type CommandHandler,
   type HardwareKeyboardCommand,
@@ -31,7 +32,7 @@ export function useHardwareKeyboardCommand(
 
   const commandKey = typeof command === "string" ? command : command.join(",");
   useEffect(() => {
-    if (!isFocused) return;
+    if (!isFocused || commandKey === "") return;
     const commands = commandKey.split(",") as HardwareKeyboardCommand[];
     return registerHardwareKeyboardCommand(commands, (cmd) => latestHandler.current(cmd));
   }, [commandKey, isFocused]);

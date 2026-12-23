@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { selectionAt } from "@betteroffice/xlsx/headless";
 
-import { lastCell, selectCell } from "./sheet-cells";
+import { extendSelection, isSignedNumberDisplay, lastCell, selectCell } from "./sheet-cells";
 
 describe("selectCell", () => {
   it("resolves the merged cell reached after stepping off hidden rows or columns", () => {
@@ -22,4 +22,31 @@ describe("selectCell", () => {
       ),
     ).toEqual(selectionAt({ row: lastCell.row - 3, col: 2 }));
   });
+});
+
+describe("extendSelection", () => {
+  it("keeps a drag or Shift+click inside one merged cell as that cell", () => {
+    const b1 = selectionAt({ row: 0, col: 1 });
+    const b1d1 = [{ top: 0, left: 1, bottom: 0, right: 3 }];
+    expect(extendSelection(b1, { row: 0, col: 2 }, b1d1)).toEqual(b1);
+    expect(extendSelection(b1, { row: 0, col: 4 }, b1d1)).toEqual({
+      anchor: { row: 0, col: 1 },
+      focus: { row: 0, col: 4 },
+    });
+  });
+});
+
+it("copies signed numbers as numbers unless their text could run as a formula", () => {
+  const numbers = [
+    "-12.50",
+    "-€.50",
+    "-1 234,50 €",
+    "-50 %",
+    "-1.2E5",
+    "+1.5e+3",
+    "-1.E5",
+    "-5 kg",
+  ];
+  const formulas = ["=1+1", "+1+1", "-A1", "-$E1", "+Budget", "- Budget", "-1-SUM(1)", "-1!A1"];
+  expect([...numbers, ...formulas].filter(isSignedNumberDisplay)).toEqual(numbers);
 });

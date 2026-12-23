@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   distinctIgnoringCase,
   filterPullRequestList,
+  pullRequestListCoveredRepositories,
   pullRequestListFacets,
   pullRequestListRowsAreEqual,
   pullRequestProjectChoices,
@@ -12,6 +13,7 @@ import {
   applyPullRequestFilterChange,
   parsePullRequestQuery,
   pullRequestMenuFilters,
+  typedAuthorsConflict,
 } from "@t3tools/client-runtime/pull-request-query";
 import { msg } from "gt-i18n";
 import {
@@ -26,7 +28,7 @@ import {
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import {
-  createListDataSource,
+  ListDataSource,
   List,
   type ListDataSourceConfig,
   type ListItem,
@@ -42,7 +44,8 @@ import { forgeEnvironmentsAtom } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
-import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { NavigationBar, useSearchField } from "../../ui/NavigationBar.tsx";
+import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
@@ -59,11 +62,13 @@ import {
   type EnvironmentPullRequestListEntry,
   pullRequestListInput,
   pullRequestListKey,
+  pullRequestListNotices,
 } from "./pullRequestList.ts";
 import { PullRequestListFilters, usePullRequestListFilters } from "./PullRequestListFilters.tsx";
 import {
   pullRequestRowMenu,
   pullRequestRowsWritableAtom,
+  openPullRequestReference,
   selectPullRequestRowAction,
 } from "./pullRequestListActions.ts";
 import { PullRequestListRow } from "./PullRequestListRow.tsx";
@@ -177,7 +182,7 @@ const renderers: ListRenderers<Rows> = {
 export function PullRequestsScreen() {
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("left", "right", "bottom");
+  const insets = useSafeArea("left", "right");
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const splitRole = useSplitRole();
   const selectedSplitDetail = useSelectedSplitDetail("PullRequests");
@@ -193,6 +198,7 @@ export function PullRequestsScreen() {
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
   const listControls = usePullRequestListControls();
   const [query, setQuery] = useState("");
+  const searchField = useSearchField();
 
   const environmentId = environments.some(
     (environment) => environment.environmentId === listControls.environmentId,
@@ -223,6 +229,10 @@ export function PullRequestsScreen() {
   );
   const list = usePullRequestList(targets, environments);
   const listing = list.listing;
+  const coveredRepositories = useMemo(
+    () => pullRequestListCoveredRepositories(list.answeredHeads, allProjects, connectedIds),
+    [allProjects, connectedIds, list.answeredHeads],
+  );
 
   const entries = useMemo(
     () =>
@@ -235,8 +245,9 @@ export function PullRequestsScreen() {
             query,
             listing.localSearchHosts,
             connectedIds,
+            coveredRepositories,
           ),
-    [connectedIds, controls, listing, query],
+    [connectedIds, controls, coveredRepositories, listing, query],
   );
 
   // Labels and authors seen in this environment scope stay offered after the rows that carried
@@ -274,8 +285,9 @@ export function PullRequestsScreen() {
       ...controls,
       filters: pullRequestMenuFilters(parsePullRequestQuery(query).filters, controls.filters),
     },
-    onChange: (next) => {
-      const update = applyPullRequestFilterChange(query, controls.filters, next.filters);
+    hidesAuthor: typedAuthorsConflict(parsePullRequestQuery(query).filters),
+    onChange: (next, reset) => {
+      const update = applyPullRequestFilterChange(query, controls.filters, next.filters, reset);
       void listControls.setControls(environmentId, { ...next, filters: update.filters });
       // The native search field keeps its text; the list follows the rewritten query.
       if (update.query !== query) setQuery(update.query);
@@ -356,14 +368,15 @@ export function PullRequestsScreen() {
     ],
   );
   const notices = useMemo(
-    () => [
-      ...(list.loadMoreError === null && listing !== null ? list.failures : []),
-      ...(listing?.errors.map((error) => error.message) ?? []),
-    ],
+    () =>
+      pullRequestListNotices(
+        list.loadMoreError === null && listing !== null ? list.failures : [],
+        listing?.errors ?? [],
+      ),
     [list.failures, list.loadMoreError, listing],
   );
 
-  const [rows] = useState(() => createListDataSource<Rows>({ isContentEqualByType: rowContent }));
+  const [rows] = useState(() => new ListDataSource<Rows>({ isContentEqualByType: rowContent }));
 
   // The native List owns its rows outside React; skip no-op snapshots and defer while scrolling.
   useEffect(() => {
@@ -389,12 +402,13 @@ export function PullRequestsScreen() {
                 selectedPrKey === `${entry.environmentId}:${entry.repository}:${entry.number}`,
             },
           }))),
-      ...((list.hasMore || list.loadMoreError !== null) && entries.length > 0
+      // Filters can hide every row of a loaded page, so the footer follows the unfiltered listing.
+      ...((list.hasMore || list.loadMoreError !== null) && listing !== null
         ? [
             {
               type: "more" as const,
               // Each page mounts a new footer, so one still in view asks for the next.
-              key: `more:${entries.length}:${list.loadMoreError === null ? "" : "error"}`,
+              key: `more:${listing.entries.length}:${list.loadMoreError === null ? "" : "error"}`,
               data: { loading: list.loadingMore, error: list.loadMoreError },
             },
           ]
@@ -420,6 +434,7 @@ export function PullRequestsScreen() {
     list.hasMore,
     list.loadMoreError,
     list.loadingMore,
+    listing,
     notices,
     rows,
     selectedPrKey,
@@ -433,7 +448,7 @@ export function PullRequestsScreen() {
     }),
     [loadMore],
   );
-  const listBottomPadding = Platform.OS === "android" ? insets.bottom + 88 : 24;
+  const listBottomPadding = useListBottomPadding(24);
   const pullRequestsList = useMemo(
     () => (
       <List
@@ -462,11 +477,17 @@ export function PullRequestsScreen() {
         <View layout={{ flex: 1 }} style={{ background: inSidebar ? theme.drawer : theme.screen }}>
           <NavigationBar
             title={forgeTitle}
+            railCompose
             search={{
               debounceMs: 180,
               placeholder: m(msg`Search, or ${{ example: "author:me label:bug" }}`),
               onChange: (text) => {
                 setQuery(text.trim());
+              },
+              field: searchField,
+              onSubmit: (text) => {
+                // Clearing the field reports the empty text, which resets the list.
+                if (openPullRequestReference(navigation, text, splitRole)) searchField.setText("");
               },
             }}
             {...(Platform.OS === "android"

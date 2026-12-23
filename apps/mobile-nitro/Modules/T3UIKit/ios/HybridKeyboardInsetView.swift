@@ -35,6 +35,16 @@ final class KeyboardInsetHostView: UIView {
   private let scrollToEnd = KeyboardInsetHostView.makeScrollToEndButton()
   private var offsetObservation: NSKeyValueObservation?
   private var scrollToEndShown = false
+  /// The list painted with an ancestor's color so a theme change can repaint it.
+  private weak var edgeFilledScrollView: UIScrollView?
+
+  override var backgroundColor: UIColor? {
+    didSet {
+      if let scrollView = edgeFilledScrollView, scrollView === insetScrollView {
+        updateListBackground(scrollView)
+      }
+    }
+  }
 
   var anchorsToEnd = false {
     didSet { applyAnchoring() }
@@ -154,21 +164,10 @@ final class KeyboardInsetHostView: UIView {
   /// UIKit floats a bottom bar, like apps/mobile's useDuoBottomBarInset. Zero with the keyboard up
   /// or without the rail.
   private func railDrop(of composer: UIView?, overlap: CGFloat) -> CGFloat {
-    guard let composer, overlap == 0 else { return 0 }
-    #if canImport(UIKit, _version: 9127.0.85)
-    if #available(iOS 27.1, *) {
-      switch traitCollection.verticalBarEdge {
-      case .leading, .trailing:
-        let barBottom = edgeInsets(for: .bar(onEdge: UIRectEdge.bottom, extent: 48)).bottom
-        // The composer's resting gap to the bottom edge, from its untransformed frame.
-        let gap = bounds.height - (composer.center.y + composer.bounds.height / 2)
-        return max(0, gap - barBottom)
-      default:
-        break
-      }
-    }
-    #endif
-    return 0
+    guard let composer, overlap == 0, let rail = BottomChrome.railLine(in: self) else { return 0 }
+    // The composer's resting gap to the bottom edge, from its untransformed frame.
+    let gap = bounds.height - (composer.center.y + composer.bounds.height / 2)
+    return max(0, gap - rail)
   }
 
   /// A growing draft or safe-area change resizes/moves the composer without laying this view out.
@@ -202,7 +201,7 @@ final class KeyboardInsetHostView: UIView {
   private func applyAnchoring() {
     guard let scrollView = insetScrollView else { return }
     (scrollView as? EndAnchoredList)?.anchorsToEnd = anchorsToEnd
-    if anchorsToEnd { applyEdgeEffect(to: scrollView) }
+    if anchorsToEnd { updateListBackground(scrollView) }
     if anchorsToEnd, offsetObservation == nil {
       offsetObservation = scrollView.observe(\.contentOffset) { [weak self] _, _ in
         self?.updateScrollToEnd()
@@ -213,19 +212,17 @@ final class KeyboardInsetHostView: UIView {
   }
 
   /// UIKit's scroll-edge material samples the scroll view's own surface; over a clear list it falls
-  /// back to a hard band. iOS 27's soft style is a local overlay, so it keeps the automatic one.
-  private func applyEdgeEffect(to scrollView: UIScrollView) {
-    if scrollView.backgroundColor == nil || scrollView.backgroundColor == .clear {
+  /// back to a hard band.
+  private func updateListBackground(_ scrollView: UIScrollView) {
+    if edgeFilledScrollView === scrollView || scrollView.backgroundColor == nil
+      || scrollView.backgroundColor == .clear
+    {
       var ancestor = scrollView.superview
       while let view = ancestor, view.backgroundColor == nil || view.backgroundColor == .clear {
         ancestor = view.superview
       }
       scrollView.backgroundColor = ancestor?.backgroundColor ?? .systemBackground
-    }
-    if #available(iOS 27.0, *) {
-      scrollView.topEdgeEffect.style = .automatic
-    } else if #available(iOS 26.0, *) {
-      scrollView.topEdgeEffect.style = .soft
+      edgeFilledScrollView = scrollView
     }
   }
 
@@ -233,11 +230,13 @@ final class KeyboardInsetHostView: UIView {
     _ total: CGFloat, indicator: CGFloat, searching children: ArraySlice<UIView>
   ) {
     if insetScrollView == nil || insetScrollView?.isDescendant(of: self) != true {
+      insetScrollView?.panGestureRecognizer.removeTarget(self, action: #selector(listPanned(_:)))
       insetScrollView = nil
       offsetObservation = nil
       if let scrollView = children.lazy.compactMap({ self.firstScrollView(in: $0) }).first {
         insetScrollView = scrollView
         scrollView.keyboardDismissMode = .interactive
+        scrollView.panGestureRecognizer.addTarget(self, action: #selector(listPanned(_:)))
         appliedInset = 0
         appliedIndicatorInset = 0
         applyAnchoring()
@@ -265,6 +264,27 @@ final class KeyboardInsetHostView: UIView {
       // Non-chat lists (forms, issue detail) let UIKit scroll focused inputs into view; only clamp
       // if shrinking the inset leaves the offset past the new end.
       scrollView.contentOffset.y = maxY
+    }
+  }
+
+  // Interactive dismissal starts only once the finger reaches the keyboard, below the floating
+  // composer, so a drag toward older messages in a chat dismisses it outright, like apps/mobile.
+  private static let keyboardDismissDragDistance: CGFloat = 16
+  private var dismissesKeyboardOnDrag = false
+
+  @objc private func listPanned(_ pan: UIPanGestureRecognizer) {
+    switch pan.state {
+    case .began:
+      dismissesKeyboardOnDrag =
+        anchorsToEnd && tracker.frame.height - safeAreaInsets.bottom > 0
+    case .changed:
+      guard dismissesKeyboardOnDrag,
+        pan.translation(in: self).y > KeyboardInsetHostView.keyboardDismissDragDistance
+      else { return }
+      dismissesKeyboardOnDrag = false
+      window?.endEditing(true)
+    default:
+      dismissesKeyboardOnDrag = false
     }
   }
 

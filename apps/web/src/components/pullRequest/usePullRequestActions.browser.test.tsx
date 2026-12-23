@@ -9,6 +9,8 @@ import { act, render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { readPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
 import { ToastProvider } from "../ui/toast";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
+import { PullRequestSpeedActions, PullRequestSpeedModeProvider } from "./PullRequestSpeedActions";
 import { usePullRequestActionRunner, usePullRequestHandoffs } from "./usePullRequestActions";
 
 const state = vi.hoisted(() => ({
@@ -65,6 +67,43 @@ function setup() {
   state.newThread.mockReset();
   state.prepareThread.mockReset();
 }
+
+it("blocks immediate actions when the window missed Shift being released", async () => {
+  setup();
+  const onCloseSweepStart = vi.fn();
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <PullRequestSpeedModeProvider>
+        <PullRequestSpeedActions
+          entry={{
+            environmentId: EnvironmentId.make("environment"),
+            projectId: ProjectId.make("project"),
+            host: "github.com",
+            repository: "owner/repo",
+            number: 1,
+            state: "open",
+            isDraft: false,
+          }}
+          hostActions={new Set(["close", "merge"])}
+          terminology={sourceControlClients.get(undefined).changeRequest}
+          onCloseSweepStart={onCloseSweepStart}
+        />
+      </PullRequestSpeedModeProvider>
+    </SharedTooltipProvider>,
+  );
+  await act(() => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift", shiftKey: true }));
+  });
+  const close = screen.getByRole("button", { name: "Close #1" }).element();
+  const merge = screen.getByRole("button", { name: "Merge #1" }).element();
+  await act(() => {
+    merge.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    close.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, isPrimary: true }));
+  });
+  expect(state.runAction).not.toHaveBeenCalled();
+  expect(onCloseSweepStart).not.toHaveBeenCalled();
+  await expect.element(close).not.toBeVisible();
+});
 
 it("keeps pending merges with their pull request when navigating between threads", async () => {
   setup();
@@ -225,10 +264,12 @@ function CheckOutButton({
   number = 1,
   label = "Check out",
   prompt,
+  onResult,
 }: {
   number?: number;
   label?: string;
   prompt?: string;
+  onResult?: (result: "failed" | undefined) => void;
 }) {
   const { handoff, startHandoff } = usePullRequestHandoffs({
     environmentId: EnvironmentId.make("environment"),
@@ -242,7 +283,9 @@ function CheckOutButton({
     <button
       type="button"
       disabled={handoff !== null}
-      onClick={() => void startHandoff("checkout", prompt === undefined ? null : { prompt })}
+      onClick={() =>
+        void startHandoff("checkout", prompt === undefined ? null : { prompt }).then(onResult)
+      }
     >
       {label}
     </button>
@@ -308,4 +351,18 @@ it("moves the draft the user typed into during a checkout onto the checkout", as
     worktreePath: "/repo-worktrees/pr-1",
   });
   expect(readPendingWorkspaceDefault(opened)).toBeNull();
+});
+
+it("reports a failed checkout so the prompt link can offer it again", async () => {
+  setup();
+  state.newThread.mockRejectedValueOnce(new Error("no thread"));
+  const onResult = vi.fn();
+  await using screen = await render(
+    <ToastProvider>
+      <CheckOutButton onResult={onResult} />
+    </ToastProvider>,
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "Check out" }));
+  await expect.poll(() => onResult.mock.calls).toEqual([["failed"]]);
 });

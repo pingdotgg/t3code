@@ -1,4 +1,4 @@
-import { mFallback, msg, plural, part, type Msg } from "gt-i18n";
+import { mSource, msg, plural, part, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { formatConjunctionList } from "./listFormat.ts";
 import type {
@@ -12,10 +12,9 @@ export function canReactPullRequestComment(
   detail: Pick<PullRequestDetail, "provider" | "capabilities">,
   comment: Pick<PullRequestComment, "kind">,
 ): boolean {
-  return (
-    detail.capabilities.reactions === true &&
-    !(detail.provider === "gitcafe" && comment.kind === "review")
-  );
+  if (detail.capabilities.reactions !== true) return false;
+  if (comment.kind !== "review") return true;
+  return detail.provider !== "gitcafe" && detail.provider !== "gitlab";
 }
 
 export const PULL_REQUEST_REACTION_ORDER: ReadonlyArray<PullRequestReactionContent> = [
@@ -57,7 +56,7 @@ export function pullRequestReactionEmoji(content: PullRequestReactionContent): s
 
 export function pullRequestReactionName(
   content: PullRequestReactionContent,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   return resolve(REACTION_NAME[content]);
 }
@@ -110,7 +109,7 @@ function reactedWith(content: PullRequestReactionContent, names: string, resolve
 /** Hosts omit the viewer from actors; add You only if count has room, since viewer login is unavailable. */
 export function pullRequestReactionTooltip(
   reaction: PullRequestReaction,
-  resolve: M = mFallback,
+  resolve: M = mSource,
   locale = "en",
 ): string {
   const viewerHasRoom = reaction.actors.length < reaction.count;
@@ -130,40 +129,54 @@ export function pullRequestReactionTooltip(
   return reactedWith(reaction.content, formatConjunctionList(parts, locale, resolve), resolve);
 }
 
-/** Changes whenever the host reports different reactions, so pending overlays can reset. */
-export function pullRequestReactionsSignature(
-  reactions: ReadonlyArray<PullRequestReaction>,
-): string {
-  return reactions
-    .map((reaction) => `${reaction.content}:${reaction.count}:${reaction.viewerHasReacted ? 1 : 0}`)
-    .join(" ");
-}
-
-/** One toggle awaiting the host. Its identity tells it apart from a later toggle of the same reaction. */
-export interface PendingPullRequestReaction {
+/** Its identity tells a request apart from a later toggle of the same reaction. */
+interface PendingPullRequestReaction {
   readonly reacted: boolean;
-  /** The host saved it, so the next reactions it reports already account for it. */
   readonly saved?: boolean;
 }
 
-/** The toggles still worth showing once the host reports new reactions. */
+type PendingReactions = ReadonlyMap<PullRequestReactionContent, PendingPullRequestReaction>;
+
+export const EMPTY_PENDING_REACTIONS: PendingReactions = new Map();
+
+export async function togglePullRequestReaction(
+  content: PullRequestReactionContent,
+  reacted: boolean,
+  onReact: (content: PullRequestReactionContent, reacted: boolean) => Promise<boolean>,
+  setPending: (update: (current: PendingReactions) => PendingReactions) => void,
+) {
+  const entry = { reacted };
+  setPending((current) => new Map(current).set(content, entry));
+  const saved = await onReact(content, reacted);
+  setPending((current) => {
+    if (current.get(content) !== entry) return current;
+    const next = new Map(current);
+    if (saved) next.set(content, { ...entry, saved });
+    else next.delete(content);
+    return next;
+  });
+  return saved;
+}
+
+/** The matching host report and the save can arrive in either order. */
 export function retainPendingPullRequestReactions(
   reactions: ReadonlyArray<PullRequestReaction>,
-  pending: ReadonlyMap<PullRequestReactionContent, PendingPullRequestReaction>,
-): ReadonlyMap<PullRequestReactionContent, PendingPullRequestReaction> {
+  pending: PendingReactions,
+): PendingReactions {
+  if (pending.size === 0) return pending;
   const reacted = new Set(
     reactions.filter((reaction) => reaction.viewerHasReacted).map((reaction) => reaction.content),
   );
   return new Map(
     [...pending].filter(
-      ([content, entry]) => !entry.saved && reacted.has(content) !== entry.reacted,
+      ([content, entry]) => !entry.saved || reacted.has(content) !== entry.reacted,
     ),
   );
 }
 
 export function applyPendingPullRequestReactions(
   reactions: ReadonlyArray<PullRequestReaction>,
-  pending: ReadonlyMap<PullRequestReactionContent, PendingPullRequestReaction>,
+  pending: PendingReactions,
 ): ReadonlyArray<PullRequestReaction> {
   if (pending.size === 0) return reactions;
   const byContent = new Map(reactions.map((reaction) => [reaction.content, reaction] as const));

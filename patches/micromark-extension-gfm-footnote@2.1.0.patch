@@ -1,0 +1,88 @@
+diff --git a/dev/lib/syntax.js b/dev/lib/syntax.js
+index caf14864b88a30af515a578a9536444d54c8a9f8..39a0f55a28b43ee00a988090856e1c79f01fafae 100644
+--- a/dev/lib/syntax.js
++++ b/dev/lib/syntax.js
+@@ -50,6 +50,12 @@ export function gfmFootnote() {
+   }
+ }
+ 
++// Each `]` walks back over the events for an opening, which is quadratic on a long run of `]`.
++// A walk that finds none records where it started; later walks stop there while the event at
++// that point is unchanged (an attempt that rewinds and refills the events replaces it).
++/** @type {WeakMap<Array<Event>, {length: number, last: Event}>} */
++const searched = new WeakMap()
++
+ // To do: remove after micromark update.
+ /**
+  * @this {TokenizeContext}
+@@ -62,8 +68,11 @@ function tokenizePotentialGfmFootnoteCall(effects, ok, nok) {
+   /** @type {Token} */
+   let labelStart
+ 
++  const clean = searched.get(self.events)
++  const floor =
++    clean && self.events[clean.length - 1] === clean.last ? clean.length : 0
+   // Find an opening.
+-  while (index--) {
++  while (index-- > floor) {
+     const token = self.events[index][1]
+ 
+     if (token.type === types.labelImage) {
+@@ -83,6 +92,13 @@ function tokenizePotentialGfmFootnoteCall(effects, ok, nok) {
+     }
+   }
+ 
++  if (!labelStart && self.events.length > 0) {
++    searched.set(self.events, {
++      length: self.events.length,
++      last: self.events[self.events.length - 1]
++    })
++  }
++
+   return start
+ 
+   /**
+diff --git a/lib/syntax.js b/lib/syntax.js
+index 5a8b1af5ea41c63aa4185d5b0afe143a894c938b..ee5eee462955deac84cc94893795bc47b55ca94c 100644
+--- a/lib/syntax.js
++++ b/lib/syntax.js
+@@ -52,6 +52,12 @@ export function gfmFootnote() {
+   };
+ }
+ 
++// Each `]` walks back over the events for an opening, which is quadratic on a long run of `]`.
++// A walk that finds none records where it started; later walks stop there while the event at
++// that point is unchanged (an attempt that rewinds and refills the events replaces it).
++/** @type {WeakMap<Array<Event>, {length: number, last: Event}>} */
++const searched = new WeakMap();
++
+ // To do: remove after micromark update.
+ /**
+  * @this {TokenizeContext}
+@@ -64,8 +70,11 @@ function tokenizePotentialGfmFootnoteCall(effects, ok, nok) {
+   /** @type {Token} */
+   let labelStart;
+ 
++  const clean = searched.get(self.events);
++  const floor =
++    clean && self.events[clean.length - 1] === clean.last ? clean.length : 0;
+   // Find an opening.
+-  while (index--) {
++  while (index-- > floor) {
+     const token = self.events[index][1];
+     if (token.type === "labelImage") {
+       labelStart = token;
+@@ -77,6 +86,13 @@ function tokenizePotentialGfmFootnoteCall(effects, ok, nok) {
+       break;
+     }
+   }
++  if (!labelStart && self.events.length > 0) {
++    searched.set(self.events, {
++      length: self.events.length,
++      last: self.events[self.events.length - 1]
++    });
++  }
++
+   return start;
+ 
+   /**
