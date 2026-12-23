@@ -113,6 +113,21 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     },
   );
 
+  it.effect("[#63583] resuming a stopped answer turn stays on the session that asked", () => {
+    const t = Thread.ref("scheduled-ask-resume");
+    return story(
+      ...scheduledRunAsks(t),
+      Story.when(Thread.respond(t, "ask", { answers: { q: "Yes" } })),
+      Story.turnStarts(t, /Delete these\?\nYes$/),
+      Story.emit(Provider.turnInterrupted(t, { promptDropped: true })),
+      Story.when(Thread.continue(t)),
+      Story.turnStarts(t, /Delete these\?\nYes$/),
+      Story.projection(t, ({ runs }) => {
+        assert.equal(runs[3]?.providerThreadId, runs[1]?.providerThreadId);
+      }),
+    );
+  });
+
   it.effect("keeps the scheduled question through a refused reply until acceptance", () => {
     const t = Thread.ref("scheduled-question");
     return story(
