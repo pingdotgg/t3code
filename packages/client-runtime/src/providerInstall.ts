@@ -290,7 +290,15 @@ export function providerProgram(
       status:
         installation === null
           ? resolve(msg("Checking Codex."))
-          : managedCodexStatus(installation, format, resolve),
+          : managedCodexStatus(
+              // The environment reads a CLI of the user's own again when it checks the provider, but
+              // not for its installation state.
+              installation.source === "local" && provider.version
+                ? { ...installation, installedVersion: provider.version }
+                : installation,
+              format,
+              resolve,
+            ),
       running: active
         ? { percent: downloadPercent(installation), operationId: installation.operationId }
         : null,

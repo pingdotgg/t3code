@@ -19,9 +19,9 @@ import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { copyText } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
-import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { GroupedSection } from "../../ui/Grouped.tsx";
 import { confirm } from "../../ui/uikit.ts";
-import { ActionRow, TextBlock } from "./controls.tsx";
+import { ActionRow, TextBlock, ValueRow } from "./controls.tsx";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
 import { InstallProgress } from "./ProvidersScreen.tsx";
 
@@ -95,15 +95,15 @@ export function ProviderVersionSection({
       {...(footer === "" ? {} : { footer })}
     >
       {installed === null ? null : (
-        <GroupedRow key="installed" title={m(msg("Installed version"))} detail={installed} />
+        <ValueRow key="installed" label={m(msg("Installed version"))} value={installed} />
       )}
       {available === null ? null : (
-        <GroupedRow
+        <ValueRow
           key="available"
-          title={
+          label={
             available.kind === "latest" ? m(msg("Latest version")) : m(msg("Recommended version"))
           }
-          detail={available.version}
+          value={available.version}
         />
       )}
       {showsUpdate ? (
