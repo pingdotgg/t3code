@@ -1325,6 +1325,11 @@ export interface DesktopBridge {
     prepare: (locale: string) => Promise<DesktopAppleSpeechResult>;
     transcribe: (input: { locale: string; pcm: Uint8Array }) => Promise<DesktopAppleSpeechResult>;
   };
+  /** Pauses other apps' media and resumes what it paused; absent on Linux and in older desktop builds. */
+  mediaPlayback?: {
+    pause: () => Promise<void>;
+    resume: () => Promise<void>;
+  };
 }
 
 /** Renderer callback invoked by Electron with a fresh user gesture before display-media capture. */
