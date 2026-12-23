@@ -12,6 +12,8 @@ import {
   SHORTCUTS_METHOD,
   KEY_DOWN_METHOD,
   OPEN_IMAGE_METHOD,
+  FORM_STATE_METHOD,
+  RESTORE_FORM_STATE_METHOD,
   THEME_FRAGMENT_KEY,
   CONTAIN_SCROLL_FRAGMENT_KEY,
   FILE_PREVIEW_SCROLL_METHOD,
@@ -22,6 +24,7 @@ import {
   base as baseCss,
   bootstrap,
   escape,
+  nativeFormState,
   nativeOpenImage,
   filePreviewScroll,
 } from "./htmlRender/assets.generated.ts";
@@ -460,6 +463,24 @@ export function readHtmlRenderKeyDown(data: unknown):
   };
 }
 
+const MAX_FORM_STATE_LENGTH = 100_000;
+
+/** The values of the page's form fields, for the same page only. Null asks for the last ones. */
+export function readHtmlRenderFormState(data: unknown): string | null | undefined {
+  if (typeof data !== "object" || data === null) return undefined;
+  const { jsonrpc, method, params } = data as Record<string, unknown>;
+  if (jsonrpc !== "2.0" || method !== FORM_STATE_METHOD) return undefined;
+  if (typeof params !== "object" || params === null) return undefined;
+  const { state } = params as Record<string, unknown>;
+  return state === null || (typeof state === "string" && state.length <= MAX_FORM_STATE_LENGTH)
+    ? state
+    : undefined;
+}
+
+export function htmlRenderRestoreFormStateMessage(state: string) {
+  return { jsonrpc: "2.0", method: RESTORE_FORM_STATE_METHOD, params: { state } } as const;
+}
+
 export interface HtmlRenderShortcut {
   readonly key: string;
   readonly metaKey: boolean;
@@ -506,6 +527,9 @@ function rootRule(theme: HtmlRenderTheme): string {
  * Inject this there and read its messages with `readHtmlRenderImageRequest`.
  */
 export const HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT = `${nativeOpenImage}true;`;
+
+/** The same for form fields; read its messages with `readHtmlRenderFormState`. */
+export const HTML_RENDER_NATIVE_FORM_STATE_SCRIPT = `${nativeFormState}true;`;
 
 // The tag patterns below stop at the next `<` outside a quoted value, so matching stays linear in
 // the length of the document.

@@ -1,7 +1,9 @@
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useNavigation } from "@react-navigation/native";
+import { answerHtmlRenderForm } from "@t3tools/client-runtime/html-render-forms";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
+  HTML_RENDER_NATIVE_FORM_STATE_SCRIPT,
   HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
   htmlRenderFileName,
   htmlRenderFrameHeight,
@@ -46,10 +48,12 @@ export function useHtmlRenderTheme() {
   });
 }
 
+function postToPage(view: WebView<object> | null, message: unknown) {
+  view?.injectJavaScript(`window.postMessage(${JSON.stringify(message)}, "*"); true;`);
+}
+
 function postTheme(view: WebView<object> | null, theme: HtmlRenderTheme) {
-  view?.injectJavaScript(
-    `window.postMessage(${JSON.stringify(htmlRenderThemeMessage(theme))}, "*"); true;`,
-  );
+  postToPage(view, htmlRenderThemeMessage(theme));
 }
 
 const OVERFLOW_MESSAGE_TYPE = "t3-html-render-overflow";
@@ -99,6 +103,8 @@ export function HtmlRenderWebView(props: {
   readonly uri: string;
   readonly title: string;
   readonly nested: boolean;
+  /** Sees every message from the page and returns the one to post back, if any. */
+  readonly onPageMessage?: (message: unknown) => unknown;
   readonly onLoad?: () => void;
   readonly onLoadError?: () => void;
 }) {
@@ -184,11 +190,15 @@ export function HtmlRenderWebView(props: {
         onRenderProcessGone={restart}
         injectedJavaScript={
           props.nested
-            ? OVERFLOW_SCRIPT + HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
+            ? OVERFLOW_SCRIPT +
+              HTML_RENDER_NATIVE_FORM_STATE_SCRIPT +
+              HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
             : HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
         }
         onMessage={(event: WebViewMessageEvent) => {
           const message = parseMessage(event.nativeEvent.data);
+          const reply = props.onPageMessage?.(message);
+          if (reply !== undefined) postToPage(webView.current, reply);
           const image = imagePreviewSource(message);
           if (image !== null) {
             setPreview(image);
@@ -300,6 +310,9 @@ export function ThreadHtmlRender(props: {
             uri={uri}
             title={title}
             nested
+            onPageMessage={(message) =>
+              answerHtmlRenderForm(props.environmentId, attachmentId, message)
+            }
             onLoadError={handleLoadError}
           />
         ) : failed || asset._tag === "Failure" ? (

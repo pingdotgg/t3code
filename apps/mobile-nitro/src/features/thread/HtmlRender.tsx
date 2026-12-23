@@ -1,5 +1,7 @@
+import { answerHtmlRenderForm } from "@t3tools/client-runtime/html-render-forms";
 import type { AssetResource, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
+  HTML_RENDER_NATIVE_FORM_STATE_SCRIPT,
   htmlRenderFileName,
   htmlRenderFrameHeight,
   htmlRenderThemeFragment,
@@ -38,13 +40,15 @@ type Overflow = { readonly x: boolean; readonly y: boolean };
 
 const NO_OVERFLOW: Overflow = { x: false, y: false };
 
-function readOverflowMessage(data: string): Overflow | null {
-  let message: unknown;
+function parseMessage(data: string): unknown {
   try {
-    message = JSON.parse(data);
+    return JSON.parse(data);
   } catch {
     return null;
   }
+}
+
+function readOverflowMessage(message: unknown): Overflow | null {
   return typeof message === "object" &&
     message !== null &&
     "type" in message &&
@@ -74,6 +78,8 @@ function htmlRenderResource(attachmentId: string, title: string) {
 function HtmlRenderFrame(props: {
   readonly uri: string;
   readonly nested: boolean;
+  /** Sees every message from the page and returns the one to post back, if any. */
+  readonly onPageMessage?: (message: unknown) => unknown;
   readonly onLoad: () => void;
   readonly onLoadError?: () => void;
 }) {
@@ -117,7 +123,9 @@ function HtmlRenderFrame(props: {
         opensLinksExternally
         nested={props.nested}
         scrollEnabled={!props.nested || overflow.x || overflow.y}
-        {...(props.nested ? { injectedScript: OVERFLOW_SCRIPT } : {})}
+        {...(props.nested
+          ? { injectedScript: OVERFLOW_SCRIPT + HTML_RENDER_NATIVE_FORM_STATE_SCRIPT }
+          : {})}
         onAttach={(send) => {
           post.current = send;
           return () => {
@@ -133,7 +141,10 @@ function HtmlRenderFrame(props: {
         onLoadError={() => props.onLoadError?.()}
         onTerminate={restart}
         onMessage={(data) => {
-          const next = props.nested ? readOverflowMessage(data) : null;
+          const message = parseMessage(data);
+          const reply = props.onPageMessage?.(message);
+          if (reply !== undefined) post.current?.(reply);
+          const next = props.nested ? readOverflowMessage(message) : null;
           if (next !== null) setOverflow(next);
         }}
       />
@@ -285,6 +296,9 @@ export function TimelineHtmlRender(props: {
             key={page.key}
             uri={page.uri}
             nested
+            onPageMessage={(message) =>
+              answerHtmlRenderForm(props.environmentId, attachmentId, message)
+            }
             onLoad={page.handleLoad}
             onLoadError={page.handleLoadError}
           />

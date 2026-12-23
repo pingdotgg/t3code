@@ -237,7 +237,7 @@ const savedScrolls = createPositionMemory<FilePreviewScroll>();
 const popoutPosters = new WeakMap<Window, (target: Window, message: unknown) => void>();
 
 /**
- * Preview pages take scroll restores and HTML render shortcuts only from their parent (see
+ * Preview pages take scroll restores, form restores and HTML render shortcuts only from their parent (see
  * FILE_PREVIEW_SCROLL_SCRIPT, which older servers also inject, and the HTML render bootstrap), and a
  * message's source is the window whose code sent it. A pop-out runs no code of its own, so it gets a
  * one-line script that posts for this page.
@@ -371,6 +371,8 @@ export function HtmlRenderDocument(props: {
   readonly onUnhandledEscape?: () => void;
   /** Keeps the page's scrollIntoView calls from scrolling the host, for frames inline in the chat. */
   readonly containScroll?: boolean | undefined;
+  /** Sees every message from the page and returns the one to post back, if any. */
+  readonly onPageMessage?: ((data: unknown) => unknown) | undefined;
   /** Reports fullscreen changes so virtualized rows can stay mounted. */
   readonly onFullscreenChange?: ((fullscreen: boolean) => void) | undefined;
 }) {
@@ -491,6 +493,10 @@ export function HtmlRenderDocument(props: {
       report("hasHeight");
       props.onContentHeight?.(followHeight(size.height, event.timeStamp), size);
       return;
+    }
+    const reply = props.onPageMessage?.(event.data);
+    if (reply !== undefined && frame.contentWindow !== null) {
+      postMessageFrom(frame.ownerDocument.defaultView ?? window, frame.contentWindow, reply);
     }
     if (frame.ownerDocument.activeElement !== frame) return;
     const key = readHtmlRenderKeyDown(event.data);

@@ -6,6 +6,10 @@ export const SHORTCUTS_METHOD = "t3/notifications/shortcuts";
 export const KEY_DOWN_METHOD = "t3/notifications/keydown";
 export const OPEN_IMAGE_METHOD = "t3/notifications/open-image";
 
+// `state` is null when the page has just loaded and asks for what it last reported.
+export const FORM_STATE_METHOD = "t3/notifications/form-state";
+export const RESTORE_FORM_STATE_METHOD = "t3/html-render/restore-form-state";
+
 export const THEME_FRAGMENT_KEY = "t3-theme";
 
 export const CONTAIN_SCROLL_FRAGMENT_KEY = "t3-contain-scroll";
