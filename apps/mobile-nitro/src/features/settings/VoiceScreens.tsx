@@ -1012,7 +1012,9 @@ export function VoiceAdvancedScreen() {
         <ToggleRow
           title={m(msg("Pause media while dictating"))}
           description={m(
-            msg("Pause music and videos while the microphone is on, then resume them."),
+            msg(
+              "Pause music and videos while the microphone is on. The player decides whether to resume.",
+            ),
           )}
           value={preferences.voicePauseMedia}
           disabled={!preferencesLoaded}

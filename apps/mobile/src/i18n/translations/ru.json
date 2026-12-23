@@ -2120,7 +2120,7 @@
   "488fc9e2bd5323f0": ["Скачать ", ["model"]],
   "62f9788402a6a6eb": "Voice input uses the first connected microphone in this list. Tap a row to reorder it. A wired or Bluetooth microphone is added by name when detected or used; swipe left on a named microphone to forget it.",
   "4e85a11ace639888": "Detect connected microphones",
-  "63682b53a9fea07d": "Приостанавливает музыку и видео, пока включён микрофон, а затем возобновляет их.",
+  "bef546b82eab5ef1": "Приостанавливает музыку и видео, пока включён микрофон. Возобновлять ли их, решает плеер.",
   "9eb02ae37e08e478": [["provider"], " больше не предлагает ", ["model"], ". Диктовка выключена, пока вы не выберете другую модель."],
   "3dd684fce2f7fd48": "Поиск моделей расшифровки",
   "03d9a1d805e28e75": "No transcription model matches.",

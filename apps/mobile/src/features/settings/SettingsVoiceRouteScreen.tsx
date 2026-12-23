@@ -506,7 +506,7 @@ export function SettingsVoiceAdvancedRouteScreen() {
           <SettingsSection>
             <SettingsSwitchRow
               label={gt`Pause media while dictating`}
-              subtitle={gt`Pause music and videos while the microphone is on, then resume them.`}
+              subtitle={gt`Pause music and videos while the microphone is on. The player decides whether to resume.`}
               value={
                 AsyncResult.isSuccess(preferencesResult) &&
                 preferencesResult.value.voicePauseMedia === true

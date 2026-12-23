@@ -2118,7 +2118,7 @@
   "488fc9e2bd5323f0": [["model"], " をダウンロード"],
   "62f9788402a6a6eb": "Voice input uses the first connected microphone in this list. Tap a row to reorder it. A wired or Bluetooth microphone is added by name when detected or used; swipe left on a named microphone to forget it.",
   "4e85a11ace639888": "Detect connected microphones",
-  "63682b53a9fea07d": "マイクがオンの間は音楽と動画を一時停止し、終わると再開します。",
+  "bef546b82eab5ef1": "マイクがオンの間は音楽と動画を一時停止します。再開するかどうかはプレーヤーによります。",
   "9eb02ae37e08e478": [["provider"], " の一覧に ", ["model"], " がなくなりました。別のモデルを選ぶまで音声入力はオフのままです。"],
   "3dd684fce2f7fd48": "文字起こしモデルを検索",
   "03d9a1d805e28e75": "No transcription model matches.",
