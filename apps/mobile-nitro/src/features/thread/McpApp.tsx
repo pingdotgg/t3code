@@ -352,12 +352,15 @@ export function McpAppFrame(props: {
       hostContext,
       callTool: async ({ name, arguments: args }) => {
         const { environmentId, input } = scope();
-        const info = await run(mcpAppEnvironment.toolInfo, {
-          environmentId,
-          input: { ...input, name },
-        });
-        requireCurrentDocument();
-        const call = await reviews.authorize(name, args, info, () =>
+        const lookup = async () => {
+          const info = await run(mcpAppEnvironment.toolInfo, {
+            environmentId,
+            input: { ...input, name },
+          });
+          requireCurrentDocument();
+          return info;
+        };
+        const call = await reviews.authorize(name, args, lookup, (info) =>
           confirm(
             mNow(msg`Allow ${{ server: app.server }} to run ${{ tool: info.title ?? name }}?`),
             JSON.stringify(args, null, 2),

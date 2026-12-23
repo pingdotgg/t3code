@@ -45,7 +45,7 @@ export type McpAppToolReview = {
   readonly allowed: { readonly title: string; readonly revoke: () => void } | undefined;
 };
 
-type ToolDecision = "confirmed" | "reused" | "declined" | "replaced";
+type ToolDecision = "confirmed" | "reused" | "declined";
 
 type Grant = { readonly name: string; readonly title: string };
 
@@ -137,12 +137,6 @@ export function createToolReviews() {
             else publish();
           },
         };
-        // Waiting calls hold the host's request slots. Keep the one on screen, which may be
-        // open for review, and only the newest call to each tool behind it.
-        const [, ...waiting] = pending.keys();
-        for (const older of waiting) {
-          if (sameTool(older, request)) settle(older, "replaced");
-        }
         pending.set(request, resolve);
         if (pending.size === 1) publish();
       });
@@ -151,21 +145,23 @@ export function createToolReviews() {
       async authorize(
         name: string,
         args: Record<string, unknown>,
-        info: McpAppToolInfo,
-        confirm: () => Promise<boolean>,
+        lookup: () => Promise<McpAppToolInfo>,
+        confirm: (info: McpAppToolInfo) => Promise<boolean>,
       ) {
+        // The chat can move to another conversation during the lookup, whose approval is not this call's.
+        const askedBy = cardKey(readCard());
+        const info = await lookup();
         if (!info.callable)
           throw new McpAppHostRefusal({ message: "This app cannot call that tool." });
         const call = { name, arguments: args };
         if (info.readOnly) return call;
         const title = info.title ?? name;
         if (info.canApproveRepeats === true) {
-          const decision = await review(name, title, args);
+          const decision =
+            cardKey(readCard()) === askedBy ? await review(name, title, args) : "declined";
           if (decision === "confirmed") return call;
           if (decision === "reused") return { ...call, repeatApprovalTitle: title };
-          if (decision === "replaced")
-            throw new McpAppHostRefusal({ message: "Replaced by a newer request." });
-        } else if (await confirm()) {
+        } else if (await confirm(info)) {
           return call;
         }
         throw new McpAppHostRefusal({ message: "Declined by the user." });

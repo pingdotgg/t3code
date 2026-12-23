@@ -396,12 +396,15 @@ export function McpAppFrame(props: {
       hostContext,
       callTool: async ({ name, arguments: args }) => {
         const { environmentId, input } = scope();
-        const info = await readLive().toolInfo({ environmentId, input: { ...input, name } });
-        requireCurrentDocument();
-        if (info._tag !== "Success") throw commandFailure(info);
-        const call = await reviews.authorize(name, args, info.value, () =>
+        const lookup = async () => {
+          const info = await readLive().toolInfo({ environmentId, input: { ...input, name } });
+          requireCurrentDocument();
+          if (info._tag !== "Success") throw commandFailure(info);
+          return info.value;
+        };
+        const call = await reviews.authorize(name, args, lookup, (info) =>
           ask(
-            `${m(msg`Allow ${{ server: app.server }} to run ${{ tool: info.value.title ?? name }}?`)}\n${JSON.stringify(args, null, 2)}`,
+            `${m(msg`Allow ${{ server: app.server }} to run ${{ tool: info.title ?? name }}?`)}\n${JSON.stringify(args, null, 2)}`,
           ),
         );
         requireCurrentDocument();
@@ -540,11 +543,13 @@ export function McpAppFrame(props: {
     };
   });
 
+  // Inline controls sit above the frame and leave its reported size alone.
+  const fullscreenReview = displayMode === "fullscreen" ? review : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes context to the iframe, including the space left below the full-screen review controls
   useEffect(() => {
     hostRef.current?.updateHostContext();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Context changes trigger a resend.
-  }, [theme, width, displayMode, toolDefinition, review]);
+  }, [theme, width, displayMode, toolDefinition, fullscreenReview]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the frame stays mounted between a thread and its fork, whose approvals live outside React
   useEffect(() => {

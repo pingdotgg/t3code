@@ -337,12 +337,15 @@ export function ThreadMcpApp(props: {
       hostContext,
       callTool: async ({ name, arguments: args }) => {
         const { environmentId, input } = scope();
-        const info = await latest.current.toolInfo({ environmentId, input: { ...input, name } });
-        requireCurrentDocument();
-        if (info._tag !== "Success") throw commandFailure(info);
-        const call = await reviews.authorize(name, args, info.value, () =>
+        const lookup = async () => {
+          const info = await latest.current.toolInfo({ environmentId, input: { ...input, name } });
+          requireCurrentDocument();
+          if (info._tag !== "Success") throw commandFailure(info);
+          return info.value;
+        };
+        const call = await reviews.authorize(name, args, lookup, (info) =>
           confirm(
-            m(msg`Allow ${{ server: app.server }} to run ${{ tool: info.value.title ?? name }}?`),
+            m(msg`Allow ${{ server: app.server }} to run ${{ tool: info.title ?? name }}?`),
             JSON.stringify(args, null, 2),
             m(msg({ context: "verb, confirm button" })`Allow`),
             m,

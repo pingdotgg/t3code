@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { EnvironmentId, type McpAppToolInfo, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { createToolReviews, type McpAppToolReview } from "./mcpApps.ts";
@@ -29,11 +29,14 @@ function openCard(attach: ReturnType<typeof createToolReviews>, conversation = "
       shows.conversation = next;
       reviews.syncCard();
     },
-    save: (session: string, info: Parameters<typeof reviews.authorize>[2] = SAVE) =>
-      reviews.authorize("save", { session }, info, confirm),
+    save: (session: string, info: McpAppToolInfo | Promise<McpAppToolInfo> = SAVE) =>
+      reviews.authorize("save", { session }, async () => info, confirm),
   };
 }
 
+const lookedUp = async () => {
+  for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+};
 const fresh = (session: string) => ({ name: "save", arguments: { session } });
 const reused = (session: string) => ({ ...fresh(session), repeatApprovalTitle: "Save view" });
 
@@ -42,12 +45,14 @@ describe("MCP app tool reviews", () => {
     const attach = createToolReviews();
     const first = openCard(attach);
     const save = first.save("a");
+    await lookedUp();
     expect(first.shown.review?.request?.args).toEqual({ session: "a" });
     first.shown.review?.request?.respond("repeat");
     await expect(save).resolves.toEqual(fresh("a"));
     await expect(first.save("b")).resolves.toEqual(reused("b"));
 
     const renamed = first.save("b", { ...SAVE, title: "Publish" });
+    await lookedUp();
     first.shown.review?.request?.respond("deny");
     await expect(renamed).rejects.toThrow("Declined by the user.");
     first.dispose();
@@ -59,42 +64,49 @@ describe("MCP app tool reviews", () => {
     reopened.moveTo("fork");
     expect(reopened.shown.review).toBeNull();
     const forked = reopened.save("a");
+    await lookedUp();
     reopened.shown.review?.request?.respond("once");
     await expect(forked).resolves.toEqual(fresh("a"));
     // A request left waiting in the fork must not run on the thread's approval.
     const left = reopened.save("b");
+    await lookedUp();
     reopened.moveTo("thread");
     await expect(left).rejects.toThrow("Declined by the user.");
     expect(reopened.shown.review?.allowed?.title).toBe("Save view");
+
+    // Nor may one whose tool lookup was still running when the chat moved.
+    reopened.moveTo("fork");
+    const lookup = Promise.withResolvers<McpAppToolInfo>();
+    const late = reopened.save("c", lookup.promise);
+    reopened.moveTo("thread");
+    lookup.resolve(SAVE);
+    await expect(late).rejects.toThrow("Declined by the user.");
 
     // The same card can be mounted twice, inline and full screen.
     const mirror = openCard(attach);
     mirror.shown.review?.allowed?.revoke();
     expect(reopened.shown.review).toBeNull();
     const revoked = reopened.save("a");
+    await lookedUp();
     expect(reopened.shown.review?.request).toBeDefined();
     reopened.dispose();
     await expect(revoked).rejects.toThrow("Declined by the user.");
     expect(reopened.confirm).not.toHaveBeenCalled();
   });
 
-  it("keeps only the shown and the newest save waiting, so edits cannot fill the host's request slots", async () => {
+  it("shows every waiting write for its own decision, and runs them all once repeats are allowed", async () => {
     const card = openCard(createToolReviews());
-    const shown = card.save("0");
-    const replaced = Promise.allSettled(
-      Array.from({ length: 16 }, (_, n) => card.save(`${n + 1}`)),
-    );
-    const newest = card.save("newest");
-    for (const save of await replaced) {
-      expect(save).toMatchObject({
-        status: "rejected",
-        reason: { message: "Replaced by a newer request." },
-      });
-    }
-    expect(card.shown.review?.request?.args).toEqual({ session: "0" });
+    const writes = ["a", "b", "c", "d"].map((record) => card.save(record));
+    await lookedUp();
+    card.shown.review?.request?.respond("once");
+    expect(card.shown.review?.request?.args).toEqual({ session: "b" });
     card.shown.review?.request?.respond("repeat");
-    await expect(shown).resolves.toEqual(fresh("0"));
-    await expect(newest).resolves.toEqual(reused("newest"));
+    await expect(Promise.all(writes)).resolves.toEqual([
+      fresh("a"),
+      fresh("b"),
+      reused("c"),
+      reused("d"),
+    ]);
   });
 
   it("confirms every write the server does not offer repeats for", async () => {
