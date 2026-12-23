@@ -19,7 +19,9 @@ import {
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
+import { combinedAuthOutput } from "@t3tools/source-control-core/server/discovery";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
+import { parseGitLabAuthStatusHosts } from "./gitLabAuthStatus.ts";
 import {
   decodeGitLabMergeRequestJson,
   decodeGitLabMergeRequestListJson,
@@ -29,6 +31,8 @@ import {
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+// glab itself gives a host that does not answer or rate-limits it 30 seconds before it prints.
+const AUTH_STATUS_TIMEOUT_MS = 60_000;
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
 // GitLab allows ~1M-character descriptions; glab's JSON escaping (`\u003c`) can grow one sixfold.
 const MERGE_REQUEST_LIST_MAX_BYTES = 8_000_000;
@@ -330,6 +334,8 @@ export class GitLabCli extends Context.Service<
     readonly getRepositoryCloneUrls: (input: {
       readonly cwd: string;
       readonly repository: string;
+      /** Set for a merge request's repository, which glab looks up on the checkout's host. */
+      readonly host?: string;
     }) => Effect.Effect<GitLabRepositoryCloneUrls, GitLabCliError>;
 
     readonly createRepository: (input: {
@@ -506,6 +512,9 @@ export const WITHOUT_ENVIRONMENT_TOKEN = Object.fromEntries(
   ENVIRONMENT_TOKEN_VARIABLES.map((name) => [name, ""]),
 );
 
+/** Each names glab's default host, which then is the user's own choice. */
+const DEFAULT_HOST_VARIABLES = ["GITLAB_HOST", "GITLAB_URI", "GL_HOST"] as const;
+
 export const hasEnvironmentToken = (environment: NodeJS.ProcessEnv) =>
   ENVIRONMENT_TOKEN_VARIABLES.some((name) => environment[name]?.trim());
 
@@ -528,7 +537,7 @@ export const make = Effect.gen(function* () {
   const defaultHostname = defaultGitLabHost.replace(/:\d+$/, "");
 
   // With no host named, glab picks one from the checkout's remotes.
-  const checkoutHasOtherHost = (cwd: string) =>
+  const checkoutHasRemote = (cwd: string, matches: (hostname: string) => boolean) =>
     process
       .run({
         operation: "GitLabCli.remotes",
@@ -541,7 +550,7 @@ export const make = Effect.gen(function* () {
         Effect.map((result) =>
           result.stdout.split("\n").some((line) => {
             const remote = parseGitRemoteHost(line.trim().split(/\s+/)[1] ?? "");
-            return remote !== null && remote.hostname !== defaultHostname;
+            return remote !== null && matches(remote.hostname);
           }),
         ),
         Effect.orElseSucceed(() => true),
@@ -556,7 +565,8 @@ export const make = Effect.gen(function* () {
     const withholdToken =
       namedHosts.length > 0
         ? namedHosts.some((host) => hostOf(host) !== defaultGitLabHost)
-        : hasEnvironmentToken(environment) && (yield* checkoutHasOtherHost(input.cwd));
+        : hasEnvironmentToken(environment) &&
+          (yield* checkoutHasRemote(input.cwd, (hostname) => hostname !== defaultHostname));
     return yield* process
       .run({
         operation: "GitLabCli.execute",
@@ -584,6 +594,47 @@ export const make = Effect.gen(function* () {
         error,
       ),
     );
+
+  const configuredLogins = (cwd: string) =>
+    process
+      .run({
+        operation: "GitLabCli.configuredLogins",
+        command: "glab",
+        args: ["auth", "status"],
+        cwd,
+        allowNonZeroExit: true,
+        timeoutMs: AUTH_STATUS_TIMEOUT_MS,
+      })
+      .pipe(
+        Effect.map((status) =>
+          parseGitLabAuthStatusHosts(combinedAuthOutput(status)).filter((entry) => entry.hasLogin),
+        ),
+        Effect.mapError((error) =>
+          GitLabCliCommandError.fromVcsError({ operation: "execute", command: "glab", cwd }, error),
+        ),
+      );
+
+  // glab sends a path with no host to gitlab.com even when its only login is on another server.
+  // A failed probe fails the lookup: gitlab.com can have an unrelated project at the same path.
+  const onlySignedInHost = Effect.fn("GitLabCli.onlySignedInHost")(function* (cwd: string) {
+    if (
+      hasEnvironmentToken(environment) ||
+      DEFAULT_HOST_VARIABLES.some((name) => environment[name]?.trim()) ||
+      (yield* checkoutHasRemote(cwd, (hostname) => /(?:^|\.)gitlab\.com$/.test(hostname)))
+    )
+      return undefined;
+    const config = (...args: ReadonlyArray<string>) =>
+      execute({ cwd, args: ["config", "get", ...args] }).pipe(
+        Effect.map((result) => result.stdout.trim()),
+      );
+    if (hostOf((yield* config("host")) || "gitlab.com") !== "gitlab.com") return undefined;
+    // `glab auth status` waits on every host, so a gitlab.com login is ruled out locally first.
+    // glab answers a host it has no login for with a top-level `token`.
+    const token = yield* config("token", "--host", "gitlab.com");
+    if (token !== "" && token !== (yield* config("token"))) return undefined;
+    const logins = yield* configuredLogins(cwd);
+    return logins.length === 1 ? logins[0]?.configuredHost : undefined;
+  });
 
   const executeMergeRequest = (input: {
     readonly cwd: string;
@@ -734,10 +785,13 @@ export const make = Effect.gen(function* () {
         ),
       );
     }),
-    getRepositoryCloneUrls: Effect.fn("GitLabCli.getRepositoryCloneUrls")(function (input) {
+    getRepositoryCloneUrls: Effect.fn("GitLabCli.getRepositoryCloneUrls")(function* (input) {
       const { host, projectPath } = parseRepositoryLookup(input.repository);
-      return execute({
+      const signedInHost =
+        host === null && input.host === undefined ? yield* onlySignedInHost(input.cwd) : undefined;
+      return yield* execute({
         cwd: input.cwd,
+        host: signedInHost,
         ...(host === null ? {} : { callerNamedHost: host }),
         args: [
           "api",
