@@ -127,7 +127,7 @@ const RepositorySection = memo(function RepositorySection(props: {
                   "aria-controls": expanded ? bodyId : undefined,
                   onClick: () => props.onToggle(props.sectionKey),
                 }
-              : { render: <div /> })}
+              : { render: <div tabIndex={0} /> })}
           />
         }
         label={
