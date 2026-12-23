@@ -128,6 +128,27 @@ describe("T3 device instructions", () => {
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
   });
 
+  it("keep a short request when an ACP agent's compaction cuts the message to a prefix", () => {
+    // Longest prefix seen per user message in an Antigravity checkpoint; a fuller one keeps less.
+    const retainedBytes = 3_639;
+    const wrapped = t3AcpPromptWithInstructions({
+      prompt: "Keep SENTINEL_A in the output",
+      state: {
+        interactionMode: "default",
+        hasT3Mcp: true,
+        hasDeviceTools: false,
+        hasBrowserTools: false,
+      },
+    });
+    const retained = new TextDecoder().decode(
+      new TextEncoder().encode(wrapped).slice(0, retainedBytes),
+    );
+    assert.isTrue(
+      retained.includes("Keep SENTINEL_A in the output"),
+      "the retained prefix lost the user's request",
+    );
+  });
+
   it("strips echoed T3 prompt-instruction envelopes without mangling normal prose", () => {
     const wrappedAcp = t3AcpPromptWithInstructions({
       prompt: "PR #123 checks failed.\nPlease fix them.",
