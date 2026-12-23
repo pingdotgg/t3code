@@ -749,7 +749,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch?.[
           approval ? "awaitingApproval" : "owedChecks"
         ],
-        approval ? [runUrl] : ["test"],
+        approval ? [`${runUrl} test`] : ["test"],
       );
       // The fresh reactor reloads the nonempty obligation from the persisted watch.
       const restarted = yield* PullRequestWatchReactor.makeFromSource.pipe(Effect.provide(host));
@@ -773,7 +773,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch?.[
           approval ? "awaitingApproval" : "owedChecks"
         ],
-        approval ? [runUrl] : ["test"],
+        approval ? [`${runUrl} test`] : ["test"],
       );
       remainingStatus = "success";
       yield* TestClock.adjust("10 minutes");
