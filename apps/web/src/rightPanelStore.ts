@@ -696,7 +696,7 @@ function movedPanel(
       ...there.surfaces.filter((surface) => !surfaces.some(({ id }) => id === surface.id)),
     ],
     activeSurfaceId: activeSurfaceId ?? there.activeSurfaceId ?? surfaces[0]?.id ?? null,
-    isOpen: surfaces.length > 0 ? current.isOpen : there.isOpen,
+    isOpen: there.isOpen || (current.isOpen && surfaces.length > 0),
     // A maximized panel whose tab stayed behind would hide the chat behind another one.
     ...(maximized && activeSurfaceId !== null ? { maximized } : {}),
   };

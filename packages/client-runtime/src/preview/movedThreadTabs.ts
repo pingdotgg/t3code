@@ -44,7 +44,10 @@ export function watchedTabContinues(
   );
 }
 
-/** Opens the browser tabs of a moved thread again where it continues, and closes them here. */
+/**
+ * Opens the browser tabs of a moved thread again where it continues, and closes them here. Settles
+ * once they are open.
+ */
 export async function continueWatchedTabs(input: {
   readonly from: ScopedThreadRef;
   readonly to: ScopedThreadRef;
@@ -78,7 +81,7 @@ export async function continueWatchedTabs(input: {
       },
     });
     if (!opened) continue;
-    await input.close({
+    void input.close({
       environmentId: from.environmentId,
       input: { threadId: from.threadId, tabId: tab.tabId },
     });

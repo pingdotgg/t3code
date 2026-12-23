@@ -345,7 +345,9 @@ export function startMovedThreadPanels(): () => void {
     move: (from, to) => {
       const fromKey = scopedThreadKey(from);
       if (moved.has(fromKey)) return;
-      moved.add(fromKey);
+      // Until its tabs are known, they still have to come along once they are.
+      const { listLoaded, sessions } = readThreadPreviewState(from);
+      if (listLoaded || Object.keys(sessions).length > 0) moved.add(fromKey);
       void moveThreadPanels(from, to);
     },
   });
