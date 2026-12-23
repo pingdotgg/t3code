@@ -11,6 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 import * as RelayConfiguration from "../Config.ts";
+import * as ClerkHttpClient from "./ClerkHttpClient.ts";
 
 export class IdentityProviderError extends Schema.TaggedError<IdentityProviderError>()(
   "IdentityProviderError",
@@ -44,8 +45,6 @@ export class IdentityProvider extends Context.Service<
   }
 >()("t3code-relay/auth/IdentityProvider") {}
 
-const CLERK_API_URL = "https://api.clerk.com";
-const CLERK_API_VERSION = "2026-05-12";
 const KEY_SET_TTL_MS = 5 * 60_000;
 const UNKNOWN_KEY_REFETCH_MS = 30_000;
 const CLOCK_TOLERANCE_MS = 5_000;
@@ -108,16 +107,7 @@ export function __resetKeySetCacheForTest(): void {
 const makeClerk = Effect.gen(function* () {
   const config = yield* RelayConfiguration.RelayConfiguration;
   const signature = yield* Signature.Signature;
-  const clerk = (yield* HttpClient.HttpClient).pipe(
-    HttpClient.mapRequest((request) =>
-      request.pipe(
-        HttpClientRequest.prependUrl(CLERK_API_URL),
-        HttpClientRequest.bearerToken(config.clerkSecretKey),
-        HttpClientRequest.setHeader("clerk-api-version", CLERK_API_VERSION),
-        HttpClientRequest.acceptJson,
-      ),
-    ),
-    HttpClient.filterStatusOk,
+  const clerk = (yield* ClerkHttpClient.ClerkHttpClient).pipe(
     HttpClient.retryTransient({ times: 2 }),
   );
 

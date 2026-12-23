@@ -33,6 +33,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import RelayStack from "../alchemy.run.ts";
+import * as ClerkHttpClient from "../src/auth/ClerkHttpClient.ts";
 import * as PreviewTunnelSweep from "../src/previewTunnelSweep.ts";
 import * as Crypto from "../testkit/story/Crypto.ts";
 
@@ -95,19 +96,8 @@ const clerkFrontendApiUrl = (publishableKey: string): string | null => {
   return decoded.length > 0 ? `https://${decoded}` : null;
 };
 
-const makeClerkApi = Effect.fn("LiveStage.makeClerkApi")(function* (
-  secretKey: Redacted.Redacted<string>,
-) {
-  const clerk = (yield* HttpClient.HttpClient).pipe(
-    HttpClient.mapRequest((request) =>
-      request.pipe(
-        HttpClientRequest.prependUrl("https://api.clerk.com/v1"),
-        HttpClientRequest.bearerToken(secretKey),
-        HttpClientRequest.setHeader("clerk-api-version", "2026-05-12"),
-      ),
-    ),
-    HttpClient.filterStatusOk,
-  );
+const makeClerkApi = Effect.gen(function* () {
+  const clerk = yield* ClerkHttpClient.ClerkHttpClient;
   const post = <A>(path: string, body: unknown, schema: Schema.Codec<A, unknown>) =>
     HttpClientRequest.post(path).pipe(
       HttpClientRequest.bodyJson(body),
@@ -119,20 +109,20 @@ const makeClerkApi = Effect.fn("LiveStage.makeClerkApi")(function* (
 
   return {
     createUser: (email: string) =>
-      post("/users", { email_address: [email], skip_password_requirement: true }, WithId),
-    deleteUser: (userId: string) => clerk.del(`/users/${userId}`).pipe(Effect.ignore),
+      post("/v1/users", { email_address: [email], skip_password_requirement: true }, WithId),
+    deleteUser: (userId: string) => clerk.del(`/v1/users/${userId}`).pipe(Effect.ignore),
     createSignInToken: (userId: string) =>
       post(
-        "/sign_in_tokens",
+        "/v1/sign_in_tokens",
         { user_id: userId, expires_in_seconds: 60 },
         Schema.Struct({ token: Schema.String }),
       ),
-    createSession: (userId: string) => post("/sessions", { user_id: userId }, WithId),
+    createSession: (userId: string) => post("/v1/sessions", { user_id: userId }, WithId),
     revokeSession: (sessionId: string) =>
-      post(`/sessions/${sessionId}/revoke`, {}, Schema.Unknown).pipe(Effect.ignoreCause),
+      post(`/v1/sessions/${sessionId}/revoke`, {}, Schema.Unknown).pipe(Effect.ignoreCause),
     getToken: (sessionId: string, template: Option.Option<string>) =>
       post(
-        `/sessions/${sessionId}/tokens${Option.match(template, { onNone: () => "", onSome: (name) => `/${name}` })}`,
+        `/v1/sessions/${sessionId}/tokens${Option.match(template, { onNone: () => "", onSome: (name) => `/${name}` })}`,
         {},
         Schema.Struct({ jwt: Schema.String }),
       ),
@@ -153,7 +143,12 @@ const acquireLiveClerkSession = Effect.fn("LiveStage.acquireLiveClerkSession")(f
   }
   const rawSecretKey = Redacted.value(secretKey.value).trim();
   const isLiveClerk = rawSecretKey.startsWith("sk_live_");
-  const clerk = yield* makeClerkApi(Redacted.make(rawSecretKey));
+  const clerk = yield* makeClerkApi.pipe(
+    Effect.provideServiceEffect(
+      ClerkHttpClient.ClerkHttpClient,
+      ClerkHttpClient.make(Redacted.make(rawSecretKey)),
+    ),
+  );
   const existingUserId = yield* optionalTrimmed("RELAY_LIVE_CLERK_USER_ID");
   const template = yield* optionalTrimmed("RELAY_LIVE_CLERK_JWT_TEMPLATE");
   const resolvedTemplate = Option.isSome(template)

@@ -9,6 +9,7 @@ import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as RelayConfiguration from "../Config.ts";
+import * as ClerkHttpClient from "./ClerkHttpClient.ts";
 import * as IdentityProvider from "./IdentityProvider.ts";
 
 const NOW = 1_800_000_000;
@@ -58,6 +59,7 @@ const makeClerk = Effect.fnUntraced(function* () {
     responses: {} as Record<string, object>,
   };
   const layer = IdentityProvider.layerClerk.pipe(
+    Layer.provide(ClerkHttpClient.layer),
     Layer.provide(
       RelayConfiguration.layer(
         RelayConfiguration.RelayConfiguration.of({

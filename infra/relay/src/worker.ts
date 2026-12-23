@@ -18,6 +18,7 @@ import * as ApnsDeliveryQueue from "./agentActivity/ApnsDeliveryQueue.ts";
 import * as FcmDeliveryQueueConsumer from "./agentActivity/FcmDeliveryQueueConsumer.ts";
 import * as FcmDeliveryQueueSender from "./agentActivity/FcmDeliveryQueueSender.ts";
 import { CloudMintKeyPair } from "./auth/CloudMintKeyPair.ts";
+import * as ClerkHttpClient from "./auth/ClerkHttpClient.ts";
 import * as IdentityProvider from "./auth/IdentityProvider.ts";
 import * as CloudflareApiPause from "./environments/CloudflareApiPause.ts";
 import * as RelayConfiguration from "./Config.ts";
@@ -365,7 +366,10 @@ export const layer = Api.make(
         ),
       ),
       Layer.provideMerge(
-        IdentityProvider.layerClerk.pipe(Layer.provide(RelayRuntime.layerWebcrypto)),
+        IdentityProvider.layerClerk.pipe(
+          Layer.provide(ClerkHttpClient.layer),
+          Layer.provide(RelayRuntime.layerWebcrypto),
+        ),
       ),
       Layer.provideMerge(layerDb),
       Layer.provideMerge(layerConfig),
