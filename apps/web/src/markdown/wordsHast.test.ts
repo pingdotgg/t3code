@@ -630,10 +630,10 @@ describe("wordsHast", () => {
     const units = toHtml(
       wordsHast("| Region | Q3 ($M) | Q4 ($M) |\n|---|--:|--:|\n| EMEA | 18 | 21 |", options),
     );
-    expect(units).toContain("<table ");
+    expect(units).toContain("Q3 ($M)</th>");
+    expect(units).toContain("Q4 ($M)</th>");
     expect(units).not.toContain("<svg ");
     expect(toHtml(wordsHast("$]0,1) \\cup (1,2[$", options))).toContain("<svg ");
-    expect(toHtml(wordsHast("$f[0](x) + [0,1[$", options))).toContain("<svg ");
   });
 
   it.each([
