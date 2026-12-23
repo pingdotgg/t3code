@@ -8,6 +8,7 @@ const { Slot, created } = vi.hoisted(() => ({
   Slot: ({ children }: { children?: ReactNode }) => children,
   created: {
     share: undefined as ThreadGuestShare | null | undefined,
+    sequence: 0,
     updatedAt: "1970-01-01T00:00:00.000Z",
     command: vi.fn(),
   },
@@ -49,6 +50,11 @@ vi.mock("../../state/server", () => ({
 vi.mock("../../state/threads", () => ({
   environmentThreadDetails: {
     threadAtom: () => ({ value: "thread" }),
+    sequenceAtom: () => ({
+      get value() {
+        return created.sequence;
+      },
+    }),
     statusAtom: () => ({ value: "ready" }),
     errorAtom: () => ({ value: null }),
   },
@@ -115,7 +121,7 @@ it.each(["expired", "stopped", "redeemed", "filled", "replaced"] as const)(
   "hides a created link after it is %s, while keeping it through projection catch-up",
   async (change) => {
     created.share = undefined;
-    created.updatedAt = "1970-01-01T00:00:00.000Z";
+    created.sequence = 1;
     const share: ThreadGuestShare = {
       id: GuestShareId.make("created"),
       host: "env.t3.test",
@@ -127,7 +133,12 @@ it.each(["expired", "stopped", "redeemed", "filled", "replaced"] as const)(
       ...(change === "replaced" ? { guestCount: { joined: 0, limit: null } } : {}),
     };
     const url = "https://env.t3.test/guest#invite";
-    created.command.mockResolvedValue({ _tag: "Success", value: { url, share } });
+    const legacy = change === "redeemed";
+    created.updatedAt = legacy ? "1970-01-01T00:00:00.000Z" : share.createdAt;
+    created.command.mockResolvedValue({
+      _tag: "Success",
+      value: { url, share, ...(legacy ? {} : { sequence: 2 }) },
+    });
     vi.useFakeTimers();
     vi.setSystemTime(0);
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -168,6 +179,7 @@ it.each(["expired", "stopped", "redeemed", "filled", "replaced"] as const)(
       });
       expect(container.textContent).toContain(url);
       created.share = share;
+      created.sequence = 2;
       created.updatedAt = share.createdAt;
       await act(renderSheet);
       expect(container.textContent).toContain(url);
@@ -175,7 +187,7 @@ it.each(["expired", "stopped", "redeemed", "filled", "replaced"] as const)(
       if (change === "expired") {
         await act(() => vi.advanceTimersByTimeAsync(1000));
       } else {
-        created.updatedAt = "1970-01-01T00:00:00.200Z";
+        created.sequence = 3;
         if (change === "filled") {
           created.share = { ...share, guestCount: { joined: 1, limit: 2 } };
           await act(renderSheet);

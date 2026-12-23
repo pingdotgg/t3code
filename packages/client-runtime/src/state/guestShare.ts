@@ -24,17 +24,19 @@ export type GuestShareCreateState =
 export function visibleGuestLink(
   state: GuestShareCreateState,
   thread: OrchestrationV2AppThread | undefined,
-  options: { readonly deleted: boolean; readonly expired: boolean },
+  options: { readonly deleted: boolean; readonly expired: boolean; readonly sequence: number },
 ): GuestShareCreateResult | null {
   if (state.status !== "created" || options.deleted || options.expired) return null;
   const share = thread?.guestShare;
   if (share?.id === state.share.id) {
     return guestShareIsFull(share) ? null : { url: state.url, share };
   }
-  // The creation response can arrive before the thread projection catches up.
-  return !thread || DateTime.toEpochMillis(thread.updatedAt) < Date.parse(state.share.createdAt)
-    ? state
-    : null;
+  // Only older servers need the timestamp fallback. Creation and revocation can share a millisecond.
+  const pending =
+    state.sequence === undefined
+      ? !thread || DateTime.toEpochMillis(thread.updatedAt) < Date.parse(state.share.createdAt)
+      : options.sequence < state.sequence;
+  return pending ? state : null;
 }
 
 export function guestShareCreateInput(

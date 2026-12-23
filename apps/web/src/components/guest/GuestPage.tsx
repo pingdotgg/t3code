@@ -33,7 +33,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
-import { getMessages, msg, T, useGT, useMessages, type Msg } from "gt-react";
+import { getMessages, msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
 
 import { useDeadlinePassed } from "~/hooks/useDeadline";
 import { useNowMinute } from "~/hooks/useNowMinute";
@@ -488,7 +488,12 @@ function GuestThread({
             {title}
           </h1>
           <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
-            {gt`Joined as ${{ guestName }}`}
+            <T>
+              Joined as{" "}
+              <bdi>
+                <Var>{guestName}</Var>
+              </bdi>
+            </T>
           </p>
         </div>
         <ExpiryLabel expiresAt={expiresAt} />

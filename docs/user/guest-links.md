@@ -11,6 +11,8 @@ Share a live thread with one or more guests. Guests see messages and agent activ
 2. Set the **Guest limit** (default **1**) or choose **No limit**, then create and copy the link. Send the same link to everyone you want to invite. The link expires after 24 hours.
 3. Guest messages appear at the end of the thread (**Request** in the sidebar). Choose **Send** to run as a normal turn (in the thread's current permission mode—review text and files first) or **Dismiss**. Only you and the sender see a pending request. Once you send it, everyone in the thread sees the message and the guest's name.
 
+If **Guest limit** and **No limit** are missing, you can still create a link for one guest. Update the host server to invite multiple guests with the same link.
+
 For group links, the thread shows how many guests have joined since you created the link. Leaving doesn’t free a spot. Guests can return in the same session without taking another spot. Joining from another device or after clearing cookies uses a new spot.
 
 Choose **Stop sharing** anytime to revoke immediately. Archiving the thread, generating a new link, or unlinking T3 Connect also ends the link.

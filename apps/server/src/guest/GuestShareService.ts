@@ -424,7 +424,7 @@ const make = Effect.gen(function* () {
     const shareId = GuestShareId.make(base64UrlEncode(yield* random.randomBytes(SHARE_ID_BYTES)));
     const now = yield* DateTime.now;
     const expiresAt = DateTime.formatIso(DateTime.add(now, { milliseconds: GUEST_SHARE_TTL_MS }));
-    yield* orchestrator
+    const { sequence } = yield* orchestrator
       .dispatch({
         type: "thread.guest-share.open",
         commandId: yield* commandId("open"),
@@ -446,7 +446,7 @@ const make = Effect.gen(function* () {
       return yield* new GuestShareCreateError({ reason: "changed" });
     }
     const credential = yield* signInvite(shareId);
-    return { url: `https://${host}/guest#${credential}`, share: thread.guestShare };
+    return { url: `https://${host}/guest#${credential}`, share: thread.guestShare, sequence };
   });
 
   const redeem = Effect.fn("GuestShareService.redeem")(function* (

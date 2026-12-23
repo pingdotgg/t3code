@@ -275,8 +275,9 @@ it.effect("starts a stream with the runs and items already in the thread", () =>
 
 it.effect("redeems only a short invite whose signature and share id are both current", () =>
   Effect.gen(function* () {
-    const { guestShares, credential: replaced } = yield* shareThread;
-    const { url } = yield* guestShares.create({ threadId });
+    const { orchestrator, guestShares, credential: replaced } = yield* shareThread;
+    const { url, sequence } = yield* guestShares.create({ threadId });
+    assert.equal(sequence, yield* orchestrator.getThreadEventSequence(threadId));
     const credential = url.slice(url.indexOf("#") + 1);
     assert.match(credential, /^[\w-]{22}\.[\w-]{22}$/);
 

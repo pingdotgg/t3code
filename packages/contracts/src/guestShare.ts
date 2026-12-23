@@ -94,6 +94,7 @@ export type GuestShareCreateInput = typeof GuestShareCreateInput.Type;
 export const GuestShareCreateResult = Schema.Struct({
   url: TrimmedNonEmptyString,
   share: ThreadGuestShare,
+  sequence: Schema.optionalKey(NonNegativeInt),
 });
 export type GuestShareCreateResult = typeof GuestShareCreateResult.Type;
 

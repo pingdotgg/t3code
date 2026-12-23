@@ -114,7 +114,7 @@ export function ThreadGuestShareScreen() {
       { reportFailure: false },
     );
     if (result._tag === "Success") {
-      setState({ status: "created", url: result.value.url, share: result.value.share });
+      setState({ status: "created", ...result.value });
       return;
     }
     if (isAtomCommandInterrupted(result)) {
@@ -131,7 +131,9 @@ export function ThreadGuestShareScreen() {
   const createdExpired = useDeadlinePassed(
     state.status === "created" ? Date.parse(state.share.expiresAt) : null,
   );
+  const sequence = useAtomValue(environmentThreadDetails.sequenceAtom(threadRef));
   const createdLink = visibleGuestLink(state, thread?.projection.thread, {
+    sequence,
     deleted: threadDeleted,
     expired: createdExpired,
   });
