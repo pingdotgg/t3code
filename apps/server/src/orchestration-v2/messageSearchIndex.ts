@@ -424,7 +424,7 @@ export const createMessageSearchTriggers = Effect.fn("MessageSearchIndex.createT
     // Keep archived, deleted, and departed threads out of FTS5 so they never eat the candidate cap.
     yield* sql`
       CREATE TRIGGER orchestration_v2_message_search_thread_exclude
-      AFTER UPDATE ON orchestration_v2_projection_threads
+      AFTER UPDATE OF deleted_at, archived_at, payload_json ON orchestration_v2_projection_threads
       WHEN NOT (${sql.literal(excludedThreadSql("old"))})
         AND (${sql.literal(excludedThreadSql("new"))})
       BEGIN
@@ -439,7 +439,7 @@ export const createMessageSearchTriggers = Effect.fn("MessageSearchIndex.createT
     `;
     yield* sql`
       CREATE TRIGGER orchestration_v2_message_search_thread_include
-      AFTER UPDATE ON orchestration_v2_projection_threads
+      AFTER UPDATE OF deleted_at, archived_at, payload_json ON orchestration_v2_projection_threads
       WHEN (${sql.literal(excludedThreadSql("old"))})
         AND NOT (${sql.literal(excludedThreadSql("new"))})
       BEGIN
@@ -514,7 +514,7 @@ export const createMessageCjkSearchTriggers = Effect.fn("MessageSearchIndex.crea
     `;
     yield* sql`
       CREATE TRIGGER orchestration_v2_message_cjk_search_thread_exclude
-      AFTER UPDATE ON orchestration_v2_projection_threads
+      AFTER UPDATE OF deleted_at, archived_at, payload_json ON orchestration_v2_projection_threads
       WHEN NOT (${sql.literal(excludedThreadSql("old"))})
         AND (${sql.literal(excludedThreadSql("new"))})
       BEGIN
@@ -529,7 +529,7 @@ export const createMessageCjkSearchTriggers = Effect.fn("MessageSearchIndex.crea
     `;
     yield* sql`
       CREATE TRIGGER orchestration_v2_message_cjk_search_thread_include
-      AFTER UPDATE ON orchestration_v2_projection_threads
+      AFTER UPDATE OF deleted_at, archived_at, payload_json ON orchestration_v2_projection_threads
       WHEN (${sql.literal(excludedThreadSql("old"))})
         AND NOT (${sql.literal(excludedThreadSql("new"))})
       BEGIN
