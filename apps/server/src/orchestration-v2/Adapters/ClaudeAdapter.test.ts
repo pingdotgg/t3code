@@ -3320,6 +3320,36 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
     assert.isFalse(isUnused(copy(inherited, enqueue(notification), enqueue("/compact")), "s1"));
   });
 
+  it("discards a failed copy that only holds Claude's notice that it is a copy", () => {
+    // Recorded from Claude Code 2.1.355: this notice has isMeta and no promptSource.
+    const notice =
+      "<task-notification>\n<task-id>bg</task-id>\n<note>This conversation is a copy. This background work belongs to the original conversation, and its result goes there. Don't wait for it here.</note>\n</task-notification>";
+    const rows = [
+      { type: "user", uuid: "c1", parentUuid: null, forkedFrom: { messageUuid: "s1" } },
+      { type: "custom-title", customTitle: CLAUDE_COMPACTION_TITLE, sessionId: "copy" },
+      { type: "queue-operation", operation: "enqueue", sessionId: "copy", content: notice },
+      { type: "queue-operation", operation: "dequeue", sessionId: "copy" },
+      {
+        type: "user",
+        uuid: "n1",
+        parentUuid: "c1",
+        isSidechain: false,
+        sessionId: "copy",
+        isMeta: true,
+        origin: { kind: "task-notification" },
+        queueTranscriptOnly: true,
+        rowSource: "harness",
+        message: { role: "user", content: notice },
+      },
+      { type: "queue-operation", operation: "enqueue", sessionId: "copy", content: "/compact" },
+      { type: "queue-operation", operation: "dequeue", sessionId: "copy" },
+    ];
+    const { entries } = readClaudeTranscriptText(
+      rows.map((row) => encodeJsonString(row)).join("\n"),
+    );
+    assert.isTrue(isUnusedClaudeCompaction(entries, "s1"));
+  });
+
   it("cuts compaction only where every tool call has its result and copies a self-contained tail", () => {
     const sessionId = "44444444-4444-4444-8444-444444444444";
     const copySessionId = "55555555-5555-4555-8555-555555555555";
@@ -11744,6 +11774,41 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
           [],
         );
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps rejected and cancelled SendUserMessage calls out of the replies", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Send me the report.");
+      yield* h.claude.emitAll([
+        F.assistantToolUse({
+          id: "rejected-call",
+          name: "SendUserMessage",
+          input: { message: "Not delivered" },
+        }),
+        F.toolResult({ toolUseId: "rejected-call", content: "File not found", isError: true }),
+        F.assistantToolUse({
+          id: "cancelled-call",
+          name: "SendUserMessage",
+          input: { message: "Never sent" },
+        }),
+        F.toolResult(
+          { toolUseId: "cancelled-call", content: "Cancelled" },
+          { toolResultMeta: [{ id: "cancelled-call", non_execution_kind: "cancelled" }] },
+        ),
+        F.assistantText("The report could not be sent."),
+        F.result({ result: "The report could not be sent." }),
+      ]);
+      assert.equal((yield* h.awaitTerminal(1)).status, "completed");
+      const replies = new Set(
+        h.harness
+          .eventsOf("turn_item.updated")
+          .flatMap(({ turnItem }) =>
+            turnItem.type === "assistant_message" ? [turnItem.text] : [],
+          ),
+      );
+      assert.deepEqual([...replies], ["The report could not be sent."]);
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   describe("native goals", () => {
