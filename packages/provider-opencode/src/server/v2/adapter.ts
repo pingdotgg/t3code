@@ -303,8 +303,6 @@ interface ThreadState {
   readonly calls: Map<string, SubagentCall>;
   /** When a stored thread was loaded; T3 does not track children created before it. */
   loadedAt?: DateTime.Utc;
-  /** Left-behind children's approvals that have had their decline note; both load and events see them. */
-  readonly declineNotes: Set<string>;
   subagent:
     | {
         call: SubagentCall;
@@ -848,6 +846,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   let nativeGoalSupport: boolean | undefined;
   /** Shared by this server's provider sessions: when each stored thread was last loaded. */
   const latestLoads = new Map<string, DateTime.Utc>();
+  /** Approvals of left-behind children that have had their decline note, so a repeat sends none. */
+  const declineNotes = new Set<string>();
   const mcpServerNameFor = (threadId: string) =>
     t3McpServerName(threadId).pipe(Effect.provideService(Digest.Digest, crypto));
   const userMcpPrefixFor = (threadId: string) =>
@@ -1070,7 +1070,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       policy: input.runtimePolicy,
       grants: [],
       calls: new Map(),
-      declineNotes: new Set(),
       subagent,
       wakes: [],
       reports: new Map(),
@@ -2951,11 +2950,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const answerable = () =>
           ownerOf(sessionId) !== undefined || latestLoads.get(owner.sessionId) !== owner.loadedAt;
         if (answerable()) return;
-        if (asked.type === "permission") {
-          const notes = owner.declineNotes;
-          if (notes.has(request.id)) return;
-          notes.add(request.id);
-          if (notes.size > 128) notes.delete(notes.keys().next().value!);
+        if (asked.type === "permission" && !declineNotes.has(request.id)) {
+          declineNotes.add(request.id);
+          if (declineNotes.size > 128) declineNotes.delete(declineNotes.keys().next().value!);
           yield* noteDecline(sessionId, asked.request);
           if (answerable()) return;
         }
@@ -2964,46 +2961,46 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       Effect.ignore({ log: true }),
     );
 
-    // Only the loading thread's, and only what was asked before the load returned: a later read can be
-    // ahead of the event that hands a child back.
+    // Only the loading thread's, and only what was read before the load returned: a later read can be
+    // ahead of the event that hands a child back. The timeout ends reads, never an answer under way.
     const releaseLeftoverChildren = Effect.fnUntraced(
-      function* (state: ThreadState, loading: () => boolean) {
+      function* (state: ThreadState) {
         if (connection.external) return;
-        const active = yield* client.session.active().pipe(Effect.timeout(ACTIVE_CHECK_TIMEOUT));
-        const asked = new Map<string, Array<AskedRequest>>();
+        const active = yield* client.session.active();
+        const release = <E>(list: Effect.Effect<ReadonlyArray<AskedRequest>, E>) =>
+          list.pipe(
+            Effect.flatMap((requests) =>
+              Effect.forEach(requests, (request) => releaseRequest(request, state), {
+                discard: true,
+              }).pipe(Effect.forkIn(sessionScope)),
+            ),
+            Effect.flatMap(Fiber.join),
+            Effect.ignore({ log: true }),
+          );
         yield* Effect.forEach(
           Object.keys(active).filter((id) => ownerOf(id) === undefined),
-          Effect.fnUntraced(function* (id) {
+          (id) => {
             const sessionID = Session.ID.make(id);
-            if (!loading()) return;
-            const permissions = yield* client.permission
-              .list({ sessionID })
-              .pipe(Effect.timeout(ACTIVE_CHECK_TIMEOUT), Effect.option);
-            if (!loading()) return;
-            const requests = Option.getOrElse(permissions, () => []).map(
-              (request): AskedRequest => ({ type: "permission", request }),
+            return Effect.all(
+              [
+                release(
+                  Effect.map(client.permission.list({ sessionID }), (requests) =>
+                    requests.map((request) => ({ type: "permission", request })),
+                  ),
+                ),
+                release(
+                  Effect.map(client.session.form.list({ sessionID }), (forms) =>
+                    forms.map((form) => ({ type: "form", form })),
+                  ),
+                ),
+              ],
+              { concurrency: 2, discard: true },
             );
-            asked.set(id, requests);
-            const forms = yield* client.session.form
-              .list({ sessionID })
-              .pipe(Effect.timeout(ACTIVE_CHECK_TIMEOUT), Effect.option);
-            if (!loading()) return;
-            for (const form of Option.getOrElse(forms, () => [])) {
-              requests.push({ type: "form", form });
-            }
-          }),
-          // One that does not respond must not keep the others from being read in time.
-          { concurrency: "unbounded", discard: true },
-        );
-        yield* Effect.forEach(
-          asked.values(),
-          (requests) =>
-            Effect.forEach(requests, (request) => releaseRequest(request, state), {
-              discard: true,
-            }),
-          { concurrency: 4, discard: true },
+          },
+          { concurrency: 16, discard: true },
         );
       },
+      Effect.timeout(INVENTORY_TIMEOUT),
       Effect.ignore({ log: true }),
     );
 
@@ -5732,19 +5729,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             state.loadedAt = providerThread.updatedAt;
             latestLoads.set(sessionId, state.loadedAt);
             yield* stopLeftoverRequests(state);
-            let loading = true;
-            // Bounds the load, not the work: a slow server finishes answering after it.
-            yield* releaseLeftoverChildren(state, () => loading).pipe(
-              Effect.forkIn(sessionScope),
-              Effect.flatMap(Fiber.join),
-              Effect.timeout(INVENTORY_TIMEOUT),
-              Effect.ensuring(
-                Effect.sync(() => {
-                  loading = false;
-                }),
-              ),
-              Effect.ignore({ log: true }),
-            );
+            yield* releaseLeftoverChildren(state);
           }
           if (!loaded && supportsNativeGoals()) {
             yield* readGoal(state).pipe(
