@@ -10,6 +10,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Metric from "effect/Metric";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -1169,8 +1170,12 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
           if (free === 2 && config.hardCap > 2) return launches ? yield* launches.quotaBlocks : [];
         });
         let inFlight = 0;
+        // Only the lane leader polls delayed deadlines; when it claims delayed work it wakes followers here.
+        const delayedWorkWake = yield* Queue.dropping<void>(config.concurrency);
 
-        const runWorker = Effect.gen(function* () {
+        const runWorker = Effect.fnUntraced(function* (workerIndex: number) {
+          const isLaneLeader = workerIndex === 0;
+          let wokeFromSchedule = false;
           while (true) {
             // Masked so the permit always passes to the forked attempt, which releases it on exit.
             const outcome = yield* Effect.uninterruptibleMask((restore) =>
@@ -1228,12 +1233,26 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
             );
 
             if (outcome === "worked") {
+              if (wokeFromSchedule && config.concurrency > 1) {
+                Queue.offerUnsafe(delayedWorkWake, undefined);
+              }
+              wokeFromSchedule = false;
               yield* Effect.yieldNow;
               continue;
             }
+            wokeFromSchedule = false;
             if (outcome === "failed") {
               // Failed claims can leave overdue rows; cool off instead of rescheduling at the one-millisecond floor.
               yield* Effect.sleep(Duration.millis(Math.min(1_000, livenessPollIntervalMs)));
+              continue;
+            }
+
+            if (!isLaneLeader) {
+              const wake = yield* Effect.raceFirst(
+                worker.awaitWork(lane).pipe(Effect.as("notified" as const)),
+                Queue.take(delayedWorkWake).pipe(Effect.as("scheduled" as const)),
+              );
+              wokeFromSchedule = wake === "scheduled";
               continue;
             }
 
@@ -1258,15 +1277,16 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
                 return Math.min(livenessPollIntervalMs, untilAvailable > 0 ? untilAvailable : 25);
               },
             });
-            yield* Effect.raceFirst(
+            const wake = yield* Effect.raceFirst(
               worker.awaitWork(lane).pipe(Effect.as("notified" as const)),
               Effect.sleep(Duration.millis(sleepMs)).pipe(Effect.as("scheduled" as const)),
             );
+            wokeFromSchedule = wake === "scheduled";
           }
         });
 
         return yield* Effect.all(
-          Array.from({ length: config.concurrency }, () => runWorker),
+          Array.from({ length: config.concurrency }, (_, workerIndex) => runWorker(workerIndex)),
           {
             concurrency: "unbounded",
             discard: true,

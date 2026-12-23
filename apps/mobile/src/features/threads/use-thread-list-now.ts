@@ -1,5 +1,8 @@
+import { useIsFocused } from "@react-navigation/native";
 import { useState } from "react";
 
+import { usePaneRole } from "../../components/ui/Pane";
+import { useAppActive } from "../../lib/appState";
 import { useNowAfter, useNowMinuteMs } from "../../lib/clock";
 import { nextSnoozeWakeAfter } from "./threadList";
 
@@ -12,12 +15,18 @@ import { nextSnoozeWakeAfter } from "./threadList";
 export function useThreadListNow(
   threads: ReadonlyArray<{ readonly snoozedUntil?: string | null }>,
 ): string {
-  const minuteMs = useNowMinuteMs();
+  const focused = useIsFocused();
+  const inSidebar = usePaneRole() === "sidebar";
+  const appActive = useAppActive();
+  const live = (focused || inSidebar) && appActive;
+  const minuteMs = useNowMinuteMs(live);
   // The latest time returned. The next wake is searched after it, not after
   // the floored minute, so a second snooze expiring later in the same minute
   // arms its own wake instead of waiting for the next minute tick.
   const [latestMs, setLatestMs] = useState(minuteMs);
-  const afterWakeMs = useNowAfter(nextSnoozeWakeAfter(threads, Math.max(minuteMs, latestMs)));
+  const afterWakeMs = useNowAfter(
+    live ? nextSnoozeWakeAfter(threads, Math.max(minuteMs, latestMs)) : null,
+  );
   const nowMs = Math.max(minuteMs, afterWakeMs, latestMs);
   if (nowMs !== latestMs) setLatestMs(nowMs);
   return new Date(nowMs).toISOString();

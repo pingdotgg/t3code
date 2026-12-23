@@ -28,12 +28,13 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
-import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as Config from "../config.ts";
 import { macAgentUsage } from "./Model.ts";
 import * as NativeTelemetryClient from "./NativeTelemetryClient.ts";
@@ -1295,15 +1296,33 @@ const make = Effect.fn("makeHostResources")(function* () {
     };
   });
 
+  const backgroundPolicy = Option.getOrUndefined(
+    yield* Effect.serviceOption(BackgroundPolicy.BackgroundPolicy),
+  );
   const cache = yield* Cache.make({
     capacity: 1,
     lookup: (_key: "host") => sample(),
     timeToLive: "5 seconds",
   });
-  const pressure = yield* Stream.fromEffectSchedule(
-    samplePressure(),
-    Schedule.spaced(PRESSURE_INTERVAL),
-  ).pipe(
+  const IDLE_PRESSURE_INTERVAL = "60 seconds";
+  const nextPressureSample = Effect.fnUntraced(function* (first: boolean) {
+    if (!first) {
+      yield* Effect.sleep(PRESSURE_INTERVAL);
+      while (
+        backgroundPolicy !== undefined &&
+        !(yield* backgroundPolicy.shouldRunOpportunisticWork)
+      ) {
+        const wake = backgroundPolicy.awaitForegroundActivity;
+        if (wake !== undefined) {
+          yield* wake.pipe(Effect.timeoutOption(IDLE_PRESSURE_INTERVAL));
+        } else {
+          yield* Effect.sleep(IDLE_PRESSURE_INTERVAL);
+        }
+      }
+    }
+    return [yield* samplePressure(), false] as const;
+  });
+  const pressure = yield* Stream.unfold(true, nextPressureSample).pipe(
     Stream.changesWith((previous, next) => JSON.stringify(previous) === JSON.stringify(next)),
     Stream.share({ capacity: 1, strategy: "sliding", replay: 1 }),
   );

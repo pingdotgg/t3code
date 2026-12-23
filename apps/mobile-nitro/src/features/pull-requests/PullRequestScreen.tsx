@@ -58,6 +58,7 @@ import {
 import { msg, plural, part, select } from "gt-i18n";
 
 import { type MessageResolver, m as mNow, useMessages } from "../../i18n/messages.ts";
+import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
 import {
   SplitInspector,
   type SplitInspectorConfig,
@@ -719,7 +720,15 @@ export function PullRequestScreen() {
   const viewed = usePullRequestFilesViewed(params, pr);
 
   // Live checks poll on their own clock while the pull request is open and on screen.
-  const pollChecks = liveChecksSupported && connected && pr?.state === "open" && checks !== null;
+  const focused = useIsFocused();
+  const foreground = useAppForeground();
+  const pollChecks =
+    liveChecksSupported &&
+    connected &&
+    pr?.state === "open" &&
+    checks !== null &&
+    focused &&
+    foreground;
   const pollMs = pullRequestChecksRefreshIntervalMs(pr?.checks ?? []);
   useEffect(() => {
     if (!pollChecks) return;

@@ -13,11 +13,38 @@ const DESKTOP_LOCAL_BOOTSTRAP_POLL_MS = 2_000;
  * nothing changed, so an unchanged poll notifies no one.
  */
 const desktopLocalBootstrapsAtom = Atom.make((get) => {
-  const interval = setInterval(
-    () => get.setSelf(readDesktopSecondaryBootstraps()),
-    DESKTOP_LOCAL_BOOTSTRAP_POLL_MS,
-  );
-  get.addFinalizer(() => clearInterval(interval));
+  const isHidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
+  let interval: ReturnType<typeof setInterval> | undefined;
+  const start = () => {
+    if (interval !== undefined || isHidden()) return;
+    interval = setInterval(
+      () => get.setSelf(readDesktopSecondaryBootstraps()),
+      DESKTOP_LOCAL_BOOTSTRAP_POLL_MS,
+    );
+  };
+  const stop = () => {
+    if (interval === undefined) return;
+    clearInterval(interval);
+    interval = undefined;
+  };
+  const onVisibilityChange = () => {
+    if (isHidden()) {
+      stop();
+    } else {
+      get.setSelf(readDesktopSecondaryBootstraps());
+      start();
+    }
+  };
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", onVisibilityChange);
+  }
+  start();
+  get.addFinalizer(() => {
+    stop();
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    }
+  });
   return readDesktopSecondaryBootstraps();
 }).pipe(Atom.withLabel("desktop-local-bootstraps"));
 

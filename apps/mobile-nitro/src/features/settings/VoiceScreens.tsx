@@ -41,6 +41,7 @@ import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navi
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
 import { useLocale, useMessages } from "../../i18n/messages.ts";
+import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
 import { t3Platform } from "../../platform/native.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { environmentPresentations, sandboxNameScriptAtom } from "../../state/environments.ts";
@@ -377,8 +378,10 @@ function EnvironmentVoiceStatus(props: {
   const canManage = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
   const [requested, setRequested] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const focused = useIsFocused();
+  const foreground = useAppForeground();
   const pending = models.find((model) => isDownloading(model) || model.id === requested);
-  const polling = pending !== undefined || requested !== null;
+  const polling = (pending !== undefined || requested !== null) && focused && foreground;
 
   // The environment reports download progress only when asked, so poll while one runs.
   useEffect(() => {
@@ -1463,15 +1466,18 @@ export function VoiceModelsScreen() {
   const [requested, setRequested] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const focused = useIsFocused();
+  const foreground = useAppForeground();
   const models = AsyncResult.getOrElse(modelsResult, () => null)?.models ?? [];
   const downloading = requested || models.some(isDownloading);
+  const polling = downloading && focused && foreground;
 
   // The environment reports download progress only when asked, so poll while one runs.
   useEffect(() => {
-    if (!downloading) return;
+    if (!polling) return;
     const timer = setInterval(refreshModels, 1_000);
     return () => clearInterval(timer);
-  }, [downloading, refreshModels]);
+  }, [polling, refreshModels]);
 
   const ready = connection !== null && status?.supported === true && canManage;
   const disabled = !ready || busy !== null || downloading;

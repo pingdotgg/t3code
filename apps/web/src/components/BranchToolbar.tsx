@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { readLocalApi } from "../localApi";
+import { observeVisibleAnimation } from "../lib/visibleAnimation";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { ComposerContextLabel } from "./ComposerContextLabel";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -414,7 +415,8 @@ const RunContextSelector = memo(function RunContextSelector({
           <MoonIcon className="size-3 shrink-0 text-warning-foreground" aria-hidden="true" />
         ) : effectiveSleepState === "waking" ? (
           <LoaderCircleIcon
-            className="size-3 shrink-0 animate-spin text-primary"
+            ref={observeVisibleAnimation}
+            className="size-3 shrink-0 motion-safe:visible-animate-spin text-primary"
             aria-hidden="true"
           />
         ) : effectiveSleepState === "deleted" ? (

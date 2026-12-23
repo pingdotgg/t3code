@@ -30,6 +30,7 @@ import {
   SelectValue,
 } from "./ui/select";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { textDirection } from "~/textDirection";
 
 interface BranchToolbarEnvironmentSelectorProps {
@@ -60,7 +61,8 @@ function EnvironmentStatusGlyph(props: {
     if (props.sleepState === "waking") {
       return (
         <LoaderCircleIcon
-          className="size-3 shrink-0 animate-spin text-primary"
+          ref={observeVisibleAnimation}
+          className="size-3 shrink-0 motion-safe:visible-animate-spin text-primary"
           aria-hidden="true"
         />
       );

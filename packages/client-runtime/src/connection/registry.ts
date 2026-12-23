@@ -116,6 +116,8 @@ export interface PruneSandboxConnectionsOptions {
   readonly sandboxIds?: ReadonlySet<EnvironmentId>;
   /** Whether the sandbox behind a connection is known to be deleted. */
   readonly isGone?: (environmentId: EnvironmentId) => boolean;
+  /** Whether the sandbox behind a connection is known to be asleep (parks automatic retries). */
+  readonly isAsleep?: (environmentId: EnvironmentId) => boolean;
   /** Whether this device holds threads from the environment, which a removal would lose. */
   readonly hasLocalThreads?: (environmentId: EnvironmentId) => boolean;
   /** Kept whatever their age, such as the environment that runs sandboxes. */
@@ -1585,6 +1587,13 @@ export const make = Effect.gen(function* () {
         options.isGone?.(environmentId) !== true
       ) {
         yield* setCompatibility(environmentId, null);
+      }
+    }
+    if (options.isAsleep !== undefined) {
+      const isAsleep = options.isAsleep;
+      for (const [environmentId, lease] of yield* SubscriptionRef.get(serviceScopes)) {
+        const standby = !keep.has(environmentId) && isAsleep(environmentId);
+        yield* lease.supervisor.setStandby?.(standby) ?? Effect.void;
       }
     }
     const removed = yield* Effect.forEach(stale.remove, (environmentId) =>

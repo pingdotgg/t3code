@@ -4,6 +4,8 @@ import {
   resolvePullRequestDetailChecks,
 } from "@t3tools/client-runtime/pull-request-checks";
 import type { PullRequestDetail } from "@t3tools/contracts";
+import { useCallback } from "react";
+import { useAppForeground } from "../../lib/appState";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useEnvironmentQuery } from "../../state/query";
@@ -28,15 +30,22 @@ export function usePullRequestLiveChecks(
   );
   // Both reads carry the server's observedAt; without it the poll is the fresher stream.
   const live = resolvePullRequestDetailChecks(detail, checks.data, true);
+  const foreground = useAppForeground();
   // A failed read keeps polling; only a host that answers "no checks" (null) stops it.
   const enabled =
-    connected && supported && live?.state === "open" && !(checks.isSuccess && checks.data === null);
+    foreground &&
+    connected &&
+    supported &&
+    live?.state === "open" &&
+    !(checks.isSuccess && checks.data === null);
   const intervalMs = pullRequestChecksRefreshIntervalMs(live?.checks ?? []);
   const { refresh } = checks;
-  useFocusEffect(() => {
-    if (!enabled) return;
-    const timer = setInterval(refresh, intervalMs);
-    return () => clearInterval(timer);
-  });
+  useFocusEffect(
+    useCallback(() => {
+      if (!enabled) return;
+      const timer = setInterval(refresh, intervalMs);
+      return () => clearInterval(timer);
+    }, [enabled, intervalMs, refresh]),
+  );
   return live;
 }

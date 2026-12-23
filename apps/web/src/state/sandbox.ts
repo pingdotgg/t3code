@@ -2887,12 +2887,29 @@ export async function connectAndPrepareSandboxEnvironment(
   };
 }
 
+function isAsleepSandboxEnvironment(environmentId: EnvironmentId): boolean {
+  return (
+    appAtomRegistry.get(sandboxSleepStatesAtom).byEnvironmentId.get(environmentId) === "asleep"
+  );
+}
+
+const asleepSandboxIdsAtom = Atom.make((get): string => {
+  const sleepStates = get(sandboxSleepStatesAtom).byEnvironmentId;
+  const ids: Array<EnvironmentId> = [];
+  for (const [environmentId, state] of sleepStates) {
+    if (state === "asleep") ids.push(environmentId);
+  }
+  ids.sort();
+  return ids.join("\n");
+}).pipe(Atom.withLabel("sandbox:asleep-ids"));
+
 function sandboxConnectionPruneOptions() {
   const hostEnvironmentId = appAtomRegistry.get(sandboxHostEnvironmentIdAtom);
   return {
     retentionDays: getClientSettings().sandboxConnectionRetentionDays,
     sandboxIds: appAtomRegistry.get(persistedSandboxIdsAtom),
     isGone: isDeletedSandboxEnvironment,
+    isAsleep: isAsleepSandboxEnvironment,
     hasLocalThreads: (environmentId: EnvironmentId) => localThreadCount(environmentId) > 0,
     ...(hostEnvironmentId === null ? {} : { keep: new Set([hostEnvironmentId]) }),
   };
@@ -2911,16 +2928,27 @@ function pruneSandboxConnectionsNow(): void {
 /** Removes this device's sandbox connections older than the setting, for the page's life. */
 export function startOldSandboxConnectionPruning(): () => void {
   let retentionDays = getClientSettings().sandboxConnectionRetentionDays;
+  let asleepIds = appAtomRegistry.get(asleepSandboxIdsAtom);
   return startSandboxConnectionPruning({
     registry: appAtomRegistry,
     command: environmentCatalog.pruneStaleSandboxConnections,
     options: sandboxConnectionPruneOptions,
-    subscribe: (onChange) =>
-      subscribeClientSettings(() => {
+    subscribe: (onChange) => {
+      const stopSettings = subscribeClientSettings(() => {
         const next = getClientSettings().sandboxConnectionRetentionDays;
         if (next === retentionDays) return;
         retentionDays = next;
         onChange();
-      }),
+      });
+      const stopAsleep = appAtomRegistry.subscribe(asleepSandboxIdsAtom, (next) => {
+        if (next === asleepIds) return;
+        asleepIds = next;
+        onChange();
+      });
+      return () => {
+        stopSettings();
+        stopAsleep();
+      };
+    },
   });
 }

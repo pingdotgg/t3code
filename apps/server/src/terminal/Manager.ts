@@ -2444,6 +2444,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     for (const listener of metadataListeners) listener(change);
   };
   const sessionStarted = yield* Latch.make();
+  const subprocessPollWake = yield* Latch.make();
   const workerScope = yield* Scope.make("sequential");
   yield* Effect.addFinalizer(() => Scope.close(workerScope, Exit.void));
 
@@ -2538,6 +2539,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const publishEvent =
     /* Provider events include streaming deltas; avoid a span for each update. */
     Effect.fnUntraced(function* (event: TerminalEvent) {
+      if (event.type !== "activity") {
+        subprocessPollWake.openUnsafe();
+      }
       if (shouldPublishTerminalMetadataEvent(event)) {
         enqueueMetadataChange({
           type: "changed",
@@ -3618,6 +3622,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             // Publish startup before draining any events replayed during subscription.
             eventsActivated = true;
             sessionStarted.openUnsafe();
+            subprocessPollWake.openUnsafe();
             if (session.processEventDrainRunning) runFork(drainProcessEvents(session, processPid));
           }),
         ),
@@ -3728,7 +3733,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   // Two unchanged snapshots cover children forked just after the first snapshot.
   // Process identity prevents a restarted shell from inheriting quiet state.
   let quietSessions = new WeakMap<TerminalSessionState, QuietTerminalSession>();
-  let skippedQuietTicks = 0;
   const quietSnapshotEveryTicks = (session: TerminalSessionState & { pid: number }) => {
     const quiet = quietSessions.get(session);
     if (
@@ -3759,14 +3763,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       }));
 
     if (runningSessions.length === 0) return undefined;
-    const snapshotEveryTicks = Math.min(
-      ...runningSessions.map(({ session }) => quietSnapshotEveryTicks(session)),
-    );
-    if (skippedQuietTicks < snapshotEveryTicks - 1) {
-      skippedQuietTicks += 1;
-      return { snapshotSucceeded: true, queryElapsedMs: 0 };
-    }
-    skippedQuietTicks = 0;
 
     const { inspector, snapshotSucceeded, queryElapsedMs } = yield* acquireSubprocessInspector(
       PROCESS_TABLE_QUERY_TIMEOUT,
@@ -3776,7 +3772,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         reason: inspector.failure,
       });
       quietSessions = new WeakMap();
-      return { snapshotSucceeded: false, queryElapsedMs };
+      return { snapshotSucceeded: false, queryElapsedMs, nextPollMultiplier: 1 };
     }
 
     const subprocessInspector = inspector.success;
@@ -3883,14 +3879,18 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       discard: true,
     });
 
-    return { snapshotSucceeded, queryElapsedMs };
+    const nextPollMultiplier = snapshotSucceeded
+      ? Math.min(...runningSessions.map(({ session }) => quietSnapshotEveryTicks(session)))
+      : 1;
+    return { snapshotSucceeded, queryElapsedMs, nextPollMultiplier };
   });
 
   let subprocessSnapshotFailureCount = 0;
   yield* Effect.forever(
     Effect.gen(function* () {
-      // Close before reading sessions so a shell starting concurrently cannot be missed.
+      // Close before reading sessions so a shell starting or producing activity concurrently cannot be missed.
       sessionStarted.closeUnsafe();
+      subprocessPollWake.closeUnsafe();
       const result = yield* pollSubprocessActivity();
       if (result === undefined) {
         subprocessSnapshotFailureCount = 0;
@@ -3899,13 +3899,26 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       subprocessSnapshotFailureCount = result.snapshotSucceeded
         ? 0
         : Math.min(subprocessSnapshotFailureCount + 1, 30);
-      return yield* Effect.sleep(
-        subprocessSnapshotPollDelayMs(
-          subprocessPollIntervalMs,
-          subprocessSnapshotFailureCount,
-          result.queryElapsedMs,
-        ),
+      const baseDelayMs = subprocessSnapshotPollDelayMs(
+        subprocessPollIntervalMs,
+        subprocessSnapshotFailureCount,
+        result.queryElapsedMs,
       );
+      if (result.nextPollMultiplier <= 1) {
+        return yield* Effect.sleep(baseDelayMs);
+      }
+      const quietDelayMs = baseDelayMs * result.nextPollMultiplier;
+      const sleepStartedAt = yield* Clock.currentTimeMillis;
+      const wokeEarly = Option.isSome(
+        yield* subprocessPollWake.await.pipe(Effect.timeoutOption(quietDelayMs)),
+      );
+      if (wokeEarly) {
+        const elapsedMs = (yield* Clock.currentTimeMillis) - sleepStartedAt;
+        const settleMs = Math.min(baseDelayMs, Math.max(0, quietDelayMs - elapsedMs));
+        if (settleMs > 0) {
+          yield* Effect.sleep(settleMs);
+        }
+      }
     }),
   ).pipe(Effect.forkIn(workerScope));
 
@@ -4646,6 +4659,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       Effect.try({
         try: () => {
           session.inputCount += 1;
+          subprocessPollWake.openUnsafe();
           process.write(PtyAdapter.ptyInput(data, binary));
         },
         catch: writeError,

@@ -56,6 +56,7 @@ import { SplitEmptyDetail } from "./navigation/SplitEmptyDetail.tsx";
 import { subscribeTabSplitLayout } from "./navigation/splitView.ts";
 import type { RootRoutes, TabRoutes, TabStackRoutes, UsageRoutes } from "./routes.ts";
 import { startOldSandboxConnectionPruning } from "./state/environments.ts";
+import { asleepSandboxIdsAtom, isAsleepSandboxEnvironment } from "./state/sandbox.ts";
 import { beginNewChat } from "./state/newChat.ts";
 import { preferencesAtom, preferencesLoadedAtom } from "./state/preferences.ts";
 import { appAtomRegistry } from "./state/registry.ts";
@@ -169,7 +170,16 @@ export function App() {
     const stopShares = installIncomingShareRuntime();
     const stopSplitSync = subscribeTabSplitLayout(syncComposeTabVisibility);
     const stopAgentRowLayout = installAgentThreadRowLayout();
-    const stopSandboxPruning = startOldSandboxConnectionPruning();
+    let asleepIds = appAtomRegistry.get(asleepSandboxIdsAtom);
+    const stopSandboxPruning = startOldSandboxConnectionPruning({
+      isAsleep: isAsleepSandboxEnvironment,
+      subscribeAsleep: (onChange) =>
+        appAtomRegistry.subscribe(asleepSandboxIdsAtom, (next) => {
+          if (next === asleepIds) return;
+          asleepIds = next;
+          onChange();
+        }),
+    });
     return () => {
       stopSandboxPruning();
       stopAgentRowLayout();

@@ -61,6 +61,7 @@ vi.mock("../../../state/query", () => ({
   useEnvironmentQuery: (number: number) => ({ ...(number === 1 ? mocks.query : mocks.otherQuery) }),
 }));
 vi.mock("../../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.generate }));
+vi.mock("../../../lib/appState", () => ({ useAppForeground: () => true }));
 vi.mock("../usePullRequestConnected", () => ({ usePullRequestConnected: () => true }));
 vi.mock("../usePullRequestDiff", () => ({
   pullRequestTarget: (params: unknown) => params,

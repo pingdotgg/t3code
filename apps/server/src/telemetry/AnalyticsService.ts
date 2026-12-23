@@ -10,6 +10,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Random from "effect/Random";
@@ -349,6 +350,8 @@ export const make = Effect.gen(function* () {
     }
   }).pipe(flushLock.withPermit);
 
+  const hasPendingEvents = yield* Latch.make();
+
   const flushWhenDue = Effect.gen(function* () {
     const { retryAt } = yield* Ref.get(deliveryRef);
     if ((yield* Clock.currentTimeMillis) >= retryAt) {
@@ -370,6 +373,7 @@ export const make = Effect.gen(function* () {
         properties,
         options?.anonymous === true,
       );
+      hasPendingEvents.openUnsafe();
       if (enqueueResult.dropped) {
         yield* Effect.logDebug("analytics buffer full; dropping oldest event", {
           size: enqueueResult.size,
@@ -403,9 +407,25 @@ export const make = Effect.gen(function* () {
     ),
   );
 
-  yield* Effect.forever(Effect.sleep(FLUSH_INTERVAL_MS).pipe(Effect.andThen(flushWhenDue)), {
-    disableYield: true,
-  }).pipe(Effect.forkScoped);
+  if (enabledAtStartup && policyAllows) {
+    yield* Effect.forever(
+      Effect.gen(function* () {
+        hasPendingEvents.closeUnsafe();
+        const [buffer, delivery] = yield* Effect.all([Ref.get(bufferRef), Ref.get(deliveryRef)]);
+        if (buffer.length === 0 && delivery.failedBatch.length === 0) {
+          return yield* hasPendingEvents.await;
+        }
+        const now = yield* Clock.currentTimeMillis;
+        const waitMs =
+          delivery.failedBatch.length > 0 && delivery.retryAt > now
+            ? Math.max(FLUSH_INTERVAL_MS, delivery.retryAt - now)
+            : FLUSH_INTERVAL_MS;
+        yield* Effect.sleep(waitMs);
+        yield* flushWhenDue;
+      }),
+      { disableYield: true },
+    ).pipe(Effect.forkScoped);
+  }
 
   yield* Effect.addFinalizer(() =>
     flush.pipe(Effect.timeout(SHUTDOWN_FLUSH_TIMEOUT), Effect.ignore),

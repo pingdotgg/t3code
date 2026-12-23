@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 
 import { pullRequestDetailToVcsStatus } from "@t3tools/client-runtime/state/pull-requests";
 import {
@@ -1462,7 +1463,10 @@ export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSumma
             sandboxSleepState === "asleep" ? (
               <MoonIcon className="size-3 text-warning-foreground" />
             ) : sandboxSleepState === "waking" ? (
-              <LoaderCircleIcon className="size-3 animate-spin text-primary" />
+              <LoaderCircleIcon
+                ref={observeVisibleAnimation}
+                className="size-3 motion-safe:visible-animate-spin text-primary"
+              />
             ) : sandboxSleepState === "deleted" ? (
               <BoxIcon className="size-3 text-error-foreground" />
             ) : (

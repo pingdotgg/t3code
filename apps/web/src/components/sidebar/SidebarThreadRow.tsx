@@ -281,8 +281,9 @@ export function SandboxBadgeGlyph(props: {
   if (props.sleepState === "waking") {
     return (
       <LoaderCircleIcon
+        ref={observeVisibleAnimation}
         aria-hidden
-        className={cn("size-2.5 shrink-0 animate-spin", props.className)}
+        className={cn("size-2.5 shrink-0 motion-safe:visible-animate-spin", props.className)}
       />
     );
   }
@@ -1736,7 +1737,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     sandboxSleepState === "asleep" ? (
       <MoonIcon aria-hidden className="size-3.5 shrink-0 text-warning-foreground" />
     ) : sandboxSleepState === "waking" ? (
-      <LoaderCircleIcon aria-hidden className="size-3.5 shrink-0 animate-spin text-primary" />
+      <LoaderCircleIcon
+        ref={observeVisibleAnimation}
+        aria-hidden
+        className="size-3.5 shrink-0 motion-safe:visible-animate-spin text-primary"
+      />
     ) : sandboxSleepState === "deleted" ? (
       <BoxIcon aria-hidden className="size-3.5 shrink-0 text-error-foreground" />
     ) : (

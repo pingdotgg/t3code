@@ -20,6 +20,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -504,6 +505,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
 
   // Set once `reload` exists, which it schedules again; the indirection keeps its type inferred.
   let retryLater: Effect.Effect<void> = Effect.void;
+  const needsHeldRetry = yield* Latch.make();
   /** Take in what changed in the folder, and run the result unless something is wrong with it. */
   const reload = Effect.fn("WorkflowRuntime.reload")(function* () {
     const listed = yield* Effect.option(entries);
@@ -590,6 +592,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       }
     }
     if (held.size > 0) {
+      needsHeldRetry.openUnsafe();
       yield* Effect.logWarning("Some workflow definition changes were not taken", {
         problems: [...held.values()].flat(),
       });
@@ -608,6 +611,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     }
     const failed = yield* boot(gathered(next).flatMap((file) => file.definitions));
     unstarted = failed !== null;
+    if (unstarted) needsHeldRetry.openUnsafe();
     // Kept pending until an engine runs them, so a retry still checks them against the runs of
     // the definitions that came back.
     if (failed === null) {
@@ -680,12 +684,20 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     Effect.forkIn(outer),
   );
 
-  yield* Effect.sleep(HELD_RETRY).pipe(
-    Effect.andThen(
-      Effect.suspend(() =>
-        held.size > 0 || unstarted ? lock.withPermits(1)(reload()) : Effect.void,
-      ),
-    ),
+  if (held.size > 0 || unstarted) {
+    needsHeldRetry.openUnsafe();
+  }
+
+  yield* Effect.gen(function* () {
+    needsHeldRetry.closeUnsafe();
+    if (held.size === 0 && !unstarted) {
+      return yield* needsHeldRetry.await;
+    }
+    yield* Effect.sleep(HELD_RETRY);
+    if (held.size > 0 || unstarted) {
+      yield* lock.withPermits(1)(reload());
+    }
+  }).pipe(
     Effect.catchCause((cause) =>
       Effect.logWarning("Reloading workflow definitions failed", Cause.pretty(cause)),
     ),

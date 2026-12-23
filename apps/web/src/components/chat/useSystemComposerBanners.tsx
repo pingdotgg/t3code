@@ -1,5 +1,6 @@
 import { ManageSandboxButton } from "../sandbox/SandboxConnectionActions";
 import { useOwnerWindow } from "../../lib/ownerWindow";
+import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import { T, msg, useGT, useMessages } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
@@ -268,7 +269,12 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
         id: `sandbox-waking:${activeEnvironmentUnavailableState.environmentId}`,
         variant: "default",
         group: "environment",
-        icon: <LoaderCircleIcon className="animate-spin text-primary" />,
+        icon: (
+          <LoaderCircleIcon
+            ref={observeVisibleAnimation}
+            className="motion-safe:visible-animate-spin text-primary"
+          />
+        ),
         title: activeSandboxDisplayName
           ? gt`Waking sandbox ${{ sandbox: activeSandboxDisplayName }}…`
           : gt`Waking sandbox…`,

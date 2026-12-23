@@ -3,6 +3,7 @@ import { AlertCircleIcon, LoaderCircleIcon } from "lucide-react";
 
 import { displaySandboxName, type SandboxNameScript } from "@t3tools/shared/sandbox/sandboxNames";
 import type { MessageResolver } from "../../i18n/messages";
+import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { ComposerBanner } from "./ComposerBanner";
@@ -163,7 +164,12 @@ export function sandboxSetupBannerItem(
     id: "sandbox-setup",
     group: "environment",
     variant: "info",
-    icon: <LoaderCircleIcon className="animate-spin" />,
+    icon: (
+      <LoaderCircleIcon
+        ref={observeVisibleAnimation}
+        className="motion-safe:visible-animate-spin"
+      />
+    ),
     title: resolveSandboxBannerTitle(state, sandboxDisplayName, resolve),
     description: stageDescription,
     ...(bodyChild ? { children: bodyChild } : {}),

@@ -816,10 +816,16 @@ function ensureAppStateListener(): void {
     return;
   }
 
+  let wasBackground = AppState.currentState === "background";
   appStateSubscription = AppState.addEventListener("change", (state) => {
-    if (state !== "active") {
+    if (state === "background") {
+      wasBackground = true;
       return;
     }
+    if (state !== "active" || !wasBackground) {
+      return;
+    }
+    wasBackground = false;
     enqueueDeviceRegistration({}, "device registration after app foreground failed");
     runRegistrationInBackground(
       refreshActiveLiveActivityRemoteRegistration(),

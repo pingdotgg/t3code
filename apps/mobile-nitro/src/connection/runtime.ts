@@ -177,7 +177,8 @@ const layerConnection = layerClientState.pipe(
       routeOrder: Platform.OS === "android" ? "saved" : "responsive",
       ...serverConfigOptions,
       directWebSocketHeaders: true,
-      pingInterval: "10 seconds",
+      // Exceeds the server's 20 s heartbeat so healthy idle sockets send no client Ping frames.
+      pingInterval: "25 seconds",
       onInitialConfig: () => markStartupPhase("Initial server config decoded"),
     }),
   ),

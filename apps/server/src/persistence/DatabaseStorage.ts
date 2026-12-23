@@ -136,7 +136,7 @@ const make = Effect.gen(function* () {
       );
     }, Effect.scoped);
     return Effect.gen(function* () {
-      if (!(yield* readLayout).incrementalVacuum) return;
+      if (!(yield* readLayout).incrementalVacuum) return 0;
       const free = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
       const limit = Math.min(free[0]?.freelist_count ?? 0, RECLAIM_PAGES_PER_PASS);
       while (reclaimed < limit) {
@@ -146,11 +146,14 @@ const make = Effect.gen(function* () {
         // A foreground write can reuse free pages between batches.
         if ((yield* reclaimBatch(batch)) < batch) break;
       }
+      return reclaimed;
     }).pipe(
       Effect.ensuring(
         Effect.suspend(() => Effect.annotateCurrentSpan("db.reclaimed_pages", reclaimed)),
       ),
-      Effect.catch((cause) => Effect.logWarning("Database space reclamation failed", { cause })),
+      Effect.catch((cause) =>
+        Effect.logWarning("Database space reclamation failed", { cause }).pipe(Effect.as(0)),
+      ),
       // The pass owns the span; tracing each batch floods the server trace.
       Effect.withTracerEnabled(false),
       Effect.withSpan("DatabaseStorage.reclaim"),
@@ -211,7 +214,11 @@ const make = Effect.gen(function* () {
     publishStatus.pipe(
       Effect.andThen(Effect.sleep("1 minute")),
       Effect.andThen(
-        reclaim.pipe(Effect.andThen(publishStatus), Effect.repeat(Schedule.spaced("1 minute"))),
+        Effect.gen(function* () {
+          const reclaimed = yield* reclaim;
+          yield* publishStatus;
+          yield* Effect.sleep(reclaimed > 0 ? "1 minute" : "5 minutes");
+        }).pipe(Effect.forever),
       ),
     ),
   );

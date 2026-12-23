@@ -94,7 +94,10 @@ const deletedSandboxIdsAtom = Atom.make((get): string => {
  * Removes this device's sandbox connections older than the preference, and deleted sandboxes'
  * as they are found (pausing those holding threads), for the app's life.
  */
-export function startOldSandboxConnectionPruning(): () => void {
+export function startOldSandboxConnectionPruning(options?: {
+  readonly isAsleep?: (environmentId: EnvironmentId) => boolean;
+  readonly subscribeAsleep?: (onChange: () => void) => () => void;
+}): () => void {
   let retentionDays = readPreferences().sandboxConnectionRetentionDays;
   return startSandboxConnectionPruning({
     registry: appAtomRegistry,
@@ -102,6 +105,7 @@ export function startOldSandboxConnectionPruning(): () => void {
     options: () => ({
       retentionDays: readPreferences().sandboxConnectionRetentionDays,
       isGone: isDeletedSandboxEnvironment,
+      ...(options?.isAsleep === undefined ? {} : { isAsleep: options.isAsleep }),
       hasLocalThreads: (environmentId) => localThreadCount(environmentId) > 0,
     }),
     subscribe: (onChange) => {
@@ -113,9 +117,11 @@ export function startOldSandboxConnectionPruning(): () => void {
       const stopDeleted = appAtomRegistry.subscribe(deletedSandboxIdsAtom, (ids) => {
         if (ids !== "") onChange();
       });
+      const stopAsleep = options?.subscribeAsleep?.(onChange);
       return () => {
         stopPreferences();
         stopDeleted();
+        stopAsleep?.();
       };
     },
   });

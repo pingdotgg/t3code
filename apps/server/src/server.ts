@@ -379,7 +379,7 @@ const layerUsage = UsageService.layer.pipe(
 );
 
 const layerResourceDiagnostics = Layer.mergeAll(
-  HostResources.layer.pipe(Layer.provide(layerNativeTelemetry)),
+  HostResources.layer.pipe(Layer.provide(layerNativeTelemetry), Layer.provide(layerBackground)),
   layerResourceTelemetry,
   ProcessDiagnostics.layer.pipe(Layer.provide(layerResourceTelemetry)),
   ProcessResourceMonitor.layer.pipe(Layer.provide(layerResourceTelemetry)),
@@ -1109,7 +1109,9 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(PreviewAutomationBroker.layer),
   Layer.provide(
     Layer.mergeAll(
-      SandboxService.SandboxService.layer.pipe(Layer.provideMerge(SharedSessionStore.layer)),
+      SandboxService.SandboxService.layer.pipe(
+        Layer.provideMerge(SharedSessionStore.layer.pipe(Layer.provide(layerBackground))),
+      ),
       SandboxControlPlaneSignIn.layer.pipe(Layer.provide(ServerSecretStore.layer)),
     ),
   ),

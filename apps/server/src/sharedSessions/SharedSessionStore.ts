@@ -43,6 +43,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
@@ -577,6 +578,9 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const backgroundPolicy = Option.getOrUndefined(
+    yield* Effect.serviceOption(BackgroundPolicy.BackgroundPolicy),
+  );
 
   const exportSemaphore = yield* Semaphore.make(1);
   const syncSemaphore = yield* Semaphore.make(1);
@@ -1659,7 +1663,15 @@ const make = Effect.gen(function* () {
           yield* Effect.forkScoped(
             Effect.sleep(PERIODIC_SYNC_INTERVAL).pipe(
               Effect.andThen(
-                syncNow().pipe(
+                Effect.gen(function* () {
+                  if (
+                    backgroundPolicy !== undefined &&
+                    !(yield* backgroundPolicy.shouldRunOpportunisticWork)
+                  ) {
+                    return;
+                  }
+                  yield* syncNow();
+                }).pipe(
                   Effect.asVoid,
                   Effect.catch((cause) =>
                     Effect.logWarning("SharedSessionStore periodic remote sync failed", { cause }),

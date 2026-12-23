@@ -17,6 +17,7 @@ import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as References from "effect/References";
 import * as Option from "effect/Option";
@@ -1440,6 +1441,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
 
   // Initial cancellation and retry sweeps must not both stop the same turn.
   const cancelling = new Set<string>();
+  const cancelRecoveryWake = yield* Latch.make();
   const recovery = yield* Semaphore.make(1);
   const recoverCancels = recovery.withPermit(
     Effect.flatMap(store.cancelsCutShort(END_STEP), (rows) =>
@@ -1453,7 +1455,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
             yield* stopSteps(row.run_id);
           }),
         { discard: true, concurrency: STOP_CONCURRENCY },
-      ),
+      ).pipe(Effect.as(rows.length > 0)),
     ),
   );
   const cancelRun = Effect.fn("WorkflowEngine.cancelRun")(function* (
@@ -1492,6 +1494,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     );
     // Waited for briefly, so the caller usually hears of a run that is cleaned up. A cleanup
     // can take minutes; it goes on by itself, and the sweep finishes one that is cut short.
+    cancelRecoveryWake.openUnsafe();
     const cleanup = yield* Effect.forkIn(endCancelled({ ...row, detail: reason ?? null }), scope);
     yield* Fiber.join(cleanup).pipe(Effect.timeoutOption(CANCEL_WAITS));
   });
@@ -1510,7 +1513,18 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     );
   // Definition-dependent work needs loaded workflows. Pending stops only need the store.
   if (registered.length > 0) yield* repeatSweep(sweep, SWEEP_EVERY);
-  yield* repeatSweep(recoverCancels, STOP_RETRY_EVERY);
+  yield* Effect.gen(function* () {
+    cancelRecoveryWake.closeUnsafe();
+    const hadPending = yield* recoverCancels.pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Workflow sweep failed", cause).pipe(Effect.as(true)),
+      ),
+    );
+    if (!hadPending) {
+      yield* cancelRecoveryWake.await;
+    }
+    yield* Effect.sleep(STOP_RETRY_EVERY);
+  }).pipe(Effect.forever, Effect.forkScoped);
 
   // Steps were registered before this engine existed; now they can reach it.
   link.current = {

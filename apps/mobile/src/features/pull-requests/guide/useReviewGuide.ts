@@ -4,7 +4,8 @@ import { useFocusEffect } from "@react-navigation/native";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
 import { useMessages, msg } from "gt-react-native";
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
+import { useAppForeground } from "../../../lib/appState";
 import { usePullRequestConnected } from "../usePullRequestConnected";
 import { appAtomRegistry } from "../../../state/atom-registry";
 import { composerPullRequests } from "../../../state/pull-requests";
@@ -39,18 +40,21 @@ export function useReviewGuide(params: PullRequestParams, visible = true) {
   const pending = useRef(false);
   // A failed read keeps the last good answer, whose Running run can no longer be confirmed.
   const running = starting || (!query.error && query.data?.run?._tag === "Running");
+  const foreground = useAppForeground();
   const refresh = query.refresh;
-  useFocusEffect(() => {
-    if (!guideAtom || !visible) return;
-    refresh();
-    if (!running) return;
-    const timer = setInterval(() => {
-      // Refreshing interrupts an in-flight read, so a read slower than the interval would never land.
-      if (appAtomRegistry.get(guideAtom).waiting) return;
+  useFocusEffect(
+    useCallback(() => {
+      if (!guideAtom || !visible || !foreground) return;
       refresh();
-    }, 5_000);
-    return () => clearInterval(timer);
-  });
+      if (!running) return;
+      const timer = setInterval(() => {
+        // Refreshing interrupts an in-flight read, so a read slower than the interval would never land.
+        if (appAtomRegistry.get(guideAtom).waiting) return;
+        refresh();
+      }, 5_000);
+      return () => clearInterval(timer);
+    }, [foreground, guideAtom, refresh, running, visible]),
+  );
   const write = async () => {
     if (!enabled || !canWrite || running || pending.current) return;
     pending.current = true;

@@ -611,8 +611,8 @@ export const layer = Layer.effectDiscard(
         window.addEventListener("focus", requestReport);
         window.addEventListener("blur", requestReport);
         window.addEventListener("online", handleOnline);
-        window.addEventListener("pointermove", recordInteraction);
-        window.addEventListener("keydown", recordInteraction);
+        window.addEventListener("pointermove", recordInteraction, passiveListenerOptions);
+        window.addEventListener("keydown", recordInteraction, passiveListenerOptions);
         window.addEventListener("wheel", recordInteraction, passiveListenerOptions);
         window.addEventListener("touchstart", recordInteraction, passiveListenerOptions);
       }),

@@ -15,6 +15,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 
@@ -38,6 +39,8 @@ export class BackgroundPolicy extends Context.Service<
     readonly shouldRunOpportunisticWork: Effect.Effect<boolean>;
     /** Host power and lock state only, for server-owned work that no client lease asks for. */
     readonly shouldRunHostWork: Effect.Effect<boolean>;
+    /** Resolves when a client reports foreground activity, allowing idle pollers to park. */
+    readonly awaitForegroundActivity?: Effect.Effect<void>;
   }
 >()("t3/background/BackgroundPolicy") {}
 
@@ -198,6 +201,8 @@ export const make = Effect.fn("background.policy.make")(function* () {
   const hostPowerMonitor = yield* HostPowerMonitor.HostPowerMonitor;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const leasesRef = yield* Ref.make(new Map<string, ClientActivityLease>());
+  const hasLeases = yield* Latch.make();
+  const foregroundActivity = yield* Latch.make();
 
   const backgroundActivitySettings = serverSettings.getSettings.pipe(
     Effect.map(resolveServerBackgroundActivitySettings),
@@ -235,6 +240,10 @@ export const make = Effect.fn("background.policy.make")(function* () {
       expiresAt,
     };
     yield* Ref.update(leasesRef, (leases) => upsertClientActivityLease(leases, lease, now));
+    hasLeases.openUnsafe();
+    if (isForegroundLease(lease, now)) {
+      foregroundActivity.openUnsafe();
+    }
   });
 
   const removeRpcClient: BackgroundPolicy["Service"]["removeRpcClient"] = (
@@ -274,23 +283,47 @@ export const make = Effect.fn("background.policy.make")(function* () {
   );
 
   yield* Effect.forever(
-    Effect.sleep("15 seconds").pipe(
-      Effect.andThen(
-        Effect.gen(function* () {
-          const now = yield* DateTime.now;
-          yield* Ref.update(leasesRef, (leases) => {
-            const next = new Map(leases);
-            for (const [key, lease] of next) {
-              if (!isLeaseActive(lease, now)) {
-                next.delete(key);
-              }
-            }
-            return next;
-          });
-        }),
-      ),
-    ),
+    Effect.gen(function* () {
+      hasLeases.closeUnsafe();
+      const current = yield* Ref.get(leasesRef);
+      if (current.size === 0) {
+        return yield* hasLeases.await;
+      }
+      const now = yield* DateTime.now;
+      let earliestExpiryMs = Number.POSITIVE_INFINITY;
+      let expired = false;
+      for (const lease of current.values()) {
+        if (!isLeaseActive(lease, now)) {
+          expired = true;
+          break;
+        }
+        const expiresMs = DateTime.toEpochMillis(lease.expiresAt);
+        if (expiresMs < earliestExpiryMs) earliestExpiryMs = expiresMs;
+      }
+      if (!expired && Number.isFinite(earliestExpiryMs)) {
+        const waitMs = Math.max(
+          1_000,
+          Math.min(15_000, earliestExpiryMs - DateTime.toEpochMillis(now)),
+        );
+        yield* Effect.sleep(waitMs);
+      }
+      const pruneNow = yield* DateTime.now;
+      yield* Ref.update(leasesRef, (leases) => {
+        const next = new Map(leases);
+        for (const [key, lease] of next) {
+          if (!isLeaseActive(lease, pruneNow)) {
+            next.delete(key);
+          }
+        }
+        return next;
+      });
+    }),
   ).pipe(Effect.forkScoped);
+
+  const awaitForegroundActivity = Effect.suspend(() => {
+    foregroundActivity.closeUnsafe();
+    return foregroundActivity.await;
+  });
 
   return BackgroundPolicy.of({
     reportClientActivity,
@@ -299,6 +332,7 @@ export const make = Effect.fn("background.policy.make")(function* () {
     shouldRunScopeWork,
     shouldRunOpportunisticWork,
     shouldRunHostWork,
+    awaitForegroundActivity,
   });
 });
 

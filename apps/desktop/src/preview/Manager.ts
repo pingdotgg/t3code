@@ -138,6 +138,7 @@ const DEFAULT_ZOOM_FACTOR = 1.0;
 const ZOOM_EPSILON = 0.001;
 const RECORDING_ARM_GRACE_MS = 10_000;
 const PICTURE_IN_PICTURE_FRAME_INTERVAL_MS = Math.ceil(1_000 / 12);
+const PICTURE_IN_PICTURE_IDLE_FRAME_INTERVAL_MS = 1_000;
 const PICTURE_IN_PICTURE_JPEG_QUALITY = 80;
 // Cold guests can reject capturePage with UnknownVizError or stall; bound each attempt.
 const CAPTURE_PAGE_RETRY_ATTEMPTS = 3;
@@ -2969,7 +2970,16 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   ) {
     const captureSession = (yield* SynchronizedRef.get(frameCaptureSessionsRef)).get(tabId);
     if (!captureSession?.consumers.has("picture-in-picture") || captureSession.scope === null)
-      return;
+      return "paused" as const;
+    const pipWindow = (yield* SynchronizedRef.get(pictureInPictureSessionsRef)).get(tabId)?.window;
+    if (
+      !pipWindow ||
+      pipWindow.isDestroyed() ||
+      (typeof pipWindow.isMinimized === "function" && pipWindow.isMinimized()) ||
+      (typeof pipWindow.isVisible === "function" && !pipWindow.isVisible())
+    ) {
+      return "paused" as const;
+    }
     const wc = yield* requireWebContents(tabId);
     const captureContext = { operation: "frameCapture.capturePage", tabId, webContentsId: wc.id };
     const image = yield* attemptPromise(captureContext, () => wc.capturePage()).pipe(
@@ -2992,7 +3002,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           : undefined;
       }),
     );
-    if (!currentCaptureSession) return;
+    if (!currentCaptureSession) return "paused";
     const size = yield* attempt(
       {
         operation: "frameCapture.measureFrame",
@@ -3007,16 +3017,16 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       size.width <= 0 ||
       size.height <= 0
     ) {
-      return;
+      return "unchanged";
     }
     const frameSession = (yield* SynchronizedRef.get(frameCaptureSessionsRef)).get(tabId);
-    if (frameSession?.scope !== captureSession.scope) return;
+    if (frameSession?.scope !== captureSession.scope) return "paused";
     // Fingerprint before encoding so unchanged frames skip JPEG, base64, and IPC; unreadable frames must still be sent.
     const fingerprint = fingerprintCapturedFrame(image, size);
     const pictureInPicture =
       frameSession.consumers.has("picture-in-picture") &&
       (fingerprint === null || frameSession.lastPictureInPictureFingerprint !== fingerprint);
-    if (!pictureInPicture) return;
+    if (!pictureInPicture) return "unchanged";
     const encoded = yield* attempt(
       {
         operation: "frameCapture.encodeFrame",
@@ -3036,7 +3046,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const pictureInPictureWindow = (yield* SynchronizedRef.get(pictureInPictureSessionsRef)).get(
       tabId,
     )?.window;
-    if (!pictureInPictureWindow || pictureInPictureWindow.isDestroyed()) return;
+    if (!pictureInPictureWindow || pictureInPictureWindow.isDestroyed()) return "paused";
     yield* Effect.gen(function* () {
       const previousAspectRatio = (yield* Ref.get(pictureInPictureAspectRatiosRef)).get(tabId);
       const aspectRatio = frame.width / frame.height;
@@ -3093,21 +3103,36 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         }),
       ),
     );
+    return "delivered";
   });
 
   const startFrameCapture = Effect.fn("PreviewManager.startFrameCapture")(function* (
     tabId: string,
     consumer: FrameCaptureConsumer,
   ) {
-    const captureNextFrame = Effect.sleep(PICTURE_IN_PICTURE_FRAME_INTERVAL_MS).pipe(
-      Effect.andThen(capturePreviewFrame(tabId)),
-      Effect.catch((error) =>
-        Effect.logWarning("Background preview frame capture failed.", {
-          tabId,
-          error,
-        }),
-      ),
-    );
+    // Capture at 12 fps while the page is visually changing, back off on static pages,
+    // and skip GPU capturePage calls while the PiP window is minimized or hidden.
+    const captureLoop = Effect.gen(function* () {
+      let intervalMs = PICTURE_IN_PICTURE_FRAME_INTERVAL_MS;
+      for (;;) {
+        yield* Effect.sleep(intervalMs);
+        const outcome = yield* capturePreviewFrame(tabId).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Background preview frame capture failed.", {
+              tabId,
+              error,
+            }).pipe(Effect.as("unchanged" as const)),
+          ),
+        );
+        if (outcome === "delivered") {
+          intervalMs = PICTURE_IN_PICTURE_FRAME_INTERVAL_MS;
+        } else if (outcome === "paused") {
+          intervalMs = PICTURE_IN_PICTURE_IDLE_FRAME_INTERVAL_MS;
+        } else {
+          intervalMs = Math.min(intervalMs * 2, PICTURE_IN_PICTURE_IDLE_FRAME_INTERVAL_MS);
+        }
+      }
+    });
     const captureInitialFrame = yield* SynchronizedRef.modifyEffect(
       frameCaptureSessionsRef,
       (sessions) => {
@@ -3131,7 +3156,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
             let scope = current.scope;
             if (consumer === "picture-in-picture" && scope === null) {
               scope = yield* Scope.fork(parentScope, "sequential");
-              yield* Effect.forkIn(Effect.forever(captureNextFrame), scope);
+              yield* Effect.forkIn(captureLoop, scope);
             }
             return [
               consumer === "picture-in-picture",
@@ -3158,7 +3183,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           const scope =
             consumer === "picture-in-picture" ? yield* Scope.fork(parentScope, "sequential") : null;
           if (scope !== null) {
-            yield* Effect.forkIn(Effect.forever(captureNextFrame), scope);
+            yield* Effect.forkIn(captureLoop, scope);
           }
           return [
             consumer === "picture-in-picture",

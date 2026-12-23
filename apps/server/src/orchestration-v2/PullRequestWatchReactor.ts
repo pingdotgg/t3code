@@ -38,6 +38,7 @@ import * as Semaphore from "effect/Semaphore";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import {
   type ProviderChangeRequestActivity,
   type ProviderChangeRequestWatchFingerprint,
@@ -305,6 +306,9 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const random = yield* SecureRandom.SecureRandom;
+  const backgroundPolicy = Option.getOrUndefined(
+    yield* Effect.serviceOption(BackgroundPolicy.BackgroundPolicy),
+  );
   const bootedAt = yield* Clock.currentTimeMillis;
   const lives = new Map<string, WatchLife>();
 
@@ -1147,9 +1151,12 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     );
     yield* forkParked(
       // Feeds resolve their projects inside the sweep's shared reads, before they fork.
-      pullRequests
-        .withSharedProjectReads(Effect.andThen(sweepPass, follow))
-        .pipe(Effect.repeat(Schedule.spaced(`${SWEEP_MINUTES} minutes`)), Effect.asVoid),
+      Effect.gen(function* () {
+        if (backgroundPolicy !== undefined && !(yield* backgroundPolicy.shouldRunHostWork)) {
+          return;
+        }
+        yield* pullRequests.withSharedProjectReads(Effect.andThen(sweepPass, follow));
+      }).pipe(Effect.repeat(Schedule.spaced(`${SWEEP_MINUTES} minutes`)), Effect.asVoid),
     );
   });
 

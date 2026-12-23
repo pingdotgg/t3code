@@ -27,6 +27,7 @@ import {
 import { displaySandboxName } from "@t3tools/shared/sandbox/sandboxNames";
 import { useNavigate } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
+import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { getMessages, msg, part, plural, T, useGT, useMessages, Var } from "gt-react";
@@ -1520,7 +1521,8 @@ export function SandboxesPage({
             <div className="flex min-w-0 items-center gap-2.5">
               {operation.running ? (
                 <LoaderCircleIcon
-                  className="size-4 shrink-0 animate-spin text-primary"
+                  ref={observeVisibleAnimation}
+                  className="size-4 shrink-0 motion-safe:visible-animate-spin text-primary"
                   aria-hidden="true"
                 />
               ) : (

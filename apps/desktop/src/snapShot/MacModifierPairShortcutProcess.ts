@@ -24,6 +24,7 @@ function run(argv) {
   const right = Number(argv[1]);
   const both = left | right;
   const keyDowns = () => $.CGEventSourceCounterForEventType(0, $.kCGEventKeyDown);
+  const idleSeconds = () => $.CGEventSourceSecondsSinceLastEventType(0, $.kCGAnyInputEventType);
   let active = false;
   let idleKeyDowns = keyDowns();
   console.log("ready");
@@ -33,7 +34,12 @@ function run(argv) {
     if (pressed && !active && keyDowns() === idleKeyDowns) console.log("trigger");
     active = pressed;
     if ((flags & both) === 0) idleKeyDowns = keyDowns();
-    delay(0.05);
+    if ((flags & both) !== 0) {
+      delay(0.05);
+    } else {
+      const idle = idleSeconds();
+      delay(idle > 30 ? 1.0 : idle > 5 ? 0.25 : 0.05);
+    }
   }
   return "orphaned";
 }`;

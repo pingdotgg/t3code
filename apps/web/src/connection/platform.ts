@@ -37,6 +37,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -593,7 +594,9 @@ const loadSecondaryConnectionRegistration = Effect.fn(
 });
 
 // The bridge has no topology event. Cache registrations until bearer credentials near expiry.
-const PLATFORM_POLL_INTERVAL = "3 seconds";
+// Poll quickly while discovering the local primary backend, then back off once steady and pause while hidden.
+const PLATFORM_POLL_INTERVAL_MS = 3_000;
+const PLATFORM_STEADY_POLL_INTERVAL_MS = 30_000;
 const SECONDARY_BEARER_REFRESH_SKEW_MS = 5_000;
 
 function secondaryBearerExpiresAtEpochMs(
@@ -885,10 +888,87 @@ const layerPlatformConnectionSource = Layer.effect(
       return registrations as ReadonlyArray<PlatformConnectionRegistration>;
     }).pipe(Effect.provide(FetchHttpClient.layer));
 
+    const nextPlatformPollDelayMs = Effect.gen(function* () {
+      const cached = yield* Ref.get(cacheRef);
+      if (!cached.has(PRIMARY_LOCAL_ENVIRONMENT_ID)) {
+        return PLATFORM_POLL_INTERVAL_MS;
+      }
+      const nowEpochMs = yield* Clock.currentTimeMillis;
+      let delayMs = PLATFORM_STEADY_POLL_INTERVAL_MS;
+      for (const entry of cached.values()) {
+        if (entry.refreshAtEpochMs !== undefined) {
+          delayMs = Math.min(
+            delayMs,
+            Math.max(PLATFORM_POLL_INTERVAL_MS, entry.refreshAtEpochMs - nowEpochMs),
+          );
+        }
+      }
+      const rejected = yield* Ref.get(rejectedRef);
+      for (const entry of rejected.values()) {
+        delayMs = Math.min(
+          delayMs,
+          Math.max(PLATFORM_POLL_INTERVAL_MS, entry.retryAtEpochMs - nowEpochMs),
+        );
+      }
+      return delayMs;
+    });
+
+    const isHidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
+
+    const registrations = Stream.unwrap(
+      Effect.gen(function* () {
+        const wake = yield* Latch.make();
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const onVisibleOrFocus = () => {
+              if (!isHidden()) wake.openUnsafe();
+            };
+            if (typeof document !== "undefined") {
+              document.addEventListener("visibilitychange", onVisibleOrFocus);
+            }
+            if (typeof window !== "undefined") {
+              window.addEventListener("focus", onVisibleOrFocus);
+            }
+            return onVisibleOrFocus;
+          }),
+          (onVisibleOrFocus) =>
+            Effect.sync(() => {
+              if (typeof document !== "undefined") {
+                document.removeEventListener("visibilitychange", onVisibleOrFocus);
+              }
+              if (typeof window !== "undefined") {
+                window.removeEventListener("focus", onVisibleOrFocus);
+              }
+            }),
+        );
+        return Stream.unfold(true, (first) =>
+          Effect.gen(function* () {
+            if (!first) {
+              if (isHidden()) {
+                wake.closeUnsafe();
+                if (isHidden()) {
+                  yield* wake.await;
+                }
+              } else {
+                const delayMs = yield* nextPlatformPollDelayMs;
+                wake.closeUnsafe();
+                yield* wake.await.pipe(Effect.timeoutOption(delayMs));
+                while (isHidden()) {
+                  wake.closeUnsafe();
+                  if (isHidden()) {
+                    yield* wake.await;
+                  }
+                }
+              }
+            }
+            return [yield* buildPlatformRegistrations, false] as const;
+          }),
+        );
+      }),
+    );
+
     return PlatformConnectionSource.PlatformConnectionSource.of({
-      registrations: Stream.tick(PLATFORM_POLL_INTERVAL).pipe(
-        Stream.mapEffect(() => buildPlatformRegistrations),
-      ),
+      registrations,
     });
   }),
 );

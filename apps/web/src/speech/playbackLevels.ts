@@ -24,8 +24,10 @@ export function playbackLevels(audio: HTMLAudioElement, listener: (level: number
   let analyser: AnalyserNode | null = null;
   let level = 0;
   const samples = new Float32Array(SAMPLES);
+  let timer: ReturnType<typeof setInterval> | undefined;
   const tick = () => {
     if (audio.paused) {
+      stopTimer();
       if (level) listener((level = 0));
       return;
     }
@@ -45,9 +47,30 @@ export function playbackLevels(audio: HTMLAudioElement, listener: (level: number
     level = smoothReadAloudLevel(level, readAloudLevel(energy / samples.length));
     listener(level);
   };
-  const timer = setInterval(tick, READ_ALOUD_LEVEL_INTERVAL_MS);
-  return () => {
+  const startTimer = () => {
+    if (timer !== undefined || audio.paused) return;
+    timer = setInterval(tick, READ_ALOUD_LEVEL_INTERVAL_MS);
+  };
+  const stopTimer = () => {
+    if (timer === undefined) return;
     clearInterval(timer);
+    timer = undefined;
+  };
+  const handleStop = () => {
+    stopTimer();
+    if (level) listener((level = 0));
+  };
+  audio.addEventListener("play", startTimer);
+  audio.addEventListener("playing", startTimer);
+  audio.addEventListener("pause", handleStop);
+  audio.addEventListener("ended", handleStop);
+  startTimer();
+  return () => {
+    audio.removeEventListener("play", startTimer);
+    audio.removeEventListener("playing", startTimer);
+    audio.removeEventListener("pause", handleStop);
+    audio.removeEventListener("ended", handleStop);
+    stopTimer();
     source?.disconnect();
     void context?.close();
   };

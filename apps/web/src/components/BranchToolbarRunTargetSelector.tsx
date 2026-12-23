@@ -18,6 +18,7 @@ import {
 import { displaySandboxName } from "@t3tools/shared/sandbox/sandboxNames";
 import { useNavigate } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
+import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { AsyncResult } from "effect/reactivity";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
@@ -673,11 +674,16 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
 
   const triggerGlyph =
     activeLaunchLabel !== null ? (
-      <LoaderCircleIcon className="size-3 shrink-0 animate-spin text-primary" aria-hidden="true" />
+      <LoaderCircleIcon
+        ref={observeVisibleAnimation}
+        className="size-3 shrink-0 motion-safe:visible-animate-spin text-primary"
+        aria-hidden="true"
+      />
     ) : triggerSummary.kind === "sandbox-existing" && triggerSummary.hasStatusDot ? (
       selectedSandboxSleepState === "waking" ? (
         <LoaderCircleIcon
-          className="size-3 shrink-0 animate-spin text-primary"
+          ref={observeVisibleAnimation}
+          className="size-3 shrink-0 motion-safe:visible-animate-spin text-primary"
           aria-hidden="true"
         />
       ) : selectedSandboxSleepState === "asleep" ? (
@@ -1443,7 +1449,11 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                 onClick={() => invalidateSandboxStatus(sandboxHostEnvironmentId, true)}
               >
                 <RefreshCwIcon
-                  className={cn("size-3", statusResult.waiting && "animate-spin")}
+                  ref={statusResult.waiting ? observeVisibleAnimation : undefined}
+                  className={cn(
+                    "size-3",
+                    statusResult.waiting && "motion-safe:visible-animate-spin",
+                  )}
                   aria-hidden="true"
                 />
                 <T>Refresh</T>

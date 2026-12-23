@@ -43,18 +43,33 @@ export function createPermissionPoller<Id extends string>(
         }
         checking = false;
       };
+      let timer: ReturnType<typeof setInterval> | undefined;
+      const startTimer = () => {
+        if (disposed || timer !== undefined || !getDocumentActivity().visible) return;
+        timer = setInterval(() => void refresh(), POLL_INTERVAL_MS);
+      };
+      const stopTimer = () => {
+        if (timer === undefined) return;
+        clearInterval(timer);
+        timer = undefined;
+      };
       void refresh();
-      const timer = setInterval(() => void refresh(), POLL_INTERVAL_MS);
+      startTimer();
       let previous = getDocumentActivity();
       const stopActivity = subscribeDocumentActivity(() => {
         const next = getDocumentActivity();
         const regained = (next.focused && !previous.focused) || next.visible !== previous.visible;
         previous = next;
-        if (regained) void refresh();
+        if (next.visible) {
+          startTimer();
+          if (regained) void refresh();
+        } else {
+          stopTimer();
+        }
       });
       return () => {
         disposed = true;
-        clearInterval(timer);
+        stopTimer();
         stopActivity();
       };
     },

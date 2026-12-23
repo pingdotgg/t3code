@@ -117,7 +117,8 @@ type SupervisorSignal =
   | { readonly _tag: "RetryRequested" }
   | { readonly _tag: "NetworkChanged"; readonly network: NetworkStatus }
   | { readonly _tag: "Wakeup"; readonly reason: ConnectionWakeups.ConnectionWakeup }
-  | { readonly _tag: "BetterRouteAvailable"; readonly routeId: string };
+  | { readonly _tag: "BetterRouteAvailable"; readonly routeId: string }
+  | { readonly _tag: "StandbyChanged"; readonly standby: boolean };
 
 // What a connected lease reacts to: a queued signal, or its own check finding
 // a request that the socket never answered.
@@ -350,6 +351,8 @@ export class EnvironmentSupervisor extends Context.Service<
     readonly connect: Effect.Effect<void>;
     readonly disconnect: Effect.Effect<void>;
     readonly retryNow: Effect.Effect<void>;
+    /** Parks automatic reconnect retries while the remote host is known to be asleep. */
+    readonly setStandby?: (standby: boolean) => Effect.Effect<void>;
     /** Verifies the live session's HTTP origin and switches to a ready alternate route if it stopped answering. */
     readonly checkHttpOrigin?: Effect.Effect<void>;
     readonly updateEntry?: (entry: ConnectionCatalogEntry) => Effect.Effect<void>;
@@ -393,6 +396,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const intent = yield* Ref.make(initialIntent);
   const signals = yield* Queue.unbounded<SupervisorSignal>();
   const resetRetryState = yield* Ref.make(false);
+  const standbyRef = yield* Ref.make(false);
   const probeUnanswered = yield* Ref.make(false);
   const state = yield* SubscriptionRef.make<SupervisorConnectionState>(
     !initialIntent.desired
@@ -1126,6 +1130,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         case "ConnectRequested":
         case "BetterRouteAvailable":
           break;
+        case "StandbyChanged":
+          if (next.standby) return false;
+          break;
         case "Wakeup":
           // An attempt that ran into a long suspension is likely stuck.
           if (next.reason === "application-active-long") {
@@ -1224,6 +1231,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       case "ConnectRequested":
       case "DisconnectRequested":
       case "BetterRouteAvailable":
+      case "StandbyChanged":
         return undefined;
     }
   };
@@ -1746,6 +1754,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
               return false;
             case "BetterRouteAvailable":
               break;
+            case "StandbyChanged":
+              return !next.standby;
           }
         }
       }),
@@ -1754,10 +1764,29 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
   const waitForSignal = dropReplacement.pipe(
     Effect.andThen(Queue.take(signals)),
-    Effect.repeat({ while: (next) => next._tag === "BetterRouteAvailable" }),
+    Effect.repeat({
+      while: (next) =>
+        next._tag === "BetterRouteAvailable" || (next._tag === "StandbyChanged" && next.standby),
+    }),
     Effect.map(
-      (next) => next._tag === "Wakeup" && ConnectionWakeups.resetsRetryBackoff(next.reason),
+      (next) =>
+        (next._tag === "Wakeup" && ConnectionWakeups.resetsRetryBackoff(next.reason)) ||
+        (next._tag === "StandbyChanged" && !next.standby),
     ),
+  );
+
+  // While parked in standby (for example a sleeping sandbox), ignore automatic wakeups
+  // and network changes so background/foreground switches never trigger reconnect storms.
+  const waitForStandbyExit = dropReplacement.pipe(
+    Effect.andThen(Queue.take(signals)),
+    Effect.repeat({
+      while: (next) =>
+        next._tag === "BetterRouteAvailable" ||
+        next._tag === "Wakeup" ||
+        next._tag === "NetworkChanged" ||
+        (next._tag === "StandbyChanged" && next.standby),
+    }),
+    Effect.map((next) => next._tag === "StandbyChanged" && !next.standby),
   );
 
   const run = Effect.fnUntraced(function* () {
@@ -1800,6 +1829,25 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         yield* setState(offlineState(currentIntent, generation, failureCount + 1, latestFailure));
         const applicationActivated = yield* waitForSignal;
         if (applicationActivated) {
+          resetRetryLadder();
+        }
+        continue;
+      }
+      if ((yield* Ref.get(standbyRef)) && !ignoreOffline) {
+        yield* clearLease;
+        yield* setState({
+          desired: currentIntent.desired,
+          network: currentIntent.network,
+          phase: "backoff",
+          stage: null,
+          attempt: Math.max(failureCount + 1, 3),
+          generation,
+          lastFailure: latestFailure,
+          retryAt: null,
+          refusedRouteIds: NO_REFUSED_ROUTES,
+        });
+        const exitedStandby = yield* waitForStandbyExit;
+        if (exitedStandby) {
           resetRetryLadder();
         }
         continue;
@@ -2039,10 +2087,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     Effect.forkScoped,
   );
 
-  const connect = Ref.update(intent, (current) => ({
-    ...current,
-    desired: true,
-  })).pipe(
+  const connect = Ref.set(standbyRef, false).pipe(
+    Effect.andThen(
+      Ref.update(intent, (current) => ({
+        ...current,
+        desired: true,
+      })),
+    ),
     Effect.andThen(signal({ _tag: "ConnectRequested" })),
     Effect.withSpan("EnvironmentSupervisor.connect"),
   );
@@ -2055,10 +2106,20 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     Effect.withSpan("EnvironmentSupervisor.disconnect"),
   );
 
-  const retryNow = Ref.set(resetRetryState, true).pipe(
+  const retryNow = Ref.set(standbyRef, false).pipe(
+    Effect.andThen(Ref.set(resetRetryState, true)),
     Effect.andThen(signal({ _tag: "RetryRequested" })),
     Effect.withSpan("EnvironmentSupervisor.retryNow"),
   );
+
+  const setStandby = Effect.fn("EnvironmentSupervisor.setStandby")(function* (standby: boolean) {
+    const changed = yield* Ref.modify(standbyRef, (current) => [current !== standby, standby]);
+    if (!changed) return;
+    if (!standby) {
+      yield* Ref.set(resetRetryState, true);
+    }
+    yield* signal({ _tag: "StandbyChanged", standby });
+  });
 
   const checkHttpOrigin = Ref.get(activeLease).pipe(
     Effect.flatMap(
@@ -2081,6 +2142,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     connect,
     disconnect,
     retryNow,
+    setStandby,
     checkHttpOrigin,
     updateEntry,
   });

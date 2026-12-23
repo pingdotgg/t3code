@@ -189,6 +189,24 @@ export const sandboxSleepInfoByEnvironmentIdAtom = Atom.make((get): NitroSandbox
   return { stateByEnvironmentId, threadsByEnvironmentId };
 }).pipe(Atom.withLabel("nitro:sandbox-sleep-info-by-environment"));
 
+export function isAsleepSandboxEnvironment(environmentId: EnvironmentId): boolean {
+  return (
+    appAtomRegistry
+      .get(sandboxSleepInfoByEnvironmentIdAtom)
+      .stateByEnvironmentId.get(environmentId) === "asleep"
+  );
+}
+
+export const asleepSandboxIdsAtom = Atom.make((get): string => {
+  const sleepStates = get(sandboxSleepInfoByEnvironmentIdAtom).stateByEnvironmentId;
+  const ids: Array<EnvironmentId> = [];
+  for (const [environmentId, state] of sleepStates) {
+    if (state === "asleep") ids.push(environmentId);
+  }
+  ids.sort();
+  return ids.join("\n");
+}).pipe(Atom.withLabel("nitro:sandbox:asleep-ids"));
+
 export const disconnectedSandboxAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
     const target = get(environmentPresentations.presentationAtom(environmentId));

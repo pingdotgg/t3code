@@ -14,22 +14,43 @@ export interface ClockStore<A> {
 // setTimeout fires immediately for delays beyond a signed 32-bit int.
 const MAX_TIMEOUT_MS = 2_147_483_647;
 
+function isDocumentHidden(): boolean {
+  return (
+    typeof document !== "undefined" &&
+    typeof document.addEventListener === "function" &&
+    document.visibilityState === "hidden"
+  );
+}
+
 function makeTickStore<A>(read: () => A, periodMs: number): ClockStore<A> {
   let value = read();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let listeningVisibility = false;
   const listeners = new Set<() => void>();
+
+  const stopTimer = () => {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+  };
+
+  const notifyIfChanged = () => {
+    const next = read();
+    if (next !== value) {
+      value = next;
+      for (const listener of listeners) listener();
+    }
+  };
 
   // Each tick lands on a wall-clock boundary so every subscriber updates in
   // the same frame instead of each drifting on its own phase.
   const schedule = () => {
+    if (isDocumentHidden()) return;
     timer = setTimeout(
       () => {
         timer = undefined;
-        const next = read();
-        if (next !== value) {
-          value = next;
-          for (const listener of listeners) listener();
-        }
+        notifyIfChanged();
         // Listeners may unsubscribe (stopping the clock) or resubscribe (arming
         // a fresh timer) while notified; only continue a clock nobody re-armed.
         if (listeners.size > 0 && timer === undefined) schedule();
@@ -38,18 +59,35 @@ function makeTickStore<A>(read: () => A, periodMs: number): ClockStore<A> {
     );
   };
 
+  const handleVisibilityChange = () => {
+    if (listeners.size === 0) return;
+    if (isDocumentHidden()) {
+      stopTimer();
+      return;
+    }
+    notifyIfChanged();
+    if (listeners.size > 0 && timer === undefined) schedule();
+  };
+
   return {
     subscribe: (listener) => {
       if (listeners.size === 0) {
         value = read();
+        if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+          document.addEventListener("visibilitychange", handleVisibilityChange);
+          listeningVisibility = true;
+        }
         schedule();
       }
       listeners.add(listener);
       return () => {
         listeners.delete(listener);
         if (listeners.size === 0) {
-          clearTimeout(timer);
-          timer = undefined;
+          stopTimer();
+          if (listeningVisibility) {
+            document.removeEventListener("visibilitychange", handleVisibilityChange);
+            listeningVisibility = false;
+          }
         }
       };
     },
