@@ -7167,7 +7167,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 }));
                 for (const subagent of idleOutlivingSubagents.get(sessionId)?.values() ?? []) {
                   if (subagent.wakeTranscript === "pending") {
-                    subagent.wakeTranscript = undefined;
+                    subagent.wakeTranscript = "retry";
                   }
                 }
                 yield* clearOwner;

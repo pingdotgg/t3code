@@ -3129,10 +3129,20 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         yield* profile.writeMembers("worker-1", "working");
         yield* agy.pollParkedSubagents;
         yield* Queue.take(agy.offered);
+        yield* profile.writeTranscript("worker-1", [
+          ...second,
+          tStep(3, "PLANNER_RESPONSE", "Third."),
+          tStep(4, "PLANNER_RESPONSE", "Fourth."),
+        ]);
         yield* profile.writeMembers("worker-1", "mentions");
         yield* agy.offers[4]!.retireAfterSwitch!.retire();
         yield* agy.pollParkedSubagents;
         assert.lengthOf(agy.offers, 5);
+        yield* agy.releaseSteer;
+        const back = yield* agy.thread.startTurn("back");
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* back.awaitTerminal()).status, "completed");
+        assert.equal(agy.harness.subagents().at(-1)?.result, "Fourth.");
 
         yield* profile.writeJson(SESSION_ID, "swarm", "members.json", {
           members: { author: { conversation_id: "worker-1", role: "worker", killed: true } },
