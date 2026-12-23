@@ -6233,6 +6233,8 @@
   "6040bfe66c32b5d2": "Frågan mot arbetsytan misslyckades.",
   "ba30c99f384b47e2": ["'", ["path"], "' finns inte."],
   "889dc706634b035f": "Det gick inte att läsa in mappen.",
+  "354e20c203638cd8": "Laddar ner filen…",
+  "11ac2059c450348e": "Du kan klistra in den när nedladdningen är klar.",
   "21394636104a9b95": "Kopierar fil…",
   "fd0322cdd77dacec": "Förbereder filnedladdning…",
   "5b1c5de444b1e917": "Det gick inte att ladda ned filen",

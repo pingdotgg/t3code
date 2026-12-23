@@ -6438,6 +6438,8 @@
   "6040bfe66c32b5d2": "Falha na consulta ao workspace.",
   "ba30c99f384b47e2": ["'", ["path"], "' não existe."],
   "889dc706634b035f": "Não foi possível carregar a pasta.",
+  "354e20c203638cd8": "Baixando o arquivo…",
+  "11ac2059c450348e": "Você poderá colá-lo quando o download terminar.",
   "21394636104a9b95": "Copiando o arquivo…",
   "fd0322cdd77dacec": "Preparando o download do arquivo…",
   "5b1c5de444b1e917": "Não foi possível baixar o arquivo",

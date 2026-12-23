@@ -6665,6 +6665,8 @@
   "6040bfe66c32b5d2": "Abfrage des Arbeitsbereichs fehlgeschlagen.",
   "ba30c99f384b47e2": ["'", ["path"], "' existiert nicht."],
   "889dc706634b035f": "Ordner kann nicht geladen werden.",
+  "354e20c203638cd8": "Datei wird heruntergeladen…",
+  "11ac2059c450348e": "Du kannst sie einfügen, sobald der Download abgeschlossen ist.",
   "21394636104a9b95": "Datei wird kopiert…",
   "fd0322cdd77dacec": "Dateidownload wird vorbereitet…",
   "5b1c5de444b1e917": "Datei konnte nicht heruntergeladen werden",

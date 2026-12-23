@@ -7023,6 +7023,8 @@
   "6040bfe66c32b5d2": "Zapytanie do obszaru roboczego nie powiodło się.",
   "ba30c99f384b47e2": ["'", ["path"], "' nie istnieje."],
   "889dc706634b035f": "Nie udało się wczytać folderu.",
+  "354e20c203638cd8": "Pobieranie pliku…",
+  "11ac2059c450348e": "Możesz go wkleić po zakończeniu pobierania.",
   "21394636104a9b95": "Kopiowanie pliku…",
   "fd0322cdd77dacec": "Przygotowywanie pobierania pliku…",
   "5b1c5de444b1e917": "Nie udało się pobrać pliku",

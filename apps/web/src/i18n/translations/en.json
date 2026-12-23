@@ -5970,6 +5970,8 @@
   "6040bfe66c32b5d2": "Workspace query failed.",
   "ba30c99f384b47e2": ["'", ["path"], "' does not exist."],
   "889dc706634b035f": "Unable to load folder.",
+  "354e20c203638cd8": "Downloading file…",
+  "11ac2059c450348e": "You can paste it when the download finishes.",
   "21394636104a9b95": "Copying file…",
   "fd0322cdd77dacec": "Preparing file download…",
   "5b1c5de444b1e917": "Could not download file",

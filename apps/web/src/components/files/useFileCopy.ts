@@ -3,6 +3,8 @@ import type { DesktopCopyFileInput, EnvironmentId } from "@t3tools/contracts";
 import { fileBasename, resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { type M, msg, useMessages } from "gt-react";
 
+import { readHostEnvironmentId } from "~/state/primaryEnvironment";
+
 import { toastManager } from "../ui/toast";
 import { useFileUrl } from "./useFileUrl";
 
@@ -14,21 +16,33 @@ export function canCopyFiles(): boolean {
 // Resolving a slow remote file must not overwrite a copy the user made after it.
 let latestCopy = 0;
 
-/** Copies the file and reports it in a toast. A remote file downloads first, so it can take a while. */
+/** Copies the file and reports it in a toast, at once for a file that has to download first. */
 export async function copyFileToClipboard(
   m: M,
-  source: () => Promise<DesktopCopyFileInput>,
+  environmentId: EnvironmentId | null,
+  source: () => Promise<Omit<DesktopCopyFileInput, "environmentId">>,
 ): Promise<void> {
   const copy = ++latestCopy;
   let toast: string | undefined;
-  const timer = setTimeout(() => {
-    if (copy !== latestCopy) return;
-    toast = toastManager.add({ type: "loading", title: m(msg("Copying file…")) });
-  }, 300);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  if (environmentId === null || environmentId !== readHostEnvironmentId()) {
+    toast = toastManager.add({
+      type: "loading",
+      title: m(msg("Downloading file…")),
+      description: m(msg("You can paste it when the download finishes.")),
+    });
+  } else {
+    timer = setTimeout(() => {
+      if (copy !== latestCopy) return;
+      toast = toastManager.add({ type: "loading", title: m(msg("Copying file…")) });
+    }, 300);
+  }
   try {
     const file = await source();
     const result =
-      copy === latestCopy ? await window.desktopBridge?.copyFile?.(file) : "superseded";
+      copy === latestCopy
+        ? await window.desktopBridge?.copyFile?.({ ...file, environmentId })
+        : "superseded";
     clearTimeout(timer);
     if (result === "superseded") {
       if (toast !== undefined) toastManager.close(toast);
@@ -72,10 +86,10 @@ export function useFileCopy(environmentId: EnvironmentId | null) {
   const fileUrl = useFileUrl(environmentId);
   if (fileUrl === null || !canCopyFiles()) return null;
   return (cwd: string, filePath: string | Promise<string>) =>
-    void copyFileToClipboard(m, async () => {
+    void copyFileToClipboard(m, environmentId, async () => {
       const requested = await filePath;
       const path = resolveWorkspaceFilePath(requested, cwd);
       const url = await fileUrl(cwd, requested);
-      return { environmentId, path, url, name: fileBasename(path) };
+      return { path, url, name: fileBasename(path) };
     });
 }

@@ -6478,6 +6478,8 @@
   "6040bfe66c32b5d2": "Falló la consulta al espacio de trabajo.",
   "ba30c99f384b47e2": ["'", ["path"], "' no existe."],
   "889dc706634b035f": "No se puede cargar la carpeta.",
+  "354e20c203638cd8": "Descargando el archivo…",
+  "11ac2059c450348e": "Podrás pegarlo cuando termine la descarga.",
   "21394636104a9b95": "Copiando el archivo…",
   "fd0322cdd77dacec": "Preparando la descarga del archivo…",
   "5b1c5de444b1e917": "No se pudo descargar el archivo",
