@@ -4,17 +4,15 @@ import {
   EventId,
   MessageId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
   ScheduledTaskId,
   ThreadId,
-  type OrchestrationV2DomainEvent,
-  type ServerProvider,
-  IssueTrackerKind,
-  type ThreadIssueLink,
-  type ThreadLinkedPullRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { IssueTrackerKind, type ThreadIssueLink } from "@t3tools/contracts/issue";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ThreadLinkedPullRequest } from "@t3tools/contracts/threadPullRequest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -626,6 +624,12 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
             String.raw`Inspect [\_\_nested\_\_.py](https://example.test/Foo_(bar_(baz))) and [quoted-plan](https://example.test/double-hidden "say \"v2\"") now`,
           ),
           message(escaped, "heron-multiline-tail", "user", "Keep [c](https://x.dev/multi-kept\n)"),
+          message(
+            escaped,
+            "heron-prose",
+            "assistant",
+            "Edit \\_\\_prose\\_\\_.py and foo\\_bar\\_baz from C:\\Users\\me\\.t3\\shot.png per \\d+\\.\\d+ or `raw\\_span`\n\n```\nfenced\\_kept\n```",
+          ),
         ],
         projections.apply,
         { discard: true },
@@ -653,7 +657,7 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
       for (const [query, expectedSnippetPart] of [
         ["posts.$postId.tsx", "posts.$postId.tsx"],
         ["[[...slug]].tsx", "[[...slug]].tsx"],
-        ["esc.dev", String.raw`\[kept](https://esc.dev/x)`],
+        ["esc.dev", "[kept](https://esc.dev/x)"],
         ["retention", "[fix](retention)"],
         ["v1.2 #3", "v1.2 #3"],
         ["_badge_", "Open _badge_ now"],
@@ -662,6 +666,12 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
         ["_secondparagraph_", "_secondparagraph_"],
         ["__nested__.py", "Inspect __nested__.py and quoted-plan now"],
         ["multi-kept", "[c](https://x.dev/multi-kept )"],
+        [
+          "__prose__.py",
+          String.raw`Edit __prose__.py and foo_bar_baz from C:\Users\me\.t3\shot.png per \d+.\d+`,
+        ],
+        [String.raw`raw\_span`, String.raw`raw\_span fenced\_kept`],
+        [String.raw`fenced\_kept`, String.raw`fenced\_kept`],
       ] as const) {
         const hits = (yield* search.search({ query })).matches;
         assert.deepEqual(
@@ -686,6 +696,7 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
         "secondhidden",
         "bar_(baz)",
         "double-hidden",
+        "fenced_kept",
       ]) {
         assert.deepEqual((yield* search.search({ query: hidden })).matches, [], hidden);
       }

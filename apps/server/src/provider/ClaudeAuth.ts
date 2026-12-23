@@ -1,8 +1,5 @@
-import {
-  type ProviderAuthMethod,
-  type ProviderInstanceId,
-  ProviderSetupError,
-} from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type ProviderAuthMethod, ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import type { ProviderAuthController } from "@t3tools/provider-core/server/auth";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
