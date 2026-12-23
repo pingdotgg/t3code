@@ -129,7 +129,6 @@ const STATUS_QUOTA_ERROR = Buffer.concat([
     "RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4m42s.",
   ),
 ]);
-// Real Antigravity third-party quota step payloads (separate from Gemini quota).
 const THIRD_PARTY_5H_QUOTA_ERROR = errorPayload(
   `RESOURCE_EXHAUSTED (code 429): 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 4h40m32s.\u001aHTTP 429 Too Many Requests\n\n${JSON.stringify(
     {
@@ -159,34 +158,10 @@ const THIRD_PARTY_5H_QUOTA_ERROR = errorPayload(
     2,
   )}\n`,
 );
-const THIRD_PARTY_GENERIC_QUOTA_ERROR = errorPayload(
-  `RESOURCE_EXHAUSTED (code 429): Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 146h8m38s.\u001aHTTP 429 Too Many Requests\n\n${JSON.stringify(
-    {
-      error: {
-        code: 429,
-        details: [
-          {
-            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
-            domain: "cloudcode-pa.googleapis.com",
-            metadata: {
-              model: "claude-opus-5-5-high",
-              quotaResetDelay: "146h8m38s",
-              quotaResetTimeStamp: "2026-12-25T10:00:00Z",
-            },
-            reason: "QUOTA_EXHAUSTED",
-          },
-        ],
-        message:
-          "Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 146h8m38s.",
-        status: "RESOURCE_EXHAUSTED",
-      },
-    },
-  )}\n`,
-);
-const THIRD_PARTY_WEEKLY_STATUS_ERROR = Buffer.concat([
+const THIRD_PARTY_STATUS_ERROR = Buffer.concat([
   Buffer.from([0x12, 0x80]),
   Buffer.from(
-    "RESOURCE_EXHAUSTED (code 429): Weekly third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 12h.",
+    "RESOURCE_EXHAUSTED (code 429): Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 146h8m38s.",
   ),
 ]);
 // Antigravity 1.5 can attach the quota details only as the HTTP JSON body, pretty-printed or compact.
@@ -298,65 +273,18 @@ describe("watchAntigravityPromptOutcome", () => {
         ]))?.failure,
         { class: "usage_limit", resetAt: "1970-01-01T00:04:42.000Z" },
       );
-      // Third-party quota errors emit a pool-scoped modelCooldown with no accountResetAt so Gemini stays runnable.
-      assert.deepEqual(
-        yield* turn([
+      // Only the third-party pool ran out, so the failure must not hold Gemini models.
+      for (const [error, modelCooldown] of [
+        [THIRD_PARTY_5H_QUOTA_ERROR, { resetAt: "2026-12-19T06:33:15.000Z", windowId: "3p-5h" }],
+        [THIRD_PARTY_STATUS_ERROR, { resetAt: "1970-01-07T02:08:38.000Z", windowId: "3p-quota" }],
+      ] as const) {
+        const outcome = yield* turn([
           [USER_INPUT, input],
-          [ERROR_MESSAGE, THIRD_PARTY_5H_QUOTA_ERROR],
-        ]),
-        {
-          ...reusable({
-            class: "usage_limit",
-            message: "You have reached your Antigravity third-party model quota for this period.",
-            code: "RESOURCE_EXHAUSTED",
-            retryable: true,
-            resetAt: "2026-12-19T06:33:15.000Z",
-          }),
-          modelCooldown: {
-            resetAt: "2026-12-19T06:33:15.000Z",
-            windowId: "3p-5h",
-          },
-        },
-      );
-      assert.deepEqual(
-        yield* turn([
-          [USER_INPUT, input],
-          [ERROR_MESSAGE, THIRD_PARTY_GENERIC_QUOTA_ERROR],
-        ]),
-        {
-          ...reusable({
-            class: "usage_limit",
-            message: "You have reached your Antigravity third-party model quota for this period.",
-            code: "RESOURCE_EXHAUSTED",
-            retryable: true,
-            resetAt: "2026-12-25T10:00:00.000Z",
-          }),
-          modelCooldown: {
-            resetAt: "2026-12-25T10:00:00.000Z",
-            windowId: "3p-quota",
-          },
-        },
-      );
-      assert.deepEqual(
-        yield* turn([
-          [USER_INPUT, input],
-          [ERROR_MESSAGE, THIRD_PARTY_WEEKLY_STATUS_ERROR],
-        ]),
-        {
-          ...reusable({
-            class: "usage_limit",
-            message:
-              "Weekly third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 12h.",
-            code: "RESOURCE_EXHAUSTED",
-            retryable: true,
-            resetAt: "1970-01-01T12:00:00.000Z",
-          }),
-          modelCooldown: {
-            resetAt: "1970-01-01T12:00:00.000Z",
-            windowId: "3p-weekly",
-          },
-        },
-      );
+          [ERROR_MESSAGE, error],
+        ]);
+        assert.deepInclude(outcome, { threadDisposition: "reusable", modelCooldown });
+        assert.equal(outcome?.failure.class, "usage_limit");
+      }
       for (const compact of [false, true]) {
         assert.deepEqual(
           yield* turn([

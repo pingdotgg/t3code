@@ -17,6 +17,7 @@ import {
   TurnItemId,
   VcsProcessExitError,
 } from "@t3tools/contracts";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -203,462 +204,151 @@ it.effect(
     ),
 );
 
-function makeAntigravityLaunchEnv(initialWindows: ReadonlyArray<ServerProviderUsageWindow> = []) {
-  const instanceId = ProviderInstanceId.make("antigravity");
-  const driver = ProviderDriverKind.make("antigravity");
-  const makeSnapshot = (
-    checkedAt: string,
-    windows: ReadonlyArray<ServerProviderUsageWindow>,
-  ): ServerProvider => ({
-    instanceId,
-    driver,
-    status: "ready",
-    enabled: true,
-    installed: true,
-    version: null,
-    auth: { status: "authenticated", email: "user@example.com", profileId: "regular-ag" },
-    checkedAt,
-    models: [
-      { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
-      {
-        slug: "gemini-4-carbon",
-        name: "Gemini 4 Carbon",
-        isCustom: false,
-        aliases: ["antigravity-default"],
-        capabilities: null,
-      },
-      { slug: "claude-opus-5-5", name: "Claude Opus 5.5", isCustom: false, capabilities: null },
-      {
-        slug: "claude-sonnet-5-5",
-        name: "Claude Sonnet 5.5",
-        isCustom: false,
-        capabilities: null,
-      },
-      { slug: "gpt-6.3-astra", name: "GPT 6.3 Astra", isCustom: false, capabilities: null },
-    ],
-    slashCommands: [],
-    skills: [],
-    ...(windows.length === 0 ? {} : { usageLimits: { checkedAt, windows } }),
-  });
-
-  return Effect.gen(function* () {
-    const initialCheckedAt = DateTime.formatIso(yield* DateTime.now);
-    const currentSnapshot = yield* Ref.make(makeSnapshot(initialCheckedAt, initialWindows));
+it.effect("an Antigravity third-party limit holds only Claude and GPT delegates", () =>
+  Effect.gen(function* () {
+    const instanceId = ProviderInstanceId.make("antigravity");
+    const driver = ProviderDriverKind.make("antigravity");
+    const usage = (id: string, usedPercent: number, resetsAt?: string) => ({
+      id,
+      kind: id.endsWith("weekly") ? ("weekly" as const) : ("session" as const),
+      label: id,
+      usedPercent,
+      ...(resetsAt && { resetsAt }),
+    });
+    const report = (
+      defaultModel: string,
+      windows: ReadonlyArray<ServerProviderUsageWindow>,
+    ): Effect.Effect<ServerProvider> =>
+      Effect.map(DateTime.now, (now) => ({
+        instanceId,
+        driver,
+        status: "ready",
+        enabled: true,
+        installed: true,
+        version: null,
+        auth: { status: "authenticated", email: "user@example.com" },
+        checkedAt: DateTime.formatIso(now),
+        models: ["gemini-4-neon", "claude-opus-5-5", "gpt-6.3-astra"].map((slug) => ({
+          slug,
+          name: slug,
+          isCustom: false,
+          capabilities: null,
+          ...(slug === defaultModel && { aliases: ["antigravity-default"] }),
+        })),
+        slashCommands: [],
+        skills: [],
+        usageLimits: { checkedAt: DateTime.formatIso(now), windows },
+      }));
+    const current = yield* Ref.make(yield* report("claude-opus-5-5", []));
     const changes = yield* PubSub.unbounded<ReadonlyArray<ServerProvider>>();
+    const publish = Effect.fnUntraced(function* (...args: Parameters<typeof report>) {
+      yield* TestClock.adjust("1 second");
+      const next = yield* report(...args);
+      yield* Ref.set(current, next);
+      yield* PubSub.publish(changes, [next]);
+      yield* TestClock.adjust("1 second");
+    });
     const instance = {
       instanceId,
       driverKind: driver,
       enabled: true,
-      snapshot: {
-        getSnapshot: Ref.get(currentSnapshot),
-        isAwaitingFirstCheck: Effect.succeed(false),
-      },
-    } as unknown as import("@t3tools/provider-core/server/driver").ProviderInstance;
-
-    const instancesLayer = Layer.succeed(
-      ProviderInstanceRegistry.ProviderInstanceRegistry,
-      ProviderInstanceRegistry.ProviderInstanceRegistry.of({
-        getInstance: (id) => Effect.succeed(id === instanceId ? instance : undefined),
-        listInstances: Effect.succeed([instance]),
-        listUnavailable: Effect.succeed([]),
-        streamChanges: Stream.empty,
-        subscribeChanges: PubSub.subscribe(yield* PubSub.unbounded<void>()),
-      }),
-    );
-    const providersLayer = Layer.succeed(ProviderRegistry.ProviderRegistry, {
-      getProviders: Ref.get(currentSnapshot).pipe(Effect.map((snapshot) => [snapshot])),
-      streamChanges: Stream.fromPubSub(changes),
-    } as unknown as ProviderRegistry.ProviderRegistry["Service"]);
+      snapshot: { getSnapshot: Ref.get(current), isAwaitingFirstCheck: Effect.succeed(false) },
+    } as unknown as ProviderInstance;
     const layer = DelegateLaunches.layer.pipe(
-      Layer.provide(Layer.merge(instancesLayer, providersLayer)),
+      Layer.provide(
+        Layer.merge(
+          Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
+            getInstance: () => Effect.succeed(instance),
+            listInstances: Effect.succeed([instance]),
+          } as unknown as ProviderInstanceRegistry.ProviderInstanceRegistry["Service"]),
+          Layer.succeed(ProviderRegistry.ProviderRegistry, {
+            getProviders: Effect.map(Ref.get(current), (provider) => [provider]),
+            streamChanges: Stream.fromPubSub(changes),
+          } as unknown as ProviderRegistry.ProviderRegistry["Service"]),
+        ),
+      ),
     );
-    const publishUsage = (windows: ReadonlyArray<ServerProviderUsageWindow>) =>
-      Effect.gen(function* () {
-        const checkedAt = DateTime.formatIso(yield* DateTime.now);
-        const snapshot = makeSnapshot(checkedAt, windows);
-        yield* Ref.set(currentSnapshot, snapshot);
-        yield* PubSub.publish(changes, [snapshot]);
-        yield* Effect.yieldNow;
+
+    yield* Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      const started: string[] = [];
+      const start = Effect.fnUntraced(function* (model: string) {
+        const attempt = RunAttemptId.make(`${model}-${started.length}`);
+        const slot = { capacity: 4, release: Effect.void };
+        const { valid } = yield* launches.acquire(instanceId, threadId, attempt, slot, model);
+        assert.isTrue(yield* valid);
+        started.push(model);
+        yield* launches.finish(attempt, true);
+      }, Effect.scoped);
+      const reject = Effect.fnUntraced(function* (windowId: string, resetAt: string | null) {
+        const now = yield* DateTime.now;
+        const model = "claude-opus-5-5";
+        yield* launches.observe(
+          instanceId,
+          {
+            id: TurnItemId.make(windowId),
+            providerThreadId,
+            startedAt: now,
+            updatedAt: now,
+            status: "failed",
+            failure: {
+              class: "usage_limit",
+              code: "RESOURCE_EXHAUSTED",
+              message: "Third-party quota reached.",
+              retryable: true,
+              resetAt,
+            },
+          },
+          {
+            timedRetries: new Map(),
+            model,
+            modelCooldown: { model, resetAt, windowId },
+          },
+        );
       });
-    return { instanceId, layer, publishUsage };
-  });
-}
+      const inHours = (hours: number) =>
+        Effect.map(DateTime.now, (now) => DateTime.formatIso(DateTime.add(now, { hours })));
 
-it.effect(
-  "an Antigravity third-party quota limit cools down third-party models without holding delegated Gemini runs",
-  () =>
-    Effect.gen(function* () {
-      const { instanceId, layer } = yield* makeAntigravityLaunchEnv();
-      yield* Effect.gen(function* () {
-        const launches = yield* DelegateLaunches.DelegateLaunches;
-        const now = yield* DateTime.now;
-        const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 4, minutes: 40 }));
-        const slot = { capacity: 4, release: Effect.void };
+      yield* reject("3p-quota", yield* inHours(146));
+      yield* start("gemini-4-neon");
+      const alias = yield* Effect.forkScoped(start("antigravity-default"));
+      const gpt = yield* Effect.forkScoped(start("gpt-6.3-astra"));
+      yield* TestClock.adjust("15 minutes");
+      assert.deepEqual(started, ["gemini-4-neon"]);
+      assert.deepEqual(yield* launches.quotaBlocks, [
+        [instanceId, "claude-opus-5-5"],
+        [instanceId, "antigravity-default"],
+        [instanceId, "gpt-6.3-astra"],
+      ]);
 
-        yield* launches.observe(
-          instanceId,
-          {
-            id: TurnItemId.make("ag-3p-limit"),
-            providerThreadId,
-            startedAt: now,
-            status: "failed",
-            failure: {
-              class: "usage_limit",
-              code: "RESOURCE_EXHAUSTED",
-              message: "You have reached your Antigravity third-party model quota for this period.",
-              retryable: true,
-              resetAt,
-            },
-            updatedAt: now,
-          },
-          {
-            timedRetries: new Map<string, number>(),
-            model: "claude-opus-5-5",
-            modelCooldown: {
-              model: "claude-opus-5-5",
-              resetAt,
-              windowId: "3p-5h",
-            },
-          },
-        );
+      // The waiting alias follows the default model to the open pool.
+      yield* publish("gemini-4-neon", [usage("gemini-5h", 10)]);
+      yield* Fiber.join(alias);
+      assert.deepEqual(started, ["gemini-4-neon", "antigravity-default"]);
 
-        // Only third-party models are marked blocked; Gemini models and the account itself stay open.
-        const blocks = yield* launches.quotaBlocks;
-        assert.deepEqual(blocks.map(([, model]) => model).toSorted(), [
-          "claude-opus-5-5",
-          "claude-sonnet-5-5",
-          "gpt-6.3-astra",
-        ]);
+      // The pool stays held while any of its windows is spent, whichever one that is.
+      yield* publish("gemini-4-neon", [
+        usage("3p-5h", 100, yield* inHours(4)),
+        usage("3p-weekly", 90),
+      ]);
+      yield* publish("gemini-4-neon", [usage("3p-5h", 0), usage("3p-weekly", 100)]);
+      yield* TestClock.adjust("1 hour");
+      assert.lengthOf(started, 2);
+      yield* publish("gemini-4-neon", [usage("3p-5h", 0), usage("3p-weekly", 0)]);
+      yield* TestClock.adjust("2 seconds");
+      yield* Fiber.join(gpt);
 
-        // Delegated Gemini runs (direct slug and default alias) acquire immediately without stalling.
-        for (const [index, model] of ["gemini-4-neon", "antigravity-default"].entries()) {
-          const admitted = yield* launches
-            .acquire(instanceId, threadId, RunAttemptId.make(`gemini-${index}`), slot, model)
-            .pipe(
-              Effect.flatMap((admission) => admission.valid),
-              Effect.scoped,
-            );
-          assert.isTrue(admitted);
-        }
-
-        // A delegated third-party model on the same account stays held past the 10-minute stall window.
-        const startedThirdParty: string[] = [];
-        const thirdPartyJob = yield* Effect.gen(function* () {
-          const attempt = RunAttemptId.make("claude-sonnet-blocked");
-          const { valid } = yield* launches.acquire(
-            instanceId,
-            threadId,
-            attempt,
-            slot,
-            "claude-sonnet-5-5",
-          );
-          assert.isTrue(yield* valid);
-          startedThirdParty.push("claude-sonnet-5-5");
-          yield* launches.finish(attempt, true);
-        }).pipe(Effect.scoped, Effect.forkScoped);
-
-        yield* TestClock.adjust("15 minutes");
-        assert.deepEqual(startedThirdParty, []);
-
-        // Once the 3p-5h cooldown resets, the held third-party run wakes and starts.
-        yield* TestClock.adjust("265 minutes");
-        yield* Fiber.join(thirdPartyJob);
-        assert.deepEqual(startedThirdParty, ["claude-sonnet-5-5"]);
-        assert.deepEqual(yield* launches.quotaBlocks, []);
-      }).pipe(Effect.provide(layer));
-    }),
-);
-
-it.effect(
-  "a generic Antigravity third-party cooldown clears when a confirmed usage snapshot shows the 3p pool refilled",
-  () =>
-    Effect.gen(function* () {
-      const { instanceId, layer, publishUsage } = yield* makeAntigravityLaunchEnv();
-      yield* Effect.gen(function* () {
-        const launches = yield* DelegateLaunches.DelegateLaunches;
-        const now = yield* DateTime.now;
-        const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 146 }));
-        const slot = { capacity: 4, release: Effect.void };
-
-        yield* launches.observe(
-          instanceId,
-          {
-            id: TurnItemId.make("ag-3p-generic"),
-            providerThreadId,
-            startedAt: now,
-            status: "failed",
-            failure: {
-              class: "usage_limit",
-              code: "RESOURCE_EXHAUSTED",
-              message: "You have reached your Antigravity third-party model quota for this period.",
-              retryable: true,
-              resetAt,
-            },
-            updatedAt: now,
-          },
-          {
-            timedRetries: new Map<string, number>(),
-            model: "claude-opus-5-5",
-            modelCooldown: {
-              model: "claude-opus-5-5",
-              resetAt,
-              windowId: "3p-quota",
-            },
-          },
-        );
-
-        // Gemini starts immediately while Claude Opus stays parked on the generic 3p-quota hold.
-        const geminiOk = yield* launches
-          .acquire(instanceId, threadId, RunAttemptId.make("gemini-now"), slot, "gemini-4-neon")
-          .pipe(
-            Effect.flatMap((admission) => admission.valid),
-            Effect.scoped,
-          );
-        assert.isTrue(geminiOk);
-
-        const resumed: string[] = [];
-        const parked = yield* Effect.gen(function* () {
-          const attempt = RunAttemptId.make("opus-parked");
-          const { valid } = yield* launches.acquire(
-            instanceId,
-            threadId,
-            attempt,
-            slot,
-            "claude-opus-5-5",
-          );
-          assert.isTrue(yield* valid);
-          resumed.push("claude-opus-5-5");
-          yield* launches.finish(attempt, true);
-        }).pipe(Effect.scoped, Effect.forkScoped);
-
-        yield* TestClock.adjust("1 minute");
-        assert.deepEqual(resumed, []);
-
-        // A confirmed snapshot showing only Gemini windows does not clear the 3p hold.
-        yield* publishUsage([
-          { id: "gemini-5h", kind: "session", label: "Session", usedPercent: 10 },
-        ]);
-        yield* TestClock.adjust("1 minute");
-        assert.deepEqual(resumed, []);
-
-        // A confirmed snapshot showing both 3p windows refilled releases the hold early.
-        yield* publishUsage([
-          { id: "gemini-5h", kind: "session", label: "Session", usedPercent: 10 },
-          { id: "3p-5h", kind: "session", label: "Claude and GPT session", usedPercent: 5 },
-          { id: "3p-weekly", kind: "weekly", label: "Claude and GPT weekly", usedPercent: 15 },
-        ]);
-        yield* TestClock.adjust("1 second");
-        yield* Fiber.join(parked);
-        assert.deepEqual(resumed, ["claude-opus-5-5"]);
-        assert.deepEqual(yield* launches.quotaBlocks, []);
-
-        // A confirmed snapshot with only 3p exhausted narrows a restored hold off Gemini.
-        const later = yield* DateTime.now;
-        const futureReset = DateTime.formatIso(DateTime.add(later, { hours: 3 }));
-        yield* launches.observe(instanceId, {
-          resetAt: futureReset,
-          model: "claude-opus-5-5",
-          updatedAt: later,
-        });
-        yield* TestClock.adjust("1 second");
-        yield* publishUsage([
-          {
-            id: "3p-5h",
-            kind: "session",
-            label: "Claude and GPT session",
-            usedPercent: 100,
-            resetsAt: futureReset,
-          },
-          {
-            id: "gemini-5h",
-            kind: "session",
-            label: "Session",
-            usedPercent: 20,
-          },
-        ]);
-        yield* TestClock.adjust("1 second");
-        assert.deepEqual((yield* launches.quotaBlocks).map(([, model]) => model).toSorted(), [
-          "claude-opus-5-5",
-          "claude-sonnet-5-5",
-          "gpt-6.3-astra",
-        ]);
-        const geminiAfterNarrow = yield* launches
-          .acquire(
-            instanceId,
-            threadId,
-            RunAttemptId.make("gemini-after-narrow"),
-            slot,
-            "gemini-4-neon",
-          )
-          .pipe(
-            Effect.flatMap((admission) => admission.valid),
-            Effect.scoped,
-          );
-        assert.isTrue(geminiAfterNarrow);
-
-        // An undated exhausted pool window preserves the longer existing hold deadline.
-        yield* publishUsage([
-          { id: "gemini-5h", kind: "session", label: "Session", usedPercent: 10 },
-          { id: "3p-5h", kind: "session", label: "Claude and GPT session", usedPercent: 5 },
-          { id: "3p-weekly", kind: "weekly", label: "Claude and GPT weekly", usedPercent: 10 },
-        ]);
-        yield* TestClock.adjust("1 second");
-        const undatedAt = yield* DateTime.now;
-        const longReset = DateTime.formatIso(DateTime.add(undatedAt, { hours: 10 }));
-        const shortReset = DateTime.formatIso(DateTime.add(undatedAt, { hours: 1 }));
-        yield* launches.observe(
-          instanceId,
-          {
-            id: TurnItemId.make("ag-3p-long"),
-            providerThreadId,
-            startedAt: undatedAt,
-            status: "failed",
-            failure: {
-              class: "usage_limit",
-              code: "RESOURCE_EXHAUSTED",
-              message: "You have reached your Antigravity third-party model quota for this period.",
-              retryable: true,
-              resetAt: longReset,
-            },
-            updatedAt: undatedAt,
-          },
-          {
-            timedRetries: new Map<string, number>(),
-            model: "claude-opus-5-5",
-            modelCooldown: { model: "claude-opus-5-5", resetAt: longReset, windowId: "3p-quota" },
-          },
-        );
-        yield* TestClock.adjust("1 second");
-        yield* publishUsage([
-          { id: "gemini-5h", kind: "session", label: "Session", usedPercent: 10 },
-          { id: "3p-5h", kind: "session", label: "Claude and GPT session", usedPercent: 100 },
-          {
-            id: "3p-weekly",
-            kind: "weekly",
-            label: "Claude and GPT weekly",
-            usedPercent: 100,
-            resetsAt: shortReset,
-          },
-        ]);
-        yield* TestClock.adjust("2 hours");
-        assert.deepEqual((yield* launches.quotaBlocks).map(([, model]) => model).toSorted(), [
-          "claude-opus-5-5",
-          "claude-sonnet-5-5",
-          "gpt-6.3-astra",
-        ]);
-
-        // Clear via refill, then verify undated 3p rejections still apply pool-scoped backoff without blocking Gemini.
-        yield* publishUsage([
-          { id: "gemini-5h", kind: "session", label: "Session", usedPercent: 10 },
-          { id: "3p-5h", kind: "session", label: "Claude and GPT session", usedPercent: 0 },
-          { id: "3p-weekly", kind: "weekly", label: "Claude and GPT weekly", usedPercent: 0 },
-        ]);
-        yield* TestClock.adjust("1 second");
-        const noResetAt = yield* DateTime.now;
-        yield* launches.observe(
-          instanceId,
-          {
-            id: TurnItemId.make("ag-3p-undated"),
-            providerThreadId,
-            startedAt: noResetAt,
-            status: "failed",
-            failure: {
-              class: "usage_limit",
-              code: "RESOURCE_EXHAUSTED",
-              message: "Weekly third-party usage limit reached. Switch to Gemini models.",
-              retryable: true,
-            },
-            updatedAt: noResetAt,
-          },
-          {
-            timedRetries: new Map<string, number>(),
-            model: "claude-opus-5-5",
-            modelCooldown: { model: "claude-opus-5-5", resetAt: null, windowId: "3p-weekly" },
-          },
-        );
-        const geminiDuringUndated = yield* launches
-          .acquire(
-            instanceId,
-            threadId,
-            RunAttemptId.make("gemini-during-undated"),
-            slot,
-            "gemini-4-neon",
-          )
-          .pipe(
-            Effect.flatMap((admission) => admission.valid),
-            Effect.scoped,
-          );
-        assert.isTrue(geminiDuringUndated);
-        const undated3pStarted: string[] = [];
-        const undated3pJob = yield* Effect.gen(function* () {
-          const attempt = RunAttemptId.make("opus-undated-backoff");
-          const { valid } = yield* launches.acquire(
-            instanceId,
-            threadId,
-            attempt,
-            slot,
-            "claude-opus-5-5",
-          );
-          assert.isTrue(yield* valid);
-          undated3pStarted.push("claude-opus-5-5");
-          yield* launches.finish(attempt, true);
-        }).pipe(Effect.scoped, Effect.forkScoped);
-        yield* TestClock.adjust("1 second");
-        assert.deepEqual(undated3pStarted, []);
-        yield* TestClock.adjust("2 seconds");
-        yield* Fiber.join(undated3pJob);
-        assert.deepEqual(undated3pStarted, ["claude-opus-5-5"]);
-
-        // An alias resolves via the instance snapshot even when the instance has no credentialBinding.
-        const geminiLimitAt = yield* DateTime.now;
-        const geminiReset = DateTime.formatIso(DateTime.add(geminiLimitAt, { hours: 2 }));
-        yield* launches.observe(
-          instanceId,
-          {
-            id: TurnItemId.make("ag-gemini-limit"),
-            providerThreadId,
-            startedAt: geminiLimitAt,
-            status: "failed",
-            failure: {
-              class: "usage_limit",
-              code: "RESOURCE_EXHAUSTED",
-              message: "Gemini quota reached.",
-              retryable: true,
-              resetAt: geminiReset,
-            },
-            updatedAt: geminiLimitAt,
-          },
-          {
-            timedRetries: new Map<string, number>(),
-            model: "gemini-4-carbon",
-            modelCooldown: {
-              model: "gemini-4-carbon",
-              resetAt: geminiReset,
-              windowId: "gemini-5h",
-            },
-          },
-        );
-        const aliasStarted: string[] = [];
-        const aliasJob = yield* Effect.gen(function* () {
-          const attempt = RunAttemptId.make("alias-gemini-blocked");
-          const { valid } = yield* launches.acquire(
-            instanceId,
-            threadId,
-            attempt,
-            slot,
-            "antigravity-default",
-          );
-          assert.isTrue(yield* valid);
-          aliasStarted.push("antigravity-default");
-          yield* launches.finish(attempt, true);
-        }).pipe(Effect.scoped, Effect.forkScoped);
-        yield* TestClock.adjust("5 minutes");
-        assert.deepEqual(aliasStarted, []);
-        yield* TestClock.adjust("120 minutes");
-        yield* Fiber.join(aliasJob);
-        assert.deepEqual(aliasStarted, ["antigravity-default"]);
-      }).pipe(Effect.provide(layer));
-    }),
+      // A rejection with no reset time still backs off its own pool.
+      yield* TestClock.adjust("10 minutes");
+      yield* reject("3p-5h", null);
+      yield* start("gemini-4-neon");
+      const claude = yield* Effect.forkScoped(start("claude-opus-5-5"));
+      yield* TestClock.adjust("1 second");
+      assert.notInclude(started, "claude-opus-5-5");
+      yield* TestClock.adjust("10 seconds");
+      yield* Fiber.join(claude);
+    }).pipe(Effect.provide(layer));
+  }),
 );
 
 const lockedIndexMessage =

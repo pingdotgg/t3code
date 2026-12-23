@@ -455,8 +455,7 @@ export interface AcpPromptBackgroundActivity {
 
 interface AcpPromptModelCooldown {
   readonly resetAt: string | null;
-  readonly windowId?: string;
-  readonly accountResetAt?: string | null;
+  readonly windowId: string;
 }
 
 interface AcpPromptOutcomeFailure {
@@ -464,7 +463,7 @@ interface AcpPromptOutcomeFailure {
   readonly threadDisposition: "reusable" | "broken";
   /** The native session can carry on: the turn resends this prompt once before failing. */
   readonly resumeWith?: string;
-  /** Scoped pool/model cooldown so unrelated model pools on the same account stay runnable. */
+  /** The limit covers only some models: others on the same account stay runnable. */
   readonly modelCooldown?: AcpPromptModelCooldown;
 }
 

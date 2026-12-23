@@ -679,6 +679,7 @@ describe("AcpAdapter", () => {
         retryable: true,
         resetAt: "2030-01-01T00:00:00.000Z",
       } as const;
+      const modelCooldown = { resetAt: quota.resetAt, windowId: "pool-5h" };
       const poisoned = {
         class: "provider_error",
         message: "Saved history is unusable.",
@@ -695,7 +696,7 @@ describe("AcpAdapter", () => {
               watchedSessions.push(sessionId);
               const outcome =
                 watchedSessions.length === 1
-                  ? { failure: quota, threadDisposition: "reusable" as const }
+                  ? { failure: quota, threadDisposition: "reusable" as const, modelCooldown }
                   : watchedSessions.length >= 3
                     ? { failure: poisoned, threadDisposition: "broken" as const }
                     : undefined;
@@ -720,8 +721,9 @@ describe("AcpAdapter", () => {
       });
 
       const t1 = yield* acp.thread.turn("turn 1");
-      assert.equal(t1.terminal.status, "failed");
+      if (t1.terminal.status !== "failed") return assert.fail("expected a failed terminal");
       assert.deepEqual(t1.terminal.failure, quota);
+      assert.deepEqual(t1.terminal.modelCooldown, modelCooldown);
       const t2 = yield* acp.thread.turn("turn 2");
       assert.equal(t2.terminal.status, "completed");
       assert.deepEqual(promptRuntimes, [1, 2], "the next turn runs on a fresh runtime");
@@ -757,42 +759,6 @@ describe("AcpAdapter", () => {
       yield* Fiber.join(stop);
       assert.equal(t4Term.status, "interrupted");
       assert.equal(t4Term.threadDisposition, "broken");
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("forwards a prompt outcome modelCooldown onto the failed turn.terminal event", () =>
-    Effect.gen(function* () {
-      const quota = {
-        class: "usage_limit",
-        message: "You have reached your Antigravity third-party model quota for this period.",
-        code: "RESOURCE_EXHAUSTED",
-        retryable: true,
-        resetAt: "2030-01-01T00:00:00.000Z",
-      } as const;
-      const modelCooldown = {
-        resetAt: "2030-01-01T00:00:00.000Z",
-        windowId: "3p-5h",
-      } as const;
-      const acp = yield* openAcpHarness({
-        flavor: {
-          watchPromptOutcome: () =>
-            Effect.succeed(() =>
-              Effect.succeed({
-                failure: quota,
-                threadDisposition: "reusable" as const,
-                modelCooldown,
-              }),
-            ),
-        },
-        runtime: {
-          onPrompt: () => Effect.succeed(END_TURN),
-        },
-      });
-
-      const t1 = yield* acp.thread.turn("turn 1");
-      if (t1.terminal.status !== "failed") return assert.fail("expected failed terminal");
-      assert.deepEqual(t1.terminal.failure, quota);
-      assert.deepEqual(t1.terminal.modelCooldown, modelCooldown);
     }).pipe(Effect.provide(layerTest)),
   );
 
