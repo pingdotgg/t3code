@@ -5800,7 +5800,9 @@ function isClaudeEmptyTaskNotificationSuccess(message: SDKMessage): boolean {
   );
 }
 
-const CLAUDE_CREDITS_REQUIRED_ERROR = /^(?:API Error:\s*)?Usage credits required for 1M context\b/i;
+// A gateway passes on the API's own wording, with a retry delay that credits do not depend on.
+const CLAUDE_CREDITS_REQUIRED_ERROR =
+  /^(?:API Error:\s*)?(?:Usage credits required for 1M context|(?:Request rejected \(429\) · )?Usage credits are required for long context requests)\b/i;
 
 function isClaudeNonResettingRateLimit(info: {
   readonly rateLimitType?: unknown;
@@ -5957,7 +5959,7 @@ function providerFailureFromResult(
   const apiErrorStatus = message.api_error_status ?? null;
   // API-key sessions get no rate_limit_info, so a gateway's 429 carries its reset only as text.
   const resetAt =
-    apiErrorStatus === 429 && message.result.startsWith("API Error:")
+    !creditsRequired && apiErrorStatus === 429 && message.result.startsWith("API Error:")
       ? gatewayCooldownResetAt(
           // CLIProxyAPI nests upstream errors in its message; only its own cooldown counts.
           message.result.startsWith(
