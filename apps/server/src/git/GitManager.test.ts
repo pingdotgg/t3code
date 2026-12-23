@@ -6315,6 +6315,50 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect("refuses to check out a pull request into an unrelated repository", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const originDir = yield* createBareRemote();
+      const forkDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      yield* runGit(repoDir, ["push", forkDir, "main:feature/pr-fork"]);
+      yield* configureVisibleRemoteUrlWithLocalRewrite(
+        repoDir,
+        "origin",
+        "https://github.com/acme/unrelated.git",
+        originDir,
+      );
+
+      const { manager } = yield* makeManager({
+        providerScenario: {
+          pullRequest: {
+            number: 123,
+            title: "App PR",
+            url: "https://github.com/acme/app/pull/123",
+            baseRefName: "main",
+            headRefName: "feature/pr-fork",
+            state: "open",
+            isCrossRepository: true,
+            headRepositoryNameWithOwner: "octocat/app",
+            headRepositoryOwnerLogin: "octocat",
+          },
+          repositoryCloneUrls: { "octocat/app": { url: forkDir, sshUrl: forkDir } },
+        },
+      });
+
+      const outcome = yield* preparePullRequestThread(manager, {
+        cwd: repoDir,
+        reference: "https://github.com/acme/app/pull/123",
+        mode: "worktree",
+      }).pipe(Effect.result);
+
+      expect(outcome._tag).toBe("Failure");
+      expect((yield* runGit(repoDir, ["remote"])).stdout.trim()).toBe("origin");
+    }),
+  );
+
   it.effect("rejects worktree prep when the PR head branch is checked out in the main repo", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
