@@ -1,4 +1,9 @@
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
+import {
+  pullRequestLineCommentScope,
+  readUnsentLineComment,
+  saveUnsentLineComment,
+} from "@t3tools/client-runtime/unsent-line-comments";
 import { AsyncResult } from "effect/reactivity";
 import * as Dialog from "../../components/ui/Dialog";
 import { useFocusEffect, useNavigation, type StaticScreenProps } from "@react-navigation/native";
@@ -36,7 +41,14 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
   const saved = store.draft.comments.find((draft) => draft.id === params.draftId);
   // A retry after a failed write must replace the comment the first try added.
   const [commentId] = useState(() => params.draftId ?? uuidv4());
-  const [editedBody, setBody] = useState<string | null>(null);
+  const [unsentScope] = useState(() => pullRequestLineCommentScope(params));
+  const [editedBody, setEditedBody] = useState(
+    () => readUnsentLineComment(unsentScope)?.text ?? null,
+  );
+  const setBody = (text: string) => {
+    setEditedBody(text);
+    saveUnsentLineComment(unsentScope, text);
+  };
   const body = editedBody ?? saved?.body ?? "";
   const detail = useEnvironmentQuery(composerPullRequests.detail(pullRequestTarget(params)));
   const { refresh: refreshDetail } = detail;
@@ -80,6 +92,7 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
         },
       ],
     }));
+    saveUnsentLineComment(unsentScope, "");
     // flush resolves false when the write fails; the draft store's error field says why.
     const result = await settlePromise(() => store.flush());
     pending.current = false;
@@ -158,6 +171,7 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
                     ...draft,
                     comments: draft.comments.filter((comment) => comment.id !== saved.id),
                   }));
+                  saveUnsentLineComment(unsentScope, "");
                   navigation.goBack();
                 },
               },

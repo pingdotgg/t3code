@@ -1,5 +1,6 @@
 import type { CodeViewDiffItem, FileDiffMetadata, SelectedLineRange } from "@pierre/diffs";
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
+import { clearUnsentLineComments } from "@t3tools/client-runtime/unsent-line-comments";
 import { StrictMode, type ComponentProps } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -52,7 +53,6 @@ vi.mock("./StyledDiffCodeView", () => ({
 
 import { AnnotatableCodeView } from "./AnnotatableCodeView";
 import type { StyledDiffCodeView } from "./StyledDiffCodeView";
-import { clearSavedLineComments } from "./unsentLineComments";
 
 const target = DraftId.make("diff-draft-test");
 const defaultRange: SelectedLineRange = { start: 1, end: 1, side: "additions" };
@@ -132,7 +132,7 @@ function setup(nextRange: SelectedLineRange = defaultRange): Disposable {
   const reset = () => {
     range = defaultRange;
     useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
-    clearSavedLineComments("");
+    clearUnsentLineComments("");
   };
   reset();
   range = nextRange;

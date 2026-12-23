@@ -42,6 +42,7 @@ const ATTENTION_LABELS = {
 } as const satisfies Record<PullRequestReviewGuideAttention["kind"], string>;
 
 export function GuideStop({
+  draftScope,
   stop,
   index,
   stopCount,
@@ -58,6 +59,7 @@ export function GuideStop({
   onFinish,
   onOpenFile,
 }: {
+  draftScope: string;
   stop: PullRequestReviewGuideStop;
   index: number;
   stopCount: number;
@@ -166,6 +168,7 @@ export function GuideStop({
               {stop.excerpts.map((excerpt, excerptIndex) => (
                 <GuideExcerpt
                   key={`${excerpt.path}:${excerpt.side}:${excerpt.start}-${excerpt.end}`}
+                  draftScope={draftScope}
                   excerpt={excerpt}
                   file={files.get(excerpt.path) ?? null}
                   loading={diffLoading}
@@ -230,6 +233,7 @@ export function GuideStop({
                         <CollapsiblePanel animate={false}>
                           {diff !== undefined ? (
                             <GuideFileDiff
+                              draftScope={draftScope}
                               path={file.path}
                               file={diff}
                               commenting={commenting}

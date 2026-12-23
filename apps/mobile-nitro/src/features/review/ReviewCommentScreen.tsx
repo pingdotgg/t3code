@@ -1,5 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  readUnsentLineComment,
+  saveUnsentLineComment,
+  threadLineCommentScope,
+} from "@t3tools/client-runtime/unsent-line-comments";
+import {
   getReviewUnifiedLineNumber,
   getSelectedReviewCommentLines,
   isFileReviewSectionId,
@@ -40,7 +45,13 @@ export function ReviewCommentScreen() {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["ThreadReviewComment"];
   const target = useAtomValue(reviewCommentSelectionAtom).target;
-  const [comment, setComment] = useState("");
+  const [unsentScope] = useState(() =>
+    target === null ? null : threadLineCommentScope(params, target),
+  );
+  const [savedText] = useState(
+    () => (unsentScope === null ? undefined : readUnsentLineComment(unsentScope)?.text) ?? "",
+  );
+  const [comment, setComment] = useState(savedText);
   const diffTheme = createNativeReviewDiffTheme(theme, dark);
 
   if (target === null) {
@@ -82,6 +93,7 @@ export function ReviewCommentScreen() {
       );
       return;
     }
+    if (unsentScope !== null) saveUnsentLineComment(unsentScope, "");
     appAtomRegistry.set(reviewCommentSelectionAtom, EMPTY_REVIEW_COMMENT_SELECTION);
     navigation.goBack();
   };
@@ -175,9 +187,12 @@ export function ReviewCommentScreen() {
         >
           <TextInput
             multiline
-            defaultValue=""
+            defaultValue={savedText}
             placeholder={m(msg("Leave a comment..."))}
-            onTextChanged={(change) => setComment(change.text)}
+            onTextChanged={(change) => {
+              setComment(change.text);
+              if (unsentScope !== null) saveUnsentLineComment(unsentScope, change.text);
+            }}
             layout={{ height: undefined, minHeight: 132, maxHeight: 320 }}
           />
         </View>

@@ -16,6 +16,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
 
 import { GuideRail } from "./GuideRail";
+import { pullRequestReviewKey } from "../pullRequestReviewStore";
 import { GuideStop } from "./GuideStop";
 import type { ExcerptCommenting } from "./GuideExcerpt";
 import {
@@ -151,6 +152,7 @@ export function GuideTour({
           ) : (
             <GuideStop
               key={position}
+              draftScope={`${environmentId}:guide:${pullRequestReviewKey(reference)}`}
               stop={stop}
               index={position}
               stopCount={stopCount}

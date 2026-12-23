@@ -1,4 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  pullRequestLineCommentScope,
+  readUnsentLineComment,
+  saveUnsentLineComment,
+} from "@t3tools/client-runtime/unsent-line-comments";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
@@ -34,7 +39,14 @@ export function PullRequestInlineCommentScreen() {
   const saved = store.draft.comments.find((draft) => draft.id === params.draftId);
   // A retry after a failed write must replace the comment the first try added.
   const [commentId] = useState(() => params.draftId ?? randomUUID());
-  const [editedBody, setBody] = useState<string | null>(null);
+  const [unsentScope] = useState(() => pullRequestLineCommentScope(params));
+  const [editedBody, setEditedBody] = useState(
+    () => readUnsentLineComment(unsentScope)?.text ?? null,
+  );
+  const setBody = (text: string) => {
+    setEditedBody(text);
+    saveUnsentLineComment(unsentScope, text);
+  };
   const body = editedBody ?? saved?.body ?? "";
   const detailResult = useAtomValue(pullRequests.detail(pullRequestTarget(params)));
   const pr = AsyncResult.getOrElse(detailResult, () => null);
@@ -78,6 +90,7 @@ export function PullRequestInlineCommentScreen() {
         },
       ],
     }));
+    saveUnsentLineComment(unsentScope, "");
     // false when the write failed; the store's error says why.
     const written = await store.flush();
     pending.current = false;
@@ -98,6 +111,7 @@ export function PullRequestInlineCommentScreen() {
       ...draft,
       comments: draft.comments.filter((comment) => comment.id !== saved.id),
     }));
+    saveUnsentLineComment(unsentScope, "");
     navigation.goBack();
   };
 
