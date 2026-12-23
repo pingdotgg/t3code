@@ -39,11 +39,10 @@ import {
   isAntigravityLegacySnippetEdit,
   isAntigravitySnippetPatch,
   readAntigravityPreEditFile,
+  TOOL_PATCH_LIMIT_BYTES,
 } from "./AntigravityEditLocation.ts";
 
 const TOOL_TEXT_LIMIT = 8_000;
-// Include unified diff headers and line prefixes in the 32 KiB detail budget.
-const TOOL_PATCH_LIMIT_BYTES = 32 * 1024;
 const WHOLE_FILE_PATCH_META_KEY = "t3code.wholeFilePatch";
 const TOOL_TEXT_TRUNCATED = "[Earlier output truncated]\n\n";
 const COMMAND_LINE_TRUNCATED = "\n\n[Command truncated]";
@@ -1143,12 +1142,11 @@ function withAntigravityEditPatches(
   });
 }
 
-/** agy 1.5+ announces edit_file before sending the whole-file content. */
-function announcedEditDiff(
-  data: Record<string, unknown>,
-  status: AcpToolCallState["status"],
-  readFile: (path: string) => string | undefined,
-) {
+/**
+ * agy 1.5+ announces edit_file before sending the whole-file content. The preview stays
+ * unlocated: finding its line would read the file on the event loop for every edit.
+ */
+function announcedEditDiff(data: Record<string, unknown>) {
   const omitted = { type: "diff", patch: { format: "omitted" } };
   const location: unknown = Array.isArray(data.locations) ? data.locations[0] : undefined;
   const path =
@@ -1157,29 +1155,17 @@ function announcedEditDiff(
       : undefined) ?? firstNonBlankString(data.rawInput, ANTIGRAVITY_EDIT_PATH_KEYS);
   const edit = antigravityEditFileInput(data.rawInput);
   if (typeof path !== "string" || edit === undefined || hasTruncatedText(edit)) return omitted;
-  // During execution a write can leave the target at a different line. Only use a
-  // unique whole-line match when the replacement cannot already be on disk.
-  const running = status === "inProgress";
-  const readPreEditFile = (filePath: string) => {
-    if (status === "pending") return readFile(filePath);
-    if (!running || !edit.Replacement || !edit.Target) return undefined;
-    const file = readFile(filePath)?.replaceAll("\r\n", "\n");
-    return file?.includes(edit.Replacement.replaceAll("\r\n", "\n")) ? undefined : file;
-  };
   const text = antigravityEditPatch({
     path,
     rawInput: { TargetContent: edit.Target, ReplacementContent: edit.Replacement },
-    locations: running ? undefined : data.locations,
-    readPreEditFile,
   });
   if (typeof text !== "string" || text.length > TOOL_TEXT_LIMIT) return omitted;
   return {
     type: "diff",
     path,
-    preview: true,
     oldText: edit.Target,
     newText: edit.Replacement,
-    patch: isAntigravitySnippetPatch(text) ? { format: "snippet", text } : { text },
+    patch: { format: "snippet", text },
   };
 }
 
@@ -1335,6 +1321,8 @@ export function normalizeAntigravityToolCall(
   if (wholeFilePatches !== undefined) data.meta = meta;
   if (kind === "edit") {
     const failed = toolCall.status === "failed";
+    // A later path-only frame replaces the arguments that show the texts are snippets.
+    if (isAntigravityLegacySnippetEdit(toolCall.data.rawInput)) data.legacySnippetEdit = true;
     // A failed edit changed nothing, and an omitted marker (possibly merged from an earlier
     // frame) would hide its error text.
     const content = (Array.isArray(data.content) ? data.content : []).filter(
@@ -1342,9 +1330,8 @@ export function normalizeAntigravityToolCall(
         !failed ||
         !(
           Predicate.isObject(entry) &&
-          (entry.preview === true ||
-            (Predicate.isObject(entry.patch) &&
-              (entry.patch.format === "omitted" || entry.patch.format === "snippet")))
+          Predicate.isObject(entry.patch) &&
+          (entry.patch.format === "omitted" || entry.patch.format === "snippet")
         ),
     );
     // Full-access edits report only a path; without a hunk the checkpoint diff is the review.
@@ -1353,15 +1340,11 @@ export function normalizeAntigravityToolCall(
           content,
           data,
           toolCall.status === "pending" ? readPreEditFile : undefined,
-          // Completion may omit rawInput. Its texts are snippets if the announcement
-          // supplied legacy arguments, even when this frame looked like a whole file.
-          wholeFilePatches !== undefined && isAntigravityLegacySnippetEdit(toolCall.data.rawInput)
-            ? undefined
-            : wholeFilePatches,
+          data.legacySnippetEdit === true ? undefined : wholeFilePatches,
         )
       : failed
         ? content
-        : [...content, announcedEditDiff(data, toolCall.status, readPreEditFile)];
+        : [...content, announcedEditDiff(data)];
   }
   if (kind === "execute") {
     data.item = {

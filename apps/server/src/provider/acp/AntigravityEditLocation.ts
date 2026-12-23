@@ -11,6 +11,11 @@ const PRE_EDIT_FILE_LIMIT = 1024 * 1024;
 // ACP formatter's edit-distance limit, plus a size limit that skips diffing entirely.
 const EDIT_DIFF_BUDGET = 1_000;
 const EDIT_TEXT_BUDGET = 256 * 1024;
+// Search time grows with the square of this, and every thread on the server waits for it.
+// More scattered edits than this rarely fit the patch limit anyway.
+const WHOLE_FILE_EDIT_BUDGET = 200;
+// Include unified diff headers and line prefixes in the 32 KiB detail budget.
+export const TOOL_PATCH_LIMIT_BYTES = 32 * 1024;
 
 /** The edit is too large to preview cheaply; the turn's checkpoint diff still shows it. */
 export const ANTIGRAVITY_EDIT_DIFF_OMITTED = Symbol("AntigravityEditDiffOmitted");
@@ -122,6 +127,38 @@ function snippetHunks(
 }
 
 /**
+ * The span that differs, widened to whole lines plus `context` lines on each side, so diffing
+ * a small change does not depend on the size of the file around it.
+ */
+function changedWindow(oldText: string, newText: string, context: number) {
+  const shorter = Math.min(oldText.length, newText.length);
+  let start = 0;
+  while (start < shorter && oldText.charCodeAt(start) === newText.charCodeAt(start)) start++;
+  let tail = 0;
+  while (
+    tail < shorter - start &&
+    oldText.charCodeAt(oldText.length - 1 - tail) === newText.charCodeAt(newText.length - 1 - tail)
+  )
+    tail++;
+  // Both sides share these characters, so one side's line breaks place the window in both.
+  for (let line = 0; line <= context && start > 0; line++)
+    start = oldText.lastIndexOf("\n", start - (line === 0 ? 1 : 2)) + 1;
+  let end = oldText.length - tail;
+  for (let line = 0; line <= context && end < oldText.length; line++) {
+    const next = oldText.indexOf("\n", end);
+    end = next === -1 ? oldText.length : next + 1;
+  }
+  let line = 0;
+  for (let at = oldText.indexOf("\n"); at !== -1 && at < start; at = oldText.indexOf("\n", at + 1))
+    line++;
+  return {
+    line,
+    before: oldText.slice(start, end),
+    after: newText.slice(start, newText.length - (oldText.length - end)),
+  };
+}
+
+/**
  * Builds a unified patch from uncut whole-file texts before payload bounding cuts them to their
  * tails. Null or undefined `oldText` represents a newly created file.
  */
@@ -131,26 +168,31 @@ export function antigravityWholeFilePatch(
   newText: string,
   gitHeaders = false,
 ): string | undefined {
-  if (
-    (oldText != null && oldText.length > PRE_EDIT_FILE_LIMIT) ||
-    newText.length > PRE_EDIT_FILE_LIMIT
-  )
+  if ((oldText?.length ?? 0) > PRE_EDIT_FILE_LIMIT || newText.length > PRE_EDIT_FILE_LIMIT)
     return undefined;
   const isNewFile = oldText == null;
-  const patch = structuredPatch(
-    isNewFile ? "/dev/null" : path,
-    path,
-    oldText ?? "",
-    newText,
-    undefined,
-    undefined,
-    {
+  const { line, before, after } = changedWindow(oldText ?? "", newText, 3);
+  const diff = (from: string, to: string, maxEditLength: number) =>
+    structuredPatch(isNewFile ? "/dev/null" : path, path, from, to, undefined, undefined, {
       context: 3,
-      // Match the ACP formatter for pure additions and deletions, even on existing files.
-      maxEditLength: oldText && newText ? EDIT_DIFF_BUDGET : Number.POSITIVE_INFINITY,
-    },
-  );
-  if (patch === undefined || patch.hunks.length === 0) return undefined;
+      maxEditLength,
+    });
+  let patch = diff(before, after, before && after ? WHOLE_FILE_EDIT_BUDGET : Infinity);
+  if (patch === undefined) {
+    if (before.length + after.length > TOOL_PATCH_LIMIT_BYTES) return undefined;
+    // Too many edits to align on the server's event loop: replace the window as one block.
+    const removed = diff(before, "", Infinity);
+    const from = removed?.hunks[0];
+    const to = diff("", after, Infinity)?.hunks[0];
+    if (removed === undefined || from === undefined || to === undefined) return undefined;
+    const lines = [...from.lines, ...to.lines];
+    patch = { ...removed, hunks: [{ ...from, newStart: 1, newLines: to.newLines, lines }] };
+  }
+  if (patch.hunks.length === 0) return undefined;
+  for (const hunk of patch.hunks) {
+    hunk.oldStart += line;
+    hunk.newStart += line;
+  }
   const text = formatPatch(patch, FILE_HEADERS_ONLY);
   if (!isNewFile && !gitHeaders) return text;
   const header = `diff --git ${JSON.stringify(`a/${path}`)} ${JSON.stringify(`b/${path}`)}\n`;
