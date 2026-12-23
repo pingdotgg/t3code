@@ -89,7 +89,9 @@ export function HomeRouteScreen() {
   const selectTab = useSelectWorkspaceTab();
   const workspace = useWorkspaceTabControls();
   const [selection, setSelection] = useState<ThreadSelectionState>(IDLE_THREAD_SELECTION);
-  const [hasSelectableThreads, setHasSelectableThreads] = useState(false);
+  const [hasSelectableThreads, setHasSelectableThreads] = useState(() =>
+    threads.some((thread) => thread.archivedAt === null),
+  );
   const setSearchQuery = (query: string) => {
     if (Platform.OS === "android") setPrimarySidebarSearchQuery(query);
     else if (workspace) workspace.dispatch({ type: "query", query, tab: "threads" });

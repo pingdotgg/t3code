@@ -14,6 +14,9 @@ import { rememberBounded } from "./thread-pr-presentation";
 const MAX_OBSERVATIONS = 500;
 
 // Keyed by the host's own URL, so checkout selectors and linked references meet on one entry.
+const EMPTY_OBSERVATIONS: ReadonlyMap<string, ObservedPullRequestStatus> = new Map();
+const EMPTY_OBSERVATIONS_ATOM = Atom.make(EMPTY_OBSERVATIONS);
+
 const pullRequestObservationsAtom = Atom.make<ReadonlyMap<string, ObservedPullRequestStatus>>(
   new Map(),
 ).pipe(Atom.keepAlive, Atom.withLabel("mobile:pull-request-observations"));
@@ -47,12 +50,15 @@ export function useReconciledThreadPullRequests(
   environmentId: EnvironmentId | null,
   links: ReadonlyArray<ThreadPullRequestLink>,
 ): ReadonlyArray<ThreadPullRequestLink> {
+  const active = environmentId !== null && links.length > 0;
   // Returns `links` itself when nothing applies, so unrelated answers do not re-render rows.
-  return useAtomValue(pullRequestObservationsAtom, (observations) =>
-    environmentId === null || observations.size === 0
-      ? links
-      : reconcileThreadPullRequestSnapshots(links, (link) =>
-          observations.get(observationKey(environmentId, link)),
-        ),
+  return useAtomValue(
+    active ? pullRequestObservationsAtom : EMPTY_OBSERVATIONS_ATOM,
+    (observations) =>
+      !active || observations.size === 0
+        ? links
+        : reconcileThreadPullRequestSnapshots(links, (link) =>
+            observations.get(observationKey(environmentId, link)),
+          ),
   );
 }

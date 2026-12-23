@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { useNowAfter, useNowMinuteMs } from "../../lib/clock";
+import { useDeadlinePassed, useNowMinuteMs } from "../../lib/clock";
 import { nextSnoozeWakeAfter } from "./threadList";
 
 /**
@@ -13,12 +13,16 @@ export function useThreadListNow(
   threads: ReadonlyArray<{ readonly snoozedUntil?: string | null }>,
 ): string {
   const minuteMs = useNowMinuteMs();
-  // The latest time returned. The next wake is searched after it, not after
-  // the floored minute, so a second snooze expiring later in the same minute
-  // arms its own wake instead of waiting for the next minute tick.
-  const [latestMs, setLatestMs] = useState(minuteMs);
-  const afterWakeMs = useNowAfter(nextSnoozeWakeAfter(threads, Math.max(minuteMs, latestMs)));
-  const nowMs = Math.max(minuteMs, afterWakeMs, latestMs);
-  if (nowMs !== latestMs) setLatestMs(nowMs);
+  // The next wake is searched after the latest time returned, not after the
+  // floored minute, so a second snooze expiring later in the same minute arms
+  // its own wake instead of waiting for the next minute tick.
+  const [latestMs, setLatestMs] = useState(Date.now);
+  const wakeMs = nextSnoozeWakeAfter(threads, Math.max(minuteMs, latestMs));
+  // Only a passed wake moves the clock: a state update on every mount would
+  // render the whole list screen twice.
+  if (useDeadlinePassed(wakeMs)) {
+    setLatestMs((previous) => Math.max(previous, wakeMs ?? 0, Date.now()));
+  }
+  const nowMs = Math.max(minuteMs, latestMs);
   return new Date(nowMs).toISOString();
 }

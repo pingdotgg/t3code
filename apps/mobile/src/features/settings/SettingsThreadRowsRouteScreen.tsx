@@ -52,6 +52,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import {
   ThreadListRow,
+  ThreadRowMetricsProvider,
   threadRowItemNode,
   useThreadRowMetrics,
   type ThreadRowItemContent,
@@ -370,64 +371,71 @@ export function SettingsThreadRowsRouteScreen() {
               style={{ maxHeight: 320 }}
               showsVerticalScrollIndicator
             >
-              {samples.map((sample, index) => (
-                <ThreadListRow
-                  key={sample.thread.id}
-                  preview
-                  thread={sample.thread}
-                  variant="card"
-                  pinned={sample.pinned}
-                  wokeAt={sample.wokeAt}
-                  timeLabel={relativeTime(
-                    resolveThreadActivityTimestamp(sample.thread) ?? sample.thread.createdAt,
-                    previewNow,
-                    m,
-                  )}
-                  snoozePresetMinute={undefined}
-                  resolvedSnoozePresets={undefined}
-                  project={sample.project}
-                  projectIconFallbacks={undefined}
-                  providers={previewProviders}
-                  providerInstance={resolveThreadProviderInstance(previewProviders, sample.thread)}
-                  environmentLabel={
-                    showsEnvironments ? (sample.remote ? remoteLabel : localLabel) : null
-                  }
-                  environmentMachine={showsEnvironments && sample.remote ? "laptop" : localMachine}
-                  rowLayout={rowLayout}
-                  selected={sample.thread.id === selectedId}
-                  showTrailingDivider={index < samples.length - 1}
-                  onSelectThread={(selectedThread) =>
-                    setSelectedId((current) =>
-                      current === selectedThread.id ? null : selectedThread.id,
-                    )
-                  }
-                  onOpenThreadPullRequests={noop}
-                  onDeleteThread={noop}
-                  onNewThreadOnBranch={noop}
-                  onRenameThread={noop}
-                  onRegenerateThreadTitle={noop}
-                  onSettleThread={noopAsync}
-                  onSnoozeThread={noop}
-                  onUnsnoozeThread={noop}
-                  onUnsettleThread={noop}
-                  onArchiveThread={noop}
-                  onPinThread={noop}
-                  onUnpinThread={noop}
-                  onSetThreadAutoSettle={noop}
-                  settlementSupported={false}
-                  snoozeSupported={false}
-                  snoozePresets={undefined}
-                  pinningSupported={false}
-                  autoSettleOptOutSupported={false}
-                  titleRegenerationSupported={false}
-                  canOperateThread={false}
-                  triageOnly={false}
-                  canShareWithGuest={false}
-                  canMoveThreads={false}
-                  onSwipeableWillOpen={noop}
-                  onSwipeableClose={noop}
-                />
-              ))}
+              <ThreadRowMetricsProvider value={sampleChipContent.metrics}>
+                {samples.map((sample, index) => (
+                  <ThreadListRow
+                    key={sample.thread.id}
+                    preview
+                    thread={sample.thread}
+                    variant="card"
+                    pinned={sample.pinned}
+                    wokeAt={sample.wokeAt}
+                    timeLabel={relativeTime(
+                      resolveThreadActivityTimestamp(sample.thread) ?? sample.thread.createdAt,
+                      previewNow,
+                      m,
+                    )}
+                    snoozePresetMinute={undefined}
+                    resolvedSnoozePresets={undefined}
+                    project={sample.project}
+                    projectIconFallbacks={undefined}
+                    providers={previewProviders}
+                    providerInstance={resolveThreadProviderInstance(
+                      previewProviders,
+                      sample.thread,
+                    )}
+                    environmentLabel={
+                      showsEnvironments ? (sample.remote ? remoteLabel : localLabel) : null
+                    }
+                    environmentMachine={
+                      showsEnvironments && sample.remote ? "laptop" : localMachine
+                    }
+                    rowLayout={rowLayout}
+                    selected={sample.thread.id === selectedId}
+                    showTrailingDivider={index < samples.length - 1}
+                    onSelectThread={(selectedThread) =>
+                      setSelectedId((current) =>
+                        current === selectedThread.id ? null : selectedThread.id,
+                      )
+                    }
+                    onOpenThreadPullRequests={noop}
+                    onDeleteThread={noop}
+                    onNewThreadOnBranch={noop}
+                    onRenameThread={noop}
+                    onRegenerateThreadTitle={noop}
+                    onSettleThread={noopAsync}
+                    onSnoozeThread={noop}
+                    onUnsnoozeThread={noop}
+                    onUnsettleThread={noop}
+                    onArchiveThread={noop}
+                    onPinThread={noop}
+                    onUnpinThread={noop}
+                    onSetThreadAutoSettle={noop}
+                    settlementSupported={false}
+                    snoozeSupported={false}
+                    snoozePresets={undefined}
+                    pinningSupported={false}
+                    autoSettleOptOutSupported={false}
+                    titleRegenerationSupported={false}
+                    canOperateThread={false}
+                    triageOnly={false}
+                    canShareWithGuest={false}
+                    canMoveThreads={false}
+                    onSwipeableWillOpen={noop}
+                    onSwipeableClose={noop}
+                  />
+                ))}
+              </ThreadRowMetricsProvider>
             </ScrollView>
           </SettingsSection>
         </View>

@@ -1,7 +1,7 @@
 import { msg, useGT, useMessages, plural, part, type Msg } from "gt-react-native";
+import type { MenuAction } from "@react-native-menu/menu";
 import type { ReactNode } from "react";
 import { Platform, ScrollView } from "react-native";
-import type { MenuProps } from "../../components/ui/Menu.types";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import { useProjectsInSidebarOrder } from "../home/projects-in-sidebar-order";
 import {
@@ -65,7 +65,7 @@ function choices(field: string, options: Readonly<Record<string, string>>, selec
 }
 
 export interface PullRequestFilterMenu {
-  readonly actions: MenuProps["actions"];
+  readonly actions: MenuAction[];
   readonly onSelect: (id: string) => void;
   /** Whether any filter, the environment, or a non-default sort is active. */
   readonly customized: boolean;
@@ -204,7 +204,7 @@ export function usePullRequestListFilters(props: {
     Number(Boolean(value.filters.review)) +
     Number(Boolean(value.filters.checks)) +
     Number(Boolean(value.projectId));
-  const more: MenuProps["actions"] = [
+  const more: MenuAction[] = [
     {
       id: "drafts",
       title: value.filters.draft
@@ -251,7 +251,7 @@ export function usePullRequestListFilters(props: {
       subactions: choices("sort", resolveOptions(SORTS, m), value.sort),
     },
   ];
-  const reset = (withEnvironment: boolean): MenuProps["actions"][number] => ({
+  const reset = (withEnvironment: boolean): MenuAction => ({
     id: id("reset", withEnvironment ? "environment" : ""),
     title: m(msg("Reset filters")),
     attributes: {
@@ -281,7 +281,7 @@ export function usePullRequestListFilters(props: {
     resolveOptions(INVOLVEMENT, m),
     value.involvement,
   );
-  const labelActions: MenuProps["actions"] = [
+  const labelActions: MenuAction[] = [
     { id: id("search", "labels"), title: m(msg("Search labels…")), image: "magnifyingglass" },
     {
       id: id("labels", ""),
@@ -299,7 +299,7 @@ export function usePullRequestListFilters(props: {
       };
     }),
   ];
-  const authorActions: MenuProps["actions"] = [
+  const authorActions: MenuAction[] = [
     { id: id("search", "authors"), title: m(msg("Search authors…")), image: "magnifyingglass" },
     ...choices(
       "author",

@@ -48,7 +48,12 @@ export function Menu(props: MenuProps) {
   const menuPress = useRef({ isPreparing: false, isOpen: false, suppressPress: false });
   const pendingPress = useRef<(() => void) | null>(null);
 
-  const { className: _className, ...menuProps } = props;
+  const { className: _className, actions: rawActions, ...restMenuProps } = props;
+  const resolvedActions = typeof rawActions === "function" ? rawActions() : rawActions;
+  const menuProps = {
+    ...restMenuProps,
+    actions: resolvedActions as ComponentProps<typeof MenuView>["actions"],
+  };
   let children = menuProps.children;
   if (props.shouldOpenOnLongPress && isValidElement(children)) {
     const child = children as ReactElement<Pick<PressableProps, "onTouchStart" | "onPress">>;

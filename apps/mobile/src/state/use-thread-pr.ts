@@ -6,10 +6,11 @@ import {
 } from "@t3tools/client-runtime/state/pull-requests";
 import type { EnvironmentId, PullRequestSummary } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { useMessages } from "gt-react-native";
 import { use, useMemo } from "react";
 
+import type { MessageResolver } from "../i18n/messages";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "./atom-registry";
 import {
@@ -18,7 +19,6 @@ import {
 } from "./pull-request-observations";
 import { serverEnvironment } from "./server";
 import { environmentThreadShells } from "./threads";
-import { useEnvironmentQuery } from "./query";
 import { ThreadPrDemandContext } from "./thread-pr-demand";
 import {
   knownPullRequestSummary,
@@ -85,23 +85,35 @@ export function withKnownPullRequestSummary<
 
 const EMPTY_PULL_REQUESTS: ReadonlyArray<never> = [];
 const NO_SERVER_CONFIG_ATOM = Atom.make<unknown>(null);
+const EMPTY_SNAPSHOTS_ATOM = Atom.make<ReadonlyMap<string, PullRequestSummary>>(new Map());
+const EMPTY_PR_SUMMARY_ATOM: Atom.Atom<AsyncResult.AsyncResult<PullRequestSummary, unknown>> =
+  Atom.make<AsyncResult.AsyncResult<PullRequestSummary, unknown>>(AsyncResult.initial(false));
 
-export function useThreadPr(thread: EnvironmentThreadShell | null): ThreadPrPresentation | null {
+const selectSupportsLinks = (config: unknown) => config !== null;
+
+export function useThreadPr(
+  thread: EnvironmentThreadShell | null,
+  providedResolve?: MessageResolver,
+): ThreadPrPresentation | null {
   const demand = use(ThreadPrDemandContext);
-  const resolve = useMessages();
+  const fallbackResolve = useMessages();
+  const resolve = providedResolve ?? fallbackResolve;
+  const hasCandidate =
+    thread !== null &&
+    (thread.pullRequests.length > 0 ||
+      thread.linkedPullRequest != null ||
+      thread.branchPullRequest != null);
   const supportsLinks = useAtomValue(
-    thread === null
-      ? NO_SERVER_CONFIG_ATOM
-      : serverEnvironment.configValueAtom(thread.environmentId),
-    (config) => config !== null,
+    hasCandidate ? serverEnvironment.configValueAtom(thread.environmentId) : NO_SERVER_CONFIG_ATOM,
+    selectSupportsLinks,
   );
   const pullRequests = useReconciledThreadPullRequests(
-    thread?.environmentId ?? null,
-    thread?.pullRequests ?? EMPTY_PULL_REQUESTS,
+    hasCandidate ? thread.environmentId : null,
+    hasCandidate ? thread.pullRequests : EMPTY_PULL_REQUESTS,
   );
   const { linkedPresentation, pullRequestRef } = useMemo(
     () =>
-      thread === null
+      !hasCandidate
         ? { linkedPresentation: null, pullRequestRef: null }
         : resolveThreadPrSource(
             {
@@ -112,19 +124,20 @@ export function useThreadPr(thread: EnvironmentThreadShell | null): ThreadPrPres
             supportsLinks,
             resolve,
           ),
-    [pullRequests, thread, supportsLinks, resolve],
+    [hasCandidate, pullRequests, thread, supportsLinks, resolve],
   );
   const key =
-    thread === null || pullRequestRef === null
+    !hasCandidate || pullRequestRef === null
       ? null
       : snapshotKey(thread.environmentId, pullRequestRef);
   // Select this row's entry so answers for other pull requests do not re-render it.
-  const snapshot = useAtomValue(pullRequestSnapshotsAtom, (current) =>
-    key === null ? undefined : current.get(key),
+  const snapshot = useAtomValue(
+    key === null ? EMPTY_SNAPSHOTS_ATOM : pullRequestSnapshotsAtom,
+    (current) => (key === null ? undefined : current.get(key)),
   );
-  const pullRequestSummary = useEnvironmentQuery(
-    thread === null || pullRequestRef === null || !demand
-      ? null
+  const pullRequestSummaryResult = useAtomValue(
+    !hasCandidate || pullRequestRef === null || !demand
+      ? EMPTY_PR_SUMMARY_ATOM
       : pullRequestSummaryAtom({
           environmentId: thread.environmentId,
           input: {
@@ -134,8 +147,8 @@ export function useThreadPr(thread: EnvironmentThreadShell | null): ThreadPrPres
           },
         }),
   );
-  const summary =
-    thread === null || pullRequestRef === null ? undefined : (pullRequestSummary.data ?? snapshot);
+  const summaryData = AsyncResult.getOrElse(pullRequestSummaryResult, () => null);
+  const summary = !hasCandidate || pullRequestRef === null ? undefined : (summaryData ?? snapshot);
   // Rows pass `pr` into callbacks; a fresh object per render would invalidate them.
   const summaryPresentation =
     summary === undefined

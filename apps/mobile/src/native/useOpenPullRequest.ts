@@ -4,15 +4,16 @@ import {
   nativePullRequestDestination,
   pullRequestCandidateForIssueLink,
 } from "../lib/pullRequestNavigation";
-import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
+import { RegistryContext } from "@effect/atom-react";
+import { executeAtomQuery, isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { useContext } from "react";
 import { useProjects, useThreadShell } from "../state/entities";
 import { tryOpenWebLink } from "../lib/openExternalUrl";
 import { appAtomRegistry } from "../state/atom-registry";
 import { environmentServerConfigsAtom } from "../state/server";
-import { issueTrackerEnvironment } from "../state/issueTrackers";
-import { composerPullRequests } from "../state/pull-requests";
-import { useAtomQueryRunner } from "../state/use-atom-query-runner";
+import type { issueTrackerEnvironment as IssueTrackerEnvironmentType } from "../state/issueTrackers";
+import type { composerPullRequests as ComposerPullRequestsType } from "../state/pull-requests";
 import { withKnownPullRequestSummary } from "../state/use-thread-pr";
 
 let linkNavigationId = 0;
@@ -31,15 +32,33 @@ type PullRequestContext = { readonly environmentId: string; readonly projectId: 
 export function useNavigateToPullRequest(options?: { readonly replace?: boolean }) {
   const navigation = useNavigation();
   const projects = useProjects();
+  const registry = useContext(RegistryContext);
   const replace = options?.replace;
-  const readPreview = useAtomQueryRunner(composerPullRequests.preview, {
-    reportFailure: false,
-    reportDefect: false,
-  });
-  const readTrackerConnections = useAtomQueryRunner(issueTrackerEnvironment.connections, {
-    reportFailure: false,
-    reportDefect: false,
-  });
+  // Defer loading PR/issueTracker atom families until a link is actually tapped (keeps Home first render off those modules).
+  const readPreview = (target: Parameters<typeof ComposerPullRequestsType.preview>[0]) => {
+    const { composerPullRequests } = require("../state/pull-requests") as {
+      readonly composerPullRequests: typeof ComposerPullRequestsType;
+    };
+    const atom = composerPullRequests.preview(target);
+    return executeAtomQuery(registry, atom, {
+      label: atom.label?.[0] ?? "atom query",
+      reportFailure: false,
+      reportDefect: false,
+    });
+  };
+  const readTrackerConnections = (
+    target: Parameters<typeof IssueTrackerEnvironmentType.connections>[0],
+  ) => {
+    const { issueTrackerEnvironment } = require("../state/issueTrackers") as {
+      readonly issueTrackerEnvironment: typeof IssueTrackerEnvironmentType;
+    };
+    const atom = issueTrackerEnvironment.connections(target);
+    return executeAtomQuery(registry, atom, {
+      label: atom.label?.[0] ?? "atom query",
+      reportFailure: false,
+      reportDefect: false,
+    });
+  };
   return async (url: string, context: PullRequestContext | null) => {
     const isLatestPress = takeLatestPress();
     // Read at press time so a config push does not hand every link a new handler.

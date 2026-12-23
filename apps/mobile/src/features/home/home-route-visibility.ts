@@ -63,19 +63,28 @@ export function recordHomeFocus(): void {
   setHomeVisible(true);
 }
 
+const subscribeNever = () => () => {};
+
 export function useHomeRouteVisible(): boolean {
   const navigation = useNavigation();
   const primaryColumn = useContext(NativePrimaryColumnContext);
   const tabActive = useContext(NativeWorkspaceTabActivityContext)?.active ?? true;
-  const visible = useSyncExternalStore(subscribeHomeVisibility, () => homeVisible);
-  // Every tab slot's primary column reports to the one Home route, so a tab
-  // switch can end on the leaving slot's disappear. Trust this column instead.
-  if (primaryColumn) return primaryColumn.presented;
-  // The store is true for the Home route of every tab; this list shows in one of them.
-  if (!tabActive) return false;
-  // Before Home's first navigation event: a cold deep link mounts Home under
-  // its Thread without ever showing it.
-  return visible ?? navigation.isFocused();
+  const controlledExternally = primaryColumn !== null || !tabActive;
+  // Resolve the final boolean inside the snapshot so the initial focus event (null -> true)
+  // does not trigger a duplicate render when navigation.isFocused() was already true.
+  return useSyncExternalStore(
+    controlledExternally ? subscribeNever : subscribeHomeVisibility,
+    () => {
+      // Every tab slot's primary column reports to the one Home route, so a tab
+      // switch can end on the leaving slot's disappear. Trust this column instead.
+      if (primaryColumn) return primaryColumn.presented;
+      // The store is true for the Home route of every tab; this list shows in one of them.
+      if (!tabActive) return false;
+      // Before Home's first navigation event: a cold deep link mounts Home under
+      // its Thread without ever showing it.
+      return homeVisible ?? navigation.isFocused();
+    },
+  );
 }
 
 export function useAtomValueWhileVisible<A>(atom: Atom.Atom<A>, visible: boolean): A {

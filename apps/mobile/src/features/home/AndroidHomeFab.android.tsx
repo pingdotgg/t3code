@@ -36,8 +36,10 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const insets = useSafeAreaInsets();
   const { appearance } = useAppearancePreferences();
-  const { fontScale } = useWindowDimensions();
-  const [layoutWidth, setLayoutWidth] = useState<number | null>(null);
+  const { fontScale, width: windowWidth } = useWindowDimensions();
+  const [measuredWidth, setLayoutWidth] = useState<number | null>(null);
+  // Without a pane beside it the layout fills the window, so the button does not wait for a layout.
+  const layoutWidth = measuredWidth ?? (props.sidebar ? null : windowWidth);
   const { state } = useWorkspaceState();
   const [expanded, setExpanded] = useState(true);
   const { scale, fabSize } = useAndroidControlSizing();

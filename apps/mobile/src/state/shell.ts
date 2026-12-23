@@ -12,7 +12,9 @@ import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
+import { serverConfigNotCachedAtom } from "../connection/environment-cache-store";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { serverEnvironment } from "./server";
 
 export const shellEnvironment = createShellEnvironmentAtoms(connectionAtomRuntime);
 export const environmentShell = createEnvironmentShellAtoms(connectionAtomRuntime);
@@ -28,11 +30,18 @@ const shellCacheRead = (state: EnvironmentShellState) => state !== EMPTY_SHELL_S
 const shellSynced = (state: EnvironmentShellState) => state.status === "live";
 
 const shellCacheReadAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get) => shellCacheRead(get(environmentShell.stateValueAtom(environmentId)))),
+  Atom.make((get) => {
+    const shellRead = shellCacheRead(get(environmentShell.stateValueAtom(environmentId)));
+    // Rows take their provider icon and pull request badge from the server config.
+    const configRead =
+      get(serverEnvironment.configValueAtom(environmentId)) !== null ||
+      get(serverConfigNotCachedAtom).has(environmentId);
+    return shellRead && configRead;
+  }),
 );
 
 /**
- * True once every enabled environment has read its cached shell. A list that paints before
+ * True once every enabled environment has read its cached shell and server config. A list that paints before
  * then gets the cached rows of one environment at a time.
  */
 export const shellCachesReadAtom = Atom.make((get) => {

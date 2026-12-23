@@ -57,7 +57,9 @@ import {
   type Msg,
 } from "gt-react-native";
 import {
+  createContext,
   memo,
+  use,
   useCallback,
   useMemo,
   useRef,
@@ -66,6 +68,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  Dimensions,
   Platform,
   Pressable,
   Text as RNText,
@@ -101,6 +104,7 @@ import { useNowAfter } from "../../lib/clock";
 import { cn } from "../../lib/cn";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { copyThreadReference } from "../../lib/copyThreadReference";
+import { MOBILE_TYPOGRAPHY } from "../../lib/typography";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { flattenThemeColor, themeColorWithAlpha } from "../../lib/mobileTheme";
 import { useControlTheme } from "../../components/ui/useControlTheme";
@@ -758,7 +762,7 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
   const m = useMessages();
   const { heading } = props;
   const navigation = useNavigation();
-  const { projectIconSize } = useThreadRowMetrics();
+  const { projectIconSize } = useSharedThreadRowMetrics();
   const sidebarPane = props.pane === "sidebar";
   const mutedText = sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted";
   const mutedTint = sidebarPane ? "accent-drawer-foreground-muted" : "accent-foreground-muted";
@@ -1087,8 +1091,8 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
   readonly simultaneousSwipeGesture?: ComponentProps<typeof ThreadSwipeable>["simultaneousWith"];
 }) {
   const { pendingTask, rowLayout, onSelectPendingTask, onDeletePendingTask } = props;
-  const { width: windowWidth } = useWindowDimensions();
-  const metrics = useThreadRowMetrics();
+  const metrics = useSharedThreadRowMetrics();
+  const windowWidth = metrics.windowWidth;
   const dormant = useSwipeRowDormant(props.activationKey);
   const theme = useUniwindTheme();
   const sidebarPane = props.pane === "sidebar";
@@ -1373,8 +1377,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   /** A sample row in the layout editor: no swipe actions, context menu, or live lookups. */
   readonly preview?: boolean;
 }) {
-  const { width: windowWidth } = useWindowDimensions();
-  const metrics = useThreadRowMetrics();
+  const metrics = useSharedThreadRowMetrics();
+  const windowWidth = metrics.windowWidth;
   const gt = useGT();
   const m = useMessages();
   const {
@@ -1427,7 +1431,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         showBadge: providerInstance.showBadge,
       })
     : null;
-  const livePr = useThreadPr(props.preview ? null : thread);
+  const livePr = useThreadPr(props.preview ? null : thread, m);
   const pr = props.preview ? presentThreadLinkedPullRequests(thread.pullRequests, m) : livePr;
   const prBadgeLabel = pr ? resolveThreadPrBadgeAction(pr, m).accessibilityLabel : null;
   const handleOpenPullRequests = useCallback(() => {
@@ -1478,8 +1482,10 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   // Busy rows already fade, and rows that ask for something or wait to send stay clear.
   const syncDimmed = syncing && status === "ready" && !pendingSync;
   const isRegeneratingTitle = thread.titleRegeneration != null;
-  const pendingLabel = gt({ context: "thread waiting to sync with its environment" })`Pending`;
-  const timeLabel = pendingSync ? pendingLabel : props.timeLabel;
+  const pendingLabel = pendingSync
+    ? gt({ context: "thread waiting to sync with its environment" })`Pending`
+    : undefined;
+  const timeLabel = pendingLabel ?? props.timeLabel;
   const { snoozeWakeLabelText } = props;
   const liveHostPressure = useThreadHostPressureNote(thread.environmentId, thread.id);
   const hostPressure = props.preview ? null : liveHostPressure;
@@ -1617,30 +1623,44 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     snoozable: canSnooze(thread, { now: snoozeGateNow }),
     snoozed: snoozedRow,
   });
-  const snoozePresets =
-    swipeActions.secondary === "snooze" && props.snoozePresetMinute && props.resolvedSnoozePresets
-      ? props.resolvedSnoozePresets
-      : resolveThreadListSnoozePresets(
-          {
-            secondary: swipeActions.secondary,
-            now: props.snoozePresetMinute ?? snoozeGateNow,
-            presets: props.snoozePresets,
-          },
-          m,
-        );
-  const snoozePresetActions = useMemo(
+  const getSnoozePresets = useCallback(
+    () =>
+      swipeActions.secondary === "snooze" && props.snoozePresetMinute && props.resolvedSnoozePresets
+        ? props.resolvedSnoozePresets
+        : resolveThreadListSnoozePresets(
+            {
+              secondary: swipeActions.secondary,
+              now: props.snoozePresetMinute ?? snoozeGateNow,
+              presets: props.snoozePresets,
+            },
+            m,
+          ),
+    [
+      m,
+      props.resolvedSnoozePresets,
+      props.snoozePresetMinute,
+      props.snoozePresets,
+      snoozeGateNow,
+      swipeActions.secondary,
+    ],
+  );
+  const buildSnoozePresetActions = useCallback(
     () => [
-      ...snoozePresets.map((preset) => ({
+      ...getSnoozePresets().map((preset) => ({
         id: `snooze:${preset.id}`,
         title: preset.label,
         subtitle: preset.whenLabel,
       })),
       { id: "snooze:custom", title: gt({ context: "custom snooze time" })`Custom…`, subtitle: "" },
     ],
-    [gt, snoozePresets],
+    [getSnoozePresets, gt],
   );
-  const reorderMenuItems = useMemo<MenuAction[]>(
-    () =>
+  const canTurnIntoProject = canTurnThreadIntoProject(thread);
+  const canMarkUnread = canMarkThreadUnread(thread);
+  // On Android, long-press menus are rendered in JS only after opening, so defer building the
+  // ~25 localized menu actions until open instead of running gt() on every row during first paint.
+  const buildMenuActions = useCallback((): MenuAction[] => {
+    const reorderMenuItems: MenuAction[] =
       props.reorderSupported === true
         ? [
             { id: "arrange", title: gt`Arrange threads…`, image: "line.3.horizontal" },
@@ -1659,90 +1679,77 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           ]
         : props.pinningSupported
           ? [{ id: "arrange", title: gt`Arrange threads…`, image: "line.3.horizontal" }]
-          : [],
-    [gt, props.canMoveDown, props.canMoveUp, props.pinningSupported, props.reorderSupported],
-  );
-  const pinMenuItems = useMemo<MenuAction[]>(
-    () =>
-      props.pinningSupported
-        ? [
-            thread.pinnedAt != null
-              ? {
-                  id: "unpin",
-                  title: gt({ context: "verb, thread action" })`Unpin`,
-                  image: "pin.slash",
-                }
-              : { id: "pin", title: gt({ context: "verb, thread action" })`Pin`, image: "pin" },
-          ]
-        : [],
-    [gt, props.pinningSupported, thread.pinnedAt],
-  );
-  const autoSettleMenuItems = useMemo<MenuAction[]>(
-    () =>
-      props.autoSettleOptOutSupported
-        ? [
-            {
-              id: "auto-settle",
-              title: gt`Auto-settle behavior`,
-              image: "timer",
-              subactions: [
-                {
-                  id: "auto-settle:enabled",
-                  title: gt`Follow settings`,
-                  state: thread.autoSettleDisabledAt == null ? "on" : "off",
-                },
-                {
-                  id: "auto-settle:disabled",
-                  title: gt({ context: "never auto-settle this thread" })`Never`,
-                  state: thread.autoSettleDisabledAt == null ? "off" : "on",
-                },
-              ],
-            } satisfies MenuAction,
-          ]
-        : [],
-    [gt, props.autoSettleOptOutSupported, thread.autoSettleDisabledAt],
-  );
-  const canTurnIntoProject = canTurnThreadIntoProject(thread);
-  const groupMenuItems = useMemo<MenuAction[]>(() => {
-    if (props.canGroupThreads !== true) return [];
-    const joinable = (props.threadGroups ?? []).filter((group) => group.id !== thread.group?.id);
-    const grouped = thread.group != null;
-    // iOS menus hold three levels, so a grouped thread's moves and removal share one submenu.
-    if (grouped && Platform.OS === "ios") {
-      return [
-        {
-          id: "group-menu",
-          title: gt({ context: "submenu, a thread's group actions" })`Group`,
-          image: "list.bullet.indent",
-          subactions: [
-            ...joinable.map((group) => ({ id: `group:join:${group.id}`, title: group.name })),
-            { id: "group:new", title: gt`New group…`, image: "plus" },
-            { id: "group:remove", title: gt`Remove from group`, image: "minus" },
-          ],
-        },
-      ];
-    }
-    const title = grouped
-      ? gt({ context: "submenu, moves a thread into another thread group" })`Move to group`
-      : gt({ context: "submenu, adds a thread to a thread group" })`Add to group`;
-    return [
-      joinable.length === 0
-        ? { id: "group:new", title: `${title}…`, image: "list.bullet.indent" }
-        : {
+          : [];
+    const pinMenuItems: MenuAction[] = props.pinningSupported
+      ? [
+          thread.pinnedAt != null
+            ? {
+                id: "unpin",
+                title: gt({ context: "verb, thread action" })`Unpin`,
+                image: "pin.slash",
+              }
+            : { id: "pin", title: gt({ context: "verb, thread action" })`Pin`, image: "pin" },
+        ]
+      : [];
+    const autoSettleMenuItems: MenuAction[] = props.autoSettleOptOutSupported
+      ? [
+          {
+            id: "auto-settle",
+            title: gt`Auto-settle behavior`,
+            image: "timer",
+            subactions: [
+              {
+                id: "auto-settle:enabled",
+                title: gt`Follow settings`,
+                state: thread.autoSettleDisabledAt == null ? "on" : "off",
+              },
+              {
+                id: "auto-settle:disabled",
+                title: gt({ context: "never auto-settle this thread" })`Never`,
+                state: thread.autoSettleDisabledAt == null ? "off" : "on",
+              },
+            ],
+          } satisfies MenuAction,
+        ]
+      : [];
+    const groupMenuItems: MenuAction[] = (() => {
+      if (props.canGroupThreads !== true) return [];
+      const joinable = (props.threadGroups ?? []).filter((group) => group.id !== thread.group?.id);
+      const grouped = thread.group != null;
+      // iOS menus hold three levels, so a grouped thread's moves and removal share one submenu.
+      if (grouped && Platform.OS === "ios") {
+        return [
+          {
             id: "group-menu",
-            title,
+            title: gt({ context: "submenu, a thread's group actions" })`Group`,
             image: "list.bullet.indent",
             subactions: [
               ...joinable.map((group) => ({ id: `group:join:${group.id}`, title: group.name })),
               { id: "group:new", title: gt`New group…`, image: "plus" },
+              { id: "group:remove", title: gt`Remove from group`, image: "minus" },
             ],
           },
-      ...(grouped ? [{ id: "group:remove", title: gt`Remove from group`, image: "minus" }] : []),
-    ];
-  }, [gt, props.canGroupThreads, props.threadGroups, thread.group]);
-  const canMarkUnread = canMarkThreadUnread(thread);
-  const secondaryMetaItems = useMemo<MenuAction[]>(
-    () => [
+        ];
+      }
+      const title = grouped
+        ? gt({ context: "submenu, moves a thread into another thread group" })`Move to group`
+        : gt({ context: "submenu, adds a thread to a thread group" })`Add to group`;
+      return [
+        joinable.length === 0
+          ? { id: "group:new", title: `${title}…`, image: "list.bullet.indent" }
+          : {
+              id: "group-menu",
+              title,
+              image: "list.bullet.indent",
+              subactions: [
+                ...joinable.map((group) => ({ id: `group:join:${group.id}`, title: group.name })),
+                { id: "group:new", title: gt`New group…`, image: "plus" },
+              ],
+            },
+        ...(grouped ? [{ id: "group:remove", title: gt`Remove from group`, image: "minus" }] : []),
+      ];
+    })();
+    const secondaryMetaItems: MenuAction[] = [
       ...(canMarkUnread
         ? [{ id: "mark-unread", title: gt`Mark unread`, image: "envelope.badge" }]
         : []),
@@ -1753,10 +1760,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         },
         m,
       ),
-    ],
-    [canMarkUnread, gt, m, props.titleRegenerationSupported, isRegeneratingTitle],
-  );
-  const menuActions = useMemo<MenuAction[]>(() => {
+    ];
     const localized = (action: UnresolvedMenuAction): MenuAction => ({
       ...action,
       title: m(action.title),
@@ -1838,8 +1842,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       handOff: handOffActions,
     };
     const trailingWithArchive = [...copyActions, ...autoSettleMenuItems, archiveAction];
+    let built: MenuAction[];
     if (snoozedRow) {
-      return layoutThreadListRowMenuActions(
+      built = layoutThreadListRowMenuActions(
         {
           ...shared,
           direct: [localized(SNOOZED_MENU_ACTIONS[0]!), ...quickTail],
@@ -1849,9 +1854,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         },
         m,
       );
-    }
-    if (!props.settlementSupported) {
-      return layoutThreadListRowMenuActions(
+    } else if (!props.settlementSupported) {
+      built = layoutThreadListRowMenuActions(
         {
           ...shared,
           direct: [archiveAction, ...pinMenuItems, ...quickTail],
@@ -1861,9 +1865,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         },
         m,
       );
-    }
-    if (canUnsettle) {
-      return layoutThreadListRowMenuActions(
+    } else if (canUnsettle) {
+      built = layoutThreadListRowMenuActions(
         {
           ...shared,
           direct: [localized(SLIM_MENU_ACTIONS[0]!), ...pinMenuItems, ...quickTail],
@@ -1878,52 +1881,73 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         },
         m,
       );
+    } else {
+      built = layoutThreadListRowMenuActions(
+        {
+          ...shared,
+          direct: [
+            localized(CARD_MENU_ACTIONS[0]!),
+            ...(swipeActions.secondary === "snooze"
+              ? [
+                  {
+                    id: "snooze",
+                    title: gt({ context: "verb, thread action" })`Snooze`,
+                    image: "clock",
+                    subactions: buildSnoozePresetActions(),
+                  },
+                ]
+              : []),
+            ...pinMenuItems,
+            ...quickTail,
+          ],
+          organize: [...organizeBase, ...reorderMenuItems],
+          trailing: trailingWithArchive,
+          destructive: [localized(CARD_MENU_ACTIONS[1]!)],
+        },
+        m,
+      );
     }
-    return layoutThreadListRowMenuActions(
-      {
-        ...shared,
-        direct: [
-          localized(CARD_MENU_ACTIONS[0]!),
-          ...(swipeActions.secondary === "snooze"
-            ? [
-                {
-                  id: "snooze",
-                  title: gt({ context: "verb, thread action" })`Snooze`,
-                  image: "clock",
-                  subactions: snoozePresetActions,
-                },
-              ]
-            : []),
-          ...pinMenuItems,
-          ...quickTail,
-        ],
-        organize: [...organizeBase, ...reorderMenuItems],
-        trailing: trailingWithArchive,
-        destructive: [localized(CARD_MENU_ACTIONS[1]!)],
-      },
-      m,
-    );
+    return triageOnly
+      ? built.filter((action) => TRIAGE_MENU_ACTION_IDS.has(action.id ?? ""))
+      : built;
   }, [
-    autoSettleMenuItems,
-    canShareWithGuest,
+    buildSnoozePresetActions,
     canContinueElsewhere,
+    canMarkUnread,
     canMoveWorkspace,
+    canShareWithGuest,
     canTurnIntoProject,
-    groupMenuItems,
-    onStartMultiSelect,
-    thread.runtime,
     canUnsettle,
-    pinMenuItems,
-    props.settlementSupported,
-    reorderMenuItems,
-    secondaryMetaItems,
-    snoozePresetActions,
-    snoozedRow,
     gt,
+    isRegeneratingTitle,
     m,
+    onStartMultiSelect,
+    props.autoSettleOptOutSupported,
+    props.canGroupThreads,
+    props.canMoveDown,
+    props.canMoveUp,
+    props.pinningSupported,
+    props.reorderSupported,
+    props.settlementSupported,
+    props.threadGroups,
+    props.titleRegenerationSupported,
+    snoozedRow,
     swipeActions.secondary,
+    thread.autoSettleDisabledAt,
     thread.branch,
+    thread.group,
+    thread.pinnedAt,
+    thread.runtime,
+    triageOnly,
   ]);
+  const menuActionsProp = useMemo(
+    () => (Platform.OS === "android" ? buildMenuActions : buildMenuActions()),
+    [buildMenuActions],
+  );
+  const swipeSnoozeMenuActions = useMemo(
+    () => (Platform.OS === "android" ? buildSnoozePresetActions : buildSnoozePresetActions()),
+    [buildSnoozePresetActions],
+  );
   const handleMenuAction = useCallback(
     ({ nativeEvent }: { readonly nativeEvent: { readonly event: string } }) => {
       if (nativeEvent.event === "select") {
@@ -1998,7 +2022,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       const snoozeSelection = resolveThreadListSnoozeMenuSelection(
         {
           event: nativeEvent.event,
-          displayedPresets: snoozePresets,
+          displayedPresets: getSnoozePresets(),
           now: new Date(),
           presets: props.snoozePresets,
         },
@@ -2035,7 +2059,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       handleUnsnooze,
       markThreadUnread,
       setCustomSnoozeOpen,
-      snoozePresets,
+      getSnoozePresets,
       props.snoozePresets,
     ],
   );
@@ -2102,11 +2126,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         accessibilityLabel: gt`Choose when to snooze ${{ title: thread.title }}`,
         icon: "clock" as const,
         label: gt({ context: "verb, thread action" })`Snooze`,
-        menu: { actions: snoozePresetActions, onPressAction: handleMenuAction, title },
+        menu: { actions: swipeSnoozeMenuActions, onPressAction: handleMenuAction, title },
         onPress: () =>
           Dialog.choose(
             title,
-            snoozePresetActions.map((item) => ({
+            buildSnoozePresetActions().map((item) => ({
               text: [item.title, item.subtitle].filter(Boolean).join(" · "),
               onPress: () => handleMenuAction({ nativeEvent: { event: item.id } }),
             })),
@@ -2393,7 +2417,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     ],
   );
 
-  const selectionHint = multiSelected ? gt`Deselects this thread.` : gt`Selects this thread.`;
+  const selectionHint = selectionMode
+    ? multiSelected
+      ? gt`Deselects this thread.`
+      : gt`Selects this thread.`
+    : undefined;
   const rowBackgroundClassName = rowAppearance.className;
   const cardStyle =
     multiSelected && !selected
@@ -2651,11 +2679,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const withMenu = (close: () => void) => (
     <Menu
       accessibilityLabel={rowAccessibilityLabel}
-      actions={
-        triageOnly
-          ? menuActions.filter((action) => TRIAGE_MENU_ACTION_IDS.has(action.id ?? ""))
-          : menuActions
-      }
+      actions={menuActionsProp}
       onPressAction={handleMenuAction}
       shouldOpenOnLongPress
     >
@@ -2698,8 +2722,33 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
 
 export type ThreadRowMetrics = ReturnType<typeof useThreadRowMetrics>;
 
+const ThreadRowMetricsContext = createContext<ThreadRowMetrics | null>(null);
+
+export function ThreadRowMetricsProvider(props: {
+  readonly value: ThreadRowMetrics;
+  readonly children: ReactNode;
+}) {
+  return <ThreadRowMetricsContext value={props.value}>{props.children}</ThreadRowMetricsContext>;
+}
+
+function readFallbackThreadRowMetrics(): ThreadRowMetrics {
+  const { width: windowWidth, fontScale } = Dimensions.get("window");
+  return {
+    windowWidth,
+    titleLineHeight: MOBILE_TYPOGRAPHY.body.lineHeight * fontScale,
+    metadataLineHeight: MOBILE_TYPOGRAPHY.label.lineHeight * fontScale,
+    projectIconSize: MOBILE_TYPOGRAPHY.body.fontSize * 1.25 * fontScale,
+    machineIconSize: MOBILE_TYPOGRAPHY.label.fontSize * fontScale,
+    onTitleTextLayout: undefined,
+  };
+}
+
+function useSharedThreadRowMetrics(): ThreadRowMetrics {
+  return use(ThreadRowMetricsContext) ?? readFallbackThreadRowMetrics();
+}
+
 export function useThreadRowMetrics() {
-  const { fontScale } = useWindowDimensions();
+  const { width: windowWidth, fontScale } = useWindowDimensions();
   const titleTypography = useScaledTextRole("body");
   const metadataTypography = useScaledTextRole("label");
   // Android's nonlinear system text scaling can differ from the fontScale estimate.
@@ -2709,6 +2758,7 @@ export function useThreadRowMetrics() {
   const titleLineHeight =
     Platform.OS === "android" ? androidTitleLineHeight : titleTypography.lineHeight * fontScale;
   return {
+    windowWidth,
     titleLineHeight,
     metadataLineHeight: metadataTypography.lineHeight * fontScale,
     projectIconSize: titleTypography.fontSize * 1.25 * fontScale,

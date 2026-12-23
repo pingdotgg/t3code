@@ -185,40 +185,65 @@ export function ProjectIconGlyphView(props: {
   );
 }
 
-function ProjectFaviconImage(props: {
-  readonly cacheKey: string | null;
-  readonly faviconUrl: string | null;
+function ProjectFaviconFallback(props: {
   readonly open?: boolean;
   readonly projectTitle: string;
   readonly size: number;
 }) {
+  const fallbackGlyph = projectAutoMonogram(props.projectTitle);
+  return (
+    <View
+      style={{
+        width: props.size,
+        height: props.size,
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      {fallbackGlyph ? (
+        <ProjectIconGlyphView glyph={fallbackGlyph} size={props.size} />
+      ) : (
+        <SymbolView
+          name={{ ios: "folder.fill", android: props.open ? "folder_open" : "folder" }}
+          size={props.size}
+          tintColorClassName={"accent-icon-subtle"}
+          type="monochrome"
+        />
+      )}
+    </View>
+  );
+}
+
+function ProjectFaviconImageWithRequest(props: {
+  readonly faviconRequest: NonNullable<ReturnType<typeof createProjectFaviconRequest>>;
+  readonly open?: boolean;
+  readonly projectTitle: string;
+  readonly size: number;
+}) {
+  const { faviconRequest } = props;
   const gt = useGT();
-  const faviconRequest = createProjectFaviconRequest(props.cacheKey, props.faviconUrl);
   // Registers with the module-level loader before the Image's native onLoad/onError can fire,
   // so stale loads for a superseded URL under the same cacheKey are ignored.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- marks this favicon URL as the current request in the module registry before the native Image reports load or error
-  useLayoutEffect(() => {
-    if (faviconRequest === null) return;
-    return beginProjectFaviconRequest(faviconRequest);
-  }, [faviconRequest]);
+  useLayoutEffect(() => beginProjectFaviconRequest(faviconRequest), [faviconRequest]);
 
   const [status, setStatus] = useState<"loading" | "loaded" | "error">(() =>
-    props.faviconUrl?.startsWith("data:") || hasLoadedProjectFavicon(props.cacheKey)
+    faviconRequest.faviconUrl.startsWith("data:") ||
+    hasLoadedProjectFavicon(faviconRequest.cacheKey)
       ? "loaded"
       : "loading",
   );
 
   const { themeAppearance } = useAppearancePreferences();
-  const requestFaviconUrl = faviconRequest?.faviconUrl;
   const inlineFaviconUrl = useMemo(
     () =>
-      requestFaviconUrl?.startsWith("data:")
-        ? resolveProjectFaviconColorScheme(requestFaviconUrl, themeAppearance)
+      faviconRequest.faviconUrl.startsWith("data:")
+        ? resolveProjectFaviconColorScheme(faviconRequest.faviconUrl, themeAppearance)
         : null,
-    [requestFaviconUrl, themeAppearance],
+    [faviconRequest.faviconUrl, themeAppearance],
   );
 
-  const showImage = faviconRequest !== null && status === "loaded";
+  const showImage = status === "loaded";
   const fallbackGlyph = showImage ? null : projectAutoMonogram(props.projectTitle);
 
   return (
@@ -241,34 +266,59 @@ function ProjectFaviconImage(props: {
         />
       )}
 
-      {faviconRequest !== null ? (
-        <Image
-          key={faviconRequest.faviconUrl}
-          source={
-            inlineFaviconUrl !== null
-              ? { uri: inlineFaviconUrl }
-              : { uri: faviconRequest.faviconUrl, cacheKey: faviconRequest.cacheKey }
-          }
-          cachePolicy={inlineFaviconUrl !== null ? "memory" : "memory-disk"}
-          recyclingKey={faviconRequest.cacheKey}
-          accessibilityLabel={gt`${{ projectTitle: props.projectTitle }} favicon`}
-          style={{
-            width: props.size,
-            height: props.size,
-            borderRadius: props.size * 0.16,
-            ...(showImage ? {} : { position: "absolute" as const, opacity: 0 }),
-          }}
-          contentFit="contain"
-          onLoad={() => {
-            if (!markProjectFaviconLoaded(faviconRequest)) return;
-            setStatus("loaded");
-          }}
-          onError={() => {
-            if (!markProjectFaviconFailed(faviconRequest)) return;
-            setStatus("error");
-          }}
-        />
-      ) : null}
+      <Image
+        key={faviconRequest.faviconUrl}
+        source={
+          inlineFaviconUrl !== null
+            ? { uri: inlineFaviconUrl }
+            : { uri: faviconRequest.faviconUrl, cacheKey: faviconRequest.cacheKey }
+        }
+        cachePolicy={inlineFaviconUrl !== null ? "memory" : "memory-disk"}
+        recyclingKey={faviconRequest.cacheKey}
+        accessibilityLabel={gt`${{ projectTitle: props.projectTitle }} favicon`}
+        style={{
+          width: props.size,
+          height: props.size,
+          borderRadius: props.size * 0.16,
+          ...(showImage ? {} : { position: "absolute" as const, opacity: 0 }),
+        }}
+        contentFit="contain"
+        onLoad={() => {
+          if (!markProjectFaviconLoaded(faviconRequest)) return;
+          setStatus("loaded");
+        }}
+        onError={() => {
+          if (!markProjectFaviconFailed(faviconRequest)) return;
+          setStatus("error");
+        }}
+      />
     </View>
+  );
+}
+
+function ProjectFaviconImage(props: {
+  readonly cacheKey: string | null;
+  readonly faviconUrl: string | null;
+  readonly open?: boolean;
+  readonly projectTitle: string;
+  readonly size: number;
+}) {
+  const faviconRequest = createProjectFaviconRequest(props.cacheKey, props.faviconUrl);
+  if (faviconRequest === null) {
+    return (
+      <ProjectFaviconFallback
+        open={props.open}
+        projectTitle={props.projectTitle}
+        size={props.size}
+      />
+    );
+  }
+  return (
+    <ProjectFaviconImageWithRequest
+      faviconRequest={faviconRequest}
+      open={props.open}
+      projectTitle={props.projectTitle}
+      size={props.size}
+    />
   );
 }

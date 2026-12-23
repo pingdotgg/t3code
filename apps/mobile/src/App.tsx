@@ -5,11 +5,11 @@ import * as Linking from "expo-linking";
 import * as SplashScreen from "expo-splash-screen";
 import { requireNativeModule } from "expo";
 import { useLocale } from "gt-react-native";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { AppState, Platform, StatusBar } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardController, KeyboardProvider } from "react-native-keyboard-controller";
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { initialWindowMetrics, SafeAreaProvider } from "react-native-safe-area-context";
 import {
   CommonActions,
   createPathConfigForStaticNavigation,
@@ -118,6 +118,7 @@ import {
   splashCanHide,
   useLaunchSplashHomeRowsPending,
 } from "./features/home/home-launch-splash";
+import { LAUNCH_ROWS_WAIT_MS, WhenShellCachesRead } from "./features/home/WhenShellCachesRead";
 import {
   restoreSettingsLinkState,
   settingsLinkAction,
@@ -326,9 +327,6 @@ disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.ho
   for (const dispose of appServiceDisposers) dispose();
 });
 
-// Cached shells are local reads that end in a fraction of this time; the limit keeps a failed
-// read, or a list that does not lay out, from holding the splash screen.
-const SPLASH_WAIT_MS = 1_500;
 // Bundled images decode in a few frames; Welcome must open before the splash hold ends.
 const WELCOME_PRELOAD_MS = 1_500;
 
@@ -413,12 +411,11 @@ function SplashScreenCoordinator({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the limit on how long the native splash screen waits for cached shells and their rows
   useEffect(() => {
-    const timer = setTimeout(() => setWaitEnded(true), SPLASH_WAIT_MS);
+    const timer = setTimeout(() => setWaitEnded(true), LAUNCH_ROWS_WAIT_MS);
     return () => clearTimeout(timer);
   }, []);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hides the native splash screen once preferences have loaded and the cached rows are laid out
-  useEffect(() => {
+  const hideIfReady = useEffectEvent(() => {
     const canHide = splashCanHide({
       preferencesReady: isReady,
       shellCachesRead,
@@ -443,7 +440,22 @@ function SplashScreenCoordinator({
         KeyboardController.preload();
       }),
     );
-  }, [isReady, shellCachesRead, homeRowsPending, waitEnded, welcomeHeld, welcomePending]);
+  });
+
+  const waitingForRows = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- unblocks Android's first draw in the commit that releases Home's hold, a frame before the effect below
+  useLayoutEffect(() => {
+    if (Platform.OS !== "android") return;
+    if (waitingForRows.current && !homeRowsPending) hideIfReady();
+    waitingForRows.current = homeRowsPending && !welcomePending && !welcomeHeld;
+  }, [homeRowsPending, welcomePending, welcomeHeld]);
+
+  // Runs after every commit of this coordinator: other layout effects of the same commit set the
+  // Home and Welcome holds that hideIfReady reads.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hides the native splash screen
+  useEffect(() => {
+    hideIfReady();
+  });
 
   return null;
 }
@@ -472,6 +484,9 @@ export default function App() {
   );
 }
 
+// iOS shows its bars before the rows are read; Android's first draw waits for the rows anyway.
+const ScreensGate = Platform.OS === "ios" ? Fragment : WhenShellCachesRead;
+
 function AppContent() {
   const { themeAppearance } = useAppearancePreferences();
   const navigationTheme = useMobileNavigationTheme();
@@ -497,18 +512,20 @@ function AppContent() {
         onTouchCancelCapture={perfProbe?.touchEnd}
       >
         <KeyboardProvider statusBarTranslucent preload={false}>
-          <SafeAreaProvider>
+          <SafeAreaProvider initialMetrics={initialWindowMetrics}>
             <StatusBar barStyle={themeAppearance === "dark" ? "light-content" : "dark-content"} />
             {/* native-stack needs the theme's dark flag to select dark native headers. */}
             <GlobalVoiceInputControl>
               <NativeLayoutMetricsProvider>
-                <Navigation
-                  ref={attachRootNavigation}
-                  linking={appLinking}
-                  onReady={handleNavigationReady}
-                  theme={navigationTheme}
-                  onStateChange={handleNavigationStateChange}
-                />
+                <ScreensGate>
+                  <Navigation
+                    ref={attachRootNavigation}
+                    linking={appLinking}
+                    onReady={handleNavigationReady}
+                    theme={navigationTheme}
+                    onStateChange={handleNavigationStateChange}
+                  />
+                </ScreensGate>
                 <Dialog.Host />
                 <ThreadArrangementHost />
                 <AccountSheetHost />
