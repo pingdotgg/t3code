@@ -2,6 +2,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   abortComposerDraftOperations,
+  reserveComposerAttachmentSlots,
+  reservedComposerAttachmentSlots,
   startComposerDraftOperation,
 } from "./composerDraftOperations";
 
@@ -17,5 +19,23 @@ describe("composer draft operations", () => {
     expect(second.signal.aborted).toBe(true);
     expect(other.signal.aborted).toBe(false);
     other.finish();
+  });
+
+  it("tracks reserved attachment slots per draft and releases idempotently", () => {
+    const first = reserveComposerAttachmentSlots("thread-slots", 2);
+    const second = reserveComposerAttachmentSlots("thread-slots", 3);
+    const other = reserveComposerAttachmentSlots("thread-other", 1);
+
+    expect(reservedComposerAttachmentSlots("thread-slots")).toBe(5);
+    expect(reservedComposerAttachmentSlots("thread-other")).toBe(1);
+
+    first();
+    first();
+    expect(reservedComposerAttachmentSlots("thread-slots")).toBe(3);
+
+    second();
+    other();
+    expect(reservedComposerAttachmentSlots("thread-slots")).toBe(0);
+    expect(reservedComposerAttachmentSlots("thread-other")).toBe(0);
   });
 });

@@ -404,6 +404,32 @@ export function restoreComposerDraft(
   update(key, (draft) => putAhead(draft, text, records));
 }
 
+/** Appends recalled text and records after any text already in the draft, returning the merged text. */
+export function appendComposerDraft(
+  key: string,
+  text: string,
+  records: ReadonlyArray<ComposerContextRecord>,
+): string {
+  let mergedText = readComposerDraft(key).text;
+  update(key, (draft) => {
+    const nextText =
+      text === "" || draft.text === text || draft.text.endsWith(`\n\n${text}`)
+        ? draft.text
+        : draft.text === ""
+          ? text
+          : `${draft.text}\n\n${text}`;
+    mergedText = nextText;
+    const mergedRecords = [
+      ...draft.records.filter(
+        (record) => !records.some((incoming) => incoming.contextId === record.contextId),
+      ),
+      ...records,
+    ].slice(0, COMPOSER_CONTEXT_MAX_RECORDS);
+    return { ...draft, text: nextText, records: mergedRecords };
+  });
+  return mergedText;
+}
+
 const freshSessionFamily = Atom.family((_key: string) => Atom.make(false).pipe(Atom.keepAlive));
 
 /** Set while `/clear` is armed: the thread's next message starts a fresh provider session. */

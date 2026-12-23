@@ -91,6 +91,35 @@ export const draftAttachmentsAtom = Atom.family((key: string) =>
 );
 // A canceled edit and its replacement can use the same key while native copies are still running.
 const pendingImportsAtom = Atom.family((_key: string) => Atom.make<ReadonlyArray<symbol>>([]));
+const reservedAttachmentSlotsByKey = new Map<string, number>();
+
+export function reservedDraftAttachmentSlots(key: string): number {
+  return reservedAttachmentSlotsByKey.get(key) ?? 0;
+}
+
+/**
+ * Reserves `count` attachment slots on `key` until the returned release callback runs,
+ * preventing concurrent imports from taking slots needed by an in-flight checkpoint rewind.
+ */
+export function reserveDraftAttachmentSlots(key: string, count: number): () => void {
+  if (count <= 0) return () => {};
+  reservedAttachmentSlotsByKey.set(key, (reservedAttachmentSlotsByKey.get(key) ?? 0) + count);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const remaining = (reservedAttachmentSlotsByKey.get(key) ?? 0) - count;
+    if (remaining <= 0) reservedAttachmentSlotsByKey.delete(key);
+    else reservedAttachmentSlotsByKey.set(key, remaining);
+  };
+}
+
+function draftAttachmentLimit(key: string, extraExisting = 0): number {
+  return Math.max(
+    0,
+    PROVIDER_SEND_TURN_MAX_ATTACHMENTS - reservedDraftAttachmentSlots(key) - extraExisting,
+  );
+}
 
 // A picker can dismiss before its files have been copied into the draft.
 function trackImport<Input extends { readonly key: string }, Result>(
@@ -606,7 +635,7 @@ export async function addVoiceRecording(input: {
   const existing = readDraftAttachments(input.key);
   if (
     input.signal.aborted ||
-    existing.length + input.existingCount >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS
+    existing.length >= draftAttachmentLimit(input.key, input.existingCount)
   ) {
     await t3Platform().removeCacheFiles(attachment.path);
     if (input.signal.aborted) return;
@@ -697,7 +726,7 @@ async function importPastedImages(
   };
   const unreadable = msg("Some images could not be read.");
   if (input.fileURLs.length === 0) return fail(mNow(unreadable));
-  const draftLimit = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - input.existingCount;
+  const draftLimit = draftAttachmentLimit(input.key, input.existingCount);
   const remaining = draftLimit - readDraftAttachments(input.key).length;
   if (remaining <= 0) return fail(mNow(ATTACHMENT_LIMIT_MESSAGE));
   const files = input.fileURLs.slice(0, remaining);
@@ -736,7 +765,10 @@ async function importPastedImages(
     accepted.push({ ...picked, kind, id: randomUUID() });
   }
   const current = readDraftAttachments(input.key);
-  const available = Math.max(0, draftLimit - current.length);
+  const available = Math.max(
+    0,
+    draftAttachmentLimit(input.key, input.existingCount) - current.length,
+  );
   const kept = accepted.slice(0, available);
   if (accepted.length > available) {
     rejected.push(...accepted.slice(available));
@@ -771,8 +803,7 @@ async function importPastedText(
   const maxUploadBytes = config?.environment.capabilities.fileAttachments?.maxUploadBytes;
   if (maxUploadBytes === undefined) return false;
   const existing = readDraftAttachments(input.key);
-  const draftLimit =
-    PROVIDER_SEND_TURN_MAX_ATTACHMENTS - (input.existingAttachmentNames?.length ?? 0);
+  const draftLimit = draftAttachmentLimit(input.key, input.existingAttachmentNames?.length ?? 0);
   if (existing.length >= draftLimit) {
     void showAlert(title, mNow(ATTACHMENT_LIMIT_MESSAGE));
     return true;
@@ -796,7 +827,10 @@ async function importPastedText(
     return true;
   }
   const current = readDraftAttachments(input.key);
-  if (!isCurrent() || current.length >= draftLimit) {
+  if (
+    !isCurrent() ||
+    current.length >= draftAttachmentLimit(input.key, input.existingAttachmentNames?.length ?? 0)
+  ) {
     void t3Platform()
       .removeCacheFiles(path)
       .catch(() => undefined);
@@ -897,7 +931,7 @@ async function importPickedAttachments(
     void showAlert(title, mNow(msg("This server does not support file attachments.")));
     return;
   }
-  const draftSlots = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - readDraftAttachments(key).length;
+  const draftSlots = Math.max(0, draftAttachmentLimit(key) - readDraftAttachments(key).length);
   const remaining = draftSlots - input.readExistingCount();
   if (remaining <= 0) {
     void showAlert(title, mNow(ATTACHMENT_LIMIT_MESSAGE));
@@ -931,7 +965,10 @@ async function importPickedAttachments(
   }
   if (!isCurrent()) return discardAttachmentFiles(result.attachments);
   const current = readDraftAttachments(key);
-  const available = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - current.length - input.readExistingCount();
+  const available = Math.max(
+    0,
+    draftAttachmentLimit(key, input.readExistingCount()) - current.length,
+  );
   const fileLimit = clampFileAttachmentUploadBytes(
     maxUploadBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   );
@@ -979,7 +1016,10 @@ async function importSharedAttachments(
   isCurrent: () => boolean,
 ): Promise<{ readonly addedCount: number; readonly warnings: ReadonlyArray<string> }> {
   if (input.fileURLs.length === 0) return { addedCount: 0, warnings: [] };
-  const remaining = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - readDraftAttachments(input.key).length;
+  const remaining = Math.max(
+    0,
+    draftAttachmentLimit(input.key) - readDraftAttachments(input.key).length,
+  );
   if (remaining <= 0) {
     return { addedCount: 0, warnings: [mNow(ATTACHMENT_LIMIT_MESSAGE)] };
   }
@@ -1013,12 +1053,14 @@ async function importSharedAttachments(
   for (const failed of result.failedNames) {
     warnings.push(mNow(msg`Could not read '${{ name: failed }}'.`));
   }
+  const current = readDraftAttachments(input.key);
+  const available = Math.max(0, draftAttachmentLimit(input.key) - current.length);
   const accepted: DraftAttachment[] = [];
   const rejected: PickedAttachment[] = [];
   for (const picked of result.attachments) {
     const kind = picked.kind === "image" || picked.kind === "video" ? picked.kind : "file";
     const problem =
-      accepted.length >= remaining
+      accepted.length >= available
         ? mNow(ATTACHMENT_LIMIT_MESSAGE)
         : picked.sizeBytes <= 0
           ? mNow(msg`'${{ name: picked.name }}' is empty or could not be read.`)
@@ -1040,7 +1082,7 @@ async function importSharedAttachments(
   }
   discardAttachmentFiles(rejected);
   if (accepted.length > 0) {
-    setDraft(input.key, input.environmentId, [...readDraftAttachments(input.key), ...accepted]);
+    setDraft(input.key, input.environmentId, [...current, ...accepted]);
   }
   return { addedCount: accepted.length, warnings };
 }

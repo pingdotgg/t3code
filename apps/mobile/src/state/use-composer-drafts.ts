@@ -79,6 +79,7 @@ import { appAtomRegistry } from "./atom-registry";
 import {
   abortComposerDraftOperations,
   abortComposerDraftOperationsWhere,
+  reservedComposerAttachmentSlots,
 } from "./composerDraftOperations";
 import {
   isNewTaskDraftKey,
@@ -1707,11 +1708,12 @@ export function appendComposerDraftAttachments(
         return { unique, accepted: unique };
       }
       const limit = options?.maxAttachments ?? PROVIDER_SEND_TURN_MAX_ATTACHMENTS;
+      const reservedSlots = reservedComposerAttachmentSlots(draftKey);
       let slots = Math.max(
         0,
         Math.min(
-          PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-          typeof limit === "number" ? limit : limit(retained),
+          PROVIDER_SEND_TURN_MAX_ATTACHMENTS - reservedSlots,
+          (typeof limit === "number" ? limit : limit(retained)) - reservedSlots,
         ) - retained.attachments.length,
       );
       let contextSlots = allowReferences
@@ -2090,10 +2092,11 @@ export function mergeComposerDraftContentState(
     attachmentIds.add(attachment.id);
     return true;
   });
-  const attachments = [...existing.attachments, ...incomingAttachments].slice(
-    0,
-    PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  const maxAttachments = Math.max(
+    existing.attachments.length,
+    PROVIDER_SEND_TURN_MAX_ATTACHMENTS - reservedComposerAttachmentSlots(draftKey),
   );
+  const attachments = [...existing.attachments, ...incomingAttachments].slice(0, maxAttachments);
   const text = mergeComposerDraftText(existing.text, content.text);
   const context = mergeReferencedComposerContext(text, existing.context, content.context);
   const importedShareIds = content.sourceShareId

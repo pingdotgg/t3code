@@ -1,4 +1,29 @@
 const operationsByDraftKey = new Map<string, Set<AbortController>>();
+const reservedAttachmentSlotsByDraftKey = new Map<string, number>();
+
+export function reservedComposerAttachmentSlots(draftKey: string): number {
+  return reservedAttachmentSlotsByDraftKey.get(draftKey) ?? 0;
+}
+
+/**
+ * Reserves `count` attachment slots on `draftKey` until the returned release callback runs,
+ * preventing concurrent pickers/imports from claiming slots needed by an in-flight rewind.
+ */
+export function reserveComposerAttachmentSlots(draftKey: string, count: number): () => void {
+  if (count <= 0) return () => {};
+  reservedAttachmentSlotsByDraftKey.set(
+    draftKey,
+    (reservedAttachmentSlotsByDraftKey.get(draftKey) ?? 0) + count,
+  );
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const remaining = (reservedAttachmentSlotsByDraftKey.get(draftKey) ?? 0) - count;
+    if (remaining <= 0) reservedAttachmentSlotsByDraftKey.delete(draftKey);
+    else reservedAttachmentSlotsByDraftKey.set(draftKey, remaining);
+  };
+}
 
 export function hasComposerDraftOperations(draftKey: string): boolean {
   return operationsByDraftKey.has(draftKey);

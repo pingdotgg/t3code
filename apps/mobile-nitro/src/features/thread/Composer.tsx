@@ -585,6 +585,22 @@ export function queueComposerDraft(
   writeDraft(key, key, text);
 }
 
+/** Syncs a reverted message's merged text into the live composer at the end and focuses it. */
+export function applyRevertedComposerDraft(ref: ScopedThreadRef, nextText: string): void {
+  const key = draftKeyOf(ref);
+  if (composerDraftKey(ref) !== key) {
+    setComposerDraftText(key, nextText);
+    return;
+  }
+  const loader = draftLoaders.get(key);
+  if (loader?.draftKey === key) {
+    loader.replace(nextText, nextText.length, nextText.length);
+    loader.editor.current?.focus();
+  } else {
+    setComposerDraftText(key, nextText);
+  }
+}
+
 /** Inserts an assistant citation chip into the thread's composer and focuses it. */
 export function insertComposerCitation(ref: ScopedThreadRef, citation: AssistantCitation): void {
   const key = draftKeyOf(ref);

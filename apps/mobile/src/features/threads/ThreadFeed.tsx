@@ -311,6 +311,7 @@ import {
   type ThreadFeedDisplay,
   type ThreadFeedEntry,
   type ThreadFeedLatestRun,
+  type ThreadFeedMessage,
   type WorkRowCopyCoordinator,
   type WorkRowCopyRequest,
   messageFoldRunId,
@@ -511,6 +512,9 @@ export interface ThreadFeedProps {
   readonly queuedMessages: ReadonlyArray<QueuedThreadMessage>;
   readonly dispatchingMessageId: MessageId | null;
   readonly onEditPendingMessage: ((message: QueuedThreadMessage) => void) | null;
+  readonly revertTurnCountByMessageId?: ReadonlyMap<MessageId, number>;
+  readonly revertDisabled?: boolean;
+  readonly onRevertUserMessage?: ((turnCount: number, message: ThreadFeedMessage) => void) | null;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   /** Null while the thread's creation is queued: reading detail then caches a not-found as deleted. */
@@ -1938,6 +1942,9 @@ function ThreadAutomationMessageRow(props: {
   readonly linkHandlers: MarkdownLinkHandlers;
   readonly renderImage: MarkdownImageRenderer;
   readonly onCancelPendingWorkRowCopy: () => void;
+  readonly revertTurnCount?: number | undefined;
+  readonly revertDisabled?: boolean;
+  readonly onRevert?: (() => void) | undefined;
   readonly note: ReactNode;
 }) {
   const gt = useGT();
@@ -2029,6 +2036,20 @@ function ThreadAutomationMessageRow(props: {
           <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
             {props.timestampLabel}
           </Text>
+          {typeof props.revertTurnCount === "number" && props.onRevert ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt`Edit from here`}
+              accessibilityState={{ disabled: props.revertDisabled === true }}
+              disabled={props.revertDisabled === true}
+              hitSlop={8}
+              className="size-7 items-center justify-center"
+              style={props.revertDisabled === true ? { opacity: 0.4 } : undefined}
+              onPress={props.onRevert}
+            >
+              <SymbolView name="pencil" size={14} tintColor={props.iconSubtleColor} />
+            </Pressable>
+          ) : null}
           <UserMessageCopyButton
             text={props.text}
             onBeforeCopy={props.onCancelPendingWorkRowCopy}
@@ -2342,6 +2363,9 @@ function renderFeedEntry(
     | "skills"
     | "dispatchingMessageId"
     | "onEditPendingMessage"
+    | "revertTurnCountByMessageId"
+    | "revertDisabled"
+    | "onRevertUserMessage"
     | "threadId"
     | "workspaceRoot"
     | "worktreeSetup"
@@ -2808,6 +2832,10 @@ function renderFeedEntry(
     ) : null;
     if (isUser && presentation.attribution === "automation") {
       const rowId = `automation:${message.id}`;
+      const revertTurnCount =
+        !entry.pendingMessage && props.onRevertUserMessage
+          ? props.revertTurnCountByMessageId?.get(message.id)
+          : undefined;
       return (
         <ThreadAutomationMessageRow
           environmentId={props.environmentId}
@@ -2827,6 +2855,13 @@ function renderFeedEntry(
           linkHandlers={props.markdownLinkHandlers}
           renderImage={props.renderMarkdownImage}
           onCancelPendingWorkRowCopy={props.onCancelPendingWorkRowCopy}
+          revertTurnCount={revertTurnCount}
+          revertDisabled={props.revertDisabled}
+          onRevert={
+            typeof revertTurnCount === "number" && props.onRevertUserMessage
+              ? () => props.onRevertUserMessage?.(revertTurnCount, message)
+              : undefined
+          }
           note={
             <>
               {collapsedProblem}
@@ -3143,6 +3178,26 @@ function renderFeedEntry(
                   onPress={() => {
                     if (entry.pendingMessage && props.onEditPendingMessage) {
                       props.onEditPendingMessage(entry.pendingMessage);
+                    }
+                  }}
+                >
+                  <SymbolView name="pencil" size={14} tintColor={iconSubtleColor} />
+                </Pressable>
+              ) : !entry.pendingMessage &&
+                props.onRevertUserMessage &&
+                typeof props.revertTurnCountByMessageId?.get(message.id) === "number" ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={m(msg("Edit from here"))}
+                  accessibilityState={{ disabled: props.revertDisabled === true }}
+                  disabled={props.revertDisabled === true}
+                  hitSlop={8}
+                  className="size-7 items-center justify-center"
+                  style={props.revertDisabled === true ? { opacity: 0.4 } : undefined}
+                  onPress={() => {
+                    const turnCount = props.revertTurnCountByMessageId?.get(message.id);
+                    if (typeof turnCount === "number") {
+                      props.onRevertUserMessage?.(turnCount, message);
                     }
                   }}
                 >
@@ -4560,6 +4615,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     preparingWorktree: props.preparingWorktree,
     dispatchingMessageId: props.dispatchingMessageId,
     canEditPending: props.onEditPendingMessage !== null,
+    revertTurnCountByMessageId: props.revertTurnCountByMessageId,
+    revertDisabled: props.revertDisabled,
+    canRevertUserMessage: props.onRevertUserMessage != null,
     unsettledTurnId,
     runlessWorkActive,
     copiedRowId,
@@ -5439,6 +5497,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             setupDetailsOpen,
             onOpenSetupDetails: openSetupDetails,
             onEditPendingMessage: props.onEditPendingMessage,
+            revertTurnCountByMessageId: props.revertTurnCountByMessageId,
+            revertDisabled: props.revertDisabled,
+            onRevertUserMessage: props.onRevertUserMessage,
             onOpenAgents: props.onOpenAgents,
             onUseArtifactTemplate: props.onUseArtifactTemplate,
             onCiteAssistantText: props.onCiteAssistantText,
