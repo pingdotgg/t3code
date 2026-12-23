@@ -15,6 +15,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
@@ -25,7 +26,9 @@ import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { makePullRequestServiceHarness } from "../../testkit/PullRequestServiceHarness.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
+import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import * as CheckpointCapture from "./CheckpointCaptureService.ts";
@@ -311,9 +314,21 @@ const layerObserverWithCheckout = (checkout: { readonly refName: string }) => {
   );
 };
 
-it.effect("moves only the project-folder thread whose turn ended to the checked-out branch", () => {
-  const checkout = { refName: "feature/b" };
+it.live("moves only the project-folder thread whose turn ended to the checked-out branch", () => {
+  const checkout = { refName: "feature/a" };
   return Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const repo = yield* fs.makeTempDirectoryScoped();
+    const git = yield* GitVcsDriver.GitVcsDriver;
+    const run = (...args: ReadonlyArray<string>) =>
+      git.execute({ operation: "test", cwd: repo, args });
+    yield* run("init", "-b", "main");
+    yield* run("config", "user.name", "Test");
+    yield* run("config", "user.email", "test@example.invalid");
+    yield* run("commit", "--allow-empty", "-m", "initial");
+    yield* run("branch", "feature/b");
+    yield* run("switch", "-c", "feature/a");
+
     const now = yield* DateTime.now;
     const occurredAt = DateTime.formatIso(now);
     const projectId = ProjectId.make("project:finalization-branch");
@@ -332,7 +347,7 @@ it.effect("moves only the project-folder thread whose turn ended to the checked-
       payload: {
         projectId,
         title: "Finalization",
-        workspaceRoot: "/repo",
+        workspaceRoot: repo,
         defaultModelSelection: null,
         scripts: [],
         createdAt: occurredAt,
@@ -340,7 +355,7 @@ it.effect("moves only the project-folder thread whose turn ended to the checked-
       },
     });
     const ended = makeThread(ThreadId.make("ended"), now, { projectId, branch: "feature/a" });
-    const sibling = makeThread(ThreadId.make("sibling"), now, { projectId, branch: "feature/a" });
+    const sibling = makeThread(ThreadId.make("sibling"), now, { projectId, branch: "feature/b" });
     const sink = yield* EventSink.EventSinkV2;
     yield* sink.write({
       events: [ended, sibling].map((thread) =>
@@ -352,14 +367,25 @@ it.effect("moves only the project-folder thread whose turn ended to the checked-
     const threads = yield* ThreadManagement.ThreadManagementService;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const branchesAfterTurn = Effect.gen(function* () {
-      yield* observer.refresh({ cwd: "/repo", threadId: ended.id, runId }, threads.dispatch);
+      yield* observer.refresh({ cwd: repo, threadId: ended.id, runId }, threads.dispatch);
       const shells = yield* Effect.forEach([ended.id, sibling.id], projections.getThreadShell);
       return shells.map((shell) => shell?.branch);
     });
-    assert.deepEqual(yield* branchesAfterTurn, ["feature/b", "feature/a"]);
+
+    // The user restores the sibling's branch from the app while this thread's turn runs.
+    const workflow = yield* GitWorkflowService.GitWorkflowService;
+    yield* workflow.switchRef({ cwd: repo, refName: "feature/b" });
+    checkout.refName = "feature/b";
+    assert.deepEqual(yield* branchesAfterTurn, ["feature/a", "feature/b"]);
+
+    // Checkouts the app did not make are the agent's, including back to a branch the app once picked.
+    checkout.refName = "feature/c";
+    assert.deepEqual(yield* branchesAfterTurn, ["feature/c", "feature/b"]);
+    checkout.refName = "feature/b";
+    assert.deepEqual(yield* branchesAfterTurn, ["feature/b", "feature/b"]);
 
     // An agent that merges its pull request lands on the default branch.
     checkout.refName = "main";
-    assert.deepEqual(yield* branchesAfterTurn, ["feature/b", "feature/a"]);
-  }).pipe(Effect.provide(layerObserverWithCheckout(checkout)));
+    assert.deepEqual(yield* branchesAfterTurn, ["feature/b", "feature/b"]);
+  }).pipe(Effect.scoped, Effect.provide(layerObserverWithCheckout(checkout)));
 });

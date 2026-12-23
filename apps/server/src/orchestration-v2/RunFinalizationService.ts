@@ -16,6 +16,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectEnrichment from "../project/ProjectEnrichmentService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
@@ -148,6 +149,7 @@ export const layerObserver = Layer.effect(
   Effect.gen(function* () {
     const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
     const vcsStatus = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+    const git = yield* GitWorkflowService.GitWorkflowService;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const pullRequests = yield* PullRequestService.PullRequestService;
     const projects = yield* ProjectService.ProjectService;
@@ -244,6 +246,7 @@ export const layerObserver = Layer.effect(
             [workspaceEntries.refresh(cwd, "passive"), vcsStatus.refreshLocalStatus(cwd)],
             { concurrency: "unbounded" },
           );
+          const isAppCheckout = yield* git.isAppCheckout(cwd, local.refName);
           const thread = yield* projections.getThreadShell(threadId);
           if (!thread) return;
           // Forge discovery probes can take seconds; like the PR lookup, the next turn must not wait.
@@ -260,7 +263,8 @@ export const layerObserver = Layer.effect(
             });
           if (!refreshesFor(thread.branch)) {
             // Ending on the default branch keeps the thread's branch, so a merged PR still settles it.
-            if (!refreshesFor(local.refName)) return;
+            // A branch the user picked in the app, often for another thread, is not this agent's.
+            if (isAppCheckout || !refreshesFor(local.refName)) return;
             if (!(yield* adoptProjectFolderBranch(thread, local.refName, cwd, dispatch))) return;
           }
           // The forge CLI can take minutes, so the next turn must not wait for it. A newer
