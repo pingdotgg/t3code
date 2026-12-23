@@ -21,6 +21,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
@@ -675,12 +676,9 @@ export const make = Effect.gen(function* () {
   const writeTarget = Effect.fn("WorkspaceFileSystem.writeTarget")(function* (
     input: ProjectWriteFileInput,
     target: { readonly relativePath: string; readonly realTargetPath: string },
+    replacesFile: boolean,
   ) {
     const realTargetPath = target.realTargetPath;
-    const replacesFile = yield* fileSystem
-      .exists(realTargetPath)
-      .pipe(Effect.orElseSucceed(() => false));
-    if (replacesFile && input.overwrite === false) return { relativePath: target.relativePath };
     // readFile decodes the BOM away, so an editor save would otherwise drop it from the file.
     const keepsBom =
       replacesFile &&
@@ -728,20 +726,31 @@ export const make = Effect.gen(function* () {
     );
     const written = yield* Effect.tryPromise({
       // A symlink swapped in after the check is not followed. Windows lacks O_NOFOLLOW.
-      try: () =>
-        NodeFSP.writeFile(realTargetPath, contents, {
-          flag:
-            NodeFS.constants.O_WRONLY |
+      try: async () => {
+        const keepsExisting = input.overwrite === false;
+        const file = await NodeFSP.open(
+          realTargetPath,
+          NodeFS.constants.O_WRONLY |
             NodeFS.constants.O_CREAT |
-            (input.overwrite === false ? NodeFS.constants.O_EXCL : NodeFS.constants.O_TRUNC) |
+            (keepsExisting ? NodeFS.constants.O_EXCL : NodeFS.constants.O_TRUNC) |
             (NodeFS.constants.O_NOFOLLOW ?? 0),
-        }).then(
-          () => true,
-          (cause: NodeJS.ErrnoException) => {
-            if (input.overwrite === false && cause.code === "EEXIST") return false;
-            throw cause;
-          },
-        ),
+        ).catch(async (cause: NodeJS.ErrnoException) => {
+          if (!keepsExisting || cause.code !== "EEXIST") throw cause;
+          if (!(await NodeFSP.lstat(realTargetPath)).isFile()) throw cause;
+          return null;
+        });
+        if (file === null) return false;
+        try {
+          await NodeFSP.writeFile(file, contents);
+        } catch (cause) {
+          // A retry would keep the partial file as if it were the user's own.
+          if (keepsExisting) await NodeFSP.rm(realTargetPath, { force: true }).catch(() => {});
+          throw cause;
+        } finally {
+          await file.close();
+        }
+        return true;
+      },
       catch: (cause) =>
         new WorkspaceFileSystemOperationError({
           workspaceRoot: input.cwd,
@@ -762,14 +771,28 @@ export const make = Effect.gen(function* () {
     return { relativePath: target.relativePath };
   });
 
-  // One at a time per file: two saves made from the same text must not both replace it.
+  // One at a time per file: two saves made from the same text must not both replace it. Hard links
+  // are one file under several paths, so those saves also take turns on the inode. The path lock
+  // always comes first, so the two cannot deadlock.
   const writeLocks = yield* KeyedLock.make<string>();
+  const inodeLocks = yield* KeyedLock.make<string>();
+  const saveTarget = Effect.fn("WorkspaceFileSystem.saveTarget")(function* (
+    input: ProjectWriteFileInput,
+    target: { readonly relativePath: string; readonly realTargetPath: string },
+  ) {
+    const info = yield* fileSystem.stat(target.realTargetPath).pipe(Effect.option);
+    const write = writeTarget(input, target, Option.isSome(info));
+    if (Option.isNone(info)) return yield* write;
+    const { dev, ino, nlink } = info.value;
+    if (Option.isNone(ino) || Option.getOrElse(nlink, () => 1n) <= 1n) return yield* write;
+    return yield* inodeLocks.withLock(`${dev}:${ino.value}`, write);
+  });
   const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
     "WorkspaceFileSystem.writeFile",
   )(function* (input) {
     yield* knownWorkspaces.assertContains(input.cwd);
     const target = yield* resolveWriteTarget(input);
-    const save = writeLocks.withLock(target.realTargetPath, writeTarget(input, target));
+    const save = writeLocks.withLock(target.realTargetPath, saveTarget(input, target));
     // Runs detached, so a client that disconnects does not wait for a disk that hangs. Until the
     // write starts, its interrupt still stops the save.
     return yield* Effect.uninterruptibleMask((restore) =>

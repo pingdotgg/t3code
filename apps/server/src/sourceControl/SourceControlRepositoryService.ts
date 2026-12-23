@@ -267,9 +267,12 @@ function selectRemoteUrl(
 function remoteUrlScheme(
   remoteUrl: string,
 ): { readonly protocol: string; readonly port: string } | null {
+  const written = remoteUrl.trim();
+  // `git@host:owner/repo` has no scheme and always means SSH on its default port.
+  if (!written.includes("://")) return { protocol: "ssh:", port: "22" };
   try {
-    const url = new URL(remoteUrl.trim());
-    return { protocol: url.protocol, port: url.port };
+    const url = new URL(written);
+    return { protocol: url.protocol, port: url.port || (url.protocol === "ssh:" ? "22" : "") };
   } catch {
     return null;
   }
@@ -281,15 +284,17 @@ function remoteUrlScheme(
  */
 function isSameRepositoryRemote(a: string, b: string): boolean {
   // Keys of remotes without a host, such as local paths, fold case and `.git` that name other repositories.
-  if (parseGitRemoteRepository(a) === null || parseGitRemoteRepository(b) === null) {
-    return a.trim() === b.trim();
-  }
+  const repositoryA = parseGitRemoteRepository(a);
+  const repositoryB = parseGitRemoteRepository(b);
+  if (repositoryA === null || repositoryB === null) return a.trim() === b.trim();
   if (
     sourceControlDefinitions.repositoryKeyFromRemote(a) !==
     sourceControlDefinitions.repositoryKeyFromRemote(b)
   ) {
     return false;
   }
+  // One key for two hosts is a provider's alias, such as `altssh.gitlab.com` on port 443.
+  if (repositoryA.host !== repositoryB.host) return true;
   const schemeA = remoteUrlScheme(a);
   const schemeB = remoteUrlScheme(b);
   return schemeA?.protocol !== schemeB?.protocol || schemeA?.port === schemeB?.port;

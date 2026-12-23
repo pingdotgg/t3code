@@ -525,6 +525,19 @@ it.effect("accepts an occupied destination only when it is a checkout of the sam
       const azure = { ...input, remoteUrl: "https://dev.azure.com/octo/project/_git/t3code" };
       assert.isTrue((yield* service.prepareClone(azure, accept)).existingCheckout);
 
+      remotes = "remote.origin.url git@forge.example:team/repo.git\n";
+      const forge = (port: string) => ({
+        ...input,
+        remoteUrl: `ssh://git@forge.example${port}/team/repo.git`,
+      });
+      assert.isTrue((yield* service.prepareClone(forge(":22"), accept)).existingCheckout);
+      const otherPort = yield* Effect.flip(service.prepareClone(forge(":2222"), accept));
+      assert.include(otherPort.detail, "not empty");
+
+      remotes = "remote.origin.url git@gitlab.com:team/repo.git\n";
+      const alias = { ...input, remoteUrl: "ssh://git@altssh.gitlab.com:443/team/repo.git" };
+      assert.isTrue((yield* service.prepareClone(alias, accept)).existingCheckout);
+
       remotes = "remote.origin.url git@github.com:octocat/t3code.git\n";
       topLevel = parent;
       const insideAnotherCheckout = yield* Effect.flip(service.prepareClone(input, accept));
