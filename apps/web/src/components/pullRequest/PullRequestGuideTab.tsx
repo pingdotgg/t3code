@@ -3,6 +3,7 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import { ScrollTextIcon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useEffectEvent } from "react";
 
+import type { ShortcutMatchContext } from "~/keybindings";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 
 import { Alert, AlertAction, AlertDescription } from "../ui/alert";
@@ -26,6 +27,7 @@ export function PullRequestGuideTab({
   title,
   workspaceRoot,
   active,
+  getShortcutContext,
   canComment,
   rangeComments,
   completionScope,
@@ -40,6 +42,7 @@ export function PullRequestGuideTab({
   title: string | null;
   workspaceRoot: string;
   active: boolean;
+  getShortcutContext: () => ShortcutMatchContext;
   canComment: boolean;
   rangeComments: boolean;
   completionScope: PullRequestCompletionScope | null;
@@ -98,7 +101,7 @@ export function PullRequestGuideTab({
     canWrite ? (
       <Button size={size} variant="outline" disabled={running} onClick={() => void write()}>
         {running ? <Spinner /> : <ScrollTextIcon aria-hidden className="size-3.5" />}
-        {running ? gt("Reading the change...") : label}
+        {running ? gt`Reading the change...` : label}
       </Button>
     ) : null;
 
@@ -122,24 +125,21 @@ export function PullRequestGuideTab({
       >
         <p className="text-sm font-medium text-foreground">
           {running
-            ? gt("Writing a review guide")
+            ? gt`Writing a review guide`
             : failure === null
-              ? gt("No review guide yet")
-              : gt("Could not write a review guide")}
+              ? gt`No review guide yet`
+              : gt`Could not write a review guide`}
         </p>
         <p className="max-w-md text-xs text-muted-foreground">
           {running
-            ? gt(
-                "An agent is reading the change. A large one takes a few minutes. You can leave; you will be told when it is ready.",
-              )
+            ? (query.error ??
+              gt`An agent is reading the change. A large one takes a few minutes. You can leave; you will be told when it is ready.`)
             : failure === null
               ? (query.error ??
-                gt(
-                  "A guide is a tour of the change: stops through the code in reading order, with the calls only a maintainer can make.",
-                ))
+                gt`A guide is a tour of the change: stops through the code in reading order, with the calls only a maintainer can make.`)
               : resolve(FAILURE_HINT)}
         </p>
-        {writeButton(failure === null ? gt("Write guide") : gt("Try again"), "sm")}
+        {writeButton(failure === null ? gt`Write guide` : gt`Try again`, "sm")}
         {failure === null || running ? null : <FailureDetails detail={failure} />}
       </div>
     );
@@ -151,21 +151,17 @@ export function PullRequestGuideTab({
         {running ? <Spinner /> : <TriangleAlertIcon />}
         <AlertDescription>
           {running ? (
-            gt("Rewriting this guide. You will be told when the new one is ready.")
+            gt`Rewriting this guide. You will be told when the new one is ready.`
           ) : failure === null ? (
-            gt("Written before the latest push.")
+            gt`Written before the latest push.`
           ) : (
             <>
-              {gt(
-                "Could not rewrite this guide. Check the review guide model in Settings → Source control.",
-              )}
+              {gt`Could not rewrite this guide. Check the review guide model in Settings → Source control.`}
               <FailureDetails detail={failure} />
             </>
           )}
         </AlertDescription>
-        {!running && canWrite ? (
-          <AlertAction>{writeButton(gt("Rewrite"), "xs")}</AlertAction>
-        ) : null}
+        {!running && canWrite ? <AlertAction>{writeButton(gt`Rewrite`, "xs")}</AlertAction> : null}
       </Alert>
     ) : null;
 
@@ -177,6 +173,7 @@ export function PullRequestGuideTab({
         guide={guide}
         banner={banner}
         active={active}
+        getShortcutContext={getShortcutContext}
         commenting={commenting}
         onAsk={
           onAskAboutStop === null

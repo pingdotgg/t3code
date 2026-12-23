@@ -1,11 +1,11 @@
-import { isListedThreadLineage } from "@t3tools/contracts";
+import { type EnvironmentId, isListedThreadLineage } from "@t3tools/contracts";
 
 import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mSource, msg, plural, part } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 export function planProjectRemoval<
-  Thread extends Pick<EnvironmentThreadShell, "environmentId" | "projectId" | "lineage">,
+  Thread extends Pick<EnvironmentThreadShell, "id" | "environmentId" | "projectId" | "lineage">,
 >(
   options: {
     readonly members: ReadonlyArray<
@@ -19,8 +19,10 @@ export function planProjectRemoval<
     readonly threads: ReadonlyArray<Thread>;
     /** The members' threads this client does not hold: older settled threads its shell left out. */
     readonly unloadedThreadCount?: number;
+    /** The shell sequence `threads` were read at, per environment. */
+    readonly snapshotSequence?: (environmentId: EnvironmentId) => number | undefined;
   },
-  resolve: MFunctionType = mFallback,
+  resolve: M = mSource,
 ) {
   const { members, groupMemberCount, hasOtherMembers, displayName, threads } = options;
   const memberKeys = new Set(members.map((member) => `${member.environmentId}:${member.id}`));
@@ -39,34 +41,34 @@ export function planProjectRemoval<
     threadCount > 0
       ? targetKind === "checkout"
         ? resolve(
-            msg(
-              '{count, plural, one {Remove checkout "{label}" and delete its {count} thread?} other {Remove checkout "{label}" and delete its {count} threads?}}',
-              { count: threadCount, label: targetLabel },
-            ),
+            msg`${plural(
+              { count: threadCount },
+              {
+                one: part`Remove checkout "${{ label: targetLabel }}" and delete its ${{ count: threadCount }} thread?`,
+                other: part`Remove checkout "${{ label: targetLabel }}" and delete its ${{ count: threadCount }} threads?`,
+              },
+            )}`,
           )
         : resolve(
-            msg(
-              '{count, plural, one {Remove project "{label}" and delete its {count} thread?} other {Remove project "{label}" and delete its {count} threads?}}',
-              { count: threadCount, label: targetLabel },
-            ),
+            msg`${plural(
+              { count: threadCount },
+              {
+                one: part`Remove project "${{ label: targetLabel }}" and delete its ${{ count: threadCount }} thread?`,
+                other: part`Remove project "${{ label: targetLabel }}" and delete its ${{ count: threadCount }} threads?`,
+              },
+            )}`,
           )
       : targetKind === "checkout"
-        ? resolve(msg('Remove checkout "{label}"?', { label: targetLabel }))
-        : resolve(msg('Remove project "{label}"?', { label: targetLabel })),
+        ? resolve(msg`Remove checkout "${{ label: targetLabel }}"?`)
+        : resolve(msg`Remove project "${{ label: targetLabel }}"?`),
     ...(singleMember
       ? [
-          resolve(msg("Path: {path}", { path: singleMember.workspaceRoot })),
+          resolve(msg`Path: ${{ path: singleMember.workspaceRoot }}`),
           ...(singleMember.environmentLabel
-            ? [
-                resolve(
-                  msg("Environment: {environment}", {
-                    environment: singleMember.environmentLabel,
-                  }),
-                ),
-              ]
+            ? [resolve(msg`Environment: ${{ environment: singleMember.environmentLabel }}`)]
             : []),
         ]
-      : [resolve(msg("This removes {count} grouped project entries.", { count: members.length }))]),
+      : [resolve(msg`This removes ${{ count: members.length }} grouped project entries.`)]),
     ...(threadCount > 0
       ? [
           resolve(
@@ -86,5 +88,27 @@ export function planProjectRemoval<
     resolve(msg("This action cannot be undone.")),
   ].join("\n");
 
-  return { projectThreads, isWholeGroup, targetKind, confirmationMessage };
+  // Read now, with `threads`: a later sequence would vouch for threads this confirm never counted.
+  const sequences = new Map(
+    members.map((member) => [
+      member.environmentId,
+      options.snapshotSequence?.(member.environmentId),
+    ]),
+  );
+  /** What a member's delete sends so the server refuses threads this confirm did not count. */
+  const confirmedThreads = (member: Pick<EnvironmentProject, "id" | "environmentId">) => {
+    const snapshotSequence = sequences.get(member.environmentId);
+    return snapshotSequence === undefined
+      ? {}
+      : {
+          expectedThreadIds: projectThreads.flatMap((thread) =>
+            thread.environmentId === member.environmentId && thread.projectId === member.id
+              ? [thread.id]
+              : [],
+          ),
+          snapshotSequence,
+        };
+  };
+
+  return { projectThreads, isWholeGroup, targetKind, confirmationMessage, confirmedThreads };
 }

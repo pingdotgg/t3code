@@ -69,8 +69,10 @@ export function escapeDesktopEntryExecArgument(value: string): string {
 }
 
 // Legacy xdg-open looks up the first Exec word without unquoting it.
+export const needsExecQuoting = (value: string): boolean => /[ \t\n"'\\><~|&;$*?#()`]/.test(value);
+
 const escapeUrlHandlerExecTarget = (value: string): string =>
-  /[ \t\n"'\\><~|&;$*?#()`]/.test(value)
+  needsExecQuoting(value)
     ? escapeDesktopEntryExecArgument(value)
     : escapeDesktopEntryString(value.replaceAll("%", "%%"));
 
@@ -106,6 +108,60 @@ function parseUrlHandlerExecTarget(entry: string): string | null {
   return (
     quoted === undefined ? unescaped : quoted.replace(/\\([\\`$"])/gu, (_, char: string) => char)
   ).replaceAll("%%", "%");
+}
+
+export const appImageUrlHandlerPath = (
+  applicationsDir: string,
+  desktopEntryName: string,
+  join: (...segments: ReadonlyArray<string>) => string,
+): string => join(applicationsDir, "..", desktopEntryName.replace(/\.desktop$/u, ""), "open-url");
+
+// The .deb installs into "/opt/T3 Code (Beta)", so its entry names this symlink to the executable.
+// A script here would not run from a home directory mounted noexec.
+export const executableLinkPath = (
+  applicationsDir: string,
+  desktopEntryName: string,
+  join: (...segments: ReadonlyArray<string>) => string,
+): string => join(applicationsDir, "..", desktopEntryName.replace(/\.desktop$/u, ""), "t3code");
+
+const shellWord = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
+
+// The AppImage runtime mounts through setuid fusermount, which no_new_privs callers cannot run.
+// A running app's own mount needs no new one; a cold start extracts instead. /tmp paths outlive
+// the app and anyone can recreate them: reach the mount through /proc/<pid>/root, which stops
+// resolving when our process exits, and extract into a private directory.
+export function renderAppImageUrlHandler(input: {
+  readonly appImagePath: string;
+  readonly executablePath: string;
+  readonly pid: number;
+  readonly t3Home: Option.Option<string>;
+}): string {
+  return [
+    "#!/bin/sh",
+    "# Written by T3 Code: opens links in the AppImage without mounting it again.",
+    `app=${shellWord(input.appImagePath)}`,
+    `exe=${shellWord(input.executablePath)}`,
+    `pid=${input.pid}`,
+    ...(Option.isSome(input.t3Home)
+      ? [`[ -n "$T3CODE_HOME" ] || export T3CODE_HOME=${shellWord(input.t3Home.value)}`]
+      : []),
+    'if [ -O "/proc/$pid" ] && [ "$(readlink "/proc/$pid/exe")" = "$exe" ]; then',
+    '  mount="/proc/$pid/root${exe%/*}"',
+    '  APPDIR="$mount" APPIMAGE="$app" "$mount/AppRun" "$@"',
+    "  status=$?",
+    // 126/127: the app exited before AppRun started, so launch it instead.
+    '  [ "$status" -eq 126 ] || [ "$status" -eq 127 ] || exit "$status"',
+    "fi",
+    "if ! grep -q '^NoNewPrivs:[[:space:]]*1' /proc/self/status 2>/dev/null; then",
+    '  exec "$app" "$@"',
+    "fi",
+    "tmp=$(mktemp -d) || exit 1",
+    'TMPDIR="$tmp" APPIMAGE_EXTRACT_AND_RUN=1 "$app" "$@"',
+    "status=$?",
+    'rm -rf "$tmp"',
+    'exit "$status"',
+    "",
+  ].join("\n");
 }
 
 const APPIMAGE_NAME_VERSION = /\d+\.\d+\.\d+/u;
@@ -158,20 +214,68 @@ export const make = Effect.gen(function* () {
     environment.linuxApplicationsDir,
     environment.linuxDesktopEntryName,
   );
+  const appImageHandlerPath = appImageUrlHandlerPath(
+    environment.linuxApplicationsDir,
+    environment.linuxDesktopEntryName,
+    environment.path.join,
+  );
+  const linkPath = executableLinkPath(
+    environment.linuxApplicationsDir,
+    environment.linuxDesktopEntryName,
+    environment.path.join,
+  );
   const iconsDir = environment.path.join(environment.linuxApplicationsDir, "..", "icons");
   const iconPath = environment.path.join(iconsDir, `${environment.linuxDesktopEntryName}.png`);
   const hicolorDir = environment.path.join(iconsDir, "hicolor");
   const themeIconDir = environment.path.join(hicolorDir, LINUX_THEME_ICON_SIZE, "apps");
 
+  const linkExecutable = Effect.gen(function* () {
+    const current = yield* fileSystem.readLink(linkPath).pipe(Effect.orElseSucceed(() => null));
+    if (current === process.execPath) return linkPath;
+    yield* fileSystem.makeDirectory(environment.path.dirname(linkPath), { recursive: true });
+    const staging = `${linkPath}.${process.pid}.tmp`;
+    yield* fileSystem.symlink(process.execPath, staging);
+    yield* fileSystem.rename(staging, linkPath);
+    return linkPath;
+  }).pipe(
+    Effect.catch((error) =>
+      logWarning("executable link failed", { linkPath, category: error._tag }).pipe(
+        Effect.as(process.execPath),
+      ),
+    ),
+  );
+
   const writeDesktopEntry = Effect.gen(function* () {
     // Distribution packages that run on a shared Electron set
     // T3CODE_DESKTOP_LAUNCHER_PATH, because process.execPath is that Electron.
     // Inside the mounted AppImage, process.execPath points at a transient
-    // /tmp/.mount_* path — the handler must launch the AppImage itself.
-    const execTarget = environment.desktopLauncherPath.pipe(
-      Option.orElse(() => environment.appImagePath),
-      Option.getOrElse(() => process.execPath),
-    );
+    // /tmp/.mount_* path — the handler must reach the AppImage itself.
+    const launcherPath = Option.getOrUndefined(environment.desktopLauncherPath);
+    const appImagePath = Option.getOrUndefined(environment.appImagePath);
+    let execTarget = launcherPath ?? process.execPath;
+    if (launcherPath === undefined && appImagePath !== undefined) {
+      const script = renderAppImageUrlHandler({
+        appImagePath,
+        executablePath: process.execPath,
+        pid: process.pid,
+        t3Home: Option.map(environment.configuredT3Home, environment.path.resolve),
+      });
+      const currentScript = yield* fileSystem
+        .readFileString(appImageHandlerPath)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (currentScript !== script) {
+        yield* fileSystem.makeDirectory(environment.path.dirname(appImageHandlerPath), {
+          recursive: true,
+        });
+        // A link opened now must not read a half-written script.
+        const staging = `${appImageHandlerPath}.${process.pid}.tmp`;
+        yield* fileSystem.writeFileString(staging, script, { mode: 0o755 });
+        yield* fileSystem.rename(staging, appImageHandlerPath);
+      }
+      execTarget = appImageHandlerPath;
+    } else if (launcherPath === undefined && needsExecQuoting(process.execPath)) {
+      execTarget = yield* linkExecutable;
+    }
     const content = renderUrlHandlerDesktopEntry({
       displayName: environment.displayName,
       execTarget,

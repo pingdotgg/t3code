@@ -24,11 +24,15 @@ export default function MermaidViewer(props: { readonly text: string }) {
       </div>
     );
   return (
-    <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto p-6 [&_*]:animate-none!">
+    <div
+      tabIndex={-1}
+      aria-keyshortcuts="Space Shift+Space"
+      className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto p-6 outline-none [&_*]:animate-none!"
+    >
       <MermaidDiagram source={props.text} onExpand={setExpanded} />
       {expanded ? (
         <ExpandedImageDialog
-          preview={{ images: [{ src: expanded, name: gt("Mermaid diagram") }], index: 0 }}
+          preview={{ images: [{ src: expanded, name: gt`Mermaid diagram` }], index: 0 }}
           onClose={() => setExpanded(null)}
         />
       ) : null}

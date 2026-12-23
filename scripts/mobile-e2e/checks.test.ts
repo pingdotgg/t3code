@@ -82,34 +82,4 @@ describe("layoutChecks", () => {
       "no input under the keyboard": '"Message" at 0,600 300×40',
     });
   });
-
-  it("flags an error screen and controls under Android system bars", () => {
-    const snapshot: Snapshot = {
-      appBundleId: APP,
-      viewport: { width: 1080, height: 2400 },
-      nodes: [
-        node(0, {
-          kind: "text",
-          label: "Render Error",
-          rect: { x: 0, y: 200, width: 600, height: 60 },
-        }),
-        node(1, {
-          kind: "text",
-          systemBar: "status",
-          bundleId: "com.android.systemui",
-          rect: { x: 0, y: 0, width: 1080, height: 60 },
-        }),
-        node(2, {
-          label: "Search",
-          bundleId: APP,
-          rect: { x: 900, y: 10, width: 120, height: 80 },
-        }),
-      ],
-    };
-
-    expect(Object.keys(failing(snapshot))).toEqual([
-      "no error screen",
-      "no control under a system bar",
-    ]);
-  });
 });

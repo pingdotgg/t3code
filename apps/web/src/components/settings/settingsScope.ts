@@ -1,11 +1,11 @@
 import type { EnvironmentId } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
 import type {
   SidebarProjectGroupMember,
   SidebarProjectSnapshot,
 } from "../../sidebarProjectGrouping";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import type { EnvironmentPresentation } from "../../state/environments";
 
 export interface SettingsScopeSearch {
@@ -50,9 +50,11 @@ export function validateSettingsScopeSearch(raw: Record<string, unknown>): Setti
   const machine = stringValue(raw.machine);
   const checkout = stringValue(raw.checkout);
   return {
-    ...(project === undefined ? {} : { project }),
-    ...(machine === undefined ? {} : { machine }),
-    ...(checkout === undefined ? {} : { checkout }),
+    // Keep invalid present keys as explicit undefined so they override raw parent search values
+    // without forging keys that retainSettingsScope would mistake for an explicit scope reset.
+    ...(project !== undefined || Object.hasOwn(raw, "project") ? { project } : {}),
+    ...(machine !== undefined || Object.hasOwn(raw, "machine") ? { machine } : {}),
+    ...(checkout !== undefined || Object.hasOwn(raw, "checkout") ? { checkout } : {}),
   };
 }
 
@@ -61,7 +63,7 @@ export function resolveSettingsScope(
   search: SettingsScopeSearch,
   groups: readonly SidebarProjectSnapshot[],
   environments: readonly Pick<EnvironmentPresentation, "environmentId" | "label">[],
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ResolvedSettingsScope {
   const unavailable = (
     reason: Extract<ResolvedSettingsScope, { kind: "unavailable" }>["reason"],

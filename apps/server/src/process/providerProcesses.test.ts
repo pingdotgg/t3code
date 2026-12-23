@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- real processes stand in for servers and CLIs.
+// oxlint-disable effecttsgo/node-builtin-import -- real processes stand in for servers and CLIs.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -7,14 +7,17 @@ import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
-import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import * as PosixProcessTree from "@t3tools/provider-acp/server/posixProcessTree";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerConfig from "../config.ts";
+import * as ProcessLauncher from "./ProcessLauncher.ts";
 import * as ProviderProcesses from "./providerProcesses.ts";
 
 // Real child processes stand in for servers and CLIs; only PIDs captured at spawn are signalled.
@@ -39,7 +42,7 @@ const ownedProcess = Effect.gen(function* () {
   yield* Deferred.await(ready);
   const pid = child.pid;
   assert(pid !== undefined);
-  const controller = AcpSessionRuntime.makePosixProcessTreeController("linux");
+  const controller = PosixProcessTree.makePosixProcessTreeController("linux");
   const identity = controller.identity(pid);
   assert(identity !== undefined);
   const boot = NodeFS.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
@@ -49,7 +52,7 @@ const ownedProcess = Effect.gen(function* () {
     pgid: 0,
     running: () => {
       const observed = controller.identity(pid);
-      return observed !== undefined && !AcpSessionRuntime.posixProcessIsZombie(observed);
+      return observed !== undefined && !PosixProcessTree.posixProcessIsZombie(observed);
     },
     stop: Effect.sync(() => child.kill("SIGKILL")).pipe(Effect.andThen(Deferred.await(exited))),
   };
@@ -64,8 +67,9 @@ describe.runIf(HostProcess.Platform.defaultValue() === "linux")("ProviderProcess
       type Identity = { readonly pid: number; readonly startTime: string };
       const record = (owner: Identity, processes: ReadonlyArray<Identity>) => {
         const instanceId = NodeCrypto.randomUUID();
+        const recordPath = NodePath.join(directory, `${instanceId}.json`);
         NodeFS.writeFileSync(
-          NodePath.join(directory, `${instanceId}.json`),
+          recordPath,
           JSON.stringify({
             version: 1,
             instanceId,
@@ -75,7 +79,28 @@ describe.runIf(HostProcess.Platform.defaultValue() === "linux")("ProviderProcess
             processes: processes.map(({ pid, startTime }) => ({ pid, startTime, pgid: 0 })),
           }),
         );
+        return recordPath;
       };
+      const pid1 = PosixProcessTree.makePosixProcessTreeController("linux").identity(1);
+      assert(pid1 !== undefined);
+      const boot = NodeFS.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+      const deadPid1 = { pid: 1, startTime: `${boot}:never` };
+      const livePid1Path = record({ pid: 1, startTime: `${boot}:${pid1.startTime}` }, []);
+      const deadPid1Path = record(deadPid1, []);
+      const rejectedPid1Path = record(deadPid1, [deadPid1]);
+      const pid1Only = yield* Effect.scoped(Layer.build(ProviderProcesses.layer));
+      expect({
+        hasOtherLiveOwner: Context.get(pid1Only, ProviderProcesses.ProviderProcesses)
+          .hasOtherLiveOwner,
+        livePid1Exists: NodeFS.existsSync(livePid1Path),
+        deadPid1Exists: NodeFS.existsSync(deadPid1Path),
+        rejectedPid1Exists: NodeFS.existsSync(rejectedPid1Path),
+      }).toEqual({
+        hasOtherLiveOwner: true,
+        livePid1Exists: true,
+        deadPid1Exists: false,
+        rejectedPid1Exists: true,
+      });
       const reused = (identity: Identity) => ({
         ...identity,
         startTime: identity.startTime.replace(/:\d+$/, ":1"),
@@ -119,6 +144,55 @@ describe.runIf(HostProcess.Platform.defaultValue() === "linux")("ProviderProcess
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provide(
         ServerConfig.layerTest(process.cwd(), { prefix: "t3-restart-ownership-" }).pipe(
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
+    ),
+  );
+
+  it.live("registers providers spawned through the server's ProcessLauncher", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const directory = NodePath.join(config.stateDir, "provider-processes");
+      const recordedPids = () =>
+        NodeFS.readdirSync(directory)
+          .filter((file) => file.endsWith(".json"))
+          .flatMap(
+            (file) =>
+              (
+                JSON.parse(NodeFS.readFileSync(NodePath.join(directory, file), "utf8")) as {
+                  readonly processes: ReadonlyArray<{ readonly pid: number }>;
+                }
+              ).processes,
+          )
+          .map((entry) => entry.pid);
+
+      const context = yield* Layer.build(ProviderProcesses.layer);
+      const register = Context.get(context, ProviderProcesses.ProviderProcesses).register;
+      assert(register !== undefined);
+
+      const hosted = yield* spawner.spawn(
+        ChildProcess.make(process.execPath, ["-e", "process.stdin.resume()"], {
+          stdin: { stream: "pipe", endOnDone: false },
+        }),
+      );
+      const launcherPid = yield* (yield* ProcessLauncher.ProcessLauncher).currentPid;
+      expect(
+        PosixProcessTree.makePosixProcessTreeController("linux").identity(hosted.pid)?.ppid,
+      ).toBe(launcherPid);
+
+      const forget = register(hosted.pid);
+      expect(recordedPids()).toContain(hosted.pid);
+      forget();
+      expect(recordedPids()).not.toContain(hosted.pid);
+      expect(() => register(process.pid)).toThrow("Cannot identify spawned provider");
+    }).pipe(
+      Effect.scoped,
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provide(
+        ServerConfig.layerTest(process.cwd(), { prefix: "t3-register-launcher-" }).pipe(
+          Layer.provideMerge(ProcessLauncher.layerServer),
           Layer.provideMerge(NodeServices.layer),
         ),
       ),
