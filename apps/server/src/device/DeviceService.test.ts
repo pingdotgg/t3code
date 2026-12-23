@@ -470,6 +470,7 @@ describe("device setup consent", () => {
   it.effect("a project losing agent access ends only its own agent sessions", () =>
     Effect.gen(function* () {
       const launchers = new Set<string>();
+      let duringBind: Effect.Effect<unknown> = Effect.void;
       const { service, settings, agentStops } = yield* fixture(
         undefined,
         undefined,
@@ -480,7 +481,10 @@ describe("device setup consent", () => {
         {
           launchers: {
             bind: ({ session }) =>
-              Effect.sync(() => launchers.add(session)).pipe(Effect.as(session)),
+              Effect.sync(() => launchers.add(session)).pipe(
+                Effect.andThen(Effect.suspend(() => duringBind)),
+                Effect.as(session),
+              ),
             prune: (live) =>
               Effect.sync(() => {
                 for (const session of launchers) if (!live.has(session)) launchers.delete(session);
@@ -518,6 +522,12 @@ describe("device setup consent", () => {
       expect(launchers).toEqual(new Set([secondLauncher]));
       expect(agentStops).toEqual([]);
       expect(yield* service.agentReadinessIfSupported(undefined, first)).toBeNull();
+
+      // Access turned off and applied while device_open is still binding.
+      yield* allow(first, true);
+      duringBind = allow(first, false).pipe(Effect.andThen(service.syncSettings), Effect.orDie);
+      expect((yield* bind(first).pipe(Effect.flip))._tag).toBe("DeviceHostUnavailableError");
+      expect(launchers).toEqual(new Set([secondLauncher]));
 
       yield* allow(second, false);
       yield* service.syncSettings;
@@ -1042,7 +1052,11 @@ it.effect.each(["shutdown", "close"] as const)(
       yield* Fiber.join(binding);
       yield* Fiber.await(retiring);
       expect(launchers).toEqual(new Set());
-    }).pipe(Effect.provide(ServerSettings.layerTest({ enableDeviceSupport: true }))),
+    }).pipe(
+      Effect.provide(
+        ServerSettings.layerTest({ enableDeviceSupport: true, enableAgentDeviceAccess: true }),
+      ),
+    ),
 );
 
 it.effect.each([{ hubReports: "off", outcome: "succeeds" }] as const)(

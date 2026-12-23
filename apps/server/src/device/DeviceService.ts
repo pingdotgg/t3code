@@ -334,6 +334,9 @@ export interface AgentDeviceLaunchers {
   readonly release?: (launcher: string) => Effect.Effect<void>;
 }
 
+const AGENT_ACCESS_REQUIRED =
+  "Agent device access requires enabled device support, agent access, and an available simulator platform on this host.";
+
 export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* (
   hosts: ReadonlyMap<DeviceHostId, DeviceHost.DeviceHost["Service"]>,
   testHost: DeviceService["Service"]["testHost"] = (host) =>
@@ -761,8 +764,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         yield* Effect.forEach(hosts.values(), (host) => host.stopAgent, { discard: true });
       }
       // Projects share each host's helper, so one losing access ends only its own agent sessions.
-      const revoked = (projectId: ProjectId | undefined) =>
-        previous.allowsAgents(projectId) && !next.allowsAgents(projectId);
+      const revoked = (projectId: ProjectId | undefined) => !next.allowsAgents(projectId);
       if ([...boundLaunchers.values()].some(({ projectId }) => revoked(projectId)))
         yield* pruneLaunchers(revoked).pipe(Effect.uninterruptible);
     }
@@ -1504,8 +1506,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           return yield* new DeviceHostUnavailableError({
             hostId: host.id,
             hostLabel: host.label,
-            reason:
-              "Agent device access requires enabled device support, agent access, and an available simulator platform on this host.",
+            reason: AGENT_ACCESS_REQUIRED,
           });
         const { configPath, agentDeviceId, boundSession, installDirectory } =
           yield* lifecycleLock.withPermit(
@@ -1568,7 +1569,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           target.hostId,
           target.deviceId,
         ).pipe(Effect.provideService(Digest.Digest, digest));
-        return yield* launcherLock.withPermit(
+        const bound = yield* launcherLock.withPermit(
           Effect.gen(function* () {
             const { state } = yield* SynchronizedRef.get(stateRef);
             if (
@@ -1585,6 +1586,14 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             return Option.some(launcher);
           }),
         );
+        // Checked once bound: a later revocation finds the launcher, an earlier one is seen here.
+        const { allowsAgents } = yield* readDeviceSettings;
+        if (allowsAgents(projectId)) return bound;
+        yield* pruneLaunchers((id) => !allowsAgents(id)).pipe(Effect.uninterruptible);
+        return yield* new DeviceHostUnavailableError({
+          hostId: target.hostId,
+          reason: AGENT_ACCESS_REQUIRED,
+        });
       }),
       state: SynchronizedRef.get(stateRef).pipe(Effect.map(({ state }) => state)),
       subscribe: PubSub.subscribe(statePubSub),
