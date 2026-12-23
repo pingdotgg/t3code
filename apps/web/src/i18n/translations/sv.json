@@ -168,8 +168,6 @@
   "4a6cef2560bb9a7d": [["first"], ", ", ["rest"]],
   "02e51bc910b0155a": "Alla agenter i den här miljön får den.",
   "bf4c74081225126d": "Bara agenter som arbetar i det här projektet får den.",
-  "737cf82c622fa96f": "Starta med varje Claude-session",
-  "e9f136dec180ee7a": "Annars startar Claude den första gången ett av dess verktyg används. Slå på det för en server som bevakar filer eller öppnar en port.",
   "c11300489c517d29": "T3 Code har redan en server med det här namnet.",
   "4c8fdccc2aa47bd4": "Använd gemener, siffror, - och _, och börja med en bokstav.",
   "8adcfd90f83553fa": "Ange kommandot som startar servern.",
@@ -12661,5 +12659,7 @@
   "92a87c41f8368428": "T3 Code kan inte avgöra om det är den här enheten du använder. Öppna en av dessa miljöer för att återkalla den.",
   "24c2ed79ad9fe161": ["Återkalla alla andra klienter på ", ["environment"], "?"],
   "bd119eaca90fe559": ["Loggas ut: ", ["clients"], "."],
-  "33a463528e3f883a": "Oanvända parkopplingslänkar slutar också fungera."
+  "33a463528e3f883a": "Oanvända parkopplingslänkar slutar också fungera.",
+  "bac62ec12d456c64": "Starta med varje session",
+  "18865b1ff5d8d40d": "Annars startar agenterna den första gången de använder ett av dess verktyg. Slå på det för en server som bevakar filer eller öppnar en port."
 }

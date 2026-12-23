@@ -16,7 +16,7 @@ import {
   type McpServerFormMode,
   type McpVariableDraft,
 } from "@t3tools/client-runtime/mcp-server-form";
-import { mcpStartupChoice } from "@t3tools/client-runtime/tools-settings";
+import { canSetMcpStartup } from "@t3tools/client-runtime/tools-settings";
 import type { AgentMcpServer, McpServerConfig } from "@t3tools/contracts/agentTools";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
@@ -109,7 +109,7 @@ function McpServerForm({
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const names = new Set(Object.keys(siblingServers(settings, mode)));
   const [draft, setDraft] = useState(() => initialDraft(mode, settings));
-  const startup = mcpStartupChoice(useManagedPolicy(environmentId));
+  const canSetStartup = canSetMcpStartup(useManagedPolicy(environmentId));
   const [attempted, setAttempted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -145,7 +145,7 @@ function McpServerForm({
           ),
           server,
         ),
-      canSetStartup: startup === "editable",
+      canSetStartup,
     });
     setSaving(false);
     if (result === null) {
@@ -295,7 +295,7 @@ function McpServerForm({
               </T>
             </p>
           </div>
-          {http || startup === null ? null : (
+          {http ? null : (
             <label className="flex items-start justify-between gap-6 text-sm">
               <span className="grid gap-0.5">
                 <span className="font-medium">{m(STARTUP_LABEL)}</span>
@@ -303,7 +303,7 @@ function McpServerForm({
               </span>
               <Switch
                 checked={draft.eager}
-                disabled={saving || startup === "locked"}
+                disabled={saving || !canSetStartup}
                 onCheckedChange={(eager) => update({ eager })}
               />
             </label>

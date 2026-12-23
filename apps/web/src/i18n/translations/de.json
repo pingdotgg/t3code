@@ -174,8 +174,6 @@
   "4a6cef2560bb9a7d": [["first"], ", ", ["rest"]],
   "02e51bc910b0155a": "Jeder Agent in dieser Umgebung erhält ihn.",
   "bf4c74081225126d": "Nur Agenten, die in diesem Projekt arbeiten, erhalten ihn.",
-  "737cf82c622fa96f": "Mit jeder Claude-Sitzung starten",
-  "e9f136dec180ee7a": "Sonst startet Claude ihn, sobald es zum ersten Mal eines seiner Tools nutzt. Schalte das für Server ein, die Dateien überwachen oder einen Port öffnen.",
   "c11300489c517d29": "T3 Code hat bereits einen Server mit diesem Namen.",
   "4c8fdccc2aa47bd4": "Verwende Kleinbuchstaben, Ziffern, - und _, beginnend mit einem Buchstaben.",
   "8adcfd90f83553fa": "Gib den Befehl ein, der den Server startet.",
@@ -13175,5 +13173,7 @@
   "92a87c41f8368428": "T3 Code kann nicht erkennen, ob dies das Gerät ist, das du gerade verwendest. Öffne zum Widerrufen eine dieser Umgebungen.",
   "24c2ed79ad9fe161": ["Alle anderen Clients auf ", ["environment"], " widerrufen?"],
   "bd119eaca90fe559": ["Abgemeldet werden: ", ["clients"], "."],
-  "33a463528e3f883a": "Auch unbenutzte Kopplungslinks funktionieren dann nicht mehr."
+  "33a463528e3f883a": "Auch unbenutzte Kopplungslinks funktionieren dann nicht mehr.",
+  "bac62ec12d456c64": "Mit jeder Sitzung starten",
+  "18865b1ff5d8d40d": "Sonst starten Agenten ihn, sobald sie zum ersten Mal eines seiner Tools nutzen. Schalte das für Server ein, die Dateien überwachen oder einen Port öffnen."
 }

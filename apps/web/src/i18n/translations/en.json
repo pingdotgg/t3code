@@ -168,8 +168,6 @@
   "4a6cef2560bb9a7d": [["first"], ", ", ["rest"]],
   "02e51bc910b0155a": "Every agent in this environment gets it.",
   "bf4c74081225126d": "Only agents working in this project get it.",
-  "737cf82c622fa96f": "Start with every Claude session",
-  "e9f136dec180ee7a": "Claude otherwise starts it the first time it uses one of its tools. Turn this on for a server that watches files or opens a port.",
   "c11300489c517d29": "T3 Code already has a server with this name.",
   "4c8fdccc2aa47bd4": "Use lowercase letters, digits, - and _, starting with a letter.",
   "8adcfd90f83553fa": "Enter the command that starts the server.",
@@ -12387,5 +12385,7 @@
   "92a87c41f8368428": "T3 Code can't tell whether this is the device you're using. To revoke it, open one of these environments.",
   "24c2ed79ad9fe161": ["Revoke all other clients on ", ["environment"], "?"],
   "bd119eaca90fe559": ["This signs out: ", ["clients"], "."],
-  "33a463528e3f883a": "Unused pairing links stop working too."
+  "33a463528e3f883a": "Unused pairing links stop working too.",
+  "bac62ec12d456c64": "Start with every session",
+  "18865b1ff5d8d40d": "Agents otherwise start it when they first use one of its tools. Turn this on for a server that watches files or opens a port."
 }

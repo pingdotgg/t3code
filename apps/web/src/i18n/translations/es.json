@@ -174,8 +174,6 @@
   "4a6cef2560bb9a7d": [["first"], ", ", ["rest"]],
   "02e51bc910b0155a": "Todos los agentes de este entorno lo reciben.",
   "bf4c74081225126d": "Solo los agentes que trabajan en este proyecto lo reciben.",
-  "737cf82c622fa96f": "Iniciar con cada sesión de Claude",
-  "e9f136dec180ee7a": "Si no, Claude lo inicia la primera vez que usa una de sus herramientas. Actívalo para un servidor que vigile archivos o abra un puerto.",
   "c11300489c517d29": "T3 Code ya tiene un servidor con este nombre.",
   "4c8fdccc2aa47bd4": "Usa letras minúsculas, dígitos, - y _, empezando por una letra.",
   "8adcfd90f83553fa": "Escribe el comando que inicia el servidor.",
@@ -12921,5 +12919,7 @@
   "92a87c41f8368428": "T3 Code no puede saber si este es el dispositivo que estás usando. Para revocarlo, abre uno de estos entornos.",
   "24c2ed79ad9fe161": ["¿Revocar todos los demás clientes en ", ["environment"], "?"],
   "bd119eaca90fe559": ["Se cerrará la sesión de: ", ["clients"], "."],
-  "33a463528e3f883a": "Los enlaces de emparejamiento sin usar también dejan de funcionar."
+  "33a463528e3f883a": "Los enlaces de emparejamiento sin usar también dejan de funcionar.",
+  "bac62ec12d456c64": "Iniciar con cada sesión",
+  "18865b1ff5d8d40d": "Si no, los agentes lo inician la primera vez que usan una de sus herramientas. Actívalo para un servidor que vigile archivos o abra un puerto."
 }

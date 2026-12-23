@@ -174,8 +174,6 @@
   "4a6cef2560bb9a7d": [["first"], ", ", ["rest"]],
   "02e51bc910b0155a": "Chaque agent de cet environnement le reçoit.",
   "bf4c74081225126d": "Seuls les agents qui travaillent dans ce projet le reçoivent.",
-  "737cf82c622fa96f": "Démarrer à chaque session Claude",
-  "e9f136dec180ee7a": "Sinon, Claude le démarre à la première utilisation d’un de ses outils. Activez cette option pour un serveur qui surveille des fichiers ou ouvre un port.",
   "c11300489c517d29": "T3 Code a déjà un serveur portant ce nom.",
   "4c8fdccc2aa47bd4": "Utilisez des lettres minuscules, des chiffres, - et _, en commençant par une lettre.",
   "8adcfd90f83553fa": "Saisissez la commande qui démarre le serveur.",
@@ -12980,5 +12978,7 @@
   "92a87c41f8368428": "T3 Code ne peut pas déterminer si vous utilisez actuellement cet appareil. Pour le révoquer, ouvrez l’un de ces environnements.",
   "24c2ed79ad9fe161": ["Révoquer tous les autres clients sur ", ["environment"], " ?"],
   "bd119eaca90fe559": ["Seront déconnectés : ", ["clients"], "."],
-  "33a463528e3f883a": "Les liens d’appairage non utilisés cessent aussi de fonctionner."
+  "33a463528e3f883a": "Les liens d’appairage non utilisés cessent aussi de fonctionner.",
+  "bac62ec12d456c64": "Démarrer à chaque session",
+  "18865b1ff5d8d40d": "Sinon, les agents le démarrent à la première utilisation d’un de ses outils. Activez cette option pour un serveur qui surveille des fichiers ou ouvre un port."
 }

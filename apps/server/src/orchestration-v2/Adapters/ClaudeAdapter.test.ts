@@ -536,7 +536,6 @@ it.effect("keeps the newer MCP catalog across sessions and excludes echoed crede
         },
         directory,
         routes,
-        eager: [],
         unit: undefined,
         spawn: undefined,
         pid: () => undefined,
