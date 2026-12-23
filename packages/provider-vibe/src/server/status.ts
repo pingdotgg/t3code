@@ -304,7 +304,8 @@ const probeVibeAppServer = Effect.fn("VibeStatus.probeVibeAppServer")(function* 
                   ),
                 ),
               ),
-              Effect.timeoutOption("5 seconds"),
+              // A cold start fetches the account and catalog; within the 30-second probe limit.
+              Effect.timeoutOption("20 seconds"),
               Effect.ignore,
             );
           return {
