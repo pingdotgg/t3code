@@ -4485,14 +4485,8 @@ const CLAUDE_FAST_MODE_OFF_REASONS: Partial<Record<string, string>> = {
 const CLAUDE_FAST_MODE_NOT_APPLIED =
   "Fast mode was not applied. Claude is answering at standard speed.";
 
-/** Why Claude Code runs a Fast request at standard speed; null once a reply was served fast. */
-function claudeFastModeNotice(message: SDKMessage): string | null | undefined {
-  if (message.type === "assistant") {
-    if (message.parent_tool_use_id !== null) return undefined;
-    const speed = message.message.usage?.speed;
-    if (speed === "fast") return null;
-    return speed === "standard" ? CLAUDE_FAST_MODE_NOT_APPLIED : undefined;
-  }
+/** Why Claude Code runs a Fast request at standard speed. */
+function claudeFastModeNotice(message: SDKMessage): string | undefined {
   // The state stays "on" when the API refuses the overage; only this frame gives the reason.
   if (message.type === "system" && message.subtype === "notification") {
     return message.key === "fast-mode-overage-rejected" ? message.text : undefined;
@@ -4512,6 +4506,18 @@ function claudeFastModeNotice(message: SDKMessage): string | null | undefined {
   return detail === undefined
     ? CLAUDE_FAST_MODE_NOT_APPLIED
     : `Fast mode is off: ${detail}. Claude is answering at standard speed.`;
+}
+
+/** The root reply a frame starts or completes. */
+function claudeRootReply(message: SDKMessage) {
+  if (message.type === "assistant") {
+    return message.parent_tool_use_id === null ? message.message : undefined;
+  }
+  return message.type === "stream_event" &&
+    message.parent_tool_use_id === null &&
+    message.event.type === "message_start"
+    ? message.event.message
+    : undefined;
 }
 
 function requiresClaudeApproval(context: ActiveClaudeTurnContext): boolean {
@@ -6268,6 +6274,8 @@ interface ActiveClaudeTurnContext {
   executedModel: string | undefined;
   // Fast was on when the turn started and has stayed on; turning it on later does not count.
   fastRequested: boolean;
+  // Waits for a reply, since a wake ahead of the prompt sends its own; null once served fast.
+  fastModeReason: string | null | undefined;
 }
 
 interface ActiveClaudeProviderRetry {
@@ -7361,13 +7369,28 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         ) {
           // A wake replays later and may have run before Fast was turned on.
           if (isClaudeProviderContinuationTurn(turn.input)) return;
-          const notice = turn.fastRequested ? claudeFastModeNotice(message) : null;
-          if (notice === undefined) return;
+          const reason = claudeFastModeNotice(message);
+          if (message.type === "system") {
+            // Each native turn opens with init, so the prompt's own replaces a wake's.
+            if (message.subtype === "init" || reason !== undefined) turn.fastModeReason = reason;
+            return;
+          }
+          const reply = claudeRootReply(message);
+          const speed = reply?.usage?.speed;
+          if (speed === "fast") turn.fastModeReason = null;
           // A reply served fast, or turning Fast off, makes the next refusal news again.
-          if (notice === null) {
+          if (!turn.fastRequested || speed === "fast") {
             announcedFastModeNotices.delete(live.nativeThreadId);
             return;
           }
+          if (reply === undefined && (message.type !== "result" || turn.fastModeReason === null)) {
+            return;
+          }
+          const notice =
+            reason ??
+            turn.fastModeReason ??
+            (speed === "standard" ? CLAUDE_FAST_MODE_NOT_APPLIED : undefined);
+          if (notice === undefined) return;
           // Only a reason may follow an earlier notice, and only one that gave none.
           const announced = announcedFastModeNotices.get(live.nativeThreadId);
           if (
@@ -13463,9 +13486,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           if (message.type !== "stream_event") {
             yield* trackClaudeGoal({ nativeThreadId: liveQuery.nativeThreadId, context, message });
-            if (context === (yield* Ref.get(activeTurn))) {
-              yield* announceFastMode(context, liveQuery, message);
-            }
+          }
+          if (
+            (message.type !== "stream_event" || message.event.type === "message_start") &&
+            context === (yield* Ref.get(activeTurn))
+          ) {
+            yield* announceFastMode(context, liveQuery, message);
           }
 
           if (message.type === "stream_event" && !message.parent_tool_use_id) {
@@ -16028,6 +16054,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           selection: CompiledClaudeModelSelection,
         ) {
           live.pendingSelection = undefined;
+          const endFastRequest = Effect.gen(function* () {
+            if (selection.settings.fastMode === true) return;
+            announcedFastModeNotices.delete(live.nativeThreadId);
+            const turn = yield* Ref.get(activeTurn);
+            if (turn !== null) turn.fastRequested = false;
+          });
+          // Claude can answer at standard speed before it acknowledges the change.
+          yield* endFastRequest;
           // Preserve launcher-selected models unless the model changed or a failed update left it unknown.
           yield* (
             live.selection.queryIdentity === "" ||
@@ -16050,10 +16084,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           // The running turn reads the new model's point on its next usage.
           const turn = yield* Ref.get(activeTurn);
           if (turn !== null) autoCompactThresholdReads.delete(turn);
-          if (selection.settings.fastMode !== true) {
-            announcedFastModeNotices.delete(live.nativeThreadId);
-            if (turn !== null) turn.fastRequested = false;
-          }
+          // A turn may have attached while the change was in flight.
+          yield* endFastRequest;
         });
         const applySelectionLive = (
           live: ClaudeLiveQueryContext,
@@ -17016,6 +17048,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               heldResult: undefined,
               executedModel: undefined,
               fastRequested: querySession.selection.settings.fastMode === true,
+              fastModeReason: undefined,
             };
             if (
               !(yield* backgroundCompactionEnabled) ||
