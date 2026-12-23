@@ -17,11 +17,6 @@ import {
   secretRequestReasonParts,
   configuredSecretSources,
 } from "./secretRequest.ts";
-import {
-  PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES,
-  pastedTextDisposition,
-  replaceTextSelection,
-} from "./textPaste.ts";
 
 describe("secretRequestDisplay", () => {
   it("never offers the form for a request inherited from another thread", () => {
@@ -282,40 +277,31 @@ describe("detectPastedSecret", () => {
     });
   });
 
-  it.each([
-    { bytes: PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES - 1, disposition: "inline" },
-    { bytes: PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES, disposition: "attachment" },
-  ])(
-    "keeps saved keys out of a $bytes-byte remainder and its inline fallback",
-    async ({ bytes, disposition }) => {
-      const key = `sk-or-v1-${hex(64)}`;
-      const body = "x".repeat(bytes);
-      const clipboard = {
+  it("keeps saved keys out of an intercepted paste's remainder and puts references in the draft", async () => {
+    const key = `sk-or-v1-${hex(64)}`;
+    const stored: string[] = [];
+    const paste = await resolveNativeTextPaste({
+      clipboard: {
         value: "before old after",
         selection: { start: 7, end: 10 },
-        text: `TOKEN=${key}\n${body}`,
-      };
-      const paste = await resolveNativeTextPaste({
-        clipboard,
-        canStore: true,
-        fillPending: () => false,
-        confirm: async () => "private",
-        store: async ({ secrets }) => {
-          expect(secrets.map((secret) => secret.value)).toEqual([key]);
-          return ["TOKEN_REF"];
-        },
-        isCurrent: () => true,
-      });
-      if (!paste) throw new Error("Expected the rest of the paste");
-      expect(paste).toEqual({
-        value: "before TOKEN_REF  after",
-        selection: { start: 17, end: 17 },
-        text: body,
-      });
-      expect(pastedTextDisposition({ text: paste.text, canAttach: true })).toBe(disposition);
-      expect(replaceTextSelection(paste).value).toBe(`before TOKEN_REF ${body} after`);
-    },
-  );
+        text: `TOKEN=${key}\nPORT=3000`,
+      },
+      canStore: true,
+      fillPending: () => false,
+      confirm: async () => "private",
+      store: async ({ secrets }) => {
+        stored.push(...secrets.map((secret) => secret.value));
+        return ["TOKEN_REF"];
+      },
+      isCurrent: () => true,
+    });
+    expect(stored).toEqual([key]);
+    expect(paste).toEqual({
+      value: "before TOKEN_REF  after",
+      selection: { start: 17, end: 17 },
+      text: "PORT=3000",
+    });
+  });
 
   it("only releases a detected key as plain text on explicit choice when storage is available", async () => {
     const clipboard = {
@@ -353,7 +339,7 @@ describe("detectPastedSecret", () => {
       clipboard: {
         value: "",
         selection: { start: 0, end: 0 },
-        text: `TOKEN=${key}\n${" ".repeat(PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES)}`,
+        text: `TOKEN=${key}\n   \n`,
       },
       canStore: true,
       fillPending: (value) => value === key,

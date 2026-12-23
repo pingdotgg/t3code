@@ -25,6 +25,10 @@ import { fillPendingSecretRequest } from "./SecretRequestCard";
 
 type Paste = NonNullable<ReturnType<typeof pastedSecretsInEdit>>;
 
+/**
+ * Web's pasted-key chips for a native editor: `onEdit` offers to save keys a short paste already
+ * put in the draft, `beforePaste` those in a paste the editor intercepted.
+ */
 export function useSecurePastedKeys(input: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -47,8 +51,10 @@ export function useSecurePastedKeys(input: {
     const taken = new Set(pastedSecretReferenceFiles(draft).map((ref) => ref.name));
     const references: string[] = [];
     let failed = false;
+    // Holds sends and edits until the references are in, as a context import does; leaving or
+    // discarding the draft aborts the operation so a late result stays out of it.
     setComposerContextImporting(input.draftKey, true);
-    try {
+    const storeAll = async () => {
       for (const secret of paste.secrets) {
         if (signal.aborted) break;
         const result = await storeKey({
@@ -63,9 +69,8 @@ export function useSecurePastedKeys(input: {
         taken.add(name);
         references.push(pastedSecretReference(name, result.value.file));
       }
-    } finally {
-      setComposerContextImporting(input.draftKey, false);
-    }
+    };
+    await storeAll().finally(() => setComposerContextImporting(input.draftKey, false));
     if (failed && !signal.aborted) {
       Dialog.alert(
         gt`Could not save the secret. Try again.`,
