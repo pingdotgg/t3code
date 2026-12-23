@@ -620,7 +620,7 @@ const promotedMessage = Effect.gen(function* () {
   };
 });
 
-it.effect.each(["archive"] as const)(
+it.effect.each(["settle", "archive"] as const)(
   "applies a self-%s requested after reading a Send now message",
   (action) =>
     Effect.gen(function* () {
@@ -644,14 +644,16 @@ it.effect.each(["archive"] as const)(
         byOwnAgent: true,
         commandId: CommandId.make("organize"),
       });
-      expect(result).toEqual({ archivesWhenTurnEnds: true });
+      expect(result).toEqual(
+        action === "archive" ? { archivesWhenTurnEnds: true } : { settlesWhenTurnEnds: true },
+      );
       const completedAt = yield* DateTime.now;
       yield* sink.write({
         events: [runEvent("done", "run.updated", { ...active, status: "completed", completedAt })],
       });
       yield* Deferred.await(attempted);
       const { thread } = yield* orchestrator.getThreadProjection(threadId);
-      expect(thread.archivedAt).not.toBeNull();
+      expect(action === "archive" ? thread.archivedAt : thread.settledAt).not.toBeNull();
     }).pipe(Effect.provide(makeLayer())),
 );
 
