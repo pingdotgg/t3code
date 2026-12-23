@@ -685,8 +685,8 @@ function readableBody(raw: string): string | null {
  * A body too long for the bound, with collapsed `<details>` sections moved after the text a
  * reader sees so the bound keeps that text. Details shown inside code are source and stay put.
  */
-function visibleTextFirst(body: string): string {
-  if (body.length <= FINDING_BODY_MAX_LENGTH) return body;
+function visibleTextFirst(body: string, limit: number): string {
+  if (body.length <= limit) return body;
   const lines = body.split("\n");
   const lineStarts: number[] = [];
   let offset = 0;
@@ -1055,9 +1055,9 @@ export function buildPullRequestTimeline(
 const FINDING_LIMIT = 20;
 const FINDING_BODY_MAX_LENGTH = 1_000;
 
-function bounded(value: string): string {
+function bounded(value: string, limit = FINDING_BODY_MAX_LENGTH): string {
   const trimmed = value.trim();
-  if (trimmed.length <= FINDING_BODY_MAX_LENGTH) return trimmed;
+  if (trimmed.length <= limit) return trimmed;
   // Cut on a whole grapheme, so a flag or joined emoji at the cut is not left in half. The check
   // reads only up to the first excluded code point, so the rest of the body is never expanded.
   const characters: string[] = [];
@@ -1065,7 +1065,7 @@ function bounded(value: string): string {
   for (const character of trimmed) {
     characters.push(character);
     units += character.length;
-    if (units > FINDING_BODY_MAX_LENGTH - 3) break;
+    if (units > limit - 3) break;
   }
   const end = graphemeCutIndex(characters, characters.length - 1);
   return `${trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "")}...`;
@@ -1486,7 +1486,7 @@ export function buildPullRequestCommentContext(
       endIndex: 0,
       rangeLabel: "comment",
       text: remarkText(
-        `${author}: ${visibleTextFirst(body)}`.trim(),
+        `${author}: ${visibleTextFirst(body, COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS / 2)}`.trim(),
         reviewLineComments(comment, pullRequest),
       ),
       diff: "",
@@ -1496,15 +1496,23 @@ export function buildPullRequestCommentContext(
     };
   }
   const comments = subject.thread.comments;
-  // Bounded per comment so a long bot report cannot crowd the replies out of the thread.
-  const lines = comments.flatMap((comment) => {
+  const remarks = comments.flatMap((comment) => {
     const body = readableBody(comment.body);
-    return body === null
-      ? []
-      : [bounded(`${comment.author?.login ?? "ghost"}: ${visibleTextFirst(body)}`)];
+    return body === null ? [] : [{ author: comment.author?.login ?? "ghost", body }];
   });
   const first = comments[0];
-  if (lines.length === 0 || first === undefined) return null;
+  if (remarks.length === 0 || first === undefined) return null;
+  // Unlike a batch fix, a conversation brought in to talk about travels whole when it fits.
+  // Otherwise each comment gets a share, so a long bot report cannot crowd out the replies.
+  const room = COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS - 200;
+  const whole = remarks.map(({ author, body }) => `${author}: ${body}`);
+  const share = Math.max(FINDING_BODY_MAX_LENGTH, Math.floor(room / remarks.length));
+  const lines =
+    whole.join("\n").length <= room
+      ? whole
+      : remarks.map(({ author, body }) =>
+          bounded(`${author}: ${visibleTextFirst(body, share)}`, share),
+        );
   const text = threadText(
     lines,
     (subject.thread.commentCount ?? 0) > comments.length ||

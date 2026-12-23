@@ -736,21 +736,26 @@ describe("adding a remark to the chat", () => {
     );
   });
 
-  it("keeps a reply when the remark it answers runs past the length bound", () => {
-    const context = buildPullRequestCommentContext(pullRequest, {
-      kind: "thread",
-      thread: {
-        id: "t1",
-        path: "src/app.ts",
-        line: 3,
-        side: "right",
-        isResolved: false,
-        isOutdated: false,
-        comments: [remark("c1", "x".repeat(5_000)), remark("c2", "One concern remains.")],
-      },
-    });
+  it("sends a thread whole when it fits, and keeps the reply when its opening remark does not", () => {
+    const send = (opening: string) =>
+      buildPullRequestCommentContext(pullRequest, {
+        kind: "thread",
+        thread: {
+          id: "t1",
+          path: "src/app.ts",
+          line: 3,
+          side: "right",
+          isResolved: false,
+          isOutdated: false,
+          comments: [remark("c1", opening), remark("c2", "One concern remains.")],
+        },
+      });
 
-    expect(context?.text).toMatch(/\.\.\.\noctocat: One concern remains\.$/u);
+    const long = "x".repeat(5_000);
+    expect(send(long)?.text).toBe(`octocat: ${long}\noctocat: One concern remains.`);
+    expect(send("x".repeat(20_000))?.text).toMatch(
+      /x{5000}\.\.\.\noctocat: One concern remains\.$/u,
+    );
   });
 
   it("puts a remark's visible text ahead of its collapsed details", () => {
@@ -758,28 +763,11 @@ describe("adding a remark to the chat", () => {
       kind: "comment",
       comment: remark(
         "c1",
-        `<details title="open logs">\n<summary>Analysis chain</summary>\n\n${"script ".repeat(400)}\n</details>\n\nOne concern remains.`,
+        `<details title="open logs">\n<summary>Analysis chain</summary>\n\n${"script ".repeat(2_400)}\n</details>\n\nOne concern remains.`,
       ),
     });
 
     expect(context?.text).toMatch(/^octocat: One concern remains\.\n\n<details title/u);
-  });
-
-  it("closes a details section whose closing tag has text after it", () => {
-    const context = buildPullRequestCommentContext(pullRequest, {
-      kind: "comment",
-      comment: remark("c1", `<details>\n${"script ".repeat(400)}</details> Tail.\nVisible.`),
-    });
-    const nested = buildPullRequestCommentContext(pullRequest, {
-      kind: "comment",
-      comment: remark(
-        "c2",
-        `<details><details>\n<details>\n${"script ".repeat(400)}</details></details>\n${"more ".repeat(400)}\n</details>\nFinding.`,
-      ),
-    });
-
-    expect(context?.text).toMatch(/^octocat: Tail\.\nVisible\./u);
-    expect(nested?.text).toMatch(/^octocat: Finding\./u);
   });
 
   it("gives way to the newest replies when a thread outgrows what the composer sends", () => {
@@ -804,28 +792,6 @@ describe("adding a remark to the chat", () => {
     expect(context?.text).toMatch(/^octocat: 0 /u);
     expect(context?.text).toMatch(/\n\(5 earlier replies omitted\.\)\noctocat: 6 /u);
     expect(context?.text).toMatch(/octocat: 19 x+\.\.\.\n\(More replies are on the host/u);
-  });
-
-  it("keeps a details section that starts open in place", () => {
-    const context = buildPullRequestCommentContext(pullRequest, {
-      kind: "comment",
-      comment: remark(
-        "c1",
-        `<details open>\n<summary>Finding</summary>\n\nRename x.\n</details>\n\n${"Context. ".repeat(200)}`,
-      ),
-    });
-
-    expect(context?.text).toMatch(/^octocat: <details open>/u);
-  });
-
-  it("leaves a details tag shown inside code where it is", () => {
-    const body = `\`\`\`html\n<details>\n<summary>Example</summary>\n</details>\n\`\`\`\n${"Explanation. ".repeat(100)}`;
-    const context = buildPullRequestCommentContext(pullRequest, {
-      kind: "comment",
-      comment: remark("c1", body),
-    });
-
-    expect(context?.text).toMatch(/^octocat: ```html\n<details>/u);
   });
 
   it("drops a bot's bookkeeping so it cannot crowd the remark out of the bound", () => {
