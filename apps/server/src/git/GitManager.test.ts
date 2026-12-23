@@ -6368,57 +6368,76 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect.each(["renamed fork", "pull request head", "insteadOf shorthand"] as const)(
-    "checks out a pull request in a checkout known by its %s",
-    (known) =>
-      Effect.gen(function* () {
-        const repoDir = yield* makeTempDir("t3code-git-manager-");
-        yield* initRepo(repoDir);
-        const headDir = yield* createBareRemote();
-        yield* runGit(repoDir, ["push", headDir, "main:feature/pr-fork"]);
-        yield* runGit(repoDir, ["config", "protocol.allow", "never"]);
-        yield* runGit(repoDir, ["config", "protocol.file.allow", "always"]);
-        const shorthand = known === "insteadOf shorthand";
-        yield* runGit(repoDir, [
-          "remote",
-          "add",
-          "origin",
-          shorthand ? "work:app" : "https://github.com/me/renamed-fork.git",
-        ]);
-        if (shorthand) {
-          yield* runGit(repoDir, ["config", "url.git@github.com:acme/.insteadOf", "work:"]);
-        }
+  it.effect.each([
+    "renamed fork",
+    "pull request head",
+    "insteadOf shorthand",
+    "shared fork parent",
+    "deliberately named remote",
+  ] as const)("checks out a pull request in a checkout known by its %s", (known) =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const headDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["push", headDir, "main:feature/pr-fork"]);
+      yield* runGit(repoDir, ["config", "protocol.allow", "never"]);
+      yield* runGit(repoDir, ["config", "protocol.file.allow", "always"]);
+      const shorthand = known === "insteadOf shorthand";
+      yield* runGit(repoDir, [
+        "remote",
+        "add",
+        "origin",
+        shorthand ? "work:app" : "https://github.com/me/renamed-fork.git",
+      ]);
+      if (shorthand) {
+        yield* runGit(repoDir, ["config", "url.git@github.com:acme/.insteadOf", "work:"]);
+      }
 
-        const head = known === "pull request head" ? "me/renamed-fork" : "octocat/app";
-        const url = "https://github.com/me/renamed-fork";
-        const { manager } = yield* makeManager({
-          providerScenario: {
-            pullRequest: {
-              number: 123,
-              title: "App PR",
-              url: "https://github.com/acme/app/pull/123",
-              baseRefName: "main",
-              headRefName: "feature/pr-fork",
-              state: "open",
-              isCrossRepository: true,
-              headRepositoryNameWithOwner: head,
-              headRepositoryOwnerLogin: head.split("/")[0]!,
-            },
-            repositoryCloneUrls: {
-              ...(known === "renamed fork"
-                ? { "me/renamed-fork": { url, sshUrl: url, forkedFrom: ["acme/app"] } }
-                : {}),
-              [head]: { url: headDir, sshUrl: headDir },
-            },
+      if (known === "deliberately named remote") {
+        yield* runGit(repoDir, ["remote", "add", "public", "https://github.com/acme/app.git"]);
+      }
+
+      const head = known === "pull request head" ? "me/renamed-fork" : "octocat/app";
+      const url = "https://github.com/me/renamed-fork";
+      const { manager } = yield* makeManager({
+        providerScenario: {
+          pullRequest: {
+            number: 123,
+            title: "App PR",
+            url: "https://github.com/acme/app/pull/123",
+            baseRefName: "main",
+            headRefName: "feature/pr-fork",
+            state: "open",
+            isCrossRepository: true,
+            headRepositoryNameWithOwner: head,
+            headRepositoryOwnerLogin: head.split("/")[0]!,
           },
-        });
-        const prepared = yield* preparePullRequestThread(manager, {
-          cwd: repoDir,
-          reference: "https://github.com/acme/app/pull/123",
-          mode: "worktree",
-        });
-        expect(prepared.worktreePath).not.toBeNull();
-      }),
+          repositoryCloneUrls: {
+            ...(known === "renamed fork"
+              ? { "me/renamed-fork": { url, sshUrl: url, forkedFrom: ["acme/app"] } }
+              : {}),
+            // The checkout is the network's root, and the pull request targets a fork of it.
+            ...(known === "shared fork parent"
+              ? {
+                  "me/renamed-fork": { url, sshUrl: url },
+                  "acme/app": {
+                    url: "https://github.com/acme/app",
+                    sshUrl: "https://github.com/acme/app",
+                    forkedFrom: ["me/renamed-fork"],
+                  },
+                }
+              : {}),
+            [head]: { url: headDir, sshUrl: headDir },
+          },
+        },
+      });
+      const prepared = yield* preparePullRequestThread(manager, {
+        cwd: repoDir,
+        reference: "https://github.com/acme/app/pull/123",
+        mode: "worktree",
+      });
+      expect(prepared.worktreePath).not.toBeNull();
+    }),
   );
 
   it.effect("rejects worktree prep when the PR head branch is checked out in the main repo", () =>

@@ -712,7 +712,7 @@ const refuseOptionLikeRefName = (operation: string, cwd: string, refName: string
       )
     : Effect.void;
 
-function sanitizeRemoteName(value: string): string {
+export function sanitizeRemoteName(value: string): string {
   const sanitized = value
     .trim()
     .replace(/[^A-Za-z0-9._-]+/g, "-")

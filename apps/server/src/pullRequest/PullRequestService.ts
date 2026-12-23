@@ -404,10 +404,14 @@ export interface SupportedProject {
   readonly remote: string;
   readonly repositoryKey: string | null;
   /**
-   * Set when the project only lends its host access and is not a checkout of `repository`: every
-   * project on the host, so a renamed repository's checkout is found without reading them again.
+   * Set when `project` only lends its host access and is not a checkout of `repository`: the
+   * project the reference came from, and every project on the host, so a renamed repository's
+   * checkout is found without reading them again.
    */
-  readonly borrowedFrom?: ReadonlyArray<SupportedProject>;
+  readonly borrowed?: {
+    readonly by: OrchestrationProjectShell | undefined;
+    readonly onHost: ReadonlyArray<SupportedProject>;
+  };
   /**
    * Which credential the repository is read with (the provider's `credentialScope`), empty for a
    * provider with one account per host. Repositories with one share a viewer and batched reads.
@@ -1402,7 +1406,8 @@ const make = Effect.gen(function* () {
   // Azure derives organization from the checkout; require the matching repository.
   const requireProject = (ref: PullRequestRef): Effect.Effect<SupportedProject, PullRequestError> =>
     listWorkspaceProjects({ projectId: ref.projectId }).pipe(
-      Effect.flatMap(({ supported }): Effect.Effect<SupportedProject, PullRequestError> => {
+      Effect.flatMap((read): Effect.Effect<SupportedProject, PullRequestError> => {
+        const { supported } = read;
         const own = supported[0];
         const repository = ref.repository.trim();
         const host = ref.host?.trim().toLowerCase();
@@ -1442,10 +1447,6 @@ const make = Effect.gen(function* () {
                 (candidate) =>
                   candidate.repositoryKey === null &&
                   candidate.repository.toLowerCase() === repository.toLowerCase(),
-              ) ??
-              onHost.find(
-                (candidate) =>
-                  candidate.repositoryKey === null && candidate.project.id === ref.projectId,
               ) ??
               onHost.find((candidate) => candidate.repositoryKey === null);
             if (route === undefined) {
@@ -1501,7 +1502,12 @@ const make = Effect.gen(function* () {
               ? Effect.succeed(route)
               : withCredentialScope({
                   ...route,
-                  borrowedFrom: onHost,
+                  borrowed: {
+                    by:
+                      own?.project ??
+                      read.projects.find((candidate) => candidate.id === ref.projectId),
+                    onHost,
+                  },
                   repository,
                   remote: sourceControlDefinitions.repositoryKeyFromRemote(
                     `https://${host}/${repository}`,
@@ -2427,18 +2433,6 @@ const make = Effect.gen(function* () {
     return stack;
   });
 
-  // A renamed repository matches its checkout only under the name in the URL the host answers with.
-  const checkoutProject = (project: SupportedProject, url: string) => {
-    const repository = sourceControlDefinitions
-      .parseChangeRequestUrl(url)
-      ?.link.repository.toLowerCase();
-    return (
-      project.borrowedFrom?.find(
-        (candidate) => candidate.repository.toLowerCase() === repository,
-      ) ?? project
-    ).project;
-  };
-
   const detailUncached: PullRequestService["Service"]["detail"] = (input) =>
     requireProject(input).pipe(
       // This read's answer is held for the detail TTL, so it has to be the host's: a provider's
@@ -2536,15 +2530,6 @@ const make = Effect.gen(function* () {
               ? {}
               : { visibility: changeRequest.visibility }),
           })),
-          Effect.map((detail): PullRequestDetail => {
-            const checkout = checkoutProject(project, detail.url);
-            return {
-              ...detail,
-              projectId: checkout.id,
-              projectTitle: checkout.title,
-              workspaceRoot: checkout.workspaceRoot,
-            };
-          }),
         ),
       ),
     );
@@ -5149,18 +5134,43 @@ const make = Effect.gen(function* () {
   const credentialCached =
     <I extends PullRequestRef, Args extends ReadonlyArray<unknown>, A, E>(
       read: (input: I, ...args: Args) => Effect.Effect<A, E>,
+      finish: (value: A, project: SupportedProject) => A = (value) => value,
     ) =>
     (input: I, ...args: Args) =>
       Effect.gen(function* () {
-        const ref = yield* canonicalRef(input);
+        const { project, ref } = yield* resolveCanonicalRef(input);
         const credential = yield* routingCredential;
         const fingerprint =
           credential?.credentialFingerprint ?? (yield* requireProject(ref)).credentialScope;
-        return yield* read(
+        const value = yield* read(
           fingerprint === "" ? ref : { ...ref, [credentialNamespace]: fingerprint },
           ...args,
         );
+        return finish(value, project);
       });
+
+  // The cached detail names the project it was read through, which every reference to the pull
+  // request shares. Name the renamed repository's checkout, or the reference's own project.
+  const withCheckoutProject = (detail: PullRequestDetail, project: SupportedProject) => {
+    if (project.borrowed === undefined) return detail;
+    const { by, onHost } = project.borrowed;
+    const repository = sourceControlDefinitions
+      .parseChangeRequestUrl(detail.url)
+      ?.link.repository.toLowerCase();
+    const renamed =
+      repository === project.repository.toLowerCase()
+        ? undefined
+        : onHost.find((candidate) => candidate.repository.toLowerCase() === repository);
+    const checkout = renamed?.project ?? by;
+    return checkout === undefined
+      ? detail
+      : {
+          ...detail,
+          projectId: checkout.id,
+          projectTitle: checkout.title,
+          workspaceRoot: checkout.workspaceRoot,
+        };
+  };
 
   // Cache small filename lists even when patches exceed limits, avoiding diff refetches on file expansion.
   const diffFiles = (() => {
@@ -5320,7 +5330,7 @@ const make = Effect.gen(function* () {
     ),
     notifyLinkedThreadsChanged,
     refreshAfterTurn,
-    detail: credentialCached(detail),
+    detail: credentialCached(detail, withCheckoutProject),
     checks: credentialCached((input) => Cache.get(checksCache, refCacheKey(input))),
     pollsChecks: (kind) =>
       registry

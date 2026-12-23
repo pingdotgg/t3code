@@ -107,6 +107,7 @@ import {
   isAliasOfUpstreamHead,
   isNonRepositoryGitStderr,
   parseRemoteFetchUrls,
+  sanitizeRemoteName,
 } from "../vcs/GitVcsDriverCore.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
@@ -476,6 +477,12 @@ function resolveHeadRepositoryNameWithOwner(pullRequest: PullRequestHeadRemoteIn
 function isPullRequestWorktreeLocalBranchName(branch: string): boolean {
   return /^t3code[/-]pr-\d+[/-]/u.test(branch);
 }
+
+// Remotes the providers' own checkouts add under a fixed name instead of the repository's owner.
+const PROVIDER_CHECKOUT_REMOTE_NAMES: Readonly<Record<string, string>> = {
+  gitcafe: "gitcafe",
+  "tanstack-source": "source",
+};
 
 const isCommitSha = (value: string) => /^[0-9a-f]{7,64}$/i.test(value);
 
@@ -4399,6 +4406,7 @@ export const make = Effect.gen(function* () {
   )(function* (
     cwd: string,
     pullRequest: { readonly url: string } & PullRequestHeadRemoteInfo,
+    owner: SourceControlProvider.SourceControlProvider["Service"],
     configured: Effect.Success<ReturnType<typeof readConfiguredRemotes>>,
   ) {
     const link = sourceControlDefinitions.parseChangeRequestUrl(pullRequest.url)?.link;
@@ -4411,22 +4419,33 @@ export const make = Effect.gen(function* () {
       key.toLowerCase().endsWith(`/${from.toLowerCase()}`)
         ? [canonical(`${key.slice(0, -from.length)}${to}`)]
         : [];
-    const base = canonical(baseKey);
     const head = resolveHeadRepositoryNameWithOwner(pullRequest);
     const wanted = new Set([
-      base,
+      canonical(baseKey),
       ...(head === null ? [] : siblingKey(baseKey, link.repository, head)),
     ]);
     const names = (url: string) =>
       wanted.has(canonical(sourceControlDefinitions.repositoryKeyFromRemote(url)));
 
-    // Checking out a PR adds its head repository as a remote named after the owner, so another
-    // remote can be left from a misplaced checkout and does not show what this folder is.
-    const primary = configured.some((remote) => remote.name === "origin")
-      ? "origin"
-      : yield* gitCore.resolvePrimaryRemoteName(cwd).pipe(Effect.orElseSucceed(() => null));
-    const isOwn = (remote: { readonly name: string }) =>
-      remote.name === primary || remote.name === "upstream";
+    const remoteNames = configured.map((remote) => remote.name).toSorted();
+    const primary = remoteNames.includes("origin") ? "origin" : remoteNames[0];
+    // A misplaced checkout can have left a remote for the PR, under a name `ensureRemote` was
+    // given: its repository's owner, or the one a provider's own checkout uses. Such a remote
+    // does not show what this folder is.
+    const addedNames = new Set(
+      [
+        link.repository.split("/")[0],
+        head?.split("/")[0],
+        pullRequest.headRepositoryOwnerLogin,
+        PROVIDER_CHECKOUT_REMOTE_NAMES[owner.kind],
+      ].flatMap((name) => (name ? [sanitizeRemoteName(name).toLowerCase()] : [])),
+    );
+    const isOwn = ({ name }: { readonly name: string }) =>
+      name === primary ||
+      !(
+        addedNames.has(name.toLowerCase()) ||
+        addedNames.has(name.toLowerCase().replace(/-\d+$/, ""))
+      );
     if (configured.some((remote) => isOwn(remote) && names(remote.url))) return;
     // `insteadOf` can hide the repository behind a shorthand, or a forge behind a mirror's URL.
     const expanded = yield* gitCore
@@ -4447,7 +4466,6 @@ export const make = Effect.gen(function* () {
     if (expanded.some((remote) => isOwn(remote) && names(remote.url))) return;
 
     const provider = yield* sourceControlProvider(cwd);
-    const owner = yield* changeRequestProvider(cwd, pullRequest.url);
     const configuredUrl = configured.find((remote) => remote.name === primary)?.url ?? null;
     const expandedUrl = expanded.find((remote) => remote.name === primary)?.url ?? null;
     const isKnownHost =
@@ -4469,14 +4487,27 @@ export const make = Effect.gen(function* () {
         ? Result.succeed(null)
         : yield* provider.getRepositoryCloneUrls({ cwd, repository }).pipe(Effect.result);
     if (Result.isSuccess(found) && found.success !== null) {
-      const { nameWithOwner, forkedFrom, url } = found.success;
-      const own = sourceControlDefinitions.repositoryKeyFromRemote(url);
-      if (
-        wanted.has(canonical(own)) ||
-        forkedFrom?.some((from) => siblingKey(own, nameWithOwner, from).includes(base))
-      ) {
-        return;
-      }
+      const withForkParents = (repo: SourceControlProvider.SourceControlRepositoryLookup) => {
+        const own = sourceControlDefinitions.repositoryKeyFromRemote(repo.url);
+        return [
+          canonical(own),
+          ...(repo.forkedFrom ?? []).flatMap((from) => siblingKey(own, repo.nameWithOwner, from)),
+        ];
+      };
+      const checkout = withForkParents(found.success);
+      if (checkout.some((repo) => wanted.has(repo))) return;
+      // The PR can target a fork of this checkout's repository, or another fork of its parent.
+      const baseFamily = yield* provider
+        .getRepositoryCloneUrls({
+          cwd,
+          repository: link.repository,
+          ...pullRequestHostOptions(pullRequest.url),
+        })
+        .pipe(
+          Effect.map(withForkParents),
+          Effect.orElseSucceed((): ReadonlyArray<string> => []),
+        );
+      if (checkout.some((repo) => baseFamily.includes(repo))) return;
     }
     return yield* new GitManagerError({
       operation: "preparePullRequestThread",
@@ -4555,7 +4586,12 @@ export const make = Effect.gen(function* () {
       );
       const pullRequest = toResolvedPullRequest(pullRequestSummary);
       if (remotes !== null) {
-        yield* ensureCheckoutOfPullRequestRepository(input.cwd, pullRequestSummary, remotes);
+        yield* ensureCheckoutOfPullRequestRepository(
+          input.cwd,
+          pullRequestSummary,
+          provider,
+          remotes,
+        );
       }
 
       if (input.mode === "local") {

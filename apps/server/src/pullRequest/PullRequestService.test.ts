@@ -1541,20 +1541,31 @@ it.effect("routes a hosted reference to another repository through a project on 
   }),
 );
 
-it.effect("names the renamed repository's checkout as the pull request's project", () =>
+it.effect("names the renamed repository's checkout, or the reference's own project", () =>
   Effect.gen(function* () {
+    let repository = "acme/app";
     const service = yield* makeService({
-      projects: ["unrelated", "app", "web"].map((id) =>
-        project({ id, title: id, workspaceRoot: `/${id}`, repository: `acme/${id}` }),
-      ),
+      projects: [
+        ...["unrelated", "app"].map((id) =>
+          project({ id, title: id, workspaceRoot: `/${id}`, repository: `acme/${id}` }),
+        ),
+        project({
+          id: "web",
+          title: "web",
+          workspaceRoot: "/web",
+          repository: "acme/web",
+          provider: SourceControlProviderKind.make("gitlab"),
+          host: "gitlab.com",
+        }),
+      ],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
           getChangeRequest: () =>
-            Effect.succeed({
+            Effect.sync(() => ({
               ...hostedChangeRequest("Body"),
               number: 7,
-              url: "https://github.com/acme/app/pull/7",
-            }),
+              url: `https://github.com/${repository}/pull/7`,
+            })),
         }),
       ],
     });
@@ -1566,6 +1577,17 @@ it.effect("names the renamed repository's checkout as the pull request's project
     });
     assert.strictEqual(detail.projectId, "app");
     assert.strictEqual(detail.workspaceRoot, "/app");
+
+    // `unrelated` lends its access to GitHub, but the thread's own project can be a mirror.
+    repository = "acme/web";
+    const mirrored = yield* service.detail({
+      projectId: "web" as ProjectId,
+      host: "github.com",
+      repository,
+      number: 7,
+    });
+    assert.strictEqual(mirrored.projectId, "web");
+    assert.strictEqual(mirrored.workspaceRoot, "/web");
   }),
 );
 
