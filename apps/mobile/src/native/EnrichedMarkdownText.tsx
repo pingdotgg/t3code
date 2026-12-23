@@ -1,12 +1,5 @@
 import { decodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
-import {
-  markdownForNativeRendering,
-  markdownWithFileEmbeds,
-  markdownForNativeParsing,
-  markdownWithInlineFileLinks,
-  markdownWithTableBreaks,
-  markdownWithTextDirection,
-} from "../lib/markdownDocument";
+import { nativeMarkdown } from "../lib/nativeMarkdownStream";
 import { useGT } from "gt-react-native";
 import { isValidElement, useMemo, useState, type ReactElement, type ReactNode } from "react";
 import { Platform, Share, StyleSheet, useWindowDimensions, View } from "react-native";
@@ -27,6 +20,7 @@ import type { SelectableMarkdownTextProps } from "./SelectableMarkdownText.types
 
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { Menu } from "../components/ui/Menu";
+import { inlineCodeFileLinkRegexFor } from "@t3tools/shared/markdownLinks";
 import { useEnrichedLinkVariants } from "./useEnrichedLinkVariants";
 import { useRetryingImageSource } from "./useRetryingImageSource";
 import * as Dialog from "../components/ui/Dialog";
@@ -36,7 +30,6 @@ import { writeCopiedSelectionComposerContext } from "./selectionCopyComposerCont
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
 import type { HighlightScheme } from "../lib/highlights";
 import {
-  ENRICHED_INLINE_FILE_LINK_REGEX,
   enrichedTextLinkRegex,
   enrichedModelDetails,
   enrichedModelReference,
@@ -101,7 +94,7 @@ function enrichedStyle(
       fontFamily: style.boldFontFamily,
       fontWeight: boldFontWeight,
     },
-    link: { color: style.linkColor, underline: false },
+    link: { color: style.linkColor, underline: true },
     code: {
       fontFamily: monospace,
       color: style.inlineCodeColor,
@@ -270,26 +263,16 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     }),
     [gt],
   );
-  const { markdown, fileHrefs } = useMemo(() => {
-    if (!fileEmbedLabel) {
-      return {
-        markdown: markdownWithTextDirection(
-          markdownForNativeRendering(props.markdown, ENRICHED_INLINE_FILE_LINK_REGEX),
-          mathEnabled,
-        ),
-        fileHrefs: new Set<string>(),
-      };
-    }
-    const content = markdownWithInlineFileLinks(
-      markdownForNativeParsing(props.markdown),
-      ENRICHED_INLINE_FILE_LINK_REGEX,
-    );
-    const files = markdownWithFileEmbeds(content, fileEmbedLabel);
-    return {
-      ...files,
-      markdown: markdownWithTextDirection(markdownWithTableBreaks(files.markdown), mathEnabled),
-    };
-  }, [props.markdown, fileEmbedLabel, mathEnabled]);
+  const { windowsDrivePaths, localFileLinks = true } = props;
+  const { markdown, fileHrefs } = useMemo(
+    () =>
+      nativeMarkdown(props.markdown, {
+        fileLink: localFileLinks ? inlineCodeFileLinkRegexFor(windowsDrivePaths) : undefined,
+        math: mathEnabled,
+        fileEmbedLabel,
+      }),
+    [props.markdown, fileEmbedLabel, mathEnabled, windowsDrivePaths, localFileLinks],
+  );
   const [parsedLinkUrls, setParsedLinkUrls] = useState<ReadonlyArray<string>>([]);
   const onLinksChange = (links: MarkdownLinkOccurrence[]) => {
     const urls = [...new Set(links.map((link) => link.url))];

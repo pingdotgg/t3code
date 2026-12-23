@@ -137,6 +137,28 @@ export function alertForNewlyTerminal(
   return alertForActivityRows(terminalTransitionRows(input));
 }
 
+/**
+ * Without a delivered baseline, only the row that was just published is known to be a new result;
+ * the others may have alerted already.
+ */
+export function alertForFirstResult(
+  input: Omit<TransitionInput, "previousAggregate"> & {
+    readonly nowMs: number;
+    readonly isPublished: (row: RelayAgentActivityAggregateRow) => boolean;
+  },
+): AgentActivityAlert | null {
+  return alertForNewlyTerminal({
+    previousAggregate: { activities: [] },
+    nextAggregate: {
+      ...input.nextAggregate,
+      activities: input.nextAggregate.activities.filter(input.isPublished),
+    },
+    preferences: input.preferences,
+    nowMs: input.nowMs,
+    includeUnobserved: true,
+  });
+}
+
 export function alertForTerminalAggregate(input: {
   readonly aggregate: RelayAgentActivityAggregateState | null;
   readonly preferences: RelayAgentAwarenessPreferences | null;

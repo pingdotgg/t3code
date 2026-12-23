@@ -1,3 +1,4 @@
+import { foldSearchText } from "@t3tools/shared/path";
 import { useLegendListRef } from "~/hooks/useLegendListRef";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { T, useGT } from "gt-react";
@@ -132,7 +133,7 @@ export function FontFamilyPicker({
     const result: string[] = [];
     if (
       defaultFamily.toLowerCase().includes(trimmedQuery) ||
-      defaultLabel.toLowerCase().includes(trimmedQuery)
+      foldSearchText(defaultLabel).includes(foldSearchText(trimmedQuery))
     ) {
       result.push(DEFAULT_FONT_VALUE);
     }

@@ -1,4 +1,4 @@
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { makeAcpContractDriver } from "@t3tools/provider-acp/testing";
 import * as AdapterContract from "@t3tools/provider-testing/adapterContract";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
@@ -10,7 +10,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { AcpRegistrySettings } from "../settings.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
-import { ACP_REGISTRY_PROVIDER, makeAcpRegistryAdapterV2 } from "./adapter.ts";
+import { ACP_REGISTRY_PROVIDER, makeAcpRegistryAdapter } from "./adapter.ts";
 
 const FIXTURE_SETTINGS = Schema.decodeSync(AcpRegistrySettings)({
   enabled: true,
@@ -28,14 +28,14 @@ const stubHttpLayer = Layer.succeed(
 
 const acpRegistryLayer = AcpRegistrySupport.layerFromHost.pipe(Layer.provide(stubHttpLayer));
 
-AdapterContract.suite("AcpRegistryAdapterV2", {
+AdapterContract.suite("AcpRegistryAdapter", {
   ...makeAcpContractDriver({
     driver: ACP_REGISTRY_PROVIDER,
     defaultModel: "default",
     makeAdapter: ({ attach }) =>
       Effect.gen(function* () {
         const selfInvocation = yield* resolveSelfInvocation();
-        return yield* makeAcpRegistryAdapterV2({
+        return yield* makeAcpRegistryAdapter({
           instanceId: ProviderInstanceId.make("acp-registry-contract"),
           settings: FIXTURE_SETTINGS,
           environment: {},

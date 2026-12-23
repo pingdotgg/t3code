@@ -2,7 +2,7 @@ import type {
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadStreamItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
 
 import {
@@ -29,6 +29,9 @@ export interface ThreadStreamState {
   /** Where "Load earlier turns" continues, or null once the whole thread is loaded. */
   readonly historyCursor: string | null;
 }
+
+export const THREAD_SUBSCRIPTION_RETRY_DELAY = "250 millis";
+export const MAX_TEXT_DELTA_RESYNCS = 2;
 
 export const initialThreadStreamState: ThreadStreamState = {
   projection: null,

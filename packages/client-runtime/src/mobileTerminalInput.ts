@@ -1,9 +1,9 @@
+import type { ExecutionEnvironmentPlatformOs } from "@t3tools/contracts/environment";
 import {
   chunkTerminalWrite,
   terminalWritePhase,
-  type ExecutionEnvironmentPlatformOs,
   type TerminalWriteInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/terminal";
 
 export type PendingModifier = "ctrl" | "meta";
 export type HostPlatform = "mac" | "linux" | "windows" | "unknown";
@@ -30,8 +30,12 @@ function applyCtrlModifier(input: string): string {
   if (firstCharacter === "\\") return "\u001c";
   if (firstCharacter === "]") return "\u001d";
   if (firstCharacter === "^") return "\u001e";
-  if (firstCharacter === "_") return "\u001f";
+  if (firstCharacter === "_" || input === "/") return "\u001f";
   if (firstCharacter === "?") return "\u007f";
+  // Terminals send these controls for digits too, such as Ctrl+6 to switch files in Vim.
+  if (/^[2-8]$/.test(input)) {
+    return "\u0000\u001b\u001c\u001d\u001e\u001f\u007f"[Number(input) - 2]!;
+  }
 
   return input;
 }
@@ -103,7 +107,11 @@ export function createTerminalPasteSession(): TerminalPasteSession {
     const chunks = chunkTerminalWrite(data);
     // Ctrl+C or Ctrl+D skips the queue and cancels the input still queued or sending before it.
     const interrupt = !queueSingle && chunks.length === 1 && /[\x03\x04]/.test(data);
-    if (interrupt) interrupts += 1;
+    if (interrupt) {
+      interrupts += 1;
+      // Also drop a paste whose clipboard read is still pending.
+      latestRequest += 1;
+    }
     const generation = interrupts;
     const run = async () => {
       let started = false;

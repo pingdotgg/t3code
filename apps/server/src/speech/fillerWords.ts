@@ -21,12 +21,36 @@ const LANGUAGE_FILLER_WORDS: Readonly<Record<string, readonly string[]>> = {
 };
 
 const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const standalone = (pattern: string) => `(?<![\\p{L}\\p{N}_])(?:${pattern})(?![\\p{L}\\p{N}_])`;
 
+const WORD_CHARACTER = "[\\p{L}\\p{M}\\p{N}_]";
 // Polish pauses must stand alone. A period can also be part of a name such as eee.pl.
-function removePolishHesitations(text: string, cue: string, fillers: string) {
-  const pause = /(?<=^|[\s,])(?:y{3,4}|e{3,4})(?=[\s,]|$|[.?!…;:](?![\p{L}\p{N}_])),?/giu;
-  const pattern = new RegExp(`(${cue})|${fillers},?|${pause.source}`, "giu");
+const POLISH_PAUSE = `(?<=^|[\\s,])(?:y{3,4}|e{3,4})(?=[\\s,]|$|[.?!…;:](?!${WORD_CHARACTER}))`;
+const FILLER_REGEX_CACHE_MAX = 64;
+const fillerRegexCache = new Map<string, RegExp>();
+
+function getFillerPattern(baseLanguage: string | undefined, cuePattern: string | undefined) {
+  const key = `${baseLanguage ?? ""}\0${cuePattern ?? ""}`;
+  let pattern = fillerRegexCache.get(key);
+  if (!pattern) {
+    const words = [
+      ...UNIVERSAL_FILLER_WORDS,
+      ...(baseLanguage ? (LANGUAGE_FILLER_WORDS[baseLanguage] ?? []) : []),
+    ];
+    const fillers = `(?:${words.map(escapeRegex).join("|")})(?!${WORD_CHARACTER})`;
+    const removable =
+      baseLanguage === "pl" ? `(?:${fillers}|${POLISH_PAUSE}),?` : `${fillers}[,.]?`;
+    pattern = new RegExp(
+      `(?<!${WORD_CHARACTER})(?:(${cuePattern || "(?!)"})(?!${WORD_CHARACTER})|${removable})`,
+      "giu",
+    );
+    if (fillerRegexCache.size >= FILLER_REGEX_CACHE_MAX) fillerRegexCache.clear();
+    fillerRegexCache.set(key, pattern);
+  }
+  pattern.lastIndex = 0;
+  return pattern;
+}
+
+function removePolishHesitations(text: string, pattern: RegExp) {
   const ending = /[^\S\r\n]*([.?!…;:]+|$)/uy;
   let result = "";
   let cursor = 0;
@@ -64,17 +88,12 @@ export function removeSpeechFillerWords(
   correctionCue?: string,
 ): string {
   const baseLanguage = language?.split(/[-_]/, 1)[0]?.toLowerCase();
-  const words = [
-    ...UNIVERSAL_FILLER_WORDS,
-    ...(baseLanguage ? (LANGUAGE_FILLER_WORDS[baseLanguage] ?? []) : []),
-  ];
   const cuePattern = correctionCue?.trim().split(/\s+/).map(escapeRegex).join("\\s+");
-  const cue = standalone(cuePattern || "(?!)");
-  const fillers = standalone(words.map(escapeRegex).join("|"));
+  const pattern = getFillerPattern(baseLanguage, cuePattern);
   const filtered =
     baseLanguage === "pl"
-      ? removePolishHesitations(text, cue, fillers)
-      : text.replace(new RegExp(`(${cue})|${fillers}[,.]?`, "giu"), "$1");
+      ? removePolishHesitations(text, pattern)
+      : text.replace(pattern, (_match, cue: string | undefined) => cue ?? "");
   return filtered
     .replace(/[^\S\r\n]{2,}/g, " ")
     .replace(/[^\S\r\n]*([\r\n])[^\S\r\n]*/g, "$1")
