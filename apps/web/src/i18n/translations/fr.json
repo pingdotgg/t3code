@@ -1,4 +1,6 @@
 {
+  "aba00bc39c08e837": ["Déjà ajouté sur ", ["environments"]],
+  "6b938dd7b55e7e27": ["Non disponible sur ", ["environments"]],
   "a412efdadf33bfca": "Ce modèle accepte les fichiers audio. Vous pouvez activer l’audio brut dans les paramètres vocaux.",
   "86e2b95d33827ca8": "Paramètres vocaux",
   "fb3692e31c480e22": "Enregistrer un son",
@@ -192,6 +194,8 @@
   "b1b6544a2908aef6": "Tickets",
   "883cb1fd1467ce6f": "Utilisation",
   "a08fa7fae2c83e8c": "Codex avec votre abonnement ChatGPT",
+  "a1dd2ca7b02c0f85": "ACP Registry",
+  "281495af8cfb8c0b": "Rechercher des agents compatibles avec Agent Client Protocol",
   "a4656c0da1840e7b": [["names"], " nécessite ", ["providerName"], " ", ["version"], " ou une version plus récente, mais le cask Homebrew claude-code ne propose que ", ["latestVersion"], ". Passe au cask claude-code@latest : ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -7956,6 +7960,7 @@
   "26be4b5c77d7d068": "L’ID d’instance doit commencer par une lettre et n’utiliser que des lettres, des chiffres, '-' ou '_'.",
   "1353c99d1abbf66b": ["Une instance nommée '", ["id"], "' existe déjà."],
   "169e08ba80f5ac2b": "Cette session peut afficher les fournisseurs, mais pas modifier leurs paramètres.",
+  "20fb9b2fa519d081": "Déjà ajouté",
   "f2d17df44c89ca5c": [["provider"], " n’est pas installé. Vous pourrez l’installer en vous connectant."],
   "6f09460a39aa7994": "Les informations utilisent un secret d’un autre environnement. Ajoutez le fournisseur ici séparément.",
   "b32fc56bbecf4451": ["Espace de travail ", ["provider"]],
@@ -7971,6 +7976,7 @@
   "c269e209043238c5": "Afficher plus",
   "f26ff5861e819ae9": "Plus de fournisseurs",
   "b52d5696e3dd83ca": "Saisir manuellement",
+  "89f5fbe6118a6737": "Un ID du registre ou une commande de l’environnement",
   "c3f9fa259cdecbbd": ["Exécuter un exécutable ACP installé sur ", ["environment"], "."],
   "75f79257fbe9b637": "Saisissez un ID du registre officiel et, si besoin, un exécutable local ou un remplacement d’authentification.",
   "27fc1a3908e0c7bd": ["Ouvrir la documentation de ", ["name"], " (", ["id"], ")"],

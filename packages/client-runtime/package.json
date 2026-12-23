@@ -36,6 +36,7 @@
     "./typed-text": "./src/typedText.ts",
     "./tools-settings": "./src/toolsSettings.ts",
     "./tools-matrix": "./src/toolsMatrix.ts",
+    "./acp-agents": "./src/acpAgents.ts",
     "./environment-form": "./src/environmentForm.ts",
     "./environment-matrix": "./src/environmentMatrix.ts",
     "./workflows": "./src/workflows.ts",

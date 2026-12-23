@@ -41,7 +41,9 @@ import { ProjectScreen, ProjectsScreen } from "./ProjectsScreen.tsx";
 import {
   AddProviderScreen,
   AddProviderEnvironmentsScreen,
+  AddProviderAgentScreen,
   AddProviderDetailsScreen,
+  AddProviderVariableScreen,
   AddProviderSecretScreen,
   AddProviderSignInScreen,
 } from "./AddProviderScreens.tsx";
@@ -267,6 +269,16 @@ export function SettingsTab() {
         name="AddProviderEnvironments"
         component={AddProviderEnvironmentsScreen}
         options={{ title: m(msg("Where to add it")) }}
+      />
+      <SettingsStack.Screen
+        name="AddProviderAgent"
+        component={AddProviderAgentScreen}
+        options={{ title: m(msg("Choose an agent")) }}
+      />
+      <SettingsStack.Screen
+        name="AddProviderVariable"
+        component={AddProviderVariableScreen}
+        options={{ title: m(msg("Environment variable")) }}
       />
       <SettingsStack.Screen
         name="AddProviderDetails"

@@ -145,6 +145,13 @@ export async function saveAddProvider(
         // A failure's cause can hold what was typed, so it's shown and not logged.
         { reportFailure: false, reportDefect: false },
       ),
+    (environmentId, agentId) =>
+      runAtomCommand(
+        appAtomRegistry,
+        serverEnvironment.prepareAcpRegistryAgent,
+        { environmentId, input: { agentId } },
+        { reportFailure: false, reportDefect: false },
+      ),
   );
   if (read(id) === null) {
     // The sheet that would say so was closed meanwhile.

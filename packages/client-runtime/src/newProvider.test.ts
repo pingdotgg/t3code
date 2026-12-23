@@ -1,17 +1,30 @@
+import type { AcpRegistrySearchAgent } from "@t3tools/contracts/acpRegistry";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   ProviderDriverKind,
   type ProviderInstanceConfig,
+  ProviderInstanceId,
 } from "@t3tools/contracts/providerInstance";
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import * as Cause from "effect/Cause";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import { settleFormSave, startFormSave } from "./environmentForm.ts";
 import {
+  addProviderTo,
+  chooseAcpAgent,
   chooseNewProvider,
+  newProviderOptions,
   hasNewProviderInput,
+  newProviderAwaitsSignIn,
   newProviderSecret,
+  newProviderSignIn,
+  newProviderVariable,
+  updateNewProviderVariable,
   updateNewProviderSecret,
   type NewProviderForm,
   newProviderForm,
@@ -74,6 +87,54 @@ describe("new provider", () => {
     });
   });
 
+  it("adds an agent only where its download worked", async () => {
+    const mac = environment("mac");
+    const mini = environment("mini");
+    const [registry] = newProviderOptions([mac, mini]).agents;
+    let form = chooseNewProvider(newProviderForm([mac, mini]), registry!, uuid);
+    form = toggleNewProviderEnvironment(form, mac.environmentId);
+    form = toggleNewProviderEnvironment(form, mini.environmentId);
+    form = chooseAcpAgent(form, {
+      id: "devin",
+      name: "Devin",
+      icon: null,
+    } as AcpRegistrySearchAgent);
+    const { sent } = view(form, mac, mini);
+    const created: string[] = [];
+    const outcome = await addProviderTo(
+      [mac, mini],
+      sent!,
+      () => ({}),
+      async (id) => {
+        created.push(id);
+        return AsyncResult.success(null);
+      },
+      async (id, agentId) =>
+        id === "mini" && agentId === "devin"
+          ? AsyncResult.failure(Cause.fail(new Error("No build for this machine.")))
+          : AsyncResult.success(null),
+    );
+    expect(created).toEqual(["mac"]);
+    expect(
+      outcome.failed.map(({ environment: { label }, reason }) => [label, reason(mSource)]),
+    ).toEqual([["mini", "No build for this machine."]]);
+    expect(sent).toMatchObject({
+      instanceId: "acpRegistry_devin",
+      instance: { displayName: "Devin" },
+    });
+
+    // Where it already is, there is nothing to add, so the rest is not held up.
+    const has = environment("mini", { other: sent!.instance });
+    expect(view(form, mac, has).targets).toMatchObject({ chosen: [{ label: "mac" }], waiting: [] });
+    const choice = settleFormSave(form.choice, sent!, new Set(), outcome, sameSentProvider);
+    form = chooseAcpAgent({ ...form, choice }, {
+      id: "amp",
+      name: "Amp",
+      icon: null,
+    } as AcpRegistrySearchAgent);
+    expect(view(form, mac, mini).sent).toMatchObject({ instance: { config: { agentId: "amp" } } });
+  });
+
   it("keeps a secret as typed, and drops a reference once the environments change", () => {
     const mac = environment("mac");
     const openCode = {
@@ -118,6 +179,50 @@ describe("new provider", () => {
     );
     form = toggleNewProviderEnvironment({ ...form, choice }, mini.environmentId);
     expect(view(form, mac, mini).targets).toMatchObject({ chosen: [], stuck: true });
+  });
+
+  it("keeps a command's variables as typed and sends them once they are right", () => {
+    const mac = environment("mac");
+    const [, manual] = newProviderOptions([mac]).agents;
+    let form = chooseNewProvider(newProviderForm([mac]), manual!, uuid);
+    form = updateNewProvider(form, { label: "Dash", config: { source: "local" } });
+    expect(view(form, mac).problems).toEqual(["config.commandPath"]);
+    form = updateNewProvider(form, { config: { source: "local", commandPath: "dsh" } });
+    const { id, form: blank } = newProviderVariable();
+    form = updateNewProviderVariable(form, id, blank);
+    expect(view(form, mac)).toMatchObject({ problems: [], listedVariables: [] });
+    const value = { sourceId: null, text: "typed" };
+    form = updateNewProviderVariable(form, id, { ...blank, name: "NOT A NAME", value });
+    expect(view(form, mac)).toMatchObject({ sent: null, problems: ["variables"] });
+    form = updateNewProviderVariable(form, id, { ...blank, name: "API_KEY", value });
+    expect(view(form, mac).sent?.instance).toMatchObject({
+      displayName: "Dash",
+      environment: [{ name: "API_KEY", value: "typed", sensitive: true }],
+    });
+  });
+
+  it("shows why an added agent can't run, and offers a sign-in only where there is one", () => {
+    const sent = { instanceId: ProviderInstanceId.make("acpRegistry_true"), instance: {} as never };
+    const agent = {
+      instanceId: sent.instanceId,
+      driver: "acpRegistry",
+      enabled: true,
+      installed: true,
+      status: "warning",
+      auth: { status: "unknown" },
+      message: "The ACP agent could not create a test session.",
+      setup: { canInstall: false, canAuthenticate: false },
+    } as unknown as ServerProvider;
+    expect(newProviderSignIn({ providers: [agent] }, sent)).toEqual({
+      account: null,
+      status: { tone: "warning", title: "Needs attention", detail: agent.message },
+    });
+    expect(newProviderAwaitsSignIn([{ providers: [agent] }], sent)).toBe(false);
+    const signsIn = { ...agent, setup: { canInstall: false, canAuthenticate: true } };
+    expect(newProviderSignIn({ providers: [signsIn] }, sent)).toMatchObject({
+      account: signsIn,
+      status: { detail: agent.message },
+    });
   });
 
   it("retries only what is missing with the same ID, and counts a write whose reply was lost", () => {

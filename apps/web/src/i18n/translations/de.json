@@ -1,4 +1,6 @@
 {
+  "aba00bc39c08e837": ["Bereits hinzugefügt auf ", ["environments"]],
+  "6b938dd7b55e7e27": ["Nicht verfügbar auf ", ["environments"]],
   "a412efdadf33bfca": "Dieses Modell unterstützt Audio. Du kannst Originalaudio in den Spracheinstellungen aktivieren.",
   "86e2b95d33827ca8": "Spracheinstellungen",
   "fb3692e31c480e22": "Audio aufnehmen",
@@ -192,6 +194,8 @@
   "b1b6544a2908aef6": "Issues",
   "883cb1fd1467ce6f": "Nutzung",
   "a08fa7fae2c83e8c": "Codex mit deinem ChatGPT-Abo",
+  "a1dd2ca7b02c0f85": "ACP Registry",
+  "281495af8cfb8c0b": "Agenten suchen, die das Agent Client Protocol unterstützen",
   "a4656c0da1840e7b": [["names"], " erfordert ", ["providerName"], " ", ["version"], " oder neuer, aber der Homebrew-Cask claude-code hat nur ", ["latestVersion"], ". Wechsle zum Cask claude-code@latest: ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -8145,6 +8149,7 @@
   "26be4b5c77d7d068": "Die Instanz-ID muss mit einem Buchstaben beginnen und darf nur Buchstaben, Ziffern, '-' oder '_' enthalten.",
   "1353c99d1abbf66b": ["Eine Instanz namens '", ["id"], "' existiert bereits."],
   "169e08ba80f5ac2b": "Diese Sitzung kann Anbieter anzeigen, aber ihre Einstellungen nicht ändern.",
+  "20fb9b2fa519d081": "Bereits hinzugefügt",
   "f2d17df44c89ca5c": [["provider"], " ist nicht installiert. Du kannst es beim Anmelden installieren."],
   "6f09460a39aa7994": "Die Angaben verwenden ein Secret einer anderen Umgebung. Füge den Anbieter hier separat hinzu.",
   "b32fc56bbecf4451": [["provider"], "-Workspace"],
@@ -8160,6 +8165,7 @@
   "c269e209043238c5": "Mehr anzeigen",
   "f26ff5861e819ae9": "Weitere Anbieter",
   "b52d5696e3dd83ca": "Manuell eingeben",
+  "89f5fbe6118a6737": "Eine Registry-ID oder ein Befehl in der Umgebung",
   "c3f9fa259cdecbbd": ["Eine installierte ACP-Programmdatei auf ", ["environment"], " ausführen."],
   "75f79257fbe9b637": "Gib eine offizielle Registry-ID und ggf. eine lokale Programmdatei oder Auth-Überschreibung ein.",
   "27fc1a3908e0c7bd": ["Dokumentation für ", ["name"], " (", ["id"], ") öffnen"],

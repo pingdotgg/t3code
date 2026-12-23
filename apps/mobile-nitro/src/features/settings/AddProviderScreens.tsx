@@ -5,8 +5,13 @@ import {
 } from "@t3tools/client-runtime/environment-form";
 import {
   applyNewProviderInstance,
+  chooseAcpAgent,
   chooseNewProvider,
+  updateNewProviderArguments,
   newProviderCloseQuestion,
+  newProviderVariable,
+  newProviderVariablePage,
+  updateNewProviderVariable,
   hasSignedInAccount,
   MULTIPLE_ACCOUNTS_FAQ_URL,
   type NewProviderOption,
@@ -25,16 +30,25 @@ import {
   updateNewProviderText,
 } from "@t3tools/client-runtime/new-provider";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
+import { acpAgentChoices, acpAgentSearchKey } from "@t3tools/client-runtime/acp-agents";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
-import { type ComponentProps, type ReactNode, useEffect, useEffectEvent, useState } from "react";
+import {
+  type ComponentProps,
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { openUrl, randomUUID } from "../../platform/native.ts";
 import type { SettingsRoutes } from "../../routes.ts";
-import { GroupedSection } from "../../ui/Grouped.tsx";
+import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { useTheme } from "../../ui/theme.ts";
 import { dismissKeyboard } from "../../ui/uikit.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import {
@@ -50,9 +64,9 @@ import { ActionRow, ChoiceRow, FieldRow, Note, SettingsPage, TextBlock } from ".
 import { MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { MACHINE_SYMBOLS } from "./EnvironmentRows.tsx";
 import { footerOf, providerConfigSections } from "./ProviderFields.tsx";
-import { useProviderAccounts } from "./providers.ts";
+import { acpAgentSearchAtom, useProviderAccounts } from "./providers.ts";
 import { AccentSwatches } from "./ProviderScreen.tsx";
-import { secretValueSections } from "./ProviderSecretScreens.tsx";
+import { providerVariableSections, secretValueSections } from "./ProviderSecretScreens.tsx";
 import { ProviderAccount } from "./ProvidersScreen.tsx";
 
 // Lets the sheet slide away before the new account's page is pushed under it.
@@ -125,19 +139,25 @@ function ProviderChoices({ id, form, view, environments, saving, change }: Edito
     void askToCloseAddProvider(id, pages, question, view?.title ?? "", m);
   });
   useEffect(() => navigation.addListener("beforeRemove", () => leave()), [navigation]);
-  const { featured, more } = newProviderOptions(environments);
+  const { featured, more, agents } = newProviderOptions(environments);
   const row = (option: NewProviderOption) => (
     <MatrixListRow
       key={option.key}
       leading={<ProviderIcon driver={option.driverKind} size={22} />}
-      title={option.label}
+      title={m(option.label)}
       note={option.note === undefined ? null : { tone: "muted", text: m(option.note) }}
       {...(option.badgeLabel ? { value: option.badgeLabel } : {})}
       chevron
       disabled={saving}
       onPress={() => {
         change((form) => chooseNewProvider(form, option, randomUUID, m));
-        navigation.push(environments.length > 1 ? "AddProviderEnvironments" : "AddProviderDetails");
+        navigation.push(
+          environments.length > 1
+            ? "AddProviderEnvironments"
+            : option.searches
+              ? "AddProviderAgent"
+              : "AddProviderDetails",
+        );
       }}
     />
   );
@@ -149,6 +169,11 @@ function ProviderChoices({ id, form, view, environments, saving, change }: Edito
       {more.length === 0 ? null : (
         <GroupedSection key="more" separated title={m(msg("More providers"))}>
           {more.map(row)}
+        </GroupedSection>
+      )}
+      {agents.length === 0 ? null : (
+        <GroupedSection key="agents" separated title={m(msg("Other agents"))}>
+          {agents.map(row)}
         </GroupedSection>
       )}
     </SheetPage>
@@ -168,7 +193,8 @@ export function AddProviderEnvironmentsScreen() {
         label: m(msg("Next")),
         forward: true,
         disabled: !view.targets.listed.some(({ picked }) => picked),
-        onPress: () => navigation.push("AddProviderDetails"),
+        onPress: () =>
+          navigation.push(view.option.searches ? "AddProviderAgent" : "AddProviderDetails"),
       }}
     >
       <EnvironmentChoices key="environments" {...editor} view={view} />
@@ -210,6 +236,80 @@ function EnvironmentChoices({ view, form, saving, change }: StepProps) {
   );
 }
 
+/** Searches the ACP Registry for what runs on the chosen environments. */
+export function AddProviderAgentScreen() {
+  const editor = useAddProvider();
+  return editor === null || editor.view === null ? (
+    <Closing />
+  ) : (
+    <AgentChoices {...editor} view={editor.view} />
+  );
+}
+
+function AgentChoices({ view, saving, change }: StepProps) {
+  const m = useMessages();
+  const navigation = useSettingsNavigation();
+  const [query, setQuery] = useState("");
+  const typing = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(typing.current), []);
+  const search = (text: string) => {
+    clearTimeout(typing.current);
+    typing.current = setTimeout(() => setQuery(text), 300);
+  };
+  const online = view.searched.filter(({ config }) => config !== null);
+  const searches = useAtomValue(acpAgentSearchAtom(acpAgentSearchKey(online, query)));
+  const { choices, more, pending, problem } = acpAgentChoices(searches, online, m);
+  return (
+    <SheetPage title={m(msg("Choose an agent"))}>
+      {/* The bar's own search field is emptied by the system when a page is pushed over it. */}
+      <GroupedSection key="search">
+        <FieldRow
+          placeholder={m(msg("Search agents…"))}
+          defaultValue={query}
+          verbatim
+          onChange={search}
+        />
+      </GroupedSection>
+      <GroupedSection
+        key="agents"
+        separated
+        problem={problem ?? undefined}
+        {...footerOf(more ? m(msg("Search to see more agents.")) : undefined)}
+      >
+        {choices.map(({ agent, note, added }) => (
+          <MatrixListRow
+            key={agent.id}
+            leading={<ProviderIcon driver="acpRegistry" iconUrl={agent.icon} size={22} />}
+            title={agent.name}
+            note={{ tone: "muted", text: note === null ? agent.description : m(note) }}
+            {...(added ? { value: m(msg("Added")) } : {})}
+            disabled={added || saving}
+            chevron={!added}
+            onPress={() => {
+              dismissKeyboard();
+              change((form) => chooseAcpAgent(form, agent));
+              navigation.push("AddProviderDetails");
+            }}
+          />
+        ))}
+        {choices.length > 0 || problem !== null ? null : (
+          <MatrixListRow
+            key="empty"
+            dimmed
+            title={
+              online.length === 0
+                ? m(msg("None of these environments is connected. What you entered is kept."))
+                : pending
+                  ? m(msg("Searching the registry..."))
+                  : m(msg("No compatible agents found"))
+            }
+          />
+        )}
+      </GroupedSection>
+    </SheetPage>
+  );
+}
+
 export function AddProviderDetailsScreen() {
   const m = useMessages();
   const editor = useAddProvider();
@@ -217,7 +317,7 @@ export function AddProviderDetailsScreen() {
   const { view } = editor;
   if (view.description === undefined) {
     return (
-      <SheetPage title={view.option.label}>
+      <SheetPage title={view.title}>
         <Note key="gone">
           {view.several
             ? m(msg("None of these environments is connected. What you entered is kept."))
@@ -232,10 +332,11 @@ export function AddProviderDetailsScreen() {
 function ProviderDetails(
   props: StepProps & { readonly description: NonNullable<NewProviderView["description"]> },
 ) {
+  const theme = useTheme();
   const m = useMessages();
   const navigation = useSettingsNavigation();
   const { id, view, form, saving, change, description } = props;
-  const { option, chatGpt, provider, draft, targets, texts, several, sent } = view;
+  const { chatGpt, provider, draft, targets, texts, several, sent } = view;
   const { fixed } = targets;
   const [scrollTo, setScrollTo] = useState<{ readonly key: string } | null>(null);
   // The inputs keep their own text, so one is mounted again when something else changes its value,
@@ -285,6 +386,7 @@ function ProviderDetails(
     else setScrollTo({ key: several ? "environments" : "accentColor" });
   };
 
+  const agentUrl = view.agent?.website || view.agent?.repository || null;
   const sections: ReadonlyArray<ReactNode> = [
     several && (fixed || environmentProblem !== undefined) ? (
       <EnvironmentChoices key="environments" {...props} />
@@ -307,6 +409,17 @@ function ProviderDetails(
           ? m(msg("To use an account that is already signed in, enter its config folder below."))
           : undefined,
         chatGpt ? m(msg("T3 Code downloads and manages Codex for you.")) : undefined,
+        !view.downloads || fixed
+          ? undefined
+          : view.picked.length === 1
+            ? m(
+                msg`Adding it downloads the agent onto ${{ environment: view.picked[0]!.label }}, which can take a few minutes.`,
+              )
+            : m(
+                msg(
+                  "Adding it downloads the agent onto each environment you chose, which can take a few minutes.",
+                ),
+              ),
       )}
     >
       <FieldRow
@@ -343,6 +456,15 @@ function ProviderDetails(
             />,
           ]}
     </GroupedSection>,
+    agentUrl === null ? null : (
+      <GroupedSection key="about">
+        <ActionRow
+          icon="globe"
+          title={m(msg`About ${{ name: view.title }}`)}
+          onPress={() => openUrl(agentUrl)}
+        />
+      </GroupedSection>
+    ),
     hasSignedInAccount(view.picked, draft.driver) ? (
       <GroupedSection key="accounts">
         <TextBlock
@@ -376,28 +498,70 @@ function ProviderDetails(
               }
             />
           </GroupedSection>,
-          ...providerConfigSections(m, {
-            description,
-            locked: fixed,
-            disabled: fixed,
-            draft: texts,
-            problems: new Set(
-              [...problems].filter((problem) => problem !== "id" && problem !== "name"),
-            ),
-            onOpenSecret: (setting) =>
-              navigation.push("AddProviderSecret", { settingId: setting.id }),
-            onChangeText: (field, text) =>
-              change((current) =>
-                updateNewProviderText(current, description.instance, field, text),
-              ),
-            onChangeArguments: () => {},
-            onApply: (next) => change((current) => applyNewProviderInstance(current, next)),
-          }),
+          ...(!view.hasOwnSettings
+            ? []
+            : providerConfigSections(m, {
+                description,
+                locked: fixed,
+                disabled: fixed,
+                draft: texts,
+                problems: new Set(
+                  [...problems].filter(
+                    (problem) => problem !== "id" && problem !== "name" && problem !== "variables",
+                  ),
+                ),
+                onOpenSecret: (setting) =>
+                  navigation.push("AddProviderSecret", { settingId: setting.id }),
+                onChangeText: (field, text) =>
+                  change((current) =>
+                    updateNewProviderText(current, description.instance, field, text),
+                  ),
+                onChangeArguments: (rows) =>
+                  change((current) =>
+                    updateNewProviderArguments(current, description.instance, rows),
+                  ),
+                onApply: (next) => change((current) => applyNewProviderInstance(current, next)),
+              })),
+          view.takesVariables ? (
+            <GroupedSection
+              key="variables"
+              separated
+              title={m(msg("Environment variables"))}
+              problem={form.attempted ? [...view.variableProblems.values()][0] : undefined}
+              footer={m(
+                msg("Sensitive values are stored separately and never returned to the app."),
+              )}
+            >
+              {view.listedVariables.map(({ id: variableId, form: typed }) => (
+                <GroupedRow
+                  key={variableId}
+                  title={typed.name.trim() || m(msg("Unnamed"))}
+                  detail={typed.sensitive ? m(msg("Secret")) : typed.value.text}
+                  chevron
+                  disabled={fixed}
+                  {...(form.attempted && view.variableProblems.has(variableId)
+                    ? { tint: theme.danger }
+                    : {})}
+                  onPress={() => navigation.push("AddProviderVariable", { variableId })}
+                />
+              ))}
+              <ActionRow
+                icon="plus"
+                title={m(msg("Add variable"))}
+                disabled={fixed}
+                onPress={() => {
+                  const added = newProviderVariable();
+                  change((current) => updateNewProviderVariable(current, added.id, added.form));
+                  navigation.push("AddProviderVariable", { variableId: added.id });
+                }}
+              />
+            </GroupedSection>
+          ) : null,
         ]),
   ];
   return (
     <SheetPage
-      title={option.label}
+      title={view.title}
       scrollTo={scrollTo}
       confirm={{
         label: targets.complete
@@ -463,6 +627,76 @@ function SecretForm({
   );
 }
 
+export function AddProviderVariableScreen() {
+  const m = useMessages();
+  const { variableId } = useRoute().params as SettingsRoutes["AddProviderVariable"];
+  const editor = useAddProvider();
+  const variable =
+    editor === null || editor.view === null
+      ? null
+      : newProviderVariablePage(editor.view, variableId, m);
+  return editor === null || variable === null ? (
+    <Closing />
+  ) : (
+    <VariableForm {...editor} id={variableId} variable={variable} />
+  );
+}
+
+function VariableForm({
+  id,
+  variable,
+  form,
+  change,
+}: Pick<Editor, "form" | "change"> & {
+  readonly id: number;
+  readonly variable: NonNullable<ReturnType<typeof newProviderVariablePage>>;
+}) {
+  const m = useMessages();
+  const navigation = useSettingsNavigation();
+  const [checked, setChecked] = useState(false);
+  const { problem, sources } = variable;
+  return (
+    <SheetPage
+      title={m(msg("Environment variable"))}
+      confirm={{
+        label: m(msg("Done")),
+        onPress: () => {
+          dismissKeyboard();
+          if (problem === undefined) navigation.goBack();
+          else setChecked(true);
+        },
+      }}
+    >
+      {[
+        ...providerVariableSections(m, {
+          original: null,
+          form: variable.form,
+          sources,
+          problem: checked || form.attempted ? problem : undefined,
+          saving: false,
+          onChange: (patch) => {
+            setChecked(false);
+            change((current) =>
+              updateNewProviderVariable(current, id, { ...variable.form, ...patch }),
+            );
+          },
+        }),
+        <GroupedSection key="remove">
+          <ActionRow
+            icon="trash"
+            destructive
+            title={m(msg("Remove variable"))}
+            onPress={() => {
+              navigation.goBack();
+              change((current) => updateNewProviderVariable(current, id, null));
+            }}
+          />
+        </GroupedSection>,
+      ]}
+    </SheetPage>
+  );
+}
+
 /** Signing in to the new account on each environment, which can also wait for its own page. */
 export function AddProviderSignInScreen() {
   const m = useMessages();
@@ -481,24 +715,28 @@ export function AddProviderSignInScreen() {
   return (
     <SheetPage title={m(msg("Sign in"))} confirm={{ label: m(msg("Done")), onPress: finish }}>
       {[
-        ...added.map(({ environmentId, label, providers }) => {
-          const step = newProviderSignIn({ providers }, sent, m);
-          return step.kind === "account" ? (
-            <ProviderAccount
-              key={environmentId}
-              environmentId={environmentId}
-              environmentLabel={label}
-              {...(several ? { title: label } : {})}
-              provider={step.provider}
-            />
-          ) : (
-            <GroupedSection key={environmentId} {...(several ? { title: label } : {})}>
-              <MatrixListRow
-                title={step.title}
-                note={step.detail === null ? null : { tone: "muted", text: step.detail }}
+        ...added.flatMap(({ environmentId, label, providers }) => {
+          const { account, status } = newProviderSignIn({ providers }, sent, m);
+          const title = several ? { title: label } : {};
+          return [
+            status === null ? null : (
+              <GroupedSection key={`${environmentId}:status`} {...title}>
+                <MatrixListRow
+                  title={status.title}
+                  note={status.detail === null ? null : { tone: status.tone, text: status.detail }}
+                />
+              </GroupedSection>
+            ),
+            account === null ? null : (
+              <ProviderAccount
+                key={environmentId}
+                environmentId={environmentId}
+                environmentLabel={label}
+                {...(status === null ? title : {})}
+                provider={account}
               />
-            </GroupedSection>
-          );
+            ),
+          ];
         }),
         newProviderAwaitsSignIn(added, sent) ? (
           <Note key="later">{m(msg("You can also sign in later from the provider's page."))}</Note>

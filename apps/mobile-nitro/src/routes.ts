@@ -366,8 +366,10 @@ export type SettingsRoutes = {
   /** The Add provider sheet and its pages, on the form `startAddProvider` made. */
   AddProvider: undefined;
   AddProviderEnvironments: undefined;
+  AddProviderAgent: undefined;
   AddProviderDetails: undefined;
   AddProviderSecret: { readonly settingId: string };
+  AddProviderVariable: { readonly variableId: number };
   AddProviderSignIn: undefined;
   ServerSettings: { readonly page: ServerSettingsPage };
   SourceControlProvider: {

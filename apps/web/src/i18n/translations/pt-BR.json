@@ -1,4 +1,6 @@
 {
+  "aba00bc39c08e837": ["Já adicionado em ", ["environments"]],
+  "6b938dd7b55e7e27": ["Não disponível em ", ["environments"]],
   "a412efdadf33bfca": "Este modelo aceita áudio. Você pode ativar o áudio original nas configurações de voz.",
   "86e2b95d33827ca8": "Configurações de voz",
   "fb3692e31c480e22": "Gravar áudio",
@@ -192,6 +194,8 @@
   "b1b6544a2908aef6": "Issues",
   "883cb1fd1467ce6f": "Uso",
   "a08fa7fae2c83e8c": "Codex com sua assinatura do ChatGPT",
+  "a1dd2ca7b02c0f85": "ACP Registry",
+  "281495af8cfb8c0b": "Pesquise agentes compatíveis com o Agent Client Protocol",
   "a4656c0da1840e7b": ["Usar ", ["names"], " requer ", ["providerName"], " ", ["version"], " ou mais recente, mas o cask claude-code do Homebrew só tem ", ["latestVersion"], ". Mude para o cask claude-code@latest: ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -7865,6 +7869,7 @@
   "26be4b5c77d7d068": "O ID da instância precisa começar com uma letra e usar só letras, dígitos, '-' ou '_'.",
   "1353c99d1abbf66b": ["Já existe uma instância chamada '", ["id"], "'."],
   "169e08ba80f5ac2b": "Esta sessão pode ver os provedores, mas não pode alterar as configurações deles.",
+  "20fb9b2fa519d081": "Já adicionado",
   "f2d17df44c89ca5c": [["provider"], " não está instalado. Você pode instalá-lo ao entrar."],
   "6f09460a39aa7994": "Os detalhes usam um segredo de outro ambiente. Adicione o provedor aqui separadamente.",
   "b32fc56bbecf4451": ["Workspace do ", ["provider"]],
@@ -7880,6 +7885,7 @@
   "c269e209043238c5": "Mostrar mais",
   "f26ff5861e819ae9": "Mais provedores",
   "b52d5696e3dd83ca": "Informar manualmente",
+  "89f5fbe6118a6737": "Um ID do registro ou um comando do ambiente",
   "c3f9fa259cdecbbd": ["Execute um executável ACP instalado em ", ["environment"], "."],
   "75f79257fbe9b637": "Informe um ID oficial do registro e qualquer substituição local de executável ou autenticação.",
   "27fc1a3908e0c7bd": ["Abrir a documentação de ", ["name"], " (", ["id"], ")"],

@@ -1,3 +1,4 @@
+import type { AcpRegistrySearchAgent } from "@t3tools/contracts/acpRegistry";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath, type ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import {
@@ -15,6 +16,11 @@ import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 import { type M, mSource, msg, type Msg } from "gt-i18n";
 
 import {
+  acpAgentToPrepare,
+  acpRegistryAgentConfig,
+  isConfiguredAcpRegistryAgent,
+} from "./acpAgents.ts";
+import {
   type EnvironmentFormChoice,
   environmentFormChoice,
   environmentFormTargets,
@@ -28,8 +34,10 @@ import {
   EMPTY_PROVIDER_DRAFT,
   hasProviderDraft,
   providerDraftProblems,
+  type ProviderArgumentRow,
   type ProviderInstanceDraft,
   type ProviderTextId,
+  withProviderDraftArguments,
   withProviderDraftText,
 } from "./providerInstanceDraft.ts";
 import { deriveAvailableInstanceId, deriveInstanceId } from "./providerInstanceIds.ts";
@@ -38,13 +46,17 @@ import {
   describeProviderInstance,
   managedInstanceLocks,
   managedProviderEnableDenial,
+  readProviderConfigText,
   type ProviderInstanceDescription,
 } from "./providerInstanceSettings.ts";
 import {
   providerSecretDraft,
   type ProviderSecretSetting,
   providerSecretSettings,
+  type ProviderVariableForm,
+  providerVariableForm,
   settleProviderSecret,
+  settleProviderVariable,
 } from "./providerSecretForms.ts";
 import { deriveProviderSettingsFields } from "./providerSettingsForm.ts";
 import { getProviderSummary } from "./providerStatus.ts";
@@ -67,9 +79,12 @@ const CODEX_DRIVER = ProviderDriverKind.make("codex");
 /** What Add provider lists on mobile. */
 export interface NewProviderOption extends Pick<
   ProviderClientDefinition,
-  "driverKind" | "label" | "badgeLabel"
+  "driverKind" | "badgeLabel"
 > {
   readonly key: string;
+  readonly label: string | Msg;
+  /** An agent is searched for before the details. */
+  readonly searches?: true;
   readonly note?: Msg | string;
 }
 
@@ -87,8 +102,29 @@ const CHATGPT_OPTION: NewProviderOption = {
 export const NEW_PROVIDER_DEFINITIONS: ReadonlyArray<ProviderClientDefinition> =
   providerClients.definitions.filter(({ driverKind }) => driverKind !== ACP_REGISTRY_DRIVER);
 
+const ACP_AGENT_KEY = "acp";
+const ACP_MANUAL_KEY = "acp-manual";
+
+const ACP_OPTIONS: ReadonlyArray<NewProviderOption> = [
+  {
+    key: ACP_AGENT_KEY,
+    driverKind: ProviderDriverKind.make(ACP_REGISTRY_DRIVER),
+    label: msg("ACP Registry"),
+    searches: true,
+    note: msg("Search agents that speak the Agent Client Protocol"),
+  },
+  {
+    key: ACP_MANUAL_KEY,
+    driverKind: ProviderDriverKind.make(ACP_REGISTRY_DRIVER),
+    label: msg("Enter manually"),
+    note: msg("A registry ID, or a command on the environment"),
+  },
+];
+
 /** What the user chose for a provider that isn't added yet. */
 export interface NewProviderDraft {
+  /** The registry agent that was picked, for the ACP Registry option. */
+  readonly agent?: AcpRegistrySearchAgent;
   /** The ID of a new ChatGPT account, which has a name and no other details. */
   readonly chatGptId?: ProviderInstanceId;
   readonly driver: ProviderDriverKind;
@@ -111,7 +147,9 @@ const newProviderDraft = (
   label:
     option.key === CHATGPT_KEY
       ? resolve(msg({ context: "default name for a ChatGPT account" })`Personal`)
-      : option.label,
+      : option.driverKind === ACP_REGISTRY_DRIVER
+        ? ""
+        : resolve(option.label),
   accentColor: "",
   instanceIdOverride: null,
   config: undefined,
@@ -225,7 +263,11 @@ export function newProviderOptions(environments: ReadonlyArray<ProvidersEnvironm
         ...(driverKind === CODEX_DRIVER ? [CHATGPT_OPTION] : []),
       ])
       .filter(allowed);
-  return { featured: options(true), more: options(false) };
+  return {
+    featured: options(true),
+    more: options(false),
+    agents: ACP_OPTIONS.filter(allowed),
+  };
 }
 
 /** Why the policy rules a provider out. Owning Codex's launch settings rules out ChatGPT's. */
@@ -343,13 +385,34 @@ function holdsSentProvider(
 function newProviderTargets(
   environments: ReadonlyArray<ProvidersEnvironment>,
   option: Pick<NewProviderOption, "key" | "driverKind">,
+  agent: AcpRegistrySearchAgent | undefined,
   choice: NewProviderChoice,
 ) {
   const { attempt } = choice;
+  /** Under an ID other than the one this form gave it. */
+  const hasAgent = ({ config }: ProvidersEnvironment) => {
+    if (agent === undefined) return false;
+    const others = Object.fromEntries(
+      Object.entries(config?.settings.providerInstances ?? {}).filter(
+        ([id]) => id !== attempt?.draft.instanceId,
+      ),
+    );
+    return isConfiguredAcpRegistryAgent(others, agent.id);
+  };
   const targetsWith = (lock: (environment: ProvidersEnvironment) => Msg | string | null) =>
     environmentFormTargets({
       environments,
-      choice,
+      // Where the agent already is, there is nothing to add, so the save doesn't wait for it.
+      choice: {
+        ...choice,
+        picked: new Set(
+          environments.flatMap((environment) =>
+            choice.picked.has(environment.environmentId) && !hasAgent(environment)
+              ? [environment.environmentId]
+              : [],
+          ),
+        ),
+      },
       landed: (attempt?.outcome.failed ?? []).flatMap(
         ({ environment: { environmentId }, refused }) => {
           // Nothing was sent there, so what it holds is another account, whose secret may differ.
@@ -365,7 +428,9 @@ function newProviderTargets(
       lock,
       lists: () => true,
     });
-  let targets = targetsWith((environment) => newProviderLock(environment, option));
+  const lockOf = (environment: ProvidersEnvironment) =>
+    hasAgent(environment) ? msg("Already added") : newProviderLock(environment, option);
+  let targets = targetsWith(lockOf);
   if (targets.fixed && attempt !== null && containsSecretReference(attempt.draft.instance)) {
     // The others would get the very same reference, which names a secret they don't have.
     const { saved, failed } = attempt.outcome;
@@ -376,7 +441,7 @@ function newProviderTargets(
     ]);
     targets = targetsWith((environment) =>
       owners.has(environment.environmentId)
-        ? newProviderLock(environment, option)
+        ? lockOf(environment)
         : msg("The details use a secret of another environment. Add the provider here separately."),
     );
   }
@@ -406,6 +471,10 @@ const sentEntry = ({ instance }: SentProvider, chatGpt: boolean): NewProviderEnt
   // Its own revision, so inputs that keep their text are mounted again with what was sent.
   texts: { ...EMPTY_PROVIDER_DRAFT, revision: -1 },
   named: true,
+  variables: (instance.environment ?? []).map((variable, index) => ({
+    id: -1 - index,
+    form: providerVariableForm(variable),
+  })),
   secrets: {},
 });
 
@@ -421,12 +490,22 @@ export function addProviderTo(
     environmentId: EnvironmentId,
     mutation: ProviderInstanceMutation,
   ) => Promise<AtomCommandResult<unknown, unknown>>,
+  /** Downloads an ACP agent there, which has to work before the agent is added. */
+  prepare: (
+    environmentId: EnvironmentId,
+    agentId: string,
+  ) => Promise<AtomCommandResult<unknown, unknown>>,
 ): Promise<EnvironmentWriteOutcome<ProvidersEnvironment>> {
   return writeToEnvironments(environments, async ({ environmentId, config }) => {
     const denial = managedInstanceDenial(config?.managedPolicy, instanceId);
     if (denial !== null) return { refused: denial };
     if (currentInstances(environmentId)?.[instanceId] !== undefined) {
       return { refused: msg`An instance named '${{ id: instanceId }}' already exists.` };
+    }
+    const agentId = acpAgentToPrepare(instance);
+    if (agentId !== null) {
+      const prepared = await prepare(environmentId, agentId);
+      if (prepared._tag === "Failure") return prepared;
     }
     return create(environmentId, { operation: "create", instanceId, instance });
   });
@@ -440,7 +519,11 @@ function missingProviderPrograms(
   environments: ReadonlyArray<ProvidersEnvironment>,
   draft: Pick<NewProviderDraft, "driver" | "config" | "chatGptId">,
 ) {
-  if (draft.chatGptId !== undefined || hasOwnProgram(draft.config)) {
+  if (
+    draft.chatGptId !== undefined ||
+    draft.driver === ACP_REGISTRY_DRIVER ||
+    hasOwnProgram(draft.config)
+  ) {
     return { missing: [], installable: false, unchecked: false };
   }
   const programs = environments.map((environment) => ({
@@ -542,12 +625,30 @@ export interface NewProviderForm {
   readonly attempted: boolean;
 }
 
+export interface NewProviderVariable {
+  readonly id: number;
+  readonly form: ProviderVariableForm;
+}
+
+const BLANK_SECRET: SecretSettingDraft = { sourceId: null, text: "" };
+let addedVariables = 0;
+
+export const newProviderVariable = (): NewProviderVariable => ({
+  id: ++addedVariables,
+  form: providerVariableForm(null),
+});
+
+const isBlankVariable = ({ form }: NewProviderVariable): boolean =>
+  form.name.trim() === "" && isBlankSecretDraft(form.value);
+
 interface NewProviderEntry {
   readonly draft: NewProviderDraft;
   /** The provider's own text settings as typed, valid or not. */
   readonly texts: ProviderInstanceDraft;
   /** Whether the user typed a name. Until then it follows what the environments have. */
   readonly named: boolean;
+  /** A command's environment variables as typed. A blank one doesn't count. */
+  readonly variables: ReadonlyArray<NewProviderVariable>;
   /** Secrets as typed, by setting. */
   readonly secrets: Readonly<Record<string, SecretSettingDraft>>;
 }
@@ -582,6 +683,7 @@ export function chooseNewProvider(
         draft: newProviderDraft(option, uuid, resolve),
         texts: EMPTY_PROVIDER_DRAFT,
         named: false,
+        variables: [],
         secrets: {},
       },
     },
@@ -590,10 +692,39 @@ export function chooseNewProvider(
   };
 }
 
+/** Picks the registry agent to add. Another one starts over, also where the last one was saved. */
+export function chooseAcpAgent(
+  form: NewProviderForm,
+  agent: AcpRegistrySearchAgent,
+): NewProviderForm {
+  const entry = form.option === null ? undefined : form.drafts[form.option.key];
+  if (entry?.draft.agent?.id === agent.id || form.choice.saving.size > 0) return form;
+  return updateEntry(
+    { ...form, choice: environmentFormChoice([...form.choice.picked]), attempted: false },
+    ({ draft }) => ({
+      draft: {
+        driver: draft.driver,
+        agent,
+        label: agent.name,
+        accentColor: "",
+        instanceIdOverride: null,
+        config: acpRegistryAgentConfig(agent),
+      },
+      texts: EMPTY_PROVIDER_DRAFT,
+      named: false,
+    }),
+  );
+}
+
 const withoutReferences = (entry: NewProviderEntry): NewProviderEntry => ({
   ...entry,
   secrets: Object.fromEntries(
     Object.entries(entry.secrets).filter(([, { sourceId }]) => sourceId === null),
+  ),
+  variables: entry.variables.map((variable) =>
+    variable.form.value.sourceId === null
+      ? variable
+      : { ...variable, form: { ...variable.form, value: BLANK_SECRET } },
   ),
 });
 
@@ -644,6 +775,24 @@ export const applyNewProviderInstance = (
 ): NewProviderForm =>
   updateNewProvider(form, { config: config as Record<string, unknown> | undefined });
 
+export const updateNewProviderArguments = (
+  form: NewProviderForm,
+  instance: ProviderInstanceConfig,
+  rows: ReadonlyArray<ProviderArgumentRow>,
+): NewProviderForm =>
+  updateEntry(form, ({ texts }) => ({ texts: withProviderDraftArguments(texts, instance, rows) }));
+
+const ACP_AGENT_ID = /^[a-z0-9][a-z0-9._-]*$/;
+
+/** What an agent entered by hand still lacks: its registry ID, or the command it runs. */
+function acpManualProblems({ config }: ProviderInstanceConfig): ReadonlyArray<ProviderTextId> {
+  if (readProviderConfigText(config, "source") === "local") {
+    return readProviderConfigText(config, "commandPath") === null ? ["config.commandPath"] : [];
+  }
+  const agentId = readProviderConfigText(config, "agentId");
+  return agentId !== null && ACP_AGENT_ID.test(agentId) ? [] : ["config.agentId"];
+}
+
 /** Keeps a secret as typed, valid or not, so leaving its page loses nothing. */
 export const updateNewProviderSecret = (
   form: NewProviderForm,
@@ -652,10 +801,27 @@ export const updateNewProviderSecret = (
 ): NewProviderForm =>
   updateEntry(form, ({ secrets }) => ({ secrets: { ...secrets, [id]: secret } }));
 
+/** Keeps a variable as typed, valid or not. Null removes it. */
+export const updateNewProviderVariable = (
+  form: NewProviderForm,
+  id: number,
+  next: ProviderVariableForm | null,
+): NewProviderForm =>
+  updateEntry(form, ({ variables }) => {
+    const others = variables.filter((variable) => variable.id !== id);
+    if (next === null) return { variables: others };
+    return {
+      variables:
+        others.length === variables.length
+          ? [...variables, { id, form: next }]
+          : variables.map((variable) => (variable.id === id ? { id, form: next } : variable)),
+    };
+  });
+
 /** Where a secret can come from. A reference names one environment's own, so several take none. */
 function newProviderSources(
   picked: ReadonlyArray<ProvidersEnvironment>,
-  setting: ProviderSecretSetting,
+  setting: Pick<ProviderSecretSetting, "acceptsReference" | "saved">,
   resolve: M,
 ) {
   const config = picked.length === 1 ? picked[0]!.config : null;
@@ -671,12 +837,13 @@ export const hasNewProviderInput = (
 ): boolean =>
   (environments.length > 1 && form.choice.picked.size > 0) ||
   Object.values(form.drafts).some(
-    ({ draft, texts, named, secrets }) =>
+    ({ draft, texts, named, secrets, variables }) =>
       named ||
       draft.accentColor !== "" ||
       draft.instanceIdOverride !== null ||
       draft.config !== undefined ||
       hasProviderDraft(texts) ||
+      !variables.every(isBlankVariable) ||
       Object.values(secrets).some((secret) => !isBlankSecretDraft(secret)),
   );
 
@@ -720,7 +887,7 @@ export const newProviderLateFailure = (
           .join("\n"),
       };
 
-export type NewProviderProblem = "name" | "id" | ProviderTextId;
+export type NewProviderProblem = "name" | "id" | "variables" | ProviderTextId;
 
 /**
  * The provider's own name is ignored for another account, which then goes by its ID. So the form
@@ -772,6 +939,50 @@ function applySecrets(
   return { withSecrets: { ...draft, config, environment }, secretProblems };
 }
 
+/** Puts a command's typed variables into the draft, and tells what is wrong with the others. */
+function applyVariables(
+  draft: NewProviderDraft,
+  variables: ReadonlyArray<NewProviderVariable>,
+  describe: (draft: NewProviderDraft) => ProviderInstanceDescription | undefined,
+  picked: ReadonlyArray<ProvidersEnvironment>,
+  resolve: M,
+) {
+  let { environment } = draft;
+  const variableProblems = new Map<number, string>();
+  for (const variable of variables) {
+    const description = describe({ ...draft, environment });
+    if (description?.hasCommandArguments !== true || isBlankVariable(variable)) continue;
+    const { form } = variable;
+    const sources = variableSources(picked, form, resolve);
+    const settled = settleProviderVariable(description, null, form, sources, resolve);
+    if ("problem" in settled) variableProblems.set(variable.id, settled.problem);
+    else environment = settled.next.environment;
+  }
+  return { edited: { ...draft, environment }, variableProblems };
+}
+
+const variableSources = (
+  picked: ReadonlyArray<ProvidersEnvironment>,
+  { sensitive }: ProviderVariableForm,
+  resolve: M,
+) => newProviderSources(picked, { acceptsReference: sensitive, saved: undefined }, resolve);
+
+/** One of the new command's variables, for its own page: as typed, and what is wrong with it. */
+export function newProviderVariablePage(
+  { variables, variableProblems, picked, targets }: NewProviderView,
+  id: number,
+  resolve: M = mSource,
+) {
+  const variable = variables.find((entry) => entry.id === id);
+  return variable === undefined || targets.fixed
+    ? null
+    : {
+        form: variable.form,
+        sources: variableSources(picked, variable.form, resolve),
+        problem: variableProblems.get(id),
+      };
+}
+
 /** One of the new provider's secrets, for its own page: as typed, and what is wrong with it. */
 export function newProviderSecret(
   { secretForms, secrets, picked, targets }: NewProviderView,
@@ -800,14 +1011,14 @@ export function newProviderView(
   if (option === null || entry === undefined) return null;
   const { driver } = entry.draft;
   const chatGpt = entry.draft.chatGptId !== undefined;
-  const targets = newProviderTargets(environments, option, form.choice);
+  const targets = newProviderTargets(environments, option, entry.draft.agent, form.choice);
   const { attempt } = form.choice;
   const picked = targets.listed.flatMap((item) => (item.picked ? [item.environment] : []));
   const ready = picked.filter(isReady);
   // Once an environment has it, or may, the others get the very same one.
   const sentBefore = targets.fixed && attempt !== null ? attempt.draft : null;
   const shown = sentBefore === null ? entry : sentEntry(sentBefore, chatGpt);
-  const { texts, secrets } = shown;
+  const { texts, secrets, variables } = shown;
   const taken = takenProviderInstanceIds(...ready.map(({ config }) => config.settings));
   // Only the provider's first account goes by the provider's own name.
   const needsName = !chatGpt && taken.has(defaultInstanceIdForDriver(driver));
@@ -820,7 +1031,15 @@ export function newProviderView(
     describeNewProvider(ready.length > 0 ? ready : environments.filter(isReady), edited, resolve);
   const secretForms = describe(draft);
   const { withSecrets, secretProblems } = applySecrets(draft, secrets, describe, picked, resolve);
-  const description = describe(withSecrets);
+  const { edited: complete, variableProblems } = applyVariables(
+    withSecrets,
+    // What was sent is complete, and its secrets are not shown again.
+    sentBefore === null ? variables : [],
+    describe,
+    picked,
+    resolve,
+  );
+  const description = describe(complete);
   const instanceId =
     sentBefore?.instanceId ?? draft.chatGptId ?? newProviderInstanceId(draft, taken);
   const idProblem =
@@ -829,6 +1048,7 @@ export function newProviderView(
     sentBefore === null && idProblem === null
       ? newProviderNameProblem(draft, ProviderInstanceId.make(instanceId), resolve)
       : null;
+  const edited = description === undefined ? null : applyProviderDraft(texts, description);
   const badColor =
     draft.accentColor.trim() !== "" &&
     normalizeProviderAccentColor(draft.accentColor) === undefined;
@@ -841,28 +1061,43 @@ export function newProviderView(
           ...(idProblem === null ? [] : (["id"] as const)),
           ...providerDraftProblems(texts, description),
           ...secretProblems,
+          ...(option.key === ACP_MANUAL_KEY && edited !== null ? acpManualProblems(edited) : []),
+          ...(variableProblems.size > 0 ? (["variables"] as const) : []),
         ];
   const sent: SentProvider | null =
     sentBefore ??
-    (description === undefined || problems.length > 0
+    (edited === null || problems.length > 0
       ? null
       : {
           instanceId: ProviderInstanceId.make(instanceId),
-          instance: applyProviderDraft(texts, description),
+          instance: edited,
         });
   return {
     option,
-    title: option.label,
     /** Such as "Codex", which a ChatGPT account runs on. */
     provider: providerName(draft.driver),
     /** Takes a name and nothing else. */
     chatGpt,
+    agent: entry.draft.agent,
+    /** The chosen environments, also where the picked agent already is. */
+    searched: environments.filter(({ environmentId }) => form.choice.picked.has(environmentId)),
+    title: entry.draft.agent?.name ?? resolve(option.label),
+    /** The provider's own settings, which a searched agent and a ChatGPT account come with. */
+    hasOwnSettings: !chatGpt && option.key !== ACP_AGENT_KEY,
+    /** A command takes its variables with it. Any other provider gets them on its own page. */
+    takesVariables: description?.hasCommandArguments === true,
+    /** Adding it downloads the agent first, which can take minutes. */
+    downloads: edited !== null && acpAgentToPrepare(edited) !== null,
     draft,
     /** Whether the provider has an account there, so that a name of its own is needed. */
     needsName,
     nameProblem,
     texts,
     secrets,
+    variables,
+    variableProblems,
+    /** The ones worth listing. */
+    listedVariables: variables.filter((variable) => !isBlankVariable(variable)),
     /** The settings before any secret was typed, which the secrets' own pages start from. */
     secretForms,
     targets,
@@ -886,8 +1121,8 @@ export const newProviderAwaitsSignIn = (
   sent: SentProvider,
 ): boolean =>
   added.some((environment) => {
-    const step = newProviderSignIn(environment, sent);
-    return step.kind === "account" && step.provider.auth.status !== "authenticated";
+    const { account } = newProviderSignIn(environment, sent);
+    return account !== null && account.auth.status !== "authenticated";
   });
 
 export type NewProviderView = NonNullable<ReturnType<typeof newProviderView>>;
@@ -905,19 +1140,34 @@ export function newProviderEnvironmentNote(
 }
 
 /**
- * What the sign-in step shows for an environment the provider was just added to: its account, or how it is doing when T3 Code can't sign it in.
+ * What the sign-in step shows for an environment the provider was just added to: its account, if
+ * T3 Code can sign it in, and how it is doing, if it can't or an agent failed its checks.
  */
 export function newProviderSignIn(
   { providers }: Pick<ProvidersEnvironment, "providers">,
   { instanceId }: SentProvider,
   resolve: M = mSource,
-):
-  | { readonly kind: "account"; readonly provider: ServerProvider }
-  | { readonly kind: "status"; readonly title: string; readonly detail: string | null } {
+): {
+  readonly account: ServerProvider | null;
+  readonly status: {
+    readonly tone: "muted" | "warning";
+    readonly title: string;
+    readonly detail: string | null;
+  } | null;
+} {
   const provider = providers.find((entry) => entry.instanceId === instanceId);
-  if (provider !== undefined && canManageProviderAccount(provider)) {
-    return { kind: "account", provider };
-  }
+  // An agent that can't run looks like one without a sign-in unless its failure is shown.
+  const failed =
+    provider?.driver === ACP_REGISTRY_DRIVER &&
+    provider.installed &&
+    (provider.status === "warning" || provider.status === "error");
+  const account =
+    provider !== undefined &&
+    canManageProviderAccount(provider) &&
+    (!failed || provider.setup?.canAuthenticate === true)
+      ? provider
+      : null;
+  if (account !== null && !failed) return { account, status: null };
   const { headline, detail } = getProviderSummary(provider, resolve);
-  return { kind: "status", title: headline, detail };
+  return { account, status: { tone: failed ? "warning" : "muted", title: headline, detail } };
 }

@@ -113,9 +113,11 @@ export function providerConfigSections(
     const id: ProviderTextId = `config.${field.key}`;
     const managedReason = locks?.configKeys.has(field.key) ? locks.reason : undefined;
     const footer = footerOf(field.description, managedReason);
-    const problem = props.problems.has(id)
-      ? m(msg("Enter a valid value. It was not saved."))
-      : undefined;
+    const problem = !props.problems.has(id)
+      ? undefined
+      : (draft.texts[id] ?? savedProviderText(instance, id)).trim() === "" && !field.secret
+        ? m(msg("Enter a value."))
+        : m(msg("Enter a valid value. It was not saved."));
     if (field.control === "switch") {
       return (
         <GroupedSection key={id} {...footer}>

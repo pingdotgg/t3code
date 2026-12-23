@@ -1,4 +1,6 @@
 {
+  "aba00bc39c08e837": ["已添加到 ", ["environments"]],
+  "6b938dd7b55e7e27": ["在 ", ["environments"], " 上不可用"],
   "a412efdadf33bfca": "此模型支持音频。你可以在语音设置中开启原始音频。",
   "86e2b95d33827ca8": "语音设置",
   "fb3692e31c480e22": "录音",
@@ -185,6 +187,8 @@
   "b1b6544a2908aef6": "问题",
   "883cb1fd1467ce6f": "用量",
   "a08fa7fae2c83e8c": "使用你的 ChatGPT 订阅运行 Codex",
+  "a1dd2ca7b02c0f85": "ACP Registry",
+  "281495af8cfb8c0b": "搜索支持 Agent Client Protocol 的智能体",
   "a4656c0da1840e7b": ["使用 ", ["names"], " 需要 ", ["providerName"], " ", ["version"], " 或更高版本，但 Homebrew 的 claude-code cask 只有 ", ["latestVersion"], "。请切换到 claude-code@latest cask：", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -6944,6 +6948,7 @@
   "26be4b5c77d7d068": "实例 ID 必须以字母开头，只能包含字母、数字、“-”或“_”。",
   "1353c99d1abbf66b": ["已存在名为 '", ["id"], "' 的实例。"],
   "169e08ba80f5ac2b": "此连接可以查看提供方，但无法更改其设置。",
+  "20fb9b2fa519d081": "已添加",
   "f2d17df44c89ca5c": [["provider"], " 未安装。你可以在登录时安装。"],
   "6f09460a39aa7994": "详细信息使用了其他环境的密钥。请在此处单独添加该提供方。",
   "b32fc56bbecf4451": [["provider"], " 工作区"],
@@ -6959,6 +6964,7 @@
   "c269e209043238c5": "显示更多",
   "f26ff5861e819ae9": "更多提供方",
   "b52d5696e3dd83ca": "手动输入",
+  "89f5fbe6118a6737": "注册表 ID，或环境中的命令",
   "c3f9fa259cdecbbd": ["在 ", ["environment"], " 上运行已安装的 ACP 可执行文件。"],
   "75f79257fbe9b637": "输入官方注册表 ID，以及要覆盖使用的本地可执行文件或认证设置。",
   "27fc1a3908e0c7bd": ["打开 ", ["name"], "（", ["id"], "）的文档"],
