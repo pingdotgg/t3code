@@ -7994,7 +7994,7 @@ describe("ClaudeAdapter rollback", () => {
 
   it.effect.each(["before", "after", "result-only reply"] as const)(
     "checks the provider wake fork boundary (%s)",
-    (order) =>
+    (scenario) =>
       Effect.gen(function* () {
         const h = yield* makeClaudeHarness();
         const side = yield* makeClaudeHarness({
@@ -8016,18 +8016,18 @@ describe("ClaudeAdapter rollback", () => {
         ]);
         yield* h.awaitContinuation(1);
         const restart = () => h.startTurn("Resume after restart.", { providerTurnOrdinal: 2 });
-        if (order === "after") yield* restart();
-        assert.lengthOf(h.claude.offers(), order === "after" ? 2 : 1);
+        if (scenario === "after") yield* restart();
+        assert.lengthOf(h.claude.offers(), scenario === "after" ? 2 : 1);
         yield* h.claude.emitAndWait(
           F.result({
-            result: order === "result-only reply" ? "Build succeeded." : "",
-            numTurns: order === "result-only reply" ? 1 : 0,
+            result: scenario === "result-only reply" ? "Build succeeded." : "",
+            numTurns: scenario === "result-only reply" ? 1 : 0,
             usage: { input_tokens: 0, output_tokens: 0 },
             origin: { kind: "task-notification" },
             terminalReason: null,
           }),
         );
-        if (order !== "after") yield* restart();
+        if (scenario !== "after") yield* restart();
         yield* h.claude.emitAndWait(F.assistantText("Resumed.", { uuid: cursor }));
         yield* h.finishTurn("Resumed.");
         const previous = h.lastProviderTurn();
@@ -8036,7 +8036,7 @@ describe("ClaudeAdapter rollback", () => {
         const boundary = h.lastProviderTurn();
         assert.equal(
           boundary.turnTokenUsage?.usageStatus,
-          order === "after" ? "unavailable" : "complete",
+          scenario === "after" ? "unavailable" : "complete",
         );
         yield* h.startTurn("Continue.", { providerTurnOrdinal: 4 });
         const { providerTurn: active } = yield* h.harness.awaitEventOf(
@@ -8049,7 +8049,7 @@ describe("ClaudeAdapter rollback", () => {
           .find((e) => e.message.runId === wake.runId && e.message.role === "assistant");
         assert.equal(
           reply?.message.text,
-          order === "result-only reply" ? "Build succeeded." : undefined,
+          scenario === "result-only reply" ? "Build succeeded." : undefined,
         );
         const fork = {
           sourceRunHasAssistantMessage: Effect.succeed(reply !== undefined),
@@ -8070,7 +8070,7 @@ describe("ClaudeAdapter rollback", () => {
           .forkThread({ ...fork, message: { ...message, creationSource: "server" } })
           .pipe(Effect.flip);
         assert.instanceOf(serverError, ProviderAdapter.ProviderAdapterForkThreadError);
-        if (order === "result-only reply") {
+        if (scenario === "result-only reply") {
           const error = yield* side.runtime.forkThread({ ...fork, message }).pipe(Effect.flip);
           assert.instanceOf(error, ProviderAdapter.ProviderAdapterForkThreadError);
           assert.isEmpty(side.claude.forkCalls());
