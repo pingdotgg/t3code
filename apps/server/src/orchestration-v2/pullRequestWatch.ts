@@ -85,10 +85,14 @@ function isReviewAcknowledgement(remark: PullRequestComment): boolean {
       Option.isSome(decodeCodexProgress(state))
     );
   }
+  if (login !== "coderabbitai") return false;
   return (
-    login === "coderabbitai" &&
     /<!-- This is an auto-generated reply by CodeRabbit -->[\s\S]*?<summary>[^\p{L}<]*Actions? performed<\/summary>\s*(?:<dl>\s*<dd>\s*<br>\s*)?(?:Full review|Review) triggered\./u.test(
       remark.body.slice(0, 1_000),
+    ) ||
+    // Other notices share this marker, such as "Too many files!", which the agent can act on.
+    /<!-- This is an auto-generated comment: rate limited by coderabbit\.ai -->\s*> \[!WARNING\]\s*> ## Review limit reached\s/.test(
+      remark.body.slice(0, 2_000),
     )
   );
 }

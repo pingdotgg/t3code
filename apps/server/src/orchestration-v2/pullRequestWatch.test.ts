@@ -781,6 +781,34 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(result.next, detail(), [completed]).changes, []);
   });
 
+  it("stays quiet for CodeRabbit's review limit notice and reports the review that replaces it", () => {
+    const summary = (notice: string, editedAt: string | null = null): PullRequestComment => ({
+      ...remark(
+        "coderabbitai[bot]",
+        "2026-10-02T12:05:00Z",
+        `<!-- This is an auto-generated comment: summarize by coderabbit.ai -->\n${notice}`,
+      ),
+      kind: "issue-comment",
+      path: null,
+      editedAt,
+    });
+    const marker = "<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->";
+    const limited = summary(`${marker}\n\n> [!WARNING]\n> ## Review limit reached\n> \n> Wait.`);
+    const first = evaluatePullRequestWatch(watch(), detail(), [limited]);
+    assert.deepEqual(first.changes, []);
+    assert.equal(first.next.wakes, 0);
+
+    for (const notice of [
+      `${marker}\n\n> [!IMPORTANT]\n> ## Review skipped\n> \n> Too many files!`,
+      "<!-- walkthrough_start -->\n\n## Walkthrough",
+    ]) {
+      const edited = summary(notice, "2026-10-02T12:06:00Z");
+      assert.deepEqual(evaluatePullRequestWatch(first.next, detail(), [edited]).changes, [
+        { kind: "remarks", remarks: [edited] },
+      ]);
+    }
+  });
+
   it("keeps other replies and outcomes actionable beside CodeRabbit review progress", () => {
     const bodies = [
       codeRabbitReply("Full review triggered.", "Actions performed"),
