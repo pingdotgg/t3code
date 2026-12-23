@@ -61,7 +61,10 @@ describe("MCP app tool reviews", () => {
     const forked = reopened.save("a");
     reopened.shown.review?.request?.respond("once");
     await expect(forked).resolves.toEqual(fresh("a"));
+    // A request left waiting in the fork must not run on the thread's approval.
+    const left = reopened.save("b");
     reopened.moveTo("thread");
+    await expect(left).rejects.toThrow("Declined by the user.");
     expect(reopened.shown.review?.allowed?.title).toBe("Save view");
 
     // The same card can be mounted twice, inline and full screen.

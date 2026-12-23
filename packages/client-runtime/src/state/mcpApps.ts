@@ -101,10 +101,15 @@ export function createToolReviews() {
         },
       });
     };
-    // A mounted card can move between a thread and its fork, which hold separate approvals.
+    const declineAll = () => {
+      for (const request of pending.keys()) settle(request, "declined");
+    };
+    // A mounted card can move between a thread and its fork. Neither its approval nor a
+    // request still waiting may carry over.
     const syncCard = () => {
       const next = cardKey(readCard());
       if (next === card) return;
+      declineAll();
       card = next;
       publish();
     };
@@ -125,8 +130,8 @@ export function createToolReviews() {
           title,
           args,
           respond(choice) {
-            if (!pending.has(request)) return;
             syncCard();
+            if (!pending.has(request)) return;
             settle(request, choice === "deny" ? "declined" : "confirmed");
             if (choice === "repeat") remember(card, { name, title });
             else publish();
@@ -168,7 +173,7 @@ export function createToolReviews() {
       syncCard,
       dispose() {
         if (!listeners.delete(publish)) return;
-        for (const request of pending.keys()) settle(request, "declined");
+        declineAll();
         display(null);
       },
     };
