@@ -1,12 +1,9 @@
-import {
-  matrixState,
-  matrixStateLabel,
-  sortMatrixEnvironments,
-} from "@t3tools/client-runtime/environment-matrix";
+import { sortMatrixEnvironments } from "@t3tools/client-runtime/environment-matrix";
 import {
   findProviderRow,
   type ProviderAccountRow,
   providerCellNote,
+  providerEnvironmentState,
   type ProvidersEnvironment,
   providersReadOnlyNote,
 } from "@t3tools/client-runtime/providers-matrix";
@@ -77,9 +74,7 @@ function AccountEnvironments(props: {
       {sortMatrixEnvironments(row, environments).map((environment) => {
         const { environmentId } = environment;
         const cell = row.cells.find((entry) => entry.environment.environmentId === environmentId);
-        const state = matrixState(row, environment);
-        // A problem is spelled out under the name, so it isn't said twice.
-        const spelledOut = state.kind === "failed" || state.kind === "sign-in";
+        const state = providerEnvironmentState(row, environment);
         return (
           <MatrixListRow
             key={environmentId}
@@ -92,7 +87,7 @@ function AccountEnvironments(props: {
             }
             title={environment.label}
             note={cell === undefined ? null : providerCellNote(cell, m)}
-            {...(spelledOut ? {} : { value: m(matrixStateLabel(state)) })}
+            {...(state === null ? {} : { value: m(state) })}
             dimmed={!environment.online}
             chevron={cell !== undefined}
             onPress={

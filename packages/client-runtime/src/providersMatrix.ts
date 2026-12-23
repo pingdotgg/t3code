@@ -406,6 +406,23 @@ export interface ProviderNote {
   readonly text: string;
 }
 
+/** Off on the device, a provider's status is only that, even where a project has it on. */
+const saysStatus = ({ provider }: ProviderCell) => provider?.status !== "disabled";
+
+/** The state of an account page's row, or null where `providerCellNote` already says it. */
+export function providerEnvironmentState(
+  row: ProviderAccountRow,
+  environment: ProvidersEnvironment,
+): string | Msg | null {
+  const state = matrixState(row, environment);
+  const cell = row.cells.find(
+    (entry) => entry.environment.environmentId === environment.environmentId,
+  );
+  return needsAttention(state) || (state.kind === "on" && cell !== undefined && saysStatus(cell))
+    ? null
+    : matrixStateLabel(state);
+}
+
 /** What an account needs on one environment, or how it is doing there. */
 export function providerCellNote(cell: ProviderCell, resolve: M): ProviderNote | null {
   const { environment, instance, projectIds, state } = cell;
@@ -426,11 +443,7 @@ export function providerCellNote(cell: ProviderCell, resolve: M): ProviderNote |
     case "on":
       return {
         tone: "muted",
-        text: [
-          // Off on the device, its status is only that; the project still has it on.
-          cell.provider?.status === "disabled" ? null : summary.headline,
-          enablementNote,
-        ]
+        text: [saysStatus(cell) ? summary.headline : null, enablementNote]
           .filter(Boolean)
           .join(" · "),
       };
