@@ -64,7 +64,7 @@ import * as NodeUtil from "node:util";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import { constVoid } from "effect/Function";
+import { constFalse, constTrue, constVoid } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Path from "effect/Path";
@@ -429,6 +429,8 @@ interface ServerTab {
   readonly page: Page;
   readonly cdp: CDPSession;
   readonly frameSessions: Map<Frame, CDPSession>;
+  /** A desktop tab's page gets the composition script with its first composed word. */
+  desktopComposition: Promise<void> | null;
   /** Copy reads run in key order, outside the input queue. */
   copyReads: Promise<void>;
   /** When the last copy or cut key was acknowledged; the next one starts after it. */
@@ -1306,6 +1308,7 @@ const make = Effect.gen(function* () {
       page,
       cdp,
       frameSessions: new Map(),
+      desktopComposition: null,
       copyReads: Promise.resolve(),
       copyKeyedUntil: 0,
       createdAt: Date.now(),
@@ -1858,6 +1861,18 @@ const make = Effect.gen(function* () {
       runImmediately: true,
     });
   };
+
+  const keepDesktopComposition = (cdp: CDPSession) =>
+    cdp
+      .send("Page.enable")
+      .then(() =>
+        cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+          source: COMPOSITION_SCRIPT,
+          worldName: CLIPBOARD_WORLD,
+          runImmediately: true,
+        }),
+      )
+      .then(constVoid, constVoid);
 
   /** Out-of-process frames need their own copy-recording session until target closure. */
   const recordFrameCopies = async (tab: ServerTab, frame: Frame) => {
@@ -3613,15 +3628,21 @@ const make = Effect.gen(function* () {
         return;
       case "compose": {
         // Chromium owns the composing word, so a correction never reads the page or deletes
-        // by count. The desktop cannot compose in a preview without giving it the window's
-        // focus, so a desktop tab gets its word whole with the "text" that follows.
-        if (tab.desktop || typeof message.text !== "string") return;
+        // by count.
+        if (typeof message.text !== "string") return;
         const text = graphemePrefix(message.text, 1_000);
-        await session.send("Input.imeSetComposition", {
-          text,
-          selectionStart: text.length,
-          selectionEnd: text.length,
-        });
+        const compose = () =>
+          session.send("Input.imeSetComposition", {
+            text,
+            selectionStart: text.length,
+            selectionEnd: text.length,
+          });
+        if (tab.desktop) {
+          await (tab.desktopComposition ??= keepDesktopComposition(tab.cdp));
+          // The desktop refuses to compose in a preview that does not hold its window's focus,
+          // as that would type into the app. The word then arrives with the "text" that follows.
+          if (!(await compose().then(constTrue, constFalse))) return;
+        } else await compose();
         if (text.length === 0) await cancelDroppedComposition(tab);
         return;
       }

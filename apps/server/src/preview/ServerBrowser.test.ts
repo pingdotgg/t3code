@@ -3388,6 +3388,37 @@ it.effect("a desktop tab reports the size the desktop draws after a resize", () 
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("composes in a desktop tab, and waits for the word where the desktop refuses", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { viewer, context } = yield* openDesktopViewer;
+      yield* viewer.input({ type: "takeControl" });
+      const sent = (method: string) =>
+        context.sessions.flatMap((session) =>
+          session.send.mock.calls.filter(([name]) => name === method),
+        );
+      yield* viewer.input({ type: "compose", text: "h" });
+      yield* viewer.input({ type: "compose", text: "he" });
+      expect(sent("Input.imeSetComposition")).toHaveLength(2);
+      // The page script arrives with the first composed word, once.
+      expect(sent("Page.addScriptToEvaluateOnNewDocument")).toHaveLength(1);
+
+      // The desktop's preview lost the window's focus.
+      for (const session of context.sessions) {
+        const send = session.send.getMockImplementation()!;
+        session.send.mockImplementation(async (method: string, input?: unknown) => {
+          if (method === "Input.imeSetComposition") throw new Error("needs focus");
+          return send(method, input);
+        });
+      }
+      yield* viewer.input({ type: "compose", text: "" });
+      yield* viewer.input({ type: "text", text: "help" });
+      expect(sent("Input.insertText")).toEqual([["Input.insertText", { text: "help" }]]);
+      yield* viewer.input({ type: "releaseControl" });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("tells a desktop tab's viewers when the desktop closes a dialog", () =>
   Effect.scoped(
     Effect.gen(function* () {
