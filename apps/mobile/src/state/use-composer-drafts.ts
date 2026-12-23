@@ -40,7 +40,7 @@ import {
   readSavedDrafts,
   UnreadableSavedDraft,
 } from "@t3tools/client-runtime/state/saved-drafts";
-import { rememberSentModelPick } from "@t3tools/client-runtime/state/sent-model-picks";
+import type { SentModelPick } from "@t3tools/client-runtime/state/sent-model-pick";
 import { draftModelPickMatchesThread, modelSelectionsEqual } from "@t3tools/shared/model";
 
 import { writeFileAtomically } from "../lib/atomic-file";
@@ -515,6 +515,8 @@ export interface ComposerDraft {
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly importedShareIds?: ReadonlyArray<string>;
   readonly modelSelection?: ModelSelection;
+  /** The delivered message that carried `modelSelection`; a new pick clears it. */
+  readonly sentModelPick?: SentModelPick;
   readonly runtimeMode?: RuntimeMode;
   readonly interactionMode?: ProviderInteractionMode;
   /** `/clear` armed this draft: its next message starts a fresh provider session. */
@@ -558,6 +560,7 @@ export interface ComposerDraftWorkspaceSelection {
 export type ComposerDraftSettingsUpdate = Pick<
   ComposerDraft,
   | "modelSelection"
+  | "sentModelPick"
   | "runtimeMode"
   | "interactionMode"
   | "freshContext"
@@ -593,6 +596,9 @@ const ComposerDraftSchema = Schema.Struct({
   attachments: Schema.Array(DraftComposerAttachmentSchema),
   importedShareIds: Schema.optional(Schema.Array(Schema.String)),
   modelSelection: Schema.optional(ModelSelectionSchema),
+  sentModelPick: Schema.optional(
+    Schema.Struct({ messageId: Schema.String, sequence: Schema.Number }),
+  ),
   runtimeMode: Schema.optional(RuntimeModeSchema),
   interactionMode: Schema.optional(ProviderInteractionModeSchema),
   freshContext: Schema.optional(Schema.Boolean),
@@ -1859,6 +1865,7 @@ export function updateComposerDraftSettings(
   updateComposerDrafts((current) => {
     const draft = {
       ...normalizeDraft(current[draftKey]),
+      ...("modelSelection" in settings ? { sentModelPick: undefined } : {}),
       ...settings,
     };
     return withComposerDraft(current, draftKey, draft);
@@ -1879,21 +1886,36 @@ export function releaseComposerDraftModelSelection(
   });
 }
 
-/** Lets the thread's model show again once the message that carried the pick is delivered. */
-export function releaseDeliveredModelPick(
+/**
+ * Marks the draft's pick as sent with a delivered message; the open thread releases it once that
+ * message's run took it. Saved with the draft, so a restart meanwhile neither loses nor keeps it.
+ */
+export function markDeliveredModelPick(
   draftKey: string,
   message: { readonly messageId: string; readonly modelSelection?: ModelSelection },
+  sequence: number | undefined,
 ): void {
   const pick = getComposerDraftSnapshot(draftKey).modelSelection;
   // By value: a message or draft reloaded from disk is not the picked object.
   if (!pick || !message.modelSelection || !modelSelectionsEqual(pick, message.modelSelection)) {
     return;
   }
-  rememberSentModelPick(appAtomRegistry, draftKey, {
-    messageId: message.messageId,
-    modelSelection: pick,
+  if (sequence === undefined) {
+    releaseComposerDraftModelSelection(draftKey, pick);
+    return;
+  }
+  updateComposerDraftSettings(draftKey, {
+    sentModelPick: { messageId: message.messageId, sequence },
   });
-  releaseComposerDraftModelSelection(draftKey, pick);
+}
+
+export function releaseSentModelPick(draftKey: string, sent: SentModelPick): void {
+  updateComposerDrafts((current) => {
+    const existing = current[draftKey];
+    if (existing?.sentModelPick !== sent) return current;
+    const { modelSelection: _modelSelection, sentModelPick: _sent, ...draft } = existing;
+    return withComposerDraft(current, draftKey, draft);
+  });
 }
 
 export function setFreshSessionPending(draftKey: string, pending: boolean): void {
@@ -2510,7 +2532,7 @@ export const composerDraftUploadSourcesAtom = Atom.make((get): ComposerDraftUplo
 
 type ComposerDraftSettings = Pick<
   ComposerDraft,
-  "modelSelection" | "runtimeMode" | "interactionMode" | "freshContext"
+  "modelSelection" | "sentModelPick" | "runtimeMode" | "interactionMode" | "freshContext"
 >;
 const EMPTY_DRAFT_SETTINGS: ComposerDraftSettings = {};
 const composerDraftSettingsAtom = Atom.family((draftKey: string) =>
@@ -2518,6 +2540,7 @@ const composerDraftSettingsAtom = Atom.family((draftKey: string) =>
     const draft = get(composerDraftAtom(draftKey));
     return {
       modelSelection: draft.modelSelection,
+      sentModelPick: draft.sentModelPick,
       runtimeMode: draft.runtimeMode,
       interactionMode: draft.interactionMode,
       freshContext: draft.freshContext,
@@ -2526,6 +2549,7 @@ const composerDraftSettingsAtom = Atom.family((draftKey: string) =>
     Atom.withEquality(
       (a: ComposerDraftSettings, b: ComposerDraftSettings) =>
         a.modelSelection === b.modelSelection &&
+        a.sentModelPick === b.sentModelPick &&
         a.runtimeMode === b.runtimeMode &&
         a.interactionMode === b.interactionMode &&
         a.freshContext === b.freshContext,

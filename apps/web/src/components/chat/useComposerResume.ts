@@ -17,12 +17,13 @@ import {
 import { useState } from "react";
 import { newMessageId } from "~/lib/utils";
 import type { ComposerHandleRef } from "../../composerHandleContext";
+import { useComposerDraftStore } from "../../composerDraftStore";
 import { DEFAULT_INTERACTION_MODE } from "../../types";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import type { makeThreadErrorSetter } from "../ChatView.logic";
 import { draftSendState } from "./chatViewSend";
-import { readExplicitModelPick, releaseSentModelPick } from "./sentModelPick";
+import { readExplicitModelPick } from "./sentModelPick";
 import type { useTimelineFollow } from "./useTimelineFollow";
 import type { useUsageLimitsPanel } from "./useUsageLimitsPanel";
 
@@ -118,6 +119,7 @@ export function useComposerResume(input: ComposerResumeInput) {
       const modelSelection = composerRef.current?.getSendContext().selectedModelSelection;
       const threadRef = scopeThreadRef(environmentId, threadId);
       const pick = readExplicitModelPick(threadRef);
+      const messageId = newMessageId();
       const createdAt = new Date().toISOString();
       const settingsResult = await persistThreadSettingsForNextTurn({
         threadId,
@@ -136,7 +138,7 @@ export function useComposerResume(input: ComposerResumeInput) {
           manualContinuationOfRunId: resumableRunId,
           ...(modelSelection ? { modelSelection } : {}),
           message: {
-            messageId: newMessageId(),
+            messageId,
             role: "user",
             text: "",
             attachments: [],
@@ -146,7 +148,11 @@ export function useComposerResume(input: ComposerResumeInput) {
           dispatchMode: "start",
         },
       });
-      if (turnResult._tag === "Success" && pick) releaseSentModelPick(threadRef, pick);
+      if (turnResult._tag === "Success" && pick) {
+        useComposerDraftStore
+          .getState()
+          .markModelSelectionSent(threadRef, pick, messageId, turnResult.value.sequence);
+      }
       if (turnResult._tag === "Failure" || !hasHeldQueuedRuns) return turnResult;
       clearUsageLimitsFor(routeThreadKey);
       return resumeThreadQueue({ environmentId, input: { threadId } });

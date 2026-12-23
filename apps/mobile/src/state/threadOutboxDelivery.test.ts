@@ -2,11 +2,10 @@ import {
   acknowledgedThreadMessagesAtom,
   pruneCaughtUpAcknowledgedThreadMessages,
 } from "./acknowledged-thread-messages";
-import {
-  queuedModelPick,
-  sentModelPicksAtom,
-} from "@t3tools/client-runtime/state/sent-model-picks";
+import { watchSentModelPick } from "@t3tools/client-runtime/state/sent-model-pick";
+import type { EnvironmentThreadStructure } from "@t3tools/client-runtime/state/models";
 import * as Effect from "effect/Effect";
+import { Atom, AtomRegistry } from "effect/reactivity";
 import {
   CommandId,
   EnvironmentId,
@@ -372,10 +371,62 @@ describe("thread outbox drain delivery cleanup", () => {
       yield* completeQueuedMessageDelivery(message, harness.manager.revisionOf(message.messageId));
 
       expect(composerDrafts.getComposerDraftSnapshot(draftKey).modelSelection).toBeUndefined();
-      const sent = appAtomRegistry.get(sentModelPicksAtom)[draftKey];
-      const run = { userMessageId: message.messageId, status: "queued" as const };
-      expect(queuedModelPick(sent, [run])).toEqual(pick);
-      expect(queuedModelPick(sent, [{ ...run, status: "completed" }])).toBeUndefined();
+    }),
+  );
+
+  it.effect("keeps a queued message's pick across a restart until its run starts", () =>
+    Effect.gen(function* () {
+      const pick = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus-5" };
+      const threadModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
+      const message = {
+        ...queuedMessage({ messageId: "message-queued-pick", text: "Queued with the pick" }),
+        modelSelection: pick,
+      };
+      const draftKey = scopedThreadKey(message.environmentId, message.threadId);
+      composerDrafts.updateComposerDraftSettings(draftKey, { modelSelection: pick });
+      yield* Effect.promise(() => harness.manager.enqueue(message));
+      const revision = harness.manager.revisionOf(message.messageId);
+      yield* completeQueuedMessageDelivery(message, revision, 7);
+
+      const saved = JSON.parse(
+        JSON.stringify({
+          schemaVersion: 1,
+          drafts: appAtomRegistry.get(composerDrafts.composerDraftsAtom),
+        }),
+      );
+      const { drafts } = composerDrafts.decodePersistedComposerState(saved);
+      appAtomRegistry.set(composerDrafts.composerDraftsAtom, drafts);
+      const draft = () => composerDrafts.getComposerDraftSnapshot(draftKey);
+      const sent = draft().sentModelPick!;
+
+      const registry = AtomRegistry.make();
+      const thread = (sequence: number, status: string, model: typeof pick) => ({
+        sequence,
+        structure: {
+          projection: {
+            thread: { modelSelection: model },
+            runs: [{ userMessageId: message.messageId, status }],
+          },
+        } as unknown as EnvironmentThreadStructure,
+      });
+      const threadAtom = Atom.make(thread(6, "completed", threadModel));
+      const listedAtom = Atom.make({ modelSelection: threadModel });
+      const stop = watchSentModelPick({
+        registry,
+        sent,
+        sequenceAtom: Atom.map(threadAtom, (state) => state.sequence),
+        threadAtom: Atom.map(threadAtom, (state) => state.structure),
+        threadShellAtom: listedAtom,
+        onSettled: () => composerDrafts.releaseSentModelPick(draftKey, sent),
+      });
+      expect(draft().modelSelection).toEqual(pick);
+      registry.set(threadAtom, thread(7, "queued", threadModel));
+      expect(draft().modelSelection).toEqual(pick);
+      registry.set(threadAtom, thread(8, "running", pick));
+      expect(draft().modelSelection).toEqual(pick);
+      registry.set(listedAtom, { modelSelection: pick });
+      expect(draft().modelSelection).toBeUndefined();
+      stop();
     }),
   );
 });

@@ -141,7 +141,7 @@ import {
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { readExplicitModelPick, releaseSentModelPick } from "./sentModelPick";
+import { readExplicitModelPick } from "./sentModelPick";
 import {
   countPreparingComposerImages,
   holdComposerSend,
@@ -1780,13 +1780,14 @@ export function useComposerSend(input: ComposerSendInput) {
       } else {
         turnStartSucceeded = true;
         if (sentModelPick) {
-          releaseSentModelPick(
-            scopeThreadRef(environmentId, threadIdForSend),
-            sentModelPick,
-            shouldQueueBehindActiveRun
-              ? { messageId: messageIdForSend, sequence: startResult.value.sequence }
-              : undefined,
-          );
+          useComposerDraftStore
+            .getState()
+            .markModelSelectionSent(
+              scopeThreadRef(environmentId, threadIdForSend),
+              sentModelPick,
+              messageIdForSend,
+              startResult.value.sequence,
+            );
         }
         if (isSkillReloadCommand(trimmed)) {
           void refreshProviders({

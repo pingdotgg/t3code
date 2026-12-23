@@ -111,6 +111,7 @@ import {
 import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 import { useShallow } from "zustand/react/shallow";
+import type { SentModelPick } from "@t3tools/client-runtime/state/sent-model-pick";
 import { draftModelSelectionApplies } from "./lib/chatThreadActions";
 import { createDeferredStorage, createMemoryStorage } from "./lib/storage";
 import { getDefaultServerModel } from "./providerModels";
@@ -555,6 +556,8 @@ export interface ComposerThreadDraftState {
   modelSelectionByProvider: Partial<Record<ProviderInstanceId, ModelSelection>>;
   activeProvider: ProviderInstanceId | null;
   modelSelectionExplicit?: boolean;
+  /** The accepted message that carried the pick `modelSelection`, which is matched by identity. */
+  sentModelPick?: SentModelPick & { readonly modelSelection: ModelSelection };
   runtimeMode: RuntimeMode | null;
   interactionMode: ProviderInteractionMode | null;
 }
@@ -756,6 +759,13 @@ interface ComposerDraftStoreState {
   ) => void;
   /** Lets the thread's model show again once the server accepted this exact pick. */
   releaseModelSelection: (threadRef: ScopedThreadRef, modelSelection: ModelSelection) => void;
+  /** Marks this exact pick as sent; the open thread releases it once the message's run took it. */
+  markModelSelectionSent: (
+    threadRef: ScopedThreadRef,
+    modelSelection: ModelSelection,
+    messageId: string,
+    sequence: number | undefined,
+  ) => void;
   applyStickyState: (threadRef: ComposerThreadTarget) => void;
   setProviderModelOptions: (
     threadRef: ComposerThreadTarget,
@@ -1045,6 +1055,7 @@ function composerDraftContent({
   modelSelectionByProvider: _modelSelectionByProvider,
   activeProvider: _activeProvider,
   modelSelectionExplicit: _modelSelectionExplicit,
+  sentModelPick: _sentModelPick,
   runtimeMode: _runtimeMode,
   interactionMode: _interactionMode,
   ...content
@@ -3662,12 +3673,32 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             ) {
               return state;
             }
-            const { modelSelectionExplicit: _explicit, ...retained } = draft;
+            const { modelSelectionExplicit: _explicit, sentModelPick: _sent, ...retained } = draft;
             const next = { ...retained, activeProvider: null, modelSelectionByProvider: {} };
             const draftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(next)) delete draftsByThreadKey[threadKey];
             else draftsByThreadKey[threadKey] = next;
             return { draftsByThreadKey };
+          });
+        },
+        markModelSelectionSent: (threadRef, modelSelection, messageId, sequence) => {
+          // A server that reports no sequence leaves the release to the thread reaching the pick.
+          if (sequence === undefined) return;
+          const threadKey = scopedThreadKey(threadRef);
+          set((state) => {
+            const draft = state.draftsByThreadKey[threadKey];
+            if (
+              !draft?.activeProvider ||
+              draft.modelSelectionByProvider[draft.activeProvider] !== modelSelection
+            ) {
+              return state;
+            }
+            return {
+              draftsByThreadKey: {
+                ...state.draftsByThreadKey,
+                [threadKey]: { ...draft, sentModelPick: { messageId, sequence, modelSelection } },
+              },
+            };
           });
         },
         setProviderModelOptions: (threadRef, provider, nextProviderOptions, options) => {

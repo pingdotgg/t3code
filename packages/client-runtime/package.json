@@ -144,7 +144,7 @@
     "./state/usage-access": "./src/state/usageAccess.ts",
     "./state/client-state": "./src/state/clientState.ts",
     "./state/shared-settings": "./src/state/sharedSettings.ts",
-    "./state/sent-model-picks": "./src/state/sentModelPicks.ts",
+    "./state/sent-model-pick": "./src/state/sentModelPick.ts",
     "./state/shell": "./src/state/shell.ts",
     "./state/unstarted-thread-model": "./src/state/unstartedThreadModel.ts",
     "./state/issue-trackers": "./src/state/issueTrackers.ts",
