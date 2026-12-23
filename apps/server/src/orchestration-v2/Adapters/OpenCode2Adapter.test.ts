@@ -2615,15 +2615,40 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
 
   it.effect("publishes one running node per reasoning block and its latest text", () =>
     Effect.gen(function* () {
-      const { harness, thread } = yield* openResumed([
-        ...promptSeq(),
-        ...["Is ", "391 ", "prime?"].map((delta) => reasoningEv("delta", 0, { delta })),
-        reasoningEv("ended", 0, { text: "Is 391 prime?" }),
-        ...["No: ", "17 × 23."].map((delta) => reasoningEv("delta", 1, { delta })),
-        reasoningEv("ended", 1, { text: "No: 17 × 23." }),
-        execOk(),
-      ]);
-      yield* thread.turn("hi");
+      const gate = makeProviderReplayGate(["block-end"]);
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          ...["Is ", "391 ", "prime?"].map((delta) => reasoningEv("delta", 0, { delta })),
+          ev(
+            "session.reasoning.ended",
+            {
+              sessionID: SESSION,
+              assistantMessageID: "msg_assistant_gap",
+              ordinal: 0,
+              text: "Is 391 prime?",
+            },
+            "block-end",
+          ),
+          ...["No: ", "17 × 23."].map((delta) => reasoningEv("delta", 1, { delta })),
+          reasoningEv("ended", 1, { text: "No: 17 × 23." }),
+          execOk(),
+        ],
+        { replayGate: gate },
+      );
+      const turn = yield* thread.startTurn("hi");
+      yield* Effect.promise(() => gate.waitForReached("block-end"));
+      yield* TestClock.adjust("50 millis");
+      // The timer sends the latest text while the block is still open.
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) =>
+          e.turnItem.type === "reasoning" &&
+          e.turnItem.streaming &&
+          e.turnItem.text === "Is 391 prime?",
+      );
+      gate.release("block-end");
+      yield* turn.awaitTerminal();
       assert.deepEqual(
         harness
           .eventsOf("node.updated")
@@ -2634,8 +2659,57 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         harness
           .eventsOf("turn_item.updated")
           .flatMap((e) => (e.turnItem.type === "reasoning" ? [e.turnItem.text] : [])),
-        ["Is ", "Is 391 prime?", "No: ", "No: 17 × 23."],
+        ["Is ", "Is 391 prime?", "Is 391 prime?", "No: ", "No: 17 × 23."],
       );
+    }),
+  );
+
+  it.effect("sends waiting text before reading a finished shell's output", () =>
+    Effect.gen(function* () {
+      const shellID = "sh_background";
+      const textDelta = (delta: string) =>
+        ev("session.text.delta", {
+          sessionID: SESSION,
+          assistantMessageID: "msg_assistant_after",
+          ordinal: 0,
+          delta,
+        });
+      const [reading, resume] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      let reads = 0;
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          ...toolOk(
+            "call-shell",
+            "shell",
+            { command: "echo retained", background: true },
+            [{ type: "text", text: "Launched" }],
+            { shellID },
+          ),
+          ...shellOut("retained\n", 9),
+          textDelta("One"),
+          textDelta(" two"),
+          ev("shell.exited", { id: shellID, exit: 0, status: "exited" }),
+          ...shellOut("", 9),
+          textEnded("msg_assistant_after", "One two"),
+          execOk(),
+        ],
+        {
+          beforeResponse: (p) =>
+            p.endsWith("/output") && ++reads === 2
+              ? Deferred.succeed(reading, undefined).pipe(Effect.andThen(Deferred.await(resume)))
+              : Effect.void,
+        },
+      );
+      const turn = yield* thread.startTurn("hi");
+      yield* Deferred.await(reading);
+      yield* harness.awaitEventOf(
+        "message.updated",
+        (e) => e.message.streaming && e.message.text === "One two",
+      );
+      yield* Deferred.succeed(resume, undefined);
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
     }),
   );
 

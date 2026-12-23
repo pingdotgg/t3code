@@ -2178,6 +2178,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ) {
       const shell = shells.get(id);
       if (shell === undefined) return "";
+      // The read can hold the lock for seconds, which would keep the flush timer waiting.
+      yield* flushPendingText();
       const next = yield* fetchShellOutput(
         id,
         { directory: shell.state.directory, cursor: shell.cursor, output: shell.output },
@@ -2282,6 +2284,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       id: string,
     ) {
       if (!state.scriptJobs.has(id)) return;
+      yield* flushPendingText();
       yield* connection.cancelScript(id).pipe(Effect.timeout(INVENTORY_TIMEOUT));
       state.scriptJobs.delete(id);
       state.pendingScriptDiscovery?.add(id);
