@@ -607,25 +607,27 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
   );
 
   // Below the root, a repository created in between would own the folder, so only Git can answer.
-  const isUnchanged = Effect.fnUntraced(
+  const readUnchanged = Effect.fnUntraced(
     function* (cwd: string) {
       const cacheKey = Option.getOrNull(yield* Cache.getOption(repositoryRootCache, cwd));
-      if (cacheKey === null || path.resolve(cwd) !== path.resolve(cacheKey.rootPath)) return false;
-      const cached = Option.getOrUndefined(
-        yield* Cache.getOption(repositoryIdentityCache, cacheKey),
-      );
-      return cached?.stamp !== undefined && cached.stamp === (yield* configStamp(cacheKey));
+      if (cacheKey === null || path.resolve(cwd) !== path.resolve(cacheKey.rootPath)) return null;
+      const cached = Option.getOrNull(yield* Cache.getOption(repositoryIdentityCache, cacheKey));
+      if (cached?.stamp === undefined) return null;
+      return cached.stamp === (yield* configStamp(cacheKey)) ? cached : null;
     },
-    Effect.orElseSucceed(() => false),
+    Effect.orElseSucceed(() => null),
   );
 
   const resolve: RepositoryIdentityResolver["Service"]["resolve"] = Effect.fnUntraced(
     function* (cwd, options) {
-      const refresh = options?.refresh === true && !(yield* isUnchanged(cwd));
-      if (refresh) yield* Cache.invalidate(repositoryRootCache, cwd);
+      if (options?.refresh) {
+        const unchanged = yield* readUnchanged(cwd);
+        if (unchanged !== null) return unchanged.identity;
+        yield* Cache.invalidate(repositoryRootCache, cwd);
+      }
       const cacheKey = yield* Cache.get(repositoryRootCache, cwd);
       if (cacheKey === null) return null;
-      if (refresh) yield* Cache.invalidate(repositoryIdentityCache, cacheKey);
+      if (options?.refresh) yield* Cache.invalidate(repositoryIdentityCache, cacheKey);
       const cached = Option.getOrUndefined(
         yield* Cache.getOption(repositoryIdentityCache, cacheKey),
       );

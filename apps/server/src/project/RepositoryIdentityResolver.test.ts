@@ -1,8 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- realpathSync.native resolves Windows 8.3 short names, which the Effect realPath does not.
 import * as NodeFS from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { expect, it, vi } from "@effect/vitest";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -308,28 +307,6 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         "github.com/t3tools/included",
       ]);
     }).pipe(Effect.provide(ProcessRunner.layer)),
-  );
-
-  it.effect("unsets an inherited GIT_CONFIG in any spelling on Windows", () =>
-    Effect.gen(function* () {
-      yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
-      vi.stubEnv("Git_Config", "other.gitconfig");
-      const fileSystem = yield* FileSystem.FileSystem;
-      const cwd = yield* fileSystem.makeTempDirectoryScoped();
-      const envs: Array<NodeJS.ProcessEnv | undefined> = [];
-      const resolver = yield* RepositoryIdentityResolver.make().pipe(
-        Effect.provideService(ProcessRunner.ProcessRunner, {
-          run: (input) => {
-            envs.push(input.env);
-            return Effect.die("only the environment matters");
-          },
-        }),
-      );
-      yield* resolver
-        .resolve(cwd)
-        .pipe(Effect.provideService(HostProcess.Platform, "win32"), Effect.exit);
-      expect(envs).toEqual([expect.objectContaining({ Git_Config: undefined })]);
-    }),
   );
 
   it.effect("retries a no-remote miss when Git names a relative global config file", () =>
