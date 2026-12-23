@@ -3101,7 +3101,12 @@ it.effect.each([
         Effect.scoped,
         Effect.provideService(AgentScope, {
           ...AgentScope.defaultValue(),
-          ...(detached && { hasDetachedJob: (threadId) => probe(ThreadId.make(threadId)) }),
+          ...(detached && {
+            hasDetachedJob: (threadIds) =>
+              Effect.findFirst(threadIds, (id) => probe(ThreadId.make(id))).pipe(
+                Effect.map(Option.isSome),
+              ),
+          }),
         }),
       );
     }),

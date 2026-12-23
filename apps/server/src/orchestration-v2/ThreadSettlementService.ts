@@ -443,7 +443,8 @@ export const make = Effect.gen(function* () {
           // here, so it settles once its own work is done. Neither runs its own lookup.
           const uuid = yield* random.uuidV4();
           const keepDelegateSession =
-            isDelegatedAppThread(thread) && (yield* agentScope.hasDetachedJob(thread.id));
+            isDelegatedAppThread(thread) &&
+            (yield* agentScope.hasDetachedJob(new Set([thread.id])));
           yield* orchestrator.dispatch({
             type: "thread.auto-settle",
             commandId: CommandId.make(`server:auto-settle:${thread.id}:${uuid}`),

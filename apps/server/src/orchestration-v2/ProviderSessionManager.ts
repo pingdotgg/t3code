@@ -586,12 +586,7 @@ export const layerWithOptions = (
           (yield* portDiscovery.value
             .hasAgentServerForThreads(threadIds)
             .pipe(Effect.catchCause(() => Effect.succeed(false))));
-        return (
-          listening ||
-          Option.isSome(
-            yield* Effect.findFirst(threadIds, (threadId) => agentScope.hasDetachedJob(threadId)),
-          )
-        );
+        return listening || (yield* agentScope.hasDetachedJob(threadIds));
       });
       const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
       // Read live: Codex per turn (its shared session outlives a toggle), Claude per query.

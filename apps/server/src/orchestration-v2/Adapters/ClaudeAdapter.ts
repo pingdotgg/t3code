@@ -2394,7 +2394,7 @@ export const makeClaudeQueryRunner = (
           return (
             unit !== undefined &&
             input.untracked !== true &&
-            (yield* agentScope.hasDetachedJob(input.threadId))
+            (yield* agentScope.hasDetachedJob(new Set([input.threadId])))
           );
         }),
         mcpServerStatus: Effect.tryPromise({

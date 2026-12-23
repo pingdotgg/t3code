@@ -642,7 +642,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     ).pipe(
       Effect.provideService(AgentScope, {
         ...AgentScope.defaultValue(),
-        hasDetachedJob: (threadId) => Effect.sync(() => jobRunning && threadId !== parent),
+        hasDetachedJob: (threadIds) => Effect.sync(() => jobRunning && !threadIds.has(parent)),
       }),
     );
   });

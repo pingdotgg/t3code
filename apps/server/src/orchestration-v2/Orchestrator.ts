@@ -17845,7 +17845,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             )
               continue;
             // Detaching stops the scope. Idle release waits for the job to exit.
-            if (yield* agentScope.hasDetachedJob(childThreadId)) continue;
+            if (yield* agentScope.hasDetachedJob(new Set([childThreadId]))) continue;
             yield* dispatchWithReceiptEffect({
               type: "provider-session.detach",
               commandId: CommandId.make(
@@ -18246,11 +18246,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         },
       ];
       yield* writeSystemEvents(completionEvents, [], { updateDelegatedCompletionOnly: true });
-      yield* releaseFinishedDelegateSessions(childThreadId, childRun.id, task.id);
-
-      if (completionPlan.offer && completionPlan.parentRun !== undefined) {
-        yield* offerDelegatedCompletionDelivery(parentThreadId, completionPlan.parentRun.id);
-      }
+      // The parent's wake does not wait for the release, which can inspect the child's processes.
+      yield* (
+        completionPlan.offer && completionPlan.parentRun !== undefined
+          ? offerDelegatedCompletionDelivery(parentThreadId, completionPlan.parentRun.id)
+          : Effect.void
+      ).pipe(Effect.ensuring(releaseFinishedDelegateSessions(childThreadId, childRun.id, task.id)));
     },
   );
 

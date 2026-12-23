@@ -547,7 +547,7 @@ describe("AgentScope service", () => {
             NodePath.join(procRoot, String(agentPid), "cgroup"),
             `0::${cgroup}\n`,
           );
-          return scope.hasDetachedJob("a");
+          return scope.hasDetachedJob(new Set(["a"]));
         };
 
         expect(yield* observe()).toBe(false);
@@ -561,6 +561,52 @@ describe("AgentScope service", () => {
         expect(yield* observe("/user.slice/session-2.scope")).toBe(false);
         table.delete(130);
         expect(yield* observe()).toBe(false);
+      }),
+    ),
+  );
+
+  it.effect("attributes a job in a shared scope to the thread it carries or the users it has", () =>
+    withFakeSystemd(({ scope, cgroupRoot, procRoot }) =>
+      Effect.gen(function* () {
+        const write = (path: string, text: string) => {
+          NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
+          NodeFS.writeFileSync(path, text);
+        };
+        const launch = Effect.fnUntraced(function* (agentPid: number, jobEnv: string) {
+          const unit = unitOf(
+            yield* scope.wrap({
+              command: "agent",
+              args: [],
+              name: "t",
+              threadId: "a",
+              shared: true,
+            }),
+          );
+          const job = agentPid + 1;
+          write(NodePath.join(cgroupRoot, unit, "cgroup.procs"), `${agentPid}\n${job}\n`);
+          write(NodePath.join(procRoot, `${agentPid}/cgroup`), `0::/${unit}\n`);
+          write(NodePath.join(procRoot, `${agentPid}/stat`), `${agentPid} (agent) S 10 0\n`);
+          write(NodePath.join(procRoot, `${job}/stat`), `${job} (sh) S 1 0\n`);
+          write(NodePath.join(procRoot, `${job}/environ`), jobEnv);
+          yield* scope.hold(unit, agentPid);
+          return unit;
+        });
+        const has = (...threadIds: ReadonlyArray<string>) =>
+          scope.hasDetachedJob(new Set(threadIds));
+
+        const codex = yield* launch(100, "HOME=/h\0T3CODE_THREAD_ID=b\0");
+        expect(yield* has("a")).toBe(false);
+        expect(yield* has("a", "b")).toBe(true);
+        yield* scope.stop(codex);
+        expect(yield* has("b")).toBe(false);
+
+        const cursor = yield* launch(200, "HOME=/h\0");
+        expect(yield* has("c")).toBe(false);
+        const unshare = scope.share(cursor, "c");
+        expect(yield* has("c")).toBe(true);
+        expect(yield* has("a")).toBe(false);
+        unshare();
+        expect(yield* has("c")).toBe(false);
       }),
     ),
   );
