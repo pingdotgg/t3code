@@ -8,7 +8,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
-import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
@@ -38,14 +37,9 @@ const modelConfig = {
 
 function makeModelRuntime(
   configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> = [modelConfig],
-  failure?: EffectAcpErrors.AcpError,
 ) {
   const selections: string[] = [];
-  const setModel = Effect.fn("AntigravityAcpSupportTest.setModel")(function* (model: string) {
-    if (failure) return yield* failure;
-    selections.push(model);
-  });
-  // oxlint-disable-next-line eslint/require-yield -- a fake of an effectful runtime method that only records the call; Effect.fn keeps the same traced shape as setModel above
+  // oxlint-disable-next-line eslint/require-yield -- a fake of an effectful runtime method that only records the call
   const setConfigOption = Effect.fn("AntigravityAcpSupportTest.setConfigOption")(function* (
     configId: string,
     value: string | boolean,
@@ -57,7 +51,7 @@ function makeModelRuntime(
     return { configOptions };
   });
   return {
-    runtime: { getConfigOptions: Effect.succeed(configOptions), setModel, setConfigOption },
+    runtime: { getConfigOptions: Effect.succeed(configOptions), setConfigOption },
     selections,
   };
 }
@@ -259,7 +253,7 @@ describe("applyAntigravityAcpModelSelection", () => {
       });
 
       expect(model).toBe("gemini-saved");
-      expect(selections).toEqual(["gemini-saved"]);
+      expect(selections).toEqual(["model=gemini-saved"]);
     }),
   );
 
@@ -289,7 +283,16 @@ describe("applyAntigravityAcpModelSelection", () => {
         mapError: (cause) => cause,
       });
       expect(model).toBe("gemini-saved");
-      expect(selections).toEqual(["gemini-saved"]);
+      expect(selections).toEqual(["model=gemini-saved"]);
+
+      const { runtime: advertised, selections: advertisedSelections } = makeModelRuntime();
+      yield* applyAntigravityAcpModelSelection({
+        runtime: advertised,
+        model: ANTIGRAVITY_DEFAULT_MODEL,
+        defaultModel: "gemini-default",
+        mapError: (cause) => cause,
+      });
+      expect(advertisedSelections).toEqual(["model=gemini-default"]);
 
       const { runtime: other, selections: otherSelections } = makeModelRuntime();
       const fallback = yield* applyAntigravityAcpModelSelection({
@@ -310,7 +313,7 @@ describe("applyAntigravityAcpModelSelection", () => {
         mapError: (cause) => cause,
       });
       expect(family).toBe("gemini-saved");
-      expect(legacySelections).toEqual(["gemini-saved"]);
+      expect(legacySelections).toEqual(["model=gemini-saved"]);
     }),
   );
 
