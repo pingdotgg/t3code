@@ -339,7 +339,7 @@ describe("GhosttyTerminalCore snapshots", () => {
     expect(core.encodeKey(keyA, "release")).toBe("\x1b[97;1:3u");
   });
 
-  it("preserves styles, wide cells, and selection after shared memory grows", async () => {
+  it("preserves styles, wide cells, and selection after WebAssembly memory grows", async () => {
     const core = await createCore();
     const runtime = core["runtime"];
     const grapheme = `e${"\u0301".repeat(64)}`;

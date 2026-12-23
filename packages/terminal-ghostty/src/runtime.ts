@@ -56,6 +56,9 @@ function supportsRawRowCells(types: unknown, exports: WebAssembly.Exports): bool
   );
 }
 
+// Every instance comes from the same module, so the layouts are parsed once.
+let typeLayouts: TypeLayouts | null = null;
+
 export class GhosttyRuntime {
   readonly memory: WebAssembly.Memory;
   readonly layouts: TypeLayouts;
@@ -77,15 +80,18 @@ export class GhosttyRuntime {
     this.memory = memory;
     this.memoryView = new DataView(memory.buffer);
     this.memoryU8 = new Uint8Array(memory.buffer);
+    this.layouts = typeLayouts ??= this.readTypeLayouts();
+    this.rawRowCells = supportsRawRowCells(this.layouts, instance.exports);
+  }
+
+  private readTypeLayouts(): TypeLayouts {
     const jsonPointer = this.call("ghostty_type_json");
-    const bytes = new Uint8Array(memory.buffer);
-    let end = jsonPointer;
-    while (end < bytes.length && bytes[end] !== 0) end += 1;
+    const bytes = this.memoryBytes();
+    const end = bytes.indexOf(0, jsonPointer);
     const schema = JSON.parse(textDecoder.decode(bytes.subarray(jsonPointer, end))) as {
       readonly types: TypeLayouts;
     };
-    this.layouts = schema.types;
-    this.rawRowCells = supportsRawRowCells(schema.types, instance.exports);
+    return schema.types;
   }
 
   static async load(): Promise<GhosttyRuntime> {
