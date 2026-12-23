@@ -278,6 +278,7 @@ interface ComposerSendInput {
   readonly activeEnvironmentUnavailable: boolean;
   readonly isSendBusy: boolean;
   readonly sendQueuesBehindSetup: boolean;
+  readonly threadOwesWork: boolean;
   readonly isDraftHeroState: boolean;
   readonly panelAnimationsActive: boolean;
   readonly panelAnimationDurationMs: number;
@@ -380,6 +381,7 @@ export function useComposerSend(input: ComposerSendInput) {
     activeEnvironmentUnavailable,
     isSendBusy,
     sendQueuesBehindSetup,
+    threadOwesWork,
     isDraftHeroState,
     panelAnimationsActive,
     panelAnimationDurationMs,
@@ -1635,8 +1637,9 @@ export function useComposerSend(input: ComposerSendInput) {
     }
 
     // Snapshot the next thread now; starting a turn can move this thread in the list.
+    // Queued messages and background work mean this thread is not done, so send-and-next stays.
     const advanceToNextThread =
-      submissionIntent === "next" && !isLocalDraftThread
+      submissionIntent === "next" && !isLocalDraftThread && !threadOwesWork
         ? (planAdvanceToNextThread(scopeThreadRef(environmentId, threadIdForSend)) ??
           handleNewThreadInActiveProject)
         : null;
