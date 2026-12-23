@@ -1,6 +1,8 @@
+import { languageSearchTerms } from "@t3tools/client-runtime/locales";
 import { foldSearchQuery, rankSearchItems, scoreSearchTerms } from "@t3tools/shared/paletteSearch";
 import { msg } from "gt-react-native";
 
+import { SUPPORTED_LOCALES } from "../../i18n/locales";
 import { m, type MessageResolver } from "../../i18n/messages";
 
 import type { SettingsPageTarget } from "./components/settings-page-targets";
@@ -97,6 +99,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg("locale", { $context: "settings search keyword" }),
     msg("translation", { $context: "settings search keyword" }),
     msg("english", { $context: "settings search keyword" }),
+    ...languageSearchTerms(SUPPORTED_LOCALES),
     msg("project grouping", { $context: "settings search keyword" }),
     msg("group projects", { $context: "settings search keyword" }),
     msg("organization", { $context: "settings search keyword" }),
