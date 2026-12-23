@@ -166,12 +166,19 @@ export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(func
     sourceControlDefinitions.findByPublicHost(host)?.kind ??
     (recognizedKind === "gitcafe" ? recognizedKind : projectHost.kind);
   const definition = kind === null ? null : sourceControlDefinitions.get(kind);
+  const ownIdentity = project?.repositoryIdentity;
+  const namesOwnRepository =
+    ownIdentity != null &&
+    onProjectHost &&
+    sourceControlDefinitions.repositorySelector(ownIdentity)?.toLowerCase() === repository;
   const url =
     definition?.changeRequestUrl({
       host,
       repository,
       number: input.number,
       remoteUrl: project?.repositoryIdentity?.locator.remoteUrl,
+      // Only this names a path the server is mounted below when the remote is SSH.
+      ...(namesOwnRepository ? { webUrl: ownIdentity.webUrl } : {}),
     }) ?? null;
   if (url === null) {
     // A known forge returns no URL when the repository is not in its shape.
