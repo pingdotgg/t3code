@@ -97,10 +97,8 @@ export const ThreadPullRequestWatch = Schema.Struct({
    * ones passed early, or the failed ones while a failure keeps the required ones from passing.
    */
   owedChecks: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
-  /** Approval holds keyed by workflow run URL, or check name when no run URL is known. */
+  /** Reported approval holds keyed by workflow run URL, or check name when no run URL is known. */
   awaitingApproval: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
-  /** The agent was told checks await approval on this head, so later ones stay quiet. */
-  approvalAnnounced: Schema.optional(Schema.Boolean),
   remarksThrough: IsoDateTime,
   /** Reported remarks at remarksThrough, so late arrivals at that timestamp still count. */
   remarkIds: Schema.Array(TrimmedNonEmptyString),
@@ -111,8 +109,8 @@ export const ThreadPullRequestWatch = Schema.Struct({
   /** Consecutive comment-only wakes; limited to prevent bot loops. */
   wakes: NonNegativeInt,
   /**
-   * What is already on the pull request is recorded, not reported: conflicts on the first read, and
-   * checks on the first read that can be trusted to show them (one with a head and a full check read).
+   * Record pre-existing conflicts and check results on the first reliable read.
+   * Checks waiting on a maintainer still need a notification.
    */
   awaitingBaseline: Schema.optional(Schema.Literals(["all", "checks"])),
   /**
