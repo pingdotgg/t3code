@@ -10317,9 +10317,15 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       const taskId = "task-artifact-watch";
       const toolUseId = "toolu-artifact-publish";
       const description = "live updates for artifact https://claude.ai/artifact/abc";
+      const withToken = (token: string) => ({
+        runtimePolicy: {
+          environment: { GH_TOKEN: Redacted.make(token, { label: "github.com/work" }) },
+        },
+      });
       const h = yield* makeClaudeHarness();
 
-      yield* h.startTurn("Publish the page.");
+      yield* h.startTurn("Publish the page.", withToken("first-token"));
+      const originalOpts = h.claude.latestOptions();
       yield* h.claude.emitAll([
         F.taskStarted({
           taskId,
@@ -10332,9 +10338,12 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       ]);
       yield* h.awaitTerminal(1);
       assert.isFalse(yield* h.hasPendingBackgroundWork);
+      // Idle release would end the watcher, so later artifact comments could not wake Claude.
+      assert.isTrue(yield* h.runtime.needsProcessWhileIdle!);
 
       // The watcher outlives its turn, and its later frames carry only the task id.
-      yield* h.startTurn("Thanks.");
+      yield* h.startTurn("Thanks.", withToken("renewed-token"));
+      assert.strictEqual(h.claude.latestOptions(), originalOpts);
       yield* h.claude.emitAll([
         F.taskProgress({ taskId, description: "comment received" }),
         F.taskNotification({ taskId, toolUseId, status: "stopped", summary: description }),
@@ -10345,6 +10354,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       assert.lengthOf(h.harness.eventsOf("subagent.updated"), 0);
       assert.lengthOf(h.continuationRequests, 0);
       assert.isFalse(yield* h.hasPendingBackgroundWork);
+      assert.isFalse(yield* h.runtime.needsProcessWhileIdle!);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 });
