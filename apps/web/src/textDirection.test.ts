@@ -83,6 +83,36 @@ describe("markdownProseDirection", () => {
       "API\n~~~\n~~~ x\nهذا نص عربي واضح\nهذا نص عربي واضح\n~~~",
       "ltr",
     ],
+    [
+      "Arabic inside a backtick fence after a line that holds backticks",
+      'API\n```\nconst fence = "```";\nهذا نص عربي واضح\nهذا نص عربي واضح\n```',
+      "ltr",
+    ],
+    [
+      "Arabic inside a backtick fence after a line that quotes a fence",
+      "API\n```md\n> ```\nهذا نص عربي واضح\nهذا نص عربي واضح\n```",
+      "ltr",
+    ],
+    [
+      "Arabic after a backtick fence closed by a longer run",
+      "API\n```\nconst a = one;\n````\nهذا نص عربي واضح\nهذا نص عربي واضح\nهذا نص عربي واضح\nRun `build`",
+      "rtl",
+    ],
+    [
+      "Arabic in the list item after one whose fence is left open",
+      'API\n- API\n  ```js\n  const x = "```";\n- هذا نص عربي واضح\n- هذا نص عربي واضح',
+      "rtl",
+    ],
+    [
+      "English lines around a backtick fence on lines that end in a lone carriage return",
+      'Build\rTest\r```js\rconst x = "```";\r```\rهذا نص عربي واضح',
+      "ltr",
+    ],
+    [
+      "Arabic after inline code that opens a line with three backticks",
+      '```a``` هذا نص عربي واضح\n```\nconst x = "```";\nRun the build\n```',
+      "rtl",
+    ],
     ["Arabic inside a quoted tilde fence", "API\n> ~~~\n> هذا نص عربي واضح\n> ~~~", "ltr"],
     ["Arabic inside a list tilde fence", "API\n1. - ~~~\n     هذا نص عربي واضح\n     ~~~", "ltr"],
   ])("reads %s", (_, markdown, direction) => {

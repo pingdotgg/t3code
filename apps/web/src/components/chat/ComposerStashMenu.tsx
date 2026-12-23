@@ -61,9 +61,23 @@ function missingImageCount(entry: PromptStashEntry): number {
   return entry.droppedImageNames.length + (entry.unreadableImageNames?.length ?? 0);
 }
 
+/** The start of `source` that fills `length` characters once each run of whitespace is one space. */
+function sourceOfSnippet(source: string, length: number): string {
+  let shown = 0;
+  let read = 0;
+  for (const space of source.matchAll(/\s+/g)) {
+    const before = shown + space.index - read;
+    if (before >= length) break;
+    shown = before + 1;
+    read = space.index + space[0].length;
+  }
+  return source.slice(0, read + length - shown);
+}
+
 /**
- * The row shows a prompt on one line, but its direction is read before the line breaks go:
- * a tilde fence is only a fence at the start of a line.
+ * The row shows a prompt on one line, but its direction is read before the line breaks and
+ * indentation go: a code fence is only a fence at the start of a line, and an indented one
+ * belongs to a list.
  */
 export function stashEntrySnippet(
   entry: PromptStashEntry,
@@ -71,7 +85,7 @@ export function stashEntrySnippet(
   modelKeys: ReadonlySet<string> = NO_MODEL_KEYS,
 ): { readonly text: string; readonly direction: TextDirection | undefined } {
   // Only a model the composer draws as a chip reads as its slug, as in the thread's title.
-  const lines = assistantCitationsToPlainText(
+  const source = assistantCitationsToPlainText(
     composerModelMentionsToPlainText(
       composerFileLinksToPlainText(
         replaceComposerContextReferences(entry.prompt, (reference) => reference.label),
@@ -79,18 +93,16 @@ export function stashEntrySnippet(
       (_source, { instanceId, model }) =>
         modelKeys.has(modelMentionKey(instanceId, model)) ? model : undefined,
     ),
-  )
-    .trim()
-    .replace(/\s+/g, (space) => (/[\r\n]/.test(space) ? "\n" : " "));
-  if (lines.length > 0) {
-    const trimmed = lines.replaceAll("\n", " ");
+  ).trim();
+  if (source.length > 0) {
+    const trimmed = source.replace(/\s+/g, " ");
     if (trimmed.length <= SNIPPET_MAX_CHARS) {
-      return { text: trimmed, direction: markdownProseDirection(lines, { flatten: true }) };
+      return { text: trimmed, direction: markdownProseDirection(source, { flatten: true }) };
     }
     const end = graphemePrefix(trimmed, SNIPPET_MAX_CHARS).length;
     return {
       text: `${trimmed.slice(0, end).trimEnd()}…`,
-      direction: markdownProseDirection(lines.slice(0, end), { flatten: true }),
+      direction: markdownProseDirection(sourceOfSnippet(source, end), { flatten: true }),
     };
   }
   const text = stashAttachmentSummary(entry, resolve);

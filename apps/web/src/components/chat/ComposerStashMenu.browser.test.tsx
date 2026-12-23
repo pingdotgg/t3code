@@ -152,6 +152,25 @@ it("keeps a stashed Arabic prompt right-to-left when it holds a tilde-fenced cod
   expect(snippet.direction).toBe("rtl");
 });
 
+it("reads a stashed prompt's direction with its indentation, up to where the row cuts it", () => {
+  const entry = {
+    id: "list",
+    createdAt: "2026-10-01T00:00:00.000Z",
+    attachments: [],
+    droppedImageNames: [],
+  };
+  const list = 'API\n- API\n  ```js\n  const x = "```";\n- هذا نص عربي واضح\n- هذا نص عربي واضح';
+  expect(stashEntrySnippet({ ...entry, prompt: list }).direction).toBe("rtl");
+
+  const arabic = "هذا نص عربي واضح.";
+  const cut = stashEntrySnippet({
+    ...entry,
+    prompt: `Run the build.\n${" ".repeat(100)}${arabic}\n    ${arabic}\n    ${arabic}\n${"x".repeat(100)}`,
+  });
+  expect(cut.text).toMatch(/^Run the build\. (?:هذا نص عربي واضح\. ){3}x+…$/);
+  expect(cut.direction).toBe("rtl");
+});
+
 it("shows a listed model mention in a stashed prompt as its slug and leaves other text alone", async () => {
   const environmentId = EnvironmentId.make("stash-models");
   await using _screen = await render(
