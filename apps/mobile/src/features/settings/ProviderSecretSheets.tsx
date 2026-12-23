@@ -181,6 +181,35 @@ function SecretCheckSection(props: {
   );
 }
 
+/** Where a secret comes from and its value. */
+export function SecretValueSections(props: {
+  readonly setting: ProviderSecretSetting;
+  readonly draft: SecretSettingDraft;
+  readonly sources: ReadonlyArray<SecretRequestSource>;
+  readonly problem: string | undefined;
+  readonly saving: boolean;
+  readonly onChange: (draft: SecretSettingDraft) => void;
+}) {
+  const { setting, draft, sources, saving, onChange } = props;
+  return (
+    <>
+      <SourceSection draft={draft} sources={sources} disabled={saving} onChange={onChange} />
+      <ListSection problem={props.problem} footer={setting.description}>
+        <ValueRow
+          name={setting.label}
+          draft={draft}
+          sources={sources}
+          secret={setting.secret}
+          stored={setting.stored}
+          placeholder={setting.placeholder}
+          saving={saving}
+          onChange={onChange}
+        />
+      </ListSection>
+    </>
+  );
+}
+
 /** One secret of the provider, such as its API key. */
 export function ProviderSecretSheet(props: {
   readonly environment: SettingsTarget;
@@ -218,19 +247,14 @@ export function ProviderSecretSheet(props: {
       onClose={props.onClose}
     >
       <SheetFormScrollView>
-        <SourceSection draft={draft} sources={sources} disabled={saving} onChange={change} />
-        <ListSection problem={problem} footer={setting.description}>
-          <ValueRow
-            name={label}
-            draft={draft}
-            sources={sources}
-            secret={setting.secret}
-            stored={setting.stored}
-            placeholder={setting.placeholder}
-            saving={saving}
-            onChange={change}
-          />
-        </ListSection>
+        <SecretValueSections
+          setting={setting}
+          draft={draft}
+          sources={sources}
+          problem={problem}
+          saving={saving}
+          onChange={change}
+        />
         {isSecretReference(saved) ? (
           <SecretCheckSection environment={environment} label={label} secret={saved} />
         ) : null}
