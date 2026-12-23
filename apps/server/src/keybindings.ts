@@ -584,7 +584,7 @@ const make = Effect.gen(function* () {
           !customConfig.some(
             (entry) =>
               hasSameShortcutContext(entry, add) ||
-              isSameKeybindingRule(entry, { ...add, when: "false" }),
+              isSameKeybindingRule(entry, { ...add, when: entry.when }),
           )
         ) {
           missingDefaults.push(add);

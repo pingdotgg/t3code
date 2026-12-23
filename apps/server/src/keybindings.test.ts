@@ -298,19 +298,21 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         { key: "mod+shift+[", command: "thread.previous" },
         { key: "mod+shift+]", command: "thread.next" },
       ];
-      yield* writeKeybindingsConfig(keybindingsConfigPath, saved);
-      yield* fileSystem.writeFileString(
-        path.join(path.dirname(keybindingsConfigPath), "keybindings-migrations"),
-        "thread.next:ctrl+tab\nthread.previous:ctrl+shift+tab\n",
-      );
-
       const keybindings = yield* Keybindings.Keybindings;
       const tabRulesAfterSync = Effect.gen(function* () {
         yield* keybindings.syncDefaultKeybindingsOnStartup;
         const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
         return persisted.filter((rule) => rule.key.endsWith("+tab"));
       });
-      assert.deepEqual(yield* tabRulesAfterSync, [
+      const tabRulesAfterUpgrade = Effect.fnUntraced(function* (rules: readonly KeybindingRule[]) {
+        yield* writeKeybindingsConfig(keybindingsConfigPath, rules);
+        yield* fileSystem.writeFileString(
+          path.join(path.dirname(keybindingsConfigPath), "keybindings-migrations"),
+          "thread.next:ctrl+tab\nthread.previous:ctrl+shift+tab\n",
+        );
+        return yield* tabRulesAfterSync;
+      });
+      assert.deepEqual(yield* tabRulesAfterUpgrade(saved), [
         { key: "ctrl+tab", command: "thread.next", when: "isDesktop" },
         { key: "ctrl+shift+tab", command: "thread.previous", when: "isDesktop" },
       ]);
@@ -318,6 +320,13 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       // Deleting them afterwards sticks.
       yield* writeKeybindingsConfig(keybindingsConfigPath, saved);
       assert.deepEqual(yield* tabRulesAfterSync, []);
+
+      // A condition the user narrowed is not widened by a second rule.
+      const narrowed: readonly KeybindingRule[] = [
+        { key: "ctrl+tab", command: "thread.next", when: "isDesktop && !terminalFocus" },
+        { key: "ctrl+shift+tab", command: "thread.previous", when: "isDesktop && !terminalFocus" },
+      ];
+      assert.deepEqual(yield* tabRulesAfterUpgrade([...saved, ...narrowed]), narrowed);
     }).pipe(Effect.provide(layerKeybindings())),
   );
 
