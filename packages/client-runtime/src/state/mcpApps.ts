@@ -47,7 +47,7 @@ export type McpAppToolReview = {
 
 type ToolDecision = "confirmed" | "reused" | "declined";
 
-function createToolReviews() {
+export function createToolReviews() {
   // Retain one exact request per card, up to 16 MiB of arguments at the bridge's 256 KiB limit.
   const MAX_APPROVED_CARDS = 64;
   const grants = new Map<string, { title: string; key: string }>();

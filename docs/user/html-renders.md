@@ -15,6 +15,6 @@ Ask an agent for a visual (e.g. "show this as a chart" or "make a collage of the
 MCP servers supporting the [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) standard render interactive UIs directly below their tool calls (supported on Codex and Claude Code 2.1.301+ on up-to-date T3 servers).
 
 - **Safety**: T3 Code asks before an MCP app runs a tool that can make changes, posts messages to the thread, opens links (mobile), or saves files. Navigating away from its own page stops the app.
-- Choose **Review** on a card to inspect the tool and its arguments. **Allow once** runs just that request. **Allow repeats** covers that exact request on this card in this conversation. Changed arguments need a new review. You can revoke approval on the card or replace it by allowing repeats for a different request. Reloading clears approvals. T3 Code remembers up to 64 cards per client, so the oldest approval can expire sooner.
+- **Review**: When a card shows **Review**, open it to inspect the tool and its arguments. **Allow once** runs just that request. **Allow repeats** lets this card send that exact request again in this conversation until you revoke it on the card or reload T3 Code. Changed arguments need a new review.
 - **Session requirement**: Apps remain viewable after a turn ends, but interacting with them requires the thread's agent session to be running.
 - **Full screen**: Expand an app full screen and press `Esc` (or the corner button) to return to the thread.
