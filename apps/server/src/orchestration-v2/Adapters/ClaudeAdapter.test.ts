@@ -8053,7 +8053,13 @@ describe("ClaudeAdapter rollback", () => {
               checkpointId: CheckpointId.make("cp-subagent-only"),
               appRunOrdinal: 1,
               providerTurn: targetTurn,
-              message: { role: "user", text, attachments: [] },
+              message: {
+                role: "user",
+                text,
+                attachments: [],
+                createdBy: "user",
+                creationSource: "web",
+              },
             },
             providerThreadTurns: turns,
           });
@@ -8110,6 +8116,47 @@ describe("ClaudeAdapter rollback", () => {
           .pipe(Effect.flip);
         assert.instanceOf(busyErr, ProviderAdapter.ProviderAdapterForkThreadError);
         assert.lengthOf(h.claude.forkCalls(), 1);
+
+        const emptyUsage = {
+          usageStatus: "complete",
+          usageScope: "main_agent",
+          inputTokens: 0,
+          outputTokens: 0,
+          hasSubagents: false,
+        } as const;
+        const wakeAuthor = { createdBy: "agent", creationSource: "provider" } as const;
+        const forkAtSilentTurn = (
+          turnTokenUsage: typeof turn.turnTokenUsage,
+          author: Pick<ProviderAdapter.ProviderAdapterTurnMessage, "createdBy" | "creationSource">,
+        ) =>
+          h.runtime.forkThread({
+            sourceProviderThread: pastCompact.providerThread,
+            sourceProviderTurns: [
+              turnsAcrossSilent[0]!,
+              { ...turn, turnTokenUsage },
+              { ...turnsAcrossSilent[2]!, status: "running", completedAt: null },
+            ],
+            providerTurnId: turn.id,
+            message: {
+              role: "user",
+              text: "Background task completed.",
+              attachments: [],
+              ...author,
+            },
+            targetThreadId: ThreadId.make("thread-claude-fork-at-silent-turn"),
+          });
+        for (const refused of [
+          forkAtSilentTurn(emptyUsage, { createdBy: "user", creationSource: "web" }),
+          forkAtSilentTurn({ ...emptyUsage, outputTokens: 1 }, wakeAuthor),
+          forkAtSilentTurn({ ...emptyUsage, localCommand: true }, wakeAuthor),
+        ]) {
+          assert.instanceOf(
+            yield* refused.pipe(Effect.flip),
+            ProviderAdapter.ProviderAdapterForkThreadError,
+          );
+        }
+        yield* forkAtSilentTurn(emptyUsage, wakeAuthor);
+        assert.equal(h.claude.forkCalls()[1]?.options.upToMessageId, earlierCursor);
 
         const interruptedBeforeCompact = yield* rollbackTo(
           [

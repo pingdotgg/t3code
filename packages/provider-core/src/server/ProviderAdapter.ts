@@ -765,7 +765,10 @@ export type ProviderAdapterRollbackTarget =
       readonly checkpointId: CheckpointId;
       readonly appRunOrdinal: number;
       readonly providerTurn: OrchestrationV2ProviderTurn;
-      readonly message?: Pick<OrchestrationV2ConversationMessage, "role" | "text" | "attachments">;
+      readonly message?: Pick<
+        OrchestrationV2ConversationMessage,
+        "role" | "text" | "attachments" | "createdBy" | "creationSource"
+      >;
     };
 
 export interface ProviderAdapterRollbackThreadInput {
@@ -779,7 +782,10 @@ export interface ProviderAdapterForkThreadInput {
   readonly sourceProviderTurns?: ReadonlyArray<OrchestrationV2ProviderTurn>;
   readonly providerTurnId?: ProviderTurnId;
   /** The message that started the run `providerTurnId` belongs to. */
-  readonly message?: Pick<OrchestrationV2ConversationMessage, "role" | "text" | "attachments">;
+  readonly message?: Pick<
+    OrchestrationV2ConversationMessage,
+    "role" | "text" | "attachments" | "createdBy" | "creationSource"
+  >;
   readonly targetThreadId: ThreadId;
   readonly ownerNodeId?: NodeId;
   readonly modelSelection?: ModelSelection;

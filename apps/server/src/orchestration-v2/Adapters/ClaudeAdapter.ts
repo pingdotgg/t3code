@@ -3567,15 +3567,22 @@ const getNativeConversationHeadId = Effect.fnUntraced(function* (
   return nativeHeadRef.nativeId;
 });
 
-// Only compaction can be omitted without dropping a retained user prompt.
-const claudeCursorBeforeCompaction = (
+// Only a compaction or a wake without output can be omitted without dropping a prompt or reply.
+const claudeCursorBeforeOmittableTurn = (
   turns: ReadonlyArray<OrchestrationV2ProviderTurn>,
-  compactionTurn: OrchestrationV2ProviderTurn,
+  omittedTurn: OrchestrationV2ProviderTurn,
   message: ProviderAdapter.ProviderAdapterForkThreadInput["message"],
 ): string | null => {
-  if (message === undefined || !isCompactionCommandMessage(message)) return null;
+  if (message === undefined) return null;
+  const usage = omittedTurn.turnTokenUsage;
+  const isEmptyWake =
+    isClaudeProviderContinuationTurn({ message }) &&
+    usage?.usageStatus === "complete" &&
+    usage.outputTokens === 0 &&
+    usage.localCommand !== true;
+  if (!isEmptyWake && !isCompactionCommandMessage(message)) return null;
   const earlierTurn = turns
-    .filter((turn) => turn.ordinal < compactionTurn.ordinal)
+    .filter((turn) => turn.ordinal < omittedTurn.ordinal)
     .toSorted((left, right) => left.ordinal - right.ordinal)
     .at(-1);
   return earlierTurn === undefined ? null : claudeTurnCursor(earlierTurn);
@@ -3614,13 +3621,13 @@ const resolveClaudeForkUpToMessageId = Effect.fn("ClaudeAdapter.resolveForkUpToM
       return yield* getNativeConversationHeadId(input.sourceProviderThread);
     }
 
-    const compactionCursor = claudeCursorBeforeCompaction(
+    const earlierCursor = claudeCursorBeforeOmittableTurn(
       sourceTurns,
       sourceTurns[boundaryIndex]!,
       input.message,
     );
-    if (compactionCursor !== null) {
-      return compactionCursor;
+    if (earlierCursor !== null) {
+      return earlierCursor;
     }
 
     return yield* new ProviderAdapter.ProviderAdapterForkThreadError({
@@ -3659,13 +3666,13 @@ const resolveClaudeRollbackResumeSessionAt = Effect.fn(
         return null;
       }
 
-      const compactionCursor = claudeCursorBeforeCompaction(
+      const earlierCursor = claudeCursorBeforeOmittableTurn(
         input.providerThreadTurns,
         target.providerTurn,
         target.message,
       );
-      if (compactionCursor !== null) {
-        return compactionCursor;
+      if (earlierCursor !== null) {
+        return earlierCursor;
       }
 
       return yield* new ProviderAdapter.ProviderAdapterRollbackThreadError({
@@ -5677,9 +5684,12 @@ function isClaudeActiveSteeringAbortResult(message: SDKResultMessage): boolean {
   );
 }
 
-function isClaudeProviderContinuationTurn(
-  input: ProviderAdapter.ProviderAdapterTurnInput,
-): boolean {
+function isClaudeProviderContinuationTurn(input: {
+  readonly message: Pick<
+    ProviderAdapter.ProviderAdapterTurnMessage,
+    "createdBy" | "creationSource"
+  >;
+}): boolean {
   return input.message.createdBy === "agent" && input.message.creationSource === "provider";
 }
 
