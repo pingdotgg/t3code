@@ -22,7 +22,7 @@ import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
-import { msg, type Msg } from "gt-i18n";
+import { msg, part, plural, type Msg } from "gt-i18n";
 
 import type { EnvironmentPresentation } from "./connection/presentation.ts";
 import {
@@ -46,7 +46,6 @@ import { type createServerEnvironmentAtoms, writeAgentMcpServerOff } from "./sta
 import {
   configOf,
   type EnvironmentMcpFailures,
-  formatAgentSourcesCompact,
   gatewayOffImpact,
   isAgentMcpServerInT3,
   type McpServerCommands,
@@ -723,6 +722,7 @@ export type ToolAction =
   | "turn-off"
   | "agent-on"
   | "agent-off"
+  | "add-copy"
   | "edit"
   | "sign-out"
   | "startup"
@@ -739,6 +739,33 @@ export interface ToolCellActions {
   readonly lock: ToolLock | null;
 }
 
+/** Claude's own copy, when T3 can start it with every session. */
+function copyStartup({ environment, copies }: ToolCell) {
+  for (const copy of copies) {
+    const startup = mcpServerStartup(environment.settings, environment.policy, copy.name, copy);
+    if (startup !== null && !startup.disabled) return { name: copy.name, value: startup.value };
+  }
+  return null;
+}
+
+/** Agents' own copy that differs from the server T3 runs by its name, to add under another one. */
+export function toolCopySource({ environment, copies, config }: ToolCell): ToolAddSource | null {
+  const configs = environment.settings?.mcpServers ?? {};
+  const copy =
+    config === undefined
+      ? undefined
+      : copies.find(
+          (entry) => entry.transport !== undefined && !isAgentMcpServerInT3(entry, configs),
+        );
+  return copy === undefined
+    ? null
+    : {
+        kind: "import",
+        name: suggestMcpServerName(copy.name, new Set(Object.keys(configs))),
+        server: copy,
+      };
+}
+
 /** What can be done with a server on one environment. */
 export function toolCellActions(
   row: ToolRow,
@@ -750,22 +777,24 @@ export function toolCellActions(
   if (environment.settings === null) return none;
   const session = environment.canManage && failures.some((failure) => failure.signIn);
   const thread: ReadonlyArray<ToolAction> = session ? ["open-thread"] : [];
+  const addLock = toolAddLock(environment, projectSelected);
+  const switchLock = agentLock(environment, projectSelected);
+  const agentAction: "agent-on" | "agent-off" | null =
+    switchLock !== null
+      ? null
+      : cell.agentNamesOff.length > 0
+        ? "agent-on"
+        : cell.copies.some((copy) => canTurnCopyOff(environment, copy)) ||
+            failures.some((failure) => failure.definedBy === "agent" && failure.canDisable)
+          ? "agent-off"
+          : null;
   if (config === undefined) {
-    const addLock = toolAddLock(environment, projectSelected);
-    const switchLock = agentLock(environment, projectSelected);
     const canAdd =
       row.project === undefined &&
       addLock === null &&
       toolAddSource(row, [environment.environmentId]) !== null;
-    const agentAction: "agent-on" | "agent-off" | null =
-      switchLock !== null
-        ? null
-        : cell.agentNamesOff.length > 0
-          ? "agent-on"
-          : cell.copies.some((copy) => canTurnCopyOff(environment, copy)) ||
-              failures.some((failure) => failure.definedBy === "agent" && failure.canDisable)
-            ? "agent-off"
-            : null;
+    const startup =
+      projectSelected || permissionLock(environment) !== null ? null : copyStartup(cell);
     const primary: ToolAction | null = session
       ? "session-sign-in"
       : agentAction === "agent-on"
@@ -779,8 +808,9 @@ export function toolCellActions(
         ...thread,
         ...(canAdd && primary !== "add" && state.kind !== "unknown" ? (["add"] as const) : []),
         ...(agentAction !== null && agentAction !== primary ? [agentAction] : []),
+        ...(startup === null ? [] : (["startup"] as const)),
       ],
-      startup: false,
+      startup: startup?.value ?? false,
       lock: agentAction === null && cell.agentNamesOff.length > 0 ? switchLock : addLock,
     };
   }
@@ -808,6 +838,8 @@ export function toolCellActions(
       ...(editable && !own && config.enabled ? (["turn-off"] as const) : []),
       ...(environment.canManage && gateway?.signIn === "signed-in" ? (["sign-out"] as const) : []),
       ...(editable && startup !== null && !startup.disabled ? (["startup"] as const) : []),
+      ...(addLock === null && toolCopySource(cell) !== null ? (["add-copy"] as const) : []),
+      ...(agentAction === null ? [] : [agentAction]),
       ...(editable ? (["remove"] as const) : []),
     ],
     startup: startup?.value ?? false,
@@ -815,8 +847,15 @@ export function toolCellActions(
   };
 }
 
-/** `environment` names where Remove applies, while there is more than one. */
-export function toolActionLabel(action: ToolAction, environment: string | null): string | Msg {
+/** `named` is on while there is more than one environment, so Remove says where it applies. */
+export function toolActionLabel(
+  action: ToolAction,
+  { environment, config }: ToolCell,
+  named: boolean,
+): string | Msg {
+  // Next to T3's own server, "Turn off" alone would read as that one's switch.
+  if (config !== undefined && action === "agent-on") return msg("Turn on the agents' own copy");
+  if (config !== undefined && action === "agent-off") return msg("Turn off the agents' own copy");
   switch (action) {
     case "sign-in":
     case "session-sign-in":
@@ -827,6 +866,8 @@ export function toolActionLabel(action: ToolAction, environment: string | null):
       return msg("Check again");
     case "add":
       return msg({ context: "verb, adds an agent's MCP server to T3 Code" })`Add`;
+    case "add-copy":
+      return msg("Add the agents' own copy");
     case "turn-on":
     case "agent-on":
       return msg({ context: "lets agents load an MCP server again" })`Turn on`;
@@ -840,7 +881,7 @@ export function toolActionLabel(action: ToolAction, environment: string | null):
     case "startup":
       return msg("Start with every Claude session");
     case "remove":
-      return environment === null ? msg("Remove") : msg`Remove from ${{ environment }}`;
+      return named ? msg`Remove from ${{ environment: environment.label }}` : msg("Remove");
   }
 }
 
@@ -894,27 +935,6 @@ const writeStartup = ({ settings }: ToolsEnvironment, name: string, { save }: Mc
     setMcpServerEager: { name, eager: settings?.eagerMcpServers?.includes(name) !== true },
   });
 
-/** Switches whether Claude starts its own copy with every session. */
-export const switchCopyStartup = (
-  environment: ToolsEnvironment,
-  name: string,
-  commands: EnvironmentCommands,
-) =>
-  writeToEnvironments([environment], () =>
-    writeStartup(environment, name, commands(environment.environmentId)),
-  );
-
-/** Turns one agent copy off or on for the whole environment. */
-export const switchAgentCopy = (
-  environment: ToolsEnvironment,
-  name: string,
-  off: boolean,
-  commands: EnvironmentCommands,
-) =>
-  writeToEnvironments([environment], () =>
-    writeAgentNames(environment, [name], off, commands(environment.environmentId)),
-  );
-
 /** The actions that only write settings; the others open something. */
 export type ToolWriteAction = Extract<
   ToolAction,
@@ -952,9 +972,10 @@ export async function writeToolAction(
 async function writeCell(
   action: ToolWriteAction,
   { name }: ToolRow,
-  { environment, config, project, copies, agentNamesOff, failures }: ToolCell,
+  cell: ToolCell,
   commands: McpServerCommands,
 ): Promise<AtomCommandResult<unknown, unknown> | RefusedWrite> {
+  const { environment, config, project, copies, agentNamesOff, failures } = cell;
   if (action === "agent-on") return writeAgentNames(environment, agentNamesOff, false, commands);
   if (action === "agent-off") {
     const names = new Set([
@@ -965,7 +986,10 @@ async function writeCell(
     ]);
     return writeAgentNames(environment, [...names], true, commands);
   }
-  if (config === undefined) return GONE;
+  if (config === undefined) {
+    const own = action === "startup" ? copyStartup(cell) : null;
+    return own === null ? GONE : writeStartup(environment, own.name, commands);
+  }
   switch (action) {
     case "turn-on":
     case "turn-off":
@@ -998,6 +1022,10 @@ export function toolRemoval(row: ToolRow, projectSelected: boolean) {
   return {
     cells,
     kept: added.filter((cell) => !cells.includes(cell)).map((cell) => cell.environment),
+    /** Nothing is left to show once it's done: no agent has a copy, and none is turned off. */
+    clearsRow:
+      cells.length === added.length &&
+      row.cells.every((cell) => cell.copies.length === 0 && cell.agentNamesOff.length === 0),
   };
 }
 
@@ -1190,73 +1218,75 @@ export function saveServerDraftTo(
   });
 }
 
-export interface ToolCopy {
-  readonly key: string;
+export interface ToolAgent {
   readonly driver: string;
   readonly label: string;
-  readonly environment: ToolsEnvironment;
-  readonly copy: AgentMcpServer;
-  readonly state: "found" | "off" | "added" | "unsupported";
-  readonly action: "turn-on" | "turn-off" | null;
-  /** "Start with every Claude session" for Claude's own copy; null where that can't be changed. */
-  readonly startup: boolean | null;
-  /** The name to add it under when T3 already runs another server by this one. */
-  readonly addAs: string | null;
+  readonly environments: ReadonlyArray<ToolsEnvironment>;
+  /** T3 can't run any of its copies: they use SSE. */
+  readonly unsupported: boolean;
 }
 
-/** The copies agents load from their own configs, by agent and environment. */
-export function toolCopies(row: ToolRow, projectSelected: boolean): ReadonlyArray<ToolCopy> {
-  return row.cells.flatMap(({ environment, copies, agentNamesOff, config }) =>
-    copies.flatMap((copy) => {
-      const configs = environment.settings?.mcpServers ?? {};
-      const off = agentNamesOff.includes(copy.name);
-      const added = isAgentMcpServerInT3(copy, configs);
-      const locked = agentLock(environment, projectSelected) !== null;
-      const startup =
-        added || (permissionLock(environment) ?? scopeLock(projectSelected)) !== null
-          ? null
-          : mcpServerStartup(environment.settings, environment.policy, copy.name, copy);
-      const sources = new Map(
-        copy.sources.map((source) => [
-          `${source.driver}:${formatAgentSourcesCompact([source])}`,
-          source,
-        ]),
-      );
-      return [...sources].map(([source, entry]) => ({
-        key: `${environment.environmentId}:${copy.name}:${source}`,
-        driver: entry.driver as string,
-        label: formatAgentSourcesCompact([entry]),
-        environment,
-        copy,
-        state: off
-          ? ("off" as const)
-          : copy.transport === undefined
-            ? ("unsupported" as const)
-            : added
-              ? ("added" as const)
-              : ("found" as const),
-        action: locked
-          ? null
-          : off
-            ? ("turn-on" as const)
-            : canTurnCopyOff(environment, copy)
-              ? ("turn-off" as const)
-              : null,
-        startup:
-          startup === null || startup.disabled || entry.driver !== "claudeAgent"
-            ? null
-            : startup.value,
-        addAs:
-          config !== undefined &&
-          copy.transport !== undefined &&
-          !added &&
-          toolAddLock(environment, projectSelected) === null
-            ? suggestMcpServerName(copy.name, new Set(Object.keys(configs)))
-            : null,
-      }));
-    }),
-  );
+/**
+ * The agents with a copy in their own config, once each. An environment where T3 already has the
+ * server doesn't count, since its agents get that one.
+ */
+export function toolAgents(row: ToolRow): ReadonlyArray<ToolAgent> {
+  const agents = new Map<
+    string,
+    { label: string; environments: Set<ToolsEnvironment>; unsupported: boolean }
+  >();
+  for (const { config, copies, environment } of row.cells) {
+    if (config !== undefined) continue;
+    for (const { sources, transport } of copies) {
+      for (const { driver, agent } of sources) {
+        const entry = agents.get(driver);
+        if (entry === undefined) {
+          agents.set(driver, {
+            label: agent,
+            environments: new Set([environment]),
+            unsupported: transport === undefined,
+          });
+        } else {
+          entry.environments.add(environment);
+          entry.unsupported &&= transport === undefined;
+        }
+      }
+    }
+  }
+  return [...agents].map(([driver, entry]) => ({
+    ...entry,
+    driver,
+    environments: [...entry.environments],
+  }));
 }
+
+/** Where an agent has its copy. */
+export const toolAgentWhere = ({ environments }: ToolAgent): string | Msg =>
+  environments.length === 1
+    ? environments[0]!.label
+    : msg`${plural(
+        { count: environments.length },
+        {
+          one: part`${{ count: environments.length }} environment`,
+          other: part`${{ count: environments.length }} environments`,
+        },
+      )}`;
+
+/** What the agents section explains: turning a copy off only where the page offers it. */
+export const toolAgentsCopy = (row: ToolRow, projectSelected: boolean): ReadonlyArray<string> => [
+  msg("These are in the agents' own configs, which T3 Code never changes."),
+  ...(row.cells.some(
+    (cell) =>
+      cell.config === undefined &&
+      toolCellActions(row, cell, projectSelected).menu.includes("agent-off"),
+  )
+    ? [
+        msg(
+          "Turning it off for an environment stops Claude and Codex from loading it there. Other agents still do.",
+        ),
+      ]
+    : []),
+];
 
 /** The environments where the Labs gateway being off affects a sign-in. */
 export const gatewayOffEnvironments = (environments: ReadonlyArray<ToolsEnvironment>) =>
