@@ -56,6 +56,9 @@ const NETWORK_RECHECK_DELAY = Duration.seconds(15);
 // lasts, and wait longer after each restart that did not help.
 const DEAD_CONNECTOR_RESTART_AFTER = Duration.minutes(2);
 const DEAD_CONNECTOR_RESTART_AFTER_MAX = Duration.hours(1);
+// The runtime restarts a connector that is not ready for this long, so one still
+// unconnected by then is stuck, not starting.
+const STALLED_CONNECTOR_AFTER = Duration.minutes(3);
 
 export type EndpointProbe =
   | { readonly kind: "status"; readonly status: number; readonly cloudflareError?: string }
@@ -73,6 +76,8 @@ export interface ReachabilityFacts {
   readonly endpoint: EndpointProbe | null;
   readonly edgeReachable: boolean | null;
   readonly exitNode: TailscaleExitNode | null;
+  /** The edge has been reachable without a tunnel connection for STALLED_CONNECTOR_AFTER. */
+  readonly connectorStalled: boolean;
 }
 
 type Unreachable = Extract<EnvironmentConnectReachability, { status: "unreachable" }>;
@@ -150,6 +155,14 @@ export function classifyReachability(
       "origin_unreachable",
       "The tunnel is up, but it cannot reach the T3 server on this machine.",
       "Restart T3 Code so the tunnel uses the port the server listens on.",
+    );
+  }
+  if (facts.connectorStalled) {
+    return fail(
+      "connector_not_ready",
+      `cloudflared can reach Cloudflare's tunnel port (${TUNNEL_EDGE_PORT}), but has not connected for over 3 minutes.`,
+      "Check relay-client.ndjson in T3 Code's logs folder. If it shows no error, check any antivirus or proxy that inspects TLS.",
+      "Cloudflare may be rejecting the tunnel, or this machine may be stuck verifying Cloudflare's certificate.",
     );
   }
   if (endpoint === null || connector.readyConnections === 0) {
@@ -335,6 +348,8 @@ const make = Effect.gen(function* () {
     restartAfterMillis: Duration.toMillis(DEAD_CONNECTOR_RESTART_AFTER),
     restartOrder: 0,
   });
+  // Kept across connector restarts, since a stuck connector is restarted every few minutes.
+  const notConnectedSince = yield* Ref.make<number | null>(null);
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const hostPlatform = yield* HostProcess.Platform;
   const hostEnv = yield* HostProcess.Environment;
@@ -459,6 +474,7 @@ const make = Effect.gen(function* () {
       endpoint,
       edgeReachable: null,
       exitNode: null,
+      connectorStalled: false,
     };
     if (
       connector === null ||
@@ -491,6 +507,24 @@ const make = Effect.gen(function* () {
       // An unreachable edge names the exit node in its fix.
       exitNode: endpointUsesExitNode || edgeReachable !== false ? exitNode : yield* readExitNode,
     };
+  });
+
+  const isConnectorStalled = Effect.fnUntraced(function* (facts: ReachabilityFacts) {
+    const now = yield* Clock.currentTimeMillis;
+    const since = yield* Ref.updateAndGet(notConnectedSince, (current) => {
+      // A restarting connector reports no count yet; that does not end the stall.
+      if (facts.managedTunnelConfigured && (facts.connector?.readyConnections ?? null) === null) {
+        return current;
+      }
+      return facts.connector?.readyConnections === 0 && facts.edgeReachable === true
+        ? (current ?? now)
+        : null;
+    });
+    return (
+      facts.connector?.readyConnections === 0 &&
+      since !== null &&
+      now - since >= Duration.toMillis(STALLED_CONNECTOR_AFTER)
+    );
   });
 
   const isLatest = (order: number) =>
@@ -549,7 +583,8 @@ const make = Effect.gen(function* () {
     retryNetwork: boolean,
   ): Effect.fn.Return<EnvironmentConnectReachability> {
     const order = yield* Ref.updateAndGet(checkCounter, (count) => count + 1);
-    const facts = yield* gatherFacts;
+    const gathered = yield* gatherFacts;
+    const facts = { ...gathered, connectorStalled: yield* isConnectorStalled(gathered) };
     const tunnel: CheckedTunnel = {
       configured: facts.managedTunnelConfigured,
       connectorPid: facts.connector?.pid ?? null,
@@ -601,7 +636,8 @@ const make = Effect.gen(function* () {
         last.status !== result.status ||
         (last.status === "unreachable" &&
           result.status === "unreachable" &&
-          last.cause !== result.cause),
+          (last.cause !== result.cause ||
+            (result.cause === "connector_not_ready" && last.reason !== result.reason))),
     });
     if (!changed || (result.status === "unreachable" && result.cause === "not_linked")) {
       return result;

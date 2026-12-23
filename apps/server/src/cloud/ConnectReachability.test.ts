@@ -45,6 +45,7 @@ const facts = (overrides: Partial<ReachabilityFacts>): ReachabilityFacts => ({
   endpoint: null,
   edgeReachable: null,
   exitNode: null,
+  connectorStalled: false,
   ...overrides,
 });
 
