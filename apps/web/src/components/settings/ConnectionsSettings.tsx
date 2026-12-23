@@ -1,3 +1,4 @@
+import { directPairingEndpoints } from "@t3tools/client-runtime/environment";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
@@ -141,6 +142,7 @@ import {
   toDesktopClientSessionRecord,
   selectPairingEndpoint,
   isServerNetworkAccessible,
+  isShareableOrigin,
   isTailscaleHttpsEndpoint,
   endpointDefaultPreferenceKey,
 } from "./ConnectionsSettings.logic";
@@ -880,6 +882,12 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
   const defaultDesktopAdvertisedEndpointKey = defaultDesktopAdvertisedEndpoint
     ? endpointDefaultPreferenceKey(defaultDesktopAdvertisedEndpoint)
     : null;
+  const accessPairingEndpoints =
+    desktopBridge && canManageLocalBackend
+      ? visibleDesktopAdvertisedEndpoints
+      : isPrimaryAccess && isShareableOrigin()
+        ? EMPTY_ADVERTISED_ENDPOINTS
+        : directPairingEndpoints(accessEnvironment?.serverConfig?.directEndpoints);
   const handleSetDefaultAdvertisedEndpoint = (endpoint: AdvertisedEndpoint) => {
     setDefaultAdvertisedEndpointKey(endpointDefaultPreferenceKey(endpoint));
   };
@@ -1197,8 +1205,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     <PairingClientsList
       servedByEnvironment={isPrimaryAccess}
       endpointUrl={desktopServerExposureState?.endpointUrl}
-      endpoints={visibleDesktopAdvertisedEndpoints}
-      defaultEndpointKey={defaultDesktopAdvertisedEndpointKey}
+      endpoints={accessPairingEndpoints}
+      defaultEndpointKey={isPrimaryAccess ? defaultDesktopAdvertisedEndpointKey : null}
       isLoading={isLoadingDesktopAccessManagement}
       pairingLinks={pairingLinks}
       createdPairingCredentials={createdPairingCredentials}

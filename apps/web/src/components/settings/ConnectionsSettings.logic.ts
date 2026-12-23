@@ -470,24 +470,29 @@ export function resolveAdvertisedEndpointPairingUrl(
   return resolveDesktopPairingUrl(endpoint.httpBaseUrl, credential);
 }
 
-export function resolveCurrentOriginPairingUrl(
-  credential: string,
-  currentHref: string = window.location.href,
-): string | null {
-  const url = new URL("/pair", currentHref);
+/** Whether another device could open this page's own address. */
+export function isShareableOrigin(currentHref: string = window.location.href): boolean {
+  const url = new URL(currentHref);
   // The packaged desktop window loads from t3code://app, which no other device can open.
   if (
     (url.protocol !== "http:" && url.protocol !== "https:") ||
     isLocalLoopbackHost(url.hostname) ||
     isWildcardHost(url.hostname)
   ) {
-    return null;
+    return false;
   }
   // Every `.localhost` name resolves to loopback (RFC 6761), so it names the scanning device.
-  if (/(?:^|\.)localhost\.?$/u.test(url.hostname)) return null;
+  if (/(?:^|\.)localhost\.?$/u.test(url.hostname)) return false;
   // WHATWG URL serializes IPv4-mapped IPv6 loopback (127.0.0.0/8) and wildcard (0.0.0.0) in hex.
-  if (/^\[::ffff:(?:7f[\da-f]{2}:|0:0\]$)/u.test(url.hostname)) return null;
-  return setPairingTokenOnUrl(url, credential).toString();
+  return !/^\[::ffff:(?:7f[\da-f]{2}:|0:0\]$)/u.test(url.hostname);
+}
+
+export function resolveCurrentOriginPairingUrl(
+  credential: string,
+  currentHref: string = window.location.href,
+): string | null {
+  if (!isShareableOrigin(currentHref)) return null;
+  return setPairingTokenOnUrl(new URL("/pair", currentHref), credential).toString();
 }
 
 export function isHostedAppPairingUrl(value: string): boolean {
