@@ -323,6 +323,8 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
         Effect.map((open) => open.filter((task) => task.parentThreadId === parent.threadId)),
       );
       assert.deepEqual(yield* openFor, [{ parentThreadId: parent.threadId, taskId: taskId! }]);
+      // ...and its thread there is not yet one to watch for a run someone starts in it.
+      assert.deepEqual(yield* projections.getFinishedRemoteDelegatedThreads(parent.threadId), []);
       const offers = yield* Offers;
       yield* Ref.set(offers, []);
       const complete = (result: string) =>
@@ -339,6 +341,26 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
       // A second report is refused, so the first result stands.
       const late = yield* complete("A late, different answer.").pipe(Effect.flip);
       assert.equal(late._tag, "OrchestratorDispatchError");
+      // Finished, its thread there is watched after a restart, found for its parent or for all.
+      const finished = yield* projections.getFinishedRemoteDelegatedThreads(parent.threadId);
+      assert.deepEqual(
+        finished.map(({ completedAt: _completedAt, ...thread }) => thread),
+        [
+          {
+            parentThreadId: parent.threadId,
+            taskId: taskId!,
+            environmentId: remoteChild.environmentId,
+            threadId: remoteChild.threadId,
+          },
+        ],
+      );
+      assert.isFalse(Number.isNaN(Date.parse(finished[0]!.completedAt)));
+      assert.deepEqual(
+        (yield* projections.getFinishedRemoteDelegatedThreads()).filter(
+          (thread) => thread.parentThreadId === parent.threadId,
+        ),
+        finished,
+      );
 
       const projection = yield* orchestrator.getThreadProjection(parent.threadId);
       const task = projection.subagents.find((candidate) => candidate.id === taskId);
