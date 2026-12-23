@@ -63,6 +63,7 @@ export function Note(props: { readonly children: string; readonly tone?: "danger
 }
 
 function RowBody(props: {
+  readonly icon?: string;
   readonly title: string;
   readonly description?: string;
   readonly disabled?: boolean;
@@ -82,6 +83,13 @@ function RowBody(props: {
         paddingBottom: 10,
       }}
     >
+      {props.icon === undefined ? null : (
+        <Icon
+          name={props.icon}
+          size={22}
+          color={props.disabled === true ? theme.tertiary : theme.iconMuted}
+        />
+      )}
       <View layout={{ flex: 1, gap: 2 }}>
         <Text
           fontSize={17}
@@ -103,6 +111,7 @@ function RowBody(props: {
 
 /** One option of a single-choice section; the selected one carries a checkmark. */
 export function ChoiceRow(props: {
+  readonly icon?: string;
   readonly title: string;
   readonly description?: string;
   readonly selected: boolean;
@@ -114,6 +123,7 @@ export function ChoiceRow(props: {
   const theme = useTheme();
   const body = (
     <RowBody
+      {...(props.icon === undefined ? {} : { icon: props.icon })}
       title={props.title}
       {...(props.description === undefined ? {} : { description: props.description })}
       disabled={props.disabled === true || props.dimmed === true}

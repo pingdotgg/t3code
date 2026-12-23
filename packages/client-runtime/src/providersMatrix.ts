@@ -4,7 +4,6 @@ import {
   sessionGrantsScope,
 } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
 import {
   defaultInstanceIdForDriver,
   type ProviderInstanceId,
@@ -33,7 +32,6 @@ import {
 } from "./environmentMatrix.ts";
 import { providerClients } from "./providerClients.ts";
 import {
-  CLAUDE_DRIVER,
   deriveProviderInstanceRows,
   describeProviderInstance,
   type ProviderInstanceEnablement,
@@ -164,7 +162,8 @@ interface Match {
   readonly account: Account | null;
 }
 
-const cellKey = (environmentId: EnvironmentId, instanceId: ProviderInstanceId) =>
+/** Names one instance on one environment, for `openProviderPage`. */
+export const providerCellKey = (environmentId: EnvironmentId, instanceId: ProviderInstanceId) =>
   JSON.stringify([environmentId, instanceId]);
 
 const hasEnvironment = (match: Match, cell: ProviderCell) =>
@@ -396,7 +395,7 @@ function accountRows(
   return matches.map((match, index) => {
     const first = match.cells[0]!;
     const keys = match.cells.map(({ environment, instance }) =>
-      cellKey(environment.environmentId, instance.instanceId),
+      providerCellKey(environment.environmentId, instance.instanceId),
     );
     const { name, account, provider } = names[index]!;
     // Two accounts with one name, such as each machine's own Claude, are told apart by place.
@@ -589,25 +588,3 @@ export function providersReadOnlyNote(
     ? msg`This session can view ${{ environment: locked[0]!.label }}'s providers but can't change their settings.`
     : msg`This session can view providers but can't change their settings on: ${{ environments: locked.map(({ label }) => label).join(", ") }}`;
 }
-
-/** Where "Add Claude account" can add one. It is an environment setting, so never for a project. */
-export const claudeAccountEnvironments = (
-  environments: ReadonlyArray<ProvidersEnvironment>,
-  projectSelected: boolean,
-): ReadonlyArray<ProvidersEnvironment> =>
-  projectSelected
-    ? []
-    : environments.filter(
-        ({ config, canManage }) =>
-          config !== null &&
-          canManage &&
-          isManagedDriverAllowed(config.managedPolicy, CLAUDE_DRIVER),
-      );
-
-/** Why a new Claude account has nowhere to go, once the environment chosen for it is gone. */
-export const claudeEnvironmentProblem = (
-  environments: ReadonlyArray<ProvidersEnvironment>,
-): Msg | string =>
-  environments.length === 0
-    ? msg("The environment is not connected. Reconnect it and try again.")
-    : msg("The environment you chose is no longer available. Choose another one.");
