@@ -1405,22 +1405,26 @@ const make = Effect.gen(function* () {
             repositoryPath: input.repositoryPath,
           })
           .pipe(
-            Effect.mapError((cause) => {
-              if (cause._tag === "WorkspaceFoldersError") {
-                return new PullRequestForgeError({
+            Effect.catchTags({
+              WorkspaceFoldersError: (cause) =>
+                new PullRequestForgeError({
                   local: "project-unreadable",
-                  detail: cause.detail,
+                  detail: cause.message,
                   cause,
-                });
-              }
-              const ambiguous = cause.reason === "ambiguous";
-              return new PullRequestForgeError({
-                local: ambiguous ? "several-repositories" : "not_a_repository",
-                detail: ambiguous
-                  ? `${cause.message} Pass repositoryPath to select one.`
-                  : "repositoryPath must name a Git checkout in this thread. Nothing was pushed.",
-                cause,
-              });
+                }),
+              RepositoryNotInThreadError: (cause) =>
+                new PullRequestForgeError({
+                  local: "not_a_repository",
+                  detail:
+                    "repositoryPath must name a Git checkout in this thread. Nothing was pushed.",
+                  cause,
+                }),
+              SeveralRepositoriesError: (cause) =>
+                new PullRequestForgeError({
+                  local: "several-repositories",
+                  detail: `${cause.message} Pass repositoryPath to select one.`,
+                  cause,
+                }),
             }),
           );
         const create = (

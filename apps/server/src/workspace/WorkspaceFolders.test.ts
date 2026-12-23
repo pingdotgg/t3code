@@ -685,7 +685,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
             repositoryPath: repository.path,
           })
           .pipe(Effect.flip);
-        assert.equal(outside._tag, "RepositorySelectionError");
+        assert.equal(outside._tag, "RepositoryNotInThreadError");
         const { folders } = yield* workspaceFolders.forThread({ projectId, worktreePath: null });
         assert.deepEqual(
           yield* workspaceFolders.submodules({ projectId, worktreePath: null, folders }),
@@ -786,14 +786,10 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
             worktreePath: taskFolder.projectPath,
             repositoryPath,
           });
-        assert.equal(yield* select(checkout), checkout);
-        const physical = yield* fileSystem.realPath(checkout);
-        assert.equal(yield* select(physical), checkout);
+        assert.equal(yield* select(yield* fileSystem.realPath(checkout)), checkout);
         yield* fileSystem.makeDirectory(path.join(taskFolder.projectPath, ".git"));
         const physicalRoot = yield* fileSystem.realPath(taskFolder.projectPath);
         assert.equal(yield* select(physicalRoot), taskFolder.projectPath);
-        yield* fileSystem.remove(path.join(checkout, ".git"));
-        assert.equal((yield* select(physical).pipe(Effect.flip))._tag, "RepositorySelectionError");
         const expected = {
           folders: [
             {

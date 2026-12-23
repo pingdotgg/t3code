@@ -54,17 +54,21 @@ const EMPTY_WORKSPACE: ThreadWorkspace = { folders: [], extraRoots: [] };
 // Each one costs a status per turn.
 const THREAD_SUBMODULES_MAX = 32;
 
-export class RepositorySelectionError extends Schema.TaggedError<RepositorySelectionError>()(
-  "RepositorySelectionError",
-  {
-    reason: Schema.Literals(["unavailable", "ambiguous"]),
-    candidates: Schema.Array(Schema.String),
-  },
+export class RepositoryNotInThreadError extends Schema.TaggedError<RepositoryNotInThreadError>()(
+  "RepositoryNotInThreadError",
+  { repositoryPath: Schema.String },
 ) {
   override get message(): string {
-    return this.reason === "ambiguous"
-      ? `This folder holds several repositories (${this.candidates.join(", ")}).`
-      : "The selected path must be a Git checkout in this thread.";
+    return "The selected path is not a Git checkout in this thread.";
+  }
+}
+
+export class SeveralRepositoriesError extends Schema.TaggedError<SeveralRepositoriesError>()(
+  "SeveralRepositoriesError",
+  { candidates: Schema.Array(Schema.String) },
+) {
+  override get message(): string {
+    return `This folder holds several repositories (${this.candidates.join(", ")}).`;
   }
 }
 
@@ -86,7 +90,10 @@ export class WorkspaceFolders extends Context.Service<
       readonly hasRepositoryIdentity: boolean;
       readonly worktreePath: string | null;
       readonly repositoryPath?: string | undefined;
-    }) => Effect.Effect<string, WorkspaceFoldersError | RepositorySelectionError>;
+    }) => Effect.Effect<
+      string,
+      WorkspaceFoldersError | RepositoryNotInThreadError | SeveralRepositoriesError
+    >;
     /**
      * Submodules checked out inside the thread's cwd or its folders. Their repository owns how
      * they get there, so they are reviewed like the folders but never granted or announced.
@@ -799,14 +806,10 @@ const make = Effect.gen(function* () {
         if (folder.path !== selected && (yield* realPath(folder.path)) !== selected) continue;
         if (yield* exists(path.join(folder.path, ".git"))) return folder.path;
       }
-      return yield* new RepositorySelectionError({
-        reason: "unavailable",
-        candidates: [],
-      });
+      return yield* new RepositoryNotInThreadError({ repositoryPath: selected });
     }
     if (repositories.length <= 1) return repositories[0]?.path ?? root;
-    return yield* new RepositorySelectionError({
-      reason: "ambiguous",
+    return yield* new SeveralRepositoriesError({
       candidates: repositories.map((folder) => path.relative(root, folder.path)),
     });
   });
