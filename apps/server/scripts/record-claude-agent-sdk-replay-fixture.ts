@@ -10,7 +10,7 @@ import {
   CLAUDE_AGENT_SDK_REPLAY_PROTOCOL,
 } from "../src/orchestration-v2/Adapters/ClaudeAdapter.testkit.ts";
 import { claudeRuntimeQueryPolicyForRuntimePolicy } from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
-import type { RuntimeMode } from "@t3tools/contracts";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type { RuntimePolicyV2Override } from "../src/orchestration-v2/RuntimePolicy.ts";
 import { makeCheckpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
@@ -45,6 +45,7 @@ import {
   CLAUDE_BACKGROUND_SUBAGENT_LIFECYCLE_RESUME_PROMPT,
   CLAUDE_BACKGROUND_SUBAGENT_LIFECYCLE_STOP_PROMPT,
 } from "../testkit/fixtures/claude_background_subagent_lifecycle/input.ts";
+import { CLAUDE_BACKGROUND_MCP_TASK_PROMPT } from "../testkit/fixtures/claude_background_mcp_task/input.ts";
 import { CLAUDE_BACKGROUND_MONITOR_WAKE_PROMPT } from "../testkit/fixtures/claude_background_monitor_wake/input.ts";
 import { CLAUDE_NESTED_BACKGROUND_SUBAGENT_WAKE_PROMPT } from "../testkit/fixtures/claude_nested_background_subagent_wake/input.ts";
 import { CLAUDE_NESTED_SUBAGENT_MODEL_PROMPT } from "../testkit/fixtures/claude_nested_subagent_model/input.ts";
@@ -193,6 +194,15 @@ const CLAUDE_RECORDINGS = {
   claude_background_monitor_wake: {
     prompts: [CLAUDE_BACKGROUND_MONITOR_WAKE_PROMPT],
     defaultTranscriptFile: "fixtures/claude_background_monitor_wake/claude_transcript.ndjson",
+    queryMode: "streaming",
+    enableTools: true,
+    backgroundWakeCounts: [1],
+  },
+  // Record with T3_CLAUDE_REPLAY_CWD at a workspace that has a slow "files" MCP server and sets
+  // CLAUDE_AUTO_BACKGROUND_TASKS=1 and CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=5000 in its settings.
+  claude_background_mcp_task: {
+    prompts: [CLAUDE_BACKGROUND_MCP_TASK_PROMPT],
+    defaultTranscriptFile: "fixtures/claude_background_mcp_task/claude_transcript.ndjson",
     queryMode: "streaming",
     enableTools: true,
     backgroundWakeCounts: [1],
