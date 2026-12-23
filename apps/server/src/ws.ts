@@ -340,11 +340,7 @@ import * as VcsProjectConfig from "./vcs/VcsProjectConfig.ts";
 import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
 import { failEnvironmentAuthInvalid, failEnvironmentInternal } from "./auth/http.ts";
-import {
-  isDirectRouteRequest,
-  isSameMachineRequest,
-  isTailscalePeerRequest,
-} from "./auth/utils.ts";
+import { isDirectRouteRequest, isTailscalePeerRequest } from "./auth/utils.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import { isNetworkPath } from "@t3tools/shared/path";
 import * as RelayClient from "@t3tools/shared/relayClient";
@@ -3429,8 +3425,6 @@ const layerWsRpc = (
   settingsClient: ServerSettings.SettingsClient,
   /** A direct connection can upload files above the usual limit. */
   directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"],
-  /** Set for a socket from this machine: a sign-in page it opens can reach this machine's loopback. */
-  sameMachineClient = false,
 ) =>
   Layer.mergeAll(
     layerServerConfigWsRpc({
@@ -4344,7 +4338,11 @@ const layerWsRpc = (
             providerAuth.start(
               {
                 ...input,
-                callbackMode: input.callbackMode ?? (sameMachineClient ? "server" : "client"),
+                // Phones and older clients omit this. A loopback peer can be an SSH forward, so only
+                // the desktop app's own session proves the browser can reach this machine.
+                callbackMode:
+                  input.callbackMode ??
+                  (currentSession.subject === "desktop-bootstrap" ? "server" : "client"),
               },
               currentSessionId,
             ),
@@ -5157,7 +5155,6 @@ export const WS_RPC_SERVER_OPTIONS = {
 } as const;
 
 export interface WsConnectionContext {
-  readonly sameMachineClient: boolean;
   readonly session: EnvironmentAuth.AuthenticatedSession;
   readonly clientAnalyticsProps: Readonly<Record<string, unknown>>;
   readonly settingsClient: ServerSettings.SettingsClient;
@@ -5236,7 +5233,6 @@ export const makeWsRoute = <E, R>(
         }),
       );
       const connection: WsConnectionContext = {
-        sameMachineClient: session.subject === "desktop-bootstrap" || isSameMachineRequest(request),
         session,
         clientAnalyticsProps,
         settingsClient: readSettingsClient(url.value),
@@ -5325,7 +5321,6 @@ export const layer = Layer.unwrap(
                   reportProfiles,
                   connection.settingsClient,
                   connection.directFileAttachments,
-                  connection.sameMachineClient,
                 ),
               ),
             ).pipe(
