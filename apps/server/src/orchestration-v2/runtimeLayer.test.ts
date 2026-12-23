@@ -6885,6 +6885,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         Layer.mock(PullRequestService.PullRequestService)({
           withSharedProjectReads: (effect) => effect,
           pollsChecks: () => false,
+          // GitHub's check rollup can stay unchanged while gated workflows have no jobs.
+          watchFingerprint: () => Effect.succeed({ status: "unchanged", remarks: "" }),
+          invalidate: () => Effect.void,
           detail: () =>
             Effect.sync(() => ({
               ...watchedPullRequestDetail({
@@ -6916,13 +6919,14 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         ({ messages }) => messages.flatMap((message) => message.notification?.summary ?? []),
       );
 
+      const initial = approval ? ["#12: checks await approval"] : [];
       const reactor = yield* PullRequestWatchReactor.make.pipe(Effect.provide(host));
       yield* reactor.sweep;
       yield* worker.drain();
       yield* TestClock.adjust("10 minutes");
       yield* reactor.sweep;
       yield* worker.drain();
-      assert.deepEqual(yield* summaries, []);
+      assert.deepEqual(yield* summaries, initial);
 
       assert.deepEqual(
         (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch?.[
@@ -6934,7 +6938,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const restarted = yield* PullRequestWatchReactor.make.pipe(Effect.provide(host));
       yield* restarted.sweep;
       yield* worker.drain();
-      assert.deepEqual(yield* summaries, []);
+      assert.deepEqual(yield* summaries, initial);
 
       // A new watch on the same pull request knows what the last one told, and that its checks
       // were still running. A finished answer may be an older head's, so it reads again.
@@ -6946,7 +6950,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       );
       yield* restarted.sweep;
       yield* worker.drain();
-      assert.deepEqual(yield* summaries, []);
+      assert.deepEqual(yield* summaries, initial);
 
       assert.deepEqual(
         (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch?.[
@@ -6958,11 +6962,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       yield* TestClock.adjust("10 minutes");
       yield* restarted.sweep;
       yield* worker.drain();
-      assert.deepEqual(yield* summaries, ["#12: checks passed"]);
+      assert.deepEqual(yield* summaries, [...initial, "#12: checks passed"]);
       yield* TestClock.adjust("10 minutes");
       yield* restarted.sweep;
       yield* worker.drain();
-      assert.deepEqual(yield* summaries, ["#12: checks passed"]);
+      assert.deepEqual(yield* summaries, [...initial, "#12: checks passed"]);
       assert.deepEqual(
         (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch?.owedChecks,
         [],
@@ -8333,6 +8337,92 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }
     return { threadId, key, watch, snapshotSyncedAt };
   });
+
+  it.effect("combines new approvals behind a busy turn only for the same watched head", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const { threadId, key } = yield* createWatchedThread("approval-batches");
+      let headSha = "aaaaaaaaaa";
+      let checks: PullRequestDetail["checks"] = [];
+      const reactor = yield* PullRequestWatchReactor.make.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            Layer.mock(PullRequestService.PullRequestService)({
+              withSharedProjectReads: (effect) => effect,
+              pollsChecks: () => false,
+              watchFingerprint: () => Effect.succeed({ status: headSha, remarks: "" }),
+              invalidate: () => Effect.void,
+              detail: () =>
+                Effect.sync(() => ({
+                  ...watchedPullRequestDetail({
+                    projectId: ProjectId.make(`${threadId}-project`),
+                    number: key.number,
+                    at: "2026-10-02T12:00:00.000Z",
+                  }),
+                  headSha,
+                  checks,
+                })),
+              activity: () =>
+                Effect.succeed({
+                  comments: [],
+                  commentCount: 0,
+                  commentsTruncated: false,
+                  reviewThreads: [],
+                  commits: [],
+                }),
+            }),
+          ),
+        ),
+      );
+      const approval = (name: string) => ({
+        name,
+        status: "action-required" as const,
+        description: null,
+        url: null,
+      });
+      // Keep the first notification active while the next two arrive in separate sweeps.
+      checks = [approval("Build")];
+      yield* reactor.sweep;
+      checks = [approval("Test")];
+      yield* reactor.sweep;
+      checks = [approval("Test"), approval("Preview")];
+      yield* reactor.sweep;
+      const notices = Effect.map(
+        orchestrator.getThreadRecords(threadId, ["runs", "messages"]),
+        ({ runs, messages }) =>
+          runs.map((run) => ({
+            status: run.status,
+            text: messages.find((message) => message.id === run.userMessageId)?.text ?? "",
+          })),
+      );
+      const pending = yield* notices;
+      assert.deepEqual(
+        pending.map((notice) => notice.status),
+        ["starting", "queued"],
+      );
+      assert.include(pending[0]!.text, "Build");
+      assert.notInclude(pending[0]!.text, "Preview");
+      assert.include(pending[1]!.text, "Test");
+      assert.include(pending[1]!.text, "Preview");
+      assert.notInclude(pending[1]!.text, "Build");
+
+      checks = Array.from({ length: 28 }, (_, index) => approval(`Job ${index}`));
+      yield* reactor.sweep;
+      const batched = yield* notices;
+      assert.lengthOf(batched, 2);
+      assert.include(batched[1]!.text, "and 20 more");
+
+      headSha = "bbbbbbbbbb";
+      checks = [approval("Deploy")];
+      yield* reactor.sweep;
+      const pushed = yield* notices;
+      assert.lengthOf(pushed, 3);
+      assert.include(pushed[2]!.text, "Deploy");
+      assert.notInclude(pushed[2]!.text, "Preview");
+    }),
+  );
 
   it.effect("holds a wake queued before a push until the watch reads the new head", () =>
     Effect.gen(function* () {
