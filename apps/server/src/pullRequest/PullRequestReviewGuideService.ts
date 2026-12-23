@@ -432,7 +432,13 @@ const make = Effect.gen(function* () {
     const [nameOnly, patch] = yield* Effect.all(
       [
         diff(["--name-only", "-z"]),
-        diff(["--unified=0", "--no-color", "--no-ext-diff", "--no-textconv"]),
+        diff([
+          "--unified=0",
+          "--inter-hunk-context=0",
+          "--no-color",
+          "--no-ext-diff",
+          "--no-textconv",
+        ]),
       ],
       { concurrency: "unbounded" },
     );
