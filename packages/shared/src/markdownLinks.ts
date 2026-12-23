@@ -1103,14 +1103,13 @@ const LOCAL_ROOT = /^(?:file:\/\/\/|sandbox:\/|\/(?!\/)|(?:~|\.{1,2}|[a-z]:)[\\/
 const FOLDER_ROOT =
   /^(?:file:\/\/)?(?:\/?[a-z]:[\\/]|~[\\/]|\/(?:(?:Users|home)\/[^/]+|mnt|Volumes)\/)/i;
 const EXTENSION = /\.(?=[\w-]*[a-z])[\w-]+(?::\d+(?:[:-]\d+)?)?$/i;
-const FILE_THEN_WORD = /\.[a-z]\w*(?::[\d:-]*\d)?[,;:]* /i;
 const PROSE = /, |(?:^| )(?:and|or|then|for|to|in|with|vs|is|see)(?=[ .])/i;
 const NOT_ONE_PATH = [
   // After a space: a path, URL or address of its own (not `Shot 10.15@2x.png`), or an option.
   / (?:(?:~|\.{1,2}|[a-z]:)?[\\/]|[a-z]+:\/\/|www\.|[\w.+-]+@(?!\dx\.)[\w.-]+(?: |$)|-+\p{L})/iu,
-  // A file and more text, which today may link the file: `/tmp/a.ts src/b.ts`. A capital starts
-  // the rest of a name: `Next.js App Router/`.
-  /\.[A-Za-z]\w*(?::[\d:-]*\d)?(?:[,;:]+ | +(?!\p{Lu})[^\s\\/]+[ \\/])/u,
+  // A file and more text, which today links the file: `/tmp/a.ts Sources/b.ts`. A folder can have
+  // that shape too (`Next.js App/a.ts`) and stays as written.
+  /\.\d?[a-z][\w-]*(?::[\d:-]*\d)?[,;:]* /i,
   // Link resolvers cut a path at its first `#` or `?`, so it can only end a file name.
   /^[^#?]*[#?][^]*[\\/ ]/,
   // A system program and its arguments.
@@ -1142,7 +1141,7 @@ function isSpacedPath(path: string): boolean {
   const name = path.slice(nameStart);
   const file = name.split(/[#?]/, 1)[0]!;
   const hasExtension = EXTENSION.test(file);
-  if ((file !== name && !hasExtension) || FILE_THEN_WORD.test(file)) return false;
+  if (file !== name && !hasExtension) return false;
   const local = LOCAL_ROOT.test(path);
   if (!local) {
     const firstName = path.split(/[\\/]/, 1)[0]!;
@@ -1374,7 +1373,7 @@ const MAY_HOLD_SPACED_PATH = /\]\([ \t]*(?!<)(?:[^\s()\\]|\\[()]?)*(?: (?!")|\()
 
 /** Where `text` has a link or image whose bare local path has spaces, which parsers read as text. */
 export function spacedLinkPaths(text: string) {
-  if (!MAY_HOLD_SPACED_PATH.test(text)) return [];
+  if (!text.includes("](") || !MAY_HOLD_SPACED_PATH.test(text)) return [];
   return scanLinks(text).flatMap(({ destination }) => ("spaced" in destination ? destination : []));
 }
 
