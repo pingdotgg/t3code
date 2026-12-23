@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - Speech Rule Engine is required from disk, beside its rule files.
 import * as NodeModule from "node:module";
 import type { SpeechMathRequest } from "@t3tools/contracts";
 import { speakTex } from "@t3tools/shared/read-aloud";
@@ -57,9 +56,17 @@ const make = Effect.gen(function* () {
             await sre.engineReady();
             locale = wanted;
           }
-          return formulas.map(
-            ({ tex, display }) => speakTex(katex.default, sre.toSpeech, tex, display) ?? null,
-          );
+          // A derivation often repeats the same expression; KaTeX and the engine run once for each.
+          const spoken = new Map<string, string | null>();
+          return formulas.map(({ tex, display }) => {
+            const key = `${display ? "block" : "inline"}:${tex}`;
+            let words = spoken.get(key);
+            if (words === undefined) {
+              words = speakTex(katex.default, sre.toSpeech, tex, display) ?? null;
+              spoken.set(key, words);
+            }
+            return words;
+          });
         }),
       )
       .pipe(

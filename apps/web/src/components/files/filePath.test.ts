@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { fileBreadcrumbChildren, fileBreadcrumbs } from "./filePath";
+import { fileBreadcrumbChildren, fileBreadcrumbs, joinHostPath } from "./filePath";
 
 describe("fileBreadcrumbs", () => {
   it("starts host paths outside the workspace at the filesystem root", () => {
@@ -22,6 +22,16 @@ describe("fileBreadcrumbs", () => {
   });
 });
 
+describe("literal tilde project folders", () => {
+  it("keeps breadcrumb labels plain and project navigation workspace-relative", () => {
+    expect(fileBreadcrumbs("project", "./~/notes.txt")).toEqual([
+      { label: "project", path: "", kind: "project" },
+      { label: "~", path: "~", kind: "directory" },
+      { label: "notes.txt", path: "./~/notes.txt", kind: "file" },
+    ]);
+  });
+});
+
 describe("fileBreadcrumbChildren", () => {
   const entries = [
     { path: "README.md", kind: "file" as const },
@@ -39,5 +49,12 @@ describe("fileBreadcrumbChildren", () => {
       { path: "src/lib", kind: "directory", label: "lib" },
       { path: "src/index.ts", kind: "file", label: "index.ts" },
     ]);
+  });
+});
+
+describe("joinHostPath", () => {
+  it("joins a slash-spelled Windows drive root with one separator", () => {
+    expect(joinHostPath("C:/", "src/index.ts")).toBe("C:\\src\\index.ts");
+    expect(joinHostPath("/home/a\\b", "c.ts")).toBe("/home/a\\b/c.ts");
   });
 });

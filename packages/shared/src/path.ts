@@ -41,7 +41,7 @@ function isRootPath(value: string): boolean {
 }
 
 function trimTrailingPathSeparators(value: string): string {
-  if (value.length === 0 || isRootPath(value)) {
+  if (value.length === 0 || isRootPath(value) || /^[a-zA-Z]:$/.test(value)) {
     return value;
   }
   const trimmed = value.startsWith("/")
@@ -118,6 +118,7 @@ const LATIN_FOLD_PATTERN = new RegExp(`[${Object.keys(LATIN_FOLDS).join("")}]`, 
 
 /** Folds accented Latin letters to ASCII ("tìm" -> "tim"); other scripts pass through. */
 export function foldLatinDiacritics(text: string): string {
+  if (!/[^\x00-\x7f]/.test(text)) return text;
   return text
     .replace(LATIN_FOLD_PATTERN, (letter) => LATIN_FOLDS[letter] ?? letter)
     .normalize("NFKD")
@@ -125,11 +126,17 @@ export function foldLatinDiacritics(text: string): string {
 }
 
 /** Lowercases and folds accented Latin letters, leaving marks on other scripts intact. */
-export function foldSearchText(text: string): string {
+export function foldLatinLowercase(text: string): string {
+  if (!/[^\x00-\x7f]/.test(text)) return text.toLowerCase();
   return text
     .toLowerCase()
     .normalize("NFC")
     .replace(/\p{Script=Latin}\p{M}*/gu, (letter) => foldLatinDiacritics(letter));
+}
+
+/** `foldLatinLowercase` for matching: a query ending in Σ lowercases to final ς, names keep σ. */
+export function foldSearchText(text: string): string {
+  return foldLatinLowercase(text).replace(/ς/g, "σ");
 }
 
 export function newProjectFolderName(name: string): string {
@@ -215,7 +222,7 @@ export function isHostPath(value: string): boolean {
 // Explorer's `"C:\"` ends in a backslash, so Windows paths are matched before shell escapes are.
 const QUOTED_PATH_AT_END =
   /(?:'((?:[^']|'\\'')+)'|"([a-zA-Z]:[^"]*|\\\\[^"]*)"|"((?:[^"\\]|\\[\s\S])+)")\s*$/;
-const SHELL_ESCAPE = /\\([\s'"\\()[\]{}<>|&;$`!*?#~^=])/g;
+const SHELL_ESCAPE = /\\([\s'"\\()[\]{}<>|&;$`!*?#~^=,])/g;
 // Inside POSIX double quotes a backslash only escapes these; `"\q"` keeps its backslash.
 const DOUBLE_QUOTED_ESCAPE = /\\(["\\$`])/g;
 
@@ -250,7 +257,14 @@ export function resolvePastedPath(previous: string, next: string): string {
   const path = afterFolder ? next.slice(previous.length) : next;
   if (!isPastedFolderPath(path)) return next;
   // `\` separates folders in Windows paths, so it only escapes in `/` and `~/` paths.
-  return isWindowsAbsolutePath(path) ? path : path.replace(SHELL_ESCAPE, "$1");
+  if (isWindowsAbsolutePath(path)) return path;
+  // A //host/share (or /\host/share, as Windows reads either separator) is ambiguous without the
+  // destination platform, so keep its `\,` rather than strip a possible Windows separator.
+  // Host names cannot contain a comma, which keeps the POSIX `/\,dir` escape decoding.
+  const hasNetworkShare = /^\/[/\\][^/\\,]+[/\\]+[^/\\]+(?:[/\\]|$)/.test(path);
+  return path.replace(SHELL_ESCAPE, (match, char: string) =>
+    char === "," && hasNetworkShare ? match : char,
+  );
 }
 
 export function resolveWorkspaceFilePath(path: string, workspaceRoot: string): string {

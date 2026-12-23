@@ -1,12 +1,19 @@
 import type { FileDiffMetadata, SelectedLineRange, SelectionSide } from "@pierre/diffs";
 import { PullRequestContextMetadata, type PullRequestReviewPosition } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import {
   type DiffExcerptLine,
   diffChangeMarker,
   findDiffExcerpt,
   formatDiffExcerpt,
 } from "@t3tools/shared/diffExcerpt";
+import {
+  FILE_COMMENT_SECTION_TITLE,
+  inferReviewCommentFenceLanguage,
+  isFileReviewSectionId,
+  resolveReviewCommentSectionTitle,
+} from "@t3tools/shared/reviewCommentFormat";
 
 import { isLineInFileDiff } from "./components/pullRequest/pullRequestDiff.logic";
 
@@ -57,6 +64,21 @@ export function formatReviewCommentFence(language: string, contents: string): st
   return [`${fence}${language}`, contents.trimEnd(), fence].join("\n");
 }
 
+export { inferReviewCommentFenceLanguage };
+
+/** Lines break where the editor breaks them: at `\n`, `\r\n` and a lone `\r`. */
+function fileLineRange(contents: string, startLine: number, endLine: number): string[] {
+  return contents.split(/\r\n|\r|\n/, Math.min(endLine, 0xffffffff)).slice(startLine - 1);
+}
+
+/** Whether the lines a file comment points at still hold the code it quotes. */
+export function fileReviewCommentMatches(comment: ReviewCommentContext, contents: string): boolean {
+  const lines = fileLineRange(contents, comment.startIndex + 1, comment.endIndex + 1);
+  return (
+    lines.length === comment.endIndex - comment.startIndex + 1 && lines.join("\n") === comment.diff
+  );
+}
+
 export function buildFileReviewComment(input: {
   id: string;
   filePath: string;
@@ -67,39 +89,30 @@ export function buildFileReviewComment(input: {
 }): ReviewCommentContext {
   const startLine = Math.max(1, Math.min(input.startLine, input.endLine));
   const endLine = Math.max(startLine, Math.max(input.startLine, input.endLine));
-  // Lines break where the editor breaks them: at `\n`, `\r\n` and a lone `\r`.
-  const selectedLines = input.contents.split(/\r\n|\r|\n/).slice(startLine - 1, endLine);
+  const selectedLines = fileLineRange(input.contents, startLine, endLine);
+  const trimmedText = input.text.trim();
+  const sectionId = `file:${input.filePath}`;
   return {
     id: input.id,
-    sectionId: `file:${input.filePath}`,
-    // oxlint-disable-next-line t3code/no-untranslated-copy -- stored in the review comment record sent to the agent
-    sectionTitle: "File comment",
+    sectionId,
+    sectionTitle: resolveReviewCommentSectionTitle({
+      sectionId,
+      sectionTitle: FILE_COMMENT_SECTION_TITLE,
+      text: trimmedText,
+    }),
     filePath: input.filePath,
     startIndex: startLine - 1,
     endIndex: endLine - 1,
     // oxlint-disable-next-line t3code/no-untranslated-copy -- stored in the review comment record sent to the agent
     rangeLabel: startLine === endLine ? `L${startLine}` : `L${startLine} to L${endLine}`,
-    text: input.text.trim(),
+    text: trimmedText,
     diff: selectedLines.join("\n"),
     fenceLanguage: inferReviewCommentFenceLanguage(input.filePath),
   };
 }
 
-export function inferReviewCommentFenceLanguage(filePath: string): string {
-  const normalizedPath = filePath.replaceAll("\\", "/");
-  const fileName = normalizedPath.slice(normalizedPath.lastIndexOf("/") + 1).toLowerCase();
-  const extensionIndex = fileName.lastIndexOf(".");
-  if (extensionIndex > 0 && extensionIndex < fileName.length - 1) {
-    return fileName.slice(extensionIndex + 1);
-  }
-  if (fileName.startsWith(".") && fileName.length > 1) {
-    return fileName.slice(1);
-  }
-  return "text";
-}
-
 function stripTrailingNewline(value: string): string {
-  return value.endsWith("\n") ? value.slice(0, -1) : value;
+  return value.replace(/\r?\n$|\r$/, "");
 }
 
 function buildDiffReviewLines(
@@ -449,6 +462,19 @@ function formatDiffReviewRangeLabel(lines: ReadonlyArray<DiffExcerptLine>): stri
     : `${marker}${firstNumber} to ${marker}${lastNumber}`;
 }
 
+/** The endpoint drawn lower in stacked view, where Pierre pins the comment button. */
+export function diffSelectionBottom(
+  fileDiff: FileDiffMetadata,
+  range: SelectedLineRange,
+): { lineNumber: number; side: SelectionSide | undefined } {
+  const start = { lineNumber: range.start, side: range.side };
+  const end = { lineNumber: range.end, side: range.endSide ?? range.side };
+  return findDiffReviewLineIndex(fileDiff, start.lineNumber, start.side) >
+    findDiffReviewLineIndex(fileDiff, end.lineNumber, end.side)
+    ? start
+    : end;
+}
+
 export function diffReviewSelectionId(fileKey: string, range: SelectedLineRange): string {
   return `${fileKey}:${range.side ?? "additions"}:${range.start}:${range.endSide ?? range.side ?? "additions"}:${range.end}`;
 }
@@ -504,8 +530,50 @@ export function buildDiffReviewComment(input: {
   };
 }
 
+interface RelocationRecord {
+  readonly additionLines: FileDiffMetadata["additionLines"];
+  readonly deletionLines: FileDiffMetadata["deletionLines"];
+  readonly isPartial: FileDiffMetadata["isPartial"];
+  readonly result: ReviewCommentContext | null;
+}
+
+// Keyed by the hunks array because diff views rewrap the same parsed file on every fold. Pierre's
+// in-place hydration can keep the hunks while swapping the line arrays and `isPartial`.
+const relocationCache = new WeakMap<
+  FileDiffMetadata["hunks"],
+  WeakMap<ReviewCommentContext, RelocationRecord>
+>();
+
 /** Moves a diff comment to the rows it quotes in a refreshed diff, or null when they are gone. */
 export function relocateDiffReviewComment(
+  fileDiff: FileDiffMetadata,
+  comment: ReviewCommentContext,
+): ReviewCommentContext | null {
+  let byComment = relocationCache.get(fileDiff.hunks);
+  const cached = byComment?.get(comment);
+  if (
+    cached &&
+    cached.additionLines === fileDiff.additionLines &&
+    cached.deletionLines === fileDiff.deletionLines &&
+    cached.isPartial === fileDiff.isPartial
+  ) {
+    return cached.result;
+  }
+  const result = relocateDiffReviewCommentUncached(fileDiff, comment);
+  if (!byComment) {
+    byComment = new WeakMap();
+    relocationCache.set(fileDiff.hunks, byComment);
+  }
+  byComment.set(comment, {
+    additionLines: fileDiff.additionLines,
+    deletionLines: fileDiff.deletionLines,
+    isPartial: fileDiff.isPartial,
+    result,
+  });
+  return result;
+}
+
+function relocateDiffReviewCommentUncached(
   fileDiff: FileDiffMetadata,
   comment: ReviewCommentContext,
 ): ReviewCommentContext | null {
@@ -516,7 +584,12 @@ export function relocateDiffReviewComment(
     : null;
   if (inPlace && quoted(inPlace.diff) === quoted(comment.diff)) return inPlace;
   const rows = buildDiffReviewLines(fileDiff, !fileDiff.isPartial);
-  const found = findDiffExcerpt(rows, comment.diff, comment.startIndex);
+  const found = findDiffExcerpt(
+    rows,
+    comment.diff,
+    comment.startIndex,
+    comment.endIndex - comment.startIndex + 1,
+  );
   if (!found) return null;
   const start = getDiffReviewSelectionPoint(rows[found.startIndex]!);
   const end = getDiffReviewSelectionPoint(rows[found.endIndex]!);
@@ -534,7 +607,7 @@ export function relocateDiffReviewComment(
 
 export function buildReviewCommentRenderablePatch(comment: ReviewCommentContext): string {
   // A Files panel comment quotes file lines, not hunks, even when the file is a `.diff`.
-  if ((comment.fenceLanguage ?? "diff") !== "diff" || comment.sectionId.startsWith("file:")) {
+  if ((comment.fenceLanguage ?? "diff") !== "diff" || isFileReviewSectionId(comment.sectionId)) {
     return "";
   }
   if (comment.diff.trim().length === 0) {
@@ -546,10 +619,7 @@ export function buildReviewCommentRenderablePatch(comment: ReviewCommentContext)
   }
 
   const normalizedPath = comment.filePath.replaceAll("\\", "/");
-  return [
-    `diff --git a/${normalizedPath} b/${normalizedPath}`,
-    `--- a/${normalizedPath}`,
-    `+++ b/${normalizedPath}`,
-    diff,
-  ].join("\n");
+  const oldPath = quoteGitPatchPath(`a/${normalizedPath}`);
+  const newPath = quoteGitPatchPath(`b/${normalizedPath}`);
+  return [`diff --git ${oldPath} ${newPath}`, `--- ${oldPath}`, `+++ ${newPath}`, diff].join("\n");
 }

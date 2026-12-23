@@ -8,10 +8,9 @@ import type {
   PullRequestDetail,
   PullRequestRef,
 } from "@t3tools/contracts";
-import { msg, part, plural } from "gt-react";
+import { msg, part, plural, useMessages } from "gt-react";
 import { useRef, useState } from "react";
 
-import { m } from "~/i18n/messages";
 import { useServerConfigs } from "~/state/entities";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -68,6 +67,7 @@ export function usePullRequestRerunChecks({
   readonly environmentId: EnvironmentId;
   readonly reference: PullRequestRef;
 }) {
+  const m = useMessages();
   const rerunChecks = useAtomCommand(pullRequestEnvironment.rerunChecks, { reportFailure: false });
   const targetKey = JSON.stringify([
     environmentId,

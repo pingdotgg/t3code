@@ -1,10 +1,10 @@
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import {
   ProviderSetupError,
   type ProviderAuthMethod,
   type ProviderInstanceId,
 } from "@t3tools/contracts";
 import type { AcpRegistrySettings } from "../settings.ts";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as NodeUtil from "node:util";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -22,25 +22,18 @@ import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
-import { normalizeAcpRegistryAuthMethods, normalizeAcpRegistryWebUrl } from "./probe.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
-import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 
 const MAX_ERROR_MESSAGE_LENGTH = 500;
-const errorGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 const appendDetail = (detail: string, reason: string): string => {
   let message = reason.trim();
   if (message.length > MAX_ERROR_MESSAGE_LENGTH) {
-    let end = 0;
-    for (const { index, segment } of errorGraphemes.segment(message)) {
-      if (index + segment.length > MAX_ERROR_MESSAGE_LENGTH) break;
-      end = index + segment.length;
-    }
-    message = `${message.slice(0, end).trimEnd()}…`;
+    message = `${graphemePrefix(message, MAX_ERROR_MESSAGE_LENGTH).trimEnd()}…`;
   }
   if (message.length === 0) return detail;
   const trimmed = detail.trimEnd();
@@ -108,7 +101,6 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
 }) {
   const catalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const random = yield* SecureRandom.SecureRandom;
   const pty = yield* Effect.serviceOption(PtyAdapter.PtyAdapter);
   const coordinator = yield* Effect.serviceOption(
     AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
@@ -122,6 +114,13 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
       detail: formatFailureDetail(detail, cause),
       cause,
     });
+  // The runtime and probe pull in the ACP client and generated schemas; an instance that never
+  // signs in must not load them.
+  const load = <A>(operation: string, module: () => Promise<A>) =>
+    Effect.tryPromise({
+      try: module,
+      catch: (cause) => failure(operation, "Could not load the ACP runtime.", cause),
+    });
   const resolve = catalog
     .resolve(options.settings, options.cwd, options.environment)
     .pipe(
@@ -133,8 +132,12 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
     options.makeRuntime ??
     ((spawn) =>
       Effect.gen(function* () {
+        const AcpRuntime = yield* load(
+          "start",
+          () => import("@t3tools/provider-acp/server/AcpSessionRuntime"),
+        );
         const context = yield* Layer.build(
-          AcpSessionRuntime.layer({
+          AcpRuntime.layer({
             spawn,
             cwd: options.cwd,
             authenticateOnAuthRequired: false,
@@ -145,18 +148,9 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
               terminal: false,
             },
             clientInfo: { name: "t3-code-provider-auth", version: "0.0.0" },
-          }).pipe(
-            Layer.provide(
-              Layer.mergeAll(
-                Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
-                Layer.succeed(SecureRandom.SecureRandom, random),
-              ),
-            ),
-          ),
+          }).pipe(Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner))),
         );
-        return yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
-          Effect.provide(context),
-        );
+        return yield* Effect.service(AcpRuntime.AcpSessionRuntime).pipe(Effect.provide(context));
       }).pipe(
         Effect.mapError((cause) =>
           failure("start", "Could not start the selected ACP agent.", cause),
@@ -189,6 +183,10 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
             failure("methods", "Could not discover this agent's sign-in methods.", cause),
           ),
         );
+      const { normalizeAcpRegistryAuthMethods } = yield* load(
+        "methods",
+        () => import("./probe.ts"),
+      );
       const advertised = normalizeAcpRegistryAuthMethods(initialized.authMethods)
         .filter(
           (method) => method.id.length <= 128 && (method.type !== "terminal" || Option.isSome(pty)),
@@ -317,6 +315,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
       return yield* failure("start", "Enable this provider before signing in.");
     const login = Effect.scoped(
       Effect.gen(function* () {
+        const { normalizeAcpRegistryWebUrl } = yield* load("start", () => import("./probe.ts"));
         const resolved = yield* resolve;
         const runtimeScope = yield* Scope.make();
         yield* Effect.addFinalizer(() => Scope.close(runtimeScope, Exit.void));

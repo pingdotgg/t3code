@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, gitCommandErrorDetail } from "@t3tools/client-runtime/errors";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
@@ -231,7 +231,8 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
     const error = squashAtomCommandFailure(result);
     alert(
       mNow(msg("Could not switch branch")),
-      (error instanceof Error ? errorDisplayMessage(error, mNow) : null) ??
+      gitCommandErrorDetail(error) ??
+        (error instanceof Error ? errorDisplayMessage(error, mNow) : null) ??
         mNow(msg("The branch could not be checked out.")),
     );
   };
@@ -243,7 +244,7 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
         title={{ text: worktree ? m(msg("Base branch")) : m(msg("Branch")) }}
         search={{ placeholder: m(msg("Find a branch")), onChange: setQuery, debounceMs: 150 }}
       />
-      <ScrollPage paddingTop={16} paddingBottom={24}>
+      <ScrollPage lazy paddingTop={16} paddingBottom={24}>
         {worktree && context.isGitRepo ? (
           <View key="origin" layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 12 }}>
             <GroupedSection>

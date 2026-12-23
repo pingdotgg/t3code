@@ -45,7 +45,7 @@ const GitLabMergeRequestSchema = Schema.Struct({
   iid: PositiveInt,
   title: TrimmedNonEmptyString,
   web_url: TrimmedNonEmptyString,
-  source_branch: TrimmedNonEmptyString,
+  source_branch: GitRefName,
   target_branch: GitRefName,
   sha: Schema.optional(Schema.NullOr(Schema.String)),
   state: Schema.optional(Schema.NullOr(Schema.String)),
@@ -74,7 +74,7 @@ function normalizeGitLabMergeRequestState(
 }
 
 function projectPathWithNamespace(
-  project: Schema.Schema.Type<typeof GitLabProjectReferenceSchema> | null | undefined,
+  project: typeof GitLabProjectReferenceSchema.Type | null | undefined,
 ): string | null {
   const explicit =
     trimOptionalString(project?.path_with_namespace) ??
@@ -96,7 +96,7 @@ function ownerLoginFromPathWithNamespace(pathWithNamespace: string | null): stri
 }
 
 function normalizeGitLabMergeRequestRecord(
-  raw: Schema.Schema.Type<typeof GitLabMergeRequestSchema>,
+  raw: typeof GitLabMergeRequestSchema.Type,
 ): NormalizedGitLabMergeRequestRecord {
   const sourceProjectPath = projectPathWithNamespace(raw.source_project);
   const targetProjectPath = projectPathWithNamespace(raw.target_project);
@@ -149,10 +149,12 @@ const decodeGitLabMergeRequestList = decodeJsonResult(Schema.Array(Schema.Unknow
 const decodeGitLabMergeRequest = decodeJsonResult(GitLabMergeRequestSchema);
 const decodeGitLabMergeRequestEntry = Schema.decodeUnknownExit(GitLabMergeRequestSchema);
 
-export function decodeGitLabMergeRequestListJson(
-  raw: string,
-): Result.Result<
-  ReadonlyArray<NormalizedGitLabMergeRequestRecord>,
+export function decodeGitLabMergeRequestListJson(raw: string): Result.Result<
+  {
+    readonly records: ReadonlyArray<NormalizedGitLabMergeRequestRecord>;
+    /** Count before decoding to avoid ending pagination on skipped rows. */
+    readonly rawCount: number;
+  },
   Cause.Cause<Schema.SchemaError>
 > {
   const result = decodeGitLabMergeRequestList(raw);
@@ -165,7 +167,7 @@ export function decodeGitLabMergeRequestListJson(
       }
       mergeRequests.push(normalizeGitLabMergeRequestRecord(decodedEntry.value));
     }
-    return Result.succeed(mergeRequests);
+    return Result.succeed({ records: mergeRequests, rawCount: result.success.length });
   }
   return Result.fail(result.failure);
 }

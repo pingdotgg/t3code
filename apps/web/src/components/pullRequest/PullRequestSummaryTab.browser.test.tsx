@@ -205,6 +205,7 @@ function SummaryWithLogsHarness({
   readonly value: PullRequestDetailView;
   readonly options?: {
     readonly revealUrl?: string;
+    readonly activityPending?: boolean;
     readonly onFixFinding?: (finding: unknown) => void;
     readonly onRefreshChecks?: () => void;
   };
@@ -235,7 +236,7 @@ function SummaryWithLogsHarness({
         reference={value}
         detail={value}
         observedAt={value.observedAt}
-        activityPending={false}
+        activityPending={options?.activityPending ?? false}
         activityError={null}
         canReadCheckLogs={canReadCheckLogs}
         canRerunChecks={canRerunChecks}
@@ -278,6 +279,7 @@ const tab = (
   value = detail,
   options?: {
     readonly revealUrl?: string;
+    readonly activityPending?: boolean;
     readonly onFixFinding?: (finding: unknown) => void;
     readonly onRefreshChecks?: () => void;
   },
@@ -287,6 +289,7 @@ async function render(
   value = detail,
   options?: {
     readonly revealUrl?: string;
+    readonly activityPending?: boolean;
     readonly onFixFinding?: (finding: unknown) => void;
     readonly onRefreshChecks?: () => void;
   },
@@ -473,4 +476,15 @@ it("loads check logs on demand, renders ANSI output, live check updates, refresh
     environmentId: "environment",
     input: expect.objectContaining({ check: "Build", url: pendingUrl }),
   });
+});
+
+it("shows placeholders, not zero reviewers and comments, until activity loads", async () => {
+  setup();
+  await using screen = await renderUi(tab(detail, { activityPending: true }));
+  expect(screen.container.innerText).toContain("Comments (…)");
+  expect(screen.container.innerText).not.toContain("None");
+
+  await screen.rerender(tab(detail));
+  expect(screen.container.innerText).toContain("Comments (0)");
+  expect(screen.container.innerText).toContain("None");
 });

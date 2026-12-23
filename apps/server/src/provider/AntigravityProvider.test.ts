@@ -22,6 +22,7 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderHostLive from "./ProviderHostLive.ts";
@@ -115,13 +116,27 @@ const expectedCommands = [
   { name: "logout", description: "Sign out of Google" },
 ];
 
+const makeBackgroundPolicyLayer = (runBackgroundWork: boolean) =>
+  runBackgroundWork
+    ? Layer.effect(
+        BackgroundPolicy.BackgroundPolicy,
+        Effect.gen(function* () {
+          const policy = yield* BackgroundPolicy.make();
+          return BackgroundPolicy.BackgroundPolicy.of({
+            ...policy,
+            shouldRunScopeWork: () => Effect.succeed(true),
+          });
+        }),
+      ).pipe(
+        Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
+      )
+    : BackgroundPolicy.layer.pipe(
+        Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
+      );
+
 const makeLayerTest = (runBackgroundWork: boolean) =>
   ProviderHostLive.layer.pipe(
-    Layer.provideMerge(
-      Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-        shouldRunScopeWork: () => Effect.succeed(runBackgroundWork),
-      }),
-    ),
+    Layer.provideMerge(makeBackgroundPolicyLayer(runBackgroundWork)),
     Layer.provideMerge(ServerSettings.layerTest()),
     Layer.provideMerge(ServerSecretStore.layer),
     Layer.provide(
@@ -138,8 +153,8 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
   options: {
     readonly auth?: { readonly type: string; readonly label: string };
     readonly enabled?: boolean;
-    readonly safe?: boolean;
     readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
+    readonly readAccountEmail?: Effect.Effect<string | undefined>;
     readonly usageAccess?: Effect.Effect<boolean>;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   } = {},
@@ -151,13 +166,13 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
   const probe = yield* Ref.make<Effect.Effect<EffectAcpSchema.InitializeResponse, ProbeError>>(
     Deferred.await(initialProbe),
   );
-  const safety = yield* Ref.make<Effect.Effect<boolean>>(Effect.succeed(options.safe ?? true));
   const provider = yield* makeAntigravityProvider(
     decodeSettings({ enabled: options.enabled ?? true, customModels: ["do-not-seed-me"] }),
     {
       stampIdentity: (snapshot) => Effect.succeed({ ...snapshot, instanceId, driver }),
       ...(options.auth ? { auth: options.auth } : {}),
       ...(options.probeUsage ? { probeUsage: options.probeUsage } : {}),
+      ...(options.readAccountEmail ? { readAccountEmail: options.readAccountEmail } : {}),
       usageAccess: options.usageAccess ?? Effect.succeed(true),
       ...(options.rememberedRuntimeModes
         ? { rememberedRuntimeModes: options.rememberedRuntimeModes }
@@ -167,10 +182,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
         Effect.andThen(Ref.get(probe)),
         Effect.flatten,
       ),
-      supportsTextGeneration: Ref.update(safetyCalls, (count) => count + 1).pipe(
-        Effect.andThen(Ref.get(safety)),
-        Effect.flatten,
-      ),
+      supportsTextGeneration: Ref.update(safetyCalls, (count) => count + 1).pipe(Effect.as(true)),
     },
   );
   const initialUpdate = yield* Stream.toPull(
@@ -191,10 +203,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     provider,
     probe,
     probeCalls,
-    safety,
     safetyCalls,
-    initialProbe,
-    initialUpdate,
     initialize,
     nextPublish,
     savedRuntimeModes,
@@ -294,13 +303,10 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
   it.effect("treats initialize as installation proof, not account or model discovery", () =>
     Effect.gen(function* () {
       for (const auth of [
-        undefined,
         { type: "oauth-personal", label: "Google account" },
-        { type: "oauth-business", label: "Gemini Enterprise" },
         { type: "gemini-api-key", label: "Gemini API key" },
-        { type: "agent-platform", label: "Agent Platform" },
       ]) {
-        const harness = yield* makeHarness(auth ? { auth } : {});
+        const harness = yield* makeHarness({ auth });
         expect(yield* harness.provider.snapshot.getSnapshot).toMatchObject({
           installed: false,
           status: "warning",
@@ -313,9 +319,9 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           installed: true,
           status: "warning",
           version: "1.5.12",
-          auth: { status: "unknown", ...(auth ? { type: auth.type } : {}) },
+          auth: { status: "unknown", type: auth.type },
           message:
-            auth?.type === "gemini-api-key" || auth?.type === "agent-platform"
+            auth.type === "gemini-api-key"
               ? `Antigravity is installed. Connect with ${auth.label} to load models.`
               : "Antigravity is installed. Google account access is not checked yet.",
           models: [],
@@ -401,7 +407,11 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         auth: { status: "authenticated", type: "oauth-personal" },
         supportsTextGeneration: true,
       });
-      expect(snapshot.models).toEqual(buildAntigravityModelsFromSession(sessionSetupResult));
+      expect(snapshot.models).toEqual(
+        buildAntigravityModelsFromSession(sessionSetupResult, undefined, {
+          supportsAudioInput: true,
+        }),
+      );
       expect(snapshot.slashCommands).toEqual(expectedCommands);
       expect((yield* harness.provider.snapshotForCwd("/workspace")).slashCommands).toEqual(
         expectedCommands,
@@ -410,31 +420,29 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     }),
   );
 
-  it.effect("clears all account metadata on sign-out and authentication failure", () =>
+  it.effect("clears all account metadata on authentication failure", () =>
     Effect.gen(function* () {
       const auth = { type: "gemini-api-key", label: "Gemini API key" };
       const harness = yield* makeHarness({ auth });
       yield* harness.initialize;
-      for (const clear of [harness.provider.onSignedOut, harness.provider.onAuthRequired]) {
-        yield* harness.provider.onSessionStarted(started, "/workspace");
-        yield* harness.provider.onAvailableCommands(commands, "/workspace");
-        yield* clear;
-        expect(yield* harness.provider.snapshot.getSnapshot).toMatchObject({
-          installed: true,
-          status: "warning",
-          auth: { status: "unauthenticated", type: auth.type, label: auth.label },
-          message: "Connect with Gemini API key to use Antigravity and load models.",
-          models: [],
-          slashCommands: [],
-          skills: [],
-          workspaceSnapshots: [],
-          supportsTextGeneration: false,
-        });
-        yield* harness.provider.onAvailableCommands(commands, "/workspace");
-        yield* harness.provider.onConfigOptionsUpdated([modelConfig]);
-        expect((yield* harness.provider.snapshotForCwd("/workspace")).slashCommands).toEqual([]);
-        expect((yield* harness.provider.snapshot.getSnapshot).models).toEqual([]);
-      }
+      yield* harness.provider.onSessionStarted(started, "/workspace");
+      yield* harness.provider.onAvailableCommands(commands, "/workspace");
+      yield* harness.provider.onAuthRequired;
+      expect(yield* harness.provider.snapshot.getSnapshot).toMatchObject({
+        installed: true,
+        status: "warning",
+        auth: { status: "unauthenticated", type: auth.type, label: auth.label },
+        message: "Connect with Gemini API key to use Antigravity and load models.",
+        models: [],
+        slashCommands: [],
+        skills: [],
+        workspaceSnapshots: [],
+        supportsTextGeneration: false,
+      });
+      yield* harness.provider.onAvailableCommands(commands, "/workspace");
+      yield* harness.provider.onConfigOptionsUpdated([modelConfig]);
+      expect((yield* harness.provider.snapshotForCwd("/workspace")).slashCommands).toEqual([]);
+      expect((yield* harness.provider.snapshot.getSnapshot).models).toEqual([]);
       const refreshed = yield* harness.provider.snapshot.refresh;
       expect(refreshed.auth).toEqual({
         status: "unauthenticated",
@@ -469,13 +477,24 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       );
       yield* harness.provider.onConfigOptionsUpdated(configOptions);
       expect((yield* nextSnapshot)[0]).toMatchObject({
-        models: buildAntigravityModelsFromSession({ configOptions }),
+        models: buildAntigravityModelsFromSession({ configOptions }).map((model) => ({
+          ...model,
+          supportsAudioInput: true,
+        })),
         auth: before.auth,
         workspaceSnapshots: before.workspaceSnapshots,
         slashCommands: expectedCommands,
       });
       yield* harness.provider.onConfigOptionsUpdated([]);
       expect((yield* harness.provider.snapshot.getSnapshot).models).toEqual([]);
+      yield* harness.provider.onSessionStarted({
+        ...started,
+        initializeResult: { ...initializeResult, agentCapabilities: {} },
+      });
+      const nextRefresh = yield* harness.nextPublish((snapshot) => snapshot.models.length === 3);
+      yield* harness.provider.onConfigOptionsUpdated(configOptions);
+      const refreshed = yield* nextRefresh;
+      expect(refreshed.models.some((model) => model.supportsAudioInput)).toBe(false);
     }),
   );
 
@@ -676,7 +695,11 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         status: "error",
         auth: { status: "authenticated" },
       });
-      expect(snapshot.models).toEqual(buildAntigravityModelsFromSession(sessionSetupResult));
+      expect(snapshot.models).toEqual(
+        buildAntigravityModelsFromSession(sessionSetupResult, undefined, {
+          supportsAudioInput: true,
+        }),
+      );
       expect(snapshot.slashCommands).toEqual(expectedCommands);
       expect(snapshot.workspaceSnapshots?.[0]?.cwd).toBe("/workspace");
     }),
@@ -700,15 +723,6 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
             instanceId,
             operation: "resolve",
             detail: "Antigravity is not installed.",
-          }),
-          installed: false,
-        },
-        {
-          error: new ProviderSetupError({
-            instanceId,
-            operation: "resolve",
-            detail:
-              "The managed Antigravity runtime changed on disk. Reinstall it in Antigravity setup.",
           }),
           installed: false,
         },
@@ -764,6 +778,38 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           (entry) => entry.cwd === "/workspace",
         )?.skills,
       ).toEqual(rescanned);
+    }),
+  );
+
+  it.effect("offers only the bundled skills agy lists as commands", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      yield* harness.initialize;
+      const personal = { name: "deploy", path: "/home/.gemini/skills/deploy", enabled: true };
+      const listed = {
+        name: "plan",
+        path: "/profile/builtin/plan",
+        scope: "system",
+        enabled: true,
+      };
+      const inactive = {
+        name: "theme",
+        path: "/profile/builtin/theme",
+        scope: "system",
+        enabled: true,
+      };
+      yield* harness.provider.snapshotForCwd("/workspace", [personal, listed, inactive]);
+      yield* harness.provider.onSessionStarted(started, "/workspace");
+      yield* harness.provider.onAvailableCommands(commands, "/workspace");
+
+      const snapshot = yield* harness.provider.snapshot.getSnapshot;
+      expect(
+        snapshot.workspaceSnapshots?.find((entry) => entry.cwd === "/workspace")?.skills,
+      ).toEqual([personal, listed]);
+      expect((yield* harness.provider.snapshotForCwd("/workspace")).skills).toEqual([
+        personal,
+        listed,
+      ]);
     }),
   );
 
@@ -837,6 +883,74 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       }),
   );
 
+  it.effect("never publishes the previous account's limits under a new session email", () =>
+    Effect.gen(function* () {
+      let email: string | undefined;
+      const harness = yield* makeHarness({
+        readAccountEmail: Effect.sync(() => email),
+        probeUsage: Effect.sync(() => ({
+          checkedAt: "2026-10-09T12:00:00.000Z",
+          cliEmail: email,
+          windows: [{ id: "5h", kind: "session", label: "Session", usedPercent: email ? 20 : 75 }],
+        })),
+      });
+      const initial = yield* harness.nextPublish((s) => !!s.usageLimits);
+      yield* harness.initialize;
+      expect((yield* initial)?.usageLimits?.windows[0]?.usedPercent).toBe(75);
+
+      email = "new@example.com";
+      const check = yield* Deferred.make<EffectAcpSchema.InitializeResponse>();
+      yield* Ref.set(harness.probe, Deferred.await(check));
+      const changed = yield* (yield* harness.nextPublish((s) => s.auth.email === email)).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      const fresh = yield* harness.nextPublish(
+        (s) => s.usageLimits?.windows[0]?.usedPercent === 20,
+      );
+      yield* harness.provider.onSessionStarted(started);
+      yield* TestClock.adjust(0);
+      yield* Deferred.succeed(check, initializeResult);
+      expect((yield* Fiber.join(changed))?.usageLimits).toBeUndefined();
+      expect((yield* fresh)?.auth.email).toBe(email);
+    }),
+  );
+
+  it.effect("keeps the CLI sign-in message and allows a manual refresh after signing back in", () =>
+    Effect.gen(function* () {
+      let email: string | undefined = "first@example.com";
+      let cached: string | undefined;
+      const harness = yield* makeHarness({
+        readAccountEmail: Effect.sync(() => cached),
+        probeUsage: Effect.sync(() => {
+          cached = email;
+          return {
+            checkedAt: "2026-10-09T12:00:00.000Z",
+            ...(email
+              ? {
+                  cliEmail: email,
+                  windows: [{ id: "5h", kind: "session", label: "Session", usedPercent: 10 }],
+                }
+              : { windows: [], unavailable: { reason: "unsupported", message: "Sign in" } }),
+          };
+        }),
+      });
+      const initial = yield* harness.nextPublish((s) => !!s.usageLimits);
+      yield* harness.initialize;
+      yield* initial;
+      const refresh = harness.provider.snapshot.refreshUsage!;
+      const signedOut = yield* harness.nextPublish((s) => !s.auth.email);
+      email = undefined;
+      yield* refresh({ fresh: true });
+      expect((yield* signedOut)?.usageLimits?.unavailable?.message).toBe("Sign in");
+      email = "second@example.com";
+      const back = yield* harness.nextPublish(
+        (s) => s.auth.email === email && !!s.usageLimits?.windows.length,
+      );
+      yield* refresh({ fresh: true });
+      expect((yield* back)?.auth.email).toBe(email);
+    }),
+  );
+
   it.effect("only a user's limits refresh starts a quota read inside the interval", () =>
     Effect.gen(function* () {
       const limits = (usedPercent: number) =>
@@ -859,9 +973,9 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       expect((yield* published)?.usageLimits).toEqual(limits(99));
       yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
       const refreshUsage = harness.provider.snapshot.refreshUsage!;
-      // A read is forked, so each check yields to let one start.
+      // A read is forked, so flush scheduled fibers before asserting no new read started.
       const expectReads = (count: number) =>
-        Effect.yieldNow.pipe(
+        TestClock.adjust(0).pipe(
           Effect.andThen(Ref.get(reads)),
           Effect.map((actual) => expect(actual).toBe(count)),
         );
@@ -965,10 +1079,16 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         yield* harness.provider.snapshot.refresh;
         yield* Deferred.await(readStarted);
         // The next health check hangs and holds the refresh lock.
+        const hungCheckEntered = yield* Deferred.make<void>();
         const hungCheck = yield* Deferred.make<EffectAcpSchema.InitializeResponse, ProbeError>();
-        yield* Ref.set(harness.probe, Deferred.await(hungCheck));
+        yield* Ref.set(
+          harness.probe,
+          Deferred.succeed(hungCheckEntered, undefined).pipe(
+            Effect.andThen(Deferred.await(hungCheck)),
+          ),
+        );
         const hungRefresh = yield* harness.provider.snapshot.refresh.pipe(Effect.forkChild);
-        yield* Effect.yieldNow;
+        yield* Deferred.await(hungCheckEntered);
 
         allowed = false;
         const denied = yield* harness.nextPublish(
@@ -988,7 +1108,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         expect(yield* Ref.get(reads)).toBe(2);
         // A user's refresh cannot read while access is denied.
         yield* refreshUsage({ fresh: true });
-        yield* Effect.yieldNow;
+        yield* TestClock.adjust(0);
         expect(yield* Ref.get(reads)).toBe(2);
 
         // Still inside the throttle of the last read, a new grant reads again.
@@ -1002,7 +1122,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         expect(yield* Ref.get(reads)).toBe(3);
         // Automatic refreshes keep the interval again.
         yield* refreshUsage();
-        yield* Effect.yieldNow;
+        yield* TestClock.adjust(0);
         expect(yield* Ref.get(reads)).toBe(3);
       }),
   );
@@ -1018,9 +1138,8 @@ it.layer(makeLayerTest(true))("Antigravity periodic health checks", (it) => {
       const published = yield* Ref.make<ReadonlyArray<ServerProvider>>([]);
       yield* harness.provider.snapshot.streamChanges.pipe(
         Stream.runForEach((snapshot) => Ref.update(published, (all) => [...all, snapshot])),
-        Effect.forkChild,
+        Effect.forkChild({ startImmediately: true }),
       );
-      yield* Effect.yieldNow;
       yield* Ref.set(
         harness.probe,
         Effect.fail(EffectAcpErrors.AcpRequestError.internalError("probe failed")),

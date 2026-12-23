@@ -20,7 +20,6 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useTheme } from "~/hooks/useTheme";
-import { m } from "~/i18n/messages";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
 
@@ -66,7 +65,7 @@ export function PullRequestCheckLogsSheet({
   const { copyToClipboard, isCopied } = useCopyToClipboard<string>({
     onCopy: setCopiedText,
     onError: () => {
-      toastManager.add({ type: "error", title: m(msg("Could not copy check logs")) });
+      toastManager.add({ type: "error", title: resolve(msg("Could not copy check logs")) });
     },
   });
   const logsQuery = useEnvironmentQuery(
@@ -128,7 +127,7 @@ export function PullRequestCheckLogsSheet({
     if (!externalUrl) return;
     void openLink(externalUrl).catch((error: unknown) => {
       console.error(error);
-      toastManager.add({ type: "error", title: m(msg("Unable to open check details")) });
+      toastManager.add({ type: "error", title: resolve(msg("Unable to open check details")) });
     });
   };
 

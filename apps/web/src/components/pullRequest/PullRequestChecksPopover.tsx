@@ -11,7 +11,7 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
-import { m } from "~/i18n/messages";
+
 import { cn } from "~/lib/utils";
 import { useServerConfigs } from "~/state/entities";
 import { pullRequestEnvironment } from "~/state/pullRequests";
@@ -119,7 +119,11 @@ function ChecksBody({
               >
                 <PullRequestCheckStatusIcon status={check.status} />
                 <SharedTooltipTrigger
-                  render={<span className="min-w-0 truncate">{check.name}</span>}
+                  render={
+                    <span dir="auto" className="min-w-0 truncate">
+                      {check.name}
+                    </span>
+                  }
                   label={check.description ?? check.name}
                 />
                 <span className="justify-self-end whitespace-nowrap text-muted-foreground">
@@ -142,7 +146,7 @@ function ChecksBody({
                             console.error(error);
                             toastManager.add({
                               type: "error",
-                              title: m(msg("Unable to open check details")),
+                              title: resolve(msg("Unable to open check details")),
                             });
                           });
                         }}
@@ -180,6 +184,8 @@ export function PullRequestChecksPopover({
   threadRef = null,
   onViewLogs,
   variant = "icon",
+  align = "start",
+  label,
   className,
   render,
 }: {
@@ -190,17 +196,24 @@ export function PullRequestChecksPopover({
   reference?: PullRequestRef;
   threadRef?: ScopedThreadRef | null;
   onViewLogs?: ((check: PullRequestCheck) => void) | undefined;
+  align?: "start" | "end";
   variant?: "icon" | "count";
+  /** Words beside the icon, for a list row that states its status instead of only showing it. */
+  label?: React.ReactNode;
   className?: string;
   render?: React.ReactElement;
 }) {
   const gt = useGT();
   const resolve = useMessages();
   const [open, setOpen] = useState(false);
+  const [side, setSide] = useState<"top" | "bottom">("bottom");
   const presentation = pullRequestChecksStatePresentation(checksState, resolve);
-  const countLabel = checks === undefined ? null : pullRequestChecksCountLabel(checks, resolve);
   const summary =
     checks === undefined || stale ? null : summarizePullRequestChecks(checks, resolve);
+  const countLabel =
+    variant === "count" && checks !== undefined
+      ? pullRequestChecksCountLabel(checks, resolve)
+      : null;
   const handleViewLogs = onViewLogs
     ? (check: PullRequestCheck) => {
         setOpen(false);
@@ -208,36 +221,76 @@ export function PullRequestChecksPopover({
       }
     : undefined;
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(nextOpen, details) => {
+        setOpen(nextOpen);
+        if (!nextOpen || !details.trigger) return;
+        // The initial loading row can fit below the trigger even when the expanded checks cannot.
+        const view = details.trigger.ownerDocument.defaultView;
+        if (!view) return;
+        const bounds = details.trigger.getBoundingClientRect();
+        setSide(bounds.top > view.innerHeight - bounds.bottom ? "top" : "bottom");
+      }}
+    >
       <PopoverTrigger
-        nativeButton={variant === "count"}
+        nativeButton={variant !== "icon"}
+        // A labelled trigger is named by its visible words, then the checks summary below.
         aria-label={
-          variant === "count"
+          variant !== "icon"
             ? gt`Open checks: ${{ summary: summary ?? presentation.label }}`
-            : gt`Checks: ${{ summary: presentation.label }}`
+            : label === undefined
+              ? gt`Checks: ${{ summary: presentation.label }}`
+              : undefined
         }
         render={
-          variant === "count" ? (
+          variant !== "icon" ? (
             (render ?? <Button variant="ghost" size="sm" className={className} />)
           ) : (
             <span
               role="button"
               tabIndex={0}
-              className={cn("inline-flex shrink-0 cursor-pointer items-center", className)}
+              className={cn(
+                "inline-flex shrink-0 cursor-pointer items-center",
+                // A labelled trigger truncates before the row time beside it is cut off.
+                label !== undefined && "min-w-0 shrink gap-1",
+                className,
+              )}
             />
           )
         }
         onClick={(event) => event.stopPropagation()}
       >
-        <presentation.Icon aria-hidden className={cn("size-3.5", presentation.toneClassName)} />
-        {variant === "count" && countLabel !== null ? (
+        {variant === "count" &&
+        checksState === "pending" &&
+        !stale &&
+        checks !== undefined &&
+        !checks.some((check) => check.status === "action-required") ? (
+          <PullRequestCheckStatusIcon status="pending" />
+        ) : (
+          <presentation.Icon
+            aria-hidden
+            className={cn(
+              label === undefined || variant !== "icon" ? "size-3.5" : "size-3 shrink-0",
+              presentation.toneClassName,
+            )}
+          />
+        )}
+        {label !== undefined && variant === "icon" ? (
+          <>
+            {label}
+            <span className="sr-only">{gt`Checks: ${{ summary: presentation.label }}`}</span>
+          </>
+        ) : null}
+        {countLabel !== null ? (
           <span className="min-w-0 truncate tabular-nums">{countLabel}</span>
         ) : null}
       </PopoverTrigger>
       <PopoverPopup
-        align="start"
+        align={align}
         width="md"
-        side="bottom"
+        side={side}
+        collisionAvoidance={{ align: "shift", fallbackAxisSide: "none" }}
         onClick={(event) => event.stopPropagation()}
       >
         <p className="mb-2 font-medium text-sm">{presentation.label}</p>

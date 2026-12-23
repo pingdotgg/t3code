@@ -22,7 +22,6 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import * as Dialog from "../../components/ui/Dialog";
 import { Menu } from "../../components/ui/Menu";
-import { m as mNow } from "../../i18n/messages";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { PullRequestAvatar } from "./PullRequestPresentation";
@@ -31,11 +30,8 @@ import { PullRequestAgentRow } from "./PullRequestAgentRow";
 import { PullRequestGlyph } from "./pullRequestGlyphs";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useEnvironmentQuery } from "../../state/query";
-import {
-  allowedUpdateMethods,
-  PR_ACTION_ICONS,
-  pullRequestActionLabel,
-} from "./pullRequestActions";
+import { allowedPullRequestUpdateMethods } from "@t3tools/client-runtime/pull-request-actions";
+import { PR_ACTION_ICONS, pullRequestActionLabel } from "./pullRequestActions";
 import {
   checkStatus,
   pullRequestBranchSummary,
@@ -180,7 +176,7 @@ export function PullRequestChecksRow(props: RowProps) {
       Dialog.alert(
         gt`Couldn't re-run checks`,
         cause instanceof Error
-          ? (errorDisplayMessage(cause, mNow) ?? cause.message)
+          ? (errorDisplayMessage(cause, m) ?? cause.message)
           : gt`The provider refused the re-run request.`,
       );
       return;
@@ -314,7 +310,9 @@ export function PullRequestBranchRow(props: RowProps) {
   const agent = usePullRequestAgentActions(props.params, props.pr);
   const gt = useGT();
   const m = useMessages();
-  const methods = action.available("update-branch") ? allowedUpdateMethods(props.pr) : [];
+  const methods = action.available("update-branch")
+    ? allowedPullRequestUpdateMethods(props.pr)
+    : [];
   const canResolve =
     agent.canAsk && props.pr.state === "open" && props.pr.mergeability === "conflicting";
   const summary = action.busy ? gt`Updating…` : pullRequestBranchSummary(props.pr, m);
@@ -453,7 +451,7 @@ export function PullRequestReviewersRow(props: RowProps) {
               <Text className="min-w-0 flex-1 text-sm font-t3-medium" numberOfLines={1}>
                 {review.author?.login ?? gt`Unknown reviewer`}
               </Text>
-              {review.outdated ? (
+              {review.reviewState === "APPROVED" && review.outdated ? (
                 <Text className="shrink-0 text-sm text-foreground-muted">{gt`Outdated`}</Text>
               ) : null}
             </View>
@@ -461,7 +459,9 @@ export function PullRequestReviewersRow(props: RowProps) {
           {props.pr.reviewers
             .filter(
               (reviewer) =>
-                !summary.reviews.some((review) => review.author?.login === reviewer.login),
+                !summary.reviews.some(
+                  (review) => review.author?.login.toLowerCase() === reviewer.login.toLowerCase(),
+                ),
             )
             .map((reviewer) => (
               <View

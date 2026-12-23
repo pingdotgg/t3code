@@ -25,6 +25,7 @@ import {
   pullRequests,
 } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { Button } from "../../ui/Button.tsx";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { Icon } from "../../ui/Icon.tsx";
@@ -44,7 +45,8 @@ const NO_CHECKS = Atom.make(AsyncResult.initial<null, never>(false));
 export function PullRequestCheckLogsScreen() {
   const theme = useTheme();
   const typography = useAppearanceTypography();
-  const insets = useSafeArea("bottom", "left", "right");
+  const insets = useSafeArea("left", "right");
+  const bottomInset = useBottomInset();
   const m = useMessages();
   const params = useRoute().params as DetailRoutes["PullRequestCheckLogs"];
   const target = useMemo(() => pullRequestTarget(params), [params]);
@@ -343,7 +345,7 @@ export function PullRequestCheckLogsScreen() {
             paddingLeft: insets.left + 16,
             paddingRight: insets.right + 16,
             paddingTop: 12,
-            paddingBottom: Math.max(16, insets.bottom),
+            paddingBottom: Math.max(16, bottomInset),
           }}
         >
           {canRerun ? (

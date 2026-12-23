@@ -29,7 +29,6 @@ import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { FitSheet } from "../../components/ui/FitSheet";
 import { SheetHeader } from "../../components/ui/SheetHeader";
-import { m as mNow } from "../../i18n/messages";
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useEnvironmentServerConfig } from "../../state/entities";
@@ -151,7 +150,7 @@ export function PullRequestCheckLogsScreen({
       Dialog.alert(
         gt`Couldn't re-run check`,
         cause instanceof Error
-          ? (errorDisplayMessage(cause, mNow) ?? cause.message)
+          ? (errorDisplayMessage(cause, m) ?? cause.message)
           : gt`The provider refused the re-run request.`,
       );
       return;

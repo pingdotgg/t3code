@@ -13,6 +13,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { yieldToHostTimer } from "./hostYield.ts";
+import { makeJsonRowReader } from "./jsonRowReader.ts";
 import {
   ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
   StoredOrchestrationThreadSnapshot,
@@ -49,11 +50,109 @@ class InvalidThreadCache extends Schema.TaggedError<InvalidThreadCache>()(
   {},
 ) {}
 
+const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeCompatible = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(
-    Schema.Union([StoredCompactThreadSnapshot, StoredOrchestrationThreadSnapshot]),
-  ),
+  Schema.Union([StoredCompactThreadSnapshot, StoredOrchestrationThreadSnapshot]),
 );
+
+const hasReadableRows = Schema.is(
+  Schema.Struct({
+    schemaVersion: Schema.Literals([
+      ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
+      COMPACT_THREAD_CACHE_SCHEMA_VERSION,
+    ]),
+    snapshot: Schema.Struct({
+      projection: Schema.Struct({
+        turnItems: Schema.Array(Schema.Unknown),
+        visibleTurnItems: Schema.Array(Schema.Unknown),
+        attempts: Schema.Unknown,
+        nodes: Schema.Unknown,
+        providerTurns: Schema.Unknown,
+        messages: Schema.Unknown,
+        checkpoints: Schema.Unknown,
+      }),
+    }),
+  }),
+);
+const readTurnItem = makeJsonRowReader(OrchestrationV2TurnItemJson);
+const readVisibleRow = makeJsonRowReader(OrchestrationV2ProjectedTurnItemJson);
+const decodeTurnItems = Schema.decodeUnknownOption(
+  OrchestrationV2ThreadProjectionJson.fields.turnItems,
+);
+const decodeVisibleRows = Schema.decodeUnknownOption(
+  OrchestrationV2ThreadProjectionJson.fields.visibleTurnItems,
+);
+// The other tables that grow with a thread's turns. A run's model selection needs the codec.
+const { attempts, nodes, providerTurns, messages, checkpoints } =
+  OrchestrationV2ThreadProjectionJson.fields;
+const readTurnTables = makeJsonRowReader(
+  Schema.Struct({ attempts, nodes, providerTurns, messages, checkpoints }),
+);
+const NO_TURN_TABLES = {
+  attempts: [],
+  nodes: [],
+  providerTurns: [],
+  messages: [],
+  checkpoints: [],
+};
+
+function decodeRows<Row>(
+  rows: ReadonlyArray<unknown>,
+  read: (row: unknown) => Row | undefined,
+  decode: (rows: ReadonlyArray<unknown>) => Option.Option<ReadonlyArray<Row>>,
+) {
+  const decoded: Array<Row> = [];
+  for (const row of rows) {
+    const known = read(row);
+    if (known !== undefined) {
+      decoded.push(known);
+      continue;
+    }
+    const compatible = decode([row]);
+    if (Option.isNone(compatible)) return undefined;
+    decoded.push(...compatible.value);
+  }
+  return decoded;
+}
+
+// Rows are most of a record, and the codec visits every field of each. Rows this app encoded
+// skip it; the rest of the record, and any row not in that form, still go through it.
+const decodeRecord = Effect.fnUntraced(function* (record: unknown) {
+  if (!hasReadableRows(record)) return yield* decodeCompatible(record);
+  const { snapshot } = record;
+  const { projection } = snapshot;
+  const turnItems = decodeRows(projection.turnItems, readTurnItem, decodeTurnItems);
+  const visibleTurnItems = decodeRows(
+    projection.visibleTurnItems,
+    readVisibleRow,
+    decodeVisibleRows,
+  );
+  // The codec reports what is wrong with the record.
+  if (turnItems === undefined || visibleTurnItems === undefined) {
+    return yield* decodeCompatible(record);
+  }
+  const { attempts, nodes, providerTurns, messages, checkpoints } = projection;
+  const tables = readTurnTables({ attempts, nodes, providerTurns, messages, checkpoints });
+  const stored = yield* decodeCompatible({
+    ...record,
+    snapshot: {
+      ...snapshot,
+      projection: {
+        ...projection,
+        ...(tables && NO_TURN_TABLES),
+        turnItems: [],
+        visibleTurnItems: [],
+      },
+    },
+  });
+  return {
+    ...stored,
+    snapshot: {
+      ...stored.snapshot,
+      projection: { ...stored.snapshot.projection, ...tables, turnItems, visibleTurnItems },
+    },
+  };
+});
 
 const EncodedRows = Schema.Array(Schema.Unknown);
 const ProjectionWithEncodedRows = OrchestrationV2ThreadProjectionJson.mapFields((fields) => ({
@@ -113,27 +212,59 @@ interface EncodedRow {
 }
 
 /**
+ * Whether a stored thread record is absent or older than `sequence`, without decoding it. A
+ * record leads with its ids, then its snapshot's sequence; quotes inside an id are escaped, so
+ * the first match is that field. A record with no readable sequence is not older: a reader
+ * discards it.
+ */
+export function storedThreadIsOlderThan(raw: unknown, sequence: number): boolean {
+  if (raw === undefined) return true;
+  if (typeof raw !== "string") return false;
+  const stored = /"snapshot":\{"snapshotSequence":(\d+)[,}]/.exec(raw);
+  return stored !== null && Number(stored[1]) < sequence;
+}
+
+/**
  * Thread saves yield while encoding, so they can finish after a later save, a
- * removal, or an environment clear. Each takes a ticket when it starts; a save
- * writes only while no newer ticket exists for its thread or environment.
+ * removal, or an environment clear. Those supersede any save still in flight
+ * for the thread or environment; only in-flight saves are tracked.
  */
 export function makeThreadCacheWriteOrder() {
-  let latest = 0;
-  const tickets = new Map<string, number>();
+  const inFlight = new Map<string, { readonly environmentId: string; current: boolean }>();
   const threadKey = (environmentId: string, threadId: string) =>
     `${environmentId}\u0000${threadId}`;
+  const supersede = (key: string) => {
+    const save = inFlight.get(key);
+    if (save === undefined) return;
+    save.current = false;
+    inFlight.delete(key);
+  };
   return {
-    beginSave: (environmentId: string, threadId: string) => {
-      const ticket = ++latest;
-      const key = threadKey(environmentId, threadId);
-      tickets.set(key, ticket);
-      return () => tickets.get(key) === ticket && (tickets.get(environmentId) ?? 0) < ticket;
-    },
+    save: <A, E, R>(
+      environmentId: string,
+      threadId: string,
+      run: (isLatest: () => boolean) => Effect.Effect<A, E, R>,
+    ) =>
+      Effect.suspend(() => {
+        const key = threadKey(environmentId, threadId);
+        supersede(key);
+        const save = { environmentId, current: true };
+        inFlight.set(key, save);
+        return run(() => save.current).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (inFlight.get(key) === save) inFlight.delete(key);
+            }),
+          ),
+        );
+      }),
     removeThread: (environmentId: string, threadId: string) => {
-      tickets.set(threadKey(environmentId, threadId), ++latest);
+      supersede(threadKey(environmentId, threadId));
     },
     clearEnvironment: (environmentId: string) => {
-      tickets.set(environmentId, ++latest);
+      for (const [key, save] of inFlight) {
+        if (save.environmentId === environmentId) supersede(key);
+      }
     },
   };
 }
@@ -291,7 +422,7 @@ export function makeStoredThreadSnapshotEncoder(options: {
 }
 
 export const decodeStoredThreadSnapshot = Effect.fn("ThreadCache.decode")(function* (raw: string) {
-  const stored = yield* decodeCompatible(raw);
+  const stored = yield* decodeRecord(yield* decodeJson(raw));
   if (!("turnItemsOmitLocalVisible" in stored.snapshot)) return stored;
   const { turnItemsOmitLocalVisible, turnItemCount, visibleTurnItemCount, ...snapshot } =
     stored.snapshot;

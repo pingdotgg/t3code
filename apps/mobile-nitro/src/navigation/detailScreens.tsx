@@ -4,11 +4,13 @@ import { createStackNavigator } from "nitro-ui-navigation";
 import { BrowserPreviewScreen } from "../features/browser/BrowserPreviewScreen.tsx";
 import { LocalPreviewScreen } from "../features/browser/LocalPreviewScreen.tsx";
 import { DevicePreviewScreen } from "../features/devices/DevicePreviewScreen.tsx";
+import { ThreadGroupEditSheet } from "../features/home/ThreadGroupEditSheet.tsx";
 import { ThreadArrangementSheet } from "../features/home/ThreadArrangementSheet.tsx";
 import { ThreadAttachmentScreen } from "../features/files/AttachmentScreen.tsx";
 import { ImagePreviewScreen } from "../features/files/FilePreviews.tsx";
 import { ThreadFileScreen } from "../features/files/FileScreen.tsx";
 import { ThreadFilesScreen } from "../features/files/FilesScreen.tsx";
+import { VideoPreviewScreen } from "../features/files/VideoFilePreview.tsx";
 import { IssueEditScreen } from "../features/issues/IssueEditScreen.tsx";
 import { IssueFilterSearchScreen } from "../features/issues/IssueFilterSearchScreen.tsx";
 import { IssueAssigneesScreen, IssueLabelsScreen } from "../features/issues/IssuePickerScreens.tsx";
@@ -106,7 +108,9 @@ export function detailScreens(m: MessageResolver) {
         name="PullRequest"
         component={PullRequestScreen}
         getId={({ params }) =>
-          `${params.environmentId}:${params.projectId}:${params.host ?? ""}:${params.repository}:${params.number}`
+          params.fromLinkedList
+            ? undefined
+            : `${params.environmentId}:${params.projectId}:${params.host ?? ""}:${params.repository}:${params.number}`
         }
         options={({ route }) => ({ title: route.params.title })}
       />
@@ -238,6 +242,11 @@ export function detailScreens(m: MessageResolver) {
         options={({ route }) => ({ title: route.params.attachment.name })}
       />
       <DetailStack.Screen
+        name="VideoPreview"
+        component={VideoPreviewScreen}
+        options={({ route }) => ({ title: route.params.name })}
+      />
+      <DetailStack.Screen
         name="ImagePreview"
         component={ImagePreviewScreen}
         options={({ route }) => ({ title: route.params.title })}
@@ -329,6 +338,11 @@ export function detailScreens(m: MessageResolver) {
         name="NativeChildWork"
         component={NativeChildWorkSheet}
         options={{ title: m(msg("Subagent work")) }}
+      />
+      <DetailStack.Screen
+        name="ThreadGroupEdit"
+        component={ThreadGroupEditSheet}
+        options={{ title: m(msg("Edit group")) }}
       />
       <DetailStack.Screen
         name="ThreadArrangement"
