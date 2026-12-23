@@ -60,7 +60,7 @@ it.each([
     NodeFS.mkdirSync(dist, { recursive: true });
     NodeFS.mkdirSync(NodePath.dirname(helper), { recursive: true });
     NodeFS.writeFileSync(NodePath.join(dist, "binCli-fixture.mjs"), "export const answer = 42;");
-    NodeFS.writeFileSync(NodePath.join(dist, "server-fixture.mjs"), "export const answer = 43;");
+    NodeFS.writeFileSync(NodePath.join(dist, "server.mjs"), "export const answer = 43;");
     NodeFS.writeFileSync(
       helper,
       `module.exports = require(${JSON.stringify(NodeURL.fileURLToPath(new URL("./server-compile-cache.ts", import.meta.url)))});`,
@@ -104,7 +104,7 @@ it.each([
         file: expect.stringMatching(/^[a-f0-9]{8}$/),
       },
       {
-        module: "app.asar/apps/server/dist/server-fixture.mjs",
+        module: "app.asar/apps/server/dist/server.mjs",
         file: expect.stringMatching(/^[a-f0-9]{8}$/),
       },
     ]);
@@ -117,13 +117,13 @@ it.each([
   }
 });
 
-it("rejects ambiguous bundled server entries before importing them", async () => {
+it("rejects a bundle without its server entry before importing anything", async () => {
   const { spawnSync } = await import("node:child_process");
-  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cache-ambiguous-"));
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cache-missing-entry-"));
   try {
     const dist = NodePath.join(root, "app.asar/apps/server/dist");
     NodeFS.mkdirSync(dist, { recursive: true });
-    for (const file of ["binCli-fixture.mjs", "server-fixture.mjs", "server-unrelated.mjs"]) {
+    for (const file of ["binCli-fixture.mjs", "server-unrelated.mjs"]) {
       NodeFS.writeFileSync(NodePath.join(dist, file), "throw Error('Unexpected import');");
     }
     const result = spawnSync(
@@ -143,7 +143,7 @@ it("rejects ambiguous bundled server entries before importing them", async () =>
       },
     );
     expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain("Ambiguous bundled server entry");
+    expect(result.stderr).toContain("Missing bundled server entry");
     expect(NodeFS.existsSync(NodePath.join(root, "server-compile-cache/manifest.json"))).toBe(
       false,
     );
@@ -292,10 +292,10 @@ it.each(["app", "server"])(
       NodeFS.mkdirSync(NodePath.dirname(NodePath.join(producer, relative)), { recursive: true });
       NodeFS.writeFileSync(
         NodePath.join(producer, relative),
-        "export const answer = 42; export const loadServer = () => import('./server-fixture.mjs');",
+        "export const answer = 42; export const loadServer = () => import('./server.mjs');",
       );
       NodeFS.writeFileSync(
-        NodePath.join(producer, `${archive}.asar/apps/server/dist/server-fixture.mjs`),
+        NodePath.join(producer, `${archive}.asar/apps/server/dist/server.mjs`),
         "export const answer = 43;",
       );
       run(
@@ -311,7 +311,7 @@ it.each(["app", "server"])(
       try {
         const first = consume("first-user");
         expect(first).toMatch(/binCli-fixture\.mjs was accepted/);
-        expect(first).toMatch(/server-fixture\.mjs was accepted/);
+        expect(first).toMatch(/server\.mjs was accepted/);
 
         const server = NodePath.join(root, "first-user", "server");
         const install = NodePath.join(server, NodeFS.readdirSync(server)[0]!);
