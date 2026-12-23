@@ -14,10 +14,10 @@ import { useAtomCommand } from "../../../state/use-atom-command";
 import { pullRequestTarget, type PullRequestParams } from "../usePullRequestDiff";
 
 export function useReviewGuidesEnabled(params: PullRequestParams) {
-  const settings = useAtomValue(
+  return useAtomValue(
     serverEnvironment.settingsValueAtom(pullRequestTarget(params).environmentId),
+    (settings) => settings?.reviewGuidesEnabled === true,
   );
-  return settings?.reviewGuidesEnabled === true;
 }
 
 export function useReviewGuide(params: PullRequestParams, visible = true) {
