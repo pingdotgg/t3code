@@ -779,8 +779,8 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
     if (fallbackAbsent && (freshInstall || (parsed !== null && parsed === storedPreferences))) {
       clean = preferences;
     }
-    const seenAt = parsed === null ? undefined : parsedAt;
-    return { preferences, unread: databaseAvailable ? null : { seenAt, changes } };
+    const seen = parsed === null ? null : { preferences: parsed, updatedAt: parsedAt };
+    return { preferences, unread: databaseAvailable ? null : { seen, changes } };
   });
 
   const loadUnlocked = Effect.suspend(() =>
@@ -806,15 +806,23 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
               catch: (cause) => new MobilePreferencesSaveError({ cause }),
             });
             const next: Preferences = { ...current, ...patch };
-            const payload = yield* encode(PREFERENCES_KEY, next);
+            const seen = unread?.seen;
+            // A copy the caller saw takes edits to the settings it has and keeps its time, so a newer
+            // row still wins. It can lack what the row holds, so other edits stay in `changes`. A
+            // layout and its set time stay together: older layouts have no time.
+            const inSeen = ([key]: [string, unknown]) =>
+              seen &&
+              (key === "threadRowLayoutSetAt" ? "threadRowLayout" : key) in seen.preferences;
+            const payload = yield* encode(
+              PREFERENCES_KEY,
+              seen ? Object.fromEntries(Object.entries(next).filter(inSeen)) : next,
+            );
             if (unread !== null) {
-              // A complete copy the caller saw takes the patch and keeps its time, so a newer row
-              // still wins. Without one, `next` lacks what the row holds, so only the patch is saved.
               const savedAt = yield* nextUpdatedAt;
               const added = Object.entries(patch).map(([key, value]) => [key, { value, savedAt }]);
               const fallback = yield* encode(PREFERENCES_FALLBACK_KEY, {
-                payload: unread.seenAt === undefined ? undefined : payload,
-                updatedAt: unread.seenAt,
+                payload: seen ? payload : undefined,
+                updatedAt: seen?.updatedAt,
                 changes: { ...unread.changes, ...Object.fromEntries(added) },
               });
               yield* secureStorage.setItem(PREFERENCES_FALLBACK_KEY, fallback);
