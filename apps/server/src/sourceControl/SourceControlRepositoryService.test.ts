@@ -314,6 +314,46 @@ it.effect("retries a clone over HTTPS when the SSH login is refused", () =>
   }),
 );
 
+// Real Git and ssh against a closed port, so the failure carries Git's own classification.
+const executeWithSshPortClosed = (input: GitVcsDriver.ExecuteGitInput) =>
+  Effect.gen(function* () {
+    const git = yield* GitVcsDriver.GitVcsDriver;
+    return yield* git.execute({
+      ...input,
+      env: { ...input.env, GIT_SSH_COMMAND: "ssh -F none -o HostName=127.0.0.1 -o Port=1" },
+    });
+  }).pipe(
+    Effect.provide(
+      GitVcsDriver.layer.pipe(
+        Layer.provide(VcsProcess.layer),
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-ssh-port-closed-" })),
+        Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        Layer.orDie,
+      ),
+    ),
+  );
+
+it.effect("retries a clone over HTTPS when the SSH connection cannot be made", () =>
+  Effect.gen(function* () {
+    const sshUrl = "git@gitlab.example.test:acme/api.git";
+    const httpsUrl = "https://gitlab.example.test/acme/api.git";
+    const urls: Array<string> = [];
+    const result = yield* cloneInTemporaryDirectory(
+      {
+        execute: (input) => {
+          const url = input.args.at(-2)!;
+          urls.push(url);
+          return url === sshUrl ? executeWithSshPortClosed(input) : Effect.succeed(processOutput());
+        },
+      },
+      { remoteUrl: sshUrl },
+    );
+
+    assert.deepStrictEqual(urls, [sshUrl, httpsUrl]);
+    assert.strictEqual(result.remoteUrl, httpsUrl);
+  }),
+);
+
 it.effect("retries an Azure SSH URL using its HTTPS host and repository path", () =>
   Effect.gen(function* () {
     const remoteUrl = "git@ssh.dev.azure.com:v3/Fabrikam/Project1/fab_repo";
@@ -654,6 +694,55 @@ it.effect("switches an auto-selected remote to HTTPS when the SSH push is refuse
                   upstreamBranch: "origin/main",
                   setUpstream: true,
                 });
+          },
+        },
+      }),
+    ),
+  );
+});
+
+it.effect("switches an auto-selected remote to HTTPS when the SSH push cannot connect", () => {
+  let pushAttempts = 0;
+  return Effect.gen(function* () {
+    const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+    const result = yield* service.publishRepository({
+      cwd: process.cwd(),
+      provider: SourceControlProviderKind.make("gitlab"),
+      repository: "acme/api",
+      visibility: "private",
+    });
+
+    assert.strictEqual(result.status, "pushed");
+    assert.strictEqual(result.remoteUrl, "https://gitlab.example.test/acme/api");
+    assert.strictEqual(pushAttempts, 2);
+  }).pipe(
+    Effect.provide(
+      layer({
+        provider: makeProvider({
+          kind: SourceControlProviderKind.make("gitlab"),
+          createRepository: () =>
+            Effect.succeed({
+              nameWithOwner: "acme/api",
+              url: "https://gitlab.example.test/acme/api",
+              sshUrl: "git@gitlab.example.test:acme/api.git",
+            }),
+        }),
+        git: {
+          pushCurrentBranch: (cwd) => {
+            pushAttempts += 1;
+            const pushed = {
+              status: "pushed" as const,
+              branch: "main",
+              upstreamBranch: "origin/main",
+              setUpstream: true,
+            };
+            return pushAttempts === 1
+              ? executeWithSshPortClosed({
+                  operation: "GitVcsDriver.pushCurrentBranch.pushWithRequestedRemote",
+                  cwd,
+                  args: ["ls-remote", "git@gitlab.example.test:acme/api.git"],
+                }).pipe(Effect.as(pushed))
+              : Effect.succeed(pushed);
           },
         },
       }),
