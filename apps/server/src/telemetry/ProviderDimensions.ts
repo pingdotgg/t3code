@@ -70,6 +70,44 @@ const listsVendorModels = ({ driver, auth, status, modelsIncomplete }: ServerPro
   (VENDOR_CATALOG_DRIVERS.has(driver) ||
     (Object.hasOwn(SIGNS_IN_TO_VENDOR, driver) && SIGNS_IN_TO_VENDOR[driver]!(auth.type)));
 
+const CLAUDE_PLANS: ReadonlySet<string> = new Set(["max", "pro", "team", "enterprise", "free"]);
+
+// The Claude SDK reports a plan by its display name, such as "Claude Max", and one it does not
+// know as "Claude subscription".
+function claudePlan(subscriptionType: string): string {
+  const plan = subscriptionType
+    .toLowerCase()
+    .replace(/[\s_-]+/gu, "")
+    .replace(/^claude/u, "")
+    .replace(/(?:subscription|plan)$/u, "")
+    .replace(/\d+x?$/u, "");
+  return CLAUDE_PLANS.has(plan) ? plan : "subscription";
+}
+
+/** The sign-in kind analytics reports, as an identifier. Undefined when it is not known. */
+export function providerAuthKind({
+  driver,
+  auth,
+}: Pick<ServerProvider, "driver" | "auth">): string | undefined {
+  if (driver === "claudeAgent" && auth.type !== undefined) {
+    return auth.type === "apiKey" ||
+      auth.type === "customEndpoint" ||
+      CLAUDE_INDIRECT_AUTH.has(auth.type)
+      ? auth.type
+      : claudePlan(auth.type);
+  }
+  // Codex has no account and needs none when a custom model provider serves it.
+  if (
+    driver === "codex" &&
+    auth.type === undefined &&
+    auth.status === "unknown" &&
+    auth.endpoint !== undefined
+  ) {
+    return "customEndpoint";
+  }
+  return auth.type;
+}
+
 /**
  * The model name analytics reports: the catalog slug of an id, alias or dated snapshot that the
  * bundled manifest knows, or that a trusted vendor list knows. Any other id can name a user, a

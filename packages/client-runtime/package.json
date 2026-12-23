@@ -101,6 +101,7 @@
     "./webhook-address": "./src/webhookAddress.ts",
     "./queued-run-edit": "./src/queuedRunEdit.ts",
     "./clock": "./src/clock.ts",
+    "./thread-jump-hints": "./src/threadJumpHints.ts",
     "./time-order": "./src/timeOrder.ts",
     "./delayed-status": "./src/delayedStatus.ts",
     "./state/connections": "./src/state/connections.ts",
