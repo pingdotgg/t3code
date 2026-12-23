@@ -5,7 +5,8 @@ import {
   workflowReferenceThreadId,
 } from "@t3tools/client-runtime/workflows";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { type EnvironmentId, ThreadId, type WorkflowRunSubject } from "@t3tools/contracts";
+import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { WorkflowRunSubject } from "@t3tools/contracts/workflow";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 
 import { openUrl } from "../../platform/native.ts";

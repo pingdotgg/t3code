@@ -16,12 +16,9 @@ import {
 } from "@t3tools/client-runtime/relative-time";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
-import {
-  EnvironmentId,
-  ThreadId,
-  type ScopedThreadRef,
-  type WorkflowRunDetail,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { WorkflowRunDetail } from "@t3tools/contracts/workflow";
 import {
   isAtomCommandInterrupted,
   atomCommandFailureMessage,
@@ -29,7 +26,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { getMessages, useGT } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import type { ReactNode } from "react";
 import { View } from "react-native";
 

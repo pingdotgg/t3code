@@ -7,7 +7,10 @@ import {
   retainPendingPullRequestReactions,
   togglePullRequestReaction,
 } from "@t3tools/client-runtime/pull-request-reactions";
-import type { PullRequestReaction, PullRequestReactionContent } from "@t3tools/contracts";
+import type {
+  PullRequestReaction,
+  PullRequestReactionContent,
+} from "@t3tools/contracts/pullRequest";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -46,13 +49,7 @@ export function ReactionPills(props: {
   const shown = applyPendingPullRequestReactions(props.reactions, values);
   if (shown.length === 0 && !props.canReact) return null;
   const toggle = async (content: PullRequestReactionContent, reacted: boolean) => {
-    const saved = await togglePullRequestReaction(
-      content,
-      reacted,
-      props.reactions,
-      props.onReact,
-      setPending,
-    );
+    const saved = await togglePullRequestReaction(content, reacted, props.onReact, setPending);
     if (!saved) {
       showAlert(mNow(msg("Couldn't save the reaction")), mNow(msg("Try again in a moment.")));
     }
