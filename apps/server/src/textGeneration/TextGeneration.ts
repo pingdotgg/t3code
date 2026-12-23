@@ -191,6 +191,8 @@ export const make = Effect.gen(function* () {
       );
     }),
     generateBranchName: Effect.fn("TextGeneration.generateBranchName")(function* (input) {
+      // The provider starts its own limit only once the installation gate lets the call in, so the
+      // wait for a provider update needs one too.
       const admitted = yield* Deferred.make<void>();
       const admissionTimeout = Deferred.await(admitted).pipe(
         TextGenerationOperations.timeoutResponse({
