@@ -37,6 +37,8 @@ class LaunchedChild extends NodeEvents.EventEmitter {
   killed = false;
   readonly stdio: ReadonlyArray<NodeStream.PassThrough | null>;
   pendingSignal: NodeJS.Signals | undefined;
+  /** Abandons the launch, so a command still waiting on a hung path never starts. */
+  cancelLaunch: () => void = () => {};
 
   constructor(stdio: LaunchOptions["stdio"]) {
     super();
@@ -60,6 +62,7 @@ class LaunchedChild extends NodeEvents.EventEmitter {
     this.killed = true;
     if (this.pid === undefined) {
       this.pendingSignal = signal;
+      this.cancelLaunch();
       return true;
     }
     try {
@@ -93,8 +96,7 @@ export const makeLaunch =
     const child = new LaunchedChild(options.stdio);
     const { signal } = options;
     const abort = () => child.kill();
-    if (signal?.aborted) child.kill();
-    else signal?.addEventListener("abort", abort, { once: true });
+    signal?.addEventListener("abort", abort, { once: true });
     const inputs = child.stdio.flatMap((stream, fd) =>
       stream !== null && fd !== 1 && fd !== 2 ? [[fd, stream] as const] : [],
     );
@@ -138,7 +140,6 @@ export const makeLaunch =
       ).pipe(Effect.forkScoped);
       child.pid = handle.pid;
       child.emit("spawn");
-      if (child.pendingSignal !== undefined) child.kill(child.pendingSignal);
       const [code, exitSignal] = yield* handle.exitCode.pipe(
         Effect.map((code): [number | null, NodeJS.Signals | null] => [code, null]),
         Effect.catch((error) =>
@@ -164,7 +165,18 @@ export const makeLaunch =
           child.emit("error", error.cause instanceof Error ? error.cause : error);
         }),
       ),
+      Effect.onInterrupt(() =>
+        Effect.sync(() => {
+          signal?.removeEventListener("abort", abort);
+          child.signalCode = child.pendingSignal ?? "SIGTERM";
+          for (const stream of child.stdio) stream?.end();
+          // kill() can land here synchronously, and a ChildProcess never emits inside it.
+          process.nextTick(() => child.emit("exit", null, child.signalCode));
+        }),
+      ),
     );
-    Effect.runFork(launch);
+    const fiber = Effect.runFork(launch);
+    child.cancelLaunch = () => fiber.interruptUnsafe();
+    if (signal?.aborted) child.kill();
     return child;
   };
