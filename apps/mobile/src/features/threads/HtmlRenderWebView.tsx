@@ -174,6 +174,8 @@ export function HtmlRenderWebView(props: {
         }}
         onLoadStart={cutLoad.handleLoadStart}
         onLoadProgress={cutLoad.handleLoadProgress}
+        // A page behind another screen posts nothing on Android until it shows again.
+        onLoad={(event) => void (event.nativeEvent.loading || props.onLoad?.())}
         onLoadEnd={() => {
           cutLoad.handleLoadEnd();
           setLoaded(true);
