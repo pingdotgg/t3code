@@ -6,7 +6,10 @@ import {
   type PullRequestReviewerCapabilities,
   PullRequestOperationError,
 } from "@t3tools/contracts/pullRequest";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import {
+  SourceControlProviderError,
+  SourceControlProviderKind,
+} from "@t3tools/contracts/sourceControl";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
@@ -29,6 +32,7 @@ import { driver as bitbucketDriver } from "@t3tools/source-control-bitbucket/ser
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import {
+  fakeDiscovery,
   fakePullRequestProvider,
   fakeSourceControlProvider,
 } from "@t3tools/source-control-testing/fakeSourceControlDriver";
@@ -38,7 +42,7 @@ import {
   type PullRequestProviderApi,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { makePullRequestServiceHarness } from "../../testkit/PullRequestServiceHarness.ts";
-import { resolveTarget } from "./pullRequestTarget.ts";
+import { publicTarget, resolveTarget } from "./pullRequestTarget.ts";
 
 function project(input: {
   readonly id: string;
@@ -387,6 +391,221 @@ it.effect("lists GitHub Enterprise PRs for a stored unknown repository after hos
     );
     assert.strictEqual(target.url, "https://code.example.test/team/project/pull/42");
   }),
+);
+
+/** GitHub servers whose hosts say which public host their repositories are on; others never answer. */
+const githubWithPublicHosts = (
+  publicHosts: Record<string, string>,
+  onLookup: (host: string) => void,
+) => ({
+  kind: SourceControlProviderKind.make("github"),
+  discovery: fakeDiscovery("github"),
+  provider: fakeSourceControlProvider("github", {
+    getRepositoryCloneUrls: ({ host = "", repository }) =>
+      Effect.suspend(() => {
+        onLookup(host);
+        const url = `https://${publicHosts[host]}/${repository}`;
+        return publicHosts[host] === undefined
+          ? Effect.never
+          : Effect.succeed({ nameWithOwner: repository, url, sshUrl: url });
+      }),
+  }),
+});
+
+it.effect("reaches a project's github.com pull requests through its GitHub proxy", () =>
+  Effect.gen(function* () {
+    const lookups: Array<string> = [];
+    const reads: Array<string> = [];
+    // An Enterprise server can hold a repository of the same name with other pull requests.
+    const publicHosts: Record<string, string> = {
+      "proxy.example": "github.com",
+      "ghe.example": "ghe.example",
+      "ssh.example": "github.com",
+    };
+    const behind = (id: string, host: string, remoteUrl = `https://${host}/acme/web.git`) =>
+      project({ id, title: id, workspaceRoot: `/${id}`, repository: "acme/web", host, remoteUrl });
+    const service = yield* makeService({
+      projects: [
+        behind("proxied", "proxy.example"),
+        behind("enterprise", "ghe.example"),
+        behind("silent", "silent.example"),
+        behind("ssh", "ssh.example", "git@ssh.example:acme/web.git"),
+        // An unrelated checkout on github.com must not carry the proxied project's requests.
+        project({ id: "other", title: "other", workspaceRoot: "/other", repository: "me/blog" }),
+      ],
+      providers: [
+        fakePullRequestProvider("github", {
+          readsPublicHostWithoutCheckout: true,
+          listChangeRequestStats: ({ changeRequests }) =>
+            Effect.succeed(
+              changeRequests.map((stat) => ({ ...stat, additions: 12, deletions: 3 })),
+            ),
+          listChangeRequests: () =>
+            Effect.succeed({ items: [], truncated: false, continues: false }),
+          getChangeRequest: ({ host }) =>
+            Effect.sync(() => reads.push(host)).pipe(Effect.as(hostedChangeRequest("Body"))),
+        }),
+      ],
+      sourceControlRegistrations: [
+        githubWithPublicHosts(publicHosts, (host) => lookups.push(host)),
+      ],
+    });
+    const read = (id: string, number: number) =>
+      service.detail({
+        projectId: ProjectId.make(id),
+        host: "github.com",
+        repository: "acme/web",
+        number,
+      });
+    const targetOf = Effect.fn("targetOf")(function* (id: string, host?: string) {
+      const input = { number: 7, ...(host === undefined ? {} : { host }) };
+      const addressed = yield* service.addressedProject(ProjectId.make(id));
+      const target = yield* resolveTarget(input, addressed);
+      return publicTarget(target, yield* service.publicHost(ProjectId.make(id), target));
+    });
+
+    yield* service.servesProject(ProjectId.make("proxied"));
+    yield* service.list({ state: "open" });
+    assert.deepStrictEqual(lookups, []);
+
+    const stateChanges = yield* (yield* service.subscribeStateChanges).pipe(
+      Stream.take(2),
+      Stream.runCollect,
+      Effect.forkChild({ startImmediately: true }),
+    );
+    yield* read("proxied", 1);
+    expect((yield* Fiber.join(stateChanges)).map(({ host }) => host)).toEqual([
+      "proxy.example",
+      "github.com",
+    ]);
+    // The pull request list looks its line counts up by the host of its rows.
+    expect(
+      (yield* service.listStats({
+        refs: [
+          {
+            projectId: ProjectId.make("proxied"),
+            host: "proxy.example",
+            repository: "acme/web",
+            number: 3,
+          },
+        ],
+      })).stats,
+    ).toMatchObject([{ host: "proxy.example", number: 3, additions: 12 }]);
+    yield* read("proxied", 2);
+    yield* read("enterprise", 1);
+    assert.deepStrictEqual(reads, ["proxy.example", "proxy.example", "github.com"]);
+    // A host that never says where it is public must not hold up a read that is already answered.
+    yield* service.detail({
+      projectId: ProjectId.make("silent"),
+      host: "silent.example",
+      repository: "acme/web",
+      number: 1,
+    });
+    for (const host of [undefined, "proxy.example"]) {
+      expect(yield* targetOf("proxied", host)).toMatchObject({
+        host: "github.com",
+        url: "https://github.com/acme/web/pull/7",
+      });
+    }
+    expect(yield* targetOf("enterprise")).toMatchObject({ host: "ghe.example" });
+    expect(yield* targetOf("ssh")).toMatchObject({ host: "ssh.example" });
+
+    const refreshes = yield* service.subscribeRefreshEvents.pipe(
+      Stream.take(1),
+      Stream.runCollect,
+      Effect.forkChild({ startImmediately: true }),
+    );
+    yield* service.invalidate(
+      {
+        reference: {
+          projectId: ProjectId.make("proxied"),
+          host: "proxy.example",
+          repository: "acme/web",
+          number: 1,
+        },
+      },
+      { notifyReaders: true },
+    );
+    // Readers of a link know the public host; pull request list rows know the proxy's.
+    expect((yield* Fiber.join(refreshes))[0]?.scope).toMatchObject({
+      repositories: [{ host: "proxy.example" }, { host: "github.com" }],
+    });
+    assert.deepStrictEqual(lookups, ["proxy.example", "ghe.example", "silent.example"]);
+  }),
+);
+
+it.effect(
+  "asks to retry while a proxy is down, and leaves a host that refuses to answer alone",
+  () =>
+    Effect.gen(function* () {
+      const reads: Array<string> = [];
+      let proxyIsUp = false;
+      const failures: Record<string, "unreachable" | "rate-limited"> = {
+        "proxy.example": "unreachable",
+        "limited.example": "rate-limited",
+      };
+      const behind = (id: string, host: string) =>
+        project({ id, title: id, workspaceRoot: `/${id}`, repository: "acme/web", host });
+      const service = yield* makeService({
+        projects: [
+          behind("proxied", "proxy.example"),
+          behind("limited", "limited.example"),
+          behind("enterprise", "ghe.example"),
+        ],
+        providers: [
+          fakePullRequestProvider("github", {
+            readsPublicHostWithoutCheckout: true,
+            getChangeRequest: ({ host }) =>
+              Effect.sync(() => reads.push(host)).pipe(Effect.as(hostedChangeRequest("Body"))),
+          }),
+        ],
+        sourceControlRegistrations: [
+          {
+            kind: SourceControlProviderKind.make("github"),
+            discovery: fakeDiscovery("github"),
+            provider: fakeSourceControlProvider("github", {
+              getRepositoryCloneUrls: ({ cwd, host = "", repository }) =>
+                Effect.suspend(() => {
+                  const url = `https://github.com/${repository}`;
+                  return host === "proxy.example" && proxyIsUp
+                    ? Effect.succeed({ nameWithOwner: repository, url, sshUrl: url })
+                    : Effect.fail(
+                        new SourceControlProviderError({
+                          provider: SourceControlProviderKind.make("github"),
+                          operation: "getRepositoryCloneUrls",
+                          cwd,
+                          reason: failures[host] ?? "unauthenticated",
+                          detail: "No answer.",
+                        }),
+                      );
+                }),
+            }),
+          },
+        ],
+      });
+      const read = (id: string) =>
+        service.detail({
+          projectId: ProjectId.make(id),
+          host: "github.com",
+          repository: "acme/web",
+          number: 1,
+        });
+      // Sync backs off for 15 minutes after an "unavailable" error, but retries this one. Watches
+      // outlast it only for these reasons.
+      expect(yield* Effect.flip(read("proxied"))).toMatchObject({
+        _tag: "PullRequestOperationError",
+        cause: { _tag: "PullRequestProviderError", reason: "failed" },
+      });
+      expect(yield* Effect.flip(read("limited"))).toMatchObject({
+        _tag: "PullRequestOperationError",
+        cause: { _tag: "PullRequestProviderError", reason: "rate-limited" },
+      });
+      yield* read("enterprise");
+      proxyIsUp = true;
+      yield* TestClock.adjust("10 seconds");
+      yield* read("proxied");
+      assert.deepStrictEqual(reads, ["github.com", "proxy.example"]);
+    }),
 );
 
 function batchedChangeRequest(number: number, repository: string, updatedAt: string) {

@@ -10,7 +10,11 @@ import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
-import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
+import {
+  fakeDiscovery,
+  fakePullRequestProvider,
+  fakeSourceControlProvider,
+} from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import { describe, expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -32,7 +36,7 @@ const PROJECT_ID = ProjectId.make("project-1");
 const THREAD_ID = ThreadId.make("thread-1");
 const NOW = DateTime.makeUnsafe("2026-08-20T00:00:00.000Z");
 
-function makeProject(): OrchestrationProjectShell {
+function makeProject(proxyHost?: string): OrchestrationProjectShell {
   return {
     id: PROJECT_ID,
     title: "Project",
@@ -40,11 +44,14 @@ function makeProject(): OrchestrationProjectShell {
     defaultModelSelection: null,
     scripts: [],
     repositoryIdentity: {
-      canonicalKey: "github.com/t3tools/t3code",
+      canonicalKey: `${proxyHost ?? "github.com"}/t3tools/t3code`,
       locator: {
         source: "git-remote",
         remoteName: "origin",
-        remoteUrl: "git@github.com:T3Tools/T3Code.git",
+        remoteUrl:
+          proxyHost === undefined
+            ? "git@github.com:T3Tools/T3Code.git"
+            : `https://${proxyHost}/T3Tools/T3Code.git`,
       },
       provider: SourceControlProviderKind.make("github"),
       displayName: "T3Tools/T3Code",
@@ -123,6 +130,8 @@ function makeLink(
 }
 
 interface HarnessOptions {
+  /** Reach the repository through this GitHub proxy instead of github.com. */
+  readonly proxyHost?: string;
   readonly thread?: OrchestrationV2AppThread;
   readonly readFailure?: PullRequestProviderError;
   readonly readState?: PullRequestSummary["state"];
@@ -134,6 +143,7 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
   options: HarnessOptions = {},
 ) {
   const commands = yield* Ref.make<ReadonlyArray<OrchestrationCommand>>([]);
+  const readHosts = yield* Ref.make<ReadonlyArray<string>>([]);
   const thread = options.thread ?? makeThread([]);
   let draws = 0;
   const testCrypto = SecureRandom.make((size) => new Uint8Array(size).fill(++draws));
@@ -172,28 +182,45 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
   });
 
   const prHarness = yield* makePullRequestServiceHarness({
-    projects: [makeProject()],
+    projects: [makeProject(options.proxyHost)],
+    sourceControlRegistrations: [
+      {
+        kind: SourceControlProviderKind.make("github"),
+        discovery: fakeDiscovery("github"),
+        provider: fakeSourceControlProvider("github", {
+          getRepositoryCloneUrls: ({ repository }) => {
+            const url = `https://github.com/${repository}`;
+            return Effect.succeed({ nameWithOwner: repository, url, sshUrl: url });
+          },
+        }),
+      },
+    ],
     providers: [
       fakePullRequestProvider("github", {
-        getChangeRequestSummary: ({ number, repository }) =>
-          options.readFailure !== undefined
-            ? Effect.fail(options.readFailure)
-            : Effect.succeed({
-                number,
-                title: "Pull request",
-                url: `https://github.com/${repository}/pull/${number}`,
-                state: options.readState ?? "open",
-                isDraft: false,
-                headBranch: "feature",
-                baseBranch: "main",
-                author: { login: "julius", name: null, avatarUrl: null },
-                createdAt: "2026-08-19T00:00:00.000Z",
-                updatedAt: "2026-08-20T00:00:00.000Z",
-                labels: [],
-                ...(options.readChecksState === undefined
-                  ? {}
-                  : { checksState: options.readChecksState }),
-              }),
+        readsPublicHostWithoutCheckout: true,
+        getChangeRequestSummary: ({ host, number, repository }) =>
+          Ref.update(readHosts, (hosts) => [...hosts, host]).pipe(
+            Effect.andThen(
+              options.readFailure !== undefined
+                ? Effect.fail(options.readFailure)
+                : Effect.succeed({
+                    number,
+                    title: "Pull request",
+                    url: `https://github.com/${repository}/pull/${number}`,
+                    state: options.readState ?? "open",
+                    isDraft: false,
+                    headBranch: "feature",
+                    baseBranch: "main",
+                    author: { login: "julius", name: null, avatarUrl: null },
+                    createdAt: "2026-08-19T00:00:00.000Z",
+                    updatedAt: "2026-08-20T00:00:00.000Z",
+                    labels: [],
+                    ...(options.readChecksState === undefined
+                      ? {}
+                      : { checksState: options.readChecksState }),
+                  }),
+            ),
+          ),
       }),
     ],
   });
@@ -208,6 +235,7 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
   );
   return {
     commands,
+    readHosts,
     getThread: () => engine.getThreadShell(THREAD_ID),
     setWatching: (watching: boolean, target: PullRequestTarget) =>
       service.setWatching({ threadId: THREAD_ID, target, watching }),
@@ -399,6 +427,37 @@ describe("PullRequestWatchService", () => {
             watching: true,
           },
         ]);
+      }),
+    ),
+  );
+
+  it.effect("watches a PR behind a GitHub proxy, by number or URL, on one link", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const url = "https://github.com/t3tools/t3code/pull/9";
+        // Saved while the proxy was down, and not synced since.
+        const proxied = {
+          host: "proxy.example",
+          url: "https://proxy.example/t3tools/t3code/pull/9",
+        };
+        for (const links of [[], [makeLink(9)], [makeLink(9, proxied)]]) {
+          for (const target of [{ number: 9 }, { url }]) {
+            const harness = yield* makeHarness({
+              proxyHost: "proxy.example",
+              thread: makeThread(links),
+            });
+            expect(yield* harness.setWatching(true, target)).toMatchObject({ watching: true, url });
+            expect(yield* Ref.get(harness.readHosts)).toEqual(["proxy.example"]);
+            const persisted = (yield* harness.getThread())?.pullRequests;
+            expect(persisted).toHaveLength(1);
+            expect(persisted?.[0]).toMatchObject({
+              host: links[0]?.host ?? "github.com",
+              number: 9,
+            });
+            expect(yield* harness.setWatching(false, target)).toMatchObject({ wasWatching: true });
+            expect((yield* harness.getThread())?.pullRequests?.[0]?.watch).toBeUndefined();
+          }
+        }
       }),
     ),
   );

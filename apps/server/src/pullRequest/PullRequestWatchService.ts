@@ -3,7 +3,10 @@ import type {
   PullRequestChecksState,
   PullRequestUnavailableError,
 } from "@t3tools/contracts/pullRequest";
-import type { PullRequestWatchUntil } from "@t3tools/contracts/threadPullRequest";
+import type {
+  PullRequestWatchUntil,
+  ThreadPullRequestKey,
+} from "@t3tools/contracts/threadPullRequest";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -16,7 +19,9 @@ import * as Schema from "effect/Schema";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as PullRequestService from "./PullRequestService.ts";
 import {
+  linksTo,
   namesPullRequest,
+  publicTarget,
   resolveBranchTarget,
   resolveTarget,
   type PullRequestBranchHasNoneError,
@@ -24,7 +29,6 @@ import {
   type PullRequestTargetError,
   type ResolvedTarget,
 } from "./pullRequestTarget.ts";
-import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import {
   threadPullRequestKeyOf,
   threadPullRequestKeysEqual,
@@ -116,6 +120,17 @@ const make = Effect.gen(function* () {
     return thread;
   });
 
+  const dispatch = (command: Parameters<typeof engine.dispatch>[0]) =>
+    engine
+      .dispatch(command)
+      .pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.failCause(cause as Cause.Cause<never>)
+            : Effect.fail(new PullRequestWatchFailedError({ cause })),
+        ),
+      );
+
   // Keep the registration span stable across the service extraction.
   const setWatching = Effect.fn("PullRequestsToolkit.setWatching")(function* (input: {
     readonly threadId: ThreadId;
@@ -141,7 +156,7 @@ const make = Effect.gen(function* () {
     const project = yield* pullRequests
       .addressedProject(thread.projectId)
       .pipe(Effect.mapError((cause) => new PullRequestWatchFailedError({ cause })));
-    const target = namesPullRequest(input.target)
+    const named = namesPullRequest(input.target)
       ? yield* resolveTarget(input.target, project)
       : yield* resolveBranchTarget(thread, project, (ref) =>
           pullRequests.summary(ref).pipe(
@@ -151,23 +166,47 @@ const make = Effect.gen(function* () {
             }),
           ),
         );
-    const visibleLinks = threadPullRequestsOf(thread).filter(
-      (link) => link.source !== "stack-dismissed",
-    );
-    // A link made before a repository rename keeps the old name, while its URL names the new one.
-    const before =
-      visibleLinks.find((link) => threadPullRequestKeysEqual(link, target)) ??
-      visibleLinks.find((link) => {
-        const named = sourceControlDefinitions.parseChangeRequestUrl(link.url)?.link;
-        return named !== undefined && threadPullRequestKeysEqual(named, target);
-      });
-    const key = before ?? target;
-    const callKey = `${thread.id}\u0000${threadPullRequestKeyOf(key)}`;
-    if (!watching) stoppedBy.set(callKey, Math.max(stoppedBy.get(callKey) ?? 0, call));
-    const watchedLink = (shell: Parameters<typeof threadPullRequestsOf>[0]) =>
-      threadPullRequestsOf(shell).find(
-        (link) => link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, key),
+    const target = publicTarget(named, yield* pullRequests.publicHost(thread.projectId, named));
+    const linksIn = (shell: Parameters<typeof threadPullRequestsOf>[0]) =>
+      linksTo(threadPullRequestsOf(shell), target, (link) =>
+        pullRequests.publicHost(thread.projectId, link),
       );
+    const linked = yield* linksIn(thread);
+    // A pull request can be linked under two names. Watch one of them, but stop both.
+    const before = linked.find((link) => link.watch !== undefined) ?? linked[0];
+    const key = before ?? target;
+    const callKeyOf = (name: ThreadPullRequestKey) =>
+      `${thread.id}\u0000${threadPullRequestKeyOf(name)}`;
+    const callKey = callKeyOf(key);
+    // A call that gave up on a slow GitHub proxy knows the pull request only by the proxy's host.
+    const callKeys = new Set([key, target, named].map(callKeyOf));
+    if (!watching) {
+      for (const name of callKeys) stoppedBy.set(name, Math.max(stoppedBy.get(name) ?? 0, call));
+    }
+    const watchedLink = (
+      shell: Parameters<typeof threadPullRequestsOf>[0],
+      name: ThreadPullRequestKey = key,
+    ) =>
+      threadPullRequestsOf(shell).find(
+        (link) => link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, name),
+      );
+    const recordStop = (
+      name: ThreadPullRequestKey,
+      result: Effect.Success<ReturnType<typeof dispatch>>,
+    ) => {
+      if (result.replayed) return;
+      for (const { event } of result.storedEvents) {
+        if (event.type !== "thread.pull-request-synced") continue;
+        const link = watchedLink(event.payload, name);
+        if (link?.watch === undefined && link?.endedWatch) {
+          lastStop.set(callKeyOf(name), {
+            call,
+            through: lastCall,
+            endedStartedAt: link.endedWatch.startedAt,
+          });
+        }
+      }
+    };
     if (watching && thread.lineage.relationshipToParent === "subagent") {
       return yield* new PullRequestWatchFromSubagentError();
     }
@@ -209,7 +248,7 @@ const make = Effect.gen(function* () {
     }
     const uuid = yield* random.uuidV4().pipe(Effect.orDie);
     const update = Effect.gen(function* () {
-      if (watching && (stoppedBy.get(callKey) ?? 0) > call) {
+      if (watching && [...callKeys].some((name) => (stoppedBy.get(name) ?? 0) > call)) {
         checksStateAtStart = undefined;
         return;
       }
@@ -222,45 +261,45 @@ const make = Effect.gen(function* () {
         stop.endedStartedAt === before.watch.startedAt
           ? before.watch.startedAt
           : (before?.endedWatch?.startedAt ?? null);
-      const result = yield* engine
-        .dispatch({
+      const commandId = `server:mcp-pr-watch:${thread.id}:${uuid}`;
+      const result = yield* dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make(commandId),
+        threadId: thread.id,
+        host: key.host,
+        repository: key.repository,
+        number: key.number,
+        watching,
+        ...(watching ? { link: { url: target.url, source: "agent" as const } } : {}),
+        ...(watching && input.until !== undefined && { until: input.until }),
+        ...(watching && { expectedEndedWatch }),
+        ...(watching && checksPendingAtStart !== undefined
+          ? { checksPending: checksPendingAtStart }
+          : {}),
+      });
+      if (watching) return;
+      recordStop(key, result);
+      // An earlier start can have linked it under another name since `linked` was read.
+      const others = (yield* linksIn(yield* requireThread(thread.id))).filter(
+        (link) => link.watch !== undefined && !threadPullRequestKeysEqual(link, key),
+      );
+      for (const [index, link] of others.entries()) {
+        const stopped = yield* dispatch({
           type: "thread.pull-request.watch",
-          commandId: CommandId.make(`server:mcp-pr-watch:${thread.id}:${uuid}`),
+          commandId: CommandId.make(`${commandId}:${index}`),
           threadId: thread.id,
-          host: key.host,
-          repository: key.repository,
-          number: key.number,
+          host: link.host,
+          repository: link.repository,
+          number: link.number,
           watching,
-          ...(watching ? { link: { url: target.url, source: "agent" as const } } : {}),
-          ...(watching && input.until !== undefined && { until: input.until }),
-          ...(watching && { expectedEndedWatch }),
-          ...(watching && checksPendingAtStart !== undefined
-            ? { checksPending: checksPendingAtStart }
-            : {}),
-        })
-        .pipe(
-          Effect.catchCause((cause) =>
-            Cause.hasInterruptsOnly(cause)
-              ? Effect.failCause(cause as Cause.Cause<never>)
-              : Effect.fail(new PullRequestWatchFailedError({ cause })),
-          ),
-        );
-      if (watching || result.replayed) return;
-      for (const { event } of result.storedEvents) {
-        if (event.type !== "thread.pull-request-synced") continue;
-        const link = watchedLink(event.payload);
-        if (link?.watch === undefined && link?.endedWatch) {
-          lastStop.set(callKey, {
-            call,
-            through: lastCall,
-            endedStartedAt: link.endedWatch.startedAt,
-          });
-        }
+        });
+        recordStop(link, stopped);
       }
     });
     // A cancellation after commit must not lose the stop before a waiting start sees it.
     const after = yield* dispatchLocks.withLock(
-      callKey,
+      // Without the host, so that calls naming a proxied pull request differently take turns.
+      `${thread.id}\u0000${key.repository.toLowerCase()}\u0000${key.number}`,
       (watching ? update : Effect.uninterruptible(update)).pipe(
         Effect.andThen(requireThread(thread.id)),
       ),

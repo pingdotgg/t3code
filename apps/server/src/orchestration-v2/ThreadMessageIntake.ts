@@ -12,6 +12,9 @@ import { extractedTextPath } from "../attachmentPaths.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import { rpcAuthorizationError } from "../auth/RpcAuthorization.ts";
 import * as ServerConfig from "../config.ts";
+import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import { linksTo, publicTarget } from "../pullRequest/pullRequestTarget.ts";
+import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 
 import * as AttachmentClaims from "./AttachmentClaims.ts";
@@ -133,6 +136,25 @@ export const withQueuedAttachmentsOnSignOutText = Effect.fn(
   return { ...command, attachments };
 });
 
+/** A client builds a link from the project's remote, which a GitHub proxy's checkout names. */
+const withPublicPullRequest = Effect.fn("ThreadMessageIntake.withPublicPullRequest")(function* (
+  command: Extract<OrchestrationV2Command, { readonly type: "thread.pull-request.link" }>,
+) {
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const pullRequests = yield* PullRequestService.PullRequestService;
+  const thread = yield* threads
+    .getThreadShell(command.threadId)
+    .pipe(Effect.orElseSucceed(() => null));
+  if (thread === null) return command;
+  const target = publicTarget(command, yield* pullRequests.publicHost(thread.projectId, command));
+  // Naming an older link of the same pull request keeps a second one from being added.
+  const [existing] = yield* linksTo(threadPullRequestsOf(thread), target, (link) =>
+    pullRequests.publicHost(thread.projectId, link),
+  );
+  const { host, repository, number, url } = existing ?? target;
+  return { ...command, host, repository, number, url };
+});
+
 /**
  * `sender.managesProviders` is whether the caller holds `providers:manage`. RPC authorization
  * has already checked every command whose payload shows a provider sign-out; a queued edit
@@ -147,7 +169,9 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
       ? yield* withGuestAttachments(incoming)
       : incoming.type === "queued-run.edit" && !sender.managesProviders
         ? yield* withQueuedAttachmentsOnSignOutText(incoming)
-        : incoming;
+        : incoming.type === "thread.pull-request.link"
+          ? yield* withPublicPullRequest(incoming)
+          : incoming;
   const threads = yield* ThreadManagement.ThreadManagementService;
   if (command.type === "runtime-request.respond" && command.attachmentsByQuestionId) {
     const config = yield* ServerConfig.ServerConfig;
