@@ -45,12 +45,12 @@ function makeModelRuntime(
     if (failure) return yield* failure;
     selections.push(model);
   });
-  // oxlint-disable-next-line eslint/require-yield -- a fake of an effectful runtime method that only records the call; Effect.fn keeps the same traced shape as setModel above
   const setConfigOption = Effect.fn("AntigravityAcpSupportTest.setConfigOption")(function* (
     configId: string,
     value: string | boolean,
     options?: { readonly allowUnlistedValue?: boolean },
   ) {
+    if (failure) return yield* failure;
     selections.push(
       `${configId}=${String(value)}${options?.allowUnlistedValue === true ? " (unlisted)" : ""}`,
     );
@@ -325,6 +325,23 @@ describe("applyAntigravityAcpModelSelection", () => {
 
       expect(model).toBe("gemini-added-later");
       expect(selections).toEqual(["model=gemini-added-later (unlisted)"]);
+    }),
+  );
+
+  it.effect("reports the agent's refusal of an unlisted model without selecting a fallback", () =>
+    Effect.gen(function* () {
+      const refusal = EffectAcpErrors.AcpRequestError.invalidParams(
+        "Unknown model ID: gemini-removed",
+      );
+      const { runtime, selections } = makeModelRuntime([modelConfig], refusal);
+      const error = yield* applyAntigravityAcpModelSelection({
+        runtime,
+        model: "gemini-removed",
+        mapError: (cause) => cause,
+      }).pipe(Effect.flip);
+
+      expect(error).toBe(refusal);
+      expect(selections).toEqual([]);
     }),
   );
 });
