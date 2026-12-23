@@ -1037,6 +1037,34 @@ describe("CloudManagedEndpointRuntime", () => {
     }),
   );
 
+  it.effect("starts the connector without a GODEBUG value Go has removed", () =>
+    Effect.gen(function* () {
+      const spawned: Array<ChildProcess.StandardCommand> = [];
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.sync(() => {
+          if (ChildProcess.isStandardCommand(command)) spawned.push(command);
+          return makeHandle({ pid: 700, onKill: () => {} });
+        }),
+      );
+      const runtime = yield* buildCloudManagedEndpointRuntime(
+        spawner,
+        layerRelayClientAvailable,
+        unusedHttpClient,
+        emptySecretStoreLayer,
+        { GODEBUG: "tlskyber=0" },
+      );
+      yield* runtime.applyConfig({
+        providerKind: "cloudflare_tunnel",
+        connectorToken: "connector-token",
+        tunnelId: "tunnel-1",
+      });
+
+      expect(spawned).toHaveLength(1);
+      expect(spawned[0]!.options.extendEnv).not.toBe(true);
+      expect(spawned[0]!.options.env?.GODEBUG ?? "").not.toContain("tlskyber=0");
+    }),
+  );
+
   it.effect("supervises the active connector and restarts it after process exit", () =>
     Effect.gen(function* () {
       const spawned: Array<number> = [];

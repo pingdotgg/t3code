@@ -312,6 +312,46 @@ describe("RelayClient", () => {
       }).pipe(Effect.scoped, Effect.provide(layerInstallRuntime("linux"))),
   );
 
+  it.effect.skipIf(windowsHost)(
+    "installs when the host sets a GODEBUG value Go has removed",
+    () => {
+      const hostEnv = { PATH: "", GODEBUG: "tlskyber=0" };
+      const goRuntimeSpawner = ChildProcessSpawner.make((command) =>
+        Effect.sync(() => {
+          if (!ChildProcess.isStandardCommand(command)) return makeHandle();
+          const { env, extendEnv } = command.options;
+          const childEnv = env === undefined || extendEnv ? { ...hostEnv, ...env } : env;
+          // Go exits 2 before main when a removed GODEBUG setting has its old value.
+          if (childEnv.GODEBUG === "tlskyber=0") return makeHandle(2);
+          return makeHandle(0, `cloudflared version ${RelayClient.CLOUDFLARED_VERSION}\n`);
+        }),
+      );
+      return Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-cloudflared-test-",
+        });
+        const manager = yield* RelayClient.makeCloudflaredRelayClient({
+          baseDir,
+          releaseAsset: testReleaseAsset,
+        });
+
+        expect(yield* manager.install).toMatchObject({ status: "available", source: "managed" });
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            layerHttpClient(testBinary),
+            Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, goRuntimeSpawner),
+            layerHostRuntime(hostEnv),
+          ),
+        ),
+      );
+    },
+  );
+
   it.effect("rejects downloads whose checksum does not match the pinned manifest", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
