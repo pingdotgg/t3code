@@ -1,4 +1,4 @@
-import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts";
+import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts/ipc";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -179,6 +179,9 @@ export const make = Effect.gen(function* () {
       ) {
         appendSeparator();
         hasInsertedDestructiveSeparator = true;
+      }
+      if (!item.destructive) {
+        sectionStartedByExplicitSeparator = false;
       }
 
       const itemOption: Electron.MenuItemConstructorOptions = {

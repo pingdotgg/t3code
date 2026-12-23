@@ -1,9 +1,6 @@
-import {
-  isProviderCheckoutInvestigationCapable,
-  type ProviderInstanceId,
-  textGeneratorForSelection,
-  type UnifiedSettings,
-} from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { isProviderCheckoutInvestigationCapable } from "@t3tools/contracts/server";
+import { textGeneratorForSelection, type UnifiedSettings } from "@t3tools/contracts/settings";
 import { useGT } from "gt-react";
 
 import { mergeEnvironmentSettings } from "../../hooks/useSettings";
@@ -16,7 +13,10 @@ import {
   deriveProviderInstanceEntries,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
-import { useEnvironmentProviders, useEnvironments } from "../../state/environments";
+import {
+  useEnvironmentProvidersIgnoringCheckedAt,
+  useEnvironments,
+} from "../../state/environments";
 import { useSettingsScope } from "./SettingsScopeContext";
 
 export function useScopedModelDisabledReason(
@@ -28,7 +28,7 @@ export function useScopedModelDisabledReason(
   const gt = useGT();
   const { targets } = useSettingsScope();
   const { environments } = useEnvironments();
-  const providersByEnvironment = useEnvironmentProviders();
+  const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
   return (instanceId: ProviderInstanceId, model: string): string | null => {
     const sourceEntry = entries.find((entry) => entry.instanceId === instanceId);
     const shownGenerator = textGeneratorForSelection(settings, instanceId);

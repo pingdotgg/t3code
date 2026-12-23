@@ -7,20 +7,19 @@ import {
   MessageId,
   NodeId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
-  type OrchestrationV2ServerCommand,
-  SecretProviderId,
-  SecretProviderKind,
   SecretRef,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ServerCommand } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
+import { SecretProviderKind } from "@t3tools/contracts/settings";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { defineSecretProviderDriver } from "@t3tools/secret-provider-core/server/driver";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
@@ -39,7 +38,7 @@ import * as Tracer from "effect/Tracer";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
-import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -492,6 +491,37 @@ it.effect(
         }),
       { resolver: layer },
     );
+  },
+);
+
+it.effect(
+  "a pasted secret can be read through a reference, and a locked provider writes nothing",
+  () => {
+    const { state, layer } = fakeVault();
+    state.unlocked = false;
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "secret-files-test-" });
+      yield* withService(
+        ({ service }) =>
+          Effect.gen(function* () {
+            const input = {
+              threadId,
+              requestNamespace: "composer",
+              requestKey: "key-1",
+              reference: { provider: vault, reference: "fake://github/token" },
+            };
+            const locked = yield* service.savePasted(input).pipe(Effect.flip);
+            assert.equal(locked.reason, "reference_unreadable");
+            assert.isFalse(yield* fs.exists(`${directory}/files`));
+
+            state.unlocked = true;
+            const file = yield* service.savePasted(input);
+            assert.equal(yield* fs.readFileString(file), "ghp_from_vault");
+          }),
+        { directory, resolver: layer },
+      );
+    }).pipe(Effect.provide(NodeServices.layer));
   },
 );
 

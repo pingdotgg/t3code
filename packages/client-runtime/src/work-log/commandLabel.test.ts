@@ -72,8 +72,8 @@ describe("commandProgramName", () => {
     ["cd packages/client-runtime && vp test run", "vp"],
     ["# first comment\n  # second comment\ngit status", "git"],
     ["source ~/.nvm/nvm.sh && nvm use", "nvm"],
-    ['DIR="$(python3 -c "import sys; print(sys.version)")" && pnpm test', "pnpm"],
-  ])("skips shell setup commands and uses the next useful program: %s", (command, program) => {
+    ['DIR="$(python3 -c "import sys; print(sys.version)")" && pnpm test', null],
+  ])("skips shell setup unless an assignment runs a command: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
 
@@ -89,6 +89,8 @@ describe("commandProgramName", () => {
     ["nice -10 cargo test", "cargo"],
     ["nice -n 10 -- git status", "git"],
     ["time -p -- git status", "git"],
+    ["/usr/bin/time 2>time.txt -l cargo test", "cargo"],
+    ['/usr/bin/time -f "%M KB" -o time.txt cargo test', "cargo"],
   ])("unwraps process-launch wrappers: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
@@ -178,7 +180,7 @@ describe("fish command payloads", () => {
     ["fish -c'git status'", "git", "git status"],
     ["fish -lc'git status'", "git", "git status"],
     ["fish --command='git status'", "git", "git status"],
-    ['fish -c"echo a\ngit status"', "echo", "echo a\ngit status"],
+    ['fish -c"echo a\ngit status"', "git", "echo a\ngit status"],
     ["fish -dcomplete -c'git status'", "git", "git status"],
     ["fish -c'git status' extra", "git"],
     ["fish -c'echo a' -c'echo b'", "echo"],

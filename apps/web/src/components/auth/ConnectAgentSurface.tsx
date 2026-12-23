@@ -4,9 +4,9 @@ import {
   AuthMcpApprovalError,
   AuthMcpClientAccess,
   AuthMcpAuthorizationRequest,
-  isRuntimeModeAbove,
   parseMcpApprovalCode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { isRuntimeModeAbove } from "@t3tools/contracts/providerPolicy";
 import { managedRuntimeModeCeilingMessage } from "@t3tools/client-runtime/contract-labels";
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
 import { isLoopbackHost } from "@t3tools/shared/preview";
@@ -62,7 +62,11 @@ function redirectsToThisComputer(redirectHost: string): boolean {
 
 type Loaded =
   | { readonly status: "loading" }
-  | { readonly status: "invalid"; readonly message: string }
+  | {
+      readonly status: "invalid";
+      readonly message: string;
+      readonly deviceCode?: string | undefined;
+    }
   | { readonly status: "ready"; readonly details: AuthMcpApprovalDetails };
 
 const UNREACHABLE = msg("Could not reach this environment. Try again.");
@@ -71,7 +75,12 @@ const isApprovalError = Schema.is(AuthMcpApprovalError);
 export type McpApprovalAnswer<A> =
   | { readonly kind: "ok"; readonly value: A }
   | { readonly kind: "redirect"; readonly url: string }
-  | { readonly kind: "error"; readonly message: string };
+  | {
+      readonly kind: "error";
+      readonly message: string;
+      /** Set when the environment is waiting for its owner to approve this device. */
+      readonly deviceCode?: string;
+    };
 
 /** Where the consent page reads the sign-in request and sends the decision. */
 export interface McpApprovalTransport {
@@ -180,7 +189,7 @@ export function McpConsent({
       }
       setLoaded(
         answer.kind === "error"
-          ? { status: "invalid", message: answer.message }
+          ? { status: "invalid", message: answer.message, deviceCode: answer.deviceCode }
           : { status: "ready", details: answer.value },
       );
     });
@@ -245,11 +254,26 @@ export function McpConsent({
     return (
       <StandalonePage>
         <ConnectAgentHeading
-          title={gt`This sign-in cannot continue`}
+          title={
+            loaded.deviceCode === undefined
+              ? gt`This sign-in cannot continue`
+              : gt`Waiting for approval`
+          }
           description={loaded.message}
         />
         <p className="mt-4 text-sm text-muted-foreground">
-          <T>Close this page and start the sign-in again from your agent.</T>
+          {loaded.deviceCode === undefined ? (
+            <T>Close this page and start the sign-in again from your agent.</T>
+          ) : (
+            <T>
+              On a device already connected to this environment, open Settings → Sharing & access
+              and approve the code. Or run{" "}
+              <code>
+                t3 auth connect-device approve <Var>{loaded.deviceCode}</Var>
+              </code>{" "}
+              on the environment's machine. Then reload this page.
+            </T>
+          )}
         </p>
         {footer}
       </StandalonePage>
@@ -349,6 +373,7 @@ export function McpConsent({
               onChange={(event) => setPairingCode(event.currentTarget.value)}
               placeholder={gt`Paste a code`}
               spellCheck={false}
+              data-broadcast-field
               value={pairingCode}
             />
             <p className="text-xs text-muted-foreground">
