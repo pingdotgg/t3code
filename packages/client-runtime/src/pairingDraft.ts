@@ -5,8 +5,8 @@ import { Atom } from "effect/reactivity";
 export interface PairingDraft {
   readonly host: string;
   readonly code: string;
-  /** The linked machine the form was opened for; its code must not be offered to another one. */
-  readonly linked: EnvironmentId | null;
+  /** The known machine the form was opened for; its code must not be offered to another one. */
+  readonly target: EnvironmentId | null;
 }
 
 /** In memory only, since the code is a credential. Cleared once pairing succeeds. */

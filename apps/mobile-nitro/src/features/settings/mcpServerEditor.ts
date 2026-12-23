@@ -25,6 +25,7 @@ interface McpServerEditor extends McpServerEditorTarget {
   /** Tells a save that finishes late from the form opened after it. */
   readonly id: number;
   readonly draft: McpServerDraft;
+  readonly edited: boolean;
   readonly attempted: boolean;
   readonly saving: boolean;
 }
@@ -43,6 +44,7 @@ export function startMcpServerEditor(target: McpServerEditorTarget): void {
     ...target,
     id: ++editors,
     draft: initialDraft(target.mode),
+    edited: false,
     attempted: false,
     saving: false,
   });
@@ -70,6 +72,7 @@ export function updateMcpServerDraft(
   appAtomRegistry.set(mcpServerEditorAtom, {
     ...editor,
     draft: { ...editor.draft, ...update(editor.draft) },
+    edited: true,
   });
 }
 

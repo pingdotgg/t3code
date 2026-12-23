@@ -60,12 +60,13 @@ export function ConnectionsNewRouteScreen({
   const known = useAtomValue(linkedEnvironmentPrefillAtom);
   const linked = known !== null && known.environmentId === params.linked ? known : null;
   const Form = hasCloudPublicConfig() && params.mode !== "direct" ? CloudPairingForm : PairingForm;
-  // A new prefill link replaces whatever the form held.
+  const routeFor = params.routeFor ?? linked?.environmentId;
+  // A new prefill link or target replaces whatever the form held.
   return (
     <Form
-      key={`${routePairingUrl}:${linked?.environmentId ?? ""}`}
+      key={`${routePairingUrl}:${routeFor ?? ""}`}
       routePairingUrl={routePairingUrl}
-      routeFor={params.routeFor ?? linked?.environmentId}
+      routeFor={routeFor}
       linked={linked}
     />
   );
@@ -74,11 +75,7 @@ export function ConnectionsNewRouteScreen({
 type PairingFormProps = {
   readonly routePairingUrl: string;
   readonly routeFor: EnvironmentId | undefined;
-  readonly linked: {
-    readonly environmentId: EnvironmentId;
-    readonly label: string;
-    readonly host: string | null;
-  } | null;
+  readonly linked: { readonly label: string; readonly host: string | null } | null;
 };
 
 function CloudPairingForm(props: PairingFormProps) {
@@ -100,13 +97,13 @@ function PairingForm({
   const m = useMessages();
   const gt = useGT();
   const { onConnectPress } = useRemoteConnections();
-  const linkedId = linked?.environmentId ?? null;
+  const target = routeFor ?? null;
   const [pairingDraft, setPairingDraft] = useAtom(pairingDraftAtom);
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const [initialPairing] = useState(() => {
     if (routePairingUrl) return parsePairingUrl(routePairingUrl);
-    if (pairingDraft?.linked === linkedId) return pairingDraft;
+    if (pairingDraft?.target === target) return pairingDraft;
     return { host: linked?.host ?? "", code: "" };
   });
   const [hostInput, setHostInput] = useState(initialPairing.host);
@@ -152,7 +149,7 @@ function PairingForm({
   const changeInputs = (host: string, code: string) => {
     setHostInput(host);
     setCodeInput(code);
-    setPairingDraft(host || code ? { host, code, linked: linkedId } : null);
+    setPairingDraft(host || code ? { host, code, target } : null);
   };
 
   const handleHostChange = (value: string) => {

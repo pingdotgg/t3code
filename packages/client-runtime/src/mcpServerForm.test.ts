@@ -3,15 +3,7 @@ import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import {
-  draftConfig,
-  draftOf,
-  draftProblem,
-  hasDraftEdits,
-  initialDraft,
-  newVariableDraft,
-  saveServerDraft,
-} from "./mcpServerForm.ts";
+import { draftConfig, draftOf, draftProblem, saveServerDraft } from "./mcpServerForm.ts";
 
 const saved: McpServerConfig = {
   enabled: false,
@@ -115,19 +107,6 @@ describe("MCP server form", () => {
     } finally {
       canParse.mockRestore();
     }
-  });
-
-  it("counts only what closing the form would lose as an edit", () => {
-    const mode = { kind: "edit", name: "tracker", config: saved } as const;
-    const draft = initialDraft(mode);
-    expect(hasDraftEdits(mode, draft)).toBe(false);
-    expect(
-      hasDraftEdits(mode, { ...draft, variables: [...draft.variables, newVariableDraft()] }),
-    ).toBe(false);
-    expect(hasDraftEdits(mode, { ...draft, url: "https://new.example/mcp" })).toBe(true);
-    expect(hasDraftEdits({ kind: "add" }, { ...initialDraft({ kind: "add" }), kind: "http" })).toBe(
-      false,
-    );
   });
 
   it("signs out before moving a server, and saves nothing if that fails or the server is gone", async () => {

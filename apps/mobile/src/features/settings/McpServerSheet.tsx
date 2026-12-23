@@ -4,7 +4,6 @@ import {
   draftProblem,
   draftProblemCopy,
   draftProblemSection,
-  hasDraftEdits,
   initialDraft,
   isBlankVariable,
   keepsSavedValue,
@@ -57,7 +56,8 @@ export function McpServerSheet(props: {
   const names = Object.keys(
     useAtomValue(serverEnvironment.settingsValueAtom(environmentId))?.mcpServers ?? {},
   );
-  const [draft, setDraft] = useState(() => initialDraft(mode));
+  const [initial] = useState(() => initialDraft(mode));
+  const [draft, setDraft] = useState(initial);
   const [attempted, setAttempted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -134,10 +134,11 @@ export function McpServerSheet(props: {
       : undefined;
   const leaveVariable = (id: number) => {
     setVariableId((current) => (current === id ? null : current));
-    setDraft((current) => ({
-      ...current,
-      variables: current.variables.filter((entry) => entry.id !== id || !isBlankVariable(entry)),
-    }));
+    setDraft((current) =>
+      current.variables.some((entry) => entry.id === id && isBlankVariable(entry))
+        ? { ...current, variables: current.variables.filter((entry) => entry.id !== id) }
+        : current,
+    );
   };
   return (
     <Sheet
@@ -150,7 +151,8 @@ export function McpServerSheet(props: {
       }
       fullHeight
       dismissDisabled={saving}
-      unsaved={hasDraftEdits(mode, draft)}
+      // Every edit makes a new draft, so nothing is compared while typing.
+      unsaved={draft !== initial}
       confirm={{
         label: mode.kind === "edit" ? gt`Save` : gt`Add server`,
         disabled: removed,

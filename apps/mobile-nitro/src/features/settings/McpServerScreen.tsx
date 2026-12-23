@@ -2,7 +2,6 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   draftProblemCopy,
   draftProblemSection,
-  hasDraftEdits,
   keepsSavedValue,
   newVariableDraft,
   VARIABLE_REFERENCE_HINT,
@@ -68,7 +67,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
   if (!removed && mode.kind === "edit" && !names.includes(mode.name)) setRemoved(true);
   const problem = editor.attempted ? editorProblem(editor, names) : undefined;
   useEffect(() => () => closeMcpServerEditor(id), [id]);
-  useRouteDiscardGuard(navigation, hasDraftEdits(mode, draft));
+  useRouteDiscardGuard(navigation, editor.edited);
 
   const update = (patch: Partial<McpServerDraft>) => updateMcpServerDraft(id, () => patch);
   const updateOauth = (patch: Partial<McpServerDraft["oauth"]>) =>

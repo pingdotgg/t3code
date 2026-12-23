@@ -92,7 +92,7 @@ export function AddEnvironmentScreen() {
   const keepDraft = (next: { readonly host: string; readonly code: string }) =>
     appAtomRegistry.set(
       pairingDraftAtom,
-      next.host || next.code ? { host: next.host, code: next.code, linked: null } : null,
+      next.host || next.code ? { host: next.host, code: next.code, target: null } : null,
     );
 
   const onHostChange = (value: string) => {

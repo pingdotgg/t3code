@@ -178,20 +178,16 @@ it("splits a pasted pairing link and preserves the code during address edits", (
   }
 });
 
-it("keeps typed input after closing, but never offers its code to another linked machine", () => {
+it("keeps typed input after closing, but never offers it for another machine", () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.stubGlobal("__DEV__", false);
   harness.pairingDraft = null;
   const container = document.createElement("div");
   const field = (label: string) =>
     container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
-  const open = (linked?: string) => {
+  const open = (params?: { readonly linked?: string; readonly routeFor?: string }) => {
     const root = createRoot(container);
-    act(() =>
-      root.render(
-        <ConnectionsNewRouteScreen route={{ params: linked ? { linked } : undefined }} />,
-      ),
-    );
+    act(() => root.render(<ConnectionsNewRouteScreen route={{ params: params as never }} />));
     return root;
   };
   const enter = (label: string, value: string) =>
@@ -211,8 +207,21 @@ it("keeps typed input after closing, but never offers its code to another linked
     expect(field("Code").value).toBe("typed-code");
     act(() => root.unmount());
 
+    root = open({ routeFor: "a" });
+    expect(field("Code").value).toBe("");
+    enter("Address", "http://100.82.53.91:3773");
+    enter("Code", "code-for-a");
+    act(() => root.unmount());
+    root = open({ routeFor: "b" });
+    expect(field("Address").value).toBe("");
+    expect(field("Code").value).toBe("");
+    act(() => root.unmount());
+    root = open({ routeFor: "a" });
+    expect(field("Code").value).toBe("code-for-a");
+    act(() => root.unmount());
+
     harness.linked = { environmentId: "other", label: "Other", host: "http://100.82.53.92:3773" };
-    root = open("other");
+    root = open({ linked: "other" });
     expect(field("Address").value).toBe("http://100.82.53.92:3773");
     expect(field("Code").value).toBe("");
   } finally {
