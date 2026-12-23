@@ -1,8 +1,8 @@
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import type { EnvironmentThreadStatus } from "@t3tools/client-runtime/state/threads";
-import { msg } from "gt-react-native";
+import { type M, mSource, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export type ThreadContentPresentation =
   | { readonly kind: "ready" }
@@ -13,16 +13,23 @@ export type ThreadContentPresentation =
       readonly detail: string;
     };
 
-export function projectThreadContentPresentation(input: {
-  readonly hasDetail: boolean;
-  readonly detailError: string | null;
-  readonly detailDeleted: boolean;
-  readonly connectionState: EnvironmentConnectionPhase;
-  readonly resolve?: MessageResolver;
-}): ThreadContentPresentation {
+// Shared so the thread screen's props keep their identity across renders.
+export const THREAD_CONTENT_READY: ThreadContentPresentation = { kind: "ready" };
+const THREAD_CONTENT_LOADING: ThreadContentPresentation = { kind: "loading" };
+
+export function projectThreadContentPresentation(
+  input: {
+    readonly hasDetail: boolean;
+    readonly detailError: string | null;
+    readonly detailDeleted: boolean;
+    readonly connectionState: EnvironmentConnectionPhase;
+    readonly resolve?: MessageResolver;
+  },
+  m: M = mSource,
+): ThreadContentPresentation {
   const resolve = input.resolve ?? m;
   if (input.hasDetail) {
-    return { kind: "ready" };
+    return THREAD_CONTENT_READY;
   }
   if (input.detailDeleted) {
     return {
@@ -43,7 +50,7 @@ export function projectThreadContentPresentation(input: {
     input.connectionState === "connecting" ||
     input.connectionState === "reconnecting"
   ) {
-    return { kind: "loading" };
+    return THREAD_CONTENT_LOADING;
   }
   return {
     kind: "unavailable",
@@ -55,9 +62,12 @@ export function projectThreadContentPresentation(input: {
 export function threadSyncStatusLabel(
   status: EnvironmentThreadStatus,
   presentation: ThreadContentPresentation["kind"],
-  resolve: MessageResolver = m,
+  hasError: boolean,
+  resolve: MessageResolver = mSource,
 ): string | null {
   if (status !== "empty" && status !== "cached" && status !== "synchronizing") return null;
-  if (presentation === "ready") return resolve(msg("Syncing messages…"));
+  if (presentation === "ready") {
+    return hasError ? resolve(msg("Could not sync messages")) : resolve(msg("Syncing messages…"));
+  }
   return presentation === "loading" ? resolve(msg("Loading messages…")) : null;
 }

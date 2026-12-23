@@ -25,6 +25,7 @@ github:chuks-qua
 -github:coygeek Filed over 270 automated issues, about 50 a day at peak, far past what maintainers can triage
 github:cursoragent
 github:D3OXY
+github:danshapiro
 github:dbalders
 github:eggfriedrice24
 github:esthor
@@ -45,6 +46,8 @@ github:jamesx0416
 github:jappyjan
 github:jasonLaster
 github:JoeEverest
+github:joelhooks
+github:jschachter
 github:justsomelegs
 github:kridaydave
 github:lgwacker
@@ -63,10 +66,12 @@ github:naMqe-h
 github:nateEc
 github:naveed949
 github:navidnadali
+-github:ndycode GitHub flagged the account on Actions, so CI cannot run on its PRs and none can be merged
 github:nexxeln
 github:nmggithub
 github:Noojuno
 github:notkainoa
+github:only21mil
 github:PatrickBauer
 github:pc-style
 github:PixPMusic
@@ -75,6 +80,7 @@ github:RakshithBhat03
 github:realAhmedRoach
 github:Rishet11
 github:ryanrhughes
+github:sabrehagen
 github:saphid
 github:scratchyone
 github:sethwebster
@@ -83,10 +89,12 @@ github:shivamhwp
 github:StiensWout
 github:SunkenInTime
 github:tarik02
+github:TheAlexLichter
 github:tris203
 github:tsouth89
 github:UtkarshUsername
 github:vitalyiegorov
+github:voltcrash
 -github:wSedlacek Opened over 130 unapproved PRs in 12 days, far past the open PR limit
 github:Yash-Singh1
 github:yashranaway

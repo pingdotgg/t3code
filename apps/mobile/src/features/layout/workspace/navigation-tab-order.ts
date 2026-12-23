@@ -1,7 +1,9 @@
-import { msg } from "gt-react-native";
+import { msg, type Msg } from "gt-react-native";
 
 export const NAVIGATION_TAB_ORDER = ["threads", "pullRequests", "issues", "usage"] as const;
-export type NavigationTab = (typeof NAVIGATION_TAB_ORDER)[number];
+/** Built, but left out of the tab bar while workflows are a soft launch on web. */
+type UnlistedTab = "workflows";
+export type NavigationTab = (typeof NAVIGATION_TAB_ORDER)[number] | UnlistedTab;
 
 const SHARED_SLOT_TABS = ["pullRequests", "issues"] as const;
 export type SharedSlotTab = (typeof SHARED_SLOT_TABS)[number];
@@ -14,9 +16,23 @@ export function isSharedSlotTab(value: unknown): value is SharedSlotTab {
  * Pull requests and issues share one slot in the tab bar. The open one holds it, or else the one
  * opened last; this returns the other, which the bar leaves out.
  */
-export function sharedSlotAbsentee(selected: NavigationTab, last: unknown): SharedSlotTab {
-  const holder = isSharedSlotTab(selected) ? selected : last === "issues" ? last : "pullRequests";
+export function sharedSlotAbsentee(
+  selected: NavigationTab,
+  last: unknown,
+  hidden: readonly unknown[] = [],
+): SharedSlotTab {
+  let holder = isSharedSlotTab(selected) ? selected : last === "issues" ? last : "pullRequests";
+  if (hidden.includes(holder)) holder = holder === "issues" ? "pullRequests" : "issues";
   return holder === "issues" ? "pullRequests" : "issues";
+}
+
+export function effectiveHiddenNavigationTabs(
+  saved: readonly unknown[] | undefined,
+  selected: NavigationTab,
+  last: unknown,
+) {
+  const hidden = resolveHiddenNavigationTabs(saved);
+  return [...hidden, sharedSlotAbsentee(selected, last, hidden)];
 }
 
 export function navigationCustomizationAvailable(
@@ -25,11 +41,12 @@ export function navigationCustomizationAvailable(
   return registeredSections > 4;
 }
 
-export const NAVIGATION_TAB_LABELS: Readonly<Record<NavigationTab, string>> = {
-  threads: msg("Threads", { $context: "navigation tab, list of chat threads" }),
-  pullRequests: msg("Pulls", { $context: "navigation tab, pull requests" }),
-  issues: msg("Issues", { $context: "navigation tab, issues from an issue tracker" }),
-  usage: msg("Usage", { $context: "navigation tab, provider usage limits" }),
+export const NAVIGATION_TAB_LABELS: Readonly<Record<NavigationTab, string | Msg>> = {
+  threads: msg({ context: "navigation tab, list of chat threads" })`Threads`,
+  pullRequests: msg({ context: "navigation tab, pull requests" })`Pulls`,
+  issues: msg({ context: "navigation tab, issues from an issue tracker" })`Issues`,
+  workflows: msg({ context: "navigation tab, durable workflow runs" })`Workflows`,
+  usage: msg({ context: "navigation tab, provider usage limits" })`Usage`,
 };
 
 function isNavigationTab(value: unknown): value is NavigationTab {

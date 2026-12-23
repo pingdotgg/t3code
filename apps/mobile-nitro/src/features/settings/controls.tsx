@@ -1,0 +1,474 @@
+import { Platform } from "nitro-ui-core";
+import { msg } from "gt-i18n";
+import { plainTypedText } from "@t3tools/client-runtime/typed-text";
+import { useRef, useState, type ReactNode } from "react";
+import { type RefreshControl, Text, TextInput, View } from "nitro-ui-renderer";
+
+import { useMessages } from "../../i18n/messages.ts";
+import { Icon } from "../../ui/Icon.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
+import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { SecureTextField } from "../../ui/SecureTextField.tsx";
+import { rem } from "../../ui/typography.ts";
+import { useTheme } from "../../ui/theme.ts";
+
+export const NOT_AVAILABLE_YET = msg("Not available yet");
+
+/**
+ * A settings page body: grouped sections inset like the RN app's, on its page color: the sheet on
+ * iOS (beside the list in a split view, or pushed over it) and the screen color on Android.
+ */
+// apps/mobile's settings pages: gap-6 px-5 pt-4 at its 14 pt rem on iOS.
+export const SETTINGS_SECTION_GAP = Platform.OS === "ios" ? rem(1.5) : 28;
+
+export function SettingsPage(props: {
+  readonly children: ReactNode;
+  readonly refreshControl?: RefreshControl;
+  /** See ScrollPage. */
+  readonly lazy?: boolean;
+  /** See ScrollPage. */
+  readonly scrollTo?: { readonly key: string } | null;
+  /** Space between children; 0 when each child is one row of a section that spaces itself. */
+  readonly gap?: number;
+}) {
+  const theme = useTheme();
+  return (
+    <ScrollPage
+      gap={props.gap ?? SETTINGS_SECTION_GAP}
+      paddingTop={Platform.OS === "ios" ? rem(1) : 16}
+      paddingBottom={24}
+      paddingHorizontal={Platform.OS === "ios" ? rem(1.25) : 16}
+      background={Platform.OS === "ios" ? theme.sheetSolid : theme.screen}
+      lazy={props.lazy === true}
+      scrollTo={props.scrollTo ?? null}
+      {...(props.refreshControl === undefined ? {} : { refreshControl: props.refreshControl })}
+    >
+      {props.children}
+    </ScrollPage>
+  );
+}
+
+export function Note(props: { readonly children: string; readonly tone?: "danger" }) {
+  const theme = useTheme();
+  return (
+    <Text
+      fontSize={14}
+      color={props.tone === "danger" ? theme.danger : theme.secondary}
+      numberOfLines={0}
+      layout={{ paddingLeft: 4, paddingRight: 4 }}
+    >
+      {props.children}
+    </Text>
+  );
+}
+
+function RowBody(props: {
+  readonly title: string;
+  readonly description?: string;
+  readonly disabled?: boolean;
+  readonly trailing?: ReactNode;
+}) {
+  const theme = useTheme();
+  return (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 14,
+        minHeight: 48,
+        paddingLeft: 18,
+        paddingRight: 18,
+        paddingTop: 10,
+        paddingBottom: 10,
+      }}
+    >
+      <View layout={{ flex: 1, gap: 2 }}>
+        <Text
+          fontSize={17}
+          color={props.disabled === true ? theme.tertiary : theme.foreground}
+          numberOfLines={0}
+        >
+          {props.title}
+        </Text>
+        {props.description === undefined ? null : (
+          <Text fontSize={14} color={theme.muted} numberOfLines={0}>
+            {props.description}
+          </Text>
+        )}
+      </View>
+      {props.trailing}
+    </View>
+  );
+}
+
+/** One option of a single-choice section; the selected one carries a checkmark. */
+export function ChoiceRow(props: {
+  readonly title: string;
+  readonly description?: string;
+  readonly selected: boolean;
+  readonly disabled?: boolean;
+  readonly onPress: () => void;
+}) {
+  const theme = useTheme();
+  const body = (
+    <RowBody
+      title={props.title}
+      {...(props.description === undefined ? {} : { description: props.description })}
+      {...(props.disabled === undefined ? {} : { disabled: props.disabled })}
+      trailing={
+        props.selected ? <Icon name="checkmark" size={17} color={theme.primaryText} /> : undefined
+      }
+    />
+  );
+  return props.disabled === true ? body : <Pressable onPress={props.onPress}>{body}</Pressable>;
+}
+
+/**
+ * alpha.17 has no UISwitch host, so this draws one; it only draws, the caller handles taps. It is
+ * apps/mobile's ThemedSwitch: iOS 26's wide capsule on the theme's switch track. `classic` keeps
+ * the earlier round green switch for the model picker, whose look is its own.
+ */
+export function SwitchGlyph(props: {
+  readonly on: boolean;
+  readonly disabled: boolean;
+  readonly classic?: boolean;
+}) {
+  const theme = useTheme();
+  const classic = props.classic === true || Platform.OS !== "ios";
+  const width = classic ? 51 : 63;
+  const height = classic ? 31 : 28;
+  const thumbWidth = classic ? 27 : 39;
+  const thumbHeight = classic ? 27 : 24;
+  return (
+    <View
+      layout={{
+        width,
+        height,
+        paddingLeft: 2,
+        paddingRight: 2,
+        justifyContent: "center",
+        alignItems: props.on ? "flex-end" : "flex-start",
+      }}
+      style={{
+        // UISwitch's off track is the system fill, not a border color.
+        background: props.on
+          ? props.classic === true
+            ? theme.online
+            : theme.switchActiveTrack
+          : theme.appearance === "light"
+            ? "rgba(120, 120, 128, 0.16)"
+            : "rgba(120, 120, 128, 0.32)",
+        cornerRadius: height / 2,
+        opacity: props.disabled ? 0.5 : 1,
+      }}
+    >
+      <View
+        layout={{ width: thumbWidth, height: thumbHeight }}
+        style={{ background: "#ffffff", cornerRadius: thumbHeight / 2 }}
+      />
+    </View>
+  );
+}
+
+/** A tappable drawn switch, for rows whose body does something else on tap. */
+export function Switch(props: {
+  readonly value: boolean;
+  readonly disabled?: boolean;
+  readonly onChange: (value: boolean) => void;
+}) {
+  const disabled = props.disabled === true;
+  const glyph = <SwitchGlyph on={props.value} disabled={disabled} />;
+  return disabled ? (
+    glyph
+  ) : (
+    <Pressable onPress={() => props.onChange(!props.value)}>{glyph}</Pressable>
+  );
+}
+
+/** A row with a drawn switch. `null` reads as mixed or unknown. */
+export function ToggleRow(props: {
+  readonly title: string;
+  readonly description?: string;
+  readonly value: boolean | null;
+  readonly disabled?: boolean;
+  readonly onChange: (value: boolean) => void;
+}) {
+  const on = props.value === true;
+  const disabled = props.disabled === true || props.value === null;
+  const body = (
+    <RowBody
+      title={props.title}
+      {...(props.description === undefined ? {} : { description: props.description })}
+      disabled={disabled}
+      trailing={<SwitchGlyph on={on} disabled={disabled} />}
+    />
+  );
+  return disabled ? body : <Pressable onPress={() => props.onChange(!on)}>{body}</Pressable>;
+}
+
+/**
+ * A row for an action that changes or deletes something. alpha.17 has no alert host, so the first
+ * tap arms it and the second runs it.
+ */
+export function ConfirmRow(props: {
+  readonly icon: string;
+  readonly title: string;
+  readonly confirmTitle: string;
+  readonly detail?: string;
+  readonly disabled?: boolean;
+  readonly destructive?: boolean;
+  /** Runs on the first tap, for an action that must confirm exactly what was shown then. */
+  readonly onArm?: () => void;
+  readonly onConfirm: () => void;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const [armed, setArmed] = useState(false);
+  if (props.disabled === true && armed) setArmed(false);
+  const iconTint =
+    props.disabled === true ? theme.tertiary : props.destructive ? theme.danger : theme.icon;
+  const textTint =
+    props.disabled === true ? theme.tertiary : props.destructive ? theme.danger : theme.foreground;
+  const content = (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 14,
+        minHeight: 48,
+        paddingLeft: 18,
+        paddingRight: 18,
+      }}
+    >
+      <Icon name={props.icon} size={22} color={iconTint} />
+      <Text fontSize={17} color={textTint} numberOfLines={0} layout={{ flex: 1 }}>
+        {armed ? props.confirmTitle : props.title}
+      </Text>
+      {armed ? (
+        <Pressable onPress={() => setArmed(false)}>
+          <Text fontSize={15} color={theme.secondary}>
+            {m(msg("Cancel"))}
+          </Text>
+        </Pressable>
+      ) : props.detail === undefined ? null : (
+        <Text fontSize={15} color={theme.secondary}>
+          {props.detail}
+        </Text>
+      )}
+    </View>
+  );
+  if (props.disabled === true) return content;
+  return (
+    <Pressable
+      onPress={() => {
+        if (!armed) {
+          props.onArm?.();
+          setArmed(true);
+          return;
+        }
+        setArmed(false);
+        props.onConfirm();
+      }}
+    >
+      {content}
+    </Pressable>
+  );
+}
+
+/** An action row; `busy` swaps its title for progress text and ignores taps. */
+export function ActionRow(props: {
+  readonly icon: string;
+  readonly title: string;
+  readonly busyTitle?: string;
+  readonly busy?: boolean;
+  readonly disabled?: boolean;
+  readonly destructive?: boolean;
+  readonly onPress: () => void;
+}) {
+  const theme = useTheme();
+  const danger = props.destructive === true ? theme.danger : undefined;
+  const inert = props.disabled === true || props.busy === true;
+  const content = (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 14,
+        minHeight: 48,
+        paddingLeft: 18,
+        paddingRight: 18,
+      }}
+    >
+      <Icon name={props.icon} size={22} color={inert ? theme.tertiary : (danger ?? theme.icon)} />
+      <Text
+        fontSize={17}
+        color={inert ? theme.tertiary : (danger ?? theme.foreground)}
+        numberOfLines={0}
+        layout={{ flex: 1 }}
+      >
+        {props.busy === true ? (props.busyTitle ?? `${props.title}…`) : props.title}
+      </Text>
+    </View>
+  );
+  return inert ? content : <Pressable onPress={props.onPress}>{content}</Pressable>;
+}
+
+/**
+ * A text field as a row of a grouped card, with its label leading. The input is uncontrolled: give
+ * the row a new key to replace its text.
+ */
+export function FieldRow(props: {
+  readonly label?: string;
+  readonly placeholder?: string;
+  readonly defaultValue: string;
+  readonly multiline?: boolean;
+  readonly disabled?: boolean;
+  /** For names, paths and addresses: undoes the keyboard's smart punctuation. */
+  readonly verbatim?: boolean;
+  /** Masks the text, with an eye to show it. */
+  readonly secret?: boolean;
+  /** The environment holds a value it doesn't send; typing replaces it. */
+  readonly stored?: boolean;
+  readonly onChange: (text: string) => void;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const focus = useRef<(() => void) | null>(null);
+  const { label } = props;
+  const multiline = props.multiline === true;
+  const disabled = props.disabled === true;
+  const placeholder =
+    props.stored === true ? m(msg("Saved. Type to replace it.")) : (props.placeholder ?? "");
+  const input =
+    props.secret === true ? (
+      <SecretInput
+        value={props.defaultValue}
+        placeholder={placeholder}
+        disabled={disabled}
+        onChange={props.onChange}
+        onMount={(next) => {
+          focus.current = next;
+        }}
+      />
+    ) : (
+      <TextInput
+        ref={(view) => {
+          focus.current = view === null ? null : () => void view.focus();
+        }}
+        defaultValue={props.defaultValue}
+        placeholder={placeholder}
+        multiline={multiline}
+        onTextChanged={(change) => props.onChange(change.text)}
+        {...(disabled || props.verbatim === true
+          ? {
+              onBeforeTextChange: (edit) =>
+                disabled ? edit.text : plainTypedText(edit.text, edit.proposedText),
+            }
+          : {})}
+        layout={multiline ? { minHeight: 96 } : { height: label === undefined ? 44 : 48 }}
+        style={{ opacity: disabled ? 0.5 : 1 }}
+      />
+    );
+  if (label === undefined) {
+    return (
+      <View layout={{ paddingLeft: 18, paddingRight: 18, paddingTop: 6, paddingBottom: 6 }}>
+        {input}
+      </View>
+    );
+  }
+  return (
+    <View layout={{ flexDirection: "row", alignItems: "center", minHeight: 48, paddingRight: 18 }}>
+      <Pressable
+        disabled={disabled}
+        onPress={() => focus.current?.()}
+        layout={{
+          width: 134,
+          minHeight: 48,
+          justifyContent: "center",
+          paddingLeft: 18,
+          paddingRight: 12,
+          paddingTop: 6,
+          paddingBottom: 6,
+        }}
+      >
+        <Text fontSize={17} color={theme.foreground} numberOfLines={0}>
+          {label}
+        </Text>
+      </Pressable>
+      <View layout={{ flex: 1 }}>{input}</View>
+    </View>
+  );
+}
+
+const HIDDEN_VALUE = "••••••••";
+
+/**
+ * The native masked field starts empty, so a value typed before it was mounted (marked secret
+ * afterwards, or its row was hidden) shows as dots in the placeholder. It stays until it's replaced,
+ * or cleared with the button only such a value has.
+ */
+function SecretInput(props: {
+  readonly value: string;
+  readonly placeholder: string;
+  readonly disabled: boolean;
+  readonly onChange: (text: string) => void;
+  readonly onMount: (focus: (() => void) | null) => void;
+}) {
+  const theme = useTheme();
+  const [typed, setTyped] = useState(false);
+  return (
+    <View layout={{ flexDirection: "row", alignItems: "center" }}>
+      <View layout={{ flex: 1 }}>
+        <SecureTextField
+          placeholder={props.value === "" ? props.placeholder : HIDDEN_VALUE}
+          editable={!props.disabled}
+          onMount={(view) => props.onMount(view === null ? null : () => view.focusField())}
+          onChangeText={(text) => {
+            setTyped(true);
+            props.onChange(text);
+          }}
+        />
+      </View>
+      {props.value === "" || typed ? null : (
+        <Pressable
+          disabled={props.disabled}
+          onPress={() => props.onChange("")}
+          layout={{ width: 32, height: 44, justifyContent: "center", alignItems: "center" }}
+        >
+          <Icon name="xmark" size={15} color={theme.muted} />
+        </Pressable>
+      )}
+    </View>
+  );
+}
+
+/** Plain multi-line text inside a grouped card, for status and details. */
+export function TextBlock(props: {
+  readonly title?: string;
+  readonly lines: ReadonlyArray<string | null | undefined>;
+  readonly tone?: "danger";
+}) {
+  const theme = useTheme();
+  const lines = props.lines.filter(
+    (line): line is string => typeof line === "string" && line !== "",
+  );
+  return (
+    <View layout={{ gap: 4, paddingLeft: 18, paddingRight: 18, paddingTop: 14, paddingBottom: 14 }}>
+      {props.title === undefined ? null : (
+        <Text fontSize={17} color={theme.foreground} numberOfLines={0}>
+          {props.title}
+        </Text>
+      )}
+      {lines.length === 0 ? null : (
+        <Text
+          fontSize={14}
+          color={props.tone === "danger" ? theme.danger : theme.secondary}
+          numberOfLines={0}
+          lineHeight={19}
+        >
+          {lines.join("\n")}
+        </Text>
+      )}
+    </View>
+  );
+}

@@ -62,7 +62,7 @@ function stripMarkup(input: string, keepBold = false): string {
       .replace(/<h([1-6])\b[^>]*>/gi, (_, level: string) => `\n${"#".repeat(Number(level))} `)
       .replace(/<\/(?:p|div|li|h[1-6]|ul|ol|blockquote)>/gi, "\n")
       .replace(/<\/?(?:strong|b)\b[^>]*>/gi, "**")
-      .replace(/<[^>]*>/g, "")
+      .replace(/<(?=[a-z!/])[^>]*>/gi, "")
       .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1"),
   );
   return keepBold ? markdown : markdown.replace(/\*\*([^*]+)\*\*/g, "$1");
@@ -70,7 +70,10 @@ function stripMarkup(input: string, keepBold = false): string {
 
 function truncateReleaseNoteItem(item: string): string {
   if (item.length <= MAX_RELEASE_NOTE_ITEM_LENGTH) return item;
-  return `${item.slice(0, MAX_RELEASE_NOTE_ITEM_LENGTH - 3).trimEnd()}...`;
+  return `${item
+    .slice(0, MAX_RELEASE_NOTE_ITEM_LENGTH - 3)
+    .replace(/\p{Surrogate}$/u, "")
+    .trimEnd()}...`;
 }
 
 function normalizeReleaseNoteLine(line: string): string {

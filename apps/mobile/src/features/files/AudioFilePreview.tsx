@@ -1,11 +1,13 @@
+import type { EnvironmentId } from "@t3tools/contracts";
 import { Button } from "../../components/ui/Button";
 import { useAudioPlayerStatus } from "expo-audio";
 import { T, useGT } from "gt-react-native";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { AppState, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useFullscreenVideoOpen, useMediaAudioSessionHold } from "../../lib/videoAudioSession";
 import { createAudioPlaybackSession } from "../../lib/audioSession";
+import { useNewSession } from "../../state/assets";
 import { usePlaybackAudioPlayer } from "../voice-input/usePlaybackAudioPlayer";
 
 function timestamp(seconds: number) {
@@ -13,13 +15,26 @@ function timestamp(seconds: number) {
   return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, "0")}`;
 }
 
-export function AudioFilePreview(props: { uri: string; onRetry: () => void }) {
+export function AudioFilePreview(props: {
+  uri: string;
+  environmentId: EnvironmentId | null;
+  onRetry: () => void;
+  /** Follows whether the file can play, as it can also fail later. */
+  onLoaded?: (isLoaded: boolean) => void;
+}) {
   const player = usePlaybackAudioPlayer(props.uri);
   const gt = useGT();
   const status = useAudioPlayerStatus(player);
   const [playbackRequested, setPlaybackRequested] = useState(false);
   const playback = createAudioPlaybackSession(player, false, setPlaybackRequested);
   const [seekError, setSeekError] = useState(false);
+  const isLoaded = status.isLoaded && !status.error;
+  useNewSession(props.environmentId, () => {
+    if (!isLoaded) props.onRetry();
+  });
+  const handleLoaded = useEffectEvent((loaded: boolean) => props.onLoaded?.(loaded));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports the native player's status, which has no event for it
+  useEffect(() => handleLoaded(isLoaded), [isLoaded]);
   // Video teardown deactivates the shared iOS session, which would stop this player.
   useMediaAudioSessionHold(status.playing);
   const fullscreenVideoOpen = useFullscreenVideoOpen();
@@ -51,17 +66,17 @@ export function AudioFilePreview(props: { uri: string; onRetry: () => void }) {
         <Button
           label="−15s"
           tone="text"
-          accessibilityLabel={gt("Back 15 seconds")}
+          accessibilityLabel={gt`Back 15 seconds`}
           disabled={!status.isLoaded}
           onPress={() => seek(Math.max(0, status.currentTime - 15))}
         />
         <Button
           label={
             playbackRequested || status.playing
-              ? gt("Pause")
+              ? gt`Pause`
               : !status.isLoaded
-                ? gt("Loading…")
-                : gt("Play")
+                ? gt`Loading…`
+                : gt`Play`
           }
           tone="secondary"
           disabled={!status.isLoaded && !playbackRequested}
@@ -82,7 +97,7 @@ export function AudioFilePreview(props: { uri: string; onRetry: () => void }) {
         <Button
           label="+15s"
           tone="text"
-          accessibilityLabel={gt("Forward 15 seconds")}
+          accessibilityLabel={gt`Forward 15 seconds`}
           disabled={!status.isLoaded}
           onPress={() => seek(Math.min(status.duration, status.currentTime + 15))}
         />
@@ -93,7 +108,7 @@ export function AudioFilePreview(props: { uri: string; onRetry: () => void }) {
             <T>This audio could not be played. Try again or save it to open in another app.</T>
           </Text>
           <View className="items-center">
-            <Button label={gt("Try again")} tone="secondary" onPress={props.onRetry} />
+            <Button label={gt`Try again`} tone="secondary" onPress={props.onRetry} />
           </View>
         </View>
       ) : null}

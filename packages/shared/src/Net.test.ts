@@ -1,4 +1,5 @@
 import * as NodeNet from "node:net";
+import * as NodeOS from "node:os";
 
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -44,10 +45,14 @@ const openServer = (host?: string): Effect.Effect<NodeNet.Server, NetService.Net
     return closeServer(server);
   });
 
+const ownIpv4 = Object.values(NodeOS.networkInterfaces())
+  .flatMap((entries) => entries ?? [])
+  .find((entry) => entry.family === "IPv4" && !entry.internal)?.address;
+
 it.layer(NetService.layer)("NetService", (it) => {
   describe("Net helpers", () => {
-    it.effect.each(["EAFNOSUPPORT", "EADDRNOTAVAIL"])(
-      "keeps ports available when IPv6 binds fail with %s",
+    it.effect.each(["EAFNOSUPPORT"])(
+      "keeps optional IPv6 probes available on %s while failing explicit bind hosts",
       (code) =>
         Effect.gen(function* () {
           const net = yield* NetService.NetService;
@@ -58,7 +63,12 @@ it.layer(NetService.layer)("NetService", (it) => {
             ...args
           ) {
             const [options] = args;
-            if (options?.host === "::1" || options?.host === "::") {
+            if (
+              options?.host === "::1" ||
+              options?.host === "::" ||
+              options?.host === "192.0.2.123" ||
+              options?.host === "2001:db8::1"
+            ) {
               process.nextTick(() => this.emit("error", Object.assign(new Error(code), { code })));
               return this;
             }
@@ -67,6 +77,14 @@ it.layer(NetService.layer)("NetService", (it) => {
           try {
             assert.equal(yield* net.isPortAvailableOnLoopback(port), true);
             assert.equal(yield* net.canListenOnHost(port, "::"), true);
+            for (const host of ["192.0.2.123", "2001:db8::1"]) {
+              assert.equal(yield* net.canListenOnHost(port, host), false);
+              const error = yield* net.probeListenOnHost(port, host).pipe(Effect.flip);
+              assert.deepStrictEqual(
+                [error._tag, error.host, error.code],
+                ["NetListenError", host, code],
+              );
+            }
           } finally {
             spy.mockRestore();
           }
@@ -99,9 +117,41 @@ it.layer(NetService.layer)("NetService", (it) => {
             const resolved = yield* net.findAvailablePort(preferred);
             assert.ok(resolved > 0);
             assert.notEqual(resolved, preferred);
+            assert.notEqual(yield* net.findAvailablePort(preferred, ownIpv4), preferred);
           }),
         closeServer,
       ),
+    );
+
+    it.each([
+      ["[::1]", "::1"],
+      [" [::] ", "::"],
+      ["[fe80::1%eth0]", "fe80::1%eth0"],
+      ["[not-an-ip]", "[not-an-ip]"],
+      ["[127.0.0.1]", "[127.0.0.1]"],
+      ["[fe80::1%]", "[fe80::1%]"],
+      ["example.com.", "example.com."],
+    ])("unwrapBracketedIpv6Host(%j) is %j", (input, expected) => {
+      assert.equal(NetService.unwrapBracketedIpv6Host(input), expected);
+    });
+
+    it.effect("binds a bracketed IPv6 loopback literal instead of resolving it through DNS", () =>
+      Effect.gen(function* () {
+        const net = yield* NetService.NetService;
+        const listen = vi.spyOn(NodeNet.Server.prototype, "listen");
+        try {
+          yield* net.probeListenOnHost(0, "[::1]");
+          yield* Effect.ignore(net.reserveLoopbackPort("[::1]"));
+          const hosts = listen.mock.calls.map(([options, host]) =>
+            typeof options === "object" && options !== null && "host" in options
+              ? options.host
+              : host,
+          );
+          assert.deepStrictEqual(hosts, ["::1", "::1"]);
+        } finally {
+          listen.mockRestore();
+        }
+      }),
     );
   });
 });
