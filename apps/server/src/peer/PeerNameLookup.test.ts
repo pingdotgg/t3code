@@ -6,6 +6,7 @@ import type * as NodeNet from "node:net";
 
 import { expect, it, vi } from "@effect/vitest";
 
+import * as SpawnWorker from "../process/SpawnWorker.ts";
 import * as PeerNameLookup from "./PeerNameLookup.ts";
 
 const LOOPBACK = [{ address: "127.0.0.1", family: 4 }];
@@ -258,6 +259,29 @@ it("starts the Windows worker process off the server's thread, first and after a
     resolver.close();
     spawn.mockRestore();
     NodeModule.syncBuiltinESMExports();
+  }
+});
+
+it("answers from a running Windows worker while another launch is held in process creation", async () => {
+  const resolver = PeerNameLookup.makeWorkerResolver({
+    executable: process.execPath,
+    isExecutable: false,
+    environment: process.env,
+    platform: "win32",
+  });
+  let held: ReturnType<typeof SpawnWorker.spawnPiped> | undefined;
+  try {
+    expect(await resolver.lookup("localhost", { all: true })).not.toEqual([]);
+    // A launcher thread waits for the lock as it would for a slow CreateProcess of its own.
+    Atomics.store(SpawnWorker.windowsSpawnLock, 0, -1);
+    held = SpawnWorker.spawnPiped(process.execPath, ["-e", ""], {});
+    expect(await resolver.lookup("localhost", { all: true })).not.toEqual([]);
+    expect(held.pid).toBeUndefined();
+  } finally {
+    Atomics.store(SpawnWorker.windowsSpawnLock, 0, 0);
+    Atomics.notify(SpawnWorker.windowsSpawnLock, 0);
+    resolver.close();
+    held?.kill();
   }
 });
 

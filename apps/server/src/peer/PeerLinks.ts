@@ -297,10 +297,13 @@ const make = Effect.gen(function* () {
       Effect.provideService(HttpClient.HttpClient, peerHttpClient),
     );
 
-  // The lookup worker's start is this machine's delay, not the peer's: a probe it held up
-  // gets that time back, so a peer that answers is not reported as unreachable.
-  const probeDeadline = (timeout: Duration.Duration) =>
+  // The lookup worker's start is this machine's delay, not the peer's: a probe of a name it
+  // held up gets that time back, so a peer that answers is not reported as unreachable.
+  const probeDeadline = (timeout: Duration.Duration, origins: ReadonlyArray<string>) =>
     Effect.suspend(() => {
+      if (!origins.some((origin) => PeerNameLookup.isName(new URL(origin).hostname))) {
+        return Effect.sleep(timeout);
+      }
       const extend = (counted: number, allowance: number): Effect.Effect<void> =>
         Effect.suspend(() => {
           const more = Math.min(peerNames.startingMillis() - counted, allowance);
@@ -324,7 +327,9 @@ const make = Effect.gen(function* () {
         while: (error) => certificateErrorCode(error) === undefined,
       }),
       Effect.raceFirst(
-        probeDeadline(timeout).pipe(Effect.andThen(Effect.fail(new Cause.TimeoutError()))),
+        probeDeadline(timeout, [origin]).pipe(
+          Effect.andThen(Effect.fail(new Cause.TimeoutError())),
+        ),
       ),
       // No cause: a decode error can carry the response body to the client.
       Effect.mapError((error) => probeFailure(origin, error, timeout)),
@@ -688,7 +693,7 @@ const make = Effect.gen(function* () {
     ).pipe(
       Effect.asSome,
       Effect.orElseSucceed(Option.none),
-      Effect.raceFirst(Effect.as(probeDeadline(LIST_PROBE_TIMEOUT), Option.none())),
+      Effect.raceFirst(Effect.as(probeDeadline(LIST_PROBE_TIMEOUT, link.urls), Option.none())),
     );
     if (Option.isNone(answered)) return { ...link, status: "unreachable" };
     return { ...(yield* withLabel(link, answered.value.label)), status: "reachable" };

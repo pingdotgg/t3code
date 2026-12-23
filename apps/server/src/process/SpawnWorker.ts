@@ -66,7 +66,8 @@ type FromWorker =
 // Windows makes a child's stdio pipes inheritable for the length of its CreateProcess, so a child
 // another worker launches meanwhile inherits them and holds the first child's output open. Every
 // pool's workers take this lock around spawn(); it holds the owning worker's threadId.
-const windowsSpawnLock = new Int32Array(new SharedArrayBuffer(4));
+// Exported for tests, which hold it to stand in for a slow CreateProcess.
+export const windowsSpawnLock = new Int32Array(new SharedArrayBuffer(4));
 
 const workerSource = rawAsset("process/spawn.raw.cjs");
 
@@ -445,18 +446,15 @@ class SpawnWorkerPool {
   }
 }
 
-let sharedPool: SpawnWorkerPool | undefined;
+type SpawnPipedOptions = Omit<NodeChildProcess.SpawnOptions, "stdio">;
 
-/** A piped `child_process.spawn` for Windows launches outside Effect's spawner. */
-export const spawnPiped = (
+const spawnPipedOn = (
+  pool: SpawnWorkerPool,
   command: string,
   args: ReadonlyArray<string>,
-  options: Omit<NodeChildProcess.SpawnOptions, "stdio">,
+  options: SpawnPipedOptions,
 ) => {
-  const child = (sharedPool ??= new SpawnWorkerPool("win32")).spawn(command, args, {
-    ...options,
-    stdio: ["pipe", "pipe", "pipe"],
-  });
+  const child = pool.spawn(command, args, { ...options, stdio: ["pipe", "pipe", "pipe"] });
   // Windows has no process groups: ending only the CLI leaves its background shells running.
   child.killsTree = true;
   return child as WorkerChild & {
@@ -464,6 +462,26 @@ export const spawnPiped = (
     readonly stdout: NodeStream.Readable;
     readonly stderr: NodeStream.Readable;
   };
+};
+
+let sharedPool: SpawnWorkerPool | undefined;
+
+/** A piped `child_process.spawn` for Windows launches outside Effect's spawner. */
+export const spawnPiped = (
+  command: string,
+  args: ReadonlyArray<string>,
+  options: SpawnPipedOptions,
+) => spawnPipedOn((sharedPool ??= new SpawnWorkerPool("win32")), command, args, options);
+
+/**
+ * A `spawnPiped` with launcher threads of its own. A launcher relays its children's pipes and
+ * cannot while it is inside CreateProcess, so a long-lived child whose pipes must not wait
+ * behind other launches is started here. Its launches still take the Windows spawn lock.
+ */
+export const makeSpawnPiped = () => {
+  const pool = new SpawnWorkerPool("win32");
+  return (command: string, args: ReadonlyArray<string>, options: SpawnPipedOptions) =>
+    spawnPipedOn(pool, command, args, options);
 };
 
 export const layer = Layer.unwrap(

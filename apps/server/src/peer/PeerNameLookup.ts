@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- the lookup worker process is an external runtime boundary.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeDns from "node:dns";
-import type * as NodeNet from "node:net";
+import * as NodeNet from "node:net";
 import * as NodeReadline from "node:readline";
 import * as NodeURL from "node:url";
 
@@ -51,7 +51,9 @@ const workerThreadsForPlatform = (platform: NodeJS.Platform): number =>
 export const WORKER_CONCURRENT = DEFAULT_WORKER_THREADS / 2;
 
 interface RunningWorker {
-  readonly process: NodeChildProcess.ChildProcess | ReturnType<typeof SpawnWorker.spawnPiped>;
+  readonly process:
+    | NodeChildProcess.ChildProcess
+    | ReturnType<ReturnType<typeof SpawnWorker.makeSpawnPiped>>;
   /** Settles once the process exists or could not be made; unset when the start did not wait. */
   starting: Promise<void> | undefined;
   readonly asked: Map<
@@ -83,6 +85,8 @@ export const makeWorkerResolver = (host: {
   const entry = NodeURL.fileURLToPath(
     new URL(import.meta.url.endsWith(".ts") ? "../bin.ts" : "./bin.mjs", import.meta.url),
   );
+  // The worker's launcher thread relays every lookup, so no other launch may hold it.
+  const spawnOnWindows = SpawnWorker.makeSpawnPiped();
   let worker: RunningWorker | undefined;
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
   // Without a worker, names resolve in this process, as they did before there was one.
@@ -126,7 +130,7 @@ export const makeWorkerResolver = (host: {
     }
     // CreateProcess holds the thread that calls it, for seconds on a busy machine, so a
     // launcher thread makes the call and this one goes on serving clients.
-    const child = SpawnWorker.spawnPiped(host.executable, args, { windowsHide: true, env });
+    const child = spawnOnWindows(host.executable, args, { windowsHide: true, env });
     // The worker starts nothing of its own, so ending it needs no taskkill.
     child.killsTree = false;
     child.stderr.resume();
@@ -207,6 +211,10 @@ export const makeWorkerResolver = (host: {
 
   return { lookup, concurrent, ready, close, pid: () => worker?.process.pid };
 };
+
+/** Whether a connection to `hostname`, as a URL gives it, looks the name up. */
+export const isName = (hostname: string) =>
+  NodeNet.isIP(hostname.startsWith("[") ? hostname.slice(1, -1) : hostname) === 0;
 
 type Waiter = (
   error: NodeJS.ErrnoException | null,
