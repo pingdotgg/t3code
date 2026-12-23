@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Schema, SchemaTransformation } from "effect";
 import { NonNegativeInt, PositiveInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { BROWSER_PROFILE_MAX_COUNT, BrowserProfile, BrowserProfileId } from "./browserProfile.ts";
 
@@ -7,11 +7,32 @@ import { BROWSER_PROFILE_MAX_COUNT, BrowserProfile, BrowserProfileId } from "./b
  * and every URL accepted under the old limit of 2,048 still fits.
  */
 export const PREVIEW_URL_MAX_LENGTH = 20_480;
+/** Older clients and servers refuse a longer URL, and with it the whole list or event it is in. */
+export const PREVIEW_LEGACY_URL_MAX_LENGTH = 2_048;
 export const CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS = 32;
 
 const Url = TrimmedNonEmptyString.check(Schema.isMaxLength(PREVIEW_URL_MAX_LENGTH));
 
-export const ConfiguredLocalServerUrls = Schema.Array(Url).check(
+const LocalServerUrl = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(PREVIEW_LEGACY_URL_MAX_LENGTH),
+);
+
+const FullUrl = { fullUrl: Schema.optionalKey(Url) };
+/** Writes a URL past the old cap with `url` cut to that cap and the whole URL in `fullUrl`. */
+const fullUrlTransformation = <T extends { readonly url: string }>() =>
+  SchemaTransformation.transform<T, T & { readonly fullUrl?: string }>({
+    decode: (value) => (value.fullUrl === undefined ? value : { ...value, url: value.fullUrl }),
+    encode: (value) =>
+      value.url.length > PREVIEW_LEGACY_URL_MAX_LENGTH
+        ? {
+            ...value,
+            url: value.url.slice(0, PREVIEW_LEGACY_URL_MAX_LENGTH),
+            fullUrl: value.url,
+          }
+        : value,
+  });
+
+export const ConfiguredLocalServerUrls = Schema.Array(LocalServerUrl).check(
   Schema.isMaxLength(CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS),
 );
 export const PREVIEW_TITLE_MAX_LENGTH = 512;
@@ -144,23 +165,27 @@ export const DEFAULT_PREVIEW_APPEARANCE: PreviewAppearancePreference = "system";
 
 const PreviewFileDownload = Schema.Struct({ id: Schema.String, fileName: Schema.String });
 
+const Loading = Schema.TaggedStruct("Loading", { url: Url, title: Title });
+const Success = Schema.TaggedStruct("Success", { url: Url, title: Title });
+const LoadFailed = Schema.TaggedStruct("LoadFailed", {
+  url: Url,
+  title: Title,
+  code: Schema.Int,
+  description: Schema.String,
+  download: Schema.optional(PreviewFileDownload),
+});
+
 export const PreviewNavStatus = Schema.Union([
   Schema.TaggedStruct("Idle", {}),
-  Schema.TaggedStruct("Loading", {
-    url: Url,
-    title: Title,
-  }),
-  Schema.TaggedStruct("Success", {
-    url: Url,
-    title: Title,
-  }),
-  Schema.TaggedStruct("LoadFailed", {
-    url: Url,
-    title: Title,
-    code: Schema.Int,
-    description: Schema.String,
-    download: Schema.optional(PreviewFileDownload),
-  }),
+  Schema.Struct({ ...Loading.fields, ...FullUrl }).pipe(
+    Schema.decodeTo(Loading, fullUrlTransformation<typeof Loading.Encoded>()),
+  ),
+  Schema.Struct({ ...Success.fields, ...FullUrl }).pipe(
+    Schema.decodeTo(Success, fullUrlTransformation<typeof Success.Encoded>()),
+  ),
+  Schema.Struct({ ...LoadFailed.fields, ...FullUrl }).pipe(
+    Schema.decodeTo(LoadFailed, fullUrlTransformation<typeof LoadFailed.Encoded>()),
+  ),
 ]);
 export type PreviewNavStatus = typeof PreviewNavStatus.Type;
 
@@ -309,7 +334,7 @@ const PreviewResizedEvent = Schema.Struct({
   ),
 });
 
-const PreviewFailedEvent = Schema.Struct({
+const FailedEvent = Schema.Struct({
   ...PreviewEventBaseSchema.fields,
   type: Schema.Literal("failed"),
   url: Url,
@@ -321,6 +346,9 @@ const PreviewFailedEvent = Schema.Struct({
   canGoBack: Schema.optional(Schema.Boolean),
   canGoForward: Schema.optional(Schema.Boolean),
 });
+const PreviewFailedEvent = Schema.Struct({ ...FailedEvent.fields, ...FullUrl }).pipe(
+  Schema.decodeTo(FailedEvent, fullUrlTransformation<typeof FailedEvent.Encoded>()),
+);
 
 const PreviewClosedEvent = Schema.Struct({
   ...PreviewEventBaseSchema.fields,
@@ -341,7 +369,7 @@ const LocalServerPort = Schema.Int.check(Schema.isGreaterThan(0)).check(Schema.i
 export const DiscoveredLocalServer = Schema.Struct({
   host: TrimmedNonEmptyString,
   port: LocalServerPort,
-  url: Url,
+  url: LocalServerUrl,
   processName: Schema.NullOr(TrimmedNonEmptyString),
   pid: Schema.NullOr(Schema.Int.check(Schema.isGreaterThan(0))),
   terminal: Schema.NullOr(

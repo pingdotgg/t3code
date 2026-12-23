@@ -2,7 +2,7 @@ import * as NodeWorkerThreads from "node:worker_threads";
 
 import {
   CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS,
-  PREVIEW_URL_MAX_LENGTH,
+  PREVIEW_LEGACY_URL_MAX_LENGTH,
   PreviewStopLocalServerError,
   ThreadId,
   type DiscoveredLocalServer,
@@ -261,14 +261,14 @@ const normalizeConfiguredUrls = (urls: ReadonlyArray<string>): ReadonlyArray<str
   ...new Set(
     urls
       .slice(0, CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS)
-      .filter((raw) => raw.length <= PREVIEW_URL_MAX_LENGTH)
+      .filter((raw) => raw.length <= PREVIEW_LEGACY_URL_MAX_LENGTH)
       .map(parseConfiguredUrl)
-      .filter((url): url is URL => url !== null && url.href.length <= PREVIEW_URL_MAX_LENGTH)
+      .filter((url): url is URL => url !== null && url.href.length <= PREVIEW_LEGACY_URL_MAX_LENGTH)
       .map((url) => {
         if (url.hostname === "0.0.0.0") url.hostname = "localhost";
         return url.href;
       })
-      .filter((url) => url.length <= PREVIEW_URL_MAX_LENGTH),
+      .filter((url) => url.length <= PREVIEW_LEGACY_URL_MAX_LENGTH),
   ),
 ];
 

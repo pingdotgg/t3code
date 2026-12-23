@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
-import { PreviewNavStatus } from "./preview.ts";
+import { PREVIEW_LEGACY_URL_MAX_LENGTH, PreviewNavStatus } from "./preview.ts";
 import {
   PreviewAutomationEvaluateInput,
   PreviewAutomationNavigateInput,
@@ -12,6 +12,7 @@ import {
 const decodeOpenInput = Schema.decodeSync(PreviewAutomationOpenInput);
 const decodeNavigateInput = Schema.decodeSync(PreviewAutomationNavigateInput);
 const decodeNavStatus = Schema.decodeSync(PreviewNavStatus);
+const encodeNavStatus = Schema.encodeSync(PreviewNavStatus);
 
 describe("PreviewAutomationEvaluateInput", () => {
   const decode = Schema.decodeUnknownExit(PreviewAutomationEvaluateInput);
@@ -44,5 +45,16 @@ describe("preview URLs over 2,048 characters", () => {
   it("are reported once loaded", () => {
     const status = { _tag: "Success", url, title: "New issue" } as const;
     expect(decodeNavStatus(status)).toEqual(status);
+  });
+
+  it("stay readable for clients that refuse a longer URL", () => {
+    const status = { _tag: "Success", url, title: "New issue" } as const;
+    const encoded = encodeNavStatus(status);
+    expect(encoded).toEqual({
+      ...status,
+      url: url.slice(0, PREVIEW_LEGACY_URL_MAX_LENGTH),
+      fullUrl: url,
+    });
+    expect(decodeNavStatus(encoded)).toEqual(status);
   });
 });
