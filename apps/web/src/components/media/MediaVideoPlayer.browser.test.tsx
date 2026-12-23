@@ -84,11 +84,8 @@ describe("MediaVideoPlayer", () => {
     await using screen = await render(
       <MediaVideoPlayer src={undecodableVideoUrl} label="clip" preload="metadata" />,
     );
-    await vi.waitFor(() => {
-      const video = screen.container.querySelector("video");
-      expect(video?.readyState ?? 0).toBeGreaterThanOrEqual(HTMLMediaElement.HAVE_METADATA);
-    });
-
-    await expect.element(screen.getByRole("alert")).toHaveTextContent("Video unavailable");
+    await expect
+      .element(screen.getByRole("alert"))
+      .toMatchTextContent("Video unavailable · clip · This video's codec can't be played here");
   });
 });

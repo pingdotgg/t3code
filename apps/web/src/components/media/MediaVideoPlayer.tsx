@@ -7,6 +7,7 @@ import { useState, type CSSProperties } from "react";
 import { observeIntersection } from "../../lib/observeIntersection";
 import { cn } from "../../lib/utils";
 import { prepareVideoFirstFrame } from "../../lib/videoFirstFrame";
+import { hasVideoTrack } from "../../lib/videoTrackProbe";
 import { Button } from "../ui/button";
 import { OpenMediaLink } from "./OpenMediaLink";
 import { MediaActions, type MediaActionSource } from "./MediaActions";
@@ -54,13 +55,17 @@ export function MediaVideoPlayer({
     revision: string | null;
   } | null>(null);
   const [playing, setPlaying] = useState(false);
-  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ src: string; undecodable: boolean } | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [preloadedSrc, setPreloadedSrc] = useState<string | null>(null);
   const src = playbackSource?.src ?? latestSrc;
   const sourceRevision = playbackSource === null ? revision : playbackSource.revision;
-  const failed = src !== null ? failedSrc === src : sourceFailed;
+  const failed = src !== null ? failure?.src === src : sourceFailed;
+  const failureDetail =
+    failure?.undecodable && failure.src === src
+      ? gt`This video's codec can't be played here`
+      : unavailableDetail;
   const preloaded = preloadedSrc === src || typeof IntersectionObserver === "undefined";
 
   // Re-signing must not reload a loaded source. Changed files load once playback pauses.
@@ -123,10 +128,10 @@ export function MediaVideoPlayer({
     });
     if (AsyncResult.isSuccess(result)) {
       setPlaybackSource(null);
-      setFailedSrc(null);
+      setFailure(null);
       setLoadAttempt((current) => current + 1);
-    } else {
-      setFailedSrc(src);
+    } else if (src !== null) {
+      setFailure({ src, undecodable: false });
     }
     setRetrying(false);
   };
@@ -148,7 +153,7 @@ export function MediaVideoPlayer({
         >
           <span data-thread-find-ignore className="inline-flex items-center gap-1.5">
             <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
-            {[gt`Video unavailable`, label, unavailableDetail].filter(Boolean).join(" · ")}
+            {[gt`Video unavailable`, label, failureDetail].filter(Boolean).join(" · ")}
           </span>
           <span className="flex flex-wrap items-center justify-center gap-2">
             {latestSrc !== null || onRetry ? (
@@ -184,7 +189,15 @@ export function MediaVideoPlayer({
           )}
           style={style}
           onLoadedMetadata={(event) => {
-            prepareVideoFirstFrame(event.currentTarget);
+            const video = event.currentTarget;
+            prepareVideoFirstFrame(video);
+            if (video.videoWidth === 0) {
+              void hasVideoTrack(src).then((undecodable) => {
+                if (undecodable && video.isConnected && video.videoWidth === 0) {
+                  setFailure({ src, undecodable });
+                }
+              });
+            }
             if (sourceRevision !== null) setPlaybackSource({ src, revision: sourceRevision });
           }}
           onPlay={() => {
@@ -196,7 +209,7 @@ export function MediaVideoPlayer({
           onError={() => {
             setPlaying(false);
             setPlaybackSource(null);
-            if (latestSrc === null || src === latestSrc) setFailedSrc(src);
+            if (latestSrc === null || src === latestSrc) setFailure({ src, undecodable: false });
           }}
         />
       ) : (
