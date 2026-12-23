@@ -70,15 +70,17 @@ describe("tokenizeCliArgs", () => {
   it("unescapes backslashes in quoted Windows text that is not a path", () => {
     const flag = "--append-system-prompt";
     for (const [quoted, value] of [
-      [
-        String.raw`"Use regex=\\d+\$ for trailing digits"`,
-        String.raw`Use regex=\d+$ for trailing digits`,
-      ],
-      [String.raw`"Use regex=\\d+\w"`, String.raw`Use regex=\d+\w`],
-      [String.raw`"\\d+\w"`, String.raw`\d+\w`],
-      [String.raw`"\\d\$"`, String.raw`\d$`],
+      [String.raw`"Use regex=\\d+\$"`, String.raw`Use regex=\d+$`],
+      [String.raw`"regex=\\bTODO\b matches"`, String.raw`regex=\bTODO\b matches`],
+      [String.raw`"\\bTODO\b matches"`, String.raw`\bTODO\b matches`],
     ]) {
-      expect(tokenizeCliArgs(`${flag} ${quoted}`, "win32")).toEqual([flag, value]);
+      expect(tokenizeCliArgs(`--add-dir C:\\a ${flag} ${quoted}`, "win32")).toEqual([
+        "--add-dir",
+        String.raw`C:\a`,
+        flag,
+        value,
+      ]);
+      expect(tokenizeCliArgs(`${flag}=${quoted}`, "win32")).toEqual([`${flag}=${value}`]);
     }
   });
 });

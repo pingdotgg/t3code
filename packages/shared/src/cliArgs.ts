@@ -11,20 +11,34 @@ export interface ParseCliArgsOptions {
   readonly valueFlags?: readonly string[];
 }
 
+// Claude, Codex and Pi flags whose value is a path. Other values can be free text,
+// where a regex such as `\\bTODO\b` looks the same as a network share.
+const pathFlags = [
+  "--add-dir",
+  "--agent-dir",
+  "--agents",
+  "--append-system-prompt-file",
+  "--cloud-skills-snapshot",
+  "--debug-file",
+  "--extension",
+  "-e",
+  "--mcp-config",
+  "--plugin-dir",
+  "--prompt-template",
+  "--session-dir",
+  "--settings",
+  "--skill",
+  "--system-prompt-file",
+  "--theme",
+  "--ws-shared-secret-file",
+  "--ws-token-file",
+];
+
 // Inside double quotes `\\` is normally an escaped backslash. Windows UNC
 // (`\\server\share`), extended-length (`\\?\C:\`), and device (`\\.\COM1`)
-// values start with two literal backslashes. Require a possible server name and
-// a non-empty segment, not an escape, so text such as `\\d+\w` or `\\d\$` is unchanged.
-const quotedWindowsPathPrefix = /^\\\\(?:\?|[\p{L}\p{N}_.$@-]+)\\[^\\\s"'$`]/u;
-
-function startsQuotedWindowsPath(input: string, index: number, current: string): boolean {
-  if (input[index + 1] !== "\\") return false;
-  // Rejects most text without rescanning a long token.
-  if (input[index - 1] !== '"' && input[index - 1] !== "=") return false;
-  if (!quotedWindowsPathPrefix.test(input.slice(index))) return false;
-  // An equals sign after whitespace is prose, not `--flag=` or `key=`.
-  return current === "" || (current.endsWith("=") && !/\s/u.test(current));
-}
+// paths start with two literal backslashes. Require a non-empty segment after
+// the separator so an escaped path such as `\\\\server\\share` is unchanged.
+const quotedWindowsPathPrefix = /^\\\\[^\\\s"']+\\[^\\\s"']/u;
 
 export function tokenizeCliArgs(
   args?: string,
@@ -37,6 +51,7 @@ export function tokenizeCliArgs(
   let current = "";
   let quote: "'" | '"' | undefined;
   let quoted = false;
+  let lastFlag = "";
 
   for (let index = 0; index < input.length; index++) {
     const char = input[index];
@@ -48,7 +63,12 @@ export function tokenizeCliArgs(
         quoted = true;
       } else if (char === "\\" && quote === '"') {
         const next = input[index + 1];
-        if (platform === "win32" && startsQuotedWindowsPath(input, index, current)) {
+        if (
+          platform === "win32" &&
+          next === "\\" &&
+          pathFlags.some((flag) => (current === "" ? lastFlag === flag : current === `${flag}=`)) &&
+          quotedWindowsPathPrefix.test(input.slice(index))
+        ) {
           current += "\\\\";
           index++;
         } else if (next !== undefined && ['"', "\\", "$", "`"].includes(next)) {
@@ -69,6 +89,7 @@ export function tokenizeCliArgs(
     } else if (/[ \t\n\r\f\v]/.test(char)) {
       if (current || quoted) {
         tokens.push(current);
+        if (current.startsWith("-")) lastFlag = current;
         current = "";
         quoted = false;
       }
