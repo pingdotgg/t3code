@@ -444,6 +444,7 @@ interface RepositoryBatch {
   readonly errors: ReadonlyArray<PullRequestListProjectError>;
   readonly truncated: boolean;
   readonly thinned?: boolean | undefined;
+  readonly refillFailed?: boolean;
   readonly nextCursor: string | null;
 }
 
@@ -1943,7 +1944,7 @@ const make = Effect.gen(function* () {
           Effect.flatMap((next) =>
             // A slice that failed keeps the cursor before it, so the reader can try again.
             next.errors.length > 0
-              ? Effect.succeed({ ...batch, errors: next.errors })
+              ? Effect.succeed({ ...batch, errors: next.errors, refillFailed: true })
               : fill({ ...next, entries: [...batch.entries, ...next.entries] }, reads + 1),
           ),
         );
@@ -2215,10 +2216,7 @@ const make = Effect.gen(function* () {
       errors: [...unreadable, ...batches.flatMap((batch) => batch.errors)],
       truncated: batches.some((batch) => batch.truncated) || Object.keys(nextCursors).length > 0,
       nextCursors,
-      // Only a page that was already read has `thinned`, so its error is from the refill.
-      ...(batches.some((batch) => batch.thinned === true && batch.errors.length > 0)
-        ? { [refillFailed]: true }
-        : {}),
+      ...(batches.some((batch) => batch.refillFailed) ? { [refillFailed]: true } : {}),
     };
   });
 
