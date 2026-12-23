@@ -20055,6 +20055,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
+  // The caller holds the thread's own lock; this takes the locks of the threads the command cascades to.
+  const dispatchCascade = (
+    command: Extract<
+      DispatchCommand,
+      { readonly type: "thread.delete" | "thread.archive" | "thread.unarchive" }
+    >,
+  ) =>
+    (command.type === "thread.delete"
+      ? liveDeletionCascadeIds(command.threadId)
+      : liveSideChatIds(command.threadId)
+    ).pipe(
+      Effect.flatMap((cascadeIds) =>
+        // reduceRight takes the first id's lock first, so ancestors lock before descendants.
+        cascadeIds.reduceRight(
+          (locked, cascadeId) => threadDispatch.withLock(cascadeId, locked),
+          dispatchWithReceiptEffect(command, cascadeIds),
+        ),
+      ),
+    );
+
   // dispatchCommandWithReceipt owns the dispatch span; this wrapper selects the thread locks.
   const dispatchWithReceipt = Effect.fnUntraced(function* (command: DispatchCommand) {
     // The latest stable run is the one with a checkpoint. Wait for a just-completed run's capture,
@@ -20106,21 +20126,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.type === "thread.archive" ||
       command.type === "thread.unarchive"
     ) {
-      const cascade = threadDispatch.withLock(
-        command.threadId,
-        (command.type === "thread.delete"
-          ? liveDeletionCascadeIds(command.threadId)
-          : liveSideChatIds(command.threadId)
-        ).pipe(
-          Effect.flatMap((cascadeIds) =>
-            // reduceRight takes the first id's lock first, so ancestors lock before descendants.
-            cascadeIds.reduceRight(
-              (locked, cascadeId) => threadDispatch.withLock(cascadeId, locked),
-              dispatchWithReceiptEffect(command, cascadeIds),
-            ),
-          ),
-        ),
-      );
+      const cascade = threadDispatch.withLock(command.threadId, dispatchCascade(command));
       return yield* command.type === "thread.delete"
         ? threadDispatch.withDeletionLock(cascade)
         : cascade;
@@ -21018,24 +21024,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           if (thread.archivedAt !== null) return "superseded" as const;
           // Unlike settle, thread.archive accepts a busy thread and cancels its work.
           const { runs } = yield* projectionStore
-            .getThreadRecords(input.threadId, ["runs"])
+            .getThreadRecords(input.threadId, ["runs"], {
+              runStatuses: ["preparing", "starting", "running", "waiting"],
+              includeLatestRun: true,
+            })
             .pipe(
               Effect.mapError(
                 (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
               ),
             );
-          const expected = runs.find((run) => run.id === input.expectedLatestRunId);
-          if (
-            expected === undefined ||
-            runs.some((run) => isActiveRun(run) || run.ordinal > expected.ordinal)
-          ) {
+          // The latest run plus any active one, so an idle, unchanged thread has only the expected run.
+          if (runs.some((run) => isActiveRun(run) || run.id !== input.expectedLatestRunId)) {
             return yield* new OrchestratorDispatchError({
               commandId: input.commandId,
               commandType: "thread.archive",
               cause: "The thread received more work before archival.",
             });
           }
-          yield* dispatchWithReceiptEffect({
+          yield* dispatchCascade({
             type: "thread.archive",
             commandId: input.commandId,
             threadId: input.threadId,
