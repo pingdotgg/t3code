@@ -1,11 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
+import { languageSearchTerms } from "@t3tools/client-runtime/locales";
 import { msg, type Msg } from "gt-i18n";
 import { useMemo, useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
-import { useMessages, type MessageResolver } from "../../i18n/messages.ts";
+import { SUPPORTED_LOCALES, useMessages, type MessageResolver } from "../../i18n/messages.ts";
 import {
   NAVIGATION_TAB_SETTINGS_LABELS,
   overflowNavigationTabs,
@@ -110,6 +111,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "ScheduledTask":
       return "scheduled-tasks";
     case "Tools":
+    case "McpServer":
+    case "McpServerVariable":
       return "tools";
     case "HomeWidgets":
       return "home-widgets";
@@ -236,6 +239,7 @@ function settingsSections(input: {
           terms: [
             msg({ context: "settings search keyword" })`language`,
             msg({ context: "settings search keyword" })`locale`,
+            ...languageSearchTerms(SUPPORTED_LOCALES),
             msg({ context: "settings search keyword" })`project grouping`,
             msg({ context: "settings search keyword" })`group projects`,
             msg({ context: "settings search keyword" })`organization`,
@@ -250,6 +254,8 @@ function settingsSections(input: {
           icon: "paintbrush",
           title: m(msg("Appearance")),
           terms: [
+            msg("Color scheme"),
+            msg("Themes"),
             msg({ context: "settings search keyword" })`show usage consumed`,
             msg({ context: "settings search keyword" })`usage limits`,
             msg({ context: "settings search keyword" })`usage bars`,
@@ -363,6 +369,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`dictation`,
             msg({ context: "settings search keyword" })`transcription`,
             msg({ context: "settings search keyword" })`transcription model`,
+            msg("Local model"),
             msg({ context: "settings search keyword" })`on-device`,
           ],
           open: openPage("Voice"),
@@ -526,6 +533,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`linked environments`,
             msg({ context: "settings search keyword" })`fast worktree checkout`,
             msg({ context: "settings search keyword" })`background compaction`,
+            msg("Delete old tool calls"),
           ],
           open: openPage("Labs"),
         },

@@ -251,6 +251,13 @@ it.layer(layerTest)("ThreadSearch", (it) => {
           ),
           details.join("\n"),
         );
+        // The few-hit branch must seek by thread ID even with a project filter.
+        assert.isTrue(
+          details.some(
+            (detail) => detail.startsWith("SEARCH threads ") && detail.includes("thread_id=?"),
+          ),
+          details.join("\n"),
+        );
         assert.isFalse(
           details.some((detail) => detail.includes("TEMP B-TREE")),
           details.join("\n"),
@@ -619,6 +626,12 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
             String.raw`Inspect [\_\_nested\_\_.py](https://example.test/Foo_(bar_(baz))) and [quoted-plan](https://example.test/double-hidden "say \"v2\"") now`,
           ),
           message(escaped, "heron-multiline-tail", "user", "Keep [c](https://x.dev/multi-kept\n)"),
+          message(
+            escaped,
+            "heron-prose",
+            "assistant",
+            "Edit \\_\\_prose\\_\\_.py and foo\\_bar\\_baz from C:\\Users\\me\\.t3\\shot.png per \\d+\\.\\d+ or `raw\\_span`\n\n```\nfenced\\_kept\n```",
+          ),
         ],
         projections.apply,
         { discard: true },
@@ -646,7 +659,7 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
       for (const [query, expectedSnippetPart] of [
         ["posts.$postId.tsx", "posts.$postId.tsx"],
         ["[[...slug]].tsx", "[[...slug]].tsx"],
-        ["esc.dev", String.raw`\[kept](https://esc.dev/x)`],
+        ["esc.dev", "[kept](https://esc.dev/x)"],
         ["retention", "[fix](retention)"],
         ["v1.2 #3", "v1.2 #3"],
         ["_badge_", "Open _badge_ now"],
@@ -655,6 +668,12 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
         ["_secondparagraph_", "_secondparagraph_"],
         ["__nested__.py", "Inspect __nested__.py and quoted-plan now"],
         ["multi-kept", "[c](https://x.dev/multi-kept )"],
+        [
+          "__prose__.py",
+          String.raw`Edit __prose__.py and foo_bar_baz from C:\Users\me\.t3\shot.png per \d+.\d+`,
+        ],
+        [String.raw`raw\_span`, String.raw`raw\_span fenced\_kept`],
+        [String.raw`fenced\_kept`, String.raw`fenced\_kept`],
       ] as const) {
         const hits = (yield* search.search({ query })).matches;
         assert.deepEqual(
@@ -679,6 +698,7 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
         "secondhidden",
         "bar_(baz)",
         "double-hidden",
+        "fenced_kept",
       ]) {
         assert.deepEqual((yield* search.search({ query: hidden })).matches, [], hidden);
       }

@@ -170,7 +170,8 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
         runtimeMode: "full-access",
         interactionMode: "default",
       });
-      const { task } = yield* service.upsert(input);
+      const createdFrom = { threadId: ThreadId.make("thread:scheduler") };
+      const { task } = yield* service.upsert({ ...input, createdFrom });
 
       const runPoll = (taskId: ScheduledTaskId = task.id) =>
         Effect.gen(function* () {
@@ -219,7 +220,8 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
       expect(listed?.lastRunQueued).toBe(true);
 
       // A steering task sends the waiting copy now instead of skipping or adding a second one.
-      yield* service.upsert({ ...input, sendMode: "auto" });
+      const { task: edited } = yield* service.upsert({ ...input, sendMode: "auto" });
+      expect(edited.createdFrom).toEqual(createdFrom);
       yield* TestClock.adjust("61 seconds");
       yield* runPoll();
       expect(sentNow).toHaveLength(1);
@@ -483,6 +485,25 @@ it.effect("a fixed-time slot missed while the server was off shows on the task",
 
     expect(yield* Ref.get(launches)).toBe(3);
     expect(recovered?.nextRunAt).toBe(DateTime.formatIso(DateTime.toUtc(at(9, 0, 6))));
+
+    // The slot was saved an hour's zone to the east, so its 09:00 is 08:00 here. The day still
+    // gets one run, at 09:00 here.
+    yield* sql`UPDATE scheduled_tasks SET next_run_at = ${DateTime.formatIso(DateTime.toUtc(at(8, 0, 6)))}`;
+    const pollAt = (time: DateTime.Zoned) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(DateTime.toEpochMillis(time));
+        return yield* withServer(
+          Effect.gen(function* () {
+            const service = yield* ScheduledTaskService.ScheduledTaskService;
+            yield* TestClock.adjust("6 seconds");
+            return (yield* service.list()).tasks[0]?.nextRunAt;
+          }),
+        );
+      });
+    expect(yield* pollAt(at(8, 0, 6))).toBe(DateTime.formatIso(DateTime.toUtc(at(9, 0, 6))));
+    expect(yield* Ref.get(launches)).toBe(3);
+    expect(yield* pollAt(at(9, 0, 6))).toBe(DateTime.formatIso(DateTime.toUtc(at(9, 0, 7))));
+    expect(yield* Ref.get(launches)).toBe(4);
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
