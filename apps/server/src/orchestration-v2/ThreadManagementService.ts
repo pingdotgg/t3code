@@ -80,7 +80,7 @@ import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { DispatchModeLimit, exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
-import { projectTurnItemForDetail } from "./WireProjection.ts";
+import { isToolOutputExpired, projectTurnItemForDetail } from "./WireProjection.ts";
 import {
   cancelledBeforeStart,
   carriesAwaitedWorkOf,
@@ -521,6 +521,7 @@ export interface ThreadManagementServiceShape {
   readonly listActiveSubagentThreadIds: Orchestrator.OrchestratorV2["Service"]["listActiveSubagentThreadIds"];
   readonly countThreads: Orchestrator.OrchestratorV2["Service"]["countThreads"];
   readonly listActiveShellIndex: Orchestrator.OrchestratorV2["Service"]["listActiveShellIndex"];
+  readonly listActiveThreadPage: Orchestrator.OrchestratorV2["Service"]["listActiveThreadPage"];
   readonly listOlderSettledThreads: Orchestrator.OrchestratorV2["Service"]["listOlderSettledThreads"];
   readonly readShellSnapshot: (
     options?: Pick<ShellSnapshotOptions, "location" | "familyOf" | "worktreePath" | "threadIds">,
@@ -2455,7 +2456,8 @@ const make = Effect.gen(function* () {
           item === null ? Effect.succeed(null) : commandOutput.withLiveOutput(item),
         ),
         Effect.map((item) => {
-          const detail = item === null ? null : projectTurnItemForDetail(item);
+          const detail =
+            item === null || isToolOutputExpired(item) ? null : projectTurnItemForDetail(item);
           observe?.("detail", detail === null ? [] : [detail]);
           return { item: detail };
         }),
@@ -2483,6 +2485,7 @@ const make = Effect.gen(function* () {
     listActiveSubagentThreadIds: orchestrator.listActiveSubagentThreadIds,
     countThreads: orchestrator.countThreads,
     listActiveShellIndex: orchestrator.listActiveShellIndex,
+    listActiveThreadPage: orchestrator.listActiveThreadPage,
     listOlderSettledThreads: orchestrator.listOlderSettledThreads,
     readShellSnapshot: orchestrator.readShellSnapshot,
     getThreadShell: orchestrator.getThreadShell,
