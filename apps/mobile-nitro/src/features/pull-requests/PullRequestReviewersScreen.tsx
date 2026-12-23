@@ -9,6 +9,7 @@ import {
   emptySelection,
   isSelected,
   selectionChanges,
+  toggleOnlySelection,
   toggleSelection,
 } from "@t3tools/client-runtime/pull-request-selection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -108,12 +109,12 @@ export function PullRequestReviewersScreen() {
   const queryError = loadError ?? view.searchError;
   const [draft, setDraft] = useState(emptySelection<PullRequestReviewerCandidate>);
 
-  const latest = useRef({ draft, known: [] as ReadonlyArray<PullRequestReviewerCandidate> });
+  const single = loaded?.multiple === false;
+  const known = [...(loaded?.candidates ?? []), ...(searched?.candidates ?? [])];
+
+  const latest = useRef({ draft, known });
   useLayoutEffect(() => {
-    latest.current = {
-      draft,
-      known: [...(loaded?.candidates ?? []), ...(searched?.candidates ?? [])],
-    };
+    latest.current = { draft, known };
   });
   // Picks are sent when the screen leaves the stack, however it is dismissed.
   useEffect(
@@ -230,7 +231,19 @@ export function PullRequestReviewersScreen() {
                     }
                     onPress={() =>
                       setDraft((current) =>
-                        toggleSelection(current, id, person, person.isRequested),
+                        single
+                          ? toggleOnlySelection(
+                              current,
+                              id,
+                              person,
+                              person.isRequested,
+                              known.map((entry) => ({
+                                key: `${entry.kind}:${entry.id}`,
+                                item: entry,
+                                hostSelected: entry.isRequested,
+                              })),
+                            )
+                          : toggleSelection(current, id, person, person.isRequested),
                       )
                     }
                   />
