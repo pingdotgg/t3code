@@ -6,21 +6,22 @@ import {
   EnvironmentId,
   MessageId,
   NodeId,
-  ORCHESTRATION_V2_WS_METHODS,
   ProjectId,
-  ProviderInstanceId,
-  ProviderDriverKind,
   ProviderSessionId,
   RunId,
   ThreadId,
   TurnItemId,
-  WS_METHODS,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2Command,
   type OrchestrationV2GetThreadProjectionInput,
   type OrchestrationV2ThreadLaunchInput,
   type OrchestrationV2ThreadProjection,
-  type ProjectMutation,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProjectMutation } from "@t3tools/contracts/project";
+import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -33,7 +34,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
-import { RpcClientError } from "effect/rpc";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as RpcClientError from "effect/rpc/RpcClientError";
 
 import {
   AVAILABLE_CONNECTION_STATE,
@@ -46,7 +48,9 @@ import { isLostTransportCause } from "../rpc/client.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFixtures.ts";
+import { isAtomCommandOutcomeUnknown } from "../state/runtime.ts";
 import {
+  confirmSideChatTurn,
   forkSideChat,
   interruptThreadTurn,
   promoteQueuedRun,
@@ -570,7 +574,15 @@ describe("V2 environment commands", () => {
       yield* TestClock.adjust("1 minute");
 
       expect(sendFiber.pollUnsafe()).toBeDefined();
-      expect((yield* Fiber.join(sendFiber))._tag).toBe("EnvironmentRpcUnavailableError");
+      const error = yield* Fiber.join(sendFiber);
+      expect(error._tag).toBe("EnvironmentRpcUnavailableError");
+      expect(isAtomCommandOutcomeUnknown(AsyncResult.fail(error))).toBe(true);
+      yield* SubscriptionRef.set(supervisor.session, Option.some(healthySession));
+      const confirmed = yield* confirmSideChatTurn({
+        threadId: v2ThreadId,
+        messageId: MessageId.make("message-unanswered"),
+      }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+      expect(confirmed).toBe(false);
       expect(commands.map((command) => command.commandId)).toEqual(["command-unanswered"]);
     }).pipe(Effect.provide(layerTestRandom)),
   );
@@ -635,6 +647,51 @@ describe("V2 environment commands", () => {
         "command-host-gone-false",
         "command-host-gone-true",
       ]);
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect("holds a message sent between two sessions for the next one, then gives it back", () =>
+    Effect.gen(function* () {
+      const commands: OrchestrationV2Command[] = [];
+      const left: string[] = [];
+      const supervisor = yield* makeSupervisor({ commands, projects: [] });
+      const nextSession = yield* SubscriptionRef.get(supervisor.session);
+      const send = (name: string) =>
+        startThreadTurn({
+          commandId: CommandId.make(name),
+          threadId: v2ThreadId,
+          message: {
+            messageId: MessageId.make(name),
+            role: "user",
+            text: "hello",
+            attachments: [],
+          },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          waitForSession: true,
+          onSent: () => left.push(name),
+        }).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.exit,
+          Effect.forkChild({ startImmediately: true }),
+        );
+
+      yield* SubscriptionRef.set(supervisor.session, Option.none());
+      const held = yield* send("held");
+      yield* TestClock.adjust("10 seconds");
+      expect(held.pollUnsafe()).toBeUndefined();
+      expect(left).toEqual([]);
+      yield* SubscriptionRef.set(supervisor.session, nextSession);
+      expect(Exit.isSuccess(yield* Fiber.join(held))).toBe(true);
+
+      yield* SubscriptionRef.set(supervisor.session, Option.none());
+      const returned = yield* send("returned");
+      yield* TestClock.adjust("15 seconds");
+      const exit = yield* Fiber.join(returned);
+      assert(Exit.isFailure(exit));
+      expect(Cause.squash(exit.cause)).toMatchObject({ _tag: "EnvironmentRpcUnavailableError" });
+      expect(left).toEqual(["held"]);
+      expect(commands.map((command) => command.commandId)).toEqual(["held"]);
     }).pipe(Effect.provide(layerTestRandom)),
   );
 

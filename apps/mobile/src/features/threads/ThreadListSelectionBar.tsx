@@ -1,5 +1,9 @@
 import type { MenuAction } from "@react-native-menu/menu";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import {
+  resolveThreadListSnoozeMenuSelection,
+  resolveThreadListSnoozePresets,
+} from "@t3tools/client-runtime/state/thread-list";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import {
   areAllVisibleThreadsSelected,
@@ -15,7 +19,7 @@ import {
   type BulkThreadActionsPlan,
   type ThreadSelectionState,
 } from "@t3tools/client-runtime/state/thread-selection";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import * as Haptics from "expo-haptics";
 import { part, plural, useGT, useMessages } from "gt-react-native";
@@ -42,10 +46,6 @@ import {
   type HardwareKeyboardCommand,
 } from "../keyboard/hardwareKeyboardCommands";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
-import {
-  resolveThreadListV2SnoozeMenuSelection,
-  resolveThreadListV2SnoozePresets,
-} from "./threadListV2";
 
 export interface BulkThreadListHandlers {
   readonly settleThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
@@ -203,7 +203,7 @@ export function useThreadListSelection(input: {
     snoozeEnvironmentId === undefined
       ? EMPTY_PRESETS
       : (input.resolvedSnoozePresets.get(snoozeEnvironmentId) ??
-        resolveThreadListV2SnoozePresets(
+        resolveThreadListSnoozePresets(
           { secondary: "snooze", now: input.now, presets: snoozePresetSettings },
           m,
         ));
@@ -323,6 +323,7 @@ function ThreadListSelectionBar(props: {
   readonly onArchive: () => void;
   readonly onDelete: () => void;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const { colorScheme } = useControlTheme();
   const [customSnoozeOpen, setCustomSnoozeOpen] = useState(false);
@@ -346,11 +347,12 @@ function ThreadListSelectionBar(props: {
       setCustomSnoozeOpen(true);
       return;
     }
-    const selection = resolveThreadListV2SnoozeMenuSelection({
+    const selection = resolveThreadListSnoozeMenuSelection({
       event,
       displayedPresets: props.snoozePresets,
       now: new Date(),
       presets: props.snoozePresetSettings,
+      resolve: m,
     });
     if (selection._tag === "selected") {
       props.onSnooze(selection.preset.snoozedUntil);

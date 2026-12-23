@@ -1,16 +1,12 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  EventId,
-  MessageId,
-  ProjectId,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2Run,
-  type OrchestrationV2StoredEvent,
-} from "@t3tools/contracts";
+import { EventId, MessageId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2Run,
+  OrchestrationV2StoredEvent,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -72,6 +68,24 @@ const runSnapshots = (provider: string) =>
   );
 
 describe("makeRunOutcomeRecorder", () => {
+  it.effect("counts completed runs without recording negative latency", () =>
+    Effect.gen(function* () {
+      const record = commitWith(makeRunOutcomeRecorder(() => Effect.succeed(false)));
+      yield* record([
+        runUpdated(1, "clock-skew", {
+          id: RunId.make("run:metrics:skew"),
+          status: "completed",
+          startedAt: at("2026-10-19T11:59:55.000Z"),
+          completedAt: at("2026-10-19T11:59:50.000Z"),
+        }),
+      ]);
+      const snapshots = yield* runSnapshots("clock-skew");
+      const counter = snapshots.find((snapshot) => snapshot.id === "t3_runs_total");
+      assert.strictEqual(counter?.type === "Counter" ? counter.state.count : undefined, 1);
+      assert.isFalse(snapshots.some((snapshot) => snapshot.type === "Histogram"));
+    }),
+  );
+
   it.effect("records a finished run once, labelled, with its queue wait and duration", () =>
     Effect.gen(function* () {
       // A subagent thread's first run carries no delegatedTaskId; only its lineage says delegated.

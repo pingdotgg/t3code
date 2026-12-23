@@ -3,6 +3,7 @@ import {
   withFileDiffFold,
   type FileDiffFoldChoices,
 } from "@t3tools/client-runtime/pull-request-diff-fold";
+import { updatedAgo } from "@t3tools/client-runtime/relative-time";
 import {
   parsePullRequestAnchor,
   pullRequestAnchorMatchesUrl,
@@ -11,7 +12,9 @@ import {
   resolvePullRequestAnchorRange,
   resolvePullRequestReviewAnchor,
 } from "@t3tools/shared/pullRequestAnchor";
-import { T, useGT, useMessages, Var, plural, part, select } from "gt-react-native";
+import { pullRequestArtifactDocument } from "@t3tools/shared/pullRequestArtifact";
+import { WebView } from "react-native-webview";
+import { T, useGT, useMessages, useLocale, plural, part, select } from "gt-react-native";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { Chip } from "../../components/ui/Chip";
 import { pullRequestTabOffset } from "./pullRequestTabScroll";
@@ -33,12 +36,8 @@ import {
   PR_ROW_EXIT,
   PR_POSITION_LAYOUT,
 } from "./pullRequestAnimations";
-import {
-  canPerformPullRequestAction,
-  openOnProviderLabel,
-  PR_ACTION_ICONS,
-  pullRequestActionLabel,
-} from "./pullRequestActions";
+import { canPerformPullRequestAction } from "@t3tools/client-runtime/pull-request-actions";
+import { openOnProviderLabel, PR_ACTION_ICONS, pullRequestActionLabel } from "./pullRequestActions";
 import * as Clipboard from "expo-clipboard";
 import { Button } from "../../components/ui/Button";
 import { usePullRequestReviewDraft } from "./usePullRequestReviewDraft";
@@ -62,6 +61,12 @@ import {
 } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import {
+  pullRequestArtifactPage,
+  type PullRequestArtifactPage,
+  type PullRequestArtifactSelection,
+} from "@t3tools/client-runtime/state/pull-requests";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   pullRequestReviewKey,
@@ -69,14 +74,14 @@ import {
 } from "@t3tools/client-runtime/pull-request-review-drafts";
 import { pullRequestReferenceHostTarget } from "@t3tools/client-runtime/change-request-links";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { workflowRunsAboutPullRequest } from "@t3tools/client-runtime/workflows";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
-  ProjectId,
   pullRequestConversationThreads,
   type PullRequestDetail,
   type PullRequestListEntry,
   type PullRequestSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import { PullRequestOverviewLoading } from "./PullRequestOverviewLoading";
 import { copyPullRequestLink, sharePullRequestLink } from "./pullRequestLink";
 import { pullRequestStatus } from "./pullRequestStatus";
@@ -124,6 +129,7 @@ import { pullRequestTimelineRows } from "./PullRequestTimeline";
 import {
   PullRequestActionToolbar,
   PullRequestCardGroup,
+  PullRequestCardRow,
   usePullRequestVerticalControls,
 } from "./PullRequestControls";
 import {
@@ -143,7 +149,7 @@ import { usePullRequestFilesSection } from "./PullRequestFiles";
 import { usePullRequestMaintainerEdits } from "./usePullRequestMaintainerEdits";
 import { PullRequestDescription } from "./PullRequestDescription";
 import { PullRequestMediaVisibleContext } from "./PullRequestMedia";
-import { PullRequestMarkdownRepository } from "./PullRequestMarkdown";
+import { PullRequestMarkdown, PullRequestMarkdownRepository } from "./PullRequestMarkdown";
 import {
   PullRequestStatusMenu,
   PullRequestChecksRow,
@@ -155,24 +161,31 @@ import { PullRequestStackCard } from "./PullRequestStackCard";
 import { usePullRequestStack, type PullRequestStackState } from "./usePullRequestStack";
 import { usePullRequestEnvironmentFallback } from "./usePullRequestEnvironmentFallback";
 import { subscribePullRequestFileJump } from "./pullRequestFileJump";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import {
+  pullRequestAuthenticationSettingsProvider,
+  sourceControlClients,
+} from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
 
-function usePullRequestActivityRows(params: PullRequestParams, filter: ActivityFilter) {
+function usePullRequestActivityRows(
+  params: PullRequestParams,
+  filter: ActivityFilter,
+  provider: PullRequestDetail["provider"] | undefined,
+  permissions: ReturnType<typeof usePullRequestPermissions>,
+) {
   const navigation = useNavigation();
   const messages = useMessages();
   const result = useEnvironmentQuery(composerPullRequests.activity(requestTarget(params)));
-  const detail = useEnvironmentQuery(composerPullRequests.detail(requestTarget(params)));
-  const permissions = usePullRequestPermissions(params, detail.data);
-  const filtered = result.data ? filterPullRequestActivity(result.data, filter) : null;
+  const filtered =
+    result.data && provider ? filterPullRequestActivity(result.data, filter, provider) : null;
   const rows = (() => {
     if (!filtered) return [];
     const rows = pullRequestTimelineRows(
       filtered.activity,
       params,
       navigation,
-      { permissions, onChanged: result.refresh },
+      { permissions, onChanged: result.refresh, provider },
       filter.newestFirst,
       messages,
     );
@@ -276,13 +289,7 @@ function PullRequestIdentity(props: {
           {pr.author?.login ?? gt`Unknown author`}
         </Text>
         <Text className="shrink text-right text-2xs text-foreground-muted" numberOfLines={1}>
-          <T>
-            Updated{" "}
-            <Var>
-              <RelativeTime timestamp={pr.updatedAt} />
-            </Var>{" "}
-            ago
-          </T>
+          <RelativeTime timestamp={pr.updatedAt} sentence={updatedAgo} />
         </Text>
       </View>
       <View className="flex-row items-start gap-1.5">
@@ -404,18 +411,162 @@ function PullRequestOverview(props: {
         />
       </Animated.View>
       <WorkflowRunsAbout
-        environmentId={EnvironmentId.make(props.params.environmentId)}
-        item={{
-          subject: pr.url,
-          pullRequest: {
+        item={workflowRunsAboutPullRequest(
+          {
             projectId: ProjectId.make(props.params.projectId),
             repository: props.params.repository,
             number: props.params.number,
-            host:
-              props.params.host ?? (URL.canParse(pr.url) ? new URL(pr.url).hostname : undefined),
+            host: props.params.host,
           },
-        }}
+          pr.url,
+        )}
       />
+    </View>
+  );
+}
+
+function HtmlArtifact({
+  target,
+  number,
+  updatedAt,
+}: {
+  target: PullRequestArtifactPage["target"];
+  number: number;
+  updatedAt: string;
+}) {
+  const gt = useGT();
+  const [approved, setApproved] = useState<string | null>(null);
+  const { data, error } = useEnvironmentQuery(
+    composerPullRequests.artifacts({
+      ...target,
+      input: { ...target.input, html: { number, updatedAt } },
+    }),
+  );
+  const html = data?.html;
+  if (html === undefined) {
+    return error || data ? (
+      <Text className="text-sm text-foreground-muted">{error ?? gt`Preview unavailable`}</Text>
+    ) : (
+      <AppActivityIndicator />
+    );
+  }
+  const preview = approved === html;
+  return (
+    <>
+      <SegmentedControl
+        options={[
+          { value: "source", label: gt({ context: "file view mode, raw source text" })`Source` },
+          { value: "preview", label: gt({ context: "file view mode" })`Preview` },
+        ]}
+        selected={preview ? "preview" : "source"}
+        onSelect={(mode) => setApproved(mode === "preview" ? html : null)}
+      />
+      <View className="h-96 overflow-hidden rounded-xl">
+        <WebView
+          key={preview ? "preview" : "source"}
+          source={{ html: pullRequestArtifactDocument(html, preview) }}
+          javaScriptEnabled={preview}
+          allowFileAccess={false}
+          incognito={Platform.OS === "ios"}
+          cacheEnabled={false}
+          nestedScrollEnabled
+          originWhitelist={["*"]}
+          onShouldStartLoadWithRequest={({ url }) =>
+            url === "about:blank" || url === "about:srcdoc"
+          }
+        />
+      </View>
+    </>
+  );
+}
+
+function PullRequestArtifacts({
+  view,
+  onSelect,
+}: {
+  readonly view: PullRequestArtifactPage;
+  readonly onSelect: (selection: PullRequestArtifactSelection) => void;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const { url, revision, expanded, target } = view;
+  const { page } = target.input;
+  const select = (page: number, expanded: number | null) => onSelect({ revision, page, expanded });
+  const { data, error, refresh, isPending } = useEnvironmentQuery(
+    composerPullRequests.artifacts(target),
+  );
+  return (
+    <View className="gap-3">
+      {error ? (
+        <PullRequestCardGroup>
+          <PullRequestCardRow
+            title={gt`Could not load artifacts`}
+            detail={error}
+            value={gt`Retry`}
+            icon="arrow.clockwise"
+            onPress={isPending ? undefined : refresh}
+            last
+          />
+        </PullRequestCardGroup>
+      ) : !data || !data.items.length ? (
+        <Text className="py-6 text-center text-sm text-foreground-muted">
+          {data ? gt`No artifacts for this revision` : gt`Loading…`}
+        </Text>
+      ) : null}
+      {data?.items.map((item) => {
+        const expandable = item.markdown !== null || item.htmlUpdatedAt !== undefined;
+        const open = expandable && expanded === item.number;
+        const artifactUrl = `${url}/${item.number}`;
+        const openLink = () => void tryOpenExternalUrl(artifactUrl, "pull-request");
+        return (
+          <PullRequestCardGroup key={item.number}>
+            <PullRequestCardRow
+              title={item.name}
+              icon={expandable ? "doc.text" : "arrow.up.right"}
+              detail={[item.author && `@${item.author}`, item.commitSha?.slice(0, 7)]
+                .filter(Boolean)
+                .join(" · ")}
+              expanded={expandable ? open : undefined}
+              onPress={expandable ? () => select(page, open ? null : item.number) : openLink}
+              last={!open}
+            />
+            {open ? (
+              <View className="gap-3 p-4">
+                {item.htmlUpdatedAt !== undefined ? (
+                  <HtmlArtifact
+                    key={item.htmlUpdatedAt}
+                    target={target}
+                    number={item.number}
+                    updatedAt={item.htmlUpdatedAt}
+                  />
+                ) : item.markdown !== null ? (
+                  <PullRequestMarkdown markdown={item.markdown} artifactUrl={artifactUrl} />
+                ) : null}
+                <Button
+                  label={openOnProviderLabel(view.provider, messages)}
+                  tone="text"
+                  icon="arrow.up.right"
+                  onPress={openLink}
+                />
+              </View>
+            ) : null}
+          </PullRequestCardGroup>
+        );
+      })}
+      {page > 1 || data?.hasNextPage ? (
+        <View className="flex-row justify-between">
+          <Button
+            label={gt`Previous`}
+            disabled={page === 1}
+            onPress={() => select(page - 1, null)}
+          />
+          <Button
+            label={gt`Next`}
+            disabled={!data?.hasNextPage}
+            onPress={() => select(page + 1, null)}
+          />
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -442,23 +593,51 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const params = useMemo(() => pullRequestParams(route.params), [route.params]);
   usePullRequestEnvironmentFallback(params);
   const connected = usePullRequestConnected(params.environmentId);
-  const [chosenSection, setSection] = useState<"overview" | "activity" | "guide">(() => {
-    const kind = parsePullRequestAnchor(params.navigationUrl)?.kind;
-    return kind === "timeline" || kind === "commits" ? "activity" : "overview";
-  });
+  const [chosenSection, setSection] = useState<"overview" | "artifacts" | "activity" | "guide">(
+    () => {
+      const kind = parsePullRequestAnchor(params.navigationUrl)?.kind;
+      return kind === "timeline" || kind === "commits" ? "activity" : "overview";
+    },
+  );
   const requestedSection = useRef(chosenSection);
   const [listAnimationsReady, setListAnimationsReady] = useState(false);
   const [descriptionExpanded, setDescriptionExpanded] = useState(false);
   const filesContent = usePullRequestFilesSection(params);
+  const target = useMemo(() => requestTarget(params), [params]);
+  const detailAtom = composerPullRequests.detail(target);
+  const result = useEnvironmentQuery(detailAtom);
+  const settingsProvider = pullRequestAuthenticationSettingsProvider(result.failure);
+  const pullRefresh = usePullToRefresh(detailAtom);
+  const { refresh: refreshDetail } = result;
+  useFocusEffect(refreshDetail);
+  const pr = usePullRequestLiveChecks(params, result.data);
+  const summary = params.initialSummary;
+  const identity = pr ?? summary;
+  const [pickedArtifact, setPickedArtifact] = useState<PullRequestArtifactSelection | null>(null);
+  const artifacts = useMemo(
+    () => pullRequestArtifactPage(target, result.data, pickedArtifact),
+    [target, result.data, pickedArtifact],
+  );
   const guidesEnabled = useReviewGuidesEnabled(params);
   // The guide tab goes away while guides are off and overview stands in. The pick is kept, so
   // guides coming back (a settings reload, a reconnect) return to the guide the user chose.
   const shown = (tab: typeof chosenSection) =>
-    !guidesEnabled && tab === "guide" ? "overview" : tab;
+    (tab === "guide" && !guidesEnabled) || (tab === "artifacts" && !artifacts) ? "overview" : tab;
   const section = shown(chosenSection);
   const activity = usePullRequestActivityFilter(parsePullRequestAnchor(params.navigationUrl)?.kind);
   const activityFilter = activity.filter;
-  const activityContent = usePullRequestActivityRows(params, activityFilter);
+  const project = useProject(
+    scopeProjectRef(EnvironmentId.make(params.environmentId), ProjectId.make(params.projectId)),
+  );
+  // A PR opened from a link has no summary, so a failed load would leave nothing to link to.
+  const routeLink = pullRequestReferenceHostTarget(params, project?.repositoryIdentity);
+  const permissions = usePullRequestPermissions(params, pr);
+  const activityContent = usePullRequestActivityRows(
+    params,
+    activityFilter,
+    identity?.provider ?? routeLink.provider,
+    permissions,
+  );
   const scrollOffsets = useRef<Record<string, number>>({});
   // The offset of the tab last shown, and which tab that was: a tab standing in for a hidden guide
   // has its own offset, which only its next scroll would record here.
@@ -470,6 +649,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const [headerHeight, setHeaderHeight] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
   const scrollViews = useRef<Partial<Record<typeof section, LegendListRef | null>>>({});
+  const artifactRestoreOffset = useRef(0);
   // AnimatedLegendList re-attaches its handle and sets state whenever its ref changes,
   // so an inline ref in the tab map loops the screen into "Maximum update depth exceeded".
   const [listRefs] = useState(() => {
@@ -478,6 +658,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
     };
     return {
       overview: listRef("overview"),
+      artifacts: listRef("artifacts"),
       guide: listRef("guide"),
       activity: listRef("activity"),
     };
@@ -495,7 +676,8 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
     requestedSection.current = next;
     scrollOffsets.current[next] = offset;
     currentScrollOffset.current = { tab: next, offset };
-    scrollViews.current[next]?.scrollToOffset({ offset, animated: false });
+    if (next === "artifacts") artifactRestoreOffset.current = offset;
+    else scrollViews.current[next]?.scrollToOffset({ offset, animated: false });
     setSection(next);
   };
   const followLink = useEffectEvent(() => {
@@ -513,12 +695,10 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
     } else if (target?.kind === "commits") {
       selectSection("activity");
       activity.showCommits();
-    } else if (target?.kind === "checks") {
+    } else if (target?.kind === "checks" || target?.kind === "summary") {
       selectSection("overview");
-      // Checks head Overview, which a reused screen may have scrolled past.
+      // Checks and the description head Overview, which a reused screen may have scrolled past.
       scrollViews.current.overview?.scrollToOffset({ offset: -contentTopInset, animated: false });
-    } else if (target?.kind === "summary") {
-      selectSection("overview");
     }
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a link selects its native PR section or diff even when the route is reused
@@ -571,19 +751,6 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const descriptionY = useRef(0);
   const pendingDescriptionJump = useRef(false);
   const pendingFilesJump = useRef(false);
-  const detailAtom = composerPullRequests.detail(requestTarget(params));
-  const result = useEnvironmentQuery(detailAtom);
-  const pullRefresh = usePullToRefresh(detailAtom);
-  const { refresh: refreshDetail } = result;
-  useFocusEffect(refreshDetail);
-  const pr = usePullRequestLiveChecks(params, result.data);
-  const summary = params.initialSummary;
-  const identity = pr ?? summary;
-  const project = useProject(
-    scopeProjectRef(EnvironmentId.make(params.environmentId), ProjectId.make(params.projectId)),
-  );
-  // A PR opened from a link has no summary, so a failed load would leave nothing to link to.
-  const routeLink = pullRequestReferenceHostTarget(params, project?.repositoryIdentity);
   const link =
     identity ??
     (routeLink.provider && routeLink.url
@@ -593,8 +760,8 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
           title: `${params.repository}#${params.number}`,
         }
       : null);
-  const terminology = sourceControlClients.get(identity?.provider).changeRequest;
-  const permissions = usePullRequestPermissions(params, pr);
+  const definition = sourceControlClients.get(identity?.provider);
+  const terminology = definition.changeRequest;
   const description = usePullRequestDescription(params, pr, permissions.canEditChangeRequest);
   const action = usePullRequestAction(params, pr);
   const maintainerEdits = usePullRequestMaintainerEdits(
@@ -618,12 +785,11 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
       gt`Delete ${{ branch: pr.headBranch }} from ${{ repository: pr.headRepositoryNameWithOwner ?? pr.repository }}? Local branches and worktrees are not changed.`,
     );
   const stack = usePullRequestStack(params, pr);
-  const refreshActivity = useAtomRefresh(composerPullRequests.activity(requestTarget(params)));
-  const refreshGuide = useAtomRefresh(composerPullRequests.reviewGuide(requestTarget(params)));
+  const refreshActivity = useAtomRefresh(composerPullRequests.activity(target));
+  const refreshGuide = useAtomRefresh(composerPullRequests.reviewGuide(target));
   const registry = use(RegistryContext);
-  const refresh = () =>
-    pullRefresh.onRefresh(async (signal) => {
-      const target = requestTarget(params);
+  const refresh = async () => {
+    await pullRefresh.onRefresh(async (signal) => {
       await runAtomCommand(
         registry,
         composerPullRequests.invalidate,
@@ -636,6 +802,11 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
       refreshActivity();
       filesContent.refresh();
     });
+    if (section !== "artifacts" || !artifacts) return;
+    const latest = registry.get(detailAtom);
+    if (latest._tag === "Success" && latest.value.headSha === artifacts.target.input.headSha)
+      registry.refresh(composerPullRequests.artifacts(artifacts.target));
+  };
   const jumpToFiles = () => {
     scrollViews.current.overview?.scrollToIndex({
       index: 0,
@@ -821,6 +992,10 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
       ) : null}
     </View>
   );
+  const artifactBody =
+    section === "artifacts" && artifacts ? (
+      <PullRequestArtifacts view={artifacts} onSelect={setPickedArtifact} />
+    ) : null;
   const guideBody = guidesEnabled ? (
     <View>
       <PullRequestGuideContent params={params} visible={section === "guide"} />
@@ -840,6 +1015,12 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
       />
     </View>
   );
+  const tabBodies = {
+    overview: overviewBody,
+    artifacts: artifactBody,
+    guide: guideBody,
+    activity: activityBody,
+  };
   return (
     <PullRequestMarkdownRepository params={params} changeRequest={pr}>
       <View className="flex-1 android:bg-header ios:bg-screen">
@@ -852,8 +1033,8 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
           menus={verticalControls ? undefined : [pullRequestMenu]}
         />
         <ScreenContent onLayout={(event) => setViewportHeight(event.nativeEvent.layout.height)}>
-          {(["overview", "guide", "activity"] as const)
-            .filter((tab) => tab !== "guide" || guidesEnabled)
+          {(["overview", "artifacts", "guide", "activity"] as const)
+            .filter((tab) => tabBodies[tab] !== null)
             .map((tab) => (
               <View
                 key={tab}
@@ -932,12 +1113,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
                   data={[
                     {
                       key: `${tab}:body`,
-                      content:
-                        tab === "overview"
-                          ? overviewBody
-                          : tab === "guide"
-                            ? guideBody
-                            : activityBody,
+                      content: tabBodies[tab],
                     },
                     // Each tab has its own list, so rows keep their own keys and, unchanged,
                     // their identity: a list re-renders only the rows that changed.
@@ -952,8 +1128,17 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
                   keyExtractor={(row) => row.key}
                   getItemType={(row) => (row.key === `${tab}:body` ? row.key : tab)}
                   // Animating overview fights clipped markdown and collapse scroll correction; file rows can still fade.
-                  itemLayoutAnimation={tab === "overview" ? undefined : PR_ROW_LAYOUT}
-                  onLoad={() => setListAnimationsReady(true)}
+                  itemLayoutAnimation={
+                    tab === "overview" || tab === "artifacts" ? undefined : PR_ROW_LAYOUT
+                  }
+                  onLoad={() => {
+                    setListAnimationsReady(true);
+                    if (tab === "artifacts")
+                      scrollViews.current[tab]?.scrollToOffset({
+                        offset: artifactRestoreOffset.current,
+                        animated: false,
+                      });
+                  }}
                   renderItem={({ item }) => (
                     <Animated.View
                       key={item.key}
@@ -978,6 +1163,15 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
                         pending={result.isPending && !identity}
                         error={result.error}
                         terminology={terminology}
+                        {...(settingsProvider === undefined
+                          ? {}
+                          : {
+                              onOpenSettings: () =>
+                                navigation.navigate("SettingsSourceControlProvider", {
+                                  environmentId: requestTarget(params).environmentId,
+                                  kind: settingsProvider,
+                                }),
+                            })}
                       />
                       {identity ? (
                         <View
@@ -994,6 +1188,9 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
                             <SegmentedControl
                               options={[
                                 { value: "overview", label: gt`Overview` },
+                                ...(artifacts
+                                  ? [{ value: "artifacts" as const, label: gt`Artifacts` }]
+                                  : []),
                                 ...(guidesEnabled
                                   ? [
                                       {
@@ -1083,6 +1280,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
           ?.path
       : undefined;
   const viewed = usePullRequestFilesViewed(route.params, commit ? null : detail.data);
+  const registry = use(RegistryContext);
   const reviewDraft = usePullRequestReviewDraft(route.params);
   const [pickedPath, setJumpPath] = useState<string | null>(null);
   const filter = usePullRequestFileFilter(
@@ -1117,7 +1315,11 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
     !result.withheldRefetching &&
     !result.error;
   const activity = useEnvironmentQuery(composerPullRequests.activity(requestTarget(route.params)));
-  const baseData = useMemo(() => getCachedNativeReviewDiffData({ parsedDiff: parsed }), [parsed]);
+  const locale = useLocale();
+  const baseData = useMemo(
+    () => getCachedNativeReviewDiffData({ parsedDiff: parsed, locale, resolve: messages }),
+    [parsed, locale, messages],
+  );
   const highlightFiles = usePullRequestDiffHighlightFiles(route.params, parsed, baseData.files);
   const data = useMemo(
     () =>
@@ -1463,11 +1665,27 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
             label={gt`Reload changes`}
             onPress={() => {
               if (resetOnReload) navigation.setParams(resetOnReload);
-              result.refresh();
-              setDiffHead({ scopeKey, sha: detail.data?.headSha ?? null });
-              jumpedUnder.current = null;
-              setSelectedRowId(null);
-              setFoldChoices(new Map());
+              const target = requestTarget(route.params);
+              // The host keeps answers from before the push, viewed marks among them.
+              void runAtomCommand(
+                registry,
+                composerPullRequests.invalidate,
+                { environmentId: target.environmentId, input: { reference: target.input } },
+                { reportFailure: false },
+              ).finally(() => {
+                result.refresh();
+                registry.refresh(composerPullRequests.filesViewed(target));
+                // Set with the diff refresh, not before it: until then the old rows are on screen
+                // and must stay stale so a line comment cannot anchor to them under the new head.
+                const head = AsyncResult.getOrElse(
+                  registry.get(composerPullRequests.detail(target)),
+                  () => null,
+                )?.headSha;
+                setDiffHead({ scopeKey, sha: head ?? null });
+                jumpedUnder.current = null;
+                setSelectedRowId(null);
+                setFoldChoices(new Map());
+              });
             }}
           />
         </View>

@@ -3,13 +3,10 @@ import {
   scopedThreadKey,
   scopeProjectRef,
 } from "@t3tools/client-runtime/environment";
-import {
-  type EnvironmentId,
-  INCOGNITO_BROWSER_PROFILE_ID,
-  type PreviewSessionSnapshot,
-  type ScopedProjectRef,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 
@@ -27,7 +24,7 @@ import {
   readProjects,
   readThreadShell,
   useProjects,
-  useQuietThreadShell,
+  useThreadWorkspace,
 } from "~/state/entities";
 import { readPrimaryEnvironmentId, usePrimaryEnvironmentId } from "~/state/environments";
 import { readPreparedConnection } from "~/state/session";
@@ -726,7 +723,7 @@ const EMPTY_HISTORY: ReadonlyArray<BrowserHistoryEntry> = [];
 
 function useThreadHistoryProjectKey(ref: ScopedThreadRef): string | null {
   const threadKey = scopedThreadKey(ref);
-  const shellProjectId = useQuietThreadShell(ref)?.projectId ?? null;
+  const shellProjectId = useThreadWorkspace(ref)?.projectId ?? null;
   const draftProjectKey = useComposerDraftStore((state) => {
     const draft = state.getDraftSessionByRef(ref);
     return draft ? scopedProjectKey(scopeProjectRef(draft.environmentId, draft.projectId)) : null;

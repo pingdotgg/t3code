@@ -1,22 +1,23 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import { Fragment, useState, type ReactNode } from "react";
-import { msg, T, useGT, useMessages, plural, part } from "gt-react";
-import { m as resolveNow, type MessageResolver } from "../../i18n/messages";
+import { type M, mSource, msg, T, useGT, useMessages, plural, part } from "gt-react";
+import type { MessageResolver } from "../../i18n/messages";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
-import {
-  AuthSettingsWriteScope,
-  type DevicePlatform,
-  type DevicePlatformAvailability,
-  type DeviceServiceState,
-  type EasDeviceHostConfig,
-  type EnvironmentId,
-  type ServerSettingsPatch,
-  type SimlockDeviceHostConfig,
-  type SshDeviceHostConfig,
-} from "@t3tools/contracts";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  DevicePlatform,
+  DevicePlatformAvailability,
+  DeviceServiceState,
+  EasDeviceHostConfig,
+  SimlockDeviceHostConfig,
+  SshDeviceHostConfig,
+} from "@t3tools/contracts/device";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { ChevronDownIcon, MoreVertical, PlusIcon } from "lucide-react";
 
 import { cn, randomUUID } from "../../lib/utils";
@@ -63,11 +64,9 @@ const deviceHostStatesAtom = environmentAtomList("web-device-host-states", (envi
   deviceEnvironment.state({ environmentId, input: {} }),
 );
 
-const failureMessage = (cause: Cause.Cause<unknown>) => {
+const failureMessage = (cause: Cause.Cause<unknown>, m: M) => {
   const error = Cause.squash(cause);
-  return error instanceof Error
-    ? (thrownErrorMessage(error, resolveNow) ?? error.message)
-    : String(error);
+  return error instanceof Error ? (thrownErrorMessage(error, m) ?? error.message) : String(error);
 };
 
 /** Something on one environment that is in progress or needs a fix; a working source has none. */
@@ -123,7 +122,7 @@ type Editing =
 function hostStatus(
   state: DeviceServiceState | undefined,
   hostId: string,
-  resolve: MessageResolver = resolveNow,
+  resolve: MessageResolver = mSource,
 ): SourceStatus | undefined {
   if (!state) return { tone: "pending", label: resolve(msg("Loading")) };
   const status = state.hostStatuses[hostId];
@@ -188,12 +187,15 @@ export function DeviceSourcesSettings(props: {
       environmentId: environment.environmentId,
       label: label(environment),
       settings: environment.serverConfig?.settings,
+      simlockLocked: isManagedSettingPath(
+        environment.serverConfig?.managedPolicy,
+        "simlockDeviceHosts",
+      ),
       state: result ? Option.getOrUndefined(AsyncResult.value(result)) : undefined,
     };
   });
   // Environments with devices off are left out: the switch above already says so.
   const active = members.filter((member) => member.settings?.enableDeviceSupport);
-  const simlockEnabled = members.some((member) => member.settings?.simlockDeviceHostsEnabled);
   // Like every scoped setting, a change reaches the connected environments and skips the rest.
   const disabled = projectScope || busy || members.length === 0;
 
@@ -226,7 +228,7 @@ export function DeviceSourcesSettings(props: {
     const failed = patches.flatMap((patch, index) => {
       const outcome = outcomes[index];
       return outcome && outcome._tag === "Failure"
-        ? [`${name(patch.environmentId)}: ${failureMessage(outcome.cause)}`]
+        ? [`${name(patch.environmentId)}: ${failureMessage(outcome.cause, m)}`]
         : [];
     });
     if (failed.length === 0) return true;
@@ -263,9 +265,7 @@ export function DeviceSourcesSettings(props: {
         type: "error",
         title: gt`Device host not saved`,
         description:
-          error instanceof Error
-            ? (thrownErrorMessage(error, resolveNow) ?? error.message)
-            : String(error),
+          error instanceof Error ? (thrownErrorMessage(error, m) ?? error.message) : String(error),
       });
     }
   };
@@ -293,16 +293,19 @@ export function DeviceSourcesSettings(props: {
     if (saved) setEditing(null);
   };
 
-  const simlockEnvironments = members.map((member) => ({
-    environmentId: member.environmentId,
-    label: member.label,
-    hosts: member.settings?.simlockDeviceHosts ?? [],
-  }));
+  // A policy that locks the pools refuses any save, so those environments are left out of one.
+  const simlockEnvironments = members
+    .filter((member) => !member.simlockLocked)
+    .map((member) => ({
+      environmentId: member.environmentId,
+      label: member.label,
+      hosts: member.settings?.simlockDeviceHosts ?? [],
+    }));
   const saveSimlock = async (
     host: SimlockDeviceHostConfig,
     tokens: ReadonlyMap<EnvironmentId, SimlockTokenEntry>,
   ) => {
-    const plan = planSimlockDeviceHostSave(simlockEnvironments, host, tokens);
+    const plan = planSimlockDeviceHostSave(simlockEnvironments, host, tokens, m);
     if ("problem" in plan) return;
     const saved = await write(
       plan.patches.map((patch) => ({
@@ -534,13 +537,16 @@ export function DeviceSourcesSettings(props: {
     }
   }
 
-  if (props.supportsSimlock && simlockEnabled) {
+  if (props.supportsSimlock) {
     const simlockHosts = new Map<string, SimlockDeviceHostConfig>();
-    for (const environment of simlockEnvironments)
-      for (const host of environment.hosts)
+    for (const member of members)
+      for (const host of member.settings?.simlockDeviceHosts ?? [])
         if (!simlockHosts.has(host.id)) simlockHosts.set(host.id, host);
     for (const host of simlockHosts.values()) {
       const edit = () => setEditing({ kind: "simlock", host, isNew: false });
+      const editable = simlockEnvironments.some(({ hosts }) =>
+        hosts.some((candidate) => candidate.id === host.id),
+      );
       rows.push({
         key: `simlock:${host.id}`,
         shared: true,
@@ -562,7 +568,7 @@ export function DeviceSourcesSettings(props: {
             status: hostStatus(member.state, host.id, m),
           };
         }),
-        actions: rowActions(edit, () => removeSimlock(host)),
+        actions: editable ? rowActions(edit, () => removeSimlock(host)) : null,
       });
     }
   }
@@ -593,7 +599,7 @@ export function DeviceSourcesSettings(props: {
               primary &&
               setEditing({
                 kind: "eas",
-                host: newEasDeviceHost(randomUUID()),
+                host: newEasDeviceHost(randomUUID(), m),
                 isNew: true,
                 environmentId: primary.environmentId,
               })
@@ -602,13 +608,13 @@ export function DeviceSourcesSettings(props: {
             <T>Expo Simulators</T>
           </MenuItem>
         ) : null}
-        {props.supportsSimlock && simlockEnabled ? (
+        {props.supportsSimlock && simlockEnvironments.length > 0 ? (
           <MenuItem
             onClick={() =>
               setEditing({ kind: "simlock", host: newSimlockDeviceHost(randomUUID()), isNew: true })
             }
           >
-            <T>Simlock pool (alpha)</T>
+            <T>Simlock pool</T>
           </MenuItem>
         ) : null}
       </MenuPopup>
@@ -617,6 +623,11 @@ export function DeviceSourcesSettings(props: {
 
   return (
     <SettingsSection id="device-sources" title={gt`Device sources`} headerAction={addMenu}>
+      {projectScope ? (
+        <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
+          <T>Environment-wide setting. Select All projects to change it.</T>
+        </p>
+      ) : null}
       {rows.map((row) => (
         <DeviceSourceRow key={row.key} row={row} />
       ))}
@@ -787,7 +798,9 @@ function PlatformIcon(props: {
                             : undefined;
                         return (
                           <dd key={environment.environmentId}>
-                            <span className="block truncate">{environment.label}</span>
+                            <span dir="auto" className="block truncate">
+                              {environment.label}
+                            </span>
                             {reason ? (
                               <span className="block text-muted-foreground">{reason}</span>
                             ) : null}
@@ -846,7 +859,7 @@ function DeviceSourceRow(props: { row: SourceRow }) {
             </span>
           ) : null}
         </div>
-        <p className="truncate text-xs text-muted-foreground">{row.description}</p>
+        <p className="break-words text-xs text-muted-foreground">{row.description}</p>
         {problems.map((environment) => (
           <p
             key={environment.environmentId}

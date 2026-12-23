@@ -358,6 +358,8 @@ export const DesktopCliCommandStateSchema = Schema.Struct({
   pathSetup: Schema.optionalKey(Schema.Struct({ file: Schema.String, added: Schema.Boolean })),
   /** The app's bundled `t3` launcher, which runs without Node or a PATH entry. */
   launcherPath: Schema.NullOr(Schema.String),
+  /** In WSL-only mode the command is installed in this distro, where the app's server runs. */
+  wslDistro: Schema.optionalKey(Schema.String),
 });
 export type DesktopCliCommandState = typeof DesktopCliCommandStateSchema.Type;
 
@@ -1107,6 +1109,27 @@ export const DesktopMediaReadSchema = Schema.Struct({
 });
 export type DesktopMediaRead = typeof DesktopMediaReadSchema.Type;
 
+export const DesktopCopyFileInputSchema = Schema.Struct({
+  /** Where `path` is; both are null for media that is not a file of an environment. */
+  environmentId: Schema.NullOr(Schema.String),
+  path: Schema.NullOr(Schema.String),
+  /** Serves the same file, for one that is not on this computer. */
+  url: Schema.String,
+  name: Schema.String,
+});
+export type DesktopCopyFileInput = typeof DesktopCopyFileInputSchema.Type;
+
+/** `superseded`: a newer copy took over the clipboard before this one finished. */
+export const DesktopCopyFileResultSchema = Schema.Literals([
+  "copied",
+  "superseded",
+  "fetch-failed",
+  "web-page",
+  "write-failed",
+  "clipboard-failed",
+]);
+export type DesktopCopyFileResult = typeof DesktopCopyFileResultSchema.Type;
+
 /** `value` is the resolved locale from `prepare` and the transcript from `transcribe`. */
 export const DesktopAppleSpeechResultSchema = Schema.Union([
   Schema.Struct({ ok: Schema.Literal(true), value: Schema.String }),
@@ -1144,6 +1167,7 @@ export interface DesktopBridge {
   restartAudioService?: () => Promise<boolean>;
   setNotificationBadge: (badge: { count: number; image: string | null }) => Promise<void>;
   onNotificationBadgeClear: (listener: () => void) => () => void;
+  onSystemResume: (listener: () => void) => () => void;
   onTrackpadScrollBegin: (listener: () => void) => () => void;
   onTrackpadScrollEnd: (listener: () => void) => () => void;
   /**
@@ -1244,6 +1268,10 @@ export interface DesktopBridge {
   readMedia: (url: string) => Promise<DesktopMediaRead | null>;
   /** Writes a PNG from the main process; the renderer's clipboard rejects writes while the window is unfocused. */
   writeClipboardPng: (png: Uint8Array) => Promise<void>;
+  /** Puts a file itself on the OS clipboard; absent in desktop versions without it. */
+  copyFile?: (input: DesktopCopyFileInput) => Promise<DesktopCopyFileResult>;
+  /** Consumes a native Ctrl+V in a WSL desktop window when Chromium supplied no paste data. */
+  takeWslImagePaste?: () => Promise<Uint8Array | null>;
   openSystemSettings: (pane: SystemSettingsPane) => Promise<boolean>;
   checkSystemPermission: (pane: SystemSettingsPane) => Promise<boolean>;
   probeRemoteEditors: () => Promise<readonly EditorId[]>;
@@ -1262,6 +1290,8 @@ export interface DesktopBridge {
     threadPopoutName?: string,
   ) => () => void;
   getWindowZoomFactor: () => number;
+  /** Whether the main window is minimized or hidden, which its page cannot see while a pop-out is open. */
+  onWindowHiddenStateChange: (listener: (hidden: boolean) => void) => () => void;
   getUpdateState: () => Promise<DesktopUpdateState>;
   /** `minimumVersion` is a track switch's checked release; nothing older is offered after. */
   setUpdateChannel: (
@@ -1400,7 +1430,9 @@ export interface DesktopPreviewBridge {
   setShown: (tabId: string, shown: boolean) => Promise<void>;
   /** Tells the tab's server whether its webview is drawn at full detail for a capture. */
   setCaptureDrawn: (tabId: string, drawn: boolean) => Promise<void>;
+  /** Closes DevTools when they are already open. */
   openDevTools: (tabId: string) => Promise<void>;
+  closeDevTools: (tabId: string) => Promise<void>;
   clearCookies: (environmentId: EnvironmentId, profileId?: string) => Promise<void>;
   clearCache: (environmentId: EnvironmentId, profileId?: string) => Promise<void>;
   getPreviewConfig: (
@@ -1490,6 +1522,7 @@ export interface LocalApi {
       items: readonly ContextMenuItem<T>[],
       position?: { x: number; y: number },
       source?: ContextMenuSource,
+      options?: { minWidth: number },
     ) => Promise<T | null>;
     close: () => Promise<void>;
   };

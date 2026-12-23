@@ -1,5 +1,5 @@
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-import { ProjectIconColor, type ProjectIconOverride } from "@t3tools/contracts";
+import { ProjectIconColor, type ProjectIconOverride } from "@t3tools/contracts/project";
 import { isProjectFaviconFallbackUrl } from "@t3tools/shared/projectFavicon";
 import { projectMonogram } from "@t3tools/shared/projectMonogram";
 import type { AppSymbolName } from "../components/ui/AppSymbol";
@@ -62,20 +62,25 @@ export function resolveProjectIconSymbol(
 
 export type ProjectChipIcon = { readonly kind: "favicon"; readonly uri: string } | ProjectIconGlyph;
 
-export function resolveProjectChipIcon(
-  project: {
-    readonly title: string;
-    readonly workspaceRoot: string;
-    readonly projectIcon?: ProjectIconOverride | null;
-  } | null,
+interface ProjectChipIconSource {
+  readonly title: string;
+  readonly workspaceRoot: string;
+  readonly projectIcon?: ProjectIconOverride | null;
+}
+
+export function resolveProjectChipIcon<Project extends ProjectChipIconSource>(
+  project: Project,
   scratchWorkspaceRoot: string | null | undefined,
-  faviconUrl: () => string | null,
+  faviconUrl: (source: Project) => string | null,
+  fallbacks: ReadonlyArray<Project> = [],
 ): ProjectChipIcon | null {
-  if (!project || isScratchProject(project, scratchWorkspaceRoot)) return null;
-  const glyph = resolveProjectIconGlyph(project.projectIcon, project.title);
-  if (glyph) return glyph;
-  const url = faviconUrl();
-  if (url && !isProjectFaviconFallbackUrl(url)) return { kind: "favicon", uri: url };
+  if (isScratchProject(project, scratchWorkspaceRoot)) return null;
+  for (const source of [project, ...fallbacks]) {
+    const glyph = resolveProjectIconGlyph(source.projectIcon, project.title);
+    if (glyph) return glyph;
+    const url = faviconUrl(source);
+    if (url && !isProjectFaviconFallbackUrl(url)) return { kind: "favicon", uri: url };
+  }
   return projectAutoMonogram(project.title);
 }
 

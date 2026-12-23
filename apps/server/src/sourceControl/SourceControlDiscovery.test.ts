@@ -1,20 +1,12 @@
-import {
-  SourceControlProviderKind,
-  type VcsError,
-  VcsProcessExitError,
-  VcsProcessSpawnError,
-  VcsProcessTimeoutError,
-} from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { type VcsError, VcsProcessSpawnError } from "@t3tools/contracts/vcs";
 import { assert, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as PlatformError from "effect/PlatformError";
-import {
-  providerAuth,
-  type SourceControlProviderDiscoverySpec,
-} from "@t3tools/source-control-core/server/discovery";
+import { providerAuth } from "@t3tools/source-control-core/server/discovery";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import {
   fakeDiscovery,
@@ -39,28 +31,6 @@ const run = (
     "operation" | "command" | "args" | "cwd"
   >,
 ): Effect.Effect<SourceControlHost.SourceControlProcessOutput, VcsError> => {
-  const context = { operation: input.operation, command: input.command, cwd: input.cwd };
-  if (input.command === "slow-cli") {
-    return Effect.fail(new VcsProcessTimeoutError({ ...context, timeoutMs: 5_000 }));
-  }
-  if (input.command === "broken-cli") {
-    return Effect.fail(
-      new VcsProcessExitError({ ...context, exitCode: 1, detail: "broken-cli: bad install" }),
-    );
-  }
-  if (input.command === "absent-cli") {
-    return Effect.fail(
-      new VcsProcessSpawnError({
-        ...context,
-        cause: PlatformError.systemError({
-          _tag: "NotFound",
-          module: "ChildProcess",
-          method: "spawn",
-          pathOrDescriptor: input.command,
-        }),
-      }),
-    );
-  }
   if (input.args[0] === "--version") {
     return input.command === "missing-cli"
       ? Effect.fail(
@@ -78,10 +48,7 @@ const run = (
   );
 };
 
-const cliDiscovery = (
-  name: string,
-  executable = name === "beta" ? "missing-cli" : `${name}-cli`,
-) => ({
+const cliDiscovery = (name: string, executable = `${name}-cli`) => ({
   type: "cli" as const,
   kind: kind(name),
   label: name,
@@ -95,7 +62,7 @@ const cliDiscovery = (
 
 const defaultDiscoveries = [
   cliDiscovery("alpha"),
-  cliDiscovery("beta"),
+  cliDiscovery("beta", "missing-cli"),
   fakeDiscovery("gamma", {
     probeAuth: Effect.succeed(providerAuth({ status: "authenticated", account: "api-user" })),
   }),
@@ -103,29 +70,25 @@ const defaultDiscoveries = [
 
 const onPath = (command: string) => `/usr/local/bin/${command}`;
 
-const layerDiscovery = (
-  runProcess = run,
-  discoveries: ReadonlyArray<SourceControlProviderDiscoverySpec> = defaultDiscoveries,
-) =>
-  Layer.effect(
-    SourceControlProviderRegistry.SourceControlProviderRegistry,
-    SourceControlProviderRegistry.makeWithProviders(
-      discoveries.map((discovery) => ({
-        kind: discovery.kind,
-        provider: fakeSourceControlProvider(discovery.kind),
-        discovery,
-      })),
-    ),
-  ).pipe(
-    Layer.provideMerge(TestSourceControlHost.layer({ process: { run: runProcess } })),
-    Layer.provideMerge(ServerSettings.ServerSettingsService.layerTest()),
-    Layer.provideMerge(Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({})),
-    Layer.provideMerge(Layer.mock(VcsProcess.VcsProcess)({ run: runProcess })),
-    Layer.provideMerge(
-      ServerConfig.layerTest(process.cwd(), { prefix: "t3-source-control-discovery-" }),
-    ),
-    Layer.provideMerge(NodeServices.layer),
-  );
+const layerDiscovery = Layer.effect(
+  SourceControlProviderRegistry.SourceControlProviderRegistry,
+  SourceControlProviderRegistry.makeWithProviders(
+    defaultDiscoveries.map((discovery) => ({
+      kind: discovery.kind,
+      provider: fakeSourceControlProvider(discovery.kind),
+      discovery,
+    })),
+  ),
+).pipe(
+  Layer.provideMerge(TestSourceControlHost.layer({ process: { run } })),
+  Layer.provideMerge(ServerSettings.ServerSettingsService.layerTest()),
+  Layer.provideMerge(VcsDriverRegistry.layer),
+  Layer.provideMerge(Layer.succeed(VcsProcess.VcsProcess, VcsProcess.VcsProcess.of({ run }))),
+  Layer.provideMerge(
+    ServerConfig.layerTest(process.cwd(), { prefix: "t3-source-control-discovery-" }),
+  ),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
 
 it.effect("reports every hosting integration in registry order with its sign-in", () =>
   Effect.gen(function* () {
@@ -172,7 +135,7 @@ it.effect("reports every hosting integration in registry order with its sign-in"
       ],
     );
   }).pipe(
-    Effect.provide(SourceControlDiscovery.layer.pipe(Layer.provide(layerDiscovery()))),
+    Effect.provide(SourceControlDiscovery.layer.pipe(Layer.provide(layerDiscovery))),
     Effect.provideService(SpawnExecutableResolution, onPath),
   ),
 );

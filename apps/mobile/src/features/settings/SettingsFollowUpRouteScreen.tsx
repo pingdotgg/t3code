@@ -1,7 +1,7 @@
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -48,6 +48,9 @@ export function SettingsFollowUpRouteScreen() {
   const streamingHapticsEnabled = AsyncResult.isSuccess(preferencesResult)
     ? preferencesResult.value.streamingHapticsEnabled === true
     : false;
+  const openThreadsAtLastUserMessage = AsyncResult.isSuccess(preferencesResult)
+    ? preferencesResult.value.openThreadsAtLastUserMessage === true
+    : false;
   const resizeImageAttachments = AsyncResult.isSuccess(preferencesResult)
     ? resizeImageAttachmentsFromPreferences(preferencesResult.value)
     : true;
@@ -84,6 +87,17 @@ export function SettingsFollowUpRouteScreen() {
           </T>
         </Text>
       </View>
+      <SettingsSection title={gt`Opening threads`}>
+        <SettingsSwitchRow
+          label={gt`Open threads at your last message`}
+          subtitle={gt`Show your last message at the top with the reply below it, instead of jumping to the end.`}
+          value={openThreadsAtLastUserMessage}
+          disabled={!preferencesReady}
+          onValueChange={(value) => {
+            void savePreferences({ openThreadsAtLastUserMessage: value });
+          }}
+        />
+      </SettingsSection>
       <SettingsSection title={gt`Attachments`}>
         <SettingsSwitchRow
           label={gt`Resize image attachments`}

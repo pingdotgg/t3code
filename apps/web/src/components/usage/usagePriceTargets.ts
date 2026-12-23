@@ -1,11 +1,6 @@
-import type {
-  EnvironmentId,
-  ServerSettingsPatch,
-  UsageModelPriceOverride,
-} from "@t3tools/contracts";
-import { msg } from "gt-react";
-
-import { m } from "~/i18n/messages";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerSettingsPatch, UsageModelPriceOverride } from "@t3tools/contracts/settings";
+import { getMessages, msg } from "gt-react";
 
 export interface UsagePriceTarget {
   readonly environmentId: EnvironmentId;
@@ -36,6 +31,7 @@ export async function writeUsagePrices(input: {
 }) {
   await Promise.all(
     input.targets.map(async (target) => {
+      const m = await getMessages();
       let result: UsagePriceWriteResult;
       const changes = input.changes.get(target.environmentId) ?? [];
       const prices = changes.flatMap((change) =>

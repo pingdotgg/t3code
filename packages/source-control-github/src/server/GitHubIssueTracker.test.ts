@@ -4,8 +4,9 @@ import * as Layer from "effect/Layer";
 
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientResponse } from "effect/http";
-import { IssueTemplateList } from "@t3tools/contracts";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import { IssueTemplateList } from "@t3tools/contracts/issue";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubRest from "./GitHubRest.ts";
@@ -52,8 +53,8 @@ const DETAIL_RESPONSE = JSON.stringify({
                 {
                   content: "THUMBS_UP",
                   viewerHasReacted: true,
-                  reactors: {
-                    totalCount: 2,
+                  reactors: { totalCount: 2 },
+                  named: {
                     nodes: [
                       { __typename: "User", login: "julius" },
                       { __typename: "User", login: "theo" },
@@ -63,7 +64,8 @@ const DETAIL_RESPONSE = JSON.stringify({
                 {
                   content: "EYES",
                   viewerHasReacted: false,
-                  reactors: { totalCount: 0, nodes: [] },
+                  reactors: { totalCount: 0 },
+                  named: { nodes: [] },
                 },
               ],
             },

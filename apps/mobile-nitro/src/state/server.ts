@@ -11,12 +11,14 @@ import {
 import {
   type AuthEnvironmentScope,
   type AuthSessionState,
-  type EnvironmentId,
   sessionGrantsScope,
-} from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import type { ScheduledTaskListResult } from "@t3tools/contracts/scheduledTask";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
-import { connectionAtomRuntime, serverConfigOptions } from "../connection/runtime.ts";
+import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { appAtomRegistry } from "./registry.ts";
 
 export const environmentSession = createEnvironmentSessionAtoms(connectionAtomRuntime);
@@ -27,7 +29,6 @@ export const environmentSession = createEnvironmentSessionAtoms(connectionAtomRu
  */
 export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRuntime, {
   initialConfigValueAtom: environmentSession.initialConfigValueAtom,
-  ...serverConfigOptions,
   omitRefreshedProviders: true,
 });
 
@@ -80,5 +81,27 @@ export function useEnvironmentScopeDenied(
       ? NO_SESSION_STATE_ATOM
       : environmentSession.sessionStateAtom(environmentId),
     (result) => sessionDeniesScope(result, scope),
+  );
+}
+
+const NO_SCHEDULED_TASKS_ATOM = Atom.make(AsyncResult.initial<ScheduledTaskListResult>()).pipe(
+  Atom.withLabel("nitro:scheduled-tasks:none"),
+);
+
+export function useScheduledTaskTitle(
+  environmentId: EnvironmentId,
+  scheduledTaskId: ScheduledTaskId | undefined,
+): string | undefined {
+  return useAtomValue(
+    scheduledTaskId === undefined
+      ? NO_SCHEDULED_TASKS_ATOM
+      : serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
+    (result) => {
+      if (scheduledTaskId === undefined) return undefined;
+      const title = AsyncResult.getOrElse(result, () => null)
+        ?.tasks.find((task) => task.id === scheduledTaskId)
+        ?.title.trim();
+      return title || undefined;
+    },
   );
 }
