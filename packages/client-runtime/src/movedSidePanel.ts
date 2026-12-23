@@ -26,9 +26,8 @@ function movedTarget<Target extends SidePanelTarget>(
 }
 
 /**
- * The side panel as it continues when its thread moves to another machine. The terminals, devices,
- * streamed browsers and child threads of the machine left behind do not; a localhost page opens the
- * same address there.
+ * The side panel as it continues when its thread moves to another machine. The terminals, devices
+ * and child threads of the machine left behind do not; a localhost page opens the same address there.
  */
 export function movedSidePanel<Mode extends string, Target extends SidePanelTarget>(
   panel: SidePanel<Mode, Target>,
@@ -38,7 +37,6 @@ export function movedSidePanel<Mode extends string, Target extends SidePanelTarg
   const staysBehind =
     panel.mode === "terminal" ||
     panel.mode === "device" ||
-    panel.mode === "browser" ||
     (panel.mode === "preview" && target === null);
   return { mode: staysBehind ? null : panel.mode, target };
 }

@@ -372,16 +372,16 @@ export function reconcilePreviewServerSessions(
         ? current.activeTabId
         : (fallback?.tabId ?? null);
     const snapshot = activeTabId ? (sessions[activeTabId] ?? null) : null;
-    const desktopByTabId = sameServer
-      ? Object.fromEntries(
-          Object.entries(current.desktopByTabId).filter(([tabId]) => sessions[tabId] !== undefined),
-        )
-      : {};
-    const adoptedByTabId = sameServer
-      ? Object.fromEntries(
-          Object.entries(current.adoptedByTabId).filter(([tabId]) => sessions[tabId] !== undefined),
-        )
-      : {};
+    // A page can be adopted before the first list names the server; no restart lost it.
+    const keepsPage = ([tabId]: readonly [string, unknown]) =>
+      sessions[tabId] !== undefined &&
+      (sameServer || (current.serverEpoch === null && current.adoptedByTabId[tabId] !== undefined));
+    const desktopByTabId = Object.fromEntries(
+      Object.entries(current.desktopByTabId).filter(keepsPage),
+    );
+    const adoptedByTabId = Object.fromEntries(
+      Object.entries(current.adoptedByTabId).filter(keepsPage),
+    );
     const suppressedTabIds = new Set(
       [...currentSuppressedTabIds].filter((tabId) =>
         snapshots.some((snapshot) => snapshot.tabId === tabId),

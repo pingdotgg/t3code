@@ -671,6 +671,7 @@ function movedSurface(
 
 function movedPanel(
   current: ThreadRightPanelState,
+  there: ThreadRightPanelState,
   from: ScopedThreadRef,
   to: ScopedThreadRef,
   move: MovedPanelContext,
@@ -690,9 +691,12 @@ function movedPanel(
   } = current;
   return {
     ...kept,
-    surfaces,
-    activeSurfaceId: activeSurfaceId ?? surfaces[0]?.id ?? null,
-    isOpen: current.isOpen && surfaces.length > 0,
+    surfaces: [
+      ...surfaces,
+      ...there.surfaces.filter((surface) => !surfaces.some(({ id }) => id === surface.id)),
+    ],
+    activeSurfaceId: activeSurfaceId ?? there.activeSurfaceId ?? surfaces[0]?.id ?? null,
+    isOpen: surfaces.length > 0 ? current.isOpen : there.isOpen,
     // A maximized panel whose tab stayed behind would hide the chat behind another one.
     ...(maximized && activeSurfaceId !== null ? { maximized } : {}),
   };
@@ -1837,8 +1841,8 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           if (used) return state;
           return {
             byThreadKey: panel
-              ? updateThreadStateMap(state.byThreadKey, toKey, () =>
-                  movedPanel(panel, from, to, move),
+              ? updateThreadStateMap(state.byThreadKey, toKey, (there) =>
+                  movedPanel(panel, there, from, to, move),
                 )
               : state.byThreadKey,
             threadPanelVisibilityByThreadKey: visibility

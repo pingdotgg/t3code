@@ -115,14 +115,14 @@ async function continueTab(
   from: ScopedThreadRef,
   to: ScopedThreadRef,
   tab: ContinuingTab,
-  givenUp: AbortSignal,
+  tooLate: Promise<null>,
 ): Promise<ContinuedTab | null> {
   const { snapshot, page, overlay } = tab;
   const primaryEnvironmentId = appAtomRegistry.get(primaryEnvironmentIdAtom);
   const zoomFactor =
     snapshot.zoomFactor ?? PREVIEW_ZOOM_LEVELS.find((level) => level === overlay?.zoomFactor);
   const colorScheme = snapshot.colorScheme ?? overlay?.colorScheme;
-  const result = await openPreviewSession({
+  const opening = openPreviewSession({
     threadRef: to,
     openPreview: ({ environmentId, input }) =>
       runAtomCommand(
@@ -139,9 +139,12 @@ async function continueTab(
     ...(snapshot.profileId === undefined ? {} : { profileId: snapshot.profileId }),
     ...(zoomFactor === undefined ? {} : { zoomFactor }),
     ...(colorScheme === undefined ? {} : { colorScheme }),
-    // This window keeps the page, so the tab must be one a desktop window draws.
+    // This window keeps the page, so the tab must be one a desktop window draws. A streamed tab
+    // stays one, for the other clients that show it.
     ...(page === null
-      ? {}
+      ? snapshot.headless && readEnvironmentSupportsServerBrowser(to.environmentId)
+        ? { runtime: "server" }
+        : {}
       : {
           runtime:
             to.environmentId === primaryEnvironmentId &&
@@ -150,8 +153,8 @@ async function continueTab(
               : "desktop",
         }),
   });
-  // The view went on without a tab that opens too late, so its page stays where it is.
-  if (result._tag === "Failure" || givenUp.aborted) return null;
+  const result = await Promise.race([opening, tooLate]);
+  if (result === null || result._tag === "Failure") return null;
   const opened = result.value;
   if (page === null) return { ...tab, opened };
   const serverDriven = opened.runtime === "server";
@@ -251,7 +254,6 @@ function settleTabs(
 
 async function moveThreadPanels(from: ScopedThreadRef, to: ScopedThreadRef): Promise<void> {
   const fromKey = scopedThreadKey(from);
-  if (appAtomRegistry.get(arrivingThreadPanelsAtom).has(fromKey)) return;
   const tabs = continuingTabs(from);
   if (tabs.length === 0) {
     movePanelState(from, to, []);
@@ -259,14 +261,12 @@ async function moveThreadPanels(from: ScopedThreadRef, to: ScopedThreadRef): Pro
   }
   appAtomRegistry.update(arrivingThreadPanelsAtom, (arriving) => new Set(arriving).add(fromKey));
   setPreviewAwaitsPages(to, true);
-  const givenUp = AbortSignal.timeout(OPEN_TIMEOUT_MS);
-  const timedOut = new Promise<null>((resolve) => {
-    givenUp.addEventListener("abort", () => resolve(null), { once: true });
+  // The view goes on without a tab that opens too late; its page stays where it is.
+  const tooLate = new Promise<null>((resolve) => {
+    setTimeout(() => resolve(null), OPEN_TIMEOUT_MS);
   });
   const opened = await Promise.all(
-    tabs.map((tab) =>
-      Promise.race([continueTab(from, to, tab, givenUp).catch(() => null), timedOut]),
-    ),
+    tabs.map((tab) => continueTab(from, to, tab, tooLate).catch(() => null)),
   );
   const continued = opened.filter((tab) => tab !== null);
   movePanelState(from, to, continued);
@@ -332,6 +332,9 @@ const canShowThreadAtom = Atom.family((threadKey: string) =>
  */
 export function startMovedThreadPanels(): () => void {
   const { threadKeysAtom, stop } = trackPanelThreadKeys();
+  // A tab that stays behind joins the old panel again. Moving once more would hold back the pages
+  // that already arrived.
+  const moved = new Set<string>();
   const unsubscribe = subscribeMovedThreads({
     registry: appAtomRegistry,
     keysAtom: threadKeysAtom,
@@ -339,7 +342,12 @@ export function startMovedThreadPanels(): () => void {
     threadShellAtom: environmentThreadShells.quietThreadShellAtom,
     catalogValueAtom: environmentCatalog.catalogValueAtom,
     readyAtom: (to) => canShowThreadAtom(scopedThreadKey(to)),
-    move: (from, to) => void moveThreadPanels(from, to),
+    move: (from, to) => {
+      const fromKey = scopedThreadKey(from);
+      if (moved.has(fromKey)) return;
+      moved.add(fromKey);
+      void moveThreadPanels(from, to);
+    },
   });
   return () => {
     unsubscribe();
