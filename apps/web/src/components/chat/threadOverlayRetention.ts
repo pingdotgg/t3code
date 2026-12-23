@@ -4,7 +4,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { isThreadPoppedOut } from "../../threadPopoutStore";
+import { isThreadPoppedOut, threadPopoutWindow } from "../../threadPopoutStore";
 
 /**
  * Chat overlays (dialogs, media previews) are opened for one thread and must not
@@ -29,6 +29,15 @@ export function registerChatOverlay(retain: Retainer) {
 
 export function dismissChatOverlays(threadKey: string) {
   for (const retain of chatRetainers) retain((key) => key !== threadKey);
+}
+
+/** For an action that moves the cursor to the message box in `view`, behind any open overlay. */
+export function dismissChatOverlaysIn(view: Window) {
+  const inOtherWindow = (key: string) => {
+    const threadRef = parseScopedThreadKey(key);
+    return threadRef !== null && (threadPopoutWindow(threadRef) ?? window) !== view;
+  };
+  for (const retain of chatRetainers) retain(inOtherWindow);
 }
 
 /**

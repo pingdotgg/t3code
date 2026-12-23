@@ -18,6 +18,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
 import { type Ref, useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { dismissChatOverlaysIn } from "~/components/chat/threadOverlayRetention";
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupInput } from "~/components/ui/input-group";
 import { toastManager } from "~/components/ui/toast";
@@ -197,6 +198,7 @@ export default function FileBrowserPanel({
   const messages = useMessages();
   const { resolvedTheme } = useTheme();
   const composerRef = useComposerHandleContext();
+  const view = useOwnerWindow();
   const fileContextMenu = useFileContextMenu(environmentId);
   const downloadFile = useFileDownload(environmentId);
   const copyFile = useFileCopy(environmentId);
@@ -340,7 +342,9 @@ export default function FileBrowserPanel({
               title: gt`Unable to add to chat`,
               description: gt`The chat isn't ready to accept input right now.`,
             });
+            return;
           }
+          dismissChatOverlaysIn(view);
         }
       }).then((result) => {
         if (!AsyncResult.isSuccess(result)) throw Cause.squash(result.cause);
@@ -429,7 +433,6 @@ export default function FileBrowserPanel({
     searchInputRef.current?.focus();
     searchInputRef.current?.select();
   };
-  const view = useOwnerWindow();
   const onPanelAction = useEffectEvent((action: PreviewAction) => {
     // Hidden panel tabs stay mounted; only the visible Files tab answers.
     if (action === "find" && searchInputRef.current?.getClientRects().length) focusSearch();
