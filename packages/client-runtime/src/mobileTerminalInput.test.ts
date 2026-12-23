@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { TERMINAL_WRITE_MAX_LENGTH, type TerminalWriteInput } from "@t3tools/contracts";
+import { TERMINAL_WRITE_MAX_LENGTH, type TerminalWriteInput } from "@t3tools/contracts/terminal";
 import {
   createTerminalPasteSession,
   encodeTerminalPaste,
@@ -12,9 +12,15 @@ const ESC = byte(0x1b);
 const CTRL_V = byte(0x16);
 
 describe("resolveModifiedTerminalInput", () => {
-  it.each([" ", "@"])("sends NUL for ctrl+%j", (data) => {
+  it.each([
+    [" ", "\u0000"],
+    ["@", "\u0000"],
+    ["/", "\u001f"],
+    ["6", "\u001e"],
+    ["25\r", "25\r"],
+  ])("sends ctrl+%j as %j", (data, expected) => {
     expect(resolveModifiedTerminalInput({ data, modifier: "ctrl", hostPlatform: "linux" })).toEqual(
-      { kind: "write", data: "\u0000" },
+      { kind: "write", data: expected },
     );
   });
 

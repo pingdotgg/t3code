@@ -1,4 +1,4 @@
-import type { FilesystemEntryMetadata } from "@t3tools/contracts";
+import type { FilesystemEntryMetadata } from "@t3tools/contracts/filesystem";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
 import {
   joinPath,

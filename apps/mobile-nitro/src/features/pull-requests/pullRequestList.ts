@@ -1,5 +1,6 @@
 import {
   pullRequestListKey,
+  sortByUpdatedAtDesc,
   type PullRequestListControls,
 } from "@t3tools/client-runtime/pull-request-list";
 import {
@@ -7,15 +8,14 @@ import {
   combinePullRequestFilters,
   parsePullRequestQuery,
 } from "@t3tools/client-runtime/pull-request-query";
-import {
-  ProjectId,
-  type EnvironmentId,
-  type PullRequestDiffStat,
-  type PullRequestListEntry,
-  type PullRequestListInput,
-  type PullRequestListResult,
-  type PullRequestListStatsInput,
-} from "@t3tools/contracts";
+import { ProjectId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  PullRequestDiffStat,
+  PullRequestListEntry,
+  PullRequestListInput,
+  PullRequestListResult,
+  PullRequestListStatsInput,
+} from "@t3tools/contracts/pullRequest";
 
 export { pullRequestListKey };
 
@@ -136,15 +136,6 @@ export function withShownPullRequestStats(
     return { ...entry, additions: stat.additions, deletions: stat.deletions };
   });
   return changed ? next : entries;
-}
-
-function sortByUpdatedAtDesc<T extends Pick<PullRequestListEntry, "updatedAt">>(
-  entries: ReadonlyArray<T>,
-): Array<T> {
-  return entries
-    .map((entry) => ({ entry, updatedAtMs: Date.parse(entry.updatedAt) || 0 }))
-    .sort((left, right) => right.updatedAtMs - left.updatedAtMs)
-    .map(({ entry }) => entry);
 }
 
 export function mergePullRequestListEntries(

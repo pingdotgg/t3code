@@ -1,11 +1,7 @@
 import { describe, it, assert } from "@effect/vitest";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ServerSettingsError,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS, ServerSettingsError } from "@t3tools/contracts/settings";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -377,6 +373,7 @@ describe("makeManagedServerProvider", () => {
         yield* TestClock.adjust("5 minutes");
         yield* TestClock.adjust("1 minute");
 
+        assert.strictEqual(yield* Ref.get(checkCalls), 3);
         assert.strictEqual((yield* provider.getSnapshot).status, "ready");
         assert.deepStrictEqual(
           (yield* Ref.get(published)).filter((snapshot) => snapshot.status === "error"),
@@ -575,6 +572,25 @@ describe("makeManagedServerProvider", () => {
         yield* Ref.set(installedVersion, "2.0.0");
         const updated = yield* provider.refresh;
         assert.deepStrictEqual(updated.versionAdvisory, advisory("2.0.0", null));
+      }),
+    ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
+
+  it.effect("refreshes a disabled provider without resolving maintenance", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const disabledSnapshot = { ...initialSnapshot, enabled: false };
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.die("disabled providers must not look up versions"),
+          getSettings: Effect.succeed({ enabled: false }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+          initialSnapshot: () => Effect.succeed(disabledSnapshot),
+          checkProvider: Effect.succeed(disabledSnapshot),
+          refreshInterval: "1 hour",
+        });
+
+        assert.deepStrictEqual(yield* provider.refresh, disabledSnapshot);
       }),
     ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
