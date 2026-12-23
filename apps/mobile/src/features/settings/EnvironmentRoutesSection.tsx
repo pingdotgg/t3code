@@ -61,6 +61,8 @@ const ROUTE_ICONS: Record<ConnectionRouteKind, AppSymbolName> = {
   ssh: "terminal",
 };
 
+const EMPTY_REFUSED_ROUTE_IDS: ReadonlyArray<string> = [];
+
 export function EnvironmentRoutesSection({
   environmentId,
   connected,
@@ -72,10 +74,14 @@ export function EnvironmentRoutesSection({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const entry = useAtomValue(environmentCatalog.catalogValueAtom).entries.get(environmentId);
+  const entry = useAtomValue(environmentCatalog.catalogValueAtom, (catalog) =>
+    catalog.entries.get(environmentId),
+  );
   const prepared = useAtomValue(environmentSession.preparedConnectionValueAtom(environmentId));
-  const refusedRouteIds =
-    useAtomValue(environmentPresentations.presentationAtom(environmentId))?.refusedRouteIds ?? [];
+  const refusedRouteIds = useAtomValue(
+    environmentPresentations.presentationAtom(environmentId),
+    (presentation) => presentation?.refusedRouteIds ?? EMPTY_REFUSED_ROUTE_IDS,
+  );
   const sessionResult = useAtomValue(environmentSession.sessionStateAtom(environmentId));
   const session = AsyncResult.getOrElse(sessionResult, () => null);
   const [permissionsOpen, setPermissionsOpen] = useState(false);
