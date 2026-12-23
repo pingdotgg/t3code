@@ -12,6 +12,7 @@ import {
   formatRunAtDate,
   formatRunAtTime,
   formatScheduledTimeOfDay,
+  type ScheduledTaskTimeFormat,
 } from "@t3tools/client-runtime/scheduled-task-time";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
@@ -200,22 +201,22 @@ export function describeSchedule(
   task: Pick<ScheduledTask, "schedule" | "nextRunAt">,
   timeZone: string | undefined,
   resolve: MessageResolver,
-  locale: string,
+  format: ScheduledTaskTimeFormat,
 ): string {
   if (task.schedule.type === "webhook") return resolve(msg("On webhook"));
   if (task.schedule.type === "once") {
     const runAt = new Date(task.schedule.runAt);
     return resolve(
-      msg`Once, ${{ date: formatRunAtDate(runAt, locale) }} at ${{ time: formatRunAtTime(runAt, locale) }}`,
+      msg`Once, ${{ date: formatRunAtDate(runAt, format) }} at ${{ time: formatRunAtTime(runAt, format) }}`,
     );
   }
   if (task.schedule.type === "interval")
     return formatScheduledTaskInterval(task.schedule.everyMs, resolve);
   const days = task.schedule.weekdays?.length
-    ? repeatLabel(task.schedule.weekdays, resolve, locale)
+    ? repeatLabel(task.schedule.weekdays, resolve, format.locale)
     : resolve(msg("Every day"));
   const zone = scheduleTimeZoneLabel(timeZone, task.nextRunAt);
-  const time = formatScheduledTimeOfDay(task.schedule.timeOfDay, locale);
+  const time = formatScheduledTimeOfDay(task.schedule.timeOfDay, format);
   return zone === undefined
     ? resolve(msg`${{ days }} at ${{ time }}`)
     : resolve(msg`${{ days }} at ${{ time }} ${{ zone }}`);
@@ -296,7 +297,7 @@ export function formatNextScheduledTaskRun(
   nextRunAt: string,
   now: number,
   resolve: MessageResolver,
-  locale: string,
+  format: ScheduledTaskTimeFormat,
 ): string {
   const next = new Date(nextRunAt);
   const current = new Date(now);
@@ -318,14 +319,14 @@ export function formatNextScheduledTaskRun(
     );
   }
 
-  const time = formatRunAtTime(next, locale);
+  const time = formatRunAtTime(next, format);
   if (days === 1) return resolve(msg`Next run tomorrow at ${{ time }}`);
   if (days <= 7) {
     return resolve(
       msg`${select({ day: WEEKDAY_KEYS[next.getDay()] ?? "saturday" }, { sunday: part`Next run next Sunday at ${{ time }}`, monday: part`Next run next Monday at ${{ time }}`, tuesday: part`Next run next Tuesday at ${{ time }}`, wednesday: part`Next run next Wednesday at ${{ time }}`, thursday: part`Next run next Thursday at ${{ time }}`, friday: part`Next run next Friday at ${{ time }}`, other: part`Next run next Saturday at ${{ time }}` })}`,
     );
   }
-  const date = next.toLocaleDateString(locale, {
+  const date = next.toLocaleDateString(format.locale, {
     month: "short",
     day: "numeric",
     ...(next.getFullYear() !== current.getFullYear() ? { year: "numeric" as const } : {}),

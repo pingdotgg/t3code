@@ -12,7 +12,12 @@ import {
   cannotInheritWebhookSettings,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { nextLocalHour } from "@t3tools/client-runtime/scheduled-task-time-zone";
-import { formatRunAtDate, formatRunAtTime } from "@t3tools/client-runtime/scheduled-task-time";
+import {
+  formatRunAtDate,
+  formatRunAtTime,
+  type ScheduledTaskTimeFormat,
+  scheduledTaskTimeFormat,
+} from "@t3tools/client-runtime/scheduled-task-time";
 import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
 import {
@@ -52,7 +57,7 @@ import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
@@ -156,13 +161,13 @@ function taskSummary(
   timeZone: string | undefined,
   now: number,
   resolve: MessageResolver,
-  locale: string,
+  format: ScheduledTaskTimeFormat,
 ): string {
-  const schedule = describeSchedule(task, timeZone, resolve, locale);
+  const schedule = describeSchedule(task, timeZone, resolve, format);
   if (!task.enabled) return resolve(msg`${{ schedule }} · Paused`);
   return task.nextRunAt
     ? resolve(
-        msg`${{ schedule }} · ${{ nextRun: formatNextScheduledTaskRun(task.nextRunAt, now, resolve, locale) }}`,
+        msg`${{ schedule }} · ${{ nextRun: formatNextScheduledTaskRun(task.nextRunAt, now, resolve, format) }}`,
       )
     : schedule;
 }
@@ -170,6 +175,7 @@ function taskSummary(
 function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now: number }) {
   const m = useMessages();
   const locale = useFormattingLocale();
+  const format = useMemo(() => scheduledTaskTimeFormat(locale), [locale]);
   const theme = useTheme();
   const navigation = useNavigation<Navigation>();
   const environmentId = props.target.environmentId;
@@ -244,7 +250,7 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
               {task.title}
             </Text>
             <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
-              {taskSummary(task, data?.timeZone, props.now, m, locale)}
+              {taskSummary(task, data?.timeZone, props.now, m, format)}
             </Text>
             {task.blockedByPolicy ? (
               <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
@@ -518,6 +524,7 @@ function ScheduledTaskEditor(props: {
 }) {
   const m = useMessages();
   const locale = useFormattingLocale();
+  const format = useMemo(() => scheduledTaskTimeFormat(locale), [locale]);
   const theme = useTheme();
   const navigation = useNavigation<Navigation>();
   const targets = useAtomValue(settingsTargetsAtom);
@@ -1253,7 +1260,7 @@ function ScheduledTaskEditor(props: {
             value={
               Number.isNaN(runAt.getTime())
                 ? ""
-                : `${formatRunAtDate(runAt, locale)}, ${formatRunAtTime(runAt, locale)}`
+                : `${formatRunAtDate(runAt, format)}, ${formatRunAtTime(runAt, format)}`
             }
             chevron="right"
             disabled={disabled}
