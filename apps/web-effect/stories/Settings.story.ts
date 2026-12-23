@@ -24,7 +24,6 @@ it.effect("a server setting saves on the machine the scope picker chose", () =>
     const servers = yield* PlayServers;
     const studio = servers.get(STUDIO);
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* play.click(HtmlLocator.role("button", { name: "I understand" }));
     const workflows = HtmlLocator.label("Workflows");
     yield* play.expect(workflows).toHaveAttribute("aria-checked", "false");
     yield* play.click(workflows);

@@ -22,9 +22,9 @@ it.effect(
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       yield* play.expect(Locator.text("Loading…")).toExist();
       yield* play.expect(Locator.text("Reconnect Studio to change its settings.")).toBeAbsent();
-      yield* play.expect(HtmlLocator.role("button", { name: "I understand" })).toBeAbsent();
+      yield* play.expect(HtmlLocator.label("Workflows")).toBeAbsent();
       yield* Deferred.succeed(connected, undefined);
-      yield* play.expect(HtmlLocator.role("button", { name: "I understand" })).toExist();
+      yield* play.expect(HtmlLocator.label("Workflows")).toExist();
       yield* play.expect(Locator.text("Loading…")).toBeAbsent();
     }).pipe(
       Effect.provide(
