@@ -175,6 +175,7 @@ export class LiveActivities extends Context.Service<
       readonly deviceId: string;
       readonly kind: Exclude<RelayDeliveryKind, "live_activity_start">;
       readonly aggregate: RelayAgentActivityAggregateState | null;
+      readonly expectedAggregateJson?: string | null;
       readonly deliveredAt: string;
     }) => Effect.Effect<void, LiveActivityDeliveryMarkPersistenceError>;
     readonly invalidateDeliveryToken: (input: {
@@ -492,6 +493,12 @@ const make = Effect.gen(function* () {
               lastLiveActivityDeliveryAt: input.deliveredAt,
               updatedAt: input.deliveredAt,
             },
+            // A silent repaint can finish after another batch has acknowledged an alert.
+            ...(input.expectedAggregateJson !== undefined
+              ? {
+                  setWhere: sql`${relayLiveActivities.lastAggregateJson} is not distinct from ${input.expectedAggregateJson}::jsonb`,
+                }
+              : {}),
           });
       }).pipe(
         Effect.mapError(

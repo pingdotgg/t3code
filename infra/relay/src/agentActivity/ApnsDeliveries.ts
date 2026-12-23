@@ -48,10 +48,10 @@ import * as ApnsDeliveryQueue from "./ApnsDeliveryQueue.ts";
 import { withSpanAttributes } from "../observability.ts";
 
 import {
-  alertForActivityRows,
   alertForLiveActivity,
   alertForTerminalAggregate,
   alertForTransitions,
+  legacyAlertRows,
   rowKey,
   rowPhasesChanged,
   shouldAlertForActivity,
@@ -504,13 +504,10 @@ function currentLiveActivity(input: {
     }
   }
 
-  const contributors = queued.activities.filter((row, index) => {
-    if (queuedAlert.rowIndexes) return queuedAlert.rowIndexes.includes(index);
-    // Pre-upgrade jobs only identified a first result by its text.
-    if (row.phase !== "completed" && row.phase !== "failed") return false;
-    const rendered = alertForActivityRows([row]);
-    return rendered?.title === queuedAlert.title && rendered.body === queuedAlert.body;
-  });
+  const { rowIndexes } = queuedAlert;
+  const contributors = rowIndexes
+    ? queued.activities.filter((_, index) => rowIndexes.includes(index))
+    : legacyAlertRows(queued.activities, queuedAlert);
   // Without a baseline, a result seen only while rebuilding the card still needs
   // its own alert. Later singleton jobs carry forward just the acknowledged rows.
   const baseline =
@@ -824,6 +821,9 @@ const make = Effect.gen(function* () {
         deviceId: input.target.device_id,
         kind: input.kind,
         aggregate: delivery.baseline,
+        ...(input.kind === "live_activity_update" && !alert
+          ? { expectedAggregateJson: currentTarget.last_aggregate_json }
+          : {}),
         deliveredAt: iso,
       });
     } else if (isPermanentApnsTokenFailure(result)) {

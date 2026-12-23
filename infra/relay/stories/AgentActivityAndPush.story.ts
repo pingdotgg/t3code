@@ -344,10 +344,29 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
       Story.ok(),
       Story.Host.publishActivity(box, "later", { phase: "completed", threadTitle: "Later" }),
       Story.ok(),
+      Story.do(
+        "deliver the last result in a second batch while APNs handles the replay",
+        ({ ctx }) => {
+          const later = ctx.queues.apnsJobs.pop();
+          ctx.http.setApnsResponder((request) => {
+            const ok = new Response("{}");
+            if ((decodeJson(request.bodyText).aps as { alert?: unknown }).alert) return ok;
+            ctx.http.setApnsResponder(undefined);
+            ctx.queues.apnsJobs.push(later);
+            return ctx.drainApnsQueue().pipe(Effect.orDie, Effect.as(ok));
+          });
+        },
+      ),
       Story.User.registerLiveActivity(alice, phone, "la-first-result"),
       Story.ok(),
       Story.drainApns(),
       expectAlerts("all three results alert once", ["2 agents finished", "Later"]),
+
+      Story.External.clearRecorded("apns"),
+      Story.Host.publishActivity(box, "next"),
+      Story.ok(),
+      Story.drainApns(),
+      expectAlerts("the late replay did not forget the last alert", []),
     );
   });
 

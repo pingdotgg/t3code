@@ -114,7 +114,7 @@ export function terminalTransitionRows(
   });
 }
 
-export function alertForActivityRows(
+function alertForActivityRows(
   rows: ReadonlyArray<RelayAgentActivityAggregateRow>,
 ): AgentActivityAlert | null {
   const first = rows[0];
@@ -128,7 +128,29 @@ export function alertForActivityRows(
   };
 }
 
-// A successful delivery acknowledges every row on the card, not just the first kind of alert.
+// Old jobs stored only the rendered alert. A card has at most five rows, and titles
+// can contain commas, so compare the possible groups without splitting the text.
+export function legacyAlertRows(
+  rows: ReadonlyArray<RelayAgentActivityAggregateRow>,
+  alert: AgentActivityAlert,
+): ReadonlyArray<RelayAgentActivityAggregateRow> {
+  let match: ReadonlyArray<RelayAgentActivityAggregateRow> | undefined;
+  for (const candidates of [
+    rows.filter((row) => row.phase === "completed" || row.phase === "failed"),
+    rows.filter((row) => isAttentionPhase(row.phase)),
+  ]) {
+    for (let mask = 1; mask < 1 << candidates.length; mask++) {
+      const group = candidates.filter((_, index) => (mask & (1 << index)) !== 0);
+      const rendered = alertForActivityRows(group);
+      if (rendered?.title !== alert.title || rendered.body !== alert.body) continue;
+      // Identical titles can hide which link contributed. Never guess across muted links.
+      if (match) return [];
+      match = group;
+    }
+  }
+  return match ?? [];
+}
+
 export function alertForTransitions(input: TransitionInput & { readonly nowMs: number }) {
   const attention = attentionTransitionRows(input);
   const finished = terminalTransitionRows({ ...input, includeUnobserved: true });
