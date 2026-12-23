@@ -1,4 +1,5 @@
 import type {
+  ModelSelection,
   OrchestrationV2TurnItem,
   ProviderInstanceId,
   RunAttemptId,
@@ -13,7 +14,8 @@ import {
   usageReports,
   workspaceUsage,
 } from "@t3tools/provider-core/server/usageLimits";
-import { exhaustedUsageWindow, windowLimitsModel } from "@t3tools/shared/usageLimits";
+import { placementReading } from "@t3tools/shared/placement";
+import { exhaustedUsageWindow, isUsageSpent, windowLimitsModel } from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -27,6 +29,7 @@ import * as Stream from "effect/Stream";
 import type * as Scope from "effect/Scope";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import type { EffectOutboxError } from "./EffectOutbox.ts";
 
 // A provider accepts a turn before it sends the first retry. Count recent launches
@@ -37,6 +40,9 @@ const BACKOFF_MS = 2_000;
 // A start can wait out a short quota hold. A longer one refuses the start so the
 // run reports the limit instead of staying in "starting" until the reset.
 const MAX_HOLD_WAIT_MS = 5 * 60_000;
+
+/** The failure code of a run this refused to start; its provider never saw it. */
+export const DELEGATE_LAUNCH_HELD_CODE = "delegateLaunchHeld";
 
 export class DelegateLaunchHeld extends Schema.TaggedError<DelegateLaunchHeld>()(
   "DelegateLaunchHeld",
@@ -279,6 +285,8 @@ function reconcileQuota(
 
 interface Account {
   login?: { auth: ServerProvider["auth"]; at: number };
+  /** The model whose run last reported a limit on this gateway account. */
+  route?: ModelSelection;
   quota?: QuotaHold;
   pressure: Pressure;
   readonly modelResets: Map<string, QuotaHold>;
@@ -435,6 +443,9 @@ const make = Effect.gen(function* () {
   const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const providers = Option.getOrUndefined(
     yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry),
+  );
+  const usageSources = Option.getOrUndefined(
+    yield* Effect.serviceOption(UsageLimitSources.UsageLimitSources),
   );
   const accounts = new Map<string, Account>();
   const knownAccounts = new WeakMap<ProviderInstance, string>();
@@ -693,6 +704,36 @@ const make = Effect.gen(function* () {
               delete account.quota;
               account.pressure = transition(account.pressure, now, { type: "quota-opened" });
             }
+          }
+          yield* signal;
+        }),
+      ),
+      Effect.forkScoped,
+    );
+
+  // The gateway's hub reads each account's usage, so it tells when a banked reset refilled one.
+  if (providers && usageSources)
+    yield* usageSources.streamChanges.pipe(
+      Stream.runForEach((sources) =>
+        Effect.gen(function* () {
+          const now = yield* Clock.currentTimeMillis;
+          const snapshots = yield* providers.getProviders;
+          for (const account of accounts.values()) {
+            const holds = [
+              ...(account.quota ? [account.quota] : []),
+              ...account.modelResets.values(),
+            ];
+            if (!account.route || !holds.length) continue;
+            const reading = placementReading(account.route, snapshots, sources, now);
+            if (
+              !reading?.windows.length ||
+              reading.windows.some((window) => isUsageSpent(window.usedPercent)) ||
+              holds.some((hold) => !(reading.checkedAt > hold.at))
+            )
+              continue;
+            delete account.quota;
+            account.modelResets.clear();
+            account.pressure = transition(account.pressure, now, { type: "quota-opened" });
           }
           yield* signal;
         }),
@@ -966,9 +1007,11 @@ const make = Effect.gen(function* () {
       const snapshots = providers ? yield* providers.getProviders : [];
       const { latest, sources } = yield* accountSnapshots(snapshots);
       const source = sources.get(instanceId) ?? (yield* accountKey(instanceId));
-      const key = launchKey(source.key, restoring ? item.model : context?.model);
+      const model = restoring ? item.model : context?.model;
+      const key = launchKey(source.key, model);
       const current = latest.get(key);
       const account = accountFor(key);
+      if (model && key !== source.key) account.route = { instanceId, model };
       for (const report of current ?? latest.get(source.key) ?? []) updateLogin(account, report);
       const auth = account.login?.auth ?? source.provider?.auth;
       const retryLogin = !restoring && item.status === "running" ? auth : undefined;

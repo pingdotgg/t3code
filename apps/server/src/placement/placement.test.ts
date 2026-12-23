@@ -1713,6 +1713,108 @@ describe("local placement worker", () => {
     }),
   );
 
+  it.effect("chooses an account for new turns while its banked reset is under way", () =>
+    Effect.gen(function* () {
+      let now = Date.parse("2026-11-21T18:00:00.000Z");
+      const readings = (banked: number) =>
+        hubAt(
+          DateTime.formatIso(DateTime.makeUnsafe(now)),
+          [
+            [david.model, 100],
+            [one.model, 10],
+          ],
+          banked,
+        );
+      const settings = ruled({ useBankedResets: true });
+      const { worker, book, redeemed } = yield* harness({
+        thread: outOfUsage(now - 1_000),
+        settings,
+        nowMs: () => now,
+        sources: readings(1),
+        onRefresh: (hub) => {
+          hub.sources = readings(redeemed.length === 0 ? 1 : 0);
+        },
+      });
+      const next = () =>
+        decideProfile(book, { profileId: "coding", settings, providers: [provider], now })?.next;
+      // Before the sweep has noticed, while the credit is used, and until the refill shows.
+      book.sources = readings(1);
+      now += 1_000;
+      expect(next()).toEqual(david);
+      yield* worker.sweep();
+      expect(redeemed).toHaveLength(1);
+      expect(next()).toEqual(david);
+      now += 60_000;
+      yield* worker.sweep();
+      expect(next()).toEqual(david);
+      // It never showed, so the account counts as spent again.
+      now += 60_000;
+      yield* worker.sweep();
+      expect(next()).toEqual(one);
+    }),
+  );
+
+  it.effect.each([
+    { of: "thread", overrides: {} },
+    { of: "delegate", overrides: delegated },
+  ])(
+    "a $of whose launch was only held continues in place and moves no other thread",
+    ({ overrides }) =>
+      Effect.gen(function* () {
+        const now = Date.parse("2026-11-21T18:00:00.000Z");
+        const { worker, dispatched, book } = yield* harness({
+          thread: outOfUsage(now - 1_000, { lastErrorCode: "delegateLaunchHeld", ...overrides }),
+          others: [profileThread({ id: ThreadId.make("thr-live") })],
+          settings: ruled({ useBankedResets: true }),
+          nowMs: () => now,
+          // Refilled a minute before the launch was refused for the old limit.
+          sources: hubAt("2026-11-21T17:59:00.000Z", [
+            [david.model, 3],
+            [one.model, 10],
+          ]),
+        });
+        yield* worker.sweep();
+        expect(placementLimitedUntil(book, david, now)).toBeNull();
+        expect(
+          dispatched.map((cmd) => [
+            cmd.threadId,
+            cmd.modelSelection,
+            cmd.manualContinuationOfRunId,
+          ]),
+        ).toEqual([["thr-q", david, "run-active"]]);
+      }),
+  );
+
+  it.effect("reads the usage before it acts on a refusal from before a restart", () =>
+    Effect.gen(function* () {
+      const now = Date.parse("2026-11-21T18:00:00.000Z");
+      const { worker, dispatched } = yield* harness({
+        thread: profileThread({}),
+        others: [outOfUsage(now - 60 * 60_000, { id: ThreadId.make("thr-refused") })],
+        settings: {
+          ...ruled({}),
+          usageLimitSources: {
+            [UsageLimitSourceId.make("hub")]: {
+              kind: "cliproxy",
+              url: "http://hub",
+              enabled: true,
+              managementKey: "",
+            },
+          },
+        },
+        nowMs: () => now,
+        onRefresh: (hub) => {
+          hub.sources = hubAt("2026-11-21T18:00:00.000Z", [
+            [david.model, 3],
+            [one.model, 10],
+          ]);
+        },
+      });
+      yield* worker.sweep();
+      expect(dispatched).toEqual([]);
+    }),
+  );
+
   it.effect("moves a run the account refuses again after its banked reset", () =>
     Effect.gen(function* () {
       let now = Date.parse("2026-11-21T18:00:00.000Z");

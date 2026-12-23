@@ -14,8 +14,11 @@ import {
   placementAccountKey,
   placementEntryKey,
   type PlacementLoad,
+  type PlacementBankedReset,
+  placementBankedReset,
   type PlacementProfileDecision,
   placementProfileOfTags,
+  type PlacementReading,
   placementReading,
   rankPlacementProfile,
   resolvePlacementProfile,
@@ -45,6 +48,20 @@ interface PeerCooldown {
 interface PeerCooldowns {
   readonly receivedAt: number;
   readonly byAccount: ReadonlyMap<string, PeerCooldown>;
+}
+
+/** An account that ran out while a banked reset could bring it back. */
+export interface PendingReset {
+  /** Its threads wait for the refill until then, instead of moving. */
+  readonly until: number;
+  readonly banked: PlacementBankedReset;
+  /** The latest reading before the refill. */
+  before: PlacementReading | null;
+  nextReadAt: number;
+  /** A credit was used, here or elsewhere, so this wait uses no other. */
+  used: boolean;
+  /** When a reset used here applied, and when the spent windows would have reset. */
+  applied: { readonly at: number; readonly resets: ReadonlyArray<number> } | null;
 }
 
 interface Sample {
@@ -83,6 +100,10 @@ export interface PlacementBook {
     string,
     { readonly at: number; readonly shownAt: number; readonly staleEnds: ReadonlyArray<number> }
   >;
+  /** Accounts waiting for a banked reset, by `placementAccountKey`. */
+  readonly pendingResets: Map<string, PendingReset>;
+  /** When a spent reading, and when only a refusal, may start each account's next wait. */
+  readonly nextResetWait: Map<string, { readonly spent: number; readonly refused: number }>;
   /** Accounts this server's usage readings show spent, until their reset; replaced every sweep. */
   spentUntilByAccount: Map<string, number>;
   /** Entries whose provider could not route the model on a run here, until they are tried again. */
@@ -111,6 +132,8 @@ export function makePlacementBook(): PlacementBook {
     limitedSinceByAccount: new Map(),
     limitReleasedAtByAccount: new Map(),
     refilledAccounts: new Map(),
+    pendingResets: new Map(),
+    nextResetWait: new Map(),
     spentUntilByAccount: new Map(),
     unroutableUntilByEntry: new Map(),
     peerCooldownsBySource: new Map(),
@@ -403,7 +426,7 @@ function laterCooldown(a: PeerCooldown | undefined, b: PeerCooldown): PeerCooldo
 /** Two readings of one window can name its reset a few seconds apart. */
 const SAME_RESET_MS = 60_000;
 
-export function peerLimitedUntil(book: PlacementBook, selection: ModelSelection, now: number) {
+function peerLimitedUntil(book: PlacementBook, selection: ModelSelection, now: number) {
   const key = placementCooldownKey(selection);
   const staleEnds = book.refilledAccounts.get(placementAccountKey(selection))?.staleEnds ?? [];
   let latest: PeerCooldown | undefined;
@@ -487,6 +510,34 @@ export function shareablePlacementCooldowns(
     }));
 }
 
+/**
+ * The banked reset a wait should start for: the account ran out and its rule spends one. A provider
+ * can refuse a run, here or on a linked environment, before a reading shows the account spent.
+ */
+export function dueBankedReset(
+  book: PlacementBook,
+  selection: ModelSelection,
+  input: {
+    readonly settings: ServerSettings;
+    readonly providers: ReadonlyArray<ServerProvider>;
+    readonly now: number;
+  },
+) {
+  const account = placementAccountKey(selection);
+  if (input.settings.placementRules[account]?.useBankedResets !== true) return null;
+  const { now } = input;
+  const next = book.nextResetWait.get(account);
+  const banked = (ifSpent?: "session" | "weekly") =>
+    placementBankedReset(selection, input.providers, book.sources, now, ifSpent);
+  const spent = now >= (next?.spent ?? 0) ? banked() : null;
+  if (spent !== null) return spent;
+  const refused =
+    now >= (next?.refused ?? 0) &&
+    (placementLimitedUntil(book, selection, now) !== null ||
+      peerLimitedUntil(book, selection, now) !== null);
+  return refused ? (banked("session") ?? banked("weekly")) : null;
+}
+
 export function decideProfile(
   book: PlacementBook,
   input: {
@@ -501,6 +552,13 @@ export function decideProfile(
 ): PlacementProfileDecision | null {
   const profile = resolvePlacementProfile(input.settings.placementProfiles, input.profileId);
   if (profile === undefined) return null;
+  // Also before the sweep starts the wait: a turn sent in between must not leave the account.
+  const refills = (selection: ModelSelection) => {
+    const pending = book.pendingResets.get(placementAccountKey(selection));
+    return pending === undefined
+      ? dueBankedReset(book, selection, input) !== null
+      : input.now < pending.until;
+  };
   const decision = rankPlacementProfile({
     id: input.profileId,
     profile,
@@ -510,6 +568,7 @@ export function decideProfile(
     now: input.now,
     load: placementLoad(book, input.arriving),
     settings: input.settings,
+    refills,
     readingIntervalMs: Duration.toMillis(
       resolveServerBackgroundActivitySettings(input.settings).providerHealthRefreshInterval,
     ),
@@ -525,6 +584,7 @@ export function decideProfile(
         reason: `Skipped: its provider could not route ${entry.selection.model} on the last run.`,
       };
     }
+    if (refills(entry.selection)) return entry;
     releaseLimitOnLaterReading(book, entry, input);
     const reset = placementLimitedUntil(book, entry.selection, input.now);
     if (reset !== null) {
