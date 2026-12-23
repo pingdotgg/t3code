@@ -3567,7 +3567,7 @@ const getNativeConversationHeadId = Effect.fnUntraced(function* (
   return nativeHeadRef.nativeId;
 });
 
-// Only compaction can be omitted without dropping a retained user prompt.
+// Rollback can omit a compaction command without dropping a retained user prompt.
 const claudeCursorBeforeCompaction = (
   turns: ReadonlyArray<OrchestrationV2ProviderTurn>,
   compactionTurn: OrchestrationV2ProviderTurn,
@@ -3599,7 +3599,8 @@ const resolveClaudeForkUpToMessageId = Effect.fn("ClaudeAdapter.resolveForkUpToM
       });
     }
 
-    const boundaryNativeId = sourceTurns[boundaryIndex]?.nativeTurnRef?.nativeId;
+    const boundary = sourceTurns[boundaryIndex]!;
+    const boundaryNativeId = boundary.nativeTurnRef?.nativeId;
     if (
       boundaryNativeId !== undefined &&
       boundaryNativeId !== null &&
@@ -3614,11 +3615,25 @@ const resolveClaudeForkUpToMessageId = Effect.fn("ClaudeAdapter.resolveForkUpToM
       return yield* getNativeConversationHeadId(input.sourceProviderThread);
     }
 
-    const compactionCursor = claudeCursorBeforeCompaction(
-      sourceTurns,
-      sourceTurns[boundaryIndex]!,
-      input.message,
-    );
+    // Only buffered wakes use source "provider". Deliveries that send a prompt use "server".
+    // An empty buffered wake leaves the previous cursor in place.
+    const usage = boundary.turnTokenUsage;
+    const previous = sourceTurns[boundaryIndex - 1];
+    if (
+      previous !== undefined &&
+      boundaryNativeId != null &&
+      boundary.status === "completed" &&
+      input.message?.createdBy === "agent" &&
+      input.message.creationSource === "provider" &&
+      usage?.usageStatus === "complete" &&
+      usage.inputTokens === 0 &&
+      usage.outputTokens === 0
+    ) {
+      const cursor = claudeTurnCursor(previous);
+      if (cursor !== null) return cursor;
+    }
+
+    const compactionCursor = claudeCursorBeforeCompaction(sourceTurns, boundary, input.message);
     if (compactionCursor !== null) {
       return compactionCursor;
     }

@@ -7992,6 +7992,57 @@ describe("ClaudeAdapter rollback", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("forks before an empty provider wake while the next prompt is running", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const side = yield* makeClaudeHarness({
+        query: { onForkSession: () => Effect.succeed({ sessionId: "forked-before-wake" }) },
+      });
+      const cursor = "00000000-0000-4000-8000-000000000647";
+      yield* h.startTurn("Run the build in the background.");
+      yield* h.claude.emitAll([
+        wakeTaskStarted,
+        F.assistantText("Started.", { uuid: cursor }),
+        turnOneResult,
+      ]);
+      yield* h.awaitTerminal(1);
+      const previous = h.lastProviderTurn();
+
+      yield* h.claude.emitAll([wakeNotification, wakeTurnInit]);
+      yield* h.claude.emitAndWait(
+        F.result({
+          result: "",
+          numTurns: 0,
+          usage: { input_tokens: 0, output_tokens: 0 },
+          origin: { kind: "task-notification" },
+          terminalReason: null,
+        }),
+      );
+      const wake = yield* h.startWakeTurn(undefined, { providerTurnOrdinal: 2 });
+      assert.equal((yield* h.awaitTerminal(2)).status, "completed");
+      const boundary = h.lastProviderTurn();
+      yield* h.startTurn("Continue.", { providerTurnOrdinal: 3 });
+      const { providerTurn: active } = yield* h.harness.awaitEventOf(
+        "provider_turn.updated",
+        (event) => event.providerTurn.ordinal === 3 && event.providerTurn.status === "running",
+      );
+      assert.equal(boundary.nativeTurnRef?.nativeId, `turn:${wake.attemptId}`);
+      const fork = {
+        sourceProviderThread: h.providerThread,
+        sourceProviderTurns: [previous, boundary, active],
+        providerTurnId: boundary.id,
+        targetThreadId: ThreadId.make("thread-claude-fork-before-wake"),
+      };
+      const message = { ...wake.message, role: "user" as const };
+      const userError = yield* side.runtime
+        .forkThread({ ...fork, message: { ...message, createdBy: "user", creationSource: "web" } })
+        .pipe(Effect.flip);
+      assert.instanceOf(userError, ProviderAdapter.ProviderAdapterForkThreadError);
+      yield* side.runtime.forkThread({ ...fork, message });
+      assert.equal(side.claude.forkCalls()[0]?.options.upToMessageId, cursor);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "uses only main-thread assistant uuids for rollback cursors, supports /compact rewind, and bounds forks",
     () =>
