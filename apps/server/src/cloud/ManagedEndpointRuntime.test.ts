@@ -406,6 +406,29 @@ describe("CloudManagedEndpointRuntime", () => {
     return { spawner, env, spawned, killed, exits, started, emit, observe };
   });
 
+  it.effect("logs remote stream cancellations at debug only for error code zero", () => {
+    const levels: string[] = [];
+    const logger = Logger.make(({ logLevel, message }) => {
+      if (Array.isArray(message) && Predicate.hasProperty(message[1], "output")) {
+        levels.push(logLevel);
+      }
+    });
+    return Effect.gen(function* () {
+      const fixture = yield* makeTransportSpawner();
+      const runtime = yield* buildCloudManagedEndpointRuntime(fixture.spawner);
+      yield* runtime.applyConfig(tunnelConfig);
+      yield* fixture.observe(
+        runtime,
+        0,
+        '2026-10-16T20:30:00Z ERR  error="stream 297 canceled by remote with error code 0" connIndex=0\n' +
+          '2026-10-16T20:30:00Z ERR Request failed error="stream 25 canceled by remote with error code 0" connIndex=0\n' +
+          '2026-10-16T20:30:00Z ERR  error="stream 297 canceled by remote with error code 1" connIndex=0\n' +
+          '2026-10-16T20:30:00Z ERR Request failed error="stream 25 canceled by remote with error code 1" connIndex=0\n',
+      );
+      expect(levels).toEqual(["Debug", "Debug", "Warn", "Warn", "Info"]);
+    }).pipe(Effect.withLogger(logger), Effect.provideService(References.MinimumLogLevel, "Debug"));
+  });
+
   it.effect("restarts only the inspected connector and supervises its replacement", () =>
     Effect.gen(function* () {
       const fixture = yield* makeTransportSpawner();
