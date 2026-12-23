@@ -604,7 +604,8 @@ export function toPullRequestActionSummary(
 
 /**
  * A reviewer's later comment replaces their verdict in `latestReviews`, while
- * `latestOpinionatedReviews` leaves out some approvals, so a verdict in either counts.
+ * `latestOpinionatedReviews` leaves out reviewers without push access, so a verdict in either
+ * counts.
  */
 function verdictReviewsOf(
   pr: Pick<PullRequestSummaryFieldsBase, "latestReviews" | "latestOpinionatedReviews">,
