@@ -12,8 +12,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Semaphore from "effect/Semaphore";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- fj storage paths use explicit Windows and POSIX layouts, independently of this process's platform.
 import * as NodePath from "node:path";
-import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest } from "effect/http";
-import { ChildProcessSpawner } from "effect/process";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { VcsProcessExitError } from "@t3tools/contracts";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import * as HostProcess from "@t3tools/shared/HostProcess";

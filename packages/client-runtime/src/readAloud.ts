@@ -9,7 +9,7 @@ import {
   type SpeechSynthesisWord,
 } from "@t3tools/contracts";
 import type * as Effect from "effect/Effect";
-import type { HttpClient } from "effect/http";
+import type * as HttpClient from "effect/http/HttpClient";
 import type { PreparedConnection } from "./connection/model.ts";
 import {
   getSpeechSynthesisModels,

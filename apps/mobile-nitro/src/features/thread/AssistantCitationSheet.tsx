@@ -14,7 +14,7 @@ import {
   withAssistantCitationComment,
 } from "@t3tools/shared/assistantCitations";
 import { T3UIKit } from "app-t3uikit";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useMemo, useState } from "react";
 import { MaskedView, renderRoot, Text, TextInput, View, ViewController } from "nitro-ui-renderer";

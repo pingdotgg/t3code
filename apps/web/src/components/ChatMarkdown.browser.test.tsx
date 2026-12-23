@@ -1,7 +1,7 @@
 import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 import { readAloudText } from "@t3tools/shared/read-aloud";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { type ReactElement } from "react";
 import { createPortal } from "react-dom";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";

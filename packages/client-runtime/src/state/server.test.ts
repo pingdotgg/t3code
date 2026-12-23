@@ -16,8 +16,8 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
-import { AtomRegistry } from "effect/reactivity";
-import { RpcClientError } from "effect/rpc";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as Socket from "effect/socket/Socket";
 
 import {

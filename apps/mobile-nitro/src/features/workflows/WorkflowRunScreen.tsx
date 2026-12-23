@@ -19,7 +19,7 @@ import {
   withWorkflowRun,
 } from "@t3tools/client-runtime/workflows";
 import type { EnvironmentId, WorkflowQuestion } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";

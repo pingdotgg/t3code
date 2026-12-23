@@ -26,7 +26,7 @@ import type {
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { queueComposerDraft } from "../features/thread/Composer.tsx";
 import { readComposerDraft, waitForComposerDraftsLoaded } from "./composerDrafts.ts";

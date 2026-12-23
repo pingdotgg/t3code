@@ -8,7 +8,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { HttpServerResponse } from "effect/http";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import type * as SpawnWorker from "../process/SpawnWorker.ts";
 import type * as LaunchedChild from "../process/launchedChild.ts";

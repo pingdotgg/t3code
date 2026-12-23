@@ -1,5 +1,5 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
-import { pipe } from "effect/Function";
+import * as Function from "effect/Function";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -1371,7 +1371,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
       : CODEX_PRESENTATION,
     enabled: codexSettings.enabled,
     checkedAt,
-    models: pipe(
+    models: Function.pipe(
       appendCustomCodexModels(snapshot.models ?? [], codexSettings.customModels),
       applyPreferredCodexDefaultModel,
       (models) => applyConfiguredCodexServiceTier(models, snapshot.serviceTier),

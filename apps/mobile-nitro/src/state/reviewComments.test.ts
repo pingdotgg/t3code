@@ -5,7 +5,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import type { ReviewCommentTarget } from "@t3tools/shared/reviewCommentFormat";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
 
 const storage = vi.hoisted(() => {

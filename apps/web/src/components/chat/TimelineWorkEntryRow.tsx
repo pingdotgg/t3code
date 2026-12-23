@@ -63,7 +63,7 @@ import { useAssetUrls } from "../../assets/assetUrls";
 import { observeResize } from "../../lib/observeResize";
 import { useThreadTitle } from "../../state/threadTitles";
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { environmentPresentations } from "../../state/presentation";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useTurnItemDetail } from "../../state/queries";

@@ -23,7 +23,7 @@ import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import { mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { type EdgeInsets, Text, View } from "nitro-ui-renderer";

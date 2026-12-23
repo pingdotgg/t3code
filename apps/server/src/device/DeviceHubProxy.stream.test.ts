@@ -9,7 +9,8 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
-import { HttpRouter, HttpServer } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
 import * as Socket from "effect/socket/Socket";
 import { AuthOrchestrationOperateScope, LOCAL_DEVICE_HOST_ID } from "@t3tools/contracts";
 

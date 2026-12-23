@@ -23,7 +23,7 @@ import {
   hostPressureRanking,
 } from "@t3tools/contracts";
 import { formatBytes } from "@t3tools/shared/formatBytes";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { createContext, use, useEffect, useState, useSyncExternalStore } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";

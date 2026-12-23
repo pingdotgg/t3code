@@ -3,7 +3,7 @@ import type { VcsRef } from "@t3tools/client-runtime/state/vcs";
 import { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 export type BranchCheckoutResult = AtomCommandResult<VcsRef, unknown>;
 type BranchCheckoutFailure = Extract<BranchCheckoutResult, { readonly _tag: "Failure" }>;

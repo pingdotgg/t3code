@@ -31,7 +31,8 @@ import {
   type SourceControlSignInPrompt,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { AsyncResult, type Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { type ReactNode, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";

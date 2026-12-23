@@ -7,7 +7,7 @@ import {
   SOURCE_CONTROL_MEDIA_ASSET,
   ThreadId,
 } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { downloadAttachmentForPreview } from "../../lib/attachmentDownload";
 import type { downloadAndShareAttachment } from "../../lib/attachmentDownload";
 import type { useMediaActions } from "../../state/mediaActions";

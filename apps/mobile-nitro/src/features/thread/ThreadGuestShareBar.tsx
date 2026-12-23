@@ -13,7 +13,7 @@ import {
   type ThreadGuestMessage,
   type ThreadGuestShare,
 } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";

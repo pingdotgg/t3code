@@ -12,7 +12,7 @@ import {
 } from "@t3tools/client-runtime/state/peerLinks";
 import { AuthAccessReadScope, AuthAccessWriteScope, type EnvironmentId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useContext, useEffect, useEffectEvent } from "react";
 
 import { useNowMinute } from "../hooks/useNowMinute";

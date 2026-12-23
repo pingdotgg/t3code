@@ -13,7 +13,8 @@ import {
 } from "@t3tools/contracts";
 import { formatDuration, formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { T3UIKit } from "app-t3uikit";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, type Msg } from "gt-i18n";
 import { useState } from "react";
 import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";

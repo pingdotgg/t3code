@@ -5,7 +5,8 @@ import type {
   ThreadTitleRegenerationOutcome,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import type { Atom, AtomRegistry } from "effect/reactivity";
+import type * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 export interface TitleRegenerationRequest {
   readonly threadId: ThreadId;

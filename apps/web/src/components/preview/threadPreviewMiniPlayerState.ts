@@ -3,7 +3,7 @@ import type { DeviceScreenSize } from "@t3tools/client-runtime/device/stream";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { PreviewStreamViewport } from "@t3tools/client-runtime/preview/server-browser-stream";
 import { FILL_PREVIEW_VIEWPORT, type ScopedThreadRef } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { create } from "zustand";
 
 import { useBrowserSurfaceStore } from "~/browser/browserSurfaceStore";

@@ -1,7 +1,7 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { AppBar, type AppBarSearch } from "../../components/ui/AppBar";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { KeyboardPaddedBody } from "../../components/ui/KeyboardPaddedBody";
 import { usePullRequestConnected } from "./usePullRequestConnected";

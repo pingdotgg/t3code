@@ -12,7 +12,7 @@ import {
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
 import { truncate } from "@t3tools/shared/String";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, part, select } from "gt-i18n";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";

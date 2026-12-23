@@ -11,7 +11,7 @@ import {
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import { flow } from "effect/Function";
+import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
@@ -25,7 +25,7 @@ import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
 import { claimPreviewRecording, layerStandard } from "./handlers.ts";
 import { PreviewStandardToolkit } from "./tools.ts";
 
-const withPreviewScope = flow(
+const withPreviewScope = Function.flow(
   Effect.provideService(McpInvocationContext.McpInvocationContext, {
     environmentId: EnvironmentId.make("environment-1"),
     requestNamespace: "provider-session-1",

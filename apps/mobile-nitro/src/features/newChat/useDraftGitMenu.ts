@@ -8,7 +8,8 @@ import {
   vcsActionLabelText,
 } from "@t3tools/client-runtime/state/vcs";
 import { AuthSourceControlWriteScope, type VcsStatusResult } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 

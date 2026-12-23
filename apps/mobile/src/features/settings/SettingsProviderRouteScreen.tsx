@@ -32,7 +32,7 @@ import { groupIconColorLabels } from "@t3tools/client-runtime/thread-group-edito
 import { type EnvironmentId, ProjectIconColor, type ProviderInstanceId } from "@t3tools/contracts";
 import { providerSecretSettings } from "@t3tools/client-runtime/provider-secret-forms";
 import { PROJECT_ICON_COLORS } from "@t3tools/shared/mobileTheme";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, useGT, useMessages } from "gt-react-native";
 import { type ReactNode, type RefObject, useRef, useState } from "react";
 import { Keyboard, Pressable, type ScrollViewInstance, View } from "react-native";

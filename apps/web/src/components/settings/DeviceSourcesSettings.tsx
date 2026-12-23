@@ -5,7 +5,7 @@ import { type M, mSource, msg, T, useGT, useMessages, plural, part } from "gt-re
 import type { MessageResolver } from "../../i18n/messages";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
   AuthSettingsWriteScope,
   type DevicePlatform,

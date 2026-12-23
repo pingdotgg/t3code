@@ -9,7 +9,8 @@ import {
 import type { SelectionDraft } from "@t3tools/client-runtime/pull-request-selection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { IssueDetail } from "@t3tools/contracts";
-import { AsyncResult, type Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { commandError, formatQueryError, issues } from "../../state/forge.ts";
