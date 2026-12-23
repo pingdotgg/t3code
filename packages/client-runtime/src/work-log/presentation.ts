@@ -576,6 +576,32 @@ export function toolGroupAction(entry: WorkLogPresentationEntry): ToolGroupActio
   return (checksFor(entry).action ??= computeToolGroupAction(entry));
 }
 
+/**
+ * The entry a live row names: the latest running one. A provider can mark a whole batch of calls
+ * running at once, and a file read or search ends almost as soon as it starts, so one that still
+ * looks running beside another running tool is waiting for it and gives way.
+ */
+export function latestRunningWork<T>(
+  items: ReadonlyArray<T>,
+  runningEntryOf: (item: T) => WorkLogPresentationEntry | null,
+): T | undefined {
+  let latest: T | undefined;
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index]!;
+    const entry = runningEntryOf(item);
+    if (entry === null) continue;
+    const action = toolGroupAction(entry);
+    const lookup = action === "read" || action === "file-search" || action === "code-search";
+    if (latest === undefined) {
+      if (!lookup) return item;
+      latest = item;
+    } else if (!lookup && action !== "update") {
+      return item;
+    }
+  }
+  return latest;
+}
+
 function computeToolGroupAction(entry: WorkLogPresentationEntry): ToolGroupAction {
   if (entry.itemType === "thread_created") return "thread-create";
   const presentation = resolveWorkEntryToolPresentation(entry);

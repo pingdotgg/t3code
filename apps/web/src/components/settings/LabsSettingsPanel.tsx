@@ -3,9 +3,8 @@ import {
   managedCapabilityDenial,
 } from "@t3tools/client-runtime/contract-labels";
 import { useAuth } from "@clerk/react";
-import { Link, useLocation, useNavigate } from "@tanstack/react-router";
-import { FlaskConicalIcon } from "lucide-react";
-import { useState } from "react";
+import { Link } from "@tanstack/react-router";
+import { TriangleAlertIcon, XIcon } from "lucide-react";
 import {
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
   MAX_WORKFLOW_SKIPPED_RUNS_KEPT,
@@ -14,13 +13,13 @@ import { T, useGT, useMessages } from "gt-react";
 
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import {
-  persistClientSettingsUpdate,
+  updateClientSettings,
   useClientSettings,
   useClientSettingsHydrationStatus,
 } from "~/hooks/useSettings";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
+import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";
-import { toastManager } from "../ui/toast";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
 import { Switch } from "../ui/switch";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
@@ -41,80 +40,10 @@ import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeConte
 import { firstManagedDenial, usePrimaryManagedPolicy } from "~/state/managedPolicy";
 import { threadPopoutsSupported } from "~/threadPopoutStore";
 
-/** Features still settling in. */
 export function LabsSettingsPanel() {
-  const hydrationStatus = useClientSettingsHydrationStatus();
-  const accepted = useClientSettings((settings) => settings.labsWarningAccepted);
-  // The settings behind the warning consume a link's #setting target, so the latest one is
-  // kept and replayed on accept.
-  const hash = useLocation({ select: (location) => location.hash });
-  const [targetHash, setTargetHash] = useState(hash);
-  if (hash !== "" && hash !== targetHash) setTargetHash(hash);
-  if (hydrationStatus === "pending") return null;
-  if (accepted) return <LabsSettings />;
-  return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
-      <div inert aria-hidden className="flex min-h-0 flex-1 flex-col opacity-40 blur-xs">
-        <LabsSettings />
-      </div>
-      <LabsWarning targetHash={targetHash} />
-    </div>
-  );
-}
-
-/** Shown once per device so nobody turns on a Labs feature without knowing it is unfinished. */
-function LabsWarning({ targetHash }: { readonly targetHash: string }) {
-  const navigate = useNavigate();
-  const gt = useGT();
-  const accept = async () => {
-    try {
-      await persistClientSettingsUpdate((current) => ({ ...current, labsWarningAccepted: true }));
-    } catch {
-      toastManager.add({ type: "error", title: gt`Couldn't save. Try again.` });
-      return;
-    }
-    if (targetHash !== "") void navigate({ to: ".", hash: targetHash, replace: true });
-  };
-  return (
-    <div className="absolute inset-0 flex items-center-safe justify-center overflow-y-auto scrollbar-gutter-both bg-background/40 px-4 py-10">
-      <section
-        role="dialog"
-        aria-labelledby="labs-warning-title"
-        aria-describedby="labs-warning-description"
-        className="dialog-glass w-full max-w-md rounded-2xl border p-6"
-      >
-        <FlaskConicalIcon className="size-6 text-muted-foreground" aria-hidden />
-        <h2 id="labs-warning-title" className="mt-4 text-lg leading-tight font-semibold">
-          <T>Labs features are not stable</T>
-        </h2>
-        <div id="labs-warning-description" className="mt-2 space-y-2 text-sm text-muted-foreground">
-          <p>
-            <T>
-              Everything in Labs is still being built. Features here can change, break, or go away
-              in any update, and some act on your threads and machines.
-            </T>
-          </p>
-          <p>
-            <T>Turn on only what you want to try. You can turn any of them off here later.</T>
-          </p>
-        </div>
-        <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-          <Button variant="outline" onClick={() => void navigate({ to: "/settings/general" })}>
-            <T>Go back</T>
-          </Button>
-          <Button autoFocus onClick={() => void accept()}>
-            <T>I understand</T>
-          </Button>
-        </div>
-      </section>
-    </div>
-  );
-}
-
-function LabsSettings() {
   const gt = useGT();
   return (
-    <SettingsPageContainer>
+    <SettingsPageContainer banner={<LabsNotice />}>
       <SettingsSection id="beta" title={gt`Beta`}>
         <BoringSidebarRow />
         <ThreadGroupsRow />
@@ -129,8 +58,37 @@ function LabsSettings() {
         <McpGatewayRow />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
+        <DeleteOldToolCallsRow />
       </SettingsSection>
     </SettingsPageContainer>
+  );
+}
+
+function LabsNotice() {
+  const gt = useGT();
+  const hydrationStatus = useClientSettingsHydrationStatus();
+  const dismissed = useClientSettings((settings) => settings.labsWarningAccepted);
+  if (hydrationStatus === "pending" || dismissed) return null;
+  return (
+    <Alert variant="warning" controlAlignment="first-line">
+      <TriangleAlertIcon />
+      <AlertTitle>
+        <T>These are EXPERIMENTAL features.</T>
+      </AlertTitle>
+      <AlertDescription>
+        <T>Things here can break, change and disappear at any point</T>
+      </AlertDescription>
+      <AlertAction>
+        <Button
+          aria-label={gt`Dismiss`}
+          onClick={() => void updateClientSettings({ labsWarningAccepted: true })}
+          size="icon-xs"
+          variant="ghost-muted"
+        >
+          <XIcon />
+        </Button>
+      </AlertAction>
+    </Alert>
   );
 }
 
@@ -536,6 +494,40 @@ function FastWorktreeCheckoutRow() {
           checked={settings.fastWorktreeCheckout}
           onCheckedChange={(checked) => updateSettings({ fastWorktreeCheckout: Boolean(checked) })}
           aria-label={gt`Fast worktree checkout`}
+        />
+      }
+    />
+  );
+}
+
+function DeleteOldToolCallsRow() {
+  const searchableSetting = useSearchableSetting();
+  const { scope, connectedEnvironments } = useSettingsScope();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  if (
+    scope.kind === "project" ||
+    scope.kind === "checkout" ||
+    connectedEnvironments.length === 0 ||
+    connectedEnvironments.some(
+      (environment) =>
+        environment.serverConfig?.environment.capabilities.deleteOldToolCalls !== true,
+    )
+  )
+    return null;
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("delete-old-tool-calls")}
+      settingKeys={["deleteOldToolCalls"]}
+      description={gt`Permanently delete tool calls and reasoning after a subagent is idle for 2 days or another thread for 30 days, and long tool input and output from before a compaction after 2 days. Messages and answers stay. Runs only when the database is over 1 GiB.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["deleteOldToolCalls"]}
+          checked={settings.deleteOldToolCalls}
+          onCheckedChange={(checked) => updateSettings({ deleteOldToolCalls: Boolean(checked) })}
+          aria-label={gt`Delete old tool calls`}
         />
       }
     />

@@ -23,7 +23,10 @@ const forCheckout = (input: {
     const make = yield* GitHubAgentEnvironment.make;
     const environment = yield* make("/repo");
     return Object.fromEntries(
-      Object.entries(environment).map(([name, value]) => [name, Redacted.value(value)]),
+      Object.entries(environment).map(([name, value]) => [
+        name,
+        { token: Redacted.value(value), account: value.label },
+      ]),
     );
   }).pipe(
     Effect.provide(
@@ -77,7 +80,7 @@ describe("GitHubAgentEnvironment", () => {
           hosts: owners,
           credential: work,
         }),
-      ).toEqual({ GH_TOKEN: "work-token" });
+      ).toEqual({ GH_TOKEN: { token: "work-token", account: "github.com/work" } });
       // Nothing chosen leaves the agent's own gh login alone.
       expect(
         yield* forCheckout({

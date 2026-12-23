@@ -1,5 +1,7 @@
 import { useAuth, useClerk } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
+import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import {
   type ConnectMcpApprovalCall,
@@ -26,6 +28,7 @@ import {
 } from "./ConnectAgentSurface";
 
 const isUnavailable = Schema.is(ConnectMcpApprovalUnavailableError);
+const isConnectionTransientError = Schema.is(ConnectionTransientError);
 
 function readEnvironmentId(): EnvironmentId | null {
   const value = new URL(window.location.href).searchParams.get("environment");
@@ -42,11 +45,20 @@ function connectTransport(
   ): Promise<McpApprovalAnswer<AuthMcpApprovalDetails>> => {
     const result = await runConnectMcpApproval(environmentId, call);
     if (Result.isFailure(result)) {
+      const { failure } = result;
+      const m = await getMessages();
+      if (isConnectionTransientError(failure) && failure.verificationCode !== undefined) {
+        return {
+          kind: "error",
+          message: errorDisplayMessage(failure, m) ?? failure.message,
+          deviceCode: failure.verificationCode,
+        };
+      }
       return {
         kind: "error",
-        message: isUnavailable(result.failure)
-          ? result.failure.message
-          : (await getMessages())(msg("Could not reach this environment. Try again.")),
+        message: isUnavailable(failure)
+          ? failure.message
+          : m(msg("Could not reach this environment. Try again.")),
       };
     }
     onEnvironment({

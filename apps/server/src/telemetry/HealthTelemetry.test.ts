@@ -1,15 +1,19 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { ORCHESTRATION_V2_WS_METHODS, WS_METHODS } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 import * as ServerConfig from "../config.ts";
+import { rpcRequestDuration, withMetrics } from "../observability/Metrics.ts";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
 import * as HealthTelemetry from "./HealthTelemetry.ts";
@@ -17,7 +21,10 @@ import { countToolNames, toolNameKey } from "./toolNames.ts";
 
 type Recorded = readonly [event: string, properties: Readonly<Record<string, unknown>> | undefined];
 
-/** Starts the service over a saved state, then stops it cleanly. */
+/**
+ * Starts the service over a saved state, then stops it cleanly. `work` runs in the first summary
+ * window, and the run then waits for that summary.
+ */
 const runServer = (
   tier: "minimal" | "full",
   saved: object,
@@ -26,9 +33,11 @@ const runServer = (
     mode: "web",
     platform: "linux",
   },
+  work?: Effect.Effect<void>,
 ) =>
   Effect.gen(function* () {
     const events: Array<Recorded> = [];
+    const summarized = yield* Deferred.make<void>();
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const config = yield* ServerConfig.ServerConfig;
@@ -38,8 +47,9 @@ const runServer = (
     yield* fileSystem.writeFileString(statePath, JSON.stringify(saved));
     const analytics = Layer.succeed(AnalyticsService.AnalyticsService, {
       ...makeTestAnalytics((event, properties) =>
-        Effect.sync(() => {
+        Effect.gen(function* () {
           events.push([event, properties]);
+          if (event === "server.perf.summary") yield* Deferred.succeed(summarized, undefined);
           return true;
         }),
       ),
@@ -69,6 +79,11 @@ const runServer = (
         const update = { id: "update-1", fromVersion: "1.0.0", targetVersion: "1.1.0" } as const;
         yield* health.updateSettled({ ...update, status: "committed" });
         yield* health.updateSettled({ ...update, status: "committed" });
+        if (work !== undefined) {
+          yield* Effect.forkScoped(work);
+          yield* TestClock.adjust("6 hours");
+          yield* Deferred.await(summarized);
+        }
         return JSON.parse(yield* fileSystem.readFileString(statePath));
       }),
     );
@@ -120,6 +135,40 @@ it.layer(NodeServices.layer)("HealthTelemetry", (it) => {
       );
       const quiet = yield* runServer("minimal", {}, ["oom"]);
       assert.isFalse(quiet.events.some(([event]) => event === "app.crashed"));
+    }),
+  );
+
+  it.effect("leaves open streams out of the RPC summary", () =>
+    Effect.gen(function* () {
+      const rpc = (method: string, duration: Duration.Input) =>
+        Effect.sleep(duration).pipe(
+          withMetrics({ timer: rpcRequestDuration, attributes: { method } }),
+        );
+      const { events } = yield* runServer(
+        "full",
+        {},
+        [],
+        undefined,
+        Effect.all(
+          [
+            rpc(ORCHESTRATION_V2_WS_METHODS.subscribeShell, "20 minutes"),
+            rpc(WS_METHODS.providerInstallSubscribe, "20 minutes"),
+            rpc(WS_METHODS.serverGetConfig, "5 millis"),
+          ],
+          { concurrency: "unbounded", discard: true },
+        ),
+      );
+      const summary = events.find(([event]) => event === "server.perf.summary")?.[1];
+      const timing = {
+        p50Ms: summary?.rpcP50Ms,
+        p95Ms: summary?.rpcP95Ms,
+        maxMs: summary?.rpcMaxMs,
+      };
+      assert.equal(summary?.rpcCount, 1);
+      assert.isBelow(Number(timing.maxMs), 100);
+      assert.deepEqual(summary?.rpcSlowest, [
+        { name: WS_METHODS.serverGetConfig, count: 1, ...timing },
+      ]);
     }),
   );
 });

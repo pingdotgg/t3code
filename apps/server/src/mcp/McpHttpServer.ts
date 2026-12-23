@@ -708,24 +708,47 @@ const saveScreenshot = Effect.fn("McpHttpServer.saveScreenshot")(function* (
 const MAX_NAMED_ARGUMENTS = 5;
 const MAX_ARGUMENT_NAME_CHARS = 64;
 
+const unknownArgumentsMessage = (unknown: ReadonlyArray<string>, acceptedText: string) => {
+  const named = unknown
+    .slice(0, MAX_NAMED_ARGUMENTS)
+    .map((key) => JSON.stringify(cutText(key, MAX_ARGUMENT_NAME_CHARS)));
+  const more = unknown.length > named.length ? ` and ${unknown.length - named.length} more` : "";
+  return `Unknown argument${unknown.length === 1 ? "" : "s"} ${named.join(", ")}${more}. Accepted arguments: ${acceptedText}.`;
+};
+
+const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+
 /**
- * Rejects top-level arguments the advertised schema does not list, naming them. Nested objects stay lenient:
- * the advertised schema merges tagged unions, so strict decoding would reject keys agents were shown.
+ * Rejects top-level arguments the advertised schema does not list, naming them, and the same inside
+ * `delegate_task`'s `target`, where a dropped key runs the task on another model. Other nested objects stay
+ * lenient: the advertised schema merges tagged unions, so strict decoding would reject keys agents were shown.
  */
 const advertisedArgumentsOnly = (tool: Tool.Any) => {
   const { properties } = advertisedJsonSchema(tool);
   const accepted = new Set(Predicate.isObject(properties) ? Object.keys(properties) : []);
   const acceptedText = [...accepted].join(", ") || "none";
+  const targetSchema =
+    tool.name === "delegate_task" && Predicate.isObject(properties) ? properties.target : undefined;
+  const acceptedTarget =
+    Predicate.isObject(targetSchema) && Predicate.isObject(targetSchema.properties)
+      ? new Set(Object.keys(targetSchema.properties).map((key) => `target.${key}`))
+      : undefined;
   return Schema.Record(Schema.String, Schema.Unknown).check(
     Schema.makeFilter((input) => {
       const unknown = Object.keys(input).filter((key) => !accepted.has(key));
-      if (unknown.length === 0) return undefined;
-      const named = unknown
-        .slice(0, MAX_NAMED_ARGUMENTS)
-        .map((key) => JSON.stringify(cutText(key, MAX_ARGUMENT_NAME_CHARS)));
-      const more =
-        unknown.length > named.length ? ` and ${unknown.length - named.length} more` : "";
-      return `Unknown argument${unknown.length === 1 ? "" : "s"} ${named.join(", ")}${more}. Accepted arguments: ${acceptedText}.`;
+      if (unknown.length > 0) return unknownArgumentsMessage(unknown, acceptedText);
+      if (acceptedTarget === undefined) return undefined;
+      const target =
+        typeof input.target === "string"
+          ? Option.getOrUndefined(decodeJsonText(input.target))
+          : input.target;
+      if (!Predicate.isObject(target)) return undefined;
+      const unknownTarget = Object.keys(target)
+        .map((key) => `target.${key}`)
+        .filter((key) => !acceptedTarget.has(key));
+      return unknownTarget.length === 0
+        ? undefined
+        : unknownArgumentsMessage(unknownTarget, [...acceptedTarget].join(", "));
     }),
   );
 };
@@ -1857,6 +1880,18 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
           typeof payload === "object" && payload !== null && !Array.isArray(payload)
             ? (payload as Record<string, unknown>)
             : undefined;
+        const unknownKeys = record
+          ? Object.keys(record).filter(
+              (key) => key !== "name" && key !== "arguments" && key !== "toolSummary",
+            )
+          : [];
+        if (unknownKeys.length > 0) {
+          return Effect.fail(
+            new McpSchema.InvalidParams({
+              message: unknownArgumentsMessage(unknownKeys, "name, arguments"),
+            }),
+          );
+        }
         const name = typeof record?.name === "string" ? record.name.trim() : "";
         if (name.length === 0) {
           return Effect.fail(new McpSchema.InvalidParams({ message: "name is required." }));

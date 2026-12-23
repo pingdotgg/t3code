@@ -11,7 +11,6 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
-import { flow } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -31,6 +30,8 @@ const DEFAULT_NEGATIVE_CACHE_TTL = Duration.minutes(1);
 // Pull request reads resolve every project and tracked folder at once, and entries filled
 // together expire together; uncapped, that started hundreds of Git processes in one burst.
 const GIT_PROCESS_CONCURRENCY = 4;
+// `rev-parse`, two bare-repository probes, `remote` and `config`.
+const GIT_CHECKS_PER_FOLDER = 5;
 
 // A repository without a usable remote. With a stamp of the config files that said so, the miss
 // keeps the positive TTL until one of them changes, so sweeps stop re-running Git for it.
@@ -471,13 +472,24 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
 ) {
   const unboundedRunner = yield* ProcessRunner.ProcessRunner;
   const gitProcesses = yield* Semaphore.make(GIT_PROCESS_CONCURRENCY);
-  const processRunner = ProcessRunner.ProcessRunner.of({
-    run: flow(unboundedRunner.run, gitProcesses.withPermits(1)),
-  });
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const cacheCapacity = options.cacheCapacity ?? DEFAULT_REPOSITORY_IDENTITY_CACHE_CAPACITY;
   const refine = options.refine ?? Effect.succeed;
+  // Git stuck on a dead drive can survive its kill. The arguments name the folder, so a check
+  // never starts again beside its own stuck process, and different checks still run together.
+  const gitSemaphores = yield* Cache.make({
+    capacity: cacheCapacity * GIT_CHECKS_PER_FOLDER,
+    lookup: (_command: string) => Semaphore.make(1),
+  });
+  const processRunner = ProcessRunner.ProcessRunner.of({
+    // Untraced: the wrapped runner already spans each process.
+    run: Effect.fnUntraced(function* (input) {
+      if (input.command !== "git") return yield* unboundedRunner.run(input);
+      const pollSemaphore = yield* Cache.get(gitSemaphores, input.args.join("\0"));
+      return yield* unboundedRunner.run({ ...input, pollSemaphore });
+    }, gitProcesses.withPermits(1)),
+  });
   const timeToLive = (exit: Exit.Exit<unknown, unknown>) =>
     Exit.match(exit, {
       onSuccess: (value) =>

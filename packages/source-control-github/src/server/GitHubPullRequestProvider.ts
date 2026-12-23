@@ -120,7 +120,9 @@ export function gitHubViewerPermissions(access: GitHubViewerAccess): PullRequest
     verdicts: access.didAuthor ? (["comment"] as const) : CAPABILITIES.review.verdicts,
     ...(access.approvalAdvisory && !access.didAuthor ? { approvalAdvisory: true } : {}),
     requestReviewers: access.canWrite,
-    ...(access.canUpdateBranch === true ? { updateMethods: CAPABILITIES.updateMethods } : {}),
+    ...(access.canUpdateBranch === true
+      ? { updateMethods: access.mergeOnlyUpdate ? ["merge"] : CAPABILITIES.updateMethods }
+      : {}),
     labels: access.canTriage,
   };
 }

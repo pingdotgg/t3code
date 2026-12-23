@@ -178,18 +178,6 @@ const DESKTOP_MISSED_WARNING =
 const sleepUntil = (deadline: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, deadline - Date.now())));
 
-const awaitViewer = async (tab: ServerTab, timeoutMs: number) => {
-  const attached = (tab.viewerAttached ??= Promise.withResolvers());
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  await Promise.race([
-    attached.promise,
-    new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, Math.max(0, timeoutMs));
-    }),
-  ]);
-  clearTimeout(timer);
-};
-
 const EDITABLE_AT_POINT_SCRIPT = rawAsset("preview/editableAtPoint.raw.js");
 // Larger selects keep the real press: their options would not fit the 8 MB viewer socket bound.
 const SELECT_MENU_OPTION_LIMIT = 10_000;
@@ -396,6 +384,7 @@ interface Recording {
   readonly startedAt: string;
   readonly framesInFlight: Set<Promise<void>>;
   screencastParams: Promise<void>;
+  stopping: boolean;
   crashed: boolean;
 }
 
@@ -436,7 +425,7 @@ interface ServerTab {
   readonly createdAt: number;
   usedAt: number;
   readonly viewers: Set<ViewerState>;
-  viewerAttached: PromiseWithResolvers<void> | null;
+  onViewerActive: (() => void) | null;
   readonly consoleEntries: Array<PreviewAutomationConsoleEntry>;
   readonly networkEntries: Array<PreviewAutomationNetworkEntry>;
   readonly actionTimeline: Array<PreviewAutomationActionEvent>;
@@ -1162,7 +1151,7 @@ const make = Effect.gen(function* () {
     if (tabs.get(key) !== tab) return;
     tabs.delete(key);
     tab.closing = true;
-    tab.viewerAttached?.resolve();
+    tab.onViewerActive?.();
     clearAbortedNavigation(tab);
     // A desktop page outlives the connection unless its session closed with it.
     const end =
@@ -1309,7 +1298,7 @@ const make = Effect.gen(function* () {
       createdAt: Date.now(),
       usedAt: Date.now(),
       viewers: new Set(),
-      viewerAttached: null,
+      onViewerActive: null,
       consoleEntries: [],
       networkEntries: [],
       actionTimeline: [],
@@ -1548,6 +1537,15 @@ const make = Effect.gen(function* () {
         level: message.type(),
         text: ServerBrowserPage.consoleText(message).slice(0, 2_000),
         timestamp: new Date().toISOString(),
+      });
+    });
+    // Playwright reports what a page throws and never catches here, not as a console message.
+    page.on("pageerror", (error) => {
+      pushBounded(tab.consoleEntries, {
+        level: "error",
+        text: `Uncaught ${String(error)}`.slice(0, 2_000),
+        timestamp: new Date().toISOString(),
+        source: "exception",
       });
     });
     page.on("dialog", (dialog) => {
@@ -2006,9 +2004,10 @@ const make = Effect.gen(function* () {
       });
   };
 
-  // The desktop draws its tabs in its own webview, so they never get a streamed viewer.
-  const isVisible = (tab: ServerTab) =>
-    tab.viewers.size > 0 || (tab.desktop !== null && desktopChannel.isShown(tab));
+  const hasActiveViewer = (tab: ServerTab) => tab.viewers.values().some((viewer) => !viewer.paused);
+
+  const isVisible = (tab: ServerTab, explicitReveal = false) =>
+    hasActiveViewer(tab) || (tab.desktop !== null && desktopChannel.isShown(tab, !explicitReveal));
 
   const reclaimingTabs = new Set<ServerTab>();
   const idleAgentTabs = () => {
@@ -2017,6 +2016,8 @@ const make = Effect.gen(function* () {
       (tab) =>
         tab.control.agentId !== null &&
         !reclaimingTabs.has(tab) &&
+        // A paused viewer still holds the tab open.
+        tab.viewers.size === 0 &&
         !isVisible(tab) &&
         tab.usedAt < cutoff,
     );
@@ -2132,6 +2133,7 @@ const make = Effect.gen(function* () {
     agent: boolean,
   ): Promise<A> => {
     tab.working += 1;
+    if (agent) tab.usedAt = Date.now();
     syncPainting(tab);
     try {
       // `run` then checks that the request has time left and the tab still the same owner.
@@ -2354,6 +2356,7 @@ const make = Effect.gen(function* () {
   const statusWithTitle = async (
     tab: ServerTab | undefined,
     agentSessionId?: string,
+    explicitReveal = false,
   ): Promise<PreviewAutomationStatus> => {
     if (!tab) {
       return {
@@ -2380,7 +2383,9 @@ const make = Effect.gen(function* () {
             () => "",
           ).then((title) => title || null),
     ]);
-    const visible = isVisible(tab);
+    tab.control.assertOpen();
+    // Viewers and desktop reports can change during the title and viewport reads.
+    const visible = isVisible(tab, explicitReveal);
     return {
       available: true,
       visible,
@@ -2403,14 +2408,14 @@ const make = Effect.gen(function* () {
       viewportSetting: tab.setting,
       ...(viewport ? { viewport } : {}),
       tabs: [...tabs.values()]
-        .filter((candidate) => candidate.threadId === tab.threadId)
+        .filter((candidate) => candidate.threadId === tab.threadId && candidate.control.isOpen)
         .map((candidate) => ({
           tabId: candidate.tabId,
           url: statusUrlOf(candidate),
           ...(candidate.openerTabId === undefined ? {} : { openerTabId: candidate.openerTabId }),
           owner: tabOwner(candidate),
           ownedByCaller: candidate.control.agentId === agentSessionId,
-          visible: isVisible(candidate),
+          visible: candidate === tab ? visible : isVisible(candidate),
           ...(candidate.profileId === undefined ? {} : { profileId: candidate.profileId }),
         })),
       ...profileStatus(),
@@ -2592,6 +2597,7 @@ const make = Effect.gen(function* () {
           void opened
             .send("Page.screencastFrameAck", { sessionId: frame.sessionId })
             .catch(constVoid);
+          if (recording?.stopping) return;
           const delivering = framesInFlight.size > 0;
           pendingFrame = {
             data: frame.data,
@@ -2613,6 +2619,7 @@ const make = Effect.gen(function* () {
           startedAt: new Date().toISOString(),
           framesInFlight,
           screencastParams: Promise.resolve(),
+          stopping: false,
           crashed: false,
         };
         tab.recording = recording;
@@ -2633,7 +2640,11 @@ const make = Effect.gen(function* () {
   // after the snapshot stops waiting for that session.
   const setRecordingScreencast = (tab: ServerTab, recording: Recording, paused: boolean) => {
     recording.screencastParams = recording.screencastParams.then(async () => {
-      if (tab.recording !== recording || recording.crashed || (!paused && tab.capturing > 0))
+      if (
+        tab.recording !== recording ||
+        recording.crashed ||
+        (!paused && (tab.capturing > 0 || recording.stopping))
+      )
         return;
       await recording.session
         .send(
@@ -2692,15 +2703,20 @@ const make = Effect.gen(function* () {
       const crashedBeforeStop = recording.crashed;
       try {
         if (crashedBeforeStop) throw recorderCrashed("during the recording");
-        if (!(await settleScreencasts([setRecordingScreencast(tab, recording, true)]))) {
-          throw new ServerBrowserPage.ServerBrowserOperationError({
-            tag: "PreviewAutomationExecutionError",
-            message: "The recording's screencast stop timed out; the recording was discarded.",
-          });
+        recording.stopping = true;
+        const screencastStopped = await settleScreencasts([
+          setRecordingScreencast(tab, recording, true),
+        ]);
+        if (!screencastStopped) {
+          runFork(
+            Effect.logWarning("preview recording screencast stop timed out", { tabId: tab.tabId }),
+          );
         }
-        await Promise.all(recording.framesInFlight);
+        await (screencastStopped
+          ? Promise.all(recording.framesInFlight)
+          : settleScreencasts([...recording.framesInFlight]));
         // A screencast can miss the last paint when the page goes idle.
-        if (!tab.closing && !tab.dialog) {
+        if (screencastStopped && !tab.closing && !tab.dialog) {
           const finalFrame = await captureRecordingFrame(tab, () =>
             ServerBrowserPage.captureFinalRecordingFrame(tab.cdp, RECORDING_SCREENCAST.quality),
           );
@@ -2714,9 +2730,10 @@ const make = Effect.gen(function* () {
               .catch(constVoid);
           }
         }
-        const { mimeType, count, bytes } = await recording.encoder.evaluate(() =>
-          (globalThis as unknown as EncoderWindow).__t3Recorder.stop(),
-        );
+        const { mimeType, count, bytes } = (await stopRecordingEncoder(
+          recording,
+          screencastStopped,
+        )) ?? { mimeType: null, count: 0, bytes: 0 };
         // Checked before the transfer so an oversized video never lands in this process.
         if (bytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES) {
           throw new ServerBrowserPage.ServerBrowserOperationError({
@@ -2727,7 +2744,9 @@ const make = Effect.gen(function* () {
         if (!mimeType || bytes === 0) {
           throw new ServerBrowserPage.ServerBrowserOperationError({
             tag: "PreviewAutomationExecutionError",
-            message: "The recording captured no frames.",
+            message: screencastStopped
+              ? "The recording captured no frames."
+              : "The recording's screencast stop timed out; the recording was discarded.",
           });
         }
         const extension = mimeType.startsWith("video/mp4") ? "mp4" : "webm";
@@ -2785,6 +2804,26 @@ const make = Effect.gen(function* () {
       }
     });
 
+  const stopRecordingEncoder = async (recording: Recording, screencastStopped: boolean) => {
+    const stopping = recording.encoder.evaluate(() =>
+      (globalThis as unknown as EncoderWindow).__t3Recorder.stop(),
+    );
+    if (screencastStopped) return stopping;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
+    const result = await Promise.race([
+      stopping.catch((cause) => (!timedOut && recording.crashed ? Promise.reject(cause) : null)),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => {
+          timedOut = true;
+          resolve(null);
+        }, RECORDING_DOWNLOAD_TIMEOUT_MS);
+      }),
+    ]);
+    clearTimeout(timer);
+    return result;
+  };
+
   // Retire before cleanup so a late queued restart cannot revive this
   // recording. Cleanup acknowledgements must not keep the capture lock.
   const retireRecording = async (tab: ServerTab, recording: Recording) => {
@@ -2800,15 +2839,11 @@ const make = Effect.gen(function* () {
     (tab: ServerTab): ServerBrowserPage.PointerReporter =>
     async ({ x, y }, phase) => {
       const encoder = tab.recording?.encoder;
-      const hasActiveViewer = [...tab.viewers].some((viewer) => !viewer.paused);
-
-      if (!hasActiveViewer && !encoder && !tab.desktop) return;
+      const hasViewer = hasActiveViewer(tab);
+      if (!hasViewer && !encoder && !tab.desktop) return;
       // A desktop tab off screen still gets the cursor's position, but nobody sees it glide there.
       const watched =
-        hasActiveViewer ||
-        encoder ||
-        desktopChannel.isShown(tab) ||
-        desktopChannel.isRecording(tab);
+        hasViewer || encoder || desktopChannel.isShown(tab) || desktopChannel.isRecording(tab);
       const show = (next: "move" | "click") => {
         const sequence = ++pointerSequence;
         for (const viewer of tab.viewers) {
@@ -3035,7 +3070,6 @@ const make = Effect.gen(function* () {
                 });
             }
             const reveal = open.open ?? open.show;
-            let shown: Promise<void> | undefined;
             if (reveal !== false) {
               await runPromise(
                 manager.requestReveal({
@@ -3044,21 +3078,30 @@ const make = Effect.gen(function* () {
                   force: reveal === true,
                 }),
               );
-              // Only an explicit show is sure to reach a client; desktop tabs are visible without a viewer.
-              const remainingMs = deadlineMs - performance.now();
-              if (reveal === true && tab.viewers.size === 0 && tab.desktop === null)
-                shown = awaitViewer(tab, Math.min(REVEAL_VIEWER_WAIT_MS, remainingMs));
-              // A desktop panel reports the revealed tab shown a few hops after the reveal.
-              else if (reveal === true && !isVisible(tab))
-                shown = runPromise(
-                  desktopChannel.awaitShown(
-                    tab,
-                    Math.max(0, Math.min(REVEAL_DESKTOP_SHOWN_WAIT_MS, remainingMs)),
-                  ),
-                ).then(constVoid);
+              if (reveal === true && !isVisible(tab, true)) {
+                const remainingMs = Math.max(0, deadlineMs - performance.now());
+                const { promise, resolve } = Promise.withResolvers<void>();
+                tab.onViewerActive = resolve;
+                const viewer = Effect.promise(() => promise);
+                if (tab.desktop === null) {
+                  await runPromise(
+                    Effect.timeoutOption(viewer, Math.min(REVEAL_VIEWER_WAIT_MS, remainingMs)),
+                  );
+                } else {
+                  await runPromise(
+                    Effect.raceFirst(
+                      viewer,
+                      desktopChannel.awaitShown(
+                        tab,
+                        Math.min(REVEAL_DESKTOP_SHOWN_WAIT_MS, remainingMs),
+                      ),
+                    ),
+                  );
+                }
+                tab.onViewerActive = null;
+              }
             }
-            await shown;
-            return statusWithTitle(tab, request.agentSessionId);
+            return statusWithTitle(tab, request.agentSessionId, reveal === true);
           },
           deadlineMs,
         );
@@ -3191,7 +3234,11 @@ const make = Effect.gen(function* () {
             deadlineMs - request.timeoutMs,
           ),
         );
-        return statusWithTitle(tab, request.agentSessionId);
+        return statusWithTitle(
+          tab,
+          request.agentSessionId,
+          PreviewAutomationBroker.explicitReveal in navigateInput,
+        );
       }
       case "resize": {
         const setting = resolvePreviewViewport(input as PreviewAutomationResizeInput);
@@ -3902,17 +3949,16 @@ const make = Effect.gen(function* () {
       Effect.sync(() => {
         tab.viewers.add(viewer);
         syncPainting(tab);
-        tab.viewerAttached?.resolve();
-        tab.viewerAttached = null;
+        if (!viewer.paused) tab.onViewerActive?.();
         reportLiveTabs();
       }),
       () =>
         Effect.promise(async () => {
+          tab.viewers.delete(viewer);
           await tab.control.disconnect(viewer.id, async () => {
             await releaseViewerInput(viewer, session);
             viewer.requestedSize = null;
           });
-          tab.viewers.delete(viewer);
           syncPainting(tab);
           if (tab.desktop && !tab.closing) await applySetting(tab, tab.setting);
           broadcastControl(tab);
@@ -3994,6 +4040,7 @@ const make = Effect.gen(function* () {
           streamPaused = paused;
           viewer.paused = paused;
           syncPainting(tab);
+          if (!paused) tab.onViewerActive?.();
           streamGeneration += 1;
           const currentStreamGeneration = streamGeneration;
           if (paused) {

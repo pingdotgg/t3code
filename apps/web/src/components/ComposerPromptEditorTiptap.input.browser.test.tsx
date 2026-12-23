@@ -30,6 +30,7 @@ import { act, fakeTimers, render } from "../../test/render";
 import { serializeEditorDoc } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 import { isMacPlatform } from "~/lib/utils";
 import { registerCommands } from "~/shortcuts/dispatcher";
+import { useDictationShortcut } from "~/speech/useDictationShortcut";
 import {
   ComposerPromptEditorTiptap as ComposerPromptEditor,
   type ComposerPromptEditorHandle,
@@ -357,6 +358,55 @@ it("leaves an Escape to the input method while the editor is composing", async (
   });
   expect(composerCalls).toBe(0);
   expect(reached.every((claimed) => claimed)).toBe(true);
+});
+
+function RecordingComposer({ cancel }: { cancel: () => void }) {
+  useDictationShortcut({
+    keybindings: [],
+    speech: {
+      available: true,
+      state: { phase: "recording", error: null, errorAction: null },
+      start: async () => {},
+      stop: async () => {},
+      bindRecording: () => ({ stop: async () => {}, cancel: () => {} }),
+      cancel,
+    },
+    disabled: false,
+    terminalOpen: false,
+    modelPickerOpen: false,
+  });
+  return composer("");
+}
+
+it("keeps dictation recording on an Escape the composing editor holds", async () => {
+  const cancel = vi.fn();
+  await using screen = await render(<RecordingComposer cancel={cancel} />);
+  const editor = editorIn(screen.container);
+  const pressEscape = () =>
+    act(async () => {
+      editor.view.dom.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          code: "Escape",
+          keyCode: 27,
+          isComposing: false,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+  await act(async () => {
+    editor.view.focus();
+    editor.view.dom.dispatchEvent(new CompositionEvent("compositionstart"));
+  });
+  expect(editor.view.composing).toBe(true);
+  await pressEscape();
+  expect(cancel).not.toHaveBeenCalled();
+  await act(async () => {
+    editor.view.dom.dispatchEvent(new CompositionEvent("compositionend"));
+  });
+  await pressEscape();
+  expect(cancel).toHaveBeenCalledOnce();
 });
 
 it.each([true])(

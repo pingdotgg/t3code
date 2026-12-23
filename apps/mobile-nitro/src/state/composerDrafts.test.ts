@@ -13,7 +13,8 @@ import {
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
-const { writeCacheFile, removeCacheFiles, environmentClears } = vi.hoisted(() => ({
+const { writeCacheFile, removeCacheFiles, environmentClears, unreadableDraft } = vi.hoisted(() => ({
+  unreadableDraft: { text: "Saved by another build", context: { version: 999 } },
   removeCacheFiles: vi.fn(async (_path: string) => {}),
   writeCacheFile: vi.fn(async (_name: string, _contents: string) => {}),
   environmentClears: [] as Array<(environmentId: string) => Promise<void> | void>,
@@ -30,7 +31,9 @@ vi.mock("../platform/native.ts", () => ({
     readCacheFile: async () =>
       JSON.stringify({
         version: 1,
+        unreadableDrafts: [{ key: "recovered:chat", draft: savedNewChat("Recovered", "old") }],
         drafts: {
+          "recovered:chat": savedNewChat("Typed since", "new"),
           "env:idle~queued-edit~run-1": {
             text: "Unsaved edit [notes.txt](t3-context://v1/file/att-1)",
           },
@@ -40,6 +43,7 @@ vi.mock("../platform/native.ts", () => ({
           },
           "env:stale~queued-edit~run-3": { text: "Recovered over a deleted mention" },
           "env:typing": { text: "Unsent draft" },
+          "unread:thread": unreadableDraft,
           "env:typing~queued-edit~run-2": { text: "Other unsaved edit" },
         },
       }),
@@ -49,6 +53,25 @@ vi.mock("../platform/native.ts", () => ({
 }));
 vi.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
 
+const savedNewChat = (text: string, id: string) => ({
+  text,
+  newChatPicks: {
+    modelSelection: { instanceId: "codex", model: id },
+    attachments: [
+      {
+        id,
+        kind: "file",
+        path: `composer-attachments/${id}.txt`,
+        name: `${id}.txt`,
+        mimeType: "text/plain",
+        sizeBytes: 1,
+        width: 0,
+        height: 0,
+        thumbnailPath: "",
+      },
+    ],
+  },
+});
 const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
 
 const {
@@ -108,6 +131,32 @@ it("writes an edit at once when the app leaves the foreground", async () => {
   setComposerDraftText("env:backgrounded", "Pasted just now");
   await flushComposerDrafts();
   expect(writeCacheFile.mock.lastCall?.[1]).toContain("Pasted just now");
+});
+
+it("merges a draft it can read again into the new chat typed since, files included", async () => {
+  await waitForComposerDraftsLoaded();
+  expect(readComposerDraft("recovered:chat")).toMatchObject({
+    text: "Recovered\n\nTyped since",
+    newChatPicks: {
+      modelSelection: { model: "new" },
+      attachments: [{ id: "new" }, { id: "old" }],
+    },
+  });
+});
+
+it("keeps a draft it cannot read beside the one typed since, until its environment goes", async () => {
+  const savedDocument = async () => {
+    await flushComposerDrafts();
+    return JSON.parse(writeCacheFile.mock.lastCall![1]);
+  };
+  setComposerDraftText("unread:thread", "Typed over it");
+  expect(await savedDocument()).toMatchObject({
+    drafts: { "env:typing": { text: "Unsent draft" }, "unread:thread": { text: "Typed over it" } },
+    unreadableDrafts: [{ key: "unread:thread", draft: unreadableDraft }],
+  });
+
+  for (const clear of environmentClears) await clear("unread");
+  expect((await savedDocument()).unreadableDrafts).toBeUndefined();
 });
 
 it("keeps sent messages in the file, ahead of the next text, until they have left", async () => {

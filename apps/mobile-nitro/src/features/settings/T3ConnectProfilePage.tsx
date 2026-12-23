@@ -145,7 +145,7 @@ function HostRequestRows() {
         color={theme.clerkForegroundMuted}
         layout={{ paddingLeft: 24, paddingRight: 24, paddingTop: 32, paddingBottom: 16 }}
       >
-        {m(msg("Machines waiting to join")).toLocaleUpperCase()}
+        {m(msg("Machines waiting to join")).toUpperCase()}
       </Text>
       <View layout={{ height: 1 }} style={{ background: theme.clerkBorder }} />
       {requests.error !== null ? (
@@ -403,7 +403,7 @@ Trace ID: ${{ traceId }}`)
           color={theme.clerkForegroundMuted}
           layout={{ paddingLeft: 24, paddingRight: 24, paddingTop: 32, paddingBottom: 16 }}
         >
-          {m(msg("Registered servers")).toLocaleUpperCase()}
+          {m(msg("Registered servers")).toUpperCase()}
         </Text>
         <View layout={{ height: 1 }} style={{ background: theme.clerkBorder }} />
       </View>

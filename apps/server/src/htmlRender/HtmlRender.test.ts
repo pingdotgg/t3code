@@ -544,6 +544,38 @@ describe("HtmlRender", () => {
     }),
   );
 
+  it.live("words console messages as Chrome's console does", (ctx) =>
+    Effect.gen(function* () {
+      const executable = (yield* HostProcess.Environment)[TEST_BROWSER_ENV];
+      if (!executable) return ctx.skip(`Set ${TEST_BROWSER_ENV} to run this test.`);
+      yield* Effect.gen(function* () {
+        const htmlRender = yield* HtmlRender.HtmlRender;
+        const preview = yield* htmlRender.preview({
+          localImages: true,
+          html: `<script>
+            console.log("%c Loaded", "color: green; font-weight: bold");
+            console.error("Invalid DOM property '%s'. Did you mean '%s'?%s", "class", "className", " at ul");
+            console.log("%d of %i rows, %f%%", 3, 7.9, 42.5, "extra");
+            console.log("100% done %s");
+            console.log("%s: %d", "%s", "item", 42);
+            console.dir("literal %c", { depth: null });
+            console.assert(false, "total is %d", 3);
+          </script>`,
+        });
+
+        expect(preview.consoleMessages.map(({ text }) => text)).toEqual([
+          " Loaded",
+          "Invalid DOM property 'class'. Did you mean 'className'? at ul",
+          "3 of 7 rows, 42.5% extra",
+          "100% done %s",
+          "item: 42",
+          "literal %c Object",
+          "Assertion failed: total is 3",
+        ]);
+      }).pipe(Effect.provide(layerHtmlRender(executable)));
+    }),
+  );
+
   it.live("keeps the page off this machine's local network", (ctx) =>
     Effect.gen(function* () {
       const executable = (yield* HostProcess.Environment)[TEST_BROWSER_ENV];

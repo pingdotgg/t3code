@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -237,9 +238,11 @@ function ProviderAccount(props: {
             ? m(msg("Discovering sign-in methods…"))
             : needsExternalSetup
               ? m(msg("No in-app sign-in advertised. Follow the provider's docs to finish setup."))
-              : !provider.installed
-                ? m(msg("Not installed"))
-                : m(msg("Not signed in"));
+              : isProviderCheckPending(provider)
+                ? m(msg("Checking…"))
+                : !provider.installed
+                  ? m(msg("Not installed"))
+                  : m(msg("Not signed in"));
   const methods = state?.methods ?? [];
   const providerName = PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver;
   const name = provider.displayName ?? providerName;

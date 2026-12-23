@@ -207,7 +207,7 @@ describe("announcing resolved thread requests", () => {
     announce([{ id: first, status: "cancelled" }, pending(second)]);
     announce([
       { id: first, status: "cancelled" },
-      { id: second, status: "resolved" },
+      { id: second, status: "resolved", answers: { color: "Red" } },
     ]);
 
     expect(recorder.events).toEqual([
@@ -215,6 +215,25 @@ describe("announcing resolved thread requests", () => {
       { environmentId, threadId, pendingRequestIds: [second], unansweredRequestIds: [first] },
       { environmentId, threadId, pendingRequestIds: [], unansweredRequestIds: [first] },
     ]);
+  });
+
+  it("counts a question that settles without answers as unanswered", () => {
+    using recorder = record();
+    const announce = makeThreadRequestsResolvedAnnouncer(environmentId, threadId);
+    const answered = { id: second, status: "resolved" as const, answers: { color: "Red" } };
+
+    announce([
+      { id: first, status: "pending" },
+      { id: second, status: "pending" },
+    ]);
+    announce([{ id: first, status: "resolved" }, answered]);
+
+    expect(recorder.events.at(-1)).toEqual({
+      environmentId,
+      threadId,
+      pendingRequestIds: [],
+      unansweredRequestIds: [first],
+    });
   });
 });
 

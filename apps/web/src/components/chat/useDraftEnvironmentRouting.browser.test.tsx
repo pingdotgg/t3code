@@ -378,6 +378,38 @@ it.each([
   },
 );
 
+it("sends a fresh draft when the picker fills its base during the wait", async () => {
+  const { a, draftId, input, store } = fanoutSetup();
+  store.clearDraftThread(draftId);
+  store.setProjectDraftThreadId(scopeProjectRef(a, input.draftThread!.projectId), draftId, {
+    envMode: "worktree",
+  });
+  const page = Atom.make<AsyncResult.AsyncResult<{ refs: VcsRef[] }>>(AsyncResult.initial());
+  resources.listRefs.mockReturnValue(page);
+  const prepared = vi.fn();
+  await using screen = await render(
+    <Harness
+      input={{ ...input, automaticEnvironment: false, draftThread: store.getDraftSession(draftId) }}
+      onPrepared={prepared}
+    />,
+  );
+  await screen.getByRole("button", { name: "Send" }).click();
+  expect(prepared).not.toHaveBeenCalled();
+  await act(async () =>
+    store.setDraftThreadContext(draftId, { branch: "main", environmentSelection: "auto" }),
+  );
+  await act(async () =>
+    appAtomRegistry.set(
+      page,
+      AsyncResult.success({
+        refs: [{ name: "main", current: true, isDefault: true, worktreePath: null }],
+      }),
+    ),
+  );
+  await vi.waitFor(() => expect(prepared).toHaveBeenCalled());
+  expect(prepared).toHaveBeenCalledWith(true);
+});
+
 it("keeps a base picked before the draft rerenders", async () => {
   const { draftId, input, store } = fanoutSetup();
   store.setDraftThreadContext(draftId, { branch: null });

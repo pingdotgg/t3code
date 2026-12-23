@@ -309,6 +309,11 @@ const write = (path: string, contents: string, operation: Operation) =>
     try: () => t3Platform().writeCacheFile(path, contents),
     catch: persistenceError(operation),
   });
+const writeThread = (path: string, contents: string) =>
+  Effect.tryPromise({
+    try: () => t3Platform().writeCompressedCacheFile(path, contents),
+    catch: persistenceError("save-thread"),
+  });
 const remove = (path: string, operation: Operation) =>
   Effect.tryPromise({
     try: () => t3Platform().removeCacheFiles(path),
@@ -412,7 +417,7 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
           // A thread now too large to keep must not reopen from an older copy.
           yield* Option.match(encoded, {
             onNone: () => remove(path, "save-thread"),
-            onSome: (payload) => write(path, payload, "save-thread"),
+            onSome: (payload) => writeThread(path, payload),
           });
         }),
       );
@@ -430,7 +435,7 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
         const stored = yield* read(path, "save-thread");
         // This app is the store's only writer, and `wanted` rules out its own readers.
         if (!wanted() || !storedThreadIsOlderThan(stored, snapshot.snapshotSequence)) return false;
-        yield* write(path, encoded.value, "save-thread");
+        yield* writeThread(path, encoded.value);
         return true;
       },
     ),

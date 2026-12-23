@@ -57,9 +57,9 @@ import {
   claudeLaunchArgParseOptions,
   customClaudeApiEndpointHost,
   discoverClaudeSkills,
+  readClaudeLaunchArgSettings,
   readClaudeSettingsEnv,
 } from "./Drivers/ClaudeSkills.ts";
-import { readClaudeLaunchArgSettings } from "../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
 import type { ProviderWorkspaceSnapshot } from "@t3tools/provider-core/server/driver";
 import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 import {
@@ -249,12 +249,26 @@ const CLAUDE_CAPABILITIES_PROBE_SETTING_SOURCES = [
  * mount that stops answering freezes the server. The server's spawner launches the CLI from the
  * process launcher and enters the cwd in the child.
  */
-function spawnClaudeProbeThroughLauncher(launch: LaunchedChild.Spawn) {
-  return ({ command, args, cwd, env, signal }: ClaudeSpawnOptions) =>
+function spawnClaudeProbeThroughLauncher(launch: LaunchedChild.Spawn, probeSignal: AbortSignal) {
+  return ({ command, args, cwd, env, signal }: ClaudeSpawnOptions) => {
     // The probe ignores stderr.
-    launch(command, args, { cwd, env, signal, stdio: ["pipe", "pipe", "ignore"] }) as ReturnType<
-      NonNullable<ClaudeQueryOptions["spawnClaudeCodeProcess"]>
-    >;
+    const child = launch(command, args, {
+      cwd,
+      env,
+      signal,
+      stdio: ["pipe", "pipe", "ignore"],
+    });
+    // The SDK gives an aborted CLI two seconds to exit before it aborts `signal`. One that has not
+    // started would spend them queued for a path check, ahead of the next health check.
+    probeSignal.addEventListener(
+      "abort",
+      () => {
+        if (child.pid === undefined) child.kill();
+      },
+      { once: true },
+    );
+    return child as ReturnType<NonNullable<ClaudeQueryOptions["spawnClaudeCodeProcess"]>>;
+  };
 }
 
 /** Windows runs CreateProcess on the calling thread, so the probe launches from a launcher thread. */
@@ -281,7 +295,12 @@ export function buildClaudeCapabilitiesProbeQueryOptions(input: {
     ...(spawnVia === "launcher-thread"
       ? { spawnClaudeCodeProcess: spawnClaudeProbeOffThread }
       : spawnVia !== undefined
-        ? { spawnClaudeCodeProcess: spawnClaudeProbeThroughLauncher(spawnVia) }
+        ? {
+            spawnClaudeCodeProcess: spawnClaudeProbeThroughLauncher(
+              spawnVia,
+              input.abortController.signal,
+            ),
+          }
         : {}),
     persistSession: false,
     pathToClaudeCodeExecutable: input.executablePath,
@@ -510,14 +529,30 @@ const CLAUDE_LAUNCH_ARG_AUTH_ENV = [
   "ANTHROPIC_BASE_URL",
 ] as const;
 
+// Claude Code drops the whole --settings layer, disableAllHooks included, over any other value.
+const ProbeEnabledPlugins = Schema.Record(
+  Schema.String,
+  Schema.Union([Schema.Boolean, Schema.Array(Schema.String)]),
+);
+const decodeProbeEnabledPlugins = Schema.decodeUnknownOption(ProbeEnabledPlugins);
+
 /**
- * The API key, token, and endpoint of an inline, absolute, or `~/` --settings launch argument,
- * which chat applies. Nothing else is taken: hooks, helpers, and PATH-like env could run code or
- * change what the probe launches. A project-relative file is not machine-wide.
+ * What the probe takes from the --settings launch argument, which chat applies: plugin switches,
+ * and the API key, token, and endpoint of an inline, absolute, or `~/` value. Nothing else is
+ * taken: hooks, helpers, and PATH-like env could run code or change what the probe launches.
+ * Auth in a project-relative file is not machine-wide.
  */
-const readClaudeLaunchArgAuthEnv = Effect.fn("readClaudeLaunchArgAuthEnv")(function* (
+const readClaudeLaunchArgProbeSettings = Effect.fn("readClaudeLaunchArgProbeSettings")(function* (
   claudeSettings: ClaudeSettings,
-): Effect.fn.Return<Record<string, string>, never, FileSystem.FileSystem | Path.Path> {
+  cwd: string | undefined,
+): Effect.fn.Return<
+  {
+    readonly authEnv: Record<string, string>;
+    readonly enabledPlugins: typeof ProbeEnabledPlugins.Type | undefined;
+  },
+  never,
+  FileSystem.FileSystem | Path.Path
+> {
   const path = yield* Path.Path;
   const value =
     parseCliArgs(claudeSettings.launchArgs, claudeLaunchArgParseOptions).flags.settings?.trim() ??
@@ -525,27 +560,30 @@ const readClaudeLaunchArgAuthEnv = Effect.fn("readClaudeLaunchArgAuthEnv")(funct
   const machineWide =
     value.startsWith("{") ||
     (value.length > 0 && path.isAbsolute(expandHomePath(value, yield* HostProcess.HomeDirectory)));
-  if (!machineWide) return {};
   const settings = yield* readClaudeLaunchArgSettings({
     settings: claudeSettings,
-    cwd: null,
+    cwd: cwd ?? null,
     fileSystem: yield* FileSystem.FileSystem,
     path,
   }).pipe(Effect.orElseSucceed(() => undefined));
-  const env: Partial<Record<string, unknown>> = settings?.env ?? {};
-  return Object.fromEntries(
-    CLAUDE_LAUNCH_ARG_AUTH_ENV.flatMap((name) => {
-      const entry = env[name];
-      return typeof entry === "string" ? [[name, entry]] : [];
-    }),
-  );
+  const env: Partial<Record<string, unknown>> = (machineWide ? settings?.env : undefined) ?? {};
+  return {
+    authEnv: Object.fromEntries(
+      CLAUDE_LAUNCH_ARG_AUTH_ENV.flatMap((name) => {
+        const entry = env[name];
+        return typeof entry === "string" ? [[name, entry]] : [];
+      }),
+    ),
+    enabledPlugins: Option.getOrUndefined(decodeProbeEnabledPlugins(settings?.enabledPlugins)),
+  };
 });
 
 const encodeClaudeProbeSettingsFile = Schema.encodeEffect(
   Schema.fromJsonString(
     Schema.Struct({
       disableAllHooks: Schema.Boolean,
-      env: Schema.Record(Schema.String, Schema.String),
+      env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+      enabledPlugins: Schema.optionalKey(ProbeEnabledPlugins),
     }),
   ),
 );
@@ -565,7 +603,11 @@ const probeClaudeCapabilities = (
   });
   return Effect.gen(function* () {
     const claudeEnvironment = yield* makeClaudeEnvironment(claudeSettings, environment);
-    const launchAuthEnv = yield* readClaudeLaunchArgAuthEnv(claudeSettings);
+    const { authEnv: launchAuthEnv, enabledPlugins } = yield* readClaudeLaunchArgProbeSettings(
+      claudeSettings,
+      cwd,
+    );
+    const hasLaunchAuth = Object.keys(launchAuthEnv).length > 0;
     const executablePath = yield* resolveClaudeSdkExecutablePath(
       claudeSettings.binaryPath,
       claudeEnvironment,
@@ -581,7 +623,7 @@ const probeClaudeCapabilities = (
       : 0;
     // A private file keeps launch credentials off argv and at --settings precedence, as in chat.
     let settingsFile: string | undefined;
-    if (Object.keys(launchAuthEnv).length > 0) {
+    if (hasLaunchAuth || enabledPlugins !== undefined) {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       settingsFile = path.join(
@@ -592,7 +634,8 @@ const probeClaudeCapabilities = (
         settingsFile,
         yield* encodeClaudeProbeSettingsFile({
           ...CLAUDE_CAPABILITIES_PROBE_SETTINGS,
-          env: launchAuthEnv,
+          ...(hasLaunchAuth ? { env: launchAuthEnv } : {}),
+          ...(enabledPlugins === undefined ? {} : { enabledPlugins }),
         }),
         { mode: 0o600 },
       );

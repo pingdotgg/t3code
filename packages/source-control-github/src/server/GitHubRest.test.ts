@@ -21,6 +21,8 @@ import { VcsProcessTimeoutError } from "@t3tools/contracts";
 import { HttpClient, HttpClientResponse, HttpClientRequest } from "effect/http";
 import { GraphQLClient } from "effect/graphql";
 
+import * as GitHubAppAccess from "./GitHubAppAccess.ts";
+import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
@@ -77,7 +79,7 @@ function harness(respond: (request: HttpClientRequest.HttpClientRequest) => Resp
     }),
   );
   const layer = GitHubRest.layer.pipe(
-    Layer.provide(Layer.mergeAll(credentials, http, appSignedOut)),
+    Layer.provideMerge(Layer.mergeAll(credentials, http, appSignedOut)),
     Layer.provideMerge(GitHubQuota.layer),
     Layer.provideMerge(SourceControlRateLimit.layer),
   );
@@ -114,6 +116,89 @@ describe("environmentToken", () => {
 });
 
 describe("GitHubRest", () => {
+  it.effect(
+    "uses the REST reserve for explicit Enterprise branch updates in background context",
+    () => {
+      const reset = Math.floor(NOW / 1000) + 600;
+      const updates: Array<Readonly<Record<string, unknown>>> = [];
+      const { layer, requests } = harness((request) => {
+        if (request.url.endsWith("/meta")) return json({ installed_version: "3.9.0" });
+        if (request.url.endsWith("/api/graphql")) {
+          const sent =
+            request.body._tag === "Uint8Array"
+              ? (JSON.parse(new TextDecoder().decode(request.body.body)) as {
+                  operationName: string;
+                  variables: Readonly<Record<string, unknown>>;
+                })
+              : { operationName: "", variables: {} };
+          if (sent.operationName === "UpdatePullRequestBranchLegacy") updates.push(sent.variables);
+          return json({
+            data:
+              sent.operationName === "PullRequestActionStateLegacy"
+                ? {
+                    repository: {
+                      autoMergeAllowed: true,
+                      mergeCommitAllowed: true,
+                      squashMergeAllowed: true,
+                      rebaseMergeAllowed: true,
+                      pullRequest: {
+                        id: "PR_7",
+                        headRefOid: "abc123",
+                        baseRefName: "main",
+                        baseRef: { target: { __typename: "Commit", oid: "live789" } },
+                      },
+                    },
+                  }
+                : { updatePullRequestBranch: null },
+          });
+        }
+        return json(
+          { behind_by: 2 },
+          {
+            headers: {
+              "x-ratelimit-resource": "core",
+              "x-ratelimit-limit": "5000",
+              "x-ratelimit-remaining": "499",
+              "x-ratelimit-reset": String(reset),
+            },
+          },
+        );
+      });
+      return Effect.gen(function* () {
+        yield* TestClock.setTime(NOW);
+        const rest = yield* GitHubRest.GitHubRest;
+        const read = { host: "ghe.reserve.test", operation: "sweep", path: "repos/acme/web/pulls" };
+        yield* rest.rest(read);
+        expect((yield* Effect.flip(rest.rest(read)))._tag).toBe(
+          "SourceControlRateLimitPausedError",
+        );
+        const api = yield* GitHubPullRequestApi.make.pipe(Effect.provide(GitHubAppAccess.layer));
+        yield* api
+          .runPullRequestAction({
+            cwd: "/w",
+            repository: "acme/web",
+            host: read.host,
+            number: 7,
+            action: "update-branch",
+          })
+          .pipe(Effect.provideService(SourceControlRateLimit.Interactive, false));
+        expect(updates).toEqual([{ pullRequestId: "PR_7", expectedHeadOid: "abc123" }]);
+        expect(requests.map(({ url }) => new URL(url).pathname)).toEqual([
+          "/api/v3/repos/acme/web/pulls",
+          "/api/v3/meta",
+          "/api/graphql",
+          "/api/v3/repos/acme/web/compare/live789...abc123",
+          "/api/graphql",
+        ]);
+        expect((yield* Effect.flip(rest.rest(read)))._tag).toBe(
+          "SourceControlRateLimitPausedError",
+        );
+      }).pipe(
+        Effect.provide(Layer.mergeAll(layer, TestSourceControlHost.layer(), NodeServices.layer)),
+      );
+    },
+  );
+
   it.live("routes REST and GraphQL through gh's plain HTTP Unix socket", () =>
     Effect.gen(function* () {
       const directory = yield* Effect.acquireRelease(

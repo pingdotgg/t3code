@@ -1373,6 +1373,7 @@ if (context.update?.status === "pending") {
     "wal-bad-header",
     "wal-bystander",
     "wal-idle-connection",
+    "wal-shrunk",
   ] as const)("backs up a %s database and restores its final state", (scenario) =>
     Effect.gen(function* () {
       // macOS `cp -c` replaces the file, so a connection that predates the restore cannot write.
@@ -1390,6 +1391,7 @@ if (context.update?.status === "pending") {
       yield* fs.symlink("actual.sqlite", databasePath);
       const seed = new NodeSqlite.DatabaseSync(databasePath);
       seed.exec(`
+        PRAGMA auto_vacuum = INCREMENTAL;
         PRAGMA journal_mode = ${journalMode};
         CREATE TABLE orchestration_events (sequence INTEGER PRIMARY KEY, payload TEXT NOT NULL);
         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500)
@@ -1405,6 +1407,7 @@ if (context.update?.status === "pending") {
         crash,
         damageCopy: scenario === "wal-bad-copy",
         damageHeader: scenario === "wal-bad-header",
+        shrink: scenario === "wal-shrunk",
         bystander:
           scenario === "wal-bystander"
             ? "reader"
@@ -1471,7 +1474,13 @@ if (context.update?.status === "pending") {
     insert.run("last write before stopping");
     db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
   }
-  const writer = setInterval(() => { if (!paths.damageHeader) insert.run("written while serving"); }, 1);
+  // Leave the vacuum's smaller size in the WAL, for the cp shim to checkpoint mid-copy.
+  if (paths.shrink) {
+    db.exec("PRAGMA wal_autocheckpoint = 0; CREATE TABLE filler (data BLOB); INSERT INTO filler VALUES (zeroblob(1000000)); PRAGMA wal_checkpoint(TRUNCATE); DROP TABLE filler;");
+    db.prepare("PRAGMA incremental_vacuum").all();
+    insert.run("written while serving");
+  }
+  const writer = setInterval(() => { if (!paths.damageHeader && !paths.shrink) insert.run("written while serving"); }, 1);
   const stop = () => {
     clearInterval(writer);
     if (!paths.damageHeader) insert.run("last write before stopping");
@@ -1525,18 +1534,29 @@ if (context.update?.status === "pending") {
       );
       // Linux reflinks online, whatever filesystem and kernel run the test: a shim stands in
       // for the reflink. macOS `cp -c` clones offline.
-      const canClone = (yield* HostProcess.Platform) === "linux";
-      if (canClone) {
+      const shrink = scenario === "wal-shrunk";
+      const canClone = !shrink && (yield* HostProcess.Platform) === "linux";
+      if (canClone || shrink) {
         const bin = path.join(root, "bin");
         yield* fs.makeDirectory(bin);
         yield* fs.writeFileString(
           path.join(bin, "cp"),
-          `#!${process.execPath}\nrequire("node:fs").copyFileSync(...process.argv.slice(-2));\n`,
+          `#!${process.execPath}
+const [source, destination] = process.argv.slice(-2);
+if (${shrink} && destination.endsWith(".staging/database")) {
+  const db = new (require("node:sqlite").DatabaseSync)(source);
+  db.exec("PRAGMA wal_checkpoint(PASSIVE)");
+  db.close();
+}
+require("node:fs").copyFileSync(source, destination);
+`,
         );
         yield* fs.chmod(path.join(bin, "cp"), 0o755);
         vi.stubEnv("PATH", `${bin}:${(yield* HostProcess.Environment).PATH ?? ""}`);
         yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
       }
+      const stderr = vi.spyOn(process.stderr, "write");
+      yield* Effect.addFinalizer(() => Effect.sync(() => stderr.mockRestore()));
       const launcher = new Launcher(
         root,
         yield* Effect.promise(() => readServiceState(statePath)),
@@ -1560,6 +1580,9 @@ if (context.update?.status === "pending") {
         journalMode === "wal" && !crash ? [["database"]] : [],
       );
       assert.isAbove(observed.rows, crash ? 500 : 501);
+      if (shrink) {
+        assert.notInclude(stderr.mock.calls.join(), "backing it up offline");
+      }
       // Only the online copy holds no -shm: the offline fallback copies the one the server left.
       if (scenario === "wal" || scenario === "delete") {
         assert.deepEqual(

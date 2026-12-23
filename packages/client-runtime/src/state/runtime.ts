@@ -613,15 +613,20 @@ const refreshOnSignalWhileRead =
       (get) => {
         const current = get(signal);
         const cacheAtom = self.initialValueTarget ?? self;
-        const wasLive = get.registry.getNodes().has(cacheAtom);
-        get.subscribe(self, (value) => get.setSelf(value));
+        // The held value, without building: an idle query can be stale already, and building it
+        // here to refresh it right after would start two reads.
+        const held = get.registry.getNodes().get(cacheAtom)?.valueOption() as
+          | Option.Option<A>
+          | undefined;
         const changed =
-          wasLive &&
+          held !== undefined &&
           readUnder.has(get.registry) &&
           !signal.equals(readUnder.get(get.registry), current);
         readUnder.set(get.registry, current);
-        if (changed && !isFinal(get.once(self))) get.refresh(self);
-        return get.once(self);
+        if (changed && !Option.exists(held, isFinal)) get.refresh(self);
+        // A dependency, not a subscription: that would keep `self` observed, and polling, for as
+        // long as an idle reader above holds this node.
+        return get(self);
       },
       { initialValueTarget: self },
     );

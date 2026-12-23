@@ -12,10 +12,9 @@ export function canReactPullRequestComment(
   detail: Pick<PullRequestDetail, "provider" | "capabilities">,
   comment: Pick<PullRequestComment, "kind">,
 ): boolean {
-  return (
-    detail.capabilities.reactions === true &&
-    !(detail.provider === "gitcafe" && comment.kind === "review")
-  );
+  if (detail.capabilities.reactions !== true) return false;
+  if (comment.kind !== "review") return true;
+  return detail.provider !== "gitcafe" && detail.provider !== "gitlab";
 }
 
 export const PULL_REQUEST_REACTION_ORDER: ReadonlyArray<PullRequestReactionContent> = [

@@ -31,6 +31,7 @@ import * as Semaphore from "effect/Semaphore";
 import { FetchHttpClient, HttpClient } from "effect/http";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as MacProcessEnvironment from "../process/macProcessEnvironment.ts";
 import * as ProcessLauncher from "../process/ProcessLauncher.ts";
 import * as WindowsProcessEnvironment from "../process/windowsProcessEnvironment.ts";
 import * as WindowsProcessNames from "../process/windowsProcessNames.ts";
@@ -445,8 +446,8 @@ const AGENT_MCP_SERVER_ASSIGNMENT = new RegExp(`(?:^|\\s)${AGENT_MCP_SERVER_ENV}
 /** A browser an agent's tool drives listens only for DevTools, which is not a page to preview. */
 const DEVTOOLS_PORT_ARGUMENT = /(?:^|[\s\0])--remote-debugging-port=/;
 
-/** Reads `/proc/<pid>/environ`, whose entries are NUL-separated. */
-const parseProcEnvironThread = (raw: string): ThreadId | null => {
+/** Reads NUL-separated entries, as in `/proc/<pid>/environ`. */
+const parseEnvironThread = (raw: string): ThreadId | null => {
   const prefix = `${AGENT_THREAD_ENV}=`;
   const value = raw
     .split("\0")
@@ -456,7 +457,7 @@ const parseProcEnvironThread = (raw: string): ThreadId | null => {
   return value ? ThreadId.make(value) : null;
 };
 
-const hasProcEnvironMcpServer = (raw: string): boolean =>
+const hasEnvironMcpServer = (raw: string): boolean =>
   raw.split("\0").some((entry) => entry.startsWith(`${AGENT_MCP_SERVER_ENV}=`));
 
 /**
@@ -498,6 +499,7 @@ interface PsEnvironmentRow {
   readonly group: number;
   readonly threadId: ThreadId | null;
   readonly mcpServer: boolean;
+  readonly isDevTools: boolean;
 }
 
 /**
@@ -510,11 +512,13 @@ const parsePsEnvironmentRows = (raw: string): ReadonlyMap<number, PsEnvironmentR
     const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s(.*)$/.exec(line);
     if (!match) continue;
     const value = AGENT_THREAD_ASSIGNMENT.exec(match[4]!)?.[1];
+    const isDevTools = DEVTOOLS_PORT_ARGUMENT.test(match[4]!);
     rows.set(Number(match[1]), {
       parent: Number(match[2]),
       group: Number(match[3]),
-      threadId: value && !DEVTOOLS_PORT_ARGUMENT.test(match[4]!) ? ThreadId.make(value) : null,
+      threadId: value && !isDevTools ? ThreadId.make(value) : null,
       mcpServer: AGENT_MCP_SERVER_ASSIGNMENT.test(match[4]!),
+      isDevTools,
     });
   }
   return rows;
@@ -605,6 +609,31 @@ const parseProcessTable = (raw: string): ReadonlyMap<number, ProcessTableRow> =>
     }
   }
   return rows;
+};
+
+/**
+ * `pid` and its ancestors, nearest first, below the agent CLI or server that started them. The CLI
+ * is left out because its direct children include its own MCP servers.
+ */
+const agentJobAncestors = (
+  table: ReadonlyMap<number, ProcessTableRow>,
+  pid: number,
+  serverPid: number,
+  launcherPid?: number,
+): ReadonlyArray<number> => {
+  const ancestors = new Set<number>();
+  for (
+    let row = table.get(pid);
+    row !== undefined &&
+    row.pid > 1 &&
+    row.pid !== serverPid &&
+    !ancestors.has(row.pid) &&
+    !isServerSpawnedChild(row.ppid, serverPid, launcherPid);
+    row = table.get(row.ppid)
+  ) {
+    ancestors.add(row.pid);
+  }
+  return [...ancestors];
 };
 
 /**
@@ -719,7 +748,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       const environ = yield* fileSystem
         .readFileString(`/proc/${pid}/environ`)
         .pipe(Effect.orElseSucceed(() => null));
-      const threadId = environ === null ? null : parseProcEnvironThread(environ);
+      const threadId = environ === null ? null : parseEnvironThread(environ);
       if (environ === null || threadId === null) return [pid, null] as const;
       const isDevTools = yield* fileSystem.readFileString(`/proc/${pid}/cmdline`).pipe(
         Effect.map((cmdline) => DEVTOOLS_PORT_ARGUMENT.test(cmdline)),
@@ -743,7 +772,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       });
       const { stat, isAgentCli } = yield* readAgentCli(pid);
       const startedByAgentCli =
-        !isAgentCli && stat?.group === pid && hasProcEnvironMcpServer(environ)
+        !isAgentCli && stat?.group === pid && hasEnvironMcpServer(environ)
           ? (yield* readAgentCli(stat.parent)).isAgentCli
           : false;
       return [pid, { threadId, isAgentCli: isAgentCli || startedByAgentCli }] as const;
@@ -756,10 +785,54 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
           timeout: Duration.millis(PS_TIMEOUT_MS),
           maxOutputBytes: PS_MAX_OUTPUT_BYTES,
         });
-      const rows = parsePsEnvironmentRows(
-        (yield* ps(["-E", "-ww", "-o", "pid=,ppid=,pgid=,command=", "-p", unread.join(",")]))
-          .stdout,
+      const readRows = (pids: ReadonlyArray<number>) =>
+        ps(["-E", "-ww", "-o", "pid=,ppid=,pgid=,command=", "-p", pids.join(",")]).pipe(
+          Effect.map((result) => parsePsEnvironmentRows(result.stdout)),
+        );
+      const rows = new Map(yield* readRows(unread));
+      const unmarked = [...rows].filter(([, row]) => row.threadId === null && !row.isDevTools);
+      const processArguments = yield* MacProcessEnvironment.readMacProcessArguments(
+        unmarked.map(([pid]) => pid),
       );
+      for (const [pid, row] of unmarked) {
+        const raw = processArguments.get(pid);
+        if (raw === undefined) continue;
+        rows.set(pid, {
+          ...row,
+          threadId: parseEnvironThread(raw),
+          mcpServer: hasEnvironMcpServer(raw),
+        });
+      }
+      // Without the native read, a listener belongs to its nearest marked ancestor's thread.
+      const unreadable = unmarked.filter(
+        ([pid, row]) => !processArguments.has(pid) && row.parent > 1,
+      );
+      if (unreadable.length > 0) {
+        const table = yield* ps(["-A", "-o", "pid=,ppid=,pgid="]).pipe(
+          Effect.map((result) => parseProcessTable(result.stdout)),
+          Effect.orElseSucceed(() => new Map<number, ProcessTableRow>()),
+        );
+        const ancestors = new Map(
+          unreadable.map(([pid, row]) => [
+            pid,
+            agentJobAncestors(table, row.parent, process.pid, launcherPid),
+          ]),
+        );
+        const ancestorPids = [...new Set([...ancestors.values()].flat())];
+        const ancestorRows =
+          ancestorPids.length === 0
+            ? new Map<number, PsEnvironmentRow>()
+            : yield* readRows(ancestorPids).pipe(
+                Effect.orElseSucceed(() => new Map<number, PsEnvironmentRow>()),
+              );
+        for (const [pid, row] of unreadable) {
+          const owner = ancestors
+            .get(pid)
+            ?.find((ancestor) => (ancestorRows.get(ancestor)?.threadId ?? null) !== null);
+          if (owner === undefined) continue;
+          rows.set(pid, { ...row, threadId: ancestorRows.get(owner)!.threadId });
+        }
+      }
       const readParents = (pids: ReadonlyArray<number>) =>
         pids.length === 0
           ? Effect.succeed(new Map<number, number>())

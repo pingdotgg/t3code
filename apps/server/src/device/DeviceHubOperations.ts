@@ -18,6 +18,9 @@ const BOOT_TIMEOUT = Duration.minutes(3);
 // expo-device-hub 0.26.1 spawns the emulator before its own 180 s adb wait; outlast it so its
 // failure response, which carries the serial needed to stop that emulator, arrives.
 const HUB_BOOT_REQUEST_TIMEOUT = Duration.minutes(4);
+// expo-device-hub 0.26.1 waits 120 s on `xcrun simctl boot`; outlast it briefly so its error
+// arrives first, while staying inside the 3-minute MCP client timeout.
+const IOS_HUB_BOOT_REQUEST_TIMEOUT = Duration.seconds(130);
 const ANDROID_BOOT_COMPLETED_TIMEOUT = Duration.minutes(2);
 // Poll every 1.5 s once adb is online so boot completion is noticed quickly without hammering SSH hosts.
 const ANDROID_BOOT_POLL_INTERVAL = Duration.millis(1_500);
@@ -498,13 +501,32 @@ export const makeDeviceHubOperations = (options: {
   });
 
   const boot: DeviceOperations["boot"] = Effect.fn("DeviceHubOperations.boot")(function* (device) {
+    const isIos = device.platform === "ios";
     const result = yield* postJson(
       "/api/devices/boot",
       { platform: device.platform, id: device.id, name: device.name },
       "boot",
     ).pipe(
       Effect.flatMap((request) =>
-        hubJson(request, HubActionResult, "boot", HUB_BOOT_REQUEST_TIMEOUT),
+        hubJson(
+          request,
+          HubActionResult,
+          "boot",
+          isIos ? IOS_HUB_BOOT_REQUEST_TIMEOUT : HUB_BOOT_REQUEST_TIMEOUT,
+        ),
+      ),
+      Effect.catchIf(
+        (error) => isIos && error.operation === "boot" && Cause.isTimeoutError(error.cause),
+        (error) =>
+          Effect.fail(
+            new DeviceBootError({
+              hostId,
+              deviceId: device.id,
+              reason: "timeout",
+              diagnostics: `The device hub did not respond within ${Duration.toSeconds(IOS_HUB_BOOT_REQUEST_TIMEOUT)} seconds while booting the iOS simulator. CoreSimulatorService may need restarting.`,
+              cause: error.cause,
+            }),
+          ),
       ),
     );
     if (!result.ok) {
@@ -549,7 +571,7 @@ export const makeDeviceHubOperations = (options: {
           diagnostics,
         )
           ? "disk_space"
-          : /timed? out|timeout/i.test(diagnostics)
+          : /timed? out|timeout|did not respond within/i.test(diagnostics)
             ? "timeout"
             : "launch_failed",
         ...(diagnostics ? { diagnostics: boundDiagnostics(diagnostics) } : {}),
