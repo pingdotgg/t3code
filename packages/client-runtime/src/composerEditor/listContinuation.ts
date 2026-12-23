@@ -316,12 +316,23 @@ function lastSubItemNumber(
   value: string,
   lineEnd: number,
   marker: Extract<ListMarker, { kind: "ordered" }>,
+  tokens: ReturnType<typeof inlineTokenRanges>,
 ): number {
   let childWidth: number | undefined;
   let childIndent: string | undefined;
   let last = 0;
+  let tokenIndex = 0;
   for (let end = lineEnd; end < value.length;) {
     const line = currentLine(value, end + 1);
+    let token = tokens[tokenIndex];
+    while (token && token.end <= line.start) {
+      tokenIndex += 1;
+      token = tokens[tokenIndex];
+    }
+    if (token && token.start < line.start) {
+      end = line.end;
+      continue;
+    }
     const width = indentWidth(line.text);
     if (line.text.trim() === "" || width <= indentWidth(marker.indent)) break;
     const child = parseListMarker(line.text)?.marker;
@@ -674,7 +685,8 @@ function outdentListLine(value: string, start: number, selectedEnd = 0): Compose
   const renumbered = continues ? renumberFollowingItems(value, line.end, parent, tokens) : null;
   const { contentColumn } = parseListMarker(replacement + value.slice(replacedEnd, line.end))!;
   // The lifted item's later siblings now nest under it and continue its direct ordered children.
-  const lastSubItem = marker.kind === "ordered" ? lastSubItemNumber(value, line.end, marker) : 0;
+  const lastSubItem =
+    marker.kind === "ordered" ? lastSubItemNumber(value, line.end, marker, tokens) : 0;
   const leftBehindStart = lastSubItem + 1;
   const leftBehind =
     marker.kind === "ordered"

@@ -257,6 +257,12 @@ describe("composer list indentation", () => {
     );
   });
 
+  it("ignores inline-token contents when lifting a sibling", () => {
+    const value = '1. a\n   1. b @"file\n      9. fake"\n   2. c';
+    const edit = listOutdentForTab(value, value.indexOf("b"), value.indexOf("b") + 1)!;
+    expect(applyEdit(value, edit)).toBe('1. a\n2. b @"file\n      9. fake"\n   1. c');
+  });
+
   it("does not shift an unselected descendant for a selected sibling's temporary number", () => {
     const value = "1. a\n   1. b\n      9. x\n   2. c\n      - d";
     const edit = listOutdentForTab(value, value.indexOf("b"), value.indexOf("c") + 1)!;
