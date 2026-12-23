@@ -37,8 +37,7 @@ type MachineBetaSetting =
   | "fastWorktreeCheckout"
   | "deleteOldToolCalls"
   | "threadGroupsEnabled"
-  | "backgroundCompactionEnabled"
-  | "mcpGatewayEnabled";
+  | "backgroundCompactionEnabled";
 
 const updateSettings = (environmentId: EnvironmentId, patch: ServerSettingsPatch) =>
   void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
@@ -174,25 +173,6 @@ export function LabsScreen() {
               key={entry.environmentId}
               environment={entry}
               setting="backgroundCompactionEnabled"
-            />
-          ))}
-        </GroupedSection>
-      )}
-      {environments.length === 0 ? null : (
-        <GroupedSection
-          key="mcp-gateway"
-          title={m(msg`Beta: ${{ feature: m(msg("MCP gateway")) }}`)}
-          footer={m(
-            msg(
-              "T3 Code handles HTTP MCP sign-in. Sign in again here if you signed in elsewhere. Once T3 Code knows the tools, Claude starts command servers on first use. To start a server every session, use Settings → Tools. Changes apply when the agent restarts.",
-            ),
-          )}
-        >
-          {environments.map((entry) => (
-            <MachineBetaRow
-              key={entry.environmentId}
-              environment={entry}
-              setting="mcpGatewayEnabled"
             />
           ))}
         </GroupedSection>
