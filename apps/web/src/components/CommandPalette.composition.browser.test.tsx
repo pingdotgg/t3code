@@ -301,6 +301,27 @@ it.each([
   );
 });
 
+it("adds the open folder on Enter after the pointer passed over a subfolder", async () => {
+  setup();
+  scopes.hasRemote = true;
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByRole("option", { name: /Build machine/ }).click();
+  await page.getByText("Local folder", { exact: true }).click();
+  await expect.element(page.getByRole("combobox")).toHaveValue("/remote/");
+  const folder = page.getByRole("option", { name: "app" });
+  await folder.hover();
+  await expect.element(folder).toHaveAttribute("data-active");
+  await page.getByText("Directories", { exact: true }).hover();
+  await userEvent.keyboard("{Enter}");
+
+  await vi.waitFor(() =>
+    expect(scopes.addProject.mock.calls.map(([command]) => command?.input.workspaceRoot)).toEqual([
+      "/remote",
+    ]),
+  );
+});
+
 it("starts a grouped project's thread on the checkout whose machine has a usable provider", async () => {
   setup();
   scopes.hasRemote = true;
