@@ -915,9 +915,13 @@ export function NewTaskDraftScreen(props: {
       <View className="min-w-0 shrink">
         <ComposerInlineControl
           accessibilityLabel={
-            connectionState === "connected"
-              ? gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Connected`
-              : gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Offline`
+            machineLocked
+              ? connectionState === "connected"
+                ? selectedEnvironmentLabel
+                : gt`${{ label: selectedEnvironmentLabel }}, ${{ status: gt({ context: "connection status" })`Offline` }}`
+              : connectionState === "connected"
+                ? gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Connected`
+                : gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Offline`
           }
           chevronDirection="right"
           disabled={isComposerInteractionLocked}

@@ -60,6 +60,7 @@ import {
   removeComposerDraftAttachment,
   replaceComposerDraftAttachments,
   newWorktreeBase,
+  isDraftTiedToMachine,
   retargetNewTaskDraft,
   setComposerDraftText,
   setStickyComposerModelSelection,
@@ -212,7 +213,7 @@ type NewTaskFlowContextValue = {
     readonly draftId: string;
     readonly kind: "missing" | "pickProject";
   } | null;
-  readonly selectEnvironment: (environmentId: EnvironmentId) => void;
+  readonly selectEnvironment: (environmentId: EnvironmentId) => boolean;
   readonly switchEnvironment: (environmentId: EnvironmentId) => Promise<boolean>;
   readonly switchingToEnvironmentId: EnvironmentId | null;
   /** The draft holds a saved secret, whose file only its current machine has. */
@@ -640,7 +641,14 @@ export function NewTaskFlowProvider(
     return true;
   };
 
-  const selectEnvironment = (environmentId: EnvironmentId) => {
+  const selectEnvironment = (environmentId: EnvironmentId): boolean => {
+    const currentKey = readFlow().draftKey;
+    if (
+      environmentId !== selectedEnvironmentId &&
+      currentKey !== null &&
+      isDraftTiedToMachine(currentKey)
+    )
+      return false;
     const match = resolveEnvironmentProjectMatch(
       projects.filter((project) => project.environmentId === environmentId),
       selectedProject,
@@ -651,8 +659,7 @@ export function NewTaskFlowProvider(
           keepPullRequestWorkspace: isSameRepository(match, selectedProject),
           keepWorktreeBase: true,
         })
-      : readFlow().draftKey;
-    if (match && draftKey === null) return;
+      : currentKey;
     updateFlow({
       draftKey,
       environmentId,
@@ -662,7 +669,7 @@ export function NewTaskFlowProvider(
       match && draftKey !== null
         ? newWorktreeBase(getComposerDraftSnapshot(draftKey).workspaceSelection)
         : null;
-    if (!match || draftKey === null || base === null || match.workspaceRoot === "") return;
+    if (!match || draftKey === null || base === null || match.workspaceRoot === "") return true;
     // A base the destination lacks falls back to its default branch.
     void readRefExists(appAtomRegistry, vcsEnvironment.readRefs, {
       environmentId: match.environmentId,
@@ -682,6 +689,7 @@ export function NewTaskFlowProvider(
         workspaceSelection: { ...workspaceSelection, branch: null },
       });
     });
+    return true;
   };
 
   const openScratch = useAtomCommand(projectEnvironment.openScratch, { reportFailure: false });
@@ -698,8 +706,7 @@ export function NewTaskFlowProvider(
     }
     if (machineLocked) return false;
     if (!isScratchDraft) {
-      selectEnvironment(environmentId);
-      return true;
+      return selectEnvironment(environmentId);
     }
     const request = {};
     latestSwitchRef.current = request;
@@ -719,7 +726,7 @@ export function NewTaskFlowProvider(
     // A project picked while this waited stands.
     if (readFlow().projectKey !== projectKey) return false;
     if (result._tag === "Success") {
-      // A secret saved while this waited keeps the draft where it is.
+      // A secret saved, or still saving, since this started keeps the draft where it is.
       if (!setProject(result.value)) return false;
       if (triage?._tag === "Success" && draftKey !== null && readFlow().draftKey === draftKey) {
         // Read now, so text typed while the machine prepared the session is kept.

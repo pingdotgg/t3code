@@ -2319,17 +2319,25 @@ export function newWorktreeBase(selection: ComposerDraftWorkspaceSelection | und
     : null;
 }
 
-/** Returns false, leaving the draft as it was, when it holds a secret only its machine saved. */
+/** A saved secret's reference names a file only that machine has. While a save runs, the text does not hold it yet. */
+export function isDraftTiedToMachine(draftKey: string): boolean {
+  return (
+    appAtomRegistry.get(composerContextImportsAtom)[draftKey] === true ||
+    pastedSecretReferenceFiles(getComposerDraftSnapshot(draftKey).text).length > 0
+  );
+}
+
+/** Returns false, leaving the draft as it was, when it is tied to another machine. */
 export function retargetNewTaskDraft(
   draftKey: string,
   project: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId },
   options?: { readonly keepPullRequestWorkspace?: boolean; readonly keepWorktreeBase?: boolean },
 ): boolean {
-  const { project: source, text } = getComposerDraftSnapshot(draftKey);
+  const source = getComposerDraftSnapshot(draftKey).project;
   if (
     source !== undefined &&
     source.environmentId !== project.environmentId &&
-    pastedSecretReferenceFiles(text).length > 0
+    isDraftTiedToMachine(draftKey)
   ) {
     return false;
   }

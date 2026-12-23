@@ -214,6 +214,7 @@ import {
   resetComposerDraftsLoadState,
   restoreCloudComposerDrafts,
   retargetNewTaskDraft,
+  setComposerContextImporting,
   setComposerDraftText,
   cutComposerDraftImageIds,
   insertComposerDraftContext,
@@ -1477,7 +1478,10 @@ describe("mobile composer drafts", () => {
     retargetNewTaskDraft(key, to);
     expect(getComposerDraftSnapshot(key).workspaceSelection).toBeUndefined();
 
-    // Only the machine that saved a secret has its file.
+    // Only the machine that saved a secret has its file, also while the save is still running.
+    setComposerContextImporting(key, true);
+    expect(retargetNewTaskDraft(key, from)).toBe(false);
+    setComposerContextImporting(key, false);
     const secret = pastedSecretReference("API_KEY", `/state/secrets/files/${"a".repeat(32)}`);
     setComposerDraftText(key, `use ${secret}`);
     expect(retargetNewTaskDraft(key, from)).toBe(false);

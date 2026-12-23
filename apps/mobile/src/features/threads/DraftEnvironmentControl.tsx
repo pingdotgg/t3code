@@ -21,11 +21,15 @@ export function DraftEnvironmentControl(props: {
   const disconnected = props.connectionState !== "connected";
   return (
     <Pressable
-      accessibilityRole="button"
+      accessibilityRole={props.locked ? "text" : "button"}
       accessibilityLabel={
-        disconnected
-          ? gt`Choose environment, ${{ label: props.label }}, Offline`
-          : gt`Choose environment, ${{ label: props.label }}, Connected`
+        props.locked
+          ? disconnected
+            ? gt`${{ label: props.label }}, ${{ status: gt({ context: "connection status" })`Offline` }}`
+            : props.label
+          : disconnected
+            ? gt`Choose environment, ${{ label: props.label }}, Offline`
+            : gt`Choose environment, ${{ label: props.label }}, Connected`
       }
       disabled={props.disabled || props.locked}
       onPress={props.onChooseEnvironment}

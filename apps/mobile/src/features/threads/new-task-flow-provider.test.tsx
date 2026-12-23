@@ -90,6 +90,7 @@ vi.mock("../../state/use-composer-drafts", () => ({
   useComposerDraft: mocks.drafts,
   getComposerDraftSnapshot: mocks.snapshot,
   createNewTaskDraft: mocks.createDraft,
+  isDraftTiedToMachine: () => false,
   retargetNewTaskDraft: mocks.retargetDraft,
   newWorktreeBase: () => null,
   updateComposerDraftSettings: mocks.writeSettings,
