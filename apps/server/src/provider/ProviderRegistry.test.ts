@@ -43,6 +43,7 @@ import { WindowsShellEnvironment } from "@t3tools/shared/shell";
 import { deepMerge } from "@t3tools/shared/Struct";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import { collectLimitAccounts } from "@t3tools/shared/usageLimits";
 
 import {
   checkCodexProviderStatus,
@@ -50,7 +51,11 @@ import {
   type CodexAppServerProviderSnapshot,
 } from "./CodexProvider.ts";
 import { BUNDLED_CLAUDE_MODEL_CATALOG } from "./ClaudeModelCatalog.ts";
-import { checkClaudeProviderStatus, probeClaudeWorkspaceSnapshot } from "./ClaudeProvider.ts";
+import {
+  checkClaudeProviderStatus,
+  probeClaudeWorkspaceSnapshot,
+  type ClaudeCapabilitiesProbe,
+} from "./ClaudeProvider.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
 import * as ModelManifest from "./ModelManifest.ts";
@@ -330,6 +335,8 @@ type TestClaudeCapabilities = {
   readonly apiProvider: string | undefined;
   readonly slashCommands: ReadonlyArray<ServerProviderSlashCommand>;
   readonly models?: ReadonlyArray<ModelInfo>;
+  readonly workspaceId?: ClaudeCapabilitiesProbe["workspaceId"];
+  readonly usage?: NonNullable<ClaudeCapabilitiesProbe["usage"]>;
 };
 
 function claudeCapabilities(overrides: Partial<TestClaudeCapabilities> = {}) {
@@ -3499,6 +3506,57 @@ it.layer(
         assert.strictEqual(status.version, "2.1.0");
         assert.strictEqual(status.status, "ready");
       }),
+    );
+
+    it.effect("keeps Claude logins in separate secure storage apart in Limits (#30602)", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const homePath = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-config-" });
+        const storageDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-claude-login-",
+        });
+        // Claude Code reports the shared config's email and organization for every login.
+        const check = (instanceId: string, utilization: number, environment = {}) =>
+          checkClaudeProviderStatus(
+            { ...defaultClaudeSettings, homePath },
+            claudeCapabilities({
+              email: "account-b@example.com",
+              workspaceId: "11111111-1111-4111-8111-111111111111",
+              subscriptionType: "max",
+              tokenSource: "claude.ai",
+              apiProvider: "firstParty",
+              usage: {
+                rate_limits_available: true,
+                rate_limits: { five_hour: { utilization, resets_at: null } },
+              },
+            }),
+            { ANTHROPIC_BASE_URL: "", ...environment },
+          ).pipe(
+            Effect.map((draft) => ({
+              ...draft,
+              instanceId: ProviderInstanceId.make(instanceId),
+              driver: ProviderDriverKind.make("claudeAgent"),
+            })),
+          );
+        const separateLogin = { CLAUDE_SECURESTORAGE_CONFIG_DIR: storageDir };
+        const providers = [
+          yield* check("claude_a", 10),
+          yield* check("claude_b", 70, separateLogin),
+          yield* check("claude_b_preset", 70, separateLogin),
+        ];
+        const accounts = collectLimitAccounts(
+          new Map([
+            [
+              EnvironmentId.make("environment-local"),
+              { entry: { target: { label: "Local" } }, serverConfig: { providers } },
+            ],
+          ]),
+        );
+        assert.deepStrictEqual(
+          accounts.map((account) => account.limits.windows[0]?.usedPercent),
+          [10, 70],
+        );
+      }).pipe(Effect.provide(layerMockSpawner(() => ({ stdout: "2.1.0\n", stderr: "", code: 0 })))),
     );
 
     it.effect("adds models Claude Code reports that the catalog does not know", () =>
