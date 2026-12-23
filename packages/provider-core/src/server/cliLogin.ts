@@ -47,7 +47,8 @@ const URL_PATTERN = /https?:\/\/[^\s"'<>`]+/gu;
 const USER_CODE_PATTERN =
   /\b[Cc][Oo][Dd][Ee]\b(?:[^\n:]{0,40}:)?\s*([A-Z0-9]{3,}(?:-[A-Z0-9]{3,})+|[A-Z0-9]{6,})(?![\w-])/gu;
 // Device logins that wait for Enter before polling (Muse) only open a browser on this host.
-const PRESS_ENTER_PROMPT = /press enter\b[^\n]*$/iu;
+// Other logins mention Enter inside a sentence, where a stray one can end the sign-in (fx).
+const PRESS_ENTER_PROMPT = /(?:^|\n)press enter\b[^\n]*$/iu;
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "0.0.0.0"]);
 
 const OAUTH_QUERY_PARAMS = ["client_id", "code_challenge", "response_type", "user_code"];
@@ -72,7 +73,7 @@ function detectCliSignIn(output: string) {
   const url = authorization ?? lastUrl;
   if (!url) return;
   const userCode = Array.from(text.matchAll(USER_CODE_PATTERN), (match) => match[1]).at(-1);
-  return { url, userCode, pressEnter: PRESS_ENTER_PROMPT.test(text) };
+  return { url, userCode, pressEnter: userCode !== undefined && PRESS_ENTER_PROMPT.test(text) };
 }
 
 interface CliLoginCommand {
