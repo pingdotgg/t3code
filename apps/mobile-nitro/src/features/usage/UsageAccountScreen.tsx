@@ -103,7 +103,11 @@ export function ResetCredits(props: {
     (result) => sessionHasScope(result, AuthProvidersManageScope),
   );
   const [status, setStatus] = useState<string | null>(null);
-  if (confirming !== null && !canManage) setConfirming(null);
+  const choices = resetCreditChoices(props.credits, props.input, props.now, false, m);
+  const stillOffered = choices.some(
+    (choice) => choice.key === confirming?.choice.key && choice.availableCount > 0,
+  );
+  if (confirming !== null && !(canManage && stillOffered)) setConfirming(null);
 
   const redeem = async ({ environmentId, choice }: NonNullable<typeof confirming>) => {
     if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
@@ -126,7 +130,7 @@ export function ResetCredits(props: {
 
   return (
     <View layout={{ gap: 8 }}>
-      {resetCreditChoices(props.credits, props.input, props.now, false, m).map((choice) => (
+      {choices.map((choice) => (
         <View key={choice.key} layout={{ gap: 8 }}>
           <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
             <Text fontSize={12} color={theme.tertiary} numberOfLines={0} layout={{ flexShrink: 1 }}>
