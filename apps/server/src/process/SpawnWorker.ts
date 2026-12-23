@@ -466,6 +466,13 @@ export const spawnPiped = (
   };
 };
 
+/**
+ * A `child_process.spawn` for Windows on launcher threads of its own. A launch holds its thread,
+ * and with it the pipes of every child that thread started, so a child that must stay responsive
+ * cannot share the pool's threads. Launches still take the lock every pool shares.
+ */
+export const makeWindowsSpawn = () => new SpawnWorkerPool("win32").spawn;
+
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const platform = yield* HostProcess.Platform;

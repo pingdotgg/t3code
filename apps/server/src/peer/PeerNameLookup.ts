@@ -51,7 +51,9 @@ const workerThreadsForPlatform = (platform: NodeJS.Platform): number =>
 export const WORKER_CONCURRENT = DEFAULT_WORKER_THREADS / 2;
 
 interface RunningWorker {
-  readonly process: NodeChildProcess.ChildProcess | ReturnType<typeof SpawnWorker.spawnPiped>;
+  readonly process:
+    | NodeChildProcess.ChildProcess
+    | ReturnType<ReturnType<typeof SpawnWorker.makeWindowsSpawn>>;
   spawned: boolean;
   readonly asked: Map<
     number,
@@ -61,15 +63,6 @@ interface RunningWorker {
     }
   >;
 }
-
-/** CreateProcess can hold its thread for seconds, so the server's own thread must not call it. */
-const spawnOnWindows: typeof SpawnWorker.spawnPiped = (command, args, options) => {
-  const child = SpawnWorker.spawnPiped(command, args, options);
-  // The lookup worker has no children, so ending it needs no taskkill launch.
-  child.killsTree = false;
-  child.stderr.on("error", () => {}).resume();
-  return child;
-};
 
 /**
  * Resolves peer names in an isolated worker process so stalled system lookups cannot block
@@ -91,6 +84,8 @@ export const makeWorkerResolver = (host: {
   const entry = NodeURL.fileURLToPath(
     new URL(import.meta.url.endsWith(".ts") ? "../bin.ts" : "./bin.mjs", import.meta.url),
   );
+  // CreateProcess can hold its thread for seconds, so the server's own thread must not call it.
+  const spawn = host.platform === "win32" ? SpawnWorker.makeWindowsSpawn() : NodeChildProcess.spawn;
   let worker: RunningWorker | undefined;
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
   // Without a worker, names resolve in this process, as they did before there was one.
@@ -120,22 +115,19 @@ export const makeWorkerResolver = (host: {
   };
 
   const start = (): RunningWorker => {
-    const args = [...(host.isExecutable ? [] : [entry]), "__peer-name-lookup"];
-    const options = {
-      windowsHide: true,
-      env: {
-        ...host.environment,
-        ELECTRON_RUN_AS_NODE: "1",
-        UV_THREADPOOL_SIZE: String(workerThreads),
+    const started = spawn(
+      host.executable,
+      [...(host.isExecutable ? [] : [entry]), "__peer-name-lookup"],
+      {
+        stdio: ["pipe", "pipe", "ignore"],
+        windowsHide: true,
+        env: {
+          ...host.environment,
+          ELECTRON_RUN_AS_NODE: "1",
+          UV_THREADPOOL_SIZE: String(workerThreads),
+        },
       },
-    };
-    const started =
-      host.platform === "win32"
-        ? spawnOnWindows(host.executable, args, options)
-        : NodeChildProcess.spawn(host.executable, args, {
-            ...options,
-            stdio: ["pipe", "pipe", "ignore"],
-          });
+    );
     const asked: RunningWorker["asked"] = new Map();
     const running: RunningWorker = { process: started, spawned: false, asked };
     started.once("spawn", () => {
