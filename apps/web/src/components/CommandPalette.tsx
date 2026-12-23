@@ -146,6 +146,7 @@ import { useStartTriage } from "../hooks/useStartTriage";
 import { pickTriageEnvironment } from "@t3tools/client-runtime/state/triage-target";
 import { useNewProject } from "../hooks/useNewProject";
 import { useSetEnvironmentPinned } from "../hooks/useEnvironmentPin";
+import { useMoveThreadToProject } from "../hooks/useMoveThreadToProject";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { reportProjectFailure, useProjectPin } from "../hooks/useProjectGroupUpdate";
 import {
@@ -701,6 +702,10 @@ function OpenCommandPaletteDialog(props: {
   const [addProjectDraftId] = useState(() =>
     props.openIntent?.kind === "add-project" ? (props.openIntent.draftId ?? null) : null,
   );
+  const [addProjectThread] = useState(() =>
+    props.openIntent?.kind === "add-project" ? (props.openIntent.moveThread ?? null) : null,
+  );
+  const moveThreadToProject = useMoveThreadToProject();
   const captureProjectOpen = () => {
     const draftId = addProjectDraftId;
     const request = Symbol();
@@ -757,6 +762,10 @@ function OpenCommandPaletteDialog(props: {
     projectOpen: ReturnType<typeof captureProjectOpen>,
   ): Promise<void> => {
     if (!projectOpen.isCurrent()) return;
+    if (addProjectThread !== null) {
+      await moveThreadToProject(addProjectThread, projectRef.projectId);
+      return;
+    }
     if (project !== null && (await moveDraftToAddedProject(project, projectOpen.pathname))) return;
     if (router.latestLocation.pathname === projectOpen.pathname) {
       await openProjectNewThread(projectRef);
@@ -848,7 +857,12 @@ function OpenCommandPaletteDialog(props: {
   };
   const addProjectEnvironmentOptions = (() => {
     const options = environments
-      .filter((environment) => canCreateProjectInEnvironment(environment.connection.phase))
+      .filter(
+        (environment) =>
+          canCreateProjectInEnvironment(environment.connection.phase) &&
+          (addProjectThread === null ||
+            environment.environmentId === addProjectThread.environmentId),
+      )
       .map((environment): AddProjectEnvironmentOption => {
         const isPrimary = environment.entry.target._tag === "PrimaryConnectionTarget";
         return {
@@ -2456,12 +2470,18 @@ function OpenCommandPaletteDialog(props: {
     if (existing) {
       // Adding an archived project's folder again brings the project back.
       if (existing.archivedAt != null) {
-        void updateProject({
+        const unarchived = updateProject({
           environmentId: existing.environmentId,
           input: { projectId: existing.id, archived: false },
         }).then((result) =>
           reportProjectFailure(gt`Failed to unarchive project`, result, messages),
         );
+        if (addProjectThread !== null) await unarchived;
+      }
+      if (addProjectThread !== null) {
+        closeProjectView();
+        await moveThreadToProject(addProjectThread, existing.id);
+        return;
       }
       if (await moveDraftToAddedProject(existing, router.latestLocation.pathname)) {
         closeProjectView();
