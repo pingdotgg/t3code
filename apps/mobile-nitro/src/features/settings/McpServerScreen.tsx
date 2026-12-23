@@ -44,6 +44,7 @@ import {
   saveMcpServerEditor,
   updateMcpServerDraft,
 } from "./mcpServerEditor.ts";
+import { ArgumentsSection } from "./ArgumentsSection.tsx";
 import { useAllToolsEnvironments } from "./tools.ts";
 
 type Editor = NonNullable<ReturnType<typeof useMcpServerEditor>>;
@@ -269,19 +270,12 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
           </GroupedSection>
         ) : null}
         {http ? null : (
-          <GroupedSection
+          <ArgumentsSection
             key="arguments"
-            title={m(msg("Arguments"))}
-            footer={m(msg("One per line"))}
-          >
-            <FieldRow
-              defaultValue={draft.args}
-              verbatim
-              disabled={fixed}
-              multiline
-              onChange={(args) => update({ args })}
-            />
-          </GroupedSection>
+            rows={draft.args}
+            locked={fixed}
+            onChange={(args) => update({ args })}
+          />
         )}
         <GroupedSection
           key="variables"
