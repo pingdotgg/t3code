@@ -75,21 +75,20 @@ export function ProviderVersionSection({
   if (advisory === null && !isUpdating && error === null) return null;
   const command = advisory?.updateCommand ?? null;
   const installed = getProviderVersionLabel(provider.version);
+  const byHand = command !== null && version.run === null && provider.enabled;
+  const footer = [
+    advisory?.detail,
+    byHand ? gt`Update this provider on the environment's machine.` : undefined,
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const showsUpdate = isUpdating || (version.run !== null && !locked);
   return (
     <SettingsSection
       title={advisory?.title ?? gt`Updating`}
       separated
       problem={error ?? version.problem ?? undefined}
-      footer={
-        [
-          advisory?.detail,
-          command !== null && version.run === null && provider.enabled
-            ? gt`Update this provider on the environment's machine.`
-            : undefined,
-        ]
-          .filter(Boolean)
-          .join("\n") || undefined
-      }
+      footer={footer === "" ? undefined : footer}
     >
       {installed === null ? null : (
         <ListRowLayout label={gt`Installed version`} detail={installed} />
@@ -100,7 +99,7 @@ export function ProviderVersionSection({
           detail={available.version}
         />
       )}
-      {isUpdating || (version.run !== null && !locked) ? (
+      {showsUpdate ? (
         <ListActionRow
           icon="arrow.up.circle"
           label={isUpdating ? gt`Updating` : version.run!.label}

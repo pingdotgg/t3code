@@ -17,7 +17,7 @@ export const isProviderInstallActive = (
 const inMegabytes = (bytes: number, format: Intl.NumberFormat) => format.format(bytes / 1_000_000);
 
 /** What a running install is doing, or null when none runs. */
-export function providerInstallProgress(
+function providerInstallProgress(
   installation: ProviderInstallState | null,
   name: string,
   format: Intl.NumberFormat,

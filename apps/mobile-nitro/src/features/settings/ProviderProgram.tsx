@@ -80,12 +80,12 @@ export function ProviderVersionSection({
   if (advisory === null && !isUpdating && error === null) return null;
   const command = advisory?.updateCommand ?? null;
   const installed = getProviderVersionLabel(provider.version);
+  const byHand = command !== null && version.run === null && provider.enabled;
+  const showsUpdate = isUpdating || (version.run !== null && !locked);
   const footer = [
     version.progress,
     advisory?.detail,
-    command !== null && version.run === null && provider.enabled
-      ? m(msg("Update this provider on the environment's machine."))
-      : undefined,
+    byHand ? m(msg("Update this provider on the environment's machine.")) : undefined,
   ]
     .filter(Boolean)
     .join("\n");
@@ -108,7 +108,7 @@ export function ProviderVersionSection({
           detail={available.version}
         />
       )}
-      {isUpdating || (version.run !== null && !locked) ? (
+      {showsUpdate ? (
         <ActionRow
           key="update"
           icon="arrow.up.circle"
