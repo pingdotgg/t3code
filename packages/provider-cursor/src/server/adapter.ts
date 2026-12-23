@@ -2867,7 +2867,12 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                   failure:
                     keptModel === undefined
                       ? failure
-                      : { ...failure, message: `${keptModel} ${failure.message}` },
+                      : {
+                          ...failure,
+                          message: makeProviderFailure({
+                            message: `${keptModel} ${failure.message}`,
+                          }).message,
+                        },
                   threadDisposition,
                   ...(promptDropped ? { promptDropped: true as const } : {}),
                 }
@@ -2995,10 +3000,6 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           ) {
             return existing;
           }
-          if (existing !== null) {
-            yield* existing.session.close.pipe(Effect.ignore);
-            yield* Ref.set(liveAgent, null);
-          }
           const options = makeCursorAgentOptions({
             ...(apiKey === undefined ? {} : { apiKey }),
             modelSelection: openInput.modelSelection,
@@ -3044,6 +3045,9 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             modelSelection: openInput.modelSelection,
           } satisfies CursorLiveAgent;
           yield* Ref.set(liveAgent, next);
+          // Closed only now: the last agent to close ends the shared worker, and with it any detached
+          // server the agent started, which nothing reports.
+          if (existing !== null) yield* existing.session.close.pipe(Effect.ignore);
           if (sdkSession.ended !== undefined) {
             yield* sdkSession.ended.pipe(
               Effect.andThen(reportAgentGone),

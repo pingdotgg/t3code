@@ -518,8 +518,16 @@ describe("CursorAdapter", () => {
       });
       const { harness, thread, instanceId } = yield* openCursorHarness({
         open: (openInput) => {
-          openedModels.push(openInput.options.model?.id);
-          return runner.open(openInput);
+          const model = openInput.options.model?.id;
+          openedModels.push(model);
+          return runner.open(openInput).pipe(
+            Effect.map((session) => ({
+              ...session,
+              close: Effect.sync(() => openedModels.push(`closed ${model}`)).pipe(
+                Effect.andThen(session.close),
+              ),
+            })),
+          );
         },
       });
       const first = yield* thread.turn("continue");
@@ -534,16 +542,17 @@ describe("CursorAdapter", () => {
         "Summary of the conversation so far",
       );
 
-      // summarize() runs on the agent's own model, so a switched model reopens the agent.
+      // summarize() runs on the agent's own model, so a switched model reopens the agent. The old one
+      // closes last: without an open agent the shared worker exits and takes detached servers along.
       assert.deepEqual(openedModels, ["composer-2.5"]);
       const modelSelection = { instanceId, model: "composer-2" };
       yield* (yield* thread.compact("/compact", { modelSelection })).awaitTerminal();
-      assert.deepEqual(openedModels, ["composer-2.5", "composer-2"]);
+      assert.deepEqual(openedModels, ["composer-2.5", "composer-2", "closed composer-2.5"]);
 
       // Reopening would stop a running shell, so the old model compacts and its failure says so.
       yield* thread.turn("start a shell", { modelSelection });
       const kept = yield* (yield* thread.compact("/compact")).awaitTerminal();
-      assert.deepEqual(openedModels, ["composer-2.5", "composer-2"]);
+      assert.deepEqual(openedModels, ["composer-2.5", "composer-2", "closed composer-2.5"]);
       const keptModel =
         'Compaction used "composer-2", not "composer-2.5", because a background shell was still running. Once the shell ends, send /compact again.';
       const tooLarge = makeProviderFailure({ message: "HTTP 413" });
