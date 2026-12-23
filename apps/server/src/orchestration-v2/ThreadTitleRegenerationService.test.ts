@@ -23,15 +23,23 @@ import * as TestClock from "effect/testing/TestClock";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as ThreadTitleRegeneration from "./ThreadTitleRegenerationService.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import {
+  makeMessage,
+  makeProviderThread,
+  makeRun,
+  messageUpdatedEvent,
+  providerThreadUpdatedEvent,
+  runEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import { placeholderThreadTitle } from "./placeholderThreadTitle.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 
 const projectId = ProjectId.make("project:title-regeneration");
 const modelSelection = {
@@ -42,10 +50,10 @@ const modelSelection = {
 const adapter = {
   instanceId: modelSelection.instanceId,
   driver: ProviderDriverKind.make("codex"),
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
   openSession: () => Effect.die("provider execution is disabled in title regeneration tests"),
-} as ProviderAdapter.ProviderAdapterV2["Service"];
+} as ProviderAdapter.ProviderAdapter["Service"];
 
 function makeHarness(
   options: {
@@ -164,76 +172,39 @@ function recordRun(input: {
     const eventSink = yield* EventSink.EventSinkV2;
     const now = yield* DateTime.now;
     const providerThreadId = ProviderThreadId.make(`${input.threadId}:provider`);
-    const message = (role: "user" | "assistant", text: string) => ({
-      id: EventId.make(`${input.runId}:${role}`),
-      type: "message.updated" as const,
-      threadId: input.threadId,
-      runId: input.runId,
-      occurredAt: now,
-      payload: {
-        id: MessageId.make(`${input.runId}:${role}`),
-        threadId: input.threadId,
-        runId: input.runId,
-        nodeId: null,
-        role,
-        text,
-        attachments: [],
-        streaming: false,
-        createdBy: "user" as const,
-        creationSource: "web" as const,
-        createdAt: now,
-        updatedAt: now,
-      },
-    });
+    const message = (role: "user" | "assistant", text: string) =>
+      messageUpdatedEvent(
+        `${input.runId}:${role}`,
+        makeMessage(input.threadId, MessageId.make(`${input.runId}:${role}`), now, {
+          runId: input.runId,
+          role,
+          text,
+          createdBy: "user",
+          creationSource: "web",
+        }),
+      );
     yield* eventSink.write({
       events: [
-        {
-          id: EventId.make(`${input.runId}:created`),
-          type: "run.created",
-          threadId: input.threadId,
-          runId: input.runId,
-          occurredAt: now,
-          payload: {
-            id: input.runId,
-            threadId: input.threadId,
+        runEvent(
+          `${input.runId}:created`,
+          "run.created",
+          makeRun(input.threadId, input.runId, now, {
             ordinal: input.ordinal,
-            providerInstanceId: modelSelection.instanceId,
             modelSelection,
             providerThreadId,
             userMessageId: MessageId.make(`${input.runId}:user`),
-            rootNodeId: null,
-            activeAttemptId: null,
             status: input.status ?? "completed",
-            requestedAt: now,
-            startedAt: now,
             completedAt: now,
-            checkpointId: null,
-            contextHandoffId: null,
-          },
-        },
-        {
-          id: EventId.make(`${input.runId}:provider-thread`),
-          type: "provider-thread.updated",
-          threadId: input.threadId,
-          occurredAt: now,
-          payload: {
-            id: providerThreadId,
+          }),
+        ),
+        providerThreadUpdatedEvent(
+          `${input.runId}:provider-thread`,
+          makeProviderThread(input.threadId, providerThreadId, now, {
             driver: adapter.driver,
-            providerInstanceId: modelSelection.instanceId,
-            providerSessionId: null,
-            appThreadId: input.threadId,
-            ownerNodeId: null,
             nativeThreadRef: { driver: adapter.driver, nativeId: "native", strength: "strong" },
-            nativeConversationHeadRef: null,
-            status: "idle",
-            firstRunOrdinal: 1,
             lastRunOrdinal: input.ordinal,
-            handoffIds: [],
-            forkedFrom: null,
-            createdAt: now,
-            updatedAt: now,
-          },
-        },
+          }),
+        ),
         message("user", input.user),
         message("assistant", input.assistant),
       ],
@@ -597,6 +568,49 @@ describe("ThreadTitleRegenerationService", () => {
         yield* Fiber.join(fiber);
 
         assert.equal(harness.generateThreadTitle.mock.calls.length, 3);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("clears the initial title marker within a minute when the provider hangs", () =>
+    Effect.gen(function* () {
+      // Text generation runners give up on their own only after 180 seconds.
+      const harness = makeHarness({
+        generateTitle: () =>
+          Effect.sleep("180 seconds").pipe(
+            Effect.andThen(
+              Effect.fail(
+                new TextGenerationError({
+                  operation: "generateThreadTitle",
+                  detail: "Codex CLI request timed out.",
+                }),
+              ),
+            ),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const threadId = yield* createThread({
+          command: "command:title:hang:create",
+          thread: "thread:title:hang",
+        });
+        yield* dispatchUserMessage({
+          command: "command:title:hang:message",
+          threadId,
+          text: "Fix the flaky login test",
+        });
+        const requestId = yield* armRegeneration({ command: "command:title:hang", threadId });
+        const messageId = MessageId.make("command:title:hang:message:message");
+
+        const fiber = yield* Effect.forkChild(
+          service.execute({ threadId, requestId, kind: { type: "initial", messageId } }),
+        );
+        yield* TestClock.adjust("1 minute");
+        const projection = yield* threads.getThreadProjection(threadId);
+        yield* Fiber.interrupt(fiber);
+
+        assert.isNotOk(projection.thread.titleRegeneration);
       }).pipe(Effect.provide(harness.layer));
     }),
   );

@@ -12,15 +12,17 @@ import { hasCloudPublicConfig } from "../cloud/publicConfig";
 
 // iOS shows the account in a sheet of its own: the iPhone Duo's side rail never takes the bars
 // of Clerk's navigation stack inside a native-stack screen.
-const accountSheetOpenAtom = Atom.make(false).pipe(Atom.keepAlive);
+const accountSheetAtom = Atom.make<"closed" | "open" | "closing">("closed").pipe(Atom.keepAlive);
+
+export const accountSheetPresentedAtom = Atom.make((get) => get(accountSheetAtom) !== "closed");
 
 /** Opens sign-in, or the account profile when signed in. */
 export function openAccount() {
-  appAtomRegistry.set(accountSheetOpenAtom, true);
+  appAtomRegistry.set(accountSheetAtom, "open");
 }
 
 function closeAccount() {
-  appAtomRegistry.set(accountSheetOpenAtom, false);
+  appAtomRegistry.set(accountSheetAtom, "closing");
 }
 
 const hostLayersAtom = Atom.make<readonly object[]>([]).pipe(Atom.keepAlive);
@@ -39,21 +41,18 @@ export function AccountSheetHost() {
       appAtomRegistry.update(hostLayersAtom, (layers) => layers.filter((l) => l !== layer));
   }, [layer]);
   const ownsSheet = useAtomValue(hostLayersAtom).at(-1) === layer;
-  const open = useAtomValue(accountSheetOpenAtom) && ownsSheet;
-  // Stays mounted until the dismissal animation ends, after `open` turns false.
-  const [shown, setShown] = useState(false);
-  if (open && !shown) setShown(true);
+  const presentation = useAtomValue(accountSheetAtom);
+  function onDismiss() {
+    appAtomRegistry.set(accountSheetAtom, "closed");
+  }
   const containerStyle = useResolveClassNames("bg-sheet");
-  if (!shown || !hasCloudPublicConfig()) return null;
+  if (!ownsSheet || presentation === "closed" || !hasCloudPublicConfig()) return null;
   return (
     <FormSheet
-      isOpen={open}
+      isOpen={presentation === "open"}
       nativeContainerStyle={containerStyle}
-      onDismiss={() => setShown(false)}
-      onNativeDismiss={() => {
-        closeAccount();
-        setShown(false);
-      }}
+      onDismiss={onDismiss}
+      onNativeDismiss={onDismiss}
     >
       <View collapsable={false} className="absolute inset-0">
         <AccountView onClose={closeAccount} />
