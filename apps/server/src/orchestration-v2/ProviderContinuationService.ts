@@ -268,7 +268,10 @@ export const layer = Layer.effectDiscard(
             type: "message.dispatch",
             commandId,
             threadId: request.threadId,
-            wakingProviderThreadId: request.providerThreadId,
+            // Only the session that buffered the output can drain it.
+            ...(request.delivery === "message_text"
+              ? {}
+              : { wakingProviderThreadId: request.providerThreadId }),
             messageId,
             text: request.detail ?? CONTINUATION_MESSAGE_TEXT,
             notification: request.notification ?? {

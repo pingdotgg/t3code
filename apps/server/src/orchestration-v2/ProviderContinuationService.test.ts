@@ -35,6 +35,7 @@ import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 const driver = ProviderDriverKind.make("codex");
 const instanceId = ProviderInstanceId.make("codex");
 const modelSelection = { instanceId, model: "gpt-5.4" };
+const otherSelection = { instanceId: ProviderInstanceId.make("codex-other"), model: "gpt-5.4" };
 const projectId = ProjectId.make("project:provider-continuation");
 const threadId = ThreadId.make("thread:provider-continuation");
 const providerThreadId = ProviderThreadId.make("provider-thread:continuation");
@@ -677,5 +678,113 @@ describe("ProviderContinuationService", () => {
         [providerThreadId],
       );
     }).pipe(Effect.provide(harnessLayer("continuation-waking-session")), Effect.scoped),
+  );
+
+  it.effect(
+    "shows a wake of the provider the thread switched away from, and keeps the switch",
+    () =>
+      Effect.gen(function* () {
+        yield* createThread(threadId);
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+        const read = orchestrator.getThreadProjection(threadId);
+        const send = (name: string, selection: typeof modelSelection) =>
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`dispatch:${name}`),
+            threadId,
+            messageId: MessageId.make(`message:${name}`),
+            text: name,
+            attachments: [],
+            modelSelection: selection,
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+        const completeLastStarted = Effect.gen(function* () {
+          const run = (yield* read).runs.findLast((candidate) => candidate.status === "starting")!;
+          const now = yield* DateTime.now;
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make(`evt:completed:${run.id}`),
+                type: "run.updated",
+                threadId,
+                runId: run.id,
+                occurredAt: now,
+                payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+              },
+            ],
+          });
+        });
+        const wake = (ordinal: number) =>
+          Effect.gen(function* () {
+            const created = yield* awaitEvent(
+              (event) => event.type === "run.created" && event.payload.ordinal === ordinal,
+            );
+            const providerThreadId = (yield* read).runs[0]!.providerThreadId!;
+            yield* requests.offer({ threadId, providerThreadId, driver, detail: null });
+            yield* Fiber.join(created);
+          });
+
+        yield* send("first", modelSelection);
+        yield* completeLastStarted;
+        yield* send("switched", otherSelection);
+        yield* TestClock.adjust("1 second");
+        yield* wake(3);
+        const wakeStarted = yield* awaitEvent(
+          (event) =>
+            event.type === "run.updated" &&
+            event.payload.ordinal === 3 &&
+            event.payload.status === "starting",
+        );
+        yield* completeLastStarted;
+        yield* Fiber.join(wakeStarted);
+        yield* completeLastStarted;
+        yield* wake(4);
+
+        const { runs, thread } = yield* read;
+        assert.deepEqual(
+          runs.map((run) => [run.status, run.modelSelection, run.providerThreadId]),
+          [
+            ["completed", modelSelection, runs[0]!.providerThreadId],
+            ["completed", otherSelection, runs[1]!.providerThreadId],
+            ["completed", modelSelection, runs[0]!.providerThreadId],
+            ["starting", modelSelection, runs[0]!.providerThreadId],
+          ],
+        );
+        assert.deepEqual(thread.modelSelection, otherSelection);
+        assert.equal(thread.providerInstanceId, otherSelection.instanceId);
+
+        // The wakes sent the first provider nothing, so it still has to hear about the second run.
+        yield* completeLastStarted;
+        yield* send("third", otherSelection);
+        yield* completeLastStarted;
+        yield* send("back", modelSelection);
+        const back = yield* read;
+        assert.equal(
+          back.contextHandoffs.find((handoff) => handoff.targetRunId === back.runs.at(-1)!.id)
+            ?.coveredRunOrdinals.from,
+          2,
+        );
+      }).pipe(
+        Effect.provide(
+          ProviderReplayHarness.layerWithRegistry(
+            { name: "continuation-switched-provider" },
+            ProviderAdapterRegistry.layerFromAdapters([
+              idleAdapter,
+              { ...idleAdapter, instanceId: otherSelection.instanceId },
+            ]),
+            {
+              runEffectWorker: false,
+              settings: {
+                providerInstances: { [otherSelection.instanceId]: { driver, enabled: true } },
+              },
+            },
+          ),
+        ),
+        Effect.scoped,
+      ),
   );
 });
