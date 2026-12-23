@@ -48,6 +48,8 @@ const INDENTED_ITEM = /^[ \t>]*(?:[-+*]|\d+[.)])(?: {5}| *\t)/m;
 const INDENTED_LINE = /\n[ >]*(?: {4}|\t)/;
 // An HTML block runs to a blank line, over a fence the line scan would see open there.
 const HTML_LINE = /^[ \t>]*<\/?[a-z][a-z\d-]*[\s/>]/i;
+// The one tag the renderer reads, as a player for its `src`; it draws the others as text.
+const VIDEO = /<video\b/i;
 const FENCE = /`{3}|~{3}/;
 // A table runs to a blank line too.
 const TABLE_DELIMITER = /^[ >]*\|?[ \t]*:?-+:?[ \t]*\|[-:| \t\r]*$/;
@@ -59,7 +61,7 @@ const TOKEN =
 const TOKEN_OR_LABEL = new RegExp(`\\[[^[\\]\\n]*\\](?!\\()|${TOKEN.source}`, "g");
 
 function escapeProse(text: string, math: boolean, definitions: boolean): string {
-  if (!mayStrike(text) || text.includes("\\`")) return text;
+  if (!mayStrike(text) || text.includes("\\`") || VIDEO.test(text)) return text;
   const row = text.indexOf("|");
   if (INDENTED_ITEM.test(text) || (row >= 0 && INDENTED_LINE.test(text.slice(row)))) return text;
   const spans = codeSpanEnds(text);
