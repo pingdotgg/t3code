@@ -1,7 +1,8 @@
 import { usageLimitsShowUsedAtom } from "../../state/preferences";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { EnvironmentId } from "@t3tools/contracts";
+import { useEnvironmentScope } from "../../state/session";
+import { AuthProvidersManageScope, EnvironmentId } from "@t3tools/contracts";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
@@ -33,6 +34,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import type { MessageResolver } from "../../i18n/messages";
+import { useIncludeSettingsEnvironment } from "../settings/settings-environment-filter";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { environmentPresentations } from "../../state/presentation";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
@@ -560,6 +562,25 @@ function PoolWindowRow({
   );
 }
 
+function SignInLink({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const navigation = useNavigation();
+  const gt = useGT();
+  const canManage = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const includeEnvironment = useIncludeSettingsEnvironment();
+  return canManage ? (
+    <Pressable
+      accessibilityRole="link"
+      className="min-h-11 justify-center"
+      onPress={() => {
+        includeEnvironment(environmentId);
+        navigation.navigate("SettingsProviderAccounts");
+      }}
+    >
+      <Text className="text-sm font-t3-medium text-primary">{gt`Sign in`}</Text>
+    </Pressable>
+  ) : null;
+}
+
 export function UsageLimitsSection({
   now,
   failedLabels,
@@ -711,7 +732,7 @@ export function UsageLimitsSection({
       ))}
       {notices.length > 0 || failedLabels.length > 0 ? (
         <View
-          accessible
+          accessible={!notices.some((notice) => notice.signIn)}
           accessibilityRole="alert"
           accessibilityLiveRegion="polite"
           className="flex-row items-start gap-2 rounded-xl border border-warning-border bg-warning px-3.5 py-3"
@@ -723,9 +744,12 @@ export function UsageLimitsSection({
           />
           <View className="min-w-0 flex-1 gap-0.5">
             {notices.map((notice) => (
-              <Text key={notice} className="text-sm font-t3-medium text-warning-foreground">
-                {notice}
-              </Text>
+              <View key={notice.key}>
+                <Text className="text-sm font-t3-medium text-warning-foreground">
+                  {notice.message}
+                </Text>
+                {notice.signIn ? <SignInLink environmentId={notice.signIn.environmentId} /> : null}
+              </View>
             ))}
             {failedLabels.length > 0 ? (
               <Text className="text-sm font-t3-medium text-warning-foreground">

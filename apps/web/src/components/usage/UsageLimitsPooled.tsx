@@ -1,3 +1,6 @@
+import { Link } from "@tanstack/react-router";
+import { AuthProvidersManageScope } from "@t3tools/contracts";
+import { useEnvironmentScope } from "../../state/session";
 import {
   CHATGPT_USAGE_URL,
   collectHttpQuotaSources,
@@ -940,14 +943,35 @@ export function UsageLimitsPooled({
   );
 }
 
-function LimitNotices({ notices }: { readonly notices: readonly string[] }) {
+type LimitNoticesList = ReturnType<typeof collectLimitNotices>;
+
+function SignInLink({
+  target,
+}: {
+  readonly target: NonNullable<LimitNoticesList[number]["signIn"]>;
+}) {
+  const gt = useGT();
+  const canManage = useEnvironmentScope(target.environmentId, AuthProvidersManageScope);
+  return canManage ? (
+    <Button
+      size="sm"
+      variant="outline"
+      render={<Link to="/settings/providers" search={target} />}
+    >{gt`Sign in`}</Button>
+  ) : null;
+}
+
+function LimitNotices({ notices }: { readonly notices: LimitNoticesList }) {
   if (notices.length === 0) return null;
   return (
     <Alert variant="warning" controlAlignment="first-line">
       <AlertTriangleIcon />
       {notices.map((notice) => (
-        <AlertTitle key={notice} className="break-words">
-          {notice}
+        <AlertTitle key={notice.key} className="break-words">
+          <span className="flex flex-wrap items-center gap-2">
+            <span>{notice.message}</span>
+            {notice.signIn ? <SignInLink target={notice.signIn} /> : null}
+          </span>
         </AlertTitle>
       ))}
     </Alert>

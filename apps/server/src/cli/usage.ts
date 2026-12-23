@@ -106,7 +106,7 @@ function limitsReport(snapshot: ServerConfigSnapshot, readAt: string) {
         windows: account.windows.map(reportWindow),
       })),
     })),
-    notices: collectLimitNotices(presentations),
+    notices: [...new Set(collectLimitNotices(presentations).map((notice) => notice.message))],
   };
 }
 

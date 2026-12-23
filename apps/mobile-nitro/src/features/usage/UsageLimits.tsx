@@ -2,7 +2,7 @@ import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { minuteTick } from "@t3tools/client-runtime/clock";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { AuthProvidersManageScope, type EnvironmentId } from "@t3tools/contracts";
 import {
   collectHttpQuotaSources,
   collectLimitAccounts,
@@ -28,10 +28,12 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { openAppLink } from "../../navigation/rootNavigation.ts";
 import type { UsageRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { useEnvironmentScope } from "../../state/server.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { OpenLink } from "../../ui/OpenLink.tsx";
@@ -549,8 +551,24 @@ const ExternalUsageLinkCard = memo(function ExternalUsageLinkCard(props: {
   );
 });
 
+function SignInLink({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const m = useMessages();
+  const theme = useTheme();
+  const canManage = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  return canManage ? (
+    <Pressable
+      layout={{ minHeight: 44, justifyContent: "center" }}
+      onPress={() => openAppLink({ kind: "settings", screen: { name: "Providers" } })}
+    >
+      <Text fontSize={14} fontWeight="semibold" color={theme.warningForeground}>
+        {m(msg("Sign in"))}
+      </Text>
+    </Pressable>
+  ) : null;
+}
+
 const LimitNoticesCard = memo(function LimitNoticesCard(props: {
-  readonly notices: readonly string[];
+  readonly notices: ReturnType<typeof collectLimitNotices>;
   readonly failedLabels: readonly string[];
 }) {
   const { notices, failedLabels } = props;
@@ -578,15 +596,17 @@ const LimitNoticesCard = memo(function LimitNoticesCard(props: {
         <Icon name="exclamationmark.triangle" size={16} color={theme.warningForeground} />
         <View layout={{ flex: 1, gap: 2 }}>
           {notices.map((notice) => (
-            <Text
-              key={notice}
-              fontSize={14}
-              fontWeight="medium"
-              color={theme.warningForeground}
-              numberOfLines={0}
-            >
-              {notice}
-            </Text>
+            <View key={notice.key}>
+              <Text
+                fontSize={14}
+                fontWeight="medium"
+                color={theme.warningForeground}
+                numberOfLines={0}
+              >
+                {notice.message}
+              </Text>
+              {notice.signIn ? <SignInLink environmentId={notice.signIn.environmentId} /> : null}
+            </View>
           ))}
           {failedLabels.length > 0 ? (
             <Text

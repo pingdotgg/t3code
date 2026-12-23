@@ -38,8 +38,18 @@ const ANTIGRAVITY_USAGE_MIN_VERSION = "1.5.22";
 const PROBE_TIMEOUT_MS = 30_000;
 
 const UPDATE_MESSAGE = `Update Antigravity to ${ANTIGRAVITY_USAGE_MIN_VERSION} or newer to see limits.`;
-const SIGN_IN_MESSAGE = "Sign in with Google to see Antigravity limits.";
 const FAILED_MESSAGE = "Could not read Antigravity limits. Refresh provider status to retry.";
+
+function signedOutLimits(checkedAt: string) {
+  return {
+    ...makeUnavailableUsageLimits({
+      checkedAt,
+      reason: "unsupported",
+      message: "Sign in with Google to see Antigravity limits.",
+    }),
+    needsSignIn: true as const,
+  };
+}
 
 const UsageBucket = Schema.Struct({
   id: Schema.String,
@@ -197,11 +207,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     // through to the host Keychain or a terminal login.
     if (!token || (token === unified && !(yield* fs.exists(path.join(profile, token))))) {
       lastRead = undefined;
-      return makeUnavailableUsageLimits({
-        checkedAt,
-        reason: "unsupported",
-        message: SIGN_IN_MESSAGE,
-      });
+      return signedOutLimits(checkedAt);
     }
     const executable = yield* input.executable;
     if (
@@ -270,11 +276,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     }
     if (/please sign in/i.test(stderr.text)) {
       lastRead = undefined;
-      return makeUnavailableUsageLimits({
-        checkedAt,
-        reason: "unsupported",
-        message: SIGN_IN_MESSAGE,
-      });
+      return signedOutLimits(checkedAt);
     }
     // An unversioned custom or PATH executable has no known version until it rejects the subcommand.
     if (/unexpected argument "usage"/.test(stderr.text)) {

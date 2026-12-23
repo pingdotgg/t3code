@@ -124,11 +124,25 @@ export function SettingsEnvironmentFilterProvider(props: {
   );
 }
 
-export function useSettingsEnvironmentFilter() {
+function useSettingsEnvironmentSelection() {
   const selection = useContext(SettingsEnvironmentSelectionContext);
   if (selection === null) throw new Error("Settings environment filter provider is missing.");
+  return selection;
+}
+
+export function useIncludeSettingsEnvironment() {
+  const { setSelectedIds } = useSettingsEnvironmentSelection();
+  return (environmentId: EnvironmentId) =>
+    setSelectedIds((current) =>
+      current === null || current.has(environmentId)
+        ? current
+        : new Set(current).add(environmentId),
+    );
+}
+
+export function useSettingsEnvironmentFilter() {
   const { selectedIds, selectedProjectKey, setSelectedIds, selectProject, getSelectedProjectKey } =
-    selection;
+    useSettingsEnvironmentSelection();
   const { environments } = useEnvironments();
   const projects = useProjects();
   const groupingSettings = useMobileProjectGroupingSettings();
