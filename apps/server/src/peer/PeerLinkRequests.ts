@@ -109,13 +109,16 @@ const make = Effect.gen(function* () {
       );
 
   /**
-   * The stored link to `environmentId`, or nothing once it has expired: an
-   * expired link needs a new pairing code, which only the card asks for.
+   * The stored link to `environmentId`, or nothing once it has expired or its last call was
+   * turned away: either needs a new pairing code, which only the card asks for.
    */
   const usableLink = (environmentId: EnvironmentId) =>
     Effect.all([peerLinks.get(environmentId), DateTime.now]).pipe(
       Effect.map(([linked, now]) =>
-        Option.filter(linked, (link) => DateTime.isGreaterThan(link.expiresAt, now)),
+        Option.filter(
+          linked,
+          (link) => link.lastError === null && DateTime.isGreaterThan(link.expiresAt, now),
+        ),
       ),
     );
 

@@ -152,6 +152,7 @@ const make = Effect.gen(function* () {
         message: links.disabled,
       });
     }
+    const startedAt = yield* DateTime.now;
     const link = yield* links.get(input.environmentId).pipe(
       Effect.mapError(
         (error) =>
@@ -200,9 +201,12 @@ const make = Effect.gen(function* () {
       );
       const failure = fromStatus(response.status, Option.getOrUndefined(refusal)?.error, label);
       // A refusal is still an answer: the link reached the peer, except where it was turned away.
-      yield* links.recordOutcome(input.environmentId, {
-        error: failure.reason === "thread_not_found" ? null : failure.message,
-      });
+      yield* links.recordOutcome(
+        input.environmentId,
+        failure.reason === "thread_not_found"
+          ? { error: null }
+          : { error: failure.message, startedAt },
+      );
       return yield* failure;
     }
     yield* links.recordOutcome(input.environmentId, { error: null });

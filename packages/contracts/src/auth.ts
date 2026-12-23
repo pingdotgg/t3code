@@ -579,6 +579,26 @@ export type AuthMcpAuthorizationServerMetadata = typeof AuthMcpAuthorizationServ
  */
 export const MCP_PEER_LINK_SOFTWARE_ID = "t3code-peer-link";
 
+/** The subject of every session an outside agent, or a linked environment, holds on `/mcp`. */
+export const MCP_CLIENT_SESSION_SUBJECT = "mcp-client";
+
+/** What a link's session is called where it is listed, before the linking environment's label. */
+export const PEER_LINK_CLIENT_NAME_PREFIX = "T3 Code · ";
+
+/**
+ * The linking environment's label when a listed session is another environment's link. The
+ * session row does not record that it is a link, so this goes by the name every link registers
+ * under; an outside agent that takes such a name is listed as one too.
+ */
+export const peerLinkSessionLabel = (session: {
+  readonly subject: string;
+  readonly client: { readonly label?: string | undefined };
+}): string | null =>
+  session.subject === MCP_CLIENT_SESSION_SUBJECT &&
+  session.client.label?.startsWith(PEER_LINK_CLIENT_NAME_PREFIX) === true
+    ? session.client.label.slice(PEER_LINK_CLIENT_NAME_PREFIX.length)
+    : null;
+
 export const AuthMcpClientRegistration = Schema.Struct({
   client_name: Schema.optionalKey(Schema.String),
   software_id: Schema.optionalKey(Schema.String),

@@ -378,16 +378,20 @@ const make = Effect.gen(function* () {
       );
     },
     (effect, input) =>
-      effect.pipe(
-        Effect.tapError((error) =>
-          // Listing checks again whether the peer answers, so a stored
-          // "did not answer" would only outlast the peer waking up.
-          error._tag === "HttpClientError" ||
-          error._tag === "PeerSessionNotStarted" ||
-          error._tag === "PeerGatewayError" ||
-          (error._tag === "PeerLinkError" && error.reason === "unreachable")
-            ? Effect.void
-            : links.recordOutcome(input.environmentId, { error: error.message }),
+      DateTime.now.pipe(
+        Effect.flatMap((startedAt) =>
+          effect.pipe(
+            Effect.tapError((error) =>
+              // Listing checks again whether the peer answers, so a stored
+              // "did not answer" would only outlast the peer waking up.
+              error._tag === "HttpClientError" ||
+              error._tag === "PeerSessionNotStarted" ||
+              error._tag === "PeerGatewayError" ||
+              (error._tag === "PeerLinkError" && error.reason === "unreachable")
+                ? Effect.void
+                : links.recordOutcome(input.environmentId, { error: error.message, startedAt }),
+            ),
+          ),
         ),
         // A refusal is still an answer: the link works, so only this call fails.
         Effect.tap(() => links.recordOutcome(input.environmentId, { error: null })),

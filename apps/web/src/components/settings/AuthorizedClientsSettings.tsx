@@ -14,6 +14,7 @@ import {
   AuthStandardClientScopes,
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
+  peerLinkSessionLabel,
   type AuthClientMetadata,
   type AuthEnvironmentScope,
   type AuthGrantScope,
@@ -554,11 +555,15 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const isLive = clientSession.current || clientSession.connected;
   const lastConnectedAt = clientSession.lastConnectedAt;
+  const isLinkedEnvironment = peerLinkSessionLabel(clientSession) !== null;
   const statusLabel = isLive
     ? gt`Connected`
     : lastConnectedAt
       ? gt`Last connected at ${{ time: formatAccessTimestamp(lastConnectedAt, timestampFormat) }}`
-      : gt`Not connected yet.`;
+      : // A link's agents call in over HTTP and never hold the socket this status follows.
+        isLinkedEnvironment
+        ? gt`Linked environments work here without staying connected.`
+        : gt`Not connected yet.`;
   const { deviceType } = clientSession.client;
   const deviceInfoBits = [
     deviceType !== "unknown" ? m(DEVICE_TYPE_LABELS[deviceType]) : null,
@@ -589,6 +594,11 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
             {clientSession.current ? (
               <span className="text-3xs text-muted-foreground/80 rounded-md border border-border/50 bg-muted/50 px-1 py-0.5">
                 <T>This device</T>
+              </span>
+            ) : null}
+            {isLinkedEnvironment ? (
+              <span className="text-3xs text-muted-foreground/80 rounded-md border border-border/50 bg-muted/50 px-1 py-0.5">
+                <T>Linked environment</T>
               </span>
             ) : null}
           </div>

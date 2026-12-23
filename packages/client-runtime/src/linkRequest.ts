@@ -125,8 +125,8 @@ const isLoopbackUrl = (url: string) => {
 
 /**
  * The catalog's machines other than the thread's own, in catalog order, then those only T3
- * Connect knows. `links` are the thread environment's; an expired one no longer counts as
- * linked. `connect` is what relay discovery found, and a server reaches a machine there as a
+ * Connect knows. `links` are the thread environment's; an expired or failing one no longer
+ * counts as linked, so it can be linked again. `connect` is what relay discovery found, and a server reaches a machine there as a
  * browser does, so its Connect address is usable.
  */
 export function linkableMachines(input: {
@@ -139,7 +139,9 @@ export function linkableMachines(input: {
   readonly connect: ReadonlyMap<string, RelayDiscoveredEnvironment>;
 }): ReadonlyArray<LinkableMachine> {
   const linkedIds = new Set(
-    input.links.flatMap((link) => (link.status === "expired" ? [] : [link.environmentId])),
+    input.links.flatMap((link) =>
+      link.status === "expired" || link.status === "failing" ? [] : [link.environmentId],
+    ),
   );
   const saved = input.environments
     .filter((environment) => environment.environmentId !== input.threadEnvironmentId)

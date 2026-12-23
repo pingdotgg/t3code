@@ -13,6 +13,7 @@ import {
   AuthEnvironmentMaintainScope,
   AuthRelayReadScope,
   AuthRelayWriteScope,
+  peerLinkSessionLabel,
   type AuthClientSession,
   type AuthPairingLink,
   type AuthPairingCredentialResult,
@@ -836,15 +837,28 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
         { onSaved: () => resolve(true), onFailed: () => resolve(false) },
       ),
     );
+  const confirmRevokeLink = async (name: string) =>
+    requestConfirmDialog(
+      gt`Revoke ${{ name }}'s link to this environment?
+Agents on ${{ name }} can no longer work here until it is linked again.`,
+      { variant: "destructive" },
+    );
   const requestRevokeClientSession = (sessionId: ServerClientSessionRecord["sessionId"]) => {
     const session = desktopClientSessions.find((candidate) => candidate.sessionId === sessionId);
     if (session?.subject === CLOUD_CONNECT_SESSION_SUBJECT) {
       requestConnectRevoke(gt`Revoke ${{ name: connectDeviceName(session, m) }}?`, () =>
         handleRevokeDesktopClientSession(sessionId),
       );
-    } else {
-      void handleRevokeDesktopClientSession(sessionId);
+      return;
     }
+    const linkedFrom = session === undefined ? null : peerLinkSessionLabel(session);
+    if (linkedFrom === null) {
+      void handleRevokeDesktopClientSession(sessionId);
+      return;
+    }
+    void confirmRevokeLink(linkedFrom).then((confirmed) => {
+      if (confirmed === true) void handleRevokeDesktopClientSession(sessionId);
+    });
   };
   const requestRevokeOtherClients = () => {
     const revokesConnectDevices =
@@ -852,10 +866,23 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       desktopClientSessions.some(
         (session) => !session.current && session.subject === CLOUD_CONNECT_SESSION_SUBJECT,
       );
+    const revokesLinks = desktopClientSessions.some(
+      (session) => !session.current && peerLinkSessionLabel(session) !== null,
+    );
+    const revoke = async () => {
+      const confirmed =
+        !revokesLinks ||
+        (await requestConfirmDialog(
+          gt`Revoke all other clients?
+This also ends other environments' links to this one. Their agents can no longer work here until they are linked again.`,
+          { variant: "destructive" },
+        ));
+      if (confirmed === true) await handleRevokeOtherDesktopClients();
+    };
     if (revokesConnectDevices) {
-      requestConnectRevoke(gt`Revoke all other clients?`, handleRevokeOtherDesktopClients);
+      requestConnectRevoke(gt`Revoke all other clients?`, revoke);
     } else {
-      void handleRevokeOtherDesktopClients();
+      void revoke();
     }
   };
   const tailscaleHttpsEndpoint = desktopAdvertisedEndpoints.find(isTailscaleHttpsEndpoint) ?? null;

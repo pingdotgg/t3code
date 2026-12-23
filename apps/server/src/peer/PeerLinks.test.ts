@@ -1,8 +1,10 @@
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -502,12 +504,33 @@ it.effect("tells the agent to link again once the peer revokes the link or it ex
       expect(revoked.code).toBe("capability_denied");
       expect(revoked.message).toContain("revoked there");
       expect((yield* a.links.list).map((link) => link.status)).not.toContain("reachable");
+      // Refused, not expired: the reason stays with the link until a call goes through.
+      const [refused] = yield* a.links.list;
+      expect(refused?.status).toBe("failing");
+      expect(refused?.lastError).toContain("revoked there");
+      // Keeping a link that is turned away would leave its pairing code unused.
+      const kept = yield* a.links.linkUnlessLinked({
+        url: b.url,
+        pairingCode: (yield* b.auth.issuePairingCredential()).credential,
+        access: "auto",
+      });
+      expect(kept.alreadyLinked).toBe(false);
+      yield* probe(a);
+      expect((yield* a.links.list).map((link) => link.status)).toEqual(["reachable"]);
 
+      const beforeRelink = yield* DateTime.now;
+      yield* TestClock.adjust(Duration.seconds(1));
       yield* a.links.link({
         url: b.url,
         pairingCode: (yield* b.auth.issuePairingCredential()).credential,
         access: "auto",
       });
+      // A refusal of the token this link replaced says nothing about the new one.
+      yield* a.links.recordOutcome(EnvironmentId.make("environment-box"), {
+        error: "The linked environment no longer accepts this link.",
+        startedAt: beforeRelink,
+      });
+      expect((yield* a.links.list).map((link) => link.status)).toEqual(["reachable"]);
       // A link made with a peer that later answers without the fence, as
       // one made before the fence or a peer moved back to such a version.
       yield* Ref.set(b.descriptor, descriptorOf("environment-box", "Box", { linkFence: false }));

@@ -362,9 +362,9 @@ export type PeerLinkHealth =
   | { readonly kind: "expired" };
 
 /**
- * Listing only checks that the peer answers, so a link whose last call failed
- * (the peer revoked it, say) is `failing` with the recorded reason; the next
- * successful call clears it.
+ * A link whose last call failed (the peer revoked it, say) is `failing` with the recorded
+ * reason; the next successful call clears it. The reason decides, not the status: an older
+ * server lists such a link as `reachable`.
  */
 export function peerLinkHealth(link: PeerLinkSummary, now: DateTime.Utc): PeerLinkHealth {
   if (link.status === "expired" || DateTime.isLessThanOrEqualTo(link.expiresAt, now)) {

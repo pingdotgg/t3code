@@ -215,6 +215,23 @@ describe("linkableMachines", () => {
     ]);
   });
 
+  it("offers a machine whose link is failing or expired for linking again", () => {
+    const here = presentation("environment-here", "Here", { saved: ["http://localhost:3773"] });
+    const box = presentation("environment-box", "Box");
+    const linked = (status: "failing" | "expired" | "unreachable") =>
+      linkableMachines({
+        environments: [here, box],
+        threadEnvironmentId: here.environmentId,
+        links: [{ environmentId: box.environmentId, status }],
+        connect: new Map(),
+      })[0]?.linked;
+    expect([linked("failing"), linked("expired"), linked("unreachable")]).toEqual([
+      false,
+      false,
+      true,
+    ]);
+  });
+
   it("reaches a machine saved only over T3 Connect at its Connect address", () => {
     const here = presentation("environment-here", "Here", { saved: ["http://localhost:3773"] });
     const box = presentation("environment-box", "Box");

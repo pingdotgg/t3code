@@ -3,6 +3,7 @@ import {
   AuthMcpRegistrationError,
   AuthMcpTokenError,
   MCP_PEER_LINK_SOFTWARE_ID,
+  PEER_LINK_CLIENT_NAME_PREFIX,
 } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts/environment";
@@ -91,7 +92,7 @@ export interface ResolvedPeerLink {
 }
 
 /** What a link's session is called in the peer's Connections, before this environment's label. */
-export const LINK_CLIENT_NAME_PREFIX = "T3 Code · ";
+export const LINK_CLIENT_NAME_PREFIX = PEER_LINK_CLIENT_NAME_PREFIX;
 
 /**
  * Links from this environment to others. Linking signs this environment in to
@@ -106,8 +107,8 @@ export class PeerLinks extends Context.Service<
     readonly disabled?: string | undefined;
     readonly link: (input: PeerLinkCreateInput) => Effect.Effect<PeerLink, PeerLinkError>;
     /**
-     * Links like `link`, except that a machine whose link has not expired is
-     * left as it is, with its pairing code unused.
+     * Links like `link`, except that a machine whose link has not expired, and whose last
+     * call was not turned away, is left as it is, with its pairing code unused.
      */
     readonly linkUnlessLinked: (
       input: PeerLinkCreateInput,
@@ -127,10 +128,16 @@ export class PeerLinks extends Context.Service<
     readonly resolve: (
       environmentId: EnvironmentId,
     ) => Effect.Effect<ResolvedPeerLink, PeerLinkError>;
-    /** Records the outcome of a call, so listing shows whether the peer answered last time. */
+    /**
+     * Records the outcome of a call, so listing shows whether the peer answered last time. A
+     * failure says when its call started: one from before the link was made again is the old
+     * link's, and is dropped.
+     */
     readonly recordOutcome: (
       environmentId: EnvironmentId,
-      outcome: { readonly error: string | null },
+      outcome:
+        | { readonly error: null }
+        | { readonly error: string; readonly startedAt: DateTime.Utc },
     ) => Effect.Effect<void>;
     /** Records a later end the peer gives the link's session: using a link renews it there. */
     readonly recordExpiry: (
@@ -553,7 +560,9 @@ const make = Effect.gen(function* () {
       stored !== undefined && DateTime.isGreaterThan(stored.expiresAt, yield* DateTime.now)
         ? stored
         : undefined;
-    if (keepLinked && current !== undefined) return { link: current, alreadyLinked: true };
+    if (keepLinked && current !== undefined && current.lastError === null) {
+      return { link: current, alreadyLinked: true };
+    }
     // Anything can answer as a linked machine, so an address alone renews its
     // link only where the link already reaches it, and never moves it.
     if (
@@ -668,7 +677,11 @@ const make = Effect.gen(function* () {
       ),
     ).pipe(Effect.timeoutOption(LIST_PROBE_TIMEOUT), Effect.orElseSucceed(Option.none));
     if (Option.isNone(answered)) return { ...link, status: "unreachable" };
-    return { ...(yield* withLabel(link, answered.value.label)), status: "reachable" };
+    return {
+      ...(yield* withLabel(link, answered.value.label)),
+      // The descriptor is public, so a peer that revoked the link still answers it.
+      status: link.lastError === null ? "reachable" : "failing",
+    };
   });
 
   const list: PeerLinks["Service"]["list"] = Effect.gen(function* () {
@@ -858,6 +871,7 @@ const make = Effect.gen(function* () {
           : sql`
               UPDATE peer_environment_links SET last_error = ${outcome.error}
               WHERE environment_id = ${environmentId}
+                AND linked_at <= ${DateTime.formatIso(outcome.startedAt)}
             `,
       ),
       Effect.asVoid,

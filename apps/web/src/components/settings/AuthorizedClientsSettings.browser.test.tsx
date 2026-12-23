@@ -151,6 +151,44 @@ describe("PairingClientsList", () => {
   const renderList = (options: { endpointUrl: string | null; shareOpen: boolean }) =>
     render(list(options));
 
+  it("marks another environment's link apart from an ordinary client", async () => {
+    const session = (sessionId: string, label: string) => ({
+      sessionId: sessionId as never,
+      subject: "mcp-client",
+      scopes: [...AuthStandardClientScopes],
+      method: "bearer-access-token" as const,
+      client: { label, deviceType: "bot" as const },
+      issuedAt: "2026-01-01T00:00:00.000Z",
+      expiresAt: "2999-01-01T00:00:00.000Z",
+      lastConnectedAt: null,
+      connected: false,
+      current: false,
+    });
+    await using screen = await render(
+      <PairingClientsList
+        servedByEnvironment={false}
+        endpointUrl={null}
+        endpoints={[]}
+        defaultEndpointKey={null}
+        isLoading={false}
+        pairingLinks={[]}
+        createdPairingCredentials={new Map()}
+        sharedPairingLinkId={null}
+        clientSessions={[session("link", "T3 Code · Laptop"), session("agent", "Some agent")]}
+        revokingPairingLinkId={null}
+        revokingClientSessionId={null}
+        onRevokePairingLink={() => {}}
+        onRevokeClientSession={() => {}}
+        canRevoke
+      />,
+    );
+
+    await expect.element(screen.getByText("Linked environment")).toBeVisible();
+    expect(screen.getByText("Linked environment").elements()).toHaveLength(1);
+    // A link never holds the socket, so its row must not read as unused.
+    expect(screen.getByLabelText("Not connected yet.").elements()).toHaveLength(1);
+  });
+
   it("confirms a copied pairing code on the button", async () => {
     using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
     await using screen = await renderList({ endpointUrl: null, shareOpen: false });

@@ -1121,14 +1121,16 @@ const make = Effect.gen(function* () {
         (link) =>
           Effect.gen(function* () {
             const destination = { environmentId: link.environmentId, label: link.label };
-            if (link.status !== "reachable" || link.access === "read-only") {
+            // A failing link is still asked: its answer says why, or shows it works again.
+            const answers = link.status === "reachable" || link.status === "failing";
+            if (!answers || link.access === "read-only") {
               return {
                 ...destination,
                 projectId: null,
                 reason:
                   link.status === "expired"
                     ? "The link expired."
-                    : link.status !== "reachable"
+                    : !answers
                       ? "Not answering right now."
                       : "This link is read-only, so nothing can be moved over it.",
               };
