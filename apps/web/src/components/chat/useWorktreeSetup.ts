@@ -8,9 +8,9 @@ import {
   type ThreadId,
   type WorktreeSetupSnapshot,
 } from "@t3tools/contracts";
-import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { useState } from "react";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { useThreadStructureValue } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -18,6 +18,7 @@ import { vcsEnvironment } from "../../state/vcs";
 import { useTerminalUiStateStore } from "../../terminalUiStateStore";
 import type { Thread } from "../../types";
 import { focusTerminal } from "../../lib/terminalFocus";
+import { selectRetryableWorkspacePreparationRunIds } from "./threadSelections";
 import { resolveVisibleWorktreeSetup, resolveWorktreeSetupProgress } from "../ChatView.logic";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 
@@ -32,7 +33,8 @@ export function useWorktreeSetup(input: {
     | { readonly id: ThreadId; readonly worktreePath: string | null }
     | undefined;
   readonly threadRef: ScopedThreadRef | null;
-  readonly serverProjection: ThreadStructure | null;
+  readonly threadDetailRef: ScopedThreadRef | null;
+  readonly runs: ThreadStructure["runs"];
   readonly activityRun: Thread["latestRun"] | null;
   readonly localPreparing: boolean;
   readonly sendQueuesBehindSetup: boolean;
@@ -43,7 +45,8 @@ export function useWorktreeSetup(input: {
     ownerKey,
     activeThread,
     threadRef,
-    serverProjection,
+    threadDetailRef,
+    runs,
     activityRun,
     localPreparing,
     sendQueuesBehindSetup,
@@ -109,7 +112,7 @@ export function useWorktreeSetup(input: {
     resolveVisibleWorktreeSetup({
       live: liveSnapshot,
       recorded: null,
-      runs: serverProjection?.runs ?? [],
+      runs,
       followUpSent,
     });
   // After agent handoff, sends queue behind setup without awaiting its scripts.
@@ -119,12 +122,10 @@ export function useWorktreeSetup(input: {
       ? worktreeSetup.phase === "running" && !worktreeSetupAgentStarted(worktreeSetup)
       : isPreparingWorktree);
 
-  const retryableRunIdsKey = [
-    ...workspacePreparationRetryRunIds(
-      serverProjection?.runs ?? [],
-      serverProjection?.turnItems ?? [],
-    ),
-  ].join("\n");
+  const retryableRunIdsKey = useThreadStructureValue(
+    threadDetailRef,
+    selectRetryableWorkspacePreparationRunIds,
+  );
   const [retryableRunIds, setRetryableRunIds] = useState({
     key: retryableRunIdsKey,
     ids: new Set(retryableRunIdsKey === "" ? [] : (retryableRunIdsKey.split("\n") as RunId[])),

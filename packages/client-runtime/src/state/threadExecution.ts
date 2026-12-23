@@ -72,7 +72,7 @@ const LIVE_PROVIDER_SESSION_STATUSES = new Set(["ready", "running", "waiting"]);
 
 /** The startup a send to this instance waits on, or null when its session is live and idle. */
 export function pendingProviderStartup(
-  projection: ThreadStructure | null,
+  projection: Pick<ThreadStructure, "thread" | "providerSessions"> | null,
   instanceId: ProviderInstanceId,
 ): { readonly phase: string | undefined } | null {
   const session = projection?.providerSessions.findLast(
@@ -191,7 +191,7 @@ export function presentProviderStarting(input: {
 
 // A session shared by several threads names the one thread its phase describes.
 function startupPhaseFor(
-  projection: ThreadStructure,
+  projection: Pick<ThreadStructure, "thread">,
   session: OrchestrationV2ProviderSession | undefined,
 ) {
   return session?.startupPhaseThreadId === undefined ||
@@ -325,7 +325,9 @@ export function deriveProviderSubagentStatus(
   };
 }
 
-export function deriveReportedModelSelection(projection: ThreadStructure): ModelSelection | null {
+export function deriveReportedModelSelection(
+  projection: Pick<ThreadStructure, "thread" | "providerThreads">,
+): ModelSelection | null {
   const providerThread = projection.providerThreads.find(
     (candidate) =>
       candidate.id === projection.thread.activeProviderThreadId &&
