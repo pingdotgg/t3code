@@ -64,6 +64,7 @@ import { createMemoryStorage } from "./lib/storage";
 
 import {
   COMPOSER_DRAFT_STORAGE_KEY,
+  markComposerDraftModelPickDelivered,
   subscribeComposerDraftModelReconciliation,
   deriveEffectiveComposerModelState,
   checkoutPullRequestUrlToLink,
@@ -1576,6 +1577,32 @@ describe("composerDraftStore modelSelection", () => {
     h.update({ modelSelection: pick }, "synchronizing");
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toEqual(before);
     h.setStatus("live");
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toBeUndefined();
+  });
+
+  it("releases a delivered pick once the thread has left the model it was sent from", () => {
+    const h = modelReconciliationHarness(TEST_ENVIRONMENT_ID, threadId, "live");
+    const from = h.model();
+    const store = useComposerDraftStore.getState();
+    const picked = modelSelection(CLAUDE_AGENT_DRIVER, "claude-opus-5");
+    const stored = () =>
+      draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider[picked.instanceId];
+    store.setModelSelection(threadRef, picked, { explicit: true });
+    h.flush();
+
+    // Not delivered: another client's change leaves the pick for the next message.
+    const elsewhere = { ...from, model: "remote-model" };
+    h.update({ modelSelection: elsewhere });
+    expect(stored()).toBeDefined();
+    h.update({ modelSelection: from });
+
+    // Delivered and still queued: the thread is on the model it was sent from.
+    markComposerDraftModelPickDelivered(stored()!, from);
+    h.update({ title: "Still queued" });
+    expect(stored()).toBeDefined();
+
+    // The pick ran while this client was away and the model was changed again elsewhere.
+    h.update({ modelSelection: elsewhere });
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toBeUndefined();
   });
 

@@ -94,6 +94,7 @@ import {
   insertComposerDraftContext,
   clearComposerDraft,
   clearComposerDraftContent,
+  composerDraftModelPick,
   composerContextImportsAtom,
   getComposerDraftSnapshot,
   isFreshSessionPending,
@@ -340,7 +341,8 @@ export function useThreadComposerState(input: {
   const threadModelSelection = selectedThread
     ? resolveThreadModelSelection(serverConfig, selectedThread)
     : null;
-  const modelSelection = selectedDraft.modelSelection ?? threadModelSelection;
+  const modelSelection =
+    composerDraftModelPick(selectedDraft, selectedThread?.modelSelection) ?? threadModelSelection;
   const pendingHandoff = resolvePendingHandoff(
     selectedThreadProjection?.projection,
     isModelSelectionUnavailable(serverConfig, modelSelection, selectedThread?.projectId ?? null)
@@ -691,7 +693,8 @@ export function useThreadComposerState(input: {
     }
     const serverConfig = selectedEnvironmentRuntime?.serverConfig;
     const modelSelection =
-      draft.modelSelection ?? resolveThreadModelSelection(serverConfig, thread);
+      composerDraftModelPick(draft, thread.modelSelection) ??
+      resolveThreadModelSelection(serverConfig, thread);
     const modelUnavailable =
       selectedEnvironmentRuntime?.connectionState === "connected" &&
       isModelSelectionUnavailable(serverConfig, modelSelection, thread.projectId);
@@ -939,9 +942,7 @@ export function useThreadComposerState(input: {
       text,
       attachments,
       context: draft.context,
-      // Kept with the message only when it is not the thread's own model (a pick, or an unstarted
-      // thread's replacement); otherwise the message follows the thread's model at delivery.
-      ...(modelSelection === thread.modelSelection ? {} : { modelSelection }),
+      modelSelection,
       runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       ...(compactBeforeSend

@@ -583,28 +583,6 @@ describe("compaction before a queued send", () => {
   });
 });
 
-describe("the model a queued message names", () => {
-  it("names one only when the message was sent with a pick", async () => {
-    setOperateGrant("secondary", true);
-    const pick = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
-    await state.manager.enqueue(message());
-    await runDrain();
-    await state.manager.enqueue(
-      message({
-        messageId: MessageId.make("message-picked"),
-        commandId: CommandId.make("command-picked"),
-        modelSelection: pick,
-      }),
-    );
-    await runDrain();
-
-    const [unpicked, picked] = state.start.mock.calls.map(([call]) => call.input);
-    expect(unpicked).not.toHaveProperty("modelSelection");
-    expect(picked).toMatchObject({ commandId: "command-picked", modelSelection: pick });
-    expect(remaining()).toEqual([]);
-  });
-});
-
 describe("queued delivery timing", () => {
   /** Runs `change`, then resolves once the delivery it starts has settled. */
   async function deliveryAfter(change: () => void): Promise<void> {

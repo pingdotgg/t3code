@@ -13,7 +13,6 @@ import {
   awaitAtomResult,
   reportAtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { messageModelSelection } from "@t3tools/client-runtime/state/composer-dispatch";
 import { threadFamilyRead, type ThreadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
@@ -25,6 +24,7 @@ import {
   MessageId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type EnvironmentId,
+  type ModelSelection,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -332,10 +332,12 @@ export const completeQueuedMessageDelivery = Effect.fn("ThreadOutbox.completeDel
   queuedMessage: QueuedThreadMessage,
   deliveryRevision: number,
   sequence?: number,
+  /** The model the thread was on when this message was sent to it. */
+  threadModelSelection?: ModelSelection,
 ) {
   const threadKey = scopedThreadKey(queuedMessage.environmentId, queuedMessage.threadId);
   clearThreadComposerError(threadKey, queuedMessage.messageId);
-  releaseDeliveredComposerDraftModelSelection(threadKey, queuedMessage);
+  releaseDeliveredComposerDraftModelSelection(threadKey, queuedMessage, threadModelSelection);
   yield* forgetCloudQueuedMessage(queuedMessage);
   // Editors can acquire entries during startTurn without bumping revisions; CAS alone would lose unsaved edits.
   if (isEditingQueuedMessage(queuedMessage.messageId)) return "edited" as const;
@@ -996,12 +998,6 @@ export function createThreadOutboxDelivery(): {
       settings,
       currentConfig.providers,
     );
-    const modelSelection = messageModelSelection({
-      selection: sendSettings.modelSelection,
-      threadSelection: thread.modelSelection,
-      picked: queuedMessage.modelSelection !== undefined,
-    });
-    const namedModel = modelSelection === undefined ? {} : { modelSelection };
     if (queuedMessage.compactBeforeSend === true) {
       if (!hasAccess()) return;
       // Queued, since steering a running turn with a compaction is rejected.
@@ -1018,7 +1014,7 @@ export function createThreadOutboxDelivery(): {
             attachments: [],
             idleCompaction: "onReturn",
           },
-          ...namedModel,
+          modelSelection: sendSettings.modelSelection,
           runtimeMode: sendSettings.runtimeMode,
           interactionMode: sendSettings.interactionMode,
           createdAt: queuedMessage.createdAt,
@@ -1059,7 +1055,7 @@ export function createThreadOutboxDelivery(): {
           ),
           attachments: prepared.attachments,
         },
-        ...namedModel,
+        modelSelection: sendSettings.modelSelection,
         titleSeed: deriveThreadTitleSeed(
           { text: queuedMessage.text, attachments: queuedMessage.attachments },
           m,
@@ -1085,6 +1081,7 @@ export function createThreadOutboxDelivery(): {
       persistedMessage,
       deliveryRevision,
       deliveredSequence(deliveryResult),
+      thread.modelSelection,
     );
     if (outcome !== "removed") return yield* retryDelivery;
     acknowledgedExistingThreadMessageIds.delete(persistedMessage.messageId);

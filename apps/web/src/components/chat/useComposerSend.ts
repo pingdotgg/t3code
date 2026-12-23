@@ -94,6 +94,7 @@ import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
   type DraftThreadEnvMode,
+  markComposerDraftModelPickDelivered,
   useComposerDraftStore,
   DraftId,
 } from "../../composerDraftStore";
@@ -131,7 +132,6 @@ import {
   FORK_UNAVAILABLE,
   type ComposerDispatchMode,
   type ForkLatest,
-  messageModelSelection,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import {
   getUploadedAttachments,
@@ -177,7 +177,6 @@ import type { ComposerThreadTarget } from "../../composerDraftStore";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import type { SessionPhase } from "../../types";
 import type { DraftSessionState } from "../../composerDraftStore";
-import { threadHasStarted } from "../../lib/chatThreadActions";
 import { draftSendGroup } from "../../lib/draftThreadGroup";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
@@ -1597,21 +1596,13 @@ export function useComposerSend(input: ComposerSendInput) {
     // Keep new-thread flows from reusing this draft while attachments and worktree setup settle.
     if (sentDraftThreadRef) markPromotedDraftThreadByRef(sentDraftThreadRef);
     const messageSent = Promise.withResolvers<void>();
-    // The pick this message carries. A later pick is another object and stays in the draft.
+    // The pick this message carries. A later pick is another object.
     const draftAtSend = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
     const sentModelPick =
       isServerThread && draftAtSend?.modelSelectionExplicit && draftAtSend.activeProvider
         ? draftAtSend.modelSelectionByProvider[draftAtSend.activeProvider]
         : undefined;
-    const modelSelection =
-      isServerThread && threadHasStarted(activeThread)
-        ? messageModelSelection({
-            selection: ctxSelectedModelSelection,
-            threadSelection: activeThread.modelSelection,
-            picked: draftAtSend?.modelSelectionExplicit === true,
-          })
-        : ctxSelectedModelSelection;
-    const namedModel = modelSelection === undefined ? {} : { modelSelection };
+    const threadModelAtSend = activeThread.modelSelection;
     clearComposerDraftContent(composerDraftTarget, { keepSavedUntil: messageSent.promise });
     writeToEditor("");
 
@@ -1669,7 +1660,7 @@ export function useComposerSend(input: ComposerSendInput) {
             attachments: [],
             idleCompaction: "onReturn",
           },
-          ...namedModel,
+          modelSelection: ctxSelectedModelSelection,
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,
           waitForSession: true,
@@ -1753,7 +1744,7 @@ export function useComposerSend(input: ComposerSendInput) {
               ),
             }),
           },
-          ...namedModel,
+          modelSelection: ctxSelectedModelSelection,
           titleSeed: title,
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,
@@ -1794,13 +1785,7 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
-        // The server holds the pick now, so the thread's model shows again and a later change
-        // from another client is not overridden by the next message.
-        if (sentModelPick) {
-          useComposerDraftStore
-            .getState()
-            .releaseModelSelection(scopeThreadRef(environmentId, threadIdForSend), sentModelPick);
-        }
+        if (sentModelPick) markComposerDraftModelPickDelivered(sentModelPick, threadModelAtSend);
         if (isSkillReloadCommand(trimmed)) {
           void refreshProviders({
             environmentId,

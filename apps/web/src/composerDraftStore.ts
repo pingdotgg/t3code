@@ -4941,6 +4941,22 @@ composerDraftLoadedState = partializeComposerDraftStoreState(composerDraftStore.
 
 export const useComposerDraftStore = composerDraftStore;
 
+// The model each thread was on when its pick's message reached the server, by pick object: a
+// newer pick is another object. In memory only, as a send does not outlive the page either.
+const deliveredModelPickOrigins = new WeakMap<ModelSelection, ModelSelection>();
+
+/**
+ * Records that the server holds `pick`, sent while the thread was on `from`. The pick keeps
+ * applying while the thread is on `from`, since its run may wait in the queue; once the thread
+ * is on any other model the pick has run or been replaced, and reconciliation releases it.
+ */
+export function markComposerDraftModelPickDelivered(
+  pick: ModelSelection,
+  from: ModelSelection,
+): void {
+  deliveredModelPickOrigins.set(pick, from);
+}
+
 export function subscribeComposerDraftModelReconciliation(input: {
   readonly registry: AtomRegistry.AtomRegistry;
   readonly threadRefsAtom: Atom.Atom<ReadonlyArray<ScopedThreadRef>>;
@@ -4965,8 +4981,12 @@ export function subscribeComposerDraftModelReconciliation(input: {
       const ref = parseScopedThreadKey(key);
       const pick = draft.modelSelectionByProvider[draft.activeProvider];
       if (!ref || !pick || !threadKeys.has(key)) continue;
+      const from = deliveredModelPickOrigins.get(pick);
+      const settled = (threadSelection: ModelSelection) =>
+        draftModelPickMatchesThread(pick, threadSelection) ||
+        (from !== undefined && !draftModelPickMatchesThread(from, threadSelection));
       const thread = get(input.threadShellAtom(ref));
-      if (!thread || !draftModelPickMatchesThread(pick, thread.modelSelection)) continue;
+      if (!thread || !settled(thread.modelSelection)) continue;
       // The pick can match an old model while an earlier pick in flight still replaces it.
       if (get(input.pendingThreadIdsAtom(ref.environmentId)).has(ref.threadId)) continue;
       // Status and selection must come from the same emission; derived atoms can update apart.
@@ -4975,10 +4995,7 @@ export function subscribeComposerDraftModelReconciliation(input: {
       const authoritativeThread = Option.getOrNull(shell.snapshot)?.threads.find(
         (candidate) => candidate.id === ref.threadId,
       );
-      if (
-        authoritativeThread &&
-        draftModelPickMatchesThread(pick, authoritativeThread.modelSelection)
-      ) {
+      if (authoritativeThread && settled(authoritativeThread.modelSelection)) {
         matches.push([key, draft]);
       }
     }

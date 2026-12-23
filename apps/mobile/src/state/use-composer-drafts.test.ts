@@ -191,6 +191,7 @@ import {
   clearComposerDraftContentState,
   subscribeComposerDraftModelReconciliation,
   clearComposerDraftsEnvironment,
+  composerDraftModelPick,
   composerDraftsAtom,
   composerCloudDraftsAtom,
   createNewTaskDraft,
@@ -1467,6 +1468,32 @@ describe("mobile composer drafts", () => {
       modelSelection: pick,
     });
     expect(getComposerDraftSnapshot(key).modelSelection).toEqual(pick);
+  });
+
+  it("keeps a delivered pick only while the thread is on the model it was sent from", () => {
+    const key = "environment-1:thread-delivered-pick";
+    const from = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" };
+    const pick = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus-5" };
+    const shown = (thread: typeof from) =>
+      composerDraftModelPick(getComposerDraftSnapshot(key), thread);
+
+    updateComposerDraftSettings(key, { modelSelection: pick });
+    releaseDeliveredComposerDraftModelSelection(
+      key,
+      { messageId: "m", modelSelection: pick },
+      from,
+    );
+    expect(getComposerDraftSnapshot(key).modelSelection).toBeUndefined();
+    // Still queued behind the running turn: a follow-up runs on the pick.
+    expect(shown(from)).toEqual(pick);
+    // The pick ran and the model was changed elsewhere, or it is running now.
+    expect(shown({ ...from, model: "gpt-5-mini" })).toBeUndefined();
+    expect(shown(pick)).toBeUndefined();
+
+    // Choosing a model again, even the thread's own, ends the delivered pick.
+    updateComposerDraftSettings(key, { modelSelection: from });
+    expect(shown(from)).toBe(from);
+    expect(getComposerDraftSnapshot(key).deliveredModelSelection).toBeUndefined();
   });
 
   it("retargets a new-task draft to another project, keeping only a pull request workspace", () => {
