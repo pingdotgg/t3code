@@ -47,7 +47,7 @@ export class DesktopBrowserChannel extends Context.Service<
     readonly attached: Stream.Stream<DesktopTabKey>;
     readonly isAttached: (key: DesktopTabKey) => Effect.Effect<boolean>;
     /** Whether a desktop window draws the tab on screen, which no streamed viewer counts. */
-    readonly isShown: (key: DesktopTabKey) => boolean;
+    readonly isShown: (key: DesktopTabKey, ifUnknown?: boolean) => boolean;
     /** Whether the desktop app itself records the tab, which it can do while the tab is hidden. */
     readonly isRecording: (key: DesktopTabKey) => boolean;
     /** Resolves true once the tab is shown, or false on timeout. */
@@ -207,7 +207,7 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
     return `ws://127.0.0.1:${address.port}/${secret}`;
   });
 
-  const isShown = (key: DesktopTabKey) => shownTabs.get(keyOf(key)) ?? true;
+  const isShown = (key: DesktopTabKey, ifUnknown = true) => shownTabs.get(keyOf(key)) ?? ifUnknown;
 
   return DesktopBrowserChannel.of({
     available: true,
@@ -243,7 +243,7 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
       return Effect.scoped(
         Effect.gen(function* () {
           const subscription = yield* PubSub.subscribe(shownReports);
-          if (isShown(key)) return true;
+          if (isShown(key, false)) return true;
           return yield* Stream.fromSubscription(subscription).pipe(
             Stream.filter((id) => id === keyOf(key)),
             Stream.runHead,
