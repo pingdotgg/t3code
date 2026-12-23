@@ -159,8 +159,7 @@ import * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
 import {
   mayContainT3PromptInstructions,
   stripT3PromptInstructions,
-  t3RuntimeSuffixStart,
-  unwrapT3PromptEnvelope,
+  t3UserTextRange,
   t3AcpInstructions,
   t3AcpPromptWithInstructions,
   type T3AcpInstructionState,
@@ -2617,16 +2616,14 @@ const shownOffset = (parts: UncutUserText["parts"], uncutOffset: number): number
   return shown;
 };
 
-/** Keep the display text's own unwrap when the cut left the envelope intact. */
 const unwrapLoadedUserText = (text: string, uncut: UncutUserText | undefined): string => {
   if (uncut === undefined) return stripT3PromptInstructions(text);
-  const request = unwrapT3PromptEnvelope(uncut.text);
-  if (request === undefined) {
-    // The cut can clip a quoted block or split a real one: judge on the uncut text, cut only the block.
-    const end = t3RuntimeSuffixStart(uncut.text);
-    return end === -1 ? text : text.slice(0, shownOffset(uncut.parts, end));
-  }
-  return unwrapT3PromptEnvelope(text) ?? boundedContentText(request);
+  // The cut can clip a quoted block or split a real one, so only the uncut text can be judged.
+  const [start, end] = t3UserTextRange(uncut.text);
+  const shown = text.slice(shownOffset(uncut.parts, start), shownOffset(uncut.parts, end));
+  // An envelope before the request uses up part of the first chunk's display limit.
+  const bounded = boundedContentText(uncut.text.slice(start, end));
+  return shown.length > bounded.length ? shown : bounded;
 };
 
 const emptySnapshotState = (): SnapshotMessageState => ({
@@ -11307,7 +11304,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
           return {
             prompt,
-            instructionState: isNativeSlashCommand ? undefined : instructionState,
+            // Unchanged instructions need recording only when that ends a compaction.
+            instructionState:
+              isNativeSlashCommand || (text === messageText && compactionMarker === undefined)
+                ? undefined
+                : instructionState,
             runtimeInstructions: sendRuntimeInstructions ? runtimeInstructions : undefined,
             appContextEntries,
             compactionMarker,

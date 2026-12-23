@@ -194,42 +194,44 @@ function isT3RuntimeBlock(text: string): boolean {
   );
 }
 
-/** The request inside a complete T3 prompt envelope, or undefined when the text is not one. */
-export function unwrapT3PromptEnvelope(text: string): string | undefined {
-  if (!text.startsWith(REQUEST_OPEN)) {
-    const match = T3_PROMPT_INSTRUCTIONS_ENVELOPE.exec(text);
-    return match?.[1] ?? match?.[2];
-  }
-  // T3's block is last, so this finds it without reading the request, which may quote one.
-  const requestEnd = text.lastIndexOf(REQUEST_END);
-  if (requestEnd === -1) return undefined;
-  const close = text.indexOf(INSTRUCTIONS_CLOSE, requestEnd);
-  if (close === -1) return undefined;
-  const rest = text.slice(close + INSTRUCTIONS_CLOSE.length).trimStart();
-  return rest === "" || rest.startsWith("<runtime_info>")
-    ? text.slice(REQUEST_OPEN.length, requestEnd)
-    : undefined;
-}
-
 /** The display cut can split the envelope or a trailing runtime block. */
 export function mayContainT3PromptInstructions(text: string): boolean {
   return T3_PROMPT_START.test(text) || text.includes(T3_RUNTIME_START);
 }
 
-/** Where the user's text ends before a trailing runtime block, or -1 when the text ends otherwise. */
-export function t3RuntimeSuffixStart(text: string): number {
-  const start = text.lastIndexOf(T3_RUNTIME_START);
-  if (start === -1 || !isT3RuntimeBlock(text.slice(start))) return -1;
-  return text.slice(0, start).replace(/(?:^\s+|\r?\n)$/, "").length;
+/**
+ * Where the user's own text starts and ends in a prompt an agent echoes or replays: inside T3's
+ * envelope, or before a runtime block that ACP appended to a plain follow-up.
+ */
+export function t3UserTextRange(text: string): readonly [start: number, end: number] {
+  const instructionsFirst = T3_PROMPT_INSTRUCTIONS_ENVELOPE.exec(text);
+  if (instructionsFirst !== null) {
+    const [envelope, ownLines, inline = ""] = instructionsFirst;
+    const end = envelope.length - "</user_request>".length - (ownLines === undefined ? 0 : 1);
+    return [end - (ownLines ?? inline).length, end];
+  }
+  // Text ending in T3's instructions has no runtime block after them, so skip that search.
+  const runtimeStart = text.endsWith(INSTRUCTIONS_CLOSE) ? -1 : text.lastIndexOf(T3_RUNTIME_START);
+  const hasRuntime = runtimeStart !== -1 && isT3RuntimeBlock(text.slice(runtimeStart));
+  const body = hasRuntime ? text.slice(0, runtimeStart) : text;
+  if (text.startsWith(REQUEST_OPEN)) {
+    // T3's block must end the body: a pasted envelope with more text after it is the user's own.
+    const close = body.trimEnd().length - INSTRUCTIONS_CLOSE.length;
+    if (text.startsWith(INSTRUCTIONS_CLOSE, close)) {
+      const requestEnd = text.lastIndexOf(REQUEST_END, close);
+      if (
+        requestEnd >= REQUEST_OPEN.length &&
+        text.indexOf(INSTRUCTIONS_CLOSE, requestEnd) === close
+      ) {
+        return [REQUEST_OPEN.length, requestEnd];
+      }
+    }
+  }
+  return [0, hasRuntime ? body.replace(/(?:^\s+|\r?\n)$/, "").length : text.length];
 }
 
-/** Unwraps T3's prompt envelope and drops its runtime block when a provider echoes or replays a user prompt. */
 export function stripT3PromptInstructions(text: string): string {
-  const request = unwrapT3PromptEnvelope(text);
-  if (request !== undefined) return request;
-  // ACP can append changed runtime instructions to a plain follow-up without a separator.
-  const end = t3RuntimeSuffixStart(text);
-  return end === -1 ? text : text.slice(0, end);
+  return text.slice(...t3UserTextRange(text));
 }
 
 const orchestrationInstructions = (hasDeviceTools: boolean, hasBrowserTools: boolean) =>
