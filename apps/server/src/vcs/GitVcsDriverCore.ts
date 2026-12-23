@@ -11732,6 +11732,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ),
     );
 
+  const WORKTREE_PRUNE_TIMEOUT_MS = 15_000;
   // `git worktree prune` also forgets worktrees on a drive that is away, and they stay broken when
   // it returns. Deleting a folder changes the one that held it, but an unmounted drive shows a
   // mount point older than the worktree, or takes the mount point along.
@@ -11760,29 +11761,34 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       if (yield* fileSystem.exists(path.join(adminDir, "locked"))) return;
       const dotGit = path.resolve(adminDir, gitdir.replace(/\r?\n$/, ""));
       const worktree = path.dirname(dotGit);
-      const { folder, info } = yield* statNearest(dotGit);
-      if (folder === dotGit) return;
-      const isAfterUse = (time: Option.Option<Date>) =>
-        Option.isSome(usedAt) && Option.isSome(time) && time.value > usedAt.value;
-      if (!isAfterUse(info.mtime)) return;
       const isNamed = named !== null && isPathWithinRoot(named, worktree);
-      if (named === null && input.branch === undefined) {
-        // T3 may have made this folder in, or changed, the empty mount point of a drive.
-        if (isAfterUse(info.birthtime) || folder === worktreesRoot) return;
-      } else if (!isNamed) {
+      const namesNone = named === null && input.branch === undefined;
+      // Before anything reads the worktree's own drive, which can hang when it is a network one.
+      if (!isNamed && !namesNone) {
         if (input.branch === undefined) return;
+        let head = yield* readTrimmed(path.join(adminDir, "HEAD"));
         // Only Git can read HEAD in a reftable repository.
-        const head = yield* runGitStdout(
-          "GitVcsDriver.pruneWorktrees.readHead",
-          input.cwd,
-          ["--git-dir", adminDir, "symbolic-ref", "-q", "HEAD"],
-          true,
-        );
-        const branch = head.startsWith("refs/heads/")
-          ? head.trim().slice("refs/heads/".length)
+        if (head === "ref: refs/heads/.invalid") {
+          head = `ref: ${yield* runGitStdout(
+            "GitVcsDriver.pruneWorktrees.readHead",
+            input.cwd,
+            ["--git-dir", adminDir, "symbolic-ref", "-q", "HEAD"],
+            true,
+          )}`.trim();
+        }
+        const branch = head.startsWith("ref: refs/heads/")
+          ? head.slice("ref: refs/heads/".length)
           : yield* readGitDirOperationBranch(adminDir);
         if (branch !== input.branch) return;
       }
+      const { folder, info } = yield* statNearest(dotGit);
+      if (folder === dotGit) return;
+      if (Option.isNone(usedAt) || Option.isNone(info.mtime)) return;
+      // A quick delete can share a clock tick with the add. A mount point is always older.
+      if (info.mtime.value < usedAt.value) return;
+      // T3 may have made this folder in, or changed, the empty mount point of a drive.
+      const isRecreated = Option.isSome(info.birthtime) && info.birthtime.value > usedAt.value;
+      if (namesNone && (isRecreated || folder === worktreesRoot)) return;
       // T3 makes two folders or more below a worktree location, so this stays inside one.
       const nearNamed = isNamed && isPathWithinRoot(path.dirname(path.dirname(named)), folder);
       if (
@@ -11795,11 +11801,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
       yield* fileSystem.remove(adminDir, { recursive: true });
     });
+    // One at a time: each read stuck on a dead mount holds one of Node's few file threads.
     yield* Effect.forEach(
       entries,
       (entry) => pruneEntry(path.join(registrations, entry)).pipe(Effect.ignore({ log: "Debug" })),
-      { concurrency: 16, discard: true },
-    );
+      { discard: true },
+    ).pipe(Effect.timeoutOption(WORKTREE_PRUNE_TIMEOUT_MS));
   });
 
   const deleteLocalBranch: GitVcsDriver.GitVcsDriver["Service"]["deleteLocalBranch"] = Effect.fn(
