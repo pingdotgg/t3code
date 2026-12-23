@@ -19,6 +19,7 @@ function updateAnimation(animation: ObservedAnimation) {
     "--visible-animation-will-change",
     running ? "transform" : "auto",
   );
+  animation.element.toggleAttribute("data-visible-animation", running);
 }
 
 function updateAnimations() {
@@ -74,6 +75,7 @@ export function observeVisibleAnimation(element: HTMLElement | SVGElement | null
     observer?.unobserve(element);
     element.style.setProperty("--visible-animation-state", "paused");
     element.style.setProperty("--visible-animation-will-change", "auto");
+    element.removeAttribute("data-visible-animation");
     if (animations.size === 0) {
       observer?.disconnect();
       observer = null;

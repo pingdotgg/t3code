@@ -54,6 +54,7 @@ import {
   type ReactElement,
 } from "react";
 import { cn } from "../lib/utils";
+import { observeVisibleAnimation } from "../lib/visibleAnimation";
 import { textDirection } from "../textDirection";
 import {
   preloadPullRequestDetailPanel,
@@ -1107,6 +1108,10 @@ export function terminalStatusFromRunningIds(
   };
 }
 
+// Setting startTime makes the browser ignore animation-play-state, so the pulse is removed while
+// out of view instead of paused. It starts again in step with the others.
+const VISIBLE_STATUS_PULSE = "motion-safe:data-visible-animation:animate-status-pulse";
+
 function synchronizeTerminalPulse(event: AnimationEvent<SVGSVGElement>) {
   if (event.animationName !== "status-pulse") return;
 
@@ -1167,7 +1172,8 @@ export function ThreadTerminalStatusButton({
       label={label}
     >
       <TerminalIcon
-        className="size-3.5 motion-safe:animate-status-pulse"
+        ref={observeVisibleAnimation}
+        className={cn("size-3.5", VISIBLE_STATUS_PULSE)}
         onAnimationStart={synchronizeTerminalPulse}
       />
     </SharedTooltipTrigger>
@@ -1223,8 +1229,9 @@ function ThreadStatusLabel({ status }: { status: ThreadStatusPill }) {
       label={label}
     >
       <span
+        ref={status.pulse ? observeVisibleAnimation : undefined}
         className={`h-1.5 w-1.5 rounded-full ${status.dotClass} ${
-          status.pulse ? "motion-safe:animate-status-pulse" : ""
+          status.pulse ? VISIBLE_STATUS_PULSE : ""
         }`}
       />
       <span className="hidden md:inline">{label}</span>
@@ -1379,7 +1386,8 @@ export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSumma
           label={terminalStatus.label}
         >
           <TerminalIcon
-            className={`size-3 ${terminalStatus.pulse ? "motion-safe:animate-status-pulse" : ""}`}
+            ref={terminalStatus.pulse ? observeVisibleAnimation : undefined}
+            className={`size-3 ${terminalStatus.pulse ? VISIBLE_STATUS_PULSE : ""}`}
             onAnimationStart={synchronizeTerminalPulse}
           />
         </SharedTooltipTrigger>
