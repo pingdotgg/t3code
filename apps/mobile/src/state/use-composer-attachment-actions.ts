@@ -3,15 +3,18 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useMessages, msg } from "gt-react-native";
 import { useRef } from "react";
 
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type ServerConfig } from "@t3tools/contracts";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
 import { imageMimeType } from "@t3tools/shared/image";
 import type { ComposerTextPaste } from "../components/ComposerEditor";
 import {
+  convertPastedFilesToAttachments,
   convertPastedImagesToAttachments,
   createComposerFileAttachment,
   createPastedTextComposerAttachment,
+  isPastedFileUri,
   pickComposerFiles,
   pickComposerMedia,
   type ComposerMediaSource,
@@ -141,23 +144,31 @@ export function useComposerAttachmentActions(props: {
     const key = props.draftKey;
     if (!key || props.locked || !uris.length) return false;
     const insertion = captureComposerDraftInsertion(key);
+    const fileUris = uris.filter(isPastedFileUri);
+    const failureTitle = fileUris.length
+      ? m(msg("Could not attach file"))
+      : m(msg("Could not paste images"));
+    const maxFileBytes = capabilities?.fileAttachments?.maxUploadBytes;
     return withDraftOperation(key, async (signal) => {
       try {
-        const result = await convertPastedImagesToAttachments({
-          uris,
+        const images = await convertPastedImagesToAttachments({
+          uris: uris.filter((uri) => !isPastedFileUri(uri)),
           resizeImages: await loadResizeImageAttachments(),
         });
-        const rejected = await append(key, signal, result.attachments, insertion);
-        report(m(msg("Could not paste images")), result.error, rejected);
+        const files = await convertPastedFilesToAttachments({
+          uris: fileUris,
+          maxBytes: maxFileBytes,
+        });
+        const attachments = [...images.attachments, ...files.attachments];
+        const problems = [images.error, files.error].filter((problem) => problem !== null);
+        const rejected = await append(key, signal, attachments, insertion);
+        report(failureTitle, problems.join("\n\n"), rejected);
         if (signal.aborted) return false;
-        if (result.error) return false;
+        if (problems.length > 0) return false;
         if (rejected > 0) return false;
-        return result.attachments.length > 0;
+        return attachments.length > 0;
       } catch (error) {
-        Dialog.alert(
-          m(msg("Could not paste images")),
-          errorDisplayMessage(error, m) ?? m(msg("Try again.")),
-        );
+        Dialog.alert(failureTitle, errorDisplayMessage(error, m) ?? m(msg("Try again.")));
         return false;
       }
     });

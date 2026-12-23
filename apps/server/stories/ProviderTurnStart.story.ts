@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId, ProviderSessionId, type ThreadId } from "@t3tools/contracts";
+import { ProviderSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -427,6 +428,18 @@ describe("Regressions: Provider turn startup", () => {
       message:
         "The audio input is too long. Please remove or replace the affected audio attachment and try again.",
     },
+    {
+      name: "[#61812] audio data URL too long",
+      code: "other",
+      message:
+        '{"type":"error","status":400,"error":{"message":"Invalid \'input[6].content[2].audio_url\': string too long. Expected a string with maximum length 52428800, but got a string with length 52437814 instead.","type":"invalid_request_error","param":"input[6].content[2].audio_url","code":"string_above_max_length"}}',
+    },
+    {
+      name: "audio input not supported by the model",
+      code: "other",
+      message:
+        '{"error":{"code":"invalid_value","message":"Audio input is not supported by this model.","param":"input","type":"invalid_request_error"}}',
+    },
   ])("leaves the native thread after Codex rejects its stored input ($name)", (row) => {
     const thread = Thread.ref("rejected-native-input");
     return Story.make({ name: "rejected-native-input" })(
@@ -440,9 +453,9 @@ describe("Regressions: Provider turn startup", () => {
       Story.when(Thread.send(thread, "Text only follow-up")),
       Story.turnStarts(thread, /Text only follow-up$/),
       Story.projection(thread, ({ providerThreads }) => {
-        assert.notEqual(
-          providerThreads[0]?.nativeThreadRef?.nativeId,
-          `native:codex:${thread}`,
+        assert.match(
+          providerThreads[0]?.nativeThreadRef?.nativeId ?? "",
+          new RegExp(`^native:codex:${thread}:fresh-\\d+$`),
           "the follow-up must leave the native thread that holds the rejected input",
         );
       }),

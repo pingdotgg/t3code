@@ -5,6 +5,7 @@ import { Image, Text, View } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { useUnloadedAssetUrl } from "../../state/assets.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
@@ -19,6 +20,7 @@ import { VideoPlayerView } from "../../ui/VideoPlayerView.tsx";
 import {
   inferMediaMimeType,
   MediaMenu,
+  openElsewhereHint,
   saveMediaUrlToLibrary,
   shareMediaUrl,
   type UrlMediaInfo,
@@ -290,15 +292,28 @@ export function VideoPreviewScreen() {
   );
 }
 
-/** Native video player for workspace files, attachments, and inline markdown/forge videos. */
-export function VideoFilePreview(props: {
+interface VideoFilePreviewProps {
   readonly url: string | null;
   readonly inline?: boolean;
   readonly autoplay?: boolean;
   readonly media?: UrlMediaInfo;
   /** The inline frame's corners; apps/mobile rounds a sent video like its other media. */
   readonly cornerRadius?: number;
-}) {
+}
+
+/** Native video player for workspace files, attachments, and inline markdown/forge videos. */
+export function VideoFilePreview(props: VideoFilePreviewProps) {
+  return props.inline ? <VideoFile {...props} /> : <OpenVideoFile {...props} />;
+}
+
+function OpenVideoFile(props: VideoFilePreviewProps) {
+  const file = useUnloadedAssetUrl(props.url);
+  return <VideoFile key={file.url} {...props} url={file.url} onLoaded={file.setLoaded} />;
+}
+
+function VideoFile(
+  props: VideoFilePreviewProps & { readonly onLoaded?: (loaded: boolean) => void },
+) {
   const theme = useTheme();
   const m = useMessages();
   const insets = useSafeArea("left", "right");
@@ -369,9 +384,7 @@ export function VideoFilePreview(props: {
                   onReady={(width, heightPx) => {
                     if (width > 0 && heightPx > 0) setAspect(width / heightPx);
                   }}
-                  onError={(message) =>
-                    setError(message || m(msg("Open it in Safari or share it to another app.")))
-                  }
+                  onError={(message) => setError(message || openElsewhereHint(m))}
                 />
               ) : (
                 <VideoPoster
@@ -421,11 +434,13 @@ export function VideoFilePreview(props: {
           showsControls
           layout={{ flex: 1 }}
           onReady={(width, heightPx) => {
+            props.onLoaded?.(true);
             if (width > 0 && heightPx > 0) setAspect(width / heightPx);
           }}
-          onError={(message) =>
-            setError(message || m(msg("Open it in Safari or share it to another app.")))
-          }
+          onError={(message) => {
+            props.onLoaded?.(false);
+            setError(message || openElsewhereHint(m));
+          }}
         />
       )}
       {props.media ? (

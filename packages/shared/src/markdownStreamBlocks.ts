@@ -76,6 +76,8 @@ const SETEXT_UNDERLINE_PATTERN =
 const HTML_ID_PATTERN =
   /<[a-z][a-z0-9-]*[\t\n\f\r /](?:"[^"]*"|'[^']*'|[^<>"'])*(?<=[\t\n\f\r "'/])id[\t\n\f\r ]*=/i;
 const HTML_ID_ATTR = /(?:^|[\t\f\r "'/>])id[\t\n\f\r ]*=/i;
+const HTML_ID_LINE_END = /(?:^|[\t\f\r "'/>])id[\t\f\r ]*$/i;
+const HTML_EQUALS_LINE_START = /^(?:[ \t]*>)*[\t\f\r ]*=/;
 const QUOTE_MARKERS_PATTERN = /^(?:[ \t]*>)+/gm;
 
 // The finished blocks of a streamed reply, so the next chunk only rescans from the last block start.
@@ -211,6 +213,7 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
   let paragraphHasHtml = false;
   let paragraphHasTag = false;
   let paragraphHasId = false;
+  let paragraphEndsWithId = false;
   let inCode = false;
   let previousLine = "";
   for (const line of source.split("\n")) {
@@ -303,7 +306,11 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
       mayHaveHtml = true;
       paragraphHasTag ||= !inCode && /<[a-z]/i.test(line);
     }
-    if (!inCode && paragraphHasTag && HTML_ID_ATTR.test(line)) paragraphHasId = true;
+    if (!inCode && paragraphHasTag) {
+      paragraphHasId ||=
+        HTML_ID_ATTR.test(line) || (paragraphEndsWithId && HTML_EQUALS_LINE_START.test(line));
+      paragraphEndsWithId = HTML_ID_LINE_END.test(line);
+    }
     if (!afterContentLine || inCode) {
       if (
         paragraphHasHtml &&
@@ -311,7 +318,7 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
       )
         return null;
       mayHaveHtmlId ||= paragraphHasId && hasHtmlId(source.slice(paragraphStart, lineStart));
-      paragraphHasHtml = paragraphHasTag = paragraphHasId = false;
+      paragraphHasHtml = paragraphHasTag = paragraphHasId = paragraphEndsWithId = false;
       paragraphStart = lineStart + line.length + 1;
     }
     lineStart += line.length + 1;

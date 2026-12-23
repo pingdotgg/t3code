@@ -5,21 +5,19 @@ import {
   CheckpointId,
   CheckpointRef,
   CheckpointScopeId,
-  ComposerContextId,
   EnvironmentId,
   MessageId,
   NodeId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
   RuntimeRequestId,
   TurnItemId,
   ScheduledTaskId,
   ThreadId,
-  type OrchestrationV2Subagent,
-  type ResponseContextRecord,
-  DEFAULT_CLIENT_SETTINGS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ComposerContextId, type ResponseContextRecord } from "@t3tools/contracts/composerContext";
+import type { OrchestrationV2Subagent } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { type LegendListRef } from "@legendapp/list/react";
 import {
   createRef,
@@ -31,7 +29,9 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import * as DateTime from "effect/DateTime";
-import { Atom, AsyncResult, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import "~/index.css";
@@ -511,6 +511,46 @@ describe("MessagesTimeline work rows", () => {
       />,
     );
     await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
+  });
+
+  it("keeps a turn the reader expanded open when the next run starts", async () => {
+    const readRunId = RunId.make("read-run");
+    const nextRunId = RunId.make("next-run");
+    const settled = { startedAt: CREATED_AT, completedAt: CREATED_AT };
+    const entries = [
+      message("Check the services", { runId: readRunId }, "prompt"),
+      message("Interim findings", { role: "assistant", runId: readRunId }, "interim"),
+      work("work-step", { runId: readRunId, label: "Ran check", tone: "tool" }),
+      work("work-test", { runId: readRunId, label: "Ran tests", tone: "tool" }),
+      message("Done", { role: "assistant", runId: readRunId }, "final"),
+    ];
+    const props = {
+      ...baseProps(),
+      latestRun: { runId: readRunId, status: "completed" as const, ...settled },
+    };
+    await using screen = await renderElement(
+      <MessagesTimeline {...props} timelineEntries={entries} />,
+    );
+    await click(screen.button(/^Worked for/));
+    expect(screen.text()).toContain("Interim findings");
+
+    await screen.rerender(
+      <MessagesTimeline
+        {...props}
+        isWorking
+        runningRunId={nextRunId}
+        latestRun={{
+          runId: nextRunId,
+          status: "running",
+          startedAt: CREATED_AT,
+          completedAt: null,
+        }}
+        timelineEntries={[...entries, message("Follow-up", { runId: nextRunId }, "follow-up")]}
+      />,
+    );
+
+    expect(screen.text()).toContain("Follow-up");
+    expect(screen.text()).toContain("Interim findings");
   });
 
   it("pins the live end immediately when the timeline narrows or shrinks during a turn", async () => {
@@ -1467,7 +1507,9 @@ describe("MessagesTimeline citations", () => {
       routeThreadKey,
       activeThreadKey: routeThreadKey,
       isServerThread: false,
-      serverProjection: null,
+      detailLoaded: false,
+      conversationRows: [],
+      workRows: [],
       threadStatus: "live",
       activeActivityRun: null,
       activeRunningTurnId: null,
@@ -1680,23 +1722,23 @@ describe("MessagesTimeline agent messages", () => {
       ],
       { onOpenThread },
     );
-    const row = screen.button(/^Agent/);
-    expect(row.textContent).toContain("Review finished");
+    // The sender's name opens its thread in one click, without unfolding the message.
+    await click(screen.button("Agent"));
+    expect(onOpenThread).toHaveBeenLastCalledWith(SENDER_THREAD_ID, ENVIRONMENT_ID);
+    // The linked sender shows the title it sent; the opener decides how to reach it.
+    await click(screen.button("Release lead"));
+    expect(onOpenThread).toHaveBeenLastCalledWith(
+      SENDER_THREAD_ID,
+      EnvironmentId.make("environment-linked"),
+    );
+    const row = screen.button("Review finished");
     expect(row.getAttribute("aria-expanded")).toBe("false");
     expect(screen.text()).not.toContain("drops the index");
-    expect(screen.buttons("Open thread")).toHaveLength(0);
 
     await click(row);
     expect(screen.text()).toContain("The migration drops the index before backfilling it.");
-    await click(screen.button("Open thread"));
-    expect(onOpenThread).toHaveBeenCalledWith(SENDER_THREAD_ID, ENVIRONMENT_ID);
-
-    await click(screen.button(/^Agent/));
+    await click(row);
     expect(screen.text()).not.toContain("drops the index");
-
-    // The linked sender shows the title it sent, and its thread cannot be opened from here.
-    await click(screen.button(/^Release lead/));
-    expect(screen.buttons("Open thread")).toHaveLength(0);
   });
 
   it("truncates a right-to-left folded preview from its end", async () => {
@@ -1707,9 +1749,9 @@ describe("MessagesTimeline agent messages", () => {
         senderThreadId: SENDER_THREAD_ID,
       }),
     ]);
-    const [label, summary] = screen.button(/^Agent/).querySelectorAll("span");
+    const [summary] = screen.button("הסקירה הסתיימה").querySelectorAll("span");
     expect(summary?.getAttribute("dir")).toBe("rtl");
-    expect(label?.hasAttribute("dir")).toBe(false);
+    expect(screen.button("Agent").hasAttribute("dir")).toBe(false);
   });
 
   it("reveals a find match inside a folded agent message", async () => {
@@ -1724,7 +1766,7 @@ describe("MessagesTimeline agent messages", () => {
       },
     );
     await vi.waitFor(() =>
-      expect(screen.button(/^Agent/).getAttribute("aria-expanded")).toBe("true"),
+      expect(screen.button("Checked the next file.").getAttribute("aria-expanded")).toBe("true"),
     );
     const { range } = collectThreadFindRanges(screen.container, "drops the index")[0]!;
     const body = screen.container.querySelector("[data-user-message-body]")!;

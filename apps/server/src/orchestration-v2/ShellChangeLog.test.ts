@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { ApplicationStoredEvent } from "@t3tools/contracts";
+import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
 import * as Effect from "effect/Effect";
 
 import { makeShellChangeLog, shellReplayFromChanges } from "./ShellChangeLog.ts";
@@ -110,6 +110,7 @@ describe("planShellResume", () => {
   ) =>
     planShellResume(
       {
+        holdsCursor: () => true,
         prunedThroughSequence: Effect.succeed(0),
         getReplayStats: () => Effect.succeed({ eventCount: head - after, rawPayloadBytes }),
         shellChangesAfter: (afterSequence) => Effect.sync(() => log.changesAfter(afterSequence)),

@@ -1,5 +1,6 @@
 import { wholeUploadPercent } from "@t3tools/client-runtime/upload-progress";
-import type { ChatAttachment, EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { msg } from "gt-i18n";
 import { Image, ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
@@ -7,16 +8,16 @@ import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";
-import { useAssetUrl } from "../../state/assets.ts";
+import { useAssetUrlState } from "../../state/assets.ts";
 import {
   type DraftAttachment,
   retryAttachmentUpload,
   useAttachmentUploadStatus,
 } from "../../state/composerAttachments.ts";
+import { useAssetImageLoader } from "../../ui/assetImages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { formatVoiceElapsed } from "../voice/voiceInputPresentation.ts";
 
@@ -296,24 +297,27 @@ function QueuedTile(props: {
   const theme = useTheme();
   const { attachment } = props;
   const isImage = attachment.type === "image" || attachment.mimeType.startsWith("image/");
-  const url = useAssetUrl(props.environmentId, {
+  const resource = {
     _tag: "attachment",
     attachmentId: attachment.id,
     fileName: attachment.name,
     mimeType: attachment.mimeType,
     disposition: "inline",
-  });
+  } as const;
+  const state = useAssetUrlState(props.environmentId, resource);
+  // By the file's own key, so a URL minted again after a reconnect downloads nothing.
+  const loader = useAssetImageLoader(props.environmentId, resource, isImage ? state : null);
   const duration = voiceMessageDuration(attachment);
   if (duration !== null) return <VoiceMessage duration={duration} />;
   if (!isImage) return <FileTile name={attachment.name} />;
-  return url === null ? (
+  return loader === null ? (
     <View
       layout={{ width: TILE, height: TILE }}
       style={{ background: theme.subtle, cornerRadius: RADIUS }}
     />
   ) : (
     <Image
-      image={imageLoaderFor(url)}
+      image={loader}
       resizeMode="cover"
       layout={{ width: TILE, height: TILE, overflow: "hidden" }}
       style={{ background: theme.subtle, cornerRadius: RADIUS }}
