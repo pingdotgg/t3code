@@ -2,11 +2,9 @@ import "./composer-markdown-math";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import { mSource, msg } from "gt-react";
 import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
-import type {
-  AssistantCitation,
-  EnvironmentId,
-  ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
+import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
 import type { ComposerPathSearchTarget } from "@t3tools/client-runtime/state/threads";
 import {

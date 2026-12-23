@@ -14,14 +14,12 @@ import * as Queue from "effect/Queue";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import {
-  FetchHttpClient,
-  HttpClient,
-  HttpClientError,
-  HttpClientRequest,
-  HttpClientResponse,
-} from "effect/http";
-import { ChildProcessSpawner } from "effect/process";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -37,14 +35,23 @@ const connected = {
   hostname: "env.example.test",
   origin: null,
   protocol: "quic",
+  connectedOrConfiguredAt: Effect.succeed(0),
 };
-const notConnected = { pid: 1, readyConnections: 0, hostname: null, origin: null, protocol: null };
+const notConnected = {
+  pid: 1,
+  readyConnections: 0,
+  hostname: null,
+  origin: null,
+  protocol: null,
+  connectedOrConfiguredAt: Effect.succeed(0),
+};
 const facts = (overrides: Partial<ReachabilityFacts>): ReachabilityFacts => ({
   managedTunnelConfigured: true,
   connector: connected,
   endpoint: null,
   edgeReachable: null,
   exitNode: null,
+  connectorStalled: false,
   ...overrides,
 });
 

@@ -1,12 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   capacityRetryLabel,
   getModelCapacityRetry,
   type ModelCapacityRetry,
 } from "@t3tools/shared/modelCapacityRetry";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useEffect, useMemo, useState } from "react";
 import { T } from "gt-react-native";
 import { Pressable, View } from "react-native";

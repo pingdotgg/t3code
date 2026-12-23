@@ -1,5 +1,5 @@
 import { useGT, useMessages } from "gt-react";
-import type { EnvironmentId, ScheduledTaskId } from "@t3tools/contracts";
+import type { EnvironmentId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { ChevronDownIcon, type LucideIcon } from "lucide-react";
 import { useEnvironmentQuery } from "../../state/query";

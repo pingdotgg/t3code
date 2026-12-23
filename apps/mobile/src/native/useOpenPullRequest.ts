@@ -9,14 +9,13 @@ import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime"
 import { Platform } from "react-native";
 import { useSelectWorkspaceDetail } from "../features/layout/workspace/useSelectWorkspaceDetail";
 import type { WorkspaceDetail } from "../features/layout/workspace/workspace-detail-selection";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   DEFAULT_PULL_REQUEST_LINK_TARGET,
-  EnvironmentId,
-  ThreadId,
   type BrowserLinkTarget,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { mSource, msg } from "gt-react-native";
 import type { MessageResolver } from "../i18n/messages";
 import { useProjects, useThreadShell } from "../state/entities";

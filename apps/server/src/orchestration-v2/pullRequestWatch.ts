@@ -3,14 +3,18 @@ import type {
   OrchestrationV2Notification,
   OrchestrationV2ConversationMessage,
   OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
+import type {
   PullRequestCheck,
   PullRequestComment,
   PullRequestDetail,
   PullRequestReaction,
+} from "@t3tools/contracts/pullRequest";
+import type {
   ThreadPullRequestWatch,
   ThreadPullRequestLink,
   ThreadPullRequestKey,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPullRequest";
 import {
   threadPullRequestKeysEqual,
   threadPullRequestsOf,

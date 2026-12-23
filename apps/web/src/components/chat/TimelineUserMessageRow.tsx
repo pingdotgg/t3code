@@ -7,14 +7,10 @@ import { voiceMessageDuration } from "@t3tools/shared/speech";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { findRevealRef } from "./markdownFindContext";
-import {
-  type EnvironmentId,
-  type EnvironmentMachineKind,
-  isThreadMoveMessage,
-  type MessageId,
-  type OrchestrationV2LinkedSender,
-  ThreadId,
-} from "@t3tools/contracts";
+import { type EnvironmentId, type MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import type { OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
+import { isThreadMoveMessage } from "@t3tools/contracts/orchestratorMcp";
 import { messageSenderReference, threadReferenceRef } from "@t3tools/client-runtime/thread-origin";
 import {
   resolveUserMessageDelivery,

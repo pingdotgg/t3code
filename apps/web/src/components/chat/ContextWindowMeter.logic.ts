@@ -2,7 +2,8 @@ import { mSource, msg } from "gt-react";
 
 import { formatContextWindowCompactionMessage as formatCompactionMessage } from "./compaction.logic";
 import type { MessageResolver } from "../../i18n/messages";
-import type { ModelSelection, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   resolveSelectableProviderInstanceEntry,
   type ProviderInstanceEntry,

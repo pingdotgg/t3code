@@ -1,10 +1,12 @@
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { getMessages } from "gt-react";
 import { act } from "../../test/render";
 import type { AnyRouter } from "@tanstack/react-router";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
@@ -33,6 +35,7 @@ const state = vi.hoisted(() => ({
     usageLimitResetAt?: string;
   }>,
   subagent: false,
+  sideChat: false,
   prWatch: false,
   completionSilent: false,
   background: [] as Array<{ taskId: string; kind: "command" | "monitor"; awaited?: boolean }>,
@@ -70,8 +73,9 @@ function mockThreadShell() {
     activeProviderThreadId: null,
     lineage: {
       rootThreadId: "thread-1",
-      parentThreadId: state.subagent ? "parent" : null,
-      relationshipToParent: state.subagent ? "subagent" : null,
+      parentThreadId: state.subagent || state.sideChat ? "parent" : null,
+      relationshipToParent: state.subagent ? "subagent" : state.sideChat ? "fork" : null,
+      ...(state.sideChat ? { sideChat: true } : {}),
     },
     forkedFrom: null,
     createdBy: "user",
@@ -197,6 +201,7 @@ vi.mock(import("./ui/toast"), async (original) => {
   };
 });
 
+import { useRightPanelStore } from "../rightPanelStore";
 import { startThreadNotifications } from "./ThreadNotificationCoordinator";
 
 function setup() {
@@ -257,6 +262,7 @@ function setup() {
     environmentIds: ["env-1"],
     extraThreads: [],
     subagent: false,
+    sideChat: false,
     prWatch: false,
     completionSilent: false,
     background: [],
@@ -401,6 +407,24 @@ describe("thread notifications", () => {
     expect(state.close).not.toHaveBeenCalled();
     state.active = { environmentId: "env-1", threadId: "thread-1" };
     await render();
+    expect(state.close).toHaveBeenCalledWith("toast-1");
+  });
+
+  it("dismisses a side chat's toast when its panel tab opens", async () => {
+    await using harness = setup();
+    const { render, complete } = harness;
+    state.sideChat = true;
+    state.active.threadId = "parent";
+    await render();
+    await complete();
+    expect(state.add).toHaveBeenCalledTimes(1);
+    expect(state.close).not.toHaveBeenCalled();
+    useRightPanelStore
+      .getState()
+      .openThread(
+        { environmentId: EnvironmentId.make("env-1"), threadId: ThreadId.make("parent") },
+        ThreadId.make("thread-1"),
+      );
     expect(state.close).toHaveBeenCalledWith("toast-1");
   });
 
