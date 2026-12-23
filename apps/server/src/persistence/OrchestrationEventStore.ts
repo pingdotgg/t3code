@@ -753,8 +753,10 @@ const makeEventStore = Effect.gen(function* () {
             group.length === 1
               ? [yield* group[0]!.statement]
               : yield* sql.batch(group.map(({ statement }) => statement));
+          // With more groups to insert, keeping this one's text would raise the save's peak memory.
+          const coversSave = group.length === input.events.length;
           for (const [i, { event, promptKey, hint, payloadJson }] of group.entries()) {
-            encodedEventPayloads.set(event, payloadJson);
+            if (coversSave) encodedEventPayloads.set(event, payloadJson);
             const row = results[i]?.[0];
             if (promptKey !== undefined && row !== undefined) {
               promptHints.delete(promptKey);
