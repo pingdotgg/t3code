@@ -33,7 +33,7 @@ import type {
   ProjectSearchContentsInput,
   ProjectSearchContentsResult,
   ProjectSearchEntriesResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { PROJECT_FAVICON_EXTENSIONS, isProjectFaviconPath } from "@t3tools/shared/projectFavicon";
@@ -354,7 +354,7 @@ const SIGNIFICANT_REGEX_WHITESPACE = /^ | $|  |\t/;
 // mode, escapes or braced syntax like a{1, 2}.
 function preserveRegexWhitespace(query: string): string {
   if (!SIGNIFICANT_REGEX_WHITESPACE.test(query) || !query.trim()) return query;
-  if (/\(\?[A-Za-z-]*x|\\[ \t]|\{[^{}]*[ \t]/.test(query)) return query;
+  if (/\(\?[A-Za-z]*x|\\[ \t]|\{[^{}]*[ \t]/.test(query)) return query;
 
   let result = "";
   let index = 0;

@@ -1,11 +1,10 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { describe, expect, it } from "@effect/vitest";
-import { ANTIGRAVITY_DEFAULT_MODEL, type ChatAttachment } from "@t3tools/contracts";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
@@ -44,10 +43,9 @@ function makeModelRuntime(
 ) {
   const selections: string[] = [];
   const setModel = Effect.fn("AntigravityAcpSupportTest.setModel")(function* (model: string) {
-    if (failure) return yield* failure;
     selections.push(model);
+    if (failure) return yield* failure;
   });
-  // oxlint-disable-next-line eslint/require-yield -- a fake of an effectful runtime method that only records the call; Effect.fn keeps the same traced shape as setModel above
   const setConfigOption = Effect.fn("AntigravityAcpSupportTest.setConfigOption")(function* (
     configId: string,
     value: string | boolean,
@@ -56,6 +54,7 @@ function makeModelRuntime(
     selections.push(
       `${configId}=${String(value)}${options?.allowUnlistedValue === true ? " (unlisted)" : ""}`,
     );
+    if (failure) return yield* failure;
     return { configOptions };
   });
   return {
@@ -316,24 +315,35 @@ describe("applyAntigravityAcpModelSelection", () => {
     }),
   );
 
-  it.effect.each(["gemini-removed"])(
-    "rejects unavailable or non-native model ID %s without selecting a fallback",
-    (model) =>
-      Effect.gen(function* () {
-        const { runtime, selections } = makeModelRuntime();
-        const error = yield* applyAntigravityAcpModelSelection({
-          runtime,
-          model,
-          mapError: (cause) => cause,
-        }).pipe(Effect.flip);
+  it.effect("lets the agent decide on a model the live session does not list", () =>
+    Effect.gen(function* () {
+      const { runtime, selections } = makeModelRuntime();
+      const model = yield* applyAntigravityAcpModelSelection({
+        runtime,
+        model: "gemini-added-later",
+        mapError: (cause) => cause,
+      });
 
-        expect(error).toMatchObject({
-          _tag: "AcpRequestError",
-          code: -32602,
-          errorMessage: expect.stringContaining(`'${model}' is unavailable`),
-        });
-        expect(selections).toEqual([]);
-      }),
+      expect(model).toBe("gemini-added-later");
+      expect(selections).toEqual(["model=gemini-added-later (unlisted)"]);
+    }),
+  );
+
+  it.effect("reports the agent's refusal of an unlisted model without selecting a fallback", () =>
+    Effect.gen(function* () {
+      const refusal = EffectAcpErrors.AcpRequestError.invalidParams(
+        "Unknown model ID: gemini-removed",
+      );
+      const { runtime, selections } = makeModelRuntime([modelConfig], refusal);
+      const error = yield* applyAntigravityAcpModelSelection({
+        runtime,
+        model: "gemini-removed",
+        mapError: (cause) => cause,
+      }).pipe(Effect.flip);
+
+      expect(error).toBe(refusal);
+      expect(selections).toEqual(["model=gemini-removed (unlisted)"]);
+    }),
   );
 });
 
@@ -691,7 +701,7 @@ describe("readAntigravityProfileMcpNames", () => {
           ["t3-code", "other"],
           ["t3-code", "other"],
         ]);
-      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("polls profile MCP early before settling to 250ms", () =>
