@@ -111,6 +111,9 @@ export function ThreadGuestShareBar(props: {
           : share.guestName === null
             ? gt`Guest link active`
             : gt`${{ guestName: share.guestName }} is a guest`}
+        {share.access === "view"
+          ? ` · ${gt({ context: "guest link access level" })`Can view`}`
+          : null}
       </Text>
       <Button label={gt`Stop sharing`} tone="text" disabled={disabled} onPress={stopSharing} />
     </View>
