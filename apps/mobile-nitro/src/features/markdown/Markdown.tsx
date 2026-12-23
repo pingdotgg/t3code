@@ -27,6 +27,7 @@ interface NativeMarkdownProps extends SharedViewProps {
   hugsContent?: boolean;
   preserveSoftBreaks?: boolean;
   literalMath?: boolean;
+  singleTildeStrikethrough?: boolean;
   blockSlotsJson?: string;
   streaming?: boolean;
 }
@@ -53,6 +54,9 @@ const NativeMarkdown = registerView("T3MarkdownView", () => new T3MarkdownView()
   },
   literalMath: (view, literalMath) => {
     view.literalMath = literalMath ?? false;
+  },
+  singleTildeStrikethrough: (view, singleTildeStrikethrough) => {
+    view.singleTildeStrikethrough = singleTildeStrikethrough ?? false;
   },
   preserveSoftBreaks: (view, preserveSoftBreaks) => {
     view.preserveSoftBreaks = preserveSoftBreaks ?? false;
@@ -108,7 +112,7 @@ export function prewarmMarkdown(
       variant,
       windowsDrivePaths,
     );
-    host.prewarm(preparedText, styleJson, fileLinks, width);
+    host.prewarm(preparedText, styleJson, fileLinks, width, variant === "forge");
   };
   if (splitImages) {
     for (const part of markdownParts(text)) {
@@ -139,6 +143,8 @@ export interface MarkdownProps {
   readonly linksJson?: string;
   /** Where the text is drawn, when not on the thread's canvas. */
   readonly variant?: MarkdownStyleVariant;
+  /** A file's Markdown, where `~text~` strikes through as on GitHub; forge bodies always do. */
+  readonly singleTildeStrikethrough?: boolean;
   /** The host's `windowsDrivePaths` capability; `false` leaves inline `C:\x` as code. */
   readonly windowsDrivePaths?: boolean;
   /** An image drawn inside the native renderer tapped; falls back to `onLinkPress`. */
@@ -190,6 +196,7 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
         onLinkMenuAction={props.onLinkMenuAction}
         linksJson={props.linksJson}
         variant={props.variant}
+        singleTildeStrikethrough={props.singleTildeStrikethrough}
         windowsDrivePaths={props.windowsDrivePaths}
         onImagePress={props.onImagePress}
         onTaskListItemPress={props.onTaskListItemPress}
@@ -219,6 +226,7 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
             onLinkMenuAction={props.onLinkMenuAction}
             linksJson={props.linksJson}
             variant={props.variant}
+            singleTildeStrikethrough={props.singleTildeStrikethrough}
             windowsDrivePaths={props.windowsDrivePaths}
             onImagePress={props.onImagePress}
             onTaskListItemPress={props.onTaskListItemPress}
@@ -243,6 +251,7 @@ const MarkdownText = memo(function MarkdownText(props: {
   readonly onLinkMenuAction?: ((url: string, id: string) => void) | undefined;
   readonly linksJson?: string | undefined;
   readonly variant?: MarkdownStyleVariant | undefined;
+  readonly singleTildeStrikethrough?: boolean | undefined;
   readonly windowsDrivePaths?: boolean | undefined;
   readonly onImagePress?: ((url: string) => void) | undefined;
   readonly onTaskListItemPress?:
@@ -337,6 +346,9 @@ const MarkdownText = memo(function MarkdownText(props: {
       // apps/mobile's `preserveSoftBreaks`: a line break the user typed stays a line break.
       preserveSoftBreaks={props.variant === "userBubble"}
       literalMath={props.variant === "userBubble"}
+      singleTildeStrikethrough={
+        props.singleTildeStrikethrough === true || props.variant === "forge"
+      }
       blockSlotsJson={props.blockSlotsJson ?? ""}
       markdown={preparedText}
       streaming={props.streaming ?? false}

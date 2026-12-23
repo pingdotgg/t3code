@@ -8,7 +8,7 @@ import {
 import { splitMarkdownDetails } from "./markdownDetails";
 import {
   markdownReferenceDefinitions,
-  parseMarkdownDocument,
+  parseChatMarkdownDocument,
   withReferenceDefinitions,
   type MarkdownNode,
 } from "./markdownDocument";
@@ -53,7 +53,7 @@ function citationText(markdown: string): string {
     cursor = formula.end;
   }
   prose += markdown.slice(cursor);
-  return renderedText(parseMarkdownDocument(prose), (value) =>
+  return renderedText(parseChatMarkdownDocument(prose), (value) =>
     value.replace(new RegExp(`${marker}(\\d+)\ue001`, "g"), (_, index: string) => {
       const formula = formulas[Number(index)]!;
       const tex = formula.tex.trim();

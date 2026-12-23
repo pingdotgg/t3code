@@ -39,6 +39,7 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import { textDirection } from "~/textDirection";
 import ChatMarkdown from "~/components/ChatMarkdown";
+import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { Button } from "~/components/ui/button";
 import { ScrollArea } from "~/components/ui/scroll-area";
@@ -83,6 +84,8 @@ const MermaidFilePreview = lazy(() =>
 const SourcePreview = lazy(() => import("./ReadOnlySourcePreview"));
 
 const STALE_URL_MS = 5 * 60_000;
+// A file strikes through `~text~` as on GitHub, as the workspace file preview does.
+const FILE_MARKDOWN: MarkdownExtensions = { singleTildeStrikethrough: true };
 
 const blobKeys = new WeakMap<Blob, string>();
 let nextBlobKey = 0;
@@ -481,6 +484,7 @@ export function AttachmentFilePreview(props: {
               text={maskMarkdownFrontmatter(content.text)}
               cwd={undefined}
               className="mx-auto max-w-4xl px-6 py-5"
+              extensions={FILE_MARKDOWN}
             />
           </div>
         </ScrollArea>

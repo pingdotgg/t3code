@@ -508,7 +508,12 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
               paddingRight: insets.right + 16,
             }}
           >
-            <MessageMarkdown threadRef={threadRef} text={file.contents} directory={fileDirectory} />
+            <MessageMarkdown
+              threadRef={threadRef}
+              text={file.contents}
+              directory={fileDirectory}
+              singleTildeStrikethrough
+            />
           </ScrollViewContent>
         </ScrollView>
       );

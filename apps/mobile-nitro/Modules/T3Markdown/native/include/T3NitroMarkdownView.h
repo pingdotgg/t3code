@@ -17,6 +17,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) BOOL preserveSoftBreaks;
 /** `$…$` stays as typed instead of being typeset (the parser's `latexMath`, off). */
 @property (nonatomic, assign) BOOL literalMath;
+/** `~text~` strikes through as on GitHub (a file or forge body); off, a single `~` is text. */
+@property (nonatomic, assign) BOOL singleTildeStrikethrough;
 
 /**
  * Flat StyleConfig keys (`paragraphFontSize`, `codeBlockBackgroundColor`, ...); colors as `#RRGGBB[AA]`.
@@ -54,7 +56,9 @@ NS_ASSUME_NONNULL_BEGIN
               styleJSON:(NSString *)styleJSON
               linksJSON:(NSString *)linksJSON
                   width:(CGFloat)width
-                 isIdle:(BOOL (^)(void))isIdle NS_SWIFT_NAME(prewarm(markdown:styleJSON:linksJSON:width:isIdle:));
+singleTildeStrikethrough:(BOOL)singleTildeStrikethrough
+                 isIdle:(BOOL (^)(void))isIdle
+    NS_SWIFT_NAME(prewarm(markdown:styleJSON:linksJSON:width:singleTildeStrikethrough:isIdle:));
 
 /** The content changed height without a setter (a code block's wrap toggled, an image loaded). */
 @property (nonatomic, copy, nullable) void (^onContentSizeInvalidated)(void);

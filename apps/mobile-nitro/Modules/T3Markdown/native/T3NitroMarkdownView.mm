@@ -548,6 +548,8 @@ static CGFloat sLastMeasuredWidth = 0;
 static NSString *const kT3SoftBreaksKeyMarker = @"\x1E";
 /** In front of the cache key of a document rendered with its math left as source. */
 static NSString *const kT3LiteralMathKeyMarker = @"\x1F";
+/** In front of the cache key of a file or forge document, where `~text~` strikes through. */
+static NSString *const kT3SingleTildeKeyMarker = @"\x1D";
 
 static NSString *T3DocumentCacheKey(NSString *markdown, NSString *linksJSON)
 {
@@ -678,7 +680,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
     _flags.latexMath = NO;
 #endif
     _flags.preserveWindowsPaths = YES;
-    // A single `~` is text, as in the Android renderer, which strikes through only `~~text~~`.
+    // In chat a single `~` is text; `singleTildeStrikethrough` turns this off for files and forges.
     _flags.doubleTildeStrikethrough = YES;
     _dynamicBlockProps = [[ENRMDynamicBlockProps alloc] init];
     _dynamicBlockProps.enableLinkPreview = YES;
@@ -1538,6 +1540,20 @@ static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text
   }
 }
 
+- (void)setSingleTildeStrikethrough:(BOOL)singleTildeStrikethrough
+{
+  if (_singleTildeStrikethrough == singleTildeStrikethrough) {
+    return;
+  }
+  _singleTildeStrikethrough = singleTildeStrikethrough;
+  _flags.doubleTildeStrikethrough = !singleTildeStrikethrough;
+  _recreateSegments = YES;
+  [self setNeedsRender];
+  if (self.onContentSizeInvalidated) {
+    self.onContentSizeInvalidated();
+  }
+}
+
 - (void)setLiteralMath:(BOOL)literalMath
 {
   if (_literalMath == literalMath) {
@@ -1700,9 +1716,13 @@ static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text
   // cached apart, under markers no other key starts with: a document that itself starts with one
   // is not cached.
   if (docKey != nil) {
-    if ([docKey hasPrefix:kT3SoftBreaksKeyMarker] || [docKey hasPrefix:kT3LiteralMathKeyMarker]) {
+    if ([docKey hasPrefix:kT3SoftBreaksKeyMarker] || [docKey hasPrefix:kT3LiteralMathKeyMarker] ||
+        [docKey hasPrefix:kT3SingleTildeKeyMarker]) {
       docKey = nil;
     } else {
+      if (_singleTildeStrikethrough) {
+        docKey = [kT3SingleTildeKeyMarker stringByAppendingString:docKey];
+      }
       if (_literalMath) {
         docKey = [kT3LiteralMathKeyMarker stringByAppendingString:docKey];
       }
@@ -2201,6 +2221,7 @@ static NSMutableSet<NSString *> *sPrewarmInFlightKeys;
               styleJSON:(NSString *)styleJSON
               linksJSON:(NSString *)linksJSON
                   width:(CGFloat)width
+singleTildeStrikethrough:(BOOL)singleTildeStrikethrough
                  isIdle:(BOOL (^)(void))isIdle
 {
   (void)width;
@@ -2215,7 +2236,13 @@ static NSMutableSet<NSString *> *sPrewarmInFlightKeys;
   NSString *safeLinks = linksJSON ?: @"";
   NSString *docKey = T3DocumentCacheKey(markdown, safeLinks);
   if ([docKey hasPrefix:kT3SoftBreaksKeyMarker] || [docKey hasPrefix:kT3LiteralMathKeyMarker] ||
-      [style.renderedSegments objectForKey:docKey] != nil || [style hasWarmEntryForKey:docKey]) {
+      [docKey hasPrefix:kT3SingleTildeKeyMarker]) {
+    return;
+  }
+  if (singleTildeStrikethrough) {
+    docKey = [kT3SingleTildeKeyMarker stringByAppendingString:docKey];
+  }
+  if ([style.renderedSegments objectForKey:docKey] != nil || [style hasWarmEntryForKey:docKey]) {
     return;
   }
 
@@ -2253,6 +2280,7 @@ static NSMutableSet<NSString *> *sPrewarmInFlightKeys;
       if ([style.renderedSegments objectForKey:docKey] == nil) {
         static ENRMMarkdownParser *bgParser;
         static ENRMMd4cFlags *bgFlags;
+        static ENRMMd4cFlags *bgSingleTildeFlags;
         static dispatch_once_t bgOnce;
         dispatch_once(&bgOnce, ^{
           bgParser = [[ENRMMarkdownParser alloc] init];
@@ -2265,9 +2293,11 @@ static NSMutableSet<NSString *> *sPrewarmInFlightKeys;
 #endif
           bgFlags.preserveWindowsPaths = YES;
           bgFlags.doubleTildeStrikethrough = YES;
+          bgSingleTildeFlags = [bgFlags copy];
+          bgSingleTildeFlags.doubleTildeStrikethrough = NO;
         });
         MarkdownASTNode *ast = [bgParser parseMarkdown:mdCopy
-                                                 flags:bgFlags
+                                                 flags:singleTildeStrikethrough ? bgSingleTildeFlags : bgFlags
                                                  isGFM:YES
                                              linkRegex:textLinkRegex
                                    inlineCodeLinkRegex:inlineCodeLinkRegex

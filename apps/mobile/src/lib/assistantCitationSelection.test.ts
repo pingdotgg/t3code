@@ -82,3 +82,10 @@ it("offers distinct source choices within a block and maps recursive folds witho
     }
   }
 });
+
+it("finds a selection that holds single tildes, which the reply shows as text", () => {
+  const selected = "10~20ms, was 80~90ms";
+  expect(
+    collectMobileAssistantTextSelectors(`p50 is ${selected}. ~~old~~`, "0:0", selected),
+  ).toHaveLength(1);
+});
