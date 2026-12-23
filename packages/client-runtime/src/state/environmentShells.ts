@@ -160,7 +160,8 @@ export function shellErrorText(_error: ShellSyncError, resolve: M = mSource): st
 const RENEW_AFTER_MILLIS = 8 * 60 * 60 * 1000;
 // A large list on a slow link takes longer than a load the user waits for may.
 const RENEWAL_TIMEOUT_MS = 180_000;
-const RENEWAL_RETRY = "2 minutes";
+const FIRST_RENEWAL_RETRY_MILLIS = 2 * 60 * 1000;
+const LONGEST_RENEWAL_RETRY_MILLIS = 60 * 60 * 1000;
 // A phone's timers can stand still while it sleeps, so the clock is read again this often.
 const RENEWAL_CHECK_MILLIS = 15 * 60 * 1000;
 
@@ -1128,6 +1129,20 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       }),
     ),
   );
+  // Every try can cost a whole list, so one that does not finish holds the next one back, twice as
+  // long each time. Reconnecting does not clear this; opening the app does.
+  let renewalRetry = { notBefore: 0, waitMillis: FIRST_RENEWAL_RETRY_MILLIS };
+  const resetRenewalRetry = Effect.sync(() => {
+    renewalRetry = { notBefore: 0, waitMillis: FIRST_RENEWAL_RETRY_MILLIS };
+  });
+  const tryRenewal = Effect.gen(function* () {
+    const { waitMillis } = renewalRetry;
+    renewalRetry = {
+      notBefore: (yield* Clock.currentTimeMillis) + waitMillis,
+      waitMillis: Math.min(2 * waitMillis, LONGEST_RENEWAL_RETRY_MILLIS),
+    };
+    yield* renew();
+  });
   /** Milliseconds until the held rows are due; undefined when the server cannot renew them. */
   const renewalDelay = Effect.gen(function* () {
     const heldOrigin = yield* Ref.get(origin);
@@ -1139,14 +1154,12 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   });
   const keepRenewed = Effect.gen(function* () {
     for (;;) {
-      const delay = yield* renewalDelay;
-      if (delay === undefined) return;
-      if (delay > 0) {
-        yield* Effect.sleep(Math.min(delay, RENEWAL_CHECK_MILLIS));
-        continue;
-      }
-      yield* loads.whenCalm(renew());
-      if ((yield* renewalDelay) === 0) yield* Effect.sleep(RENEWAL_RETRY);
+      const dueIn = yield* renewalDelay;
+      if (dueIn === undefined) return;
+      if (dueIn > 0) yield* resetRenewalRetry;
+      const delay = Math.max(dueIn, renewalRetry.notBefore - (yield* Clock.currentTimeMillis));
+      if (delay > 0) yield* Effect.sleep(Math.min(delay, RENEWAL_CHECK_MILLIS));
+      else yield* loads.whenCalm(tryRenewal);
     }
   });
 
@@ -1555,11 +1568,16 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       ),
     ),
   );
-  // Leaving "live" stops a renewal, and coming back starts over with whatever is due then.
-  yield* SubscriptionRef.changes(state).pipe(
-    Stream.map((current) => current.status === "live"),
-    Stream.changes,
-    Stream.switchMap((isLive) => (isLive ? Stream.fromEffectDrain(keepRenewed) : Stream.empty)),
+  const isLive = SubscriptionRef.get(state).pipe(Effect.map(({ status }) => status === "live"));
+  // Leaving "live" stops a renewal. Coming back or opening the app starts over with what is due then.
+  yield* Stream.merge(
+    SubscriptionRef.changes(state).pipe(
+      Stream.map((current) => current.status === "live"),
+      Stream.changes,
+    ),
+    loads.openings.pipe(Stream.mapEffect(() => Effect.andThen(resetRenewalRetry, isLive))),
+  ).pipe(
+    Stream.switchMap((live) => (live ? Stream.fromEffectDrain(keepRenewed) : Stream.empty)),
     Stream.runDrain,
     Effect.forkScoped,
   );

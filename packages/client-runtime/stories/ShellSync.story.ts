@@ -551,6 +551,15 @@ describe("Spec: Environment Shell Synchronization", () => {
       Shell.expectDiskCache(box, { sequence: CACHED_SEQUENCE, origin: EXPIRED_ORIGIN }),
       Story.advance("70 seconds"),
       Shell.expectCounts(box, { http: 2 }),
+      // Every try that does not finish doubles the wait for the next one.
+      threadLoads(true),
+      Story.settle(),
+      threadLoads(false),
+      Story.settle(),
+      Story.advance("200 seconds"),
+      Shell.expectCounts(box, { http: 2 }),
+      Story.advance("50 seconds"),
+      Shell.expectCounts(box, { http: 3 }),
     );
   });
 

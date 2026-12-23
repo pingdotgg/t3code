@@ -2,7 +2,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
+import type * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -23,12 +23,13 @@ export class ForegroundLoads extends Context.Service<
     readonly report: (kind: LoadKind, key: string, loading: boolean) => Effect.Effect<void>;
     /**
      * Runs one background download at a time, once nothing has loaded for a while and only while the
-     * app is open. Closing the app stops the download until it is opened again. None when an opened
-     * thread needed the connection first and stopped it.
+     * app is open. None when closing the app stopped it, or an opened thread that needs the connection.
      */
     readonly whenCalm: <A, E, R>(
       download: Effect.Effect<A, E, R>,
     ) => Effect.Effect<Option.Option<A>, E, R>;
+    /** Emits when the app is opened, and at once if it is open. */
+    readonly openings: Stream.Stream<void>;
   }
 >()("@t3tools/client-runtime/state/foregroundLoads") {}
 
@@ -87,15 +88,18 @@ const make = Effect.gen(function* () {
       yield* setLoading(`${kind}:${key}`, isLoading);
     }),
     whenCalm: Effect.fnUntraced(function* <A, E, R>(download: Effect.Effect<A, E, R>) {
-      for (;;) {
-        yield* calm;
-        const result = yield* Effect.raceFirst(
-          Effect.asSome(download),
-          Effect.andThen(threadOpenedOrAppClosed, Effect.succeedNone),
-        );
-        if (Option.isSome(result) || !isClosed()) return result;
-      }
+      yield* calm;
+      return yield* Effect.raceFirst(
+        Effect.asSome(download),
+        Effect.andThen(threadOpenedOrAppClosed, Effect.succeedNone),
+      );
     }, turn.withPermit),
+    openings: SubscriptionRef.changes(loading).pipe(
+      Stream.map((keys) => !keys.has(APP_CLOSED)),
+      Stream.changes,
+      Stream.filter((isOpen) => isOpen),
+      Stream.map(() => undefined),
+    ),
   });
 });
 
