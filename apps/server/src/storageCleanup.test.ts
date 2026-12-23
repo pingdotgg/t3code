@@ -3731,7 +3731,8 @@ describe("storage cleanup reports and local file policies", () => {
   it.live("removes a linked review's copy once only the edits it came with are left", () =>
     runCleanupTest(
       Effect.gen(function* () {
-        const { service, fs, repo, worktree, setThreads, command } = yield* cleanupFixture();
+        const { service, fs, repo, worktree, setPolicy, setThreads, command } =
+          yield* cleanupFixture();
         yield* fs.writeFileString(`${worktree}/config.txt`, "tracked\n");
         yield* command(worktree, ["add", "config.txt"]);
         yield* command(worktree, ["commit", "--quiet", "-m", "config"]);
@@ -3741,7 +3742,7 @@ describe("storage cleanup reports and local file policies", () => {
         yield* fs.writeFileString(`${worktree}/tracked.txt`, "copied edit\n");
         yield* fs.writeFileString(`${worktree}/draft.txt`, "copied file\n");
         yield* fs.remove(`${worktree}/config.txt`);
-        yield* fs.writeFileString(`${worktree}/.gitignore`, "config.txt\nnode_modules\n");
+        yield* fs.writeFileString(`${worktree}/.gitignore`, "config.txt\n");
         yield* command(worktree, ["add", "-A"]);
         const tree = (yield* command(worktree, ["write-tree"])).stdout.trim();
         yield* command(worktree, ["reset", "--quiet"]);
@@ -3772,19 +3773,12 @@ describe("storage cleanup reports and local file policies", () => {
         yield* expectKept;
 
         yield* command(worktree, ["reset", "--quiet"]);
-        yield* fs.writeFileString(`${worktree}/config.txt`, "ignored, and only here\n");
+        yield* fs.writeFileString(`${worktree}/config.txt`, "ignored\n");
+        setPolicy("any-local-files");
         yield* expectKept;
-        expect(yield* fs.readFileString(`${worktree}/config.txt`)).toBe("ignored, and only here\n");
+        expect(yield* fs.readFileString(`${worktree}/config.txt`)).toBe("ignored\n");
 
-        yield* fs.remove(`${worktree}/config.txt`);
-        yield* fs.makeDirectory(`${worktree}/config.txt`);
-        yield* fs.writeFileString(`${worktree}/config.txt/notes`, "ignored, and only here\n");
-        yield* expectKept;
-        expect(yield* fs.exists(`${worktree}/config.txt/notes`)).toBe(true);
-
-        yield* fs.remove(`${worktree}/config.txt`, { recursive: true });
-        yield* fs.makeDirectory(`${worktree}/node_modules`);
-        yield* fs.writeFileString(`${worktree}/node_modules/dep.js`, "ignored\n");
+        setPolicy("uncommitted-changes");
         expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "removed" });
         expect(yield* fs.exists(worktree)).toBe(false);
       }),

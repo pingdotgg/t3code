@@ -1174,24 +1174,6 @@ const make = Effect.gen(function* () {
         const added = yield* run(["ls-files", "--others", "--exclude-standard"], env);
         if (changed.exitCode !== 0 || added.exitCode !== 0) return false;
         if (changed.stdout !== "" || added.stdout !== "") return false;
-        // The reset would delete ignored files where the copied edits had deleted tracked ones.
-        const others = yield* run(["ls-files", "--others", "--directory", "-z"], env);
-        const paths = new Set(
-          others.stdout.split("\0").flatMap((name) => name.replace(/\/$/, "") || []),
-        );
-        if (others.exitCode !== 0 || others.stdoutTruncated || paths.size > 500) return false;
-        if (paths.size > 0) {
-          const parents = [...paths].flatMap((name) =>
-            name.split("/").map((_, depth, names) => names.slice(0, depth + 1).join("/")),
-          );
-          const atHead = yield* run(["ls-tree", "-z", "HEAD", "--", ...new Set(parents)]);
-          if (atHead.exitCode !== 0 || atHead.stdoutTruncated) return false;
-          const written = atHead.stdout.split("\0").some((entry) => {
-            const [kind = "", name = ""] = entry.split("\t");
-            return paths.has(name) || /^\d+ (?!tree )/.test(kind);
-          });
-          if (written) return false;
-        }
         // With the copied files in the index, the reset removes those and leaves any other.
         for (const args of [
           ["read-tree", snapshot],
@@ -2515,7 +2497,12 @@ const make = Effect.gen(function* () {
           return yield* removeTaskFolder(taskFolder, head.commitSha, mergedHead, trackedHeads);
         // A full status walks the whole checkout, so only a removable worktree pays for it.
         const changes = yield* localChangesReason(worktreePath, settings);
-        if (changes !== null && !(yield* dropCopiedEdits(worktreePath, blockedSinceCheck(true)))) {
+        // Taking copied edits out can write over an ignored file, which this setting protects.
+        const keepsIgnored = settings.worktreeKeepWhen === "any-local-files";
+        if (
+          changes !== null &&
+          (keepsIgnored || !(yield* dropCopiedEdits(worktreePath, blockedSinceCheck(true))))
+        ) {
           dirtyWorktrees.set(checkoutKey, changes);
           return keep(changes);
         }
