@@ -29,10 +29,12 @@ import {
   holdQuestionAttachmentPreparation,
   setQuestionAttachmentsAside,
   trackPendingUserInputRequest,
-  usePendingUserInputAnswers,
-  usePendingUserInputQuestionIndex,
   useQuestionAttachmentPreparation,
 } from "./questionAttachments";
+import {
+  usePendingUserInputAnswers,
+  usePendingUserInputQuestionIndex,
+} from "./questionAnswerStore";
 
 const release = vi.hoisted(() => vi.fn());
 vi.mock("./lib/attachmentUploadQueue", () => ({ releaseDraftAttachments: release }));
@@ -300,4 +302,55 @@ it("persists question voice drafts while pending and stops writing once resolved
   expect(draft.readStoredText()).toBeNull();
   draft.commitStoredText("ignored after resolved announcement");
   expect(usePendingUserInputAnswers.getState()[requestKey]).toBeUndefined();
+});
+
+it("shares typed answers between windows and keeps them across a reload", async () => {
+  const saved = new Map<string, string>();
+  const onStorage: Array<(event: Partial<StorageEvent>) => void> = [];
+  vi.stubGlobal("window", {
+    addEventListener: (_: "storage", listener: (typeof onStorage)[number]) =>
+      onStorage.push(listener),
+    localStorage: {
+      getItem: (name: string) => saved.get(name) ?? null,
+      setItem: (name: string, newValue: string) => {
+        const oldValue = saved.get(name) ?? null;
+        saved.set(name, newValue);
+        for (const listener of onStorage) listener({ key: name, oldValue, newValue });
+      },
+    },
+  });
+  onTestFinished(() => void vi.unstubAllGlobals());
+  const openWindow = () => {
+    vi.resetModules();
+    return import("./questionAnswerStore");
+  };
+  const key = (environment: string, request: string) =>
+    userInputDraftKey(environment, threadId, request);
+  const first = await openWindow();
+  const second = await openWindow();
+
+  first.usePendingUserInputAnswers.setState({
+    [key("kept", "r1")]: { plan: { customAnswer: "Dual" } },
+  });
+  second.usePendingUserInputAnswers.setState({
+    [key("kept", "r1")]: { plan: { customAnswer: "Dual write" } },
+  });
+  second.usePendingUserInputAnswers.setState({
+    [key("removed", "r2")]: { plan: { customAnswer: "Private" } },
+  });
+  second.usePendingUserInputQuestionIndex.setState({
+    [key("kept", "r1")]: 1,
+    [key("removed", "r2")]: 1,
+  });
+  expect(first.usePendingUserInputAnswers.getState()).toEqual({
+    [key("kept", "r1")]: { plan: { customAnswer: "Dual write" } },
+    [key("removed", "r2")]: { plan: { customAnswer: "Private" } },
+  });
+  first.clearQuestionAnswersEnvironment(EnvironmentId.make("removed"));
+
+  const reloaded = await openWindow();
+  expect(reloaded.usePendingUserInputAnswers.getState()).toEqual({
+    [key("kept", "r1")]: { plan: { customAnswer: "Dual write" } },
+  });
+  expect(reloaded.usePendingUserInputQuestionIndex.getState()).toEqual({ [key("kept", "r1")]: 1 });
 });

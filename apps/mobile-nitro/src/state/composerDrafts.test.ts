@@ -13,12 +13,14 @@ import {
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
-const { writeCacheFile, removeCacheFiles, environmentClears, unreadableDraft } = vi.hoisted(() => ({
-  unreadableDraft: { text: "Saved by another build", context: { version: 999 } },
-  removeCacheFiles: vi.fn(async (_path: string) => {}),
-  writeCacheFile: vi.fn(async (_name: string, _contents: string) => {}),
-  environmentClears: [] as Array<(environmentId: string) => Promise<void> | void>,
-}));
+const { writeCacheFile, removeCacheFiles, environmentClears, unreadableDraft, failedReads } =
+  vi.hoisted(() => ({
+    failedReads: { left: 0 },
+    unreadableDraft: { text: "Saved by another build", context: { version: 999 } },
+    removeCacheFiles: vi.fn(async (_path: string) => {}),
+    writeCacheFile: vi.fn(async (_name: string, _contents: string) => {}),
+    environmentClears: [] as Array<(environmentId: string) => Promise<void> | void>,
+  }));
 
 vi.mock("../connection/environmentOwnedData.ts", () => ({
   clearWhenEnvironmentRemoved: (clear: (environmentId: string) => Promise<void> | void) =>
@@ -28,9 +30,11 @@ vi.mock("../connection/environmentOwnedData.ts", () => ({
 vi.mock("../platform/native.ts", () => ({
   randomUUID: () => "00000000-0000-4000-8000-000000000001",
   t3Platform: () => ({
-    readCacheFile: async () =>
-      JSON.stringify({
+    readCacheFile: async () => {
+      if (failedReads.left-- > 0) throw new Error("The device is locked");
+      return JSON.stringify({
         version: 1,
+        questionAnswers: { '["env","asked","request"]': { plan: { customAnswer: "Dual write" } } },
         unreadableDrafts: [{ key: "recovered:chat", draft: savedNewChat("Recovered", "old") }],
         drafts: {
           "recovered:chat": savedNewChat("Typed since", "new"),
@@ -46,7 +50,8 @@ vi.mock("../platform/native.ts", () => ({
           "unread:thread": unreadableDraft,
           "env:typing~queued-edit~run-2": { text: "Other unsaved edit" },
         },
-      }),
+      });
+    },
     writeCacheFile,
     removeCacheFiles,
   }),
@@ -84,6 +89,8 @@ const {
   restoreComposerDraft,
   setComposerDraftText,
   setNewChatTarget,
+  setUserInputDrafts,
+  userInputDraftsAtom,
   waitForComposerDraftsLoaded,
 } = await import("./composerDrafts.ts");
 
@@ -157,6 +164,26 @@ it("keeps a draft it cannot read beside the one typed since, until its environme
 
   for (const clear of environmentClears) await clear("unread");
   expect((await savedDocument()).unreadableDrafts).toBeUndefined();
+});
+
+it("keeps answers typed to an open question across a relaunch, until its environment goes", async () => {
+  await waitForComposerDraftsLoaded();
+  const restored = appAtomRegistry.get(userInputDraftsAtom);
+  expect(restored).toEqual({
+    '["env","asked","request"]': { plan: { customAnswer: "Dual write" } },
+  });
+
+  setUserInputDrafts({
+    ...restored,
+    '["answered","thread","request"]': { size: { selectedOptionValues: ["Small"] } },
+  });
+  const savedAnswers = async () => {
+    await flushComposerDrafts();
+    return JSON.parse(writeCacheFile.mock.lastCall![1]).questionAnswers;
+  };
+  expect(Object.keys(await savedAnswers())).toHaveLength(2);
+  for (const clear of environmentClears) await clear("answered");
+  expect(await savedAnswers()).toEqual(restored);
 });
 
 it("keeps sent messages in the file, ahead of the next text, until they have left", async () => {
@@ -320,4 +347,30 @@ it("moves the unsent review note with the draft to the other machine", async () 
   } finally {
     stop();
   }
+});
+
+it("keeps the saved drafts when an answer is typed after the file could not be read", async () => {
+  vi.resetModules();
+  failedReads.left = 2;
+  const relaunched = await import("./composerDrafts.ts");
+  const { appAtomRegistry } = await import("./registry.ts");
+  await relaunched.waitForComposerDraftsLoaded();
+  writeCacheFile.mockClear();
+
+  relaunched.setUserInputDrafts({
+    '["env","next","request"]': { plan: { customAnswer: "Later" } },
+  });
+  await relaunched.flushComposerDrafts();
+  expect(writeCacheFile).not.toHaveBeenCalled();
+  expect(appAtomRegistry.get(relaunched.composerDraftsReadyAtom)).toBe(false);
+
+  relaunched.setUserInputDrafts({ '["env","next","request"]': { plan: { customAnswer: "Now" } } });
+  await relaunched.flushComposerDrafts();
+  expect(appAtomRegistry.get(relaunched.composerDraftsReadyAtom)).toBe(true);
+  const saved = JSON.parse(writeCacheFile.mock.lastCall![1]);
+  expect(saved.drafts["env:typing"].text).toBe("Unsent draft");
+  expect(saved.questionAnswers).toEqual({
+    '["env","asked","request"]': { plan: { customAnswer: "Dual write" } },
+    '["env","next","request"]': { plan: { customAnswer: "Now" } },
+  });
 });

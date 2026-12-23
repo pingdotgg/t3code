@@ -17,6 +17,12 @@ import {
   UnreadableSavedDraft,
 } from "@t3tools/client-runtime/state/saved-drafts";
 import {
+  mergeSavedUserInputDrafts,
+  readSavedUserInputDrafts,
+  removeEnvironmentUserInputDrafts,
+  type UserInputDrafts,
+} from "@t3tools/client-runtime/state/thread-requests";
+import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
@@ -91,6 +97,7 @@ const draftsDocument = <Draft extends Schema.Top>(draft: Draft) =>
       version: Schema.Literal(1),
       drafts: Schema.Record(Schema.String, draft),
       unreadableDrafts: Schema.optionalKey(Schema.Array(UnreadableSavedDraft)),
+      questionAnswers: Schema.optionalKey(Schema.Unknown),
     }),
   );
 const decodeDocument = Schema.decodeUnknownOption(draftsDocument(Schema.Unknown));
@@ -110,6 +117,14 @@ const state = Atom.make<{
 export const composerDraftsAtom = Atom.map(state, (value) => value.drafts);
 export const composerDraftsReadyAtom = Atom.map(state, (value) => value.ready);
 
+/** Edited question answers, saved with the drafts because a question stays open across a relaunch. */
+export const userInputDraftsAtom = Atom.make<UserInputDrafts>({}).pipe(Atom.keepAlive);
+
+export function setUserInputDrafts(drafts: UserInputDrafts): void {
+  appAtomRegistry.set(userInputDraftsAtom, drafts);
+  scheduleSave();
+}
+
 /** Messages that have not left yet. The file keeps them ahead of what was typed since. */
 const unsentMessages = new Set<{
   readonly key: string;
@@ -120,6 +135,7 @@ const unsentMessages = new Set<{
 // Drafts no composer can show. They are written back as they were read.
 let unreadableDrafts: ReadonlyArray<UnreadableSavedDraft> = [];
 let loading: Promise<void> | undefined;
+let readFailed = false;
 let writes: Promise<void> = Promise.resolve();
 let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -138,13 +154,30 @@ function mergeNewChatPicks(
 function load() {
   loading ??= t3Platform()
     .readCacheFile(DRAFTS_FILE)
-    .catch(() => undefined)
+    .then(
+      (raw) => {
+        readFailed = false;
+        return raw;
+      },
+      () => {
+        readFailed = true;
+        return undefined;
+      },
+    )
     .then((raw) => {
+      if (readFailed) return;
       const document = raw === undefined ? undefined : decodeDocument(raw);
       const saved: Record<string, ComposerDraft> = {};
       if (document?._tag === "Some") {
         const read = readSavedDrafts(document.value, decodeDraft);
         unreadableDrafts = read.unreadableDrafts;
+        appAtomRegistry.set(
+          userInputDraftsAtom,
+          mergeSavedUserInputDrafts(
+            readSavedUserInputDrafts(document.value.questionAnswers),
+            appAtomRegistry.get(userInputDraftsAtom),
+          ),
+        );
         for (const [key, draft] of read.drafts) {
           const records = draft.context?.records ?? [];
           const existing = saved[key];
@@ -187,6 +220,12 @@ function save() {
   writes = writes
     .then(load)
     .then(() => {
+      if (!readFailed) return;
+      loading = undefined;
+      return load();
+    })
+    .then(() => {
+      if (readFailed) return;
       const current = { ...appAtomRegistry.get(state).drafts };
       // Newest first, because each goes on top of the one before.
       for (const { key, text, records } of [...unsentMessages].reverse()) {
@@ -217,12 +256,14 @@ function save() {
               ],
         ),
       );
+      const questionAnswers = appAtomRegistry.get(userInputDraftsAtom);
       return t3Platform().writeCacheFile(
         DRAFTS_FILE,
         encodeDocument({
           version: 1,
           drafts,
           ...(unreadableDrafts.length > 0 ? { unreadableDrafts } : {}),
+          ...(Object.keys(questionAnswers).length > 0 ? { questionAnswers } : {}),
         }),
       );
     })
@@ -368,7 +409,9 @@ clearWhenEnvironmentRemoved(async (environmentId) => {
     return false;
   });
   appAtomRegistry.set(state, { ...current, drafts });
-  scheduleSave();
+  setUserInputDrafts(
+    removeEnvironmentUserInputDrafts(appAtomRegistry.get(userInputDraftsAtom), environmentId),
+  );
 });
 
 function putAhead(

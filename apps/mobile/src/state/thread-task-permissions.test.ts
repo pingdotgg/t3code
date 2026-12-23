@@ -22,7 +22,10 @@ import {
 } from "../../../../packages/client-runtime/src/state/orchestrationV2TestFixtures";
 import type { DraftComposerImageAttachment } from "../lib/composerImages";
 import type { QueuedRunEdit } from "./queued-run-edit";
-import type { PendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
+import type {
+  PendingThreadRequests,
+  UserInputDrafts,
+} from "@t3tools/client-runtime/state/thread-requests";
 import { sendApprovalFeedback } from "@t3tools/client-runtime/state/thread-requests";
 import { DateTime } from "effect";
 import { AsyncResult, type Atom } from "effect/reactivity";
@@ -216,8 +219,14 @@ vi.mock("./composer-attachment-uploads", async () => {
 });
 vi.mock("./use-composer-drafts", async () => {
   const { Atom } = await import("effect/reactivity");
+  const { appAtomRegistry } = await import("./atom-registry");
+  const userInputDraftsAtom = Atom.make<UserInputDrafts>({}).pipe(Atom.keepAlive);
   return {
     composerDraftsAtom: Atom.make({}),
+    composerDraftsLoadedAtom: Atom.make(true),
+    userInputDraftsAtom,
+    setUserInputDrafts: (drafts: UserInputDrafts) =>
+      appAtomRegistry.set(userInputDraftsAtom, drafts),
     composerContextImportsAtom: Atom.make({}),
     getComposerDraftSnapshot: () => state.draft,
     isFreshSessionPending: () => state.freshPending,
