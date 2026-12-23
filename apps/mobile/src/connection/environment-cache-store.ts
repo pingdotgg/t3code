@@ -22,6 +22,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { compressText } from "../native/textCompression";
 import * as MobileDatabase from "../persistence/mobile-database";
 import { waitUntilScrollIdle } from "../lib/list-scroll-activity";
 import {
@@ -138,7 +139,9 @@ function loadDecodedCache<A, B, E>(input: {
   );
 }
 
-export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
+export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
+  compress: (text: string) => Promise<string | Uint8Array> = compressText,
+) {
   const database = yield* MobileDatabase.MobileDatabase;
   attachProjectFaviconDatabase(database);
   const encodeStoredShellSnapshot = makeStoredShellSnapshotEncoder({
@@ -146,10 +149,19 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
   });
   const encodeStoredServerConfig = makeStoredServerConfigEncoder();
   const serverConfigReuse = makeServerConfigReuse();
-  const encodeStoredThreadSnapshot = makeStoredThreadSnapshotEncoder({
+  const encodeThreadText = makeStoredThreadSnapshotEncoder({
     format: "compact",
     yieldToHost: yieldToScrollIdle,
   });
+  const packThread = (text: string) =>
+    Effect.tryPromise({
+      try: () => compress(text),
+      catch: (cause) => persistenceError("save-thread", cause),
+    });
+  const encodeStoredThreadSnapshot = (stored: Parameters<typeof encodeThreadText>[0]) =>
+    encodeThreadText(stored).pipe(
+      Effect.flatMap((text) => Effect.transposeOption(Option.map(text, packThread))),
+    );
   const threadWriteOrder = makeThreadCacheWriteOrder();
   return Persistence.EnvironmentCacheStore.of({
     loadShell: Effect.fn("MobileEnvironmentCache.loadShell")((environmentId) =>
