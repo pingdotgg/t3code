@@ -936,7 +936,9 @@ export const make = Effect.gen(function* () {
         return;
       }
       const primary = { at: settledAtMs, pendingWrites: 1, waiting: false };
-      let stale = false;
+      // The check before the write and the slot limit both decide here, in one step each, so the limit
+      // never closes a shell that may run the script, and a late shell never gets it.
+      let verdict = "waiting" as "waiting" | "granted" | "stale" | "expired";
       // A ready shell can check permission before runForThread returns.
       settleActions.set(threadId, primary);
       const run = yield* projectScripts
@@ -950,20 +952,22 @@ export const make = Effect.gen(function* () {
           // or another thread may work in the worktree again.
           canWriteCommand: projections.getShellSnapshot({ worktreePath }).pipe(
             Effect.map((current) => {
+              if (verdict === "expired") return false;
               const settled = [...current.threads, ...current.archivedThreads].find(
                 ({ id }) => id === threadId,
               );
-              stale =
+              const stale =
                 settled?.settledOverride !== "settled" ||
                 toMillis(settled.settledAt) !== settledAtMs ||
                 worktreeUsedByOtherThread(threadId, current);
               // A newer settlement can already be queued while this shell still holds the slot.
-              return (
+              const granted =
                 !stale &&
                 settleActions.get(threadId) === primary &&
                 primary.pendingWrites > 0 &&
-                pendingSettleScripts.isQueued(threadId, settledAt)
-              );
+                pendingSettleScripts.isQueued(threadId, settledAt);
+              verdict = stale ? "stale" : granted ? "granted" : "waiting";
+              return granted;
             }),
             Effect.catchCause((cause) =>
               Effect.logWarning("settle script skipped: its thread could not be read", {
@@ -1015,7 +1019,7 @@ export const make = Effect.gen(function* () {
               action.pendingWrites--;
               if (action.pendingWrites > 0) return false;
               settleActions.delete(id);
-              return id === threadId ? stale : action.waiting;
+              return id === threadId ? verdict === "stale" : action.waiting;
             });
             return Effect.forEach(
               waiting,
@@ -1048,9 +1052,10 @@ export const make = Effect.gen(function* () {
         );
         if (Option.isNone(finished)) {
           const details = { threadId, worktreePath, terminalId: run.terminalId };
-          if (primary.pendingWrites === 0) {
+          if (verdict === "granted") {
             yield* Effect.logWarning("settle script still running; starting the next one", details);
-          } else {
+          } else if (verdict === "waiting") {
+            verdict = "expired";
             // A shell that hangs while it starts would hang again on every server start.
             yield* Effect.logWarning(
               "settle script skipped: its shell was not ready to run it in time",
