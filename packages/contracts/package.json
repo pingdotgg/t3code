@@ -13,9 +13,6 @@
     "./baseSchemas": "./src/baseSchemas.ts",
     "./environmentConnectHttp": "./src/environmentConnectHttp.ts"
   },
-  "scripts": {
-    "test": "vp test run --config ../../vite.config.ts --dir ."
-  },
   "dependencies": {
     "effect": "catalog:"
   },
