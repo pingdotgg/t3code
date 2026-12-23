@@ -226,6 +226,16 @@ export function GitOverviewScreen(props?: { readonly inspector?: GitOverviewInsp
             chevron
             onPress={() => openFromInspector(() => navigation.push("GitBranches", threadRef))}
           />
+          {status?.remotes && status.refName ? (
+            <GroupedRow
+              icon="cloud"
+              title={m(msg("Push remote"))}
+              subtitle={status.pushRemote ?? m(msg("Not chosen"))}
+              disabled={busy}
+              chevron
+              onPress={() => openFromInspector(() => navigation.push("GitRemote", threadRef))}
+            />
+          ) : null}
         </GroupedSection>
         {worktreePath === null ? null : (
           <GroupedSection key="worktree" title={m(msg("Worktree"))}>

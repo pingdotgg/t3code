@@ -1,6 +1,9 @@
 import type { ScheduledTaskTemplate } from "@t3tools/client-runtime/scheduled-task-templates";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
-import type { DefaultBranchConfirmableAction } from "@t3tools/client-runtime/state/vcs";
+import type {
+  DefaultBranchConfirmableAction,
+  GitActionRequestInput,
+} from "@t3tools/client-runtime/state/vcs";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type {
   EnvironmentId,
@@ -242,6 +245,12 @@ export type DetailRoutes = AddProjectRoutes & {
   GitOverview: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   GitCommit: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   GitBranches: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  /** apps/mobile's GitRemoteSheet: `request` is a git action that runs once a remote is picked. */
+  GitRemote: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly request?: GitActionRequestInput;
+  };
   /** apps/mobile's GitConfirmSheet: `confirmAction` was asked for on the default branch. */
   GitConfirm: {
     readonly environmentId: EnvironmentId;

@@ -117,6 +117,11 @@ describe("parseAppLink", () => {
       environmentId: "env-1",
       threadId: "thread-1",
     });
+    expect(parseAppLink("t3nitro://threads/env-1/thread-1/git/remote")).toEqual({
+      kind: "thread-git-remote",
+      environmentId: "env-1",
+      threadId: "thread-1",
+    });
     expect(
       parseAppLink(
         "t3code://threads/env-1/thread-1/apps/item-7?conversationThreadId=child-1&revision=r2&title=Linear",

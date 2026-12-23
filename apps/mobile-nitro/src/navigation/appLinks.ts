@@ -52,6 +52,11 @@ export type AppLink =
       readonly threadId: string;
     }
   | {
+      readonly kind: "thread-git-remote";
+      readonly environmentId: string;
+      readonly threadId: string;
+    }
+  | {
       readonly kind: "thread-git-branches";
       readonly environmentId: string;
       readonly threadId: string;
@@ -287,6 +292,9 @@ export function parseAppLink(href: string): AppLink | null {
         }
         if (segments[4] === "branches" && segments.length === 5) {
           return { kind: "thread-git-branches", environmentId, threadId };
+        }
+        if (segments[4] === "remote" && segments.length === 5) {
+          return { kind: "thread-git-remote", environmentId, threadId };
         }
       }
       if (sub === "apps" && segments.length === 5) {

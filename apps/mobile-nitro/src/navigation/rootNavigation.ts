@@ -463,6 +463,7 @@ export function openAppLink(link: AppLink): void {
     case "thread-git":
     case "thread-git-commit":
     case "thread-git-branches":
+    case "thread-git-remote":
     case "thread-mcp-app": {
       const thread = threadParams(link.environmentId, link.threadId);
       const ref = { environmentId: thread.environmentId, threadId: thread.threadId };
@@ -500,6 +501,8 @@ export function openAppLink(link: AppLink): void {
             return { name: "GitCommit" as const, params: ref };
           case "thread-git-branches":
             return { name: "GitBranches" as const, params: ref };
+          case "thread-git-remote":
+            return { name: "GitRemote" as const, params: ref };
           case "thread-mcp-app":
             return {
               name: "McpApp" as const,

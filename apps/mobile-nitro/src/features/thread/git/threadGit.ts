@@ -6,6 +6,7 @@ import {
   createVcsStatusRevalidationAtomFamily,
   type DefaultBranchConfirmableAction,
   type GitActionRequestInput,
+  pushRemoteChoicesFor,
   requiresDefaultBranchConfirmation,
   type RunVcsStackedActionInput,
   type VcsActionOperation,
@@ -19,6 +20,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
   GitRunStackedActionResult,
+  VcsCreateRefResult,
   VcsListRefsInput,
   VcsRef,
   VcsStatusResult,
@@ -269,8 +271,21 @@ export function checkoutThreadBranch(target: ThreadGitTarget, branch: string) {
   );
 }
 
+export function setThreadPushRemote(target: ThreadGitTarget, refName: string, remoteName: string) {
+  return mutate(target, "switch_ref", m(msg("Changing push remote")), async () => {
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      vcsEnvironment.setPushRemote,
+      { environmentId: target.environmentId, input: { cwd: target.cwd, refName, remoteName } },
+      { reportFailure: false },
+    );
+    if (AsyncResult.isSuccess(result)) await refreshStatus(target, { quiet: true });
+    return result;
+  });
+}
+
 export function createThreadBranch(target: ThreadGitTarget, branch: string) {
-  return mutate(
+  return mutate<VcsCreateRefResult>(
     target,
     "create_ref",
     m(msg("Creating branch")),
@@ -348,11 +363,29 @@ export async function pullThreadBranch(target: ThreadGitTarget): Promise<void> {
   });
 }
 
-export function runThreadGitAction(
+export async function runThreadGitAction(
   target: ThreadGitTarget,
   input: GitActionRequestInput & Pick<RunVcsStackedActionInput, "onProgress">,
   navigation: Navigation,
 ): Promise<GitRunStackedActionResult | null> {
+  // Every entry point lands here, after any default-branch confirmation.
+  const status = AsyncResult.getOrElse(
+    appAtomRegistry.get(
+      vcsEnvironment.status({ environmentId: target.environmentId, input: { cwd: target.cwd } }),
+    ),
+    () => null,
+  );
+  if (pushRemoteChoicesFor(input, status) !== null) {
+    const { onProgress: _, ...request } = input;
+    // The choice waits on the user, so the push stays pinned to the branch they started on.
+    const expectedBranch = input.expectedBranch ?? status?.refName;
+    navigation.push("GitRemote", {
+      environmentId: target.environmentId,
+      threadId: target.threadId,
+      request: { ...request, ...(expectedBranch ? { expectedBranch } : {}) },
+    });
+    return null;
+  }
   return mutate(
     target,
     "run_change_request",
@@ -371,6 +404,7 @@ export function runThreadGitAction(
           ...(input.featureBranch ? { featureBranch: input.featureBranch } : {}),
           ...(input.expectedBranch !== undefined ? { expectedBranch: input.expectedBranch } : {}),
           ...(input.filePaths?.length ? { filePaths: [...input.filePaths] } : {}),
+          ...(input.pushRemote ? { pushRemote: input.pushRemote } : {}),
           threadId: target.threadId,
           ...(input.onProgress ? { onProgress: input.onProgress } : {}),
         },
@@ -574,5 +608,5 @@ export async function continueDefaultBranchAction(
     resolveAutoFeatureBranchName(branches.map((branch) => branch.name)),
   );
   if (created === null) return;
-  await runThreadGitAction(git.target, { action }, navigation);
+  await runThreadGitAction(git.target, { action, expectedBranch: created.refName }, navigation);
 }

@@ -40,6 +40,7 @@ const presentations: Partial<Record<keyof TabStackRoutes | keyof SettingsRoutes,
   ThreadPullRequests: sheet(0.55),
   GitCommit: sheet(0.8),
   GitBranches: sheet(0.55),
+  GitRemote: sheet(0.55),
   // apps/mobile caps this sheet at 0.7 instead of full height.
   GitConfirm: { presentation: "formSheet", sheetDetents: [0.55, 0.7] },
   ConnectOnboarding: sheet(0.6),

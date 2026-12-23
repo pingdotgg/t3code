@@ -41,6 +41,7 @@ import { GitBranchesScreen } from "../features/thread/git/GitBranchesScreen.tsx"
 import { GitCommitScreen } from "../features/thread/git/GitCommitScreen.tsx";
 import { GitConfirmScreen } from "../features/thread/git/GitConfirmScreen.tsx";
 import { GitOverviewScreen } from "../features/thread/git/GitOverviewScreen.tsx";
+import { GitRemoteScreen } from "../features/thread/git/GitRemoteScreen.tsx";
 import { HtmlRenderScreen } from "../features/thread/HtmlRender.tsx";
 import { LinkedThreadScreen } from "../features/thread/LinkedThreadScreen.tsx";
 import { McpAppScreen } from "../features/thread/McpApp.tsx";
@@ -259,6 +260,11 @@ export function detailScreens(m: MessageResolver) {
         name="GitBranches"
         component={GitBranchesScreen}
         options={{ title: m(msg("Branches & worktrees")) }}
+      />
+      <DetailStack.Screen
+        name="GitRemote"
+        component={GitRemoteScreen}
+        options={{ title: m(msg("Push remote")) }}
       />
       <DetailStack.Screen
         name="GitConfirm"
