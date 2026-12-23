@@ -654,15 +654,26 @@ export function fileSearchFailureText(
 }
 
 const SGR = /\u001b\[[\d;:]*m/gu;
-// Controls beyond line breaks and tabs: only these need the parser to replay them.
-const TERMINAL_EDIT = /[^\t\n\r -~\xa0-\u{10ffff}]|\r(?!\n)/u;
+type CommandItem = Extract<OrchestrationV2TurnItem, { type: "command_execution" }>;
+// Rows re-render while open; replay each fetched item once.
+const replayedOutput = new WeakMap<CommandItem, string>();
 
-/** Plain text: the parser would repeat a style on every row, which counts against its budget. */
-function commandOutputText(output: string): string {
-  const text = output.replace(SGR, "");
-  if (!TERMINAL_EDIT.test(text)) return text;
-  // These readers have no "earlier output" notice, so leave room for each tab's eight columns.
-  return normalizeTerminalOutput(text, Math.max(TERMINAL_OUTPUT_TAIL_CHARS, 8 * text.length)).text;
+/** The stored output; one with cursor restores is replayed so text they overwrite is not shown. */
+function commandOutputText(item: CommandItem): string {
+  const output = commandItemOutput(item) ?? "";
+  if (!output.includes("\u001b8") && !output.includes("\u001b[u")) return output;
+  let text = replayedOutput.get(item);
+  if (text === undefined) {
+    const plain = output.replace(SGR, "");
+    const replayed = normalizeTerminalOutput(
+      plain,
+      Math.max(TERMINAL_OUTPUT_TAIL_CHARS, 8 * plain.length),
+    );
+    // These readers have no "earlier output" notice, so never show a cut replay.
+    text = replayed.truncated ? plain : replayed.text;
+    replayedOutput.set(item, text);
+  }
+  return text;
 }
 
 export function turnItemOutputText(item: OrchestrationV2TurnItem): string | null {
@@ -670,7 +681,7 @@ export function turnItemOutputText(item: OrchestrationV2TurnItem): string | null
     case "notification":
       return item.detail?.trim() || null;
     case "command_execution": {
-      const output = commandOutputText(commandItemOutput(item) ?? "");
+      const output = commandOutputText(item);
       return output.trim() ? output : null;
     }
     case "dynamic_tool":

@@ -409,6 +409,10 @@ it("applies cursor restores in settled command output", () => {
     output,
   });
   expect(turnItemOutputText(command("\u001b[31mab\u001b8c"))).toBe("cb");
+  // Padding to a column can outgrow the replay's budget; the first result must survive.
+  const log = "FAIL\n" + "a\u001b[100GOK\n".repeat(700);
+  expect(turnItemOutputText(command(log))).toBe(log);
+  expect(turnItemOutputText(command(`${log}\u001b8`))).toContain("FAIL");
 });
 
 describe("file search output text", () => {
