@@ -67,6 +67,7 @@ import {
   liveThoughtLine,
   normalizeCompactToolLabel,
   resolveWorkEntryToolPresentation,
+  latestRunningWork,
   summarizeToolGroup,
   toolGroupAction,
   toolGroupSummaryKind,
@@ -555,6 +556,8 @@ export const ThreadRow = UiSchema.TaggedEnum({
      * declined, so the row reads in the past tense and a Thinking row follows it.
      */
     idle: Schema.optional(Schema.Boolean),
+    /** apps/web latestRunningWork: the running entry a live row names, by id. */
+    runningId: Schema.optional(Schema.String),
     /** apps/web viewedImagesRows: the images the group's reads opened, shown under it. */
     viewedImages: Schema.optional(
       Schema.Array(Schema.Struct({ path: Schema.String, pending: Schema.Boolean })),
@@ -1923,6 +1926,12 @@ function workGroupRow(
           ?.toolIcon ?? primarySource.icon)) ?? presentations.findLast((p) => p.toolIcon)?.toolIcon;
   const viewedImages = workEntriesViewedImages(presentations);
   const kind = toolGroupSummaryKind(presentations);
+  const running =
+    liveness === "none"
+      ? undefined
+      : latestRunningWork(pending, ({ entry, presentation }) =>
+          isThreadActiveStatus(entry.status) ? presentation : null,
+        );
   const row = ThreadRow.WorkGroup({
     id: `group:${first.id}`,
     foldId,
@@ -1935,6 +1944,7 @@ function workGroupRow(
     ...(surface === undefined ? {} : { surface }),
     entries,
     ...(liveness === "idle" ? { idle: true } : {}),
+    ...(running === undefined ? {} : { runningId: running.entry.id }),
     ...(viewedImages.length > 0 ? { viewedImages } : {}),
   });
   groupCache.set(first, { entries, foldId, liveness, row });

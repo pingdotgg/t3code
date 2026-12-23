@@ -518,6 +518,38 @@ it("a running turn's last group stays live after its step succeeds, as apps/web"
   assert.strictEqual(failed.at(-1)?._tag, "Thinking");
 });
 
+it("a live row names the running command, not a Read sent with it that waits its turn, as apps/web (#63300)", () => {
+  const rows = projectThreadSnapshot({
+    ...projection,
+    runs: [run("run-1", 1, "running", "msg-user")],
+    messages: [message("msg-user", "run-1", "Copy the shot")],
+    visibleTurnItems: [
+      item(0, {
+        id: "user-1",
+        type: "user_message",
+        messageId: "msg-user",
+        inputIntent: "turn_start",
+        text: "Copy the shot",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+      }),
+      item(1, { id: "cmd-1", type: "command_execution", input: "sleep 60", status: "running" }),
+      item(2, {
+        id: "read-1",
+        type: "dynamic_tool",
+        toolName: "Read",
+        input: { file_path: "/repo/shot.png" },
+        status: "running",
+      }),
+    ],
+  }).rows;
+  const group = rows.find((row) => row._tag === "WorkGroup");
+  assert(group?._tag === "WorkGroup" && group.live);
+  const named = group.entries.find((entry) => entry.id === group.runningId);
+  assert.strictEqual(named && liveWorkEntryLabel(named, mSource, "", true), "Running sleep");
+});
+
 it("a queued request that asks for a result waits for its own turn instead of steering, as apps/web (#50776)", () => {
   const queued = (fields: Parameters<typeof run>[4]) =>
     projectThreadSnapshot({
