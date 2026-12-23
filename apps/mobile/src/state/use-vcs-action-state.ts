@@ -12,6 +12,7 @@ import { msg, useMessages } from "gt-react-native";
 import { useSyncExternalStore } from "react";
 
 import type { MessageResolver } from "../i18n/messages";
+import { useAppForeground } from "../lib/appState";
 import { appAtomRegistry } from "./atom-registry";
 import { vcsActionManager } from "./vcs";
 
@@ -142,10 +143,11 @@ export function useGitActionProgress(
     resultKey === null ? undefined : results.get(resultKey)?.notification,
   );
   const resolve = useMessages();
+  const foreground = useAppForeground();
 
   // Only a running action shows elapsed time, so only it subscribes to the second tick.
   const nowMs = useSyncExternalStore(
-    actionState.isRunning ? secondTick.subscribe : subscribeNever,
+    actionState.isRunning && foreground ? secondTick.subscribe : subscribeNever,
     secondTick.getSnapshot,
   );
 

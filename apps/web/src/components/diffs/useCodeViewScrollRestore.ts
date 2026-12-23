@@ -42,9 +42,15 @@ function topLine(viewer: Viewer): TopLine | null {
   for (const { id, element } of viewer.getRenderedItems()) {
     const bounds = element?.getBoundingClientRect();
     if (!bounds || bounds.top > y || bounds.bottom <= y) continue;
-    let row = element?.shadowRoot
-      ?.elementFromPoint(bounds.left + bounds.width / 2, y)
-      ?.closest("[data-line]");
+    const shadowRoot = element?.shadowRoot;
+    let row: Element | null | undefined;
+    // A split diff's midpoint is the gap between its panes; try the new pane, then the old.
+    for (const fraction of [0.5, 0.75, 0.25]) {
+      row = shadowRoot
+        ?.elementFromPoint(bounds.left + bounds.width * fraction, y)
+        ?.closest("[data-line]");
+      if (row) break;
+    }
     // A row cut by the header is not the first one the user could read.
     const next = row?.nextElementSibling;
     if (row && row.getBoundingClientRect().top < y - 1 && next?.hasAttribute("data-line")) {
@@ -53,7 +59,10 @@ function topLine(viewer: Viewer): TopLine | null {
     const lineNumber = Number(row?.getAttribute("data-line"));
     if (!row || !Number.isInteger(lineNumber)) return null;
     const side =
-      row.getAttribute("data-line-type") === "change-deletion" ? "deletions" : "additions";
+      row.getAttribute("data-line-type") === "change-deletion" ||
+      row.closest("[data-deletions]") != null
+        ? "deletions"
+        : "additions";
     return { id, lineNumber, side };
   }
   return null;

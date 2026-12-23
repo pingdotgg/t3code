@@ -235,7 +235,7 @@ it.effect("a retry finishes saving project actions after a settings write failur
     const service = yield* ProjectService.make.pipe(
       Effect.provideService(ServerSettings.ServerSettingsService, {
         ...settings,
-        updateSettings: (patch) =>
+        updateProjectSettingsOverrides: (id, update, patch) =>
           Effect.suspend(() => {
             if (failWrite) {
               failWrite = false;
@@ -247,7 +247,7 @@ it.effect("a retry finishes saving project actions after a settings write failur
                 }),
               );
             }
-            return settings.updateSettings(patch);
+            return settings.updateProjectSettingsOverrides(id, update, patch);
           }),
       }),
     );
@@ -284,6 +284,29 @@ it.effect("a retry finishes saving project actions after a settings write failur
       ),
     ),
   ),
+);
+
+it.effect("preserves a concurrent MCP override when saving project settings", () =>
+  Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const projectId = ProjectId.make("project:mcp-race");
+    const addMcp = settings.updateProjectMcpServer(projectId, "docs", { enabled: false });
+    const service = yield* ProjectService.make.pipe(
+      Effect.provideService(ServerSettings.ServerSettingsService, {
+        ...settings,
+        getSettings: settings.getSettings.pipe(Effect.tap(() => addMcp)),
+        updateProjectSettingsOverrides: (id, update, patch) =>
+          addMcp.pipe(Effect.andThen(settings.updateProjectSettingsOverrides(id, update, patch))),
+      }),
+    );
+    const cmd = (suffix: string) => CommandId.make(`command:mcp-race:${suffix}`);
+    yield* service.create({ commandId: cmd("c"), projectId, title: "MCP", workspaceRoot: "/w" });
+    yield* service.update({ commandId: cmd("u"), projectId, autoPull: true });
+    assert.deepEqual((yield* settings.getSettings).projectSettingsOverrides[projectId], {
+      defaultAutoPull: true,
+      mcpServers: { docs: { enabled: false } },
+    });
+  }).pipe(Effect.provide(layerProjectServiceDependencies)),
 );
 
 const waitForProject = Effect.fn("ProjectServiceTest.waitForProject")(function* (
@@ -984,7 +1007,7 @@ it.effect(
       const service = yield* ProjectService.make.pipe(
         Effect.provideService(ServerSettings.ServerSettingsService, {
           ...settings,
-          updateSettings: (patch) =>
+          updateProjectSettingsOverrides: (id, update, patch) =>
             Effect.gen(function* () {
               if (serviceRef !== null) {
                 observedDuringBeforeCommit.push(yield* serviceRef.topologyRevision);
@@ -997,7 +1020,7 @@ it.effect(
                   cause: new Error("Temporary settings write failure"),
                 });
               }
-              return yield* settings.updateSettings(patch);
+              return yield* settings.updateProjectSettingsOverrides(id, update, patch);
             }),
         }),
         Effect.provideService(EventSink.EventSinkV2, {
