@@ -12,8 +12,6 @@ import {
   MessageId,
   NodeId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
@@ -22,13 +20,15 @@ import {
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ExecutionNode,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2RuntimeRequest,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ExecutionNode,
+  OrchestrationV2ProviderThread,
+  OrchestrationV2RuntimeRequest,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Cause from "effect/Cause";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -70,11 +70,11 @@ import {
   makeDynamicToolItem,
   makeMessage,
   makeNode,
-  makePersistenceLayers,
   makeProviderSession,
   makeProviderThread,
   makeRun,
   makeThread,
+  makeTurnItem,
   messageUpdatedEvent,
   nodeUpdatedEvent,
   providerThreadUpdatedEvent,
@@ -84,16 +84,15 @@ import {
   threadCreatedEvent,
   turnItemUpdatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
+import { makePersistenceLayers } from "../../testkit/PersistenceLayers.ts";
 
-const layer = EventSink.layer.pipe(
-  Layer.provideMerge(
-    Layer.merge(
-      EventStore.layer,
-      ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
-    ),
-  ),
-  Layer.provide(SqlitePersistence.layerMemory),
-);
+const {
+  layerDatabase,
+  layerStores,
+  layerEffectOutbox,
+  layerCommandReceiptStore,
+  layerAll: layerTest,
+} = makePersistenceLayers();
 
 it.effect("rejects a planned fork whose source was deleted before it committed", () =>
   Effect.gen(function* () {
@@ -103,41 +102,15 @@ it.effect("rejects a planned fork whose source was deleted before it committed",
     const sourceId = ThreadId.make("fork-source");
     const targetId = ThreadId.make("fork-target");
     const providerInstanceId = ProviderInstanceId.make("codex");
-    const source: OrchestrationV2AppThread = {
-      id: sourceId,
+    const source = makeThread(sourceId, now, {
       projectId: ProjectId.make("project"),
       title: "Source",
-      createdBy: "user",
-      creationSource: "web",
-      providerInstanceId,
       modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: null,
-      activeProviderThreadId: null,
-      lineage: { rootThreadId: sourceId, parentThreadId: null, relationshipToParent: null },
-      forkedFrom: null,
-      createdAt: now,
-      updatedAt: now,
-      archivedAt: null,
-      deletedAt: null,
-      settledOverride: null,
-      settledAt: null,
       snoozedUntil: null,
       snoozedAt: null,
-      lastVisitedAt: null,
-    };
+    });
     yield* sink.write({
-      events: [
-        {
-          id: EventId.make("source-created"),
-          type: "thread.created",
-          threadId: sourceId,
-          occurredAt: now,
-          payload: source,
-        },
-      ],
+      events: [threadCreatedEvent("source-created", source)],
     });
     const plannedFork = {
       commandId: CommandId.make("fork"),
@@ -146,17 +119,11 @@ it.effect("rejects a planned fork whose source was deleted before it committed",
       acceptedAt: now,
       effects: [],
       events: [
-        {
-          id: EventId.make("fork-created"),
-          type: "thread.created" as const,
-          threadId: targetId,
-          occurredAt: now,
-          payload: {
-            ...source,
-            id: targetId,
-            forkedFrom: { type: "run" as const, threadId: sourceId, runId: RunId.make("run") },
-          },
-        },
+        threadCreatedEvent("fork-created", {
+          ...source,
+          id: targetId,
+          forkedFrom: { type: "run", threadId: sourceId, runId: RunId.make("run") },
+        }),
       ],
     };
     yield* sink.write({
@@ -178,7 +145,7 @@ it.effect("rejects a planned fork whose source was deleted before it committed",
     assert.isFalse(replayed.committed);
     const missing = yield* projections.getThread(targetId).pipe(Effect.flip);
     assert.instanceOf(missing, ProjectionStore.ProjectionStoreThreadNotFoundError);
-  }).pipe(Effect.provide(layer)),
+  }).pipe(Effect.provide(Layer.fresh(layerTest))),
 );
 
 it.effect("keeps usage reported after a turn settled over the run's older snapshots", () =>
@@ -189,25 +156,18 @@ it.effect("keeps usage reported after a turn settled over the run's older snapsh
     const threadId = ThreadId.make("late-usage-thread");
     const providerInstanceId = ProviderInstanceId.make("acp");
     const driver = ProviderDriverKind.make("acp");
-    const providerThread: OrchestrationV2ProviderThread = {
-      id: ProviderThreadId.make("late-usage-provider-thread"),
-      driver,
-      providerInstanceId,
-      providerSessionId: null,
-      appThreadId: threadId,
-      ownerNodeId: null,
-      nativeThreadRef: null,
-      nativeConversationHeadRef: null,
-      status: "active",
-      firstRunOrdinal: 1,
-      lastRunOrdinal: 1,
-      handoffIds: [],
-      forkedFrom: null,
-      contextUsage: { usedTokens: 22_468 },
-      nativeMetadata: null,
-      createdAt: settledAt,
-      updatedAt: settledAt,
-    };
+    const providerThread = makeProviderThread(
+      threadId,
+      ProviderThreadId.make("late-usage-provider-thread"),
+      settledAt,
+      {
+        driver,
+        providerInstanceId,
+        status: "active",
+        contextUsage: { usedTokens: 22_468 },
+        nativeMetadata: null,
+      },
+    );
     const runId = RunId.make("late-usage-run");
     const providerThreadUpdate = (
       id: string,
@@ -225,37 +185,17 @@ it.effect("keeps usage reported after a turn settled over the run's older snapsh
     });
     yield* sink.write({
       events: [
-        {
-          id: EventId.make("late-usage-thread-created"),
-          type: "thread.created",
-          threadId,
-          occurredAt: settledAt,
-          payload: {
-            id: threadId,
+        threadCreatedEvent(
+          "late-usage-thread-created",
+          makeThread(threadId, settledAt, {
             projectId: ProjectId.make("project"),
             title: "Late usage",
-            createdBy: "user",
-            creationSource: "web",
             providerInstanceId,
             modelSelection: { instanceId: providerInstanceId, model: "kimi" },
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            branch: null,
-            worktreePath: null,
-            activeProviderThreadId: null,
-            lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
-            forkedFrom: null,
-            createdAt: settledAt,
-            updatedAt: settledAt,
-            archivedAt: null,
-            deletedAt: null,
-            settledOverride: null,
-            settledAt: null,
             snoozedUntil: null,
             snoozedAt: null,
-            lastVisitedAt: null,
-          },
-        },
+          }),
+        ),
       ],
     });
     const at = (milliseconds: number) => DateTime.add(settledAt, { milliseconds });
@@ -331,7 +271,7 @@ it.effect("keeps usage reported after a turn settled over the run's older snapsh
     });
     yield* compacted.settle;
     assert.isUndefined(yield* compacted.storedUsage);
-  }).pipe(Effect.provide(layer)),
+  }).pipe(Effect.provide(Layer.fresh(layerTest))),
 );
 
 it.effect("skips a project command's pre-commit write when a thread command owns its id", () =>
@@ -369,7 +309,7 @@ it.effect("skips a project command's pre-commit write when a thread command owns
       })
       .pipe(Effect.flip);
     assert.isFalse(wrote);
-  }).pipe(Effect.provide(layer)),
+  }).pipe(Effect.provide(Layer.fresh(layerTest))),
 );
 
 it.effect("drops a turn-end cancellation of a question answered after the terminal read it", () =>
@@ -396,42 +336,25 @@ it.effect("drops a turn-end cancellation of a question answered after the termin
       createdAt: now,
       resolvedAt: null,
     };
-    const node: OrchestrationV2ExecutionNode = {
-      id: nodeId,
-      threadId,
-      runId: null,
-      parentNodeId: null,
-      rootNodeId: nodeId,
+    const node = makeNode(threadId, nodeId, now, {
       kind: "user_input_request",
       status: "waiting",
-      countsForRun: false,
       providerThreadId,
       providerTurnId,
-      nativeItemRef: null,
       runtimeRequestId: request.id,
-      checkpointScopeId: null,
-      startedAt: now,
       completedAt: null,
-    };
-    const item: OrchestrationV2TurnItem = {
-      id: TurnItemId.make("item:question-race"),
-      threadId,
-      runId: null,
+    });
+    const item = makeTurnItem(threadId, TurnItemId.make("item:question-race"), now, {
+      type: "user_input_request",
       nodeId,
       providerThreadId,
       providerTurnId,
-      nativeItemRef: null,
-      parentItemId: null,
-      ordinal: 1,
       status: "waiting",
       title: "Which option?",
-      startedAt: now,
       completedAt: null,
-      updatedAt: now,
-      type: "user_input_request",
       requestId: request.id,
       questions: [],
-    };
+    });
     let eventSeq = 0;
     const events = (
       payloads: ReadonlyArray<
@@ -480,40 +403,16 @@ it.effect("drops a turn-end cancellation of a question answered after the termin
           },
         },
       ]);
-    const thread: OrchestrationV2AppThread = {
-      id: threadId,
+    const thread = makeThread(threadId, now, {
       projectId: ProjectId.make("project"),
       title: "Question race",
-      createdBy: "user",
-      creationSource: "web",
-      providerInstanceId,
       modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: null,
-      activeProviderThreadId: null,
-      lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
-      forkedFrom: null,
-      createdAt: now,
-      updatedAt: now,
-      archivedAt: null,
-      deletedAt: null,
-      settledOverride: null,
-      settledAt: null,
       snoozedUntil: null,
       snoozedAt: null,
-      lastVisitedAt: null,
-    };
+    });
     yield* sink.write({
       events: [
-        {
-          id: EventId.make("question-race:thread"),
-          type: "thread.created",
-          threadId,
-          occurredAt: now,
-          payload: thread,
-        },
+        threadCreatedEvent("question-race:thread", thread),
         ...question({ request: "pending", node: "waiting", item: "waiting" }),
       ],
     });
@@ -538,18 +437,11 @@ it.effect("drops a turn-end cancellation of a question answered after the termin
     );
     assert.equal(projection.nodes.find((entry) => entry.id === nodeId)?.status, "completed");
     assert.equal(projection.turnItems.find((entry) => entry.id === item.id)?.status, "completed");
-  }).pipe(Effect.provide(layer)),
+  }).pipe(Effect.provide(Layer.fresh(layerTest))),
 );
 
 const isLiveStreamBufferError = Schema.is(LiveStreamBufferError);
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
-const {
-  layerDatabase,
-  layerStores,
-  layerEffectOutbox,
-  layerCommandReceiptStore,
-  layerAll: layerTest,
-} = makePersistenceLayers();
 
 describe("EventSinkV2 batching and isolation", () => {
   it.effect(
@@ -923,17 +815,13 @@ describe("EventSinkV2 batching and isolation", () => {
                       }
                       yield* sink.write({
                         events: [
-                          {
-                            id: EventId.make(
-                              failure === "duplicate" && index === failedIndex
-                                ? "created:0"
-                                : `shared-event:${index}`,
-                            ),
-                            threadId: raw.message.threadId,
-                            occurredAt: DateTime.add(now, { minutes: index + 1 }),
-                            type: "message.updated",
-                            payload: raw.message,
-                          },
+                          messageUpdatedEvent(
+                            failure === "duplicate" && index === failedIndex
+                              ? "created:0"
+                              : `shared-event:${index}`,
+                            raw.message,
+                            DateTime.add(now, { minutes: index + 1 }),
+                          ),
                           ...(failure === "after-write" && index === failedIndex
                             ? [
                                 {
@@ -1395,6 +1283,110 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
     }),
   );
 
+  it.effect("streams reactors every event they read in commit order across replay and live", () =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const thread = makeThread(ThreadId.make("thread:reactor-stream"), now);
+      const run = makeRun(thread.id, RunId.make("run:reactor-stream"), now);
+      const message = (id: string) =>
+        messageUpdatedEvent(
+          `event:reactor-stream:${id}`,
+          makeMessage(thread.id, MessageId.make("reactor-stream-message"), now, {
+            text: id,
+            streaming: true,
+          }),
+          now,
+        );
+      const node = (id: string) =>
+        nodeUpdatedEvent(
+          `event:reactor-stream:${id}`,
+          makeNode(thread.id, NodeId.make("node:reactor-stream"), now),
+          now,
+        );
+      const tool = (id: string) =>
+        turnItemUpdatedEvent(
+          `event:reactor-stream:${id}`,
+          makeDynamicToolItem(thread.id, TurnItemId.make("tool:reactor-stream"), now, {
+            title: id,
+          }),
+        );
+      const [created] = yield* sink.write({
+        events: [threadCreatedEvent("event:reactor-stream:created", thread)],
+      });
+      const afterSequence = created!.sequence;
+      // A replay page holding only streaming progress must not end the catch-up.
+      const history = [
+        ...(yield* sink.write({
+          events: Array.from({ length: 300 }, (_, index) =>
+            index % 2 === 0 ? message(`history:${index}`) : node(`history:${index}`),
+          ),
+        })),
+        ...(yield* sink.write({
+          events: [
+            tool("history:tool"),
+            runEvent("event:reactor-stream:history-run", "run.updated", run),
+          ],
+        })),
+      ];
+      // The trailing singletons check a skipped one-event batch is not delivered.
+      const liveBatches = [
+        [
+          message("live:message"),
+          tool("live:tool"),
+          node("live:node"),
+          runEvent("event:reactor-stream:live-run", "run.updated", { ...run, status: "completed" }),
+        ],
+        [message("live:singleton")],
+        [
+          {
+            id: EventId.make("event:reactor-stream:renamed"),
+            type: "thread.metadata-updated" as const,
+            threadId: thread.id,
+            occurredAt: now,
+            payload: { ...thread, title: "Renamed" },
+          },
+        ],
+      ];
+      const readTypes = {
+        withTurnItems: new Set(["run.updated", "turn-item.updated", "thread.metadata-updated"]),
+        lifecycle: new Set(["run.updated", "thread.metadata-updated"]),
+      };
+      const reads = (reactor: EventSink.ReactorEventStream, events: typeof history) =>
+        events
+          .filter((stored) => readTypes[reactor].has(stored.event.type))
+          .map((stored) => stored.sequence);
+      // Drain each replay before writing so every live event arrives through the subscription.
+      const readers = {
+        withTurnItems: yield* Stream.toPull(
+          sink.stream({ afterSequence, reactor: "withTurnItems" }),
+        ),
+        lifecycle: yield* Stream.toPull(sink.stream({ afterSequence, reactor: "lifecycle" })),
+      };
+      const take = Effect.fnUntraced(function* (
+        reactor: EventSink.ReactorEventStream,
+        count: number,
+      ) {
+        const sequences: Array<number> = [];
+        while (sequences.length < count) {
+          sequences.push(...(yield* readers[reactor]).map((stored) => stored.sequence));
+        }
+        return sequences;
+      });
+      for (const reactor of ["withTurnItems", "lifecycle"] as const) {
+        const expected = reads(reactor, history);
+        assert.deepEqual(yield* take(reactor, expected.length), expected);
+      }
+      const live = [];
+      for (const events of liveBatches) live.push(...(yield* sink.write({ events })));
+      // Live events skip the stream's own filter, so full fan-out would deliver streaming progress here.
+      for (const reactor of ["withTurnItems", "lifecycle"] as const) {
+        const expected = reads(reactor, live);
+        assert.deepEqual(yield* take(reactor, expected.length), expected);
+      }
+    }),
+  );
+
   it.effect(
     "paginates catch-up beyond the event-store read limit and hands off cleanly to live",
     () =>
@@ -1644,24 +1636,10 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
         ],
       });
       const signalItem = (id: TurnItemId, type: "run_interrupt_request" | "run_interrupt_result") =>
-        turnItemUpdatedEvent(`event:${id}`, {
-          id,
-          threadId,
-          runId,
-          nodeId: null,
-          providerThreadId: null,
-          providerTurnId: null,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal: 1,
-          status: "completed",
-          title: "Interrupt",
-          startedAt: now,
-          completedAt: now,
-          updatedAt: now,
-          type,
-          message: "Stopped",
-        });
+        turnItemUpdatedEvent(
+          `event:${id}`,
+          makeTurnItem(threadId, id, now, { type, runId, title: "Interrupt", message: "Stopped" }),
+        );
       const completeRun = (suffix: string) =>
         eventSink.writeIfRunCurrent({
           threadId,

@@ -1,5 +1,5 @@
 import { pullRequestLabelColor } from "@t3tools/client-runtime/pull-request-list";
-import type { PullRequestActor } from "@t3tools/contracts";
+import type { PullRequestActor } from "@t3tools/contracts/pullRequest";
 import { msg } from "gt-i18n";
 import { memo, type ReactNode, useEffect } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -8,8 +8,8 @@ import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { RemoteImage } from "../../ui/RemoteImage.tsx";
-import { type Theme, useTheme } from "../../ui/theme.ts";
-import { relativeTime } from "../home/threadRowStatus.ts";
+import { colorWithAlpha, type Theme, useTheme } from "../../ui/theme.ts";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { TextButton } from "./ForgeUI.tsx";
 
 const ROW_PRESSABLE_LAYOUT = {
@@ -112,7 +112,7 @@ function labelStyles(color: string) {
   let pill = labelPillStyleCache.get(color);
   if (pill === undefined) {
     if (labelPillStyleCache.size > 256) labelPillStyleCache.clear();
-    pill = { background: `${color}20`, cornerRadius: 6 };
+    pill = { background: colorWithAlpha(color, 0x20 / 255), cornerRadius: 6 };
     labelPillStyleCache.set(color, pill);
   }
   let dot = labelDotStyleCache.get(color);
@@ -225,6 +225,7 @@ export const ForgeListRow = memo(function ForgeListRow(props: {
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
+  const m = useMessages();
   const rowStyles = themeRowStyles(theme);
   const { labels } = props;
   const hasFooter =
@@ -262,7 +263,7 @@ export const ForgeListRow = memo(function ForgeListRow(props: {
           </View>
           {props.meta}
           <Text fontSize={11} color={theme.tertiary} layout={AGE_TEXT_LAYOUT}>
-            {relativeTime(props.updatedAt, props.nowMs)}
+            {formatCompactRelativeTime(props.updatedAt, m, props.nowMs)}
           </Text>
         </View>
         <Text

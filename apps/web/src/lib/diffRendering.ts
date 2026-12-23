@@ -3,6 +3,7 @@ import {
   getResolvedOrResolveTheme,
   hasResolvedThemes,
   parseDiffFromFile,
+  processFile,
   registerCustomTheme,
   resolveTheme,
 } from "@pierre/diffs";
@@ -151,7 +152,45 @@ interface RenderablePatchOptions {
 }
 
 // Only what `git diff -w` ignores: Unicode spaces and the byte-order mark are real changes.
-const GIT_IGNORED_WHITESPACE = /[ \t\r\n]/g;
+export const GIT_IGNORED_WHITESPACE = /[ \t\r\n]/g;
+
+// A diff costs lines times edits, so a rewritten file would freeze the app. A line that only one
+// side has never matches: leaving those lines out and putting them back gives the same rows.
+function diffStrippedText(oldText: string, newText: string) {
+  const oldLines = oldText.split("\n").slice(0, -1);
+  const newLines = newText.split("\n").slice(0, -1);
+  const inOld = new Set(oldLines);
+  const inNew = new Set(newLines);
+  const oldShared = [...oldLines.keys()].filter((index) => inNew.has(oldLines[index]!));
+  const newShared = [...newLines.keys()].filter((index) => inOld.has(newLines[index]!));
+  const shared = parseDiffFromFile(
+    { name: "a", contents: oldShared.map((index) => `${oldLines[index]}\n`).join("") },
+    { name: "b", contents: newShared.map((index) => `${newLines[index]}\n`).join("") },
+    { context: Infinity, preferredDiffLib: "@pierre/patches" },
+  ).hunks[0]?.hunkContent ?? [
+    { type: "context", lines: oldShared.length, additionLineIndex: 0, deletionLineIndex: 0 },
+  ];
+  let patch = `--- a\n+++ b\n@@ -1,${oldLines.length} +1,${newLines.length} @@\n`;
+  let oldIndex = 0;
+  let newIndex = 0;
+  const addChanges = (oldEnd = oldLines.length, newEnd = newLines.length) => {
+    while (oldIndex < oldEnd) patch += `-${oldLines[oldIndex++]}\n`;
+    while (newIndex < newEnd) patch += `+${newLines[newIndex++]}\n`;
+  };
+  for (const block of shared) {
+    if (block.type === "change") continue;
+    for (let line = 0; line < block.lines; line += 1) {
+      addChanges(
+        oldShared[block.deletionLineIndex + line],
+        newShared[block.additionLineIndex + line],
+      );
+      patch += ` ${oldLines[oldIndex++]}\n`;
+      newIndex += 1;
+    }
+  }
+  addChanges();
+  return processFile(patch)?.hunks[0];
+}
 
 function hideWhitespaceChanges(file: FileDiffMetadata): FileDiffMetadata {
   let splitDelta = 0;
@@ -174,13 +213,7 @@ function hideWhitespaceChanges(file: FileDiffMetadata): FileDiffMetadata {
       .map((line) => `${line.replace(GIT_IGNORED_WHITESPACE, "")}\n`)
       .join("");
     const filtered =
-      oldContents === newContents
-        ? undefined
-        : parseDiffFromFile(
-            { name: file.name, contents: oldContents },
-            { name: file.name, contents: newContents },
-            { context: Infinity },
-          ).hunks[0];
+      oldContents === newContents ? undefined : diffStrippedText(oldContents, newContents);
     const next = {
       ...hunk,
       additionLines: filtered?.additionLines ?? 0,
@@ -607,88 +640,3 @@ export function buildFileDiffEntries(files: ReadonlyArray<FileDiffMetadata>) {
     return occurrence === 0 ? entry : { ...entry, fileKey: `${entry.fileKey}\u0000${occurrence}` };
   });
 }
-
-export const DIFF_SURFACE_THEME_UNSAFE_CSS = `
-[data-diffs-header],
-[data-diff],
-[data-file],
-[data-error-wrapper],
-[data-virtualizer-buffer] {
-  --diffs-header-font-family: var(--font-sans) !important;
-  --diffs-font-family: var(--font-mono) !important;
-  --diffs-bg: var(--code-background) !important;
-  --diffs-light-bg: var(--code-background) !important;
-  --diffs-dark-bg: var(--code-background) !important;
-  --diffs-token-light-bg: transparent;
-  --diffs-token-dark-bg: transparent;
-
-  /* Gutter, context, and row tints all derive from the code surface the diff
-     body sits on. Mixing from the canvas leaves the gutter looking unthemed
-     when a palette separates the two. */
-  --diffs-bg-context-override: color-mix(in srgb, var(--code-background) 97%, var(--code-foreground));
-  --diffs-bg-hover-override: color-mix(in srgb, var(--code-background) 94%, var(--code-foreground));
-  --diffs-bg-separator-override: color-mix(
-    in srgb,
-    var(--code-background) 95%,
-    var(--code-foreground)
-  );
-  --diffs-bg-buffer-override: color-mix(in srgb, var(--code-background) 90%, var(--code-foreground));
-
-  --diffs-bg-addition-override: light-dark(
-    color-mix(in srgb, var(--code-background) calc(50% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-addition)),
-    color-mix(in srgb, var(--code-background) calc(70% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-addition))
-  );
-  --diffs-bg-addition-number-override: light-dark(
-    color-mix(in srgb, var(--code-background) calc(35% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-addition)),
-    color-mix(in srgb, var(--code-background) calc(60% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-addition))
-  );
-  --diffs-bg-addition-hover-override: color-mix(in srgb, var(--code-background) 85%, var(--diff-addition));
-  /* Pierre resolves emphasis on the host, before the diff's overrides can inherit. */
-  /* Light emphasis stays above t3-light's readable syntax luminance floor. */
-  --diffs-bg-addition-emphasis: light-dark(
-    rgb(from var(--diffs-addition-base) r g b / 15%),
-    rgb(from var(--diffs-addition-base) r g b / calc(20% + var(--appearance-contrast-boost, 0%) / 4))
-  );
-
-  --diffs-bg-deletion-override: light-dark(
-    color-mix(in srgb, var(--code-background) calc(50% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-deletion)),
-    color-mix(in srgb, var(--code-background) calc(70% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-deletion))
-  );
-  --diffs-bg-deletion-number-override: light-dark(
-    color-mix(in srgb, var(--code-background) calc(35% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-deletion)),
-    color-mix(in srgb, var(--code-background) calc(60% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-deletion))
-  );
-  --diffs-bg-deletion-hover-override: color-mix(
-    in srgb,
-    var(--code-background) 85%,
-    var(--diff-deletion)
-  );
-  --diffs-bg-deletion-emphasis: light-dark(
-    rgb(from var(--diffs-deletion-base) r g b / 15%),
-    rgb(from var(--diffs-deletion-base) r g b / calc(20% + var(--appearance-contrast-boost, 0%) / 4))
-  );
-
-  background-color: var(--diffs-bg) !important;
-  color: var(--code-foreground) !important;
-}
-
-/* The library's change-icon colors are tuned for dark canvases; light mode takes the app's darker tokens. */
-[data-change-icon="new"] {
-  color: var(
-    --diff-added-icon,
-    light-dark(var(--diff-addition-foreground), var(--diffs-addition-base))
-  ) !important;
-}
-[data-change-icon="deleted"] {
-  color: light-dark(var(--diff-deletion-foreground), var(--diffs-deletion-base)) !important;
-}
-/* The page sets --diff-modified-icon to a muted T3 blue, so the common case stays quiet. */
-[data-change-icon="change"],
-[data-change-icon="rename-pure"],
-[data-change-icon="rename-changed"] {
-  color: var(
-    --diff-modified-icon,
-    light-dark(var(--info-foreground), var(--diffs-modified-base))
-  ) !important;
-}
-`;
