@@ -1,4 +1,5 @@
 import {
+  AuthOrchestrationOperateScope,
   SPEECH_SYNTHESIS_AUDIO_PATH,
   SpeechSynthesisError,
   type ServerSettingsError,
@@ -22,8 +23,14 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import {
+  HttpRouter,
+  HttpServerRequest,
+  HttpServerRespondable,
+  HttpServerResponse,
+} from "effect/http";
 
+import { authenticateRawRouteWithScope } from "../http.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
 import * as SpeechAligner from "./SpeechAligner.ts";
@@ -482,10 +489,18 @@ export const speechSynthesisAudioRouteLayer = Layer.unwrap(
       "POST",
       SPEECH_SYNTHESIS_AUDIO_PATH,
       Effect.gen(function* () {
+        // The token travels in media URLs, so it only lets its holder listen.
+        yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
         const token = tokenOf(yield* requestUrl);
         if (Option.isSome(token)) yield* streams.cancel(token.value);
         return HttpServerResponse.empty({ status: 204 });
-      }),
+      }).pipe(
+        Effect.catchTags({
+          EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+          EnvironmentInternalError: HttpServerRespondable.toResponse,
+          EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+        }),
+      ),
     );
     return Layer.mergeAll(audioRoute, cancelRoute);
   }),

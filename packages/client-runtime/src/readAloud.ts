@@ -9,13 +9,14 @@ import {
   type SpeechSynthesisWord,
 } from "@t3tools/contracts";
 import type * as Effect from "effect/Effect";
-import { HttpClient } from "effect/http";
+import type { HttpClient } from "effect/http";
 import type { PreparedConnection } from "./connection/model.ts";
 import {
   getSpeechSynthesisModels,
   getSpeechSynthesisTimings,
   prepareSpeechSynthesis,
   startSpeechSynthesis,
+  stopSpeechSynthesis,
 } from "./voice-input/index.ts";
 import {
   READ_ALOUD_LEVEL_INTERVAL_MS,
@@ -316,7 +317,7 @@ export function createEnvironmentReadAloud(options: {
       );
       // Ends a stopped reading at once: tunnels report its closed requests late. Environments
       // without this answer 404 and end it once its requests close.
-      const cancel = () => void options.run(HttpClient.post(url)).catch(() => {});
+      const cancel = () => void options.run(stopSpeechSynthesis(prepared, token)).catch(() => {});
       if (signal.aborted) cancel();
       signal.throwIfAborted();
       signal.addEventListener("abort", cancel, { once: true });
