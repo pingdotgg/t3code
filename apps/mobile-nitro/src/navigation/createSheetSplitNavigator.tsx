@@ -471,6 +471,16 @@ function SheetSplitNavigator({
     setMountedInspector(nextMountedInspector);
   }
 
+  // Android's empty detail has no button for a hidden sidebar, and the tab bar hides with it.
+  const sidebarStranded =
+    Platform.OS === "android" &&
+    rootDetailKey === null &&
+    !splitLayout.isCollapsed &&
+    splitLayout.displayMode === "detailOnly";
+  useLayoutEffect(() => {
+    if (sidebarStranded) split.showSidebar();
+  }, [split, sidebarStranded]);
+
   const showSidebar = useCallback(() => split.showSidebar(), [split]);
   const hideSidebar = useCallback(() => split.hideSidebar(), [split]);
   const showInspector = useCallback(() => {
