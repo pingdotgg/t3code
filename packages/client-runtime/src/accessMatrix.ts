@@ -836,7 +836,7 @@ export function deviceRevocationCopy(
       : resolve(msg`Revoke ${{ name }} on ${{ count: targets.length }} environments?`),
     message: [
       resolve(
-        msg`This ends all of this device's access to ${{ environments: labels(targets) }}, however it connected.`,
+        msg`This signs this client out of ${{ environments: labels(targets) }}. If it's also listed as a separate client, revoke that one too.`,
       ),
       ...(offline.length === 0
         ? []
