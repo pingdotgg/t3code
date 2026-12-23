@@ -2,9 +2,8 @@ import type { Nodes } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { type Processor, unified } from "unified";
-import { spacedPathDestination } from "./markdownLinks.ts";
+import { hasWindowsRoot, markdownLinkDestinationScanner } from "./markdownLinks.ts";
 import { splitMarkdownBlocks } from "./markdownStreamBlocks.ts";
-import { isWindowsAbsolutePath } from "./path.ts";
 
 // Parsers get these characters instead, which a destination can hold, so source offsets stay the
 // same. The parentheses are for Windows paths, whose `\(` a parser reads as an escape.
@@ -17,12 +16,14 @@ const STAND_INS: ReadonlyArray<readonly [character: string, standIn: string]> = 
 const HAS_STAND_IN =
   /[\u1680\uF0F1\uF0F2]|&#(?:x0*(?:1680|f0f[12])|0*(?:5760|6168[12]));|%E1%9A%80|%EF%83%B[12]/i;
 
-type Destination = NonNullable<ReturnType<typeof spacedPathDestination>>;
+type Destination = ReturnType<typeof candidates>[number];
 
-function candidates(markdown: string): Destination[] {
-  return Array.from(markdown.matchAll(/\]\([ \t]*(?=[^\s<])/g), (match) =>
-    spacedPathDestination(markdown, match.index + match[0].length),
-  ).filter((destination) => destination !== null);
+/** What only the spaced path rule reads as a destination; `insideLink` tells those apart. */
+function candidates(markdown: string) {
+  const scan = markdownLinkDestinationScanner(markdown);
+  return Array.from(markdown.matchAll(/\]\(/g), ({ index }) => scan(index + 1, true)).filter(
+    (destination) => destination !== null && "insideLink" in destination,
+  );
 }
 
 function replacePaths(
@@ -40,7 +41,7 @@ function replacePaths(
 }
 
 const mask = (path: string) =>
-  (isWindowsAbsolutePath(path) ? STAND_INS : STAND_INS.slice(0, 1)).reduce(
+  (hasWindowsRoot(path) ? STAND_INS : STAND_INS.slice(0, 1)).reduce(
     (text, [character, standIn]) => text.replaceAll(character, standIn),
     path,
   );
@@ -57,14 +58,19 @@ const pathsByBlock = new Map<string, readonly Destination[]>();
 function blockPaths(block: string): readonly Destination[] {
   const cached = pathsByBlock.get(block);
   if (cached) return cached;
-  if (block.length > MAX_BLOCK_CHARS || block.split("[").length > MAX_BLOCK_BRACKETS) return [];
+  if (block.length > MAX_BLOCK_CHARS || block.split("[").length - 1 > MAX_BLOCK_BRACKETS) return [];
   const found = candidates(block);
   if (found.length === 0) return found;
   // remark-parse leaves one leading BOM out of its offsets.
   const bom = block.startsWith("\uFEFF") ? 1 : 0;
   const typeByEnd = new Map<number, string>();
   // Without recursion: Markdown can nest deeper than the call stack.
-  const pending: Nodes[] = [parser.parse(replacePaths(block, found, mask))];
+  const pending: Nodes[] = [];
+  try {
+    pending.push(parser.parse(replacePaths(block, found, mask)));
+  } catch {
+    // The GFM parser does recurse, so a block nested past its stack stays as written.
+  }
   for (let node = pending.pop(); node; node = pending.pop()) {
     if (node.position && (node.type === "image" || node.type === "link"))
       typeByEnd.set(node.position.end.offset! + bom, node.type);
@@ -85,7 +91,8 @@ function replaceSpacedPaths(markdown: string, replace: (path: string) => string)
     return markdown;
   // By block, so a growing reply parses only its open block again. The splitter takes no `\r`.
   let end = 0;
-  return (splitMarkdownBlocks(markdown.replaceAll("\r\n", " \n")) ?? [markdown])
+  const lines = markdown.replaceAll("\r\n", " \n").replaceAll("\r", "\n");
+  return (splitMarkdownBlocks(lines) ?? [markdown])
     .map(({ length }) => markdown.slice(end, (end += length)))
     .map((block) => replacePaths(block, blockPaths(block), replace))
     .join("");

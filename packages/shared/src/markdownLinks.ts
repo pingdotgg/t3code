@@ -1095,26 +1095,28 @@ function bareMarkdownLinkDestinationEnd(markdown: string, start: number): number
   }
 }
 
+/** Whether every `\` in `path` is a separator, so a `\(` in it is no escape. */
+export const hasWindowsRoot = (path: string) =>
+  isWindowsAbsolutePath(path) || /^(?:~|\.{1,2})\\/.test(path);
 const LOCAL_ROOT = /^(?:file:\/\/\/|sandbox:\/|\/(?!\/)|\\\\|(?:~|\.{1,2}|[a-z]:)[\\/])/i;
 // Under these, a last name with a space and no extension is still a folder (`E:/REPOS/My Game`).
 const FOLDER_ROOT =
-  /^(?:file:\/\/)?(?:\/?[a-z]:[\\/]|\\\\|\/(?:(?:Users|home)\/[^/]+|mnt|Volumes)\/)/i;
+  /^(?:file:\/\/)?(?:\/?[a-z]:[\\/]|\\\\|~[\\/]|\/(?:(?:Users|home)\/[^/]+|mnt|Volumes)\/)/i;
 const EXTENSION = /\.(?=[\w-]*[a-z])[\w-]+(?::\d+(?:[:-]\d+)?)?$/i;
-const FILE_THEN_WORD = /\.[a-z]\w*(?::[\d:-]+)?[,;:]* /i;
+const FILE_THEN_WORD = /\.[a-z]\w*(?::[\d:-]*\d)?[,;:]* /i;
 const PROSE = /, |(?:^| )(?:and|or|then|for|to|in|with|vs|is|see)(?=[ .])/i;
 const NOT_ONE_PATH = [
   // After a space: a path, URL or address of its own (not `Shot 10.15@2x.png`), or an option.
   / (?:(?:~|\.{1,2}|[a-z]:)?[\\/]|[a-z]+:\/\/|www\.|[\w.+-]+@(?!\dx\.)[\w.-]+(?: |$)|-+\p{L})/iu,
-  // A file and more text, which today may link the file: `/tmp/a.ts and b/c.ts`.
-  /\.[a-z]\w*(?::[\d:-]+)?(?:[,;:]+ | +[^\s\\/]+ )/i,
+  // A file and more text, which today may link the file: `/tmp/a.ts and b/c.ts`. A capital starts
+  // the rest of a name: `Next.js App Router/`.
+  /\.[A-Za-z]\w*(?::[\d:-]*\d)?(?:[,;:]+ | +(?!\p{Lu})[^\s\\/]+ )/u,
   // Link resolvers cut a path at its first `#` or `?`, so it can only end a file name.
   /^[^#?]*[#?][^]*[\\/ ]/,
   // A system program and its arguments.
   /^\/(?:(?:usr|opt|snap)\/(?:[^/ ]+\/)*)?s?bin\/[^/ ]+ /,
-  // Already a link with a title: `/docs (1/2)`.
-  /^\S* +\((?:[^()\\]|\\.)*\)$/,
-  // An unclosed title or code. A lone `%` ends up encoded wrong.
-  /["`]|%(?![\da-f]{2})/i,
+  // An unclosed title or code. A lone `%` ends up encoded wrong. A last `\` escapes the `)`.
+  /["`]|%(?![\da-f]{2})|[^\\]\\$/i,
 ];
 
 /** Whether text with spaces is clearly one local path, not prose, two paths or a command. */
@@ -1135,9 +1137,10 @@ function isSpacedPath(path: string): boolean {
   return path.startsWith("\\\\") || parseMarkdownFileLink(path) !== null;
 }
 
-// Text before a destination that would vanish: Words, unlike micromark, reads `<a title=[x](/a.b)>`
-// as a tag and, after `$$` math, `[r]: [x](/a.b)` as a definition. Or a destination on a new line.
-const NO_DESTINATION = /(?:<[a-z][^<>]*=|\[[^^[\]][^[\]]*\]:)\s*[^\s<>]*\]\([ \t]*$|[\r\n][ \t]*$/i;
+// Text before what is no destination: one on a new line, or one Words would hide, as it reads
+// `<a title=[x](/a.b)>` as a tag and, after `$$` math, `[r]: [x](/a.b)` as a definition.
+const NO_DESTINATION =
+  /(?:<[a-z][^<>]*=|(?:^|[\r\n])(?:[ \t>]|[-+*] |\d+[.)] )*\[[^^[\]][^[\]]*\]:)\s*[^\s<>]*\]\([ \t]*$|[\r\n][ \t]*$/i;
 const TITLE_END = /(?:"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*')[ \t]*\)/y;
 // The rest of an enclosing link's label: `[outer [x](/a b.ts) and [1]](/c.md)`. Bounded, so a line
 // of many links stays linear.
@@ -1147,8 +1150,8 @@ const INSIDE_LINK = /(?:(?!\n[ \t]*\n)[^[\]]|\[[^[\]]*\]){0,200}\][([]/y;
  * CommonMark ends a bare destination at its first space, so `[a](C:/My Dir/a.ts)` is text. Where
  * such a local path ends, and the end of its link. Stopping at the next `](` keeps scans linear.
  */
-export function spacedPathDestination(markdown: string, hrefStart: number) {
-  const windows = isWindowsAbsolutePath(markdown.slice(hrefStart, hrefStart + 3));
+function spacedPathDestination(markdown: string, hrefStart: number) {
+  const windows = hasWindowsRoot(markdown.slice(hrefStart, hrefStart + 3));
   const delimiter = /[ \t]["']|[\\()<>\t\r\n]|\]\(/g;
   delimiter.lastIndex = hrefStart;
   let depth = 0;
@@ -1167,8 +1170,12 @@ export function spacedPathDestination(markdown: string, hrefStart: number) {
     } else return null;
     if (end === 0) continue;
     const path = markdown.slice(hrefStart, match.index).trimEnd();
-    const before = markdown.slice(Math.max(0, hrefStart - 200), hrefStart);
-    if (!isSpacedPath(path) || NO_DESTINATION.test(before)) return null;
+    // Where the text is cut, `x` keeps the cut from passing for a line start.
+    const before =
+      (hrefStart > 200 ? "x" : "") + markdown.slice(Math.max(0, hrefStart - 200), hrefStart);
+    // Judged as the parser reads it: `shot \(1\).png` is `shot (1).png`, but not after `C:\`.
+    const read = windows ? path : path.replace(/\\\(([^()\\]*)\\\)/g, "($1)");
+    if (!isSpacedPath(read) || NO_DESTINATION.test(before)) return null;
     INSIDE_LINK.lastIndex = end;
     return {
       hrefStart,
@@ -1196,12 +1203,11 @@ export function markdownLinkDestinationScanner(markdown: string) {
         if (end !== null) return { hrefStart: hrefStart + 1, hrefEnd, end };
       }
     }
-    const spaced = spacedPathDestination(markdown, hrefStart);
-    if (spaced && (image || !spaced.insideLink)) return spaced;
     const hrefEnd = bareMarkdownLinkDestinationEnd(markdown, hrefStart);
-    if (hrefEnd === null) return null;
-    const end = bareTail(hrefEnd);
-    return end === null ? null : { hrefStart, hrefEnd, end };
+    const end = hrefEnd === null ? null : bareTail(hrefEnd);
+    if (hrefEnd !== null && end !== null) return { hrefStart, hrefEnd, end };
+    const spaced = spacedPathDestination(markdown, hrefStart);
+    return image || !spaced?.insideLink ? spaced : null;
   };
 }
 
