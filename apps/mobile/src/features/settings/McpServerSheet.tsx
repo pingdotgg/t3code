@@ -24,7 +24,7 @@ import {
   toolNames,
 } from "@t3tools/client-runtime/tools-matrix";
 import { configOf } from "@t3tools/client-runtime/tools-settings";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Keyboard, View, type ScrollViewInstance } from "react-native";

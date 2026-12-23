@@ -1,4 +1,5 @@
-import { type UnifiedSettings, UsageLimitSourceId } from "@t3tools/contracts";
+import type { UnifiedSettings } from "@t3tools/contracts/settings";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 
 export function sourceIdFromUrl(
   url: string,

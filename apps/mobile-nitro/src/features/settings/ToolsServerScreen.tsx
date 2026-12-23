@@ -31,7 +31,7 @@ import {
   unreadToolsEnvironments,
   writeToolAction,
 } from "@t3tools/client-runtime/tools-matrix";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";

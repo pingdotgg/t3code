@@ -7926,6 +7926,11 @@
   "943e62f113ba6444": "Nałożone",
   "67a25c6e94bff34b": [{ "i": 1, "v": "v" }, " ", { "t": "span", "i": 2, "c": "skomentował" }],
   "40aef797726fc7a7": ["Przeszukiwanie wszystkich hostów pod kątem “", ["query"], "”"],
+  "8797da8e9b2e9e27": [
+    ["error"],
+    " ",
+    ["count", "plural", { "one": [["count"], " kolejnego projektu nie udało się przeszukać."], "few": [["count"], " kolejnych projektów nie udało się przeszukać."], "many": [["count"], " kolejnych projektów nie udało się przeszukać."], "other": [["count"], " kolejnego projektu nie udało się przeszukać."] }]
+  ],
   "0cded91bcc813e54": "Sprawdzanie...",
   "90d5841d810ade3e": "Nic przy tych filtrach",
   "9c5012ffad51f359": "Brak pull requestów",
@@ -7934,6 +7939,7 @@
   "a4eda188f4f06e36": "Wczytaj więcej pull requestów",
   "45084f66eb18094b": "Brak projektów w tym obszarze roboczym",
   "12caa5f714eef2d1": "Dodaj projekt, a pull requesty z jego repozytorium pojawią się tutaj.",
+  "89156df0382ac23d": ["Nie udało się dokończyć wyszukiwania „", { "i": 1, "v": "v" }, "”"],
   "f93c662f9f98d7b3": ["Nic nie pasuje do “", { "i": 1, "v": "v" }, "”"],
   "335f16c766b675f9": "Przeszukano hosty. Spróbuj mniejszej liczby słów albo wyszukaj po numerze, autorze lub gałęzi.",
   "3e2e4940c7332c07": "Wyczyść wyszukiwanie",

@@ -10,7 +10,7 @@ import {
 } from "@t3tools/client-runtime/tools-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { offersMcpSignIn } from "@t3tools/client-runtime/tools-settings";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";

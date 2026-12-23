@@ -6,7 +6,7 @@ import {
   type ToolRow,
 } from "@t3tools/client-runtime/tools-matrix";
 import { offersMcpSignIn } from "@t3tools/client-runtime/tools-settings";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useNavigation } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";

@@ -1,13 +1,8 @@
-import {
-  type AgentMcpServer,
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  type McpServerConfig,
-  ProjectId,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import type { AgentMcpServer, McpServerConfig } from "@t3tools/contracts/agentTools";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
