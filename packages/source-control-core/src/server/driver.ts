@@ -1,6 +1,7 @@
 import type {
   SourceControlAppAccess,
   SourceControlProviderKind,
+  SourceControlRepositoryError,
   SourceControlSignInError,
   SourceControlSignInPrompt,
   SourceControlSignInResult,
@@ -69,6 +70,14 @@ export interface SourceControlDriverInstance {
     HttpClientResponse.HttpClientResponse | null,
     HttpClientError.HttpClientError,
     Scope.Scope
+  >;
+  /** Upload one local file for use in issue and pull request Markdown. */
+  readonly uploadMedia?: (input: {
+    readonly repository: string;
+    readonly path: string;
+  }) => Effect.Effect<
+    { readonly url: string; readonly markdown: string },
+    SourceControlRepositoryError
   >;
   readonly signIn?: SourceControlSignIn;
   /** Whether the server's account on `host` starred `repository` (`owner/name`). */

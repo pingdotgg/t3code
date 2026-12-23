@@ -214,6 +214,7 @@ describe("GitHubRest", () => {
         body: string;
       }> = [];
       let redirectClosed = Promise.resolve();
+      const attachmentUrl = "https://github.com/user-attachments/assets/abc-123";
       const server = NodeHttp.createServer(async (request, response) => {
         const chunks: Array<Buffer> = [];
         for await (const chunk of request) chunks.push(Buffer.from(chunk));
@@ -224,6 +225,27 @@ describe("GitHubRest", () => {
           headers: request.headers,
           body,
         });
+        if (request.url === "/repos/acme/web" || request.url === "/repos/acme/read-only") {
+          const push = request.url === "/repos/acme/web";
+          response.end(
+            JSON.stringify({
+              id: 42,
+              full_name: push ? "Acme/web" : "acme/read-only",
+              permissions: { push },
+            }),
+          );
+          return;
+        }
+        if (request.url?.startsWith("/user-attachments/assets?")) {
+          if (request.url.includes("name=rejected.svg")) {
+            response.writeHead(422);
+            response.end(JSON.stringify({ message: "private response detail" }));
+            return;
+          }
+          response.writeHead(201);
+          response.end(JSON.stringify({ url: attachmentUrl }));
+          return;
+        }
         if (request.url?.endsWith("/renamed-user")) {
           redirectClosed = new Promise<void>((resolve) => response.once("close", resolve));
           response.writeHead(301, { location: "user?per_page=1" });
@@ -439,6 +461,55 @@ describe("GitHubRest", () => {
         expect(requests.at(-1)?.body).toContain("query PullRequestByNumber");
         expect(yield* instance.isRepositoryStarred!("github.com", "acme/web")).toBe(true);
         expect(requests.at(-1)?.path).toBe("/user/starred/acme/web");
+        const svg = '<svg xmlns="http://www.w3.org/2000/svg"><title>Æ</title></svg>';
+        const path = NodePath.join(directory, "before & after.svg");
+        yield* Effect.promise(() => NodeFSP.writeFile(path, svg));
+        expect(yield* instance.uploadMedia!({ repository: "acme/web", path })).toEqual({
+          url: attachmentUrl,
+          markdown: `![Image](${attachmentUrl})`,
+        });
+        expect(requests.at(-1)).toMatchObject({
+          method: "POST",
+          headers: {
+            host: "uploads.github.com",
+            authorization: "Bearer placeholder",
+            "content-type": "application/octet-stream",
+            "content-length": String(Buffer.byteLength(svg)),
+          },
+          body: svg,
+        });
+        const upload = new URL(requests.at(-1)!.path!, "https://uploads.github.com");
+        expect(Object.fromEntries(upload.searchParams)).toEqual({
+          repository_id: "42",
+          name: "before & after.svg",
+          content_type: "image/svg+xml",
+        });
+        const video = NodePath.join(directory, "demo.mp4");
+        const videoBytes = "\0\0\0\x14ftypisom\0\0\0\0isom" + "\0".repeat(64 * 1024) + "end";
+        yield* Effect.promise(() => NodeFSP.writeFile(video, videoBytes));
+        const denied = yield* Effect.flip(
+          instance.uploadMedia!({ repository: "acme/read-only", path: video }),
+        );
+        expect(denied.message).toContain("write access");
+        expect(requests.at(-1)?.path).toBe("/repos/acme/read-only");
+        expect(yield* instance.uploadMedia!({ repository: "acme/web", path: video })).toEqual({
+          url: attachmentUrl,
+          markdown: attachmentUrl,
+        });
+        expect(requests.at(-1)?.path).toContain("content_type=video%2Fmp4");
+        expect(requests.at(-1)?.body).toBe(videoBytes);
+        const rejected = NodePath.join(directory, "rejected.svg");
+        yield* Effect.promise(() => NodeFSP.writeFile(rejected, svg));
+        const rejection = yield* Effect.flip(
+          instance.uploadMedia!({ repository: "acme/web", path: rejected }),
+        );
+        expect(rejection.message).toContain("HTTP 422");
+        expect(rejection.message).not.toContain("private response detail");
+        expect(rejection.cause).toMatchObject({
+          _tag: "GitHubApiResponseError",
+          status: 422,
+          githubErrors: ["private response detail"],
+        });
         yield* Effect.promise(() => NodeFSP.unlink(socketPath));
         const error = yield* Effect.flip(
           rest.rest({ host: "github.com", operation: "user", path: "user" }),

@@ -3337,6 +3337,10 @@
   "cf51cb7aa9346a80": [
     ["count", "plural", { "few": ["Próbowano odłączyć ", ["count"], " powiązane środowiska"], "many": ["Próbowano odłączyć ", ["count"], " powiązanych środowisk"], "one": ["Próbowano odłączyć ", ["count"], " powiązane środowisko"], "other": ["Próbowano odłączyć ", ["count"], " powiązanych środowisk"] }]
   ],
+  "0dc687166edcd19e": [["count", "plural", { "few": ["Przesłano ", ["count"], " załączniki do GitHub"], "many": ["Przesłano ", ["count"], " załączników do GitHub"], "one": ["Przesłano ", ["count"], " załącznik do GitHub"], "other": ["Przesłano ", ["count"], " załączniki do GitHub"] }]],
+  "b16673bc69277d1a": [
+    ["count", "plural", { "few": ["Próbowano przesłać ", ["count"], " załączniki do GitHub"], "many": ["Próbowano przesłać ", ["count"], " załączników do GitHub"], "one": ["Próbowano przesłać ", ["count"], " załącznik do GitHub"], "other": ["Próbowano przesłać ", ["count"], " załączniki do GitHub"] }]
+  ],
   "be312db081b4428f": [["count", "plural", { "few": ["Przygotowano ", ["count"], " wysłania załączników"], "many": ["Przygotowano ", ["count"], " wysłań załączników"], "one": ["Przygotowano ", ["count"], " wysłanie załącznika"], "other": ["Przygotowano ", ["count"], " wysłań załączników"] }]],
   "643f82a656804ba7": [
     ["count", "plural", { "few": ["Próbowano przygotować ", ["count"], " wysłania załączników"], "many": ["Próbowano przygotować ", ["count"], " wysłań załączników"], "one": ["Próbowano przygotować ", ["count"], " wysłanie załącznika"], "other": ["Próbowano przygotować ", ["count"], " wysłań załączników"] }]
@@ -5704,6 +5708,7 @@
   "f329cd90021e9f9d": "Przeczytaj pull requesta",
   "f063a3a6abaf3c2b": "Wyświetl listę pull requestów",
   "a8a98015e8b21e26": "Szukaj pull requestów",
+  "f4699cdf1bfa35dd": "Prześlij załącznik do GitHub",
   "2bf8adcfa47d8d6a": "Otwórz pull requesta",
   "dc360738243c759c": "Zaktualizuj pull requesta",
   "1650099f658e2d29": "Odpowiedz w pull requeście",

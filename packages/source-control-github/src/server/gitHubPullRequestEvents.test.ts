@@ -25,6 +25,7 @@ function fakeRest(
   const posts: Array<unknown> = [];
   const deletes: Array<string> = [];
   const rest = GitHubRest.GitHubRest.of({
+    uploadAttachment: () => Effect.die("unexpected attachment upload"),
     withRepositoryAccount: (_input, effect) => effect,
     rest: (input) =>
       input.method === "DELETE"

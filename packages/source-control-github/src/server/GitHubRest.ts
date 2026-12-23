@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import type * as Stream from "effect/Stream";
 import { HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http";
 
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
@@ -51,6 +52,13 @@ export class GitHubRest extends Context.Service<
   GitHubRest,
   {
     readonly rest: (input: GitHubRestInput) => Effect.Effect<GitHubRestResponse, GitHubApiError>;
+    readonly uploadAttachment: (input: {
+      readonly repositoryId: number;
+      readonly name: string;
+      readonly contentType: string;
+      readonly contentLength: number;
+      readonly bytes: Stream.Stream<Uint8Array, unknown>;
+    }) => Effect.Effect<GitHubRestResponse, GitHubApiError>;
     readonly credential: GitHubRequestPolicy.GitHubRequestPolicy["Service"]["credential"];
     readonly appCredential: GitHubRequestPolicy.GitHubRequestPolicy["Service"]["appCredential"];
     readonly withRepositoryAccount: GitHubRequestPolicy.GitHubRequestPolicy["Service"]["withRepositoryAccount"];
@@ -221,6 +229,29 @@ export const make = Effect.gen(function* () {
 
   return GitHubRest.of({
     rest,
+    uploadAttachment: Effect.fn("GitHubRest.uploadAttachment")((input) =>
+      send({
+        host: "github.com",
+        operation: "uploadAttachment",
+        request: HttpClientRequest.post("https://uploads.github.com/user-attachments/assets").pipe(
+          HttpClientRequest.setHeader("accept", "application/vnd.github+json"),
+          HttpClientRequest.setUrlParams({
+            repository_id: String(input.repositoryId),
+            name: input.name,
+            content_type: input.contentType,
+          }),
+          HttpClientRequest.bodyStream(input.bytes, {
+            contentType: "application/octet-stream",
+            contentLength: input.contentLength,
+          }),
+        ),
+        maxResponseBytes: 64 * 1024,
+        timeout: Duration.minutes(3),
+        allowReserve: true,
+        acceptNotModified: false,
+        discardSuccessBody: false,
+      }),
+    ),
     credential: policy.credential,
     appCredential: policy.appCredential,
     withRepositoryAccount: policy.withRepositoryAccount,

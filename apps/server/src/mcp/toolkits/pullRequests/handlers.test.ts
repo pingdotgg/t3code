@@ -25,11 +25,13 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { fakeSourceControlDriverInstance } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { McpSchema, type Tool } from "effect/ai";
@@ -50,6 +52,8 @@ import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequest
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
+import * as BuiltInDrivers from "../../../sourceControl/builtInDrivers.ts";
+import * as SourceControlMedia from "../../../sourceControl/SourceControlMedia.ts";
 import * as WorkspaceFolders from "../../../workspace/WorkspaceFolders.ts";
 import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -209,7 +213,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       yield* Ref.update(commands, (recorded) => [...recorded, command]);
       return { sequence: 1, storedEvents: [] };
     });
-  const layerDependencies = Layer.mergeAll(
+  const layerSupport = Layer.mergeAll(
     Layer.succeed(
       PullRequestSyncReactor.PullRequestSyncReactor,
       PullRequestSyncReactor.PullRequestSyncReactor.of({
@@ -328,6 +332,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       }),
     ),
   );
+  const layerDependencies = SourceControlMedia.layer.pipe(Layer.provideMerge(layerSupport));
   const toolkit = yield* PullRequestsToolkit.pipe(
     Effect.provide(
       McpToolAccess.HandlersLayer.layer(PullRequestsHandlers.layer).pipe(
@@ -1560,6 +1565,66 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           harness.call("pull_request_create", { title: "Add tools", body: "Adds tools." }),
         );
         expect(error.message).toContain("(site, api)");
+      }),
+    );
+
+    it.effect(
+      "resolves relative uploads against the thread's worktree before the project root",
+      () =>
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const uploads: Array<{ path: string; repository: string }> = [];
+          const url = "https://github.com/user-attachments/assets/abc-123";
+          const worktreePath = path.resolve("/workspace/feature");
+          const harness = yield* makeHarness({
+            thread: { ...makeThread([]), worktreePath },
+          }).pipe(
+            Effect.provideService(
+              BuiltInDrivers.SourceControlDrivers,
+              BuiltInDrivers.fromInstances([
+                {
+                  ...fakeSourceControlDriverInstance("github"),
+                  uploadMedia: (input) =>
+                    Effect.sync(() => {
+                      uploads.push(input);
+                      return { url, markdown: `![Image](${url})` };
+                    }),
+                },
+              ]),
+            ),
+          );
+          yield* harness.call("github_upload_attachment", {
+            repository: "acme/web",
+            path: "capture.png",
+          });
+          expect(uploads).toEqual([
+            { repository: "acme/web", path: path.join(worktreePath, "capture.png") },
+          ]);
+        }),
+    );
+
+    it.effect("refuses local GitHub uploads below Full access, including a managed limit", () =>
+      Effect.gen(function* () {
+        for (const options of [
+          { thread: { ...makeThread([]), runtimeMode: "auto-accept-edits" as const } },
+          {
+            managedPolicy: {
+              organization: "Example Corp",
+              lockedSettings: [],
+              limits: { maxRuntimeMode: "auto" as const },
+            },
+          },
+        ]) {
+          const harness = yield* makeHarness(options);
+          const error = yield* harness
+            .call("github_upload_attachment", {
+              repository: "acme/web",
+              path: "capture.png",
+            })
+            .pipe(Effect.flip);
+          expect(error.message).toContain("Full access");
+          expect(error).toMatchObject({ cause: { _tag: "SourceControlRepositoryError" } });
+        }
       }),
     );
 

@@ -84,6 +84,7 @@ export type T3McpToolSummaryAction =
   | "read-pr"
   | "list-repo-prs"
   | "search-repo-prs"
+  | "upload-github-attachment"
   | "create-pr"
   | "update-pr"
   | "respond-pr"
@@ -197,6 +198,11 @@ const T3_MCP_TOOL_DEFINITIONS = {
   pull_request_list: tool(
     ["List", "Listing", "Listed", "pull requests"],
     "list-repo-prs",
+    "pull-request",
+  ),
+  github_upload_attachment: tool(
+    ["Upload", "Uploading", "Uploaded", "an attachment to GitHub"],
+    "upload-github-attachment",
     "pull-request",
   ),
   pull_request_create: tool(

@@ -785,6 +785,29 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "upload-github-attachment": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Uploaded ${{ count }} attachment to GitHub`,
+                other: part`Uploaded ${{ count }} attachments to GitHub`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to upload ${{ count }} attachment to GitHub`,
+                other: part`Tried to upload ${{ count }} attachments to GitHub`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "attachment-prepare": {
       const count = countEntities(entityIds("attachmentId"));
       label = done

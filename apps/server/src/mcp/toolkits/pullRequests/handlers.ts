@@ -47,6 +47,7 @@ import {
   pullRequestSyncKey,
 } from "../../../pullRequest/pullRequestSyncKey.ts";
 import { sourceControlDefinitions } from "../../../sourceControl/sourceControlDefinitions.ts";
+import * as SourceControlMedia from "../../../sourceControl/SourceControlMedia.ts";
 import {
   normalizeThreadPullRequestKey,
   resolveThreadPullRequestChains,
@@ -458,6 +459,7 @@ const make = Effect.gen(function* () {
   const pullRequests = yield* PullRequestService.PullRequestService;
   const pullRequestSync = yield* PullRequestSyncReactor.PullRequestSyncReactor;
   const git = yield* GitManager.GitManager;
+  const media = yield* SourceControlMedia.SourceControlMedia;
   const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -1417,6 +1419,16 @@ const make = Effect.gen(function* () {
                 note: `query was not applied on ${unsearchedHosts.join(", ")}, which cannot search PRs. PRs from there may not match: check each one, and follow nextCursor for more.`,
               }),
         };
+      }),
+    ),
+    github_upload_attachment: McpToolAccess.writesWithCapability((input) =>
+      Effect.gen(function* () {
+        const thread = yield* requireThread(PullRequestForgeError, undefined, false);
+        return yield* media
+          .uploadGitHubAttachment(thread, input)
+          .pipe(
+            Effect.mapError((cause) => new PullRequestForgeError({ detail: cause.detail, cause })),
+          );
       }),
     ),
     pull_request_create: McpToolAccess.writesWithCapability((input) =>

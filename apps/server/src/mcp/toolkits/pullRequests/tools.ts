@@ -36,6 +36,7 @@ import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as GitManager from "../../../git/GitManager.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
+import * as SourceControlMedia from "../../../sourceControl/SourceControlMedia.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
 import {
   PullRequestUrlInvalidError,
@@ -826,6 +827,26 @@ const UpdateNames = Schema.Array(TrimmedNonEmptyString).check(
   Schema.isMaxLength(25),
 );
 
+const UploadGitHubAttachmentTool = Tool.make("github_upload_attachment", {
+  description:
+    "Upload one local image or video to GitHub.com. Use the returned markdown in a PR, issue or comment. Requires Full access and repository write access. Anyone with the URL can view public repository uploads.",
+  parameters: Schema.Struct({
+    repository: TrimmedNonEmptyString.annotate({ description: "owner/repo to upload to." }),
+    path: TrimmedNonEmptyString.annotate({
+      description: "Absolute path on this environment or relative to this thread's workspace.",
+    }),
+  }),
+  success: Schema.Struct({ url: Schema.String, markdown: Schema.String }),
+  failure: PullRequestToolError,
+  dependencies: [...dependencies, SourceControlMedia.SourceControlMedia],
+})
+  .annotate(Tool.Title, "Upload GitHub attachment")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
 const CreatePullRequestTool = Tool.make("pull_request_create", {
   description:
     "Push this thread's branch, or `head` when you work in another worktree, then open its PR and link it, or return its open PR.",
@@ -1042,6 +1063,7 @@ export const PullRequestsToolkit = Toolkit.make(
   ReadPullRequestGuideTool,
   ReadPullRequestTool,
   ListPullRequestsTool,
+  UploadGitHubAttachmentTool,
   CreatePullRequestTool,
   UpdatePullRequestTool,
   RespondToPullRequestTool,
