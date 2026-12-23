@@ -141,22 +141,43 @@ export const SpeechModelId = Schema.String.check(Schema.isMinLength(1), Schema.i
 export type SpeechModelId = typeof SpeechModelId.Type;
 
 const SpeechCustomWord = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(50));
-export const SpeechCustomWords = Schema.Array(
+const SpeechDictionary = Schema.Array(
   Schema.Struct({
     term: SpeechCustomWord,
     aliases: Schema.Array(SpeechCustomWord).check(Schema.isMaxLength(8)),
   }),
 ).check(
   Schema.isMaxLength(100),
-  Schema.makeFilter((entries) => {
-    const spellings = entries.flatMap(({ term, aliases }) => [term, ...aliases]);
-    // Case duplicates pass: rejecting one saved under another locale would fail the whole settings
-    // file. Dictation drops them when it merges the dictionaries.
-    const keys = spellings.map((spelling) => spelling.trim().normalize("NFC"));
-    return keys.every(Boolean) && new Set(keys).size === keys.length
+  Schema.makeFilter((entries) =>
+    entries.every(({ term, aliases }) => [term, ...aliases].every((spelling) => spelling.trim()))
       ? true
-      : "Dictionary terms and aliases must be unique and nonempty.";
-  }),
+      : "Dictionary terms and aliases must be nonempty.",
+  ),
+);
+
+function dropRepeatedSpellings(
+  entries: typeof SpeechDictionary.Type,
+): typeof SpeechDictionary.Type {
+  const seen = new Set<string>();
+  const isNew = (spelling: string) => {
+    const key = spelling.trim().normalize("NFC").toLowerCase();
+    return !seen.has(key) && Boolean(seen.add(key));
+  };
+  return entries.flatMap(({ term, aliases }) =>
+    isNew(term) ? [{ term, aliases: aliases.filter(isNew) }] : [],
+  );
+}
+
+// Older versions compared spellings by the machine's language, so a saved dictionary can hold
+// repeats. Rejecting them would fail the whole settings file; passing them on would fail older clients.
+export const SpeechCustomWords = SpeechDictionary.pipe(
+  Schema.decodeTo(
+    Schema.toType(SpeechDictionary),
+    SchemaTransformation.transform({
+      decode: dropRepeatedSpellings,
+      encode: (entries) => entries,
+    }),
+  ),
 );
 export type SpeechCustomWords = typeof SpeechCustomWords.Type;
 
