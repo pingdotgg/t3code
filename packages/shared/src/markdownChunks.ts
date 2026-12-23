@@ -25,14 +25,10 @@ const LIST_ITEM = /^( {0,3}(?:[-*+]|\d{1,9}[.)]))([ \t]+|(?=\r?$))/;
 // Further markers on an item's first line open nested items that start on the same line.
 const NESTED_LIST_MARKER = /([-*+]|\d{1,9}[.)])([ \t]+|(?=\r?$))/gy;
 const BLOCK_QUOTE = /^ {0,3}>/;
-const DISPLAY_MATH_OPEN = /^ {0,3}\$\$/;
-// Only as many `$` close this, but the scan below takes the first `$$`.
-const LONG_MATH_OPEN = /^ {0,3}\${3}/;
+const DISPLAY_MATH_OPEN = /^ {0,3}(\${2,})/;
 const BRACKET_MATH_OPEN = /^ {0,3}\\\[[ \t]*\r?$/;
 // A bare quoted `$$` that closes display math leaves no paragraph for the next line to continue.
 const QUOTED_MATH_FENCE = /^ {0,3}\$\$[ \t]*\r?$/;
-// An unescaped `$$` ending the line closes display math; an escaped `\$$` does not.
-const DISPLAY_MATH_CLOSE = /(?:^|[^\\$]|\\\$)(?:\\\\)*\$\$[ \t]*\r?$/;
 // `$$x$$ text` is a paragraph that starts with inline math, not a display math block.
 const INLINE_MATH_LINE = /^ {0,3}(\${2,})[^$\r\n].*?(?<!\$)\1(?!\$)(?=[ \t]*[^ \t\r\n])/;
 // Text after the closing `$$` makes the preview render the lines since `$$` as a paragraph, not display math.
@@ -218,9 +214,29 @@ function opensNonParagraph(text: string, math: boolean): boolean {
   );
 }
 
+/** Classifies the first unescaped `$` run of at least `minDollars` on `text`. */
+function dollarMathCloseKind(text: string, minDollars: number): "close" | "trailing" | "none" {
+  if (!text.includes("$")) return "none";
+  let slashes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    const escaped = slashes % 2 === 1;
+    slashes = ch === "\\" ? slashes + 1 : 0;
+    if (ch !== "$" || escaped) continue;
+    let run = 1;
+    while (text[i + run] === "$") run++;
+    if (run >= minDollars) {
+      return BLANK_LINE.test(text.slice(i + run)) ? "close" : "trailing";
+    }
+    i += run - 1;
+  }
+  return "none";
+}
+
 /** Null means the block ends on this line. Undefined means no block opens. */
 function blockCloser(line: string, math: boolean): ((line: string) => boolean) | null | undefined {
-  if (!CLOSER_MARKERS.has(markerAfterIndent(line))) return undefined;
+  const marker = markerAfterIndent(line);
+  if (!CLOSER_MARKERS.has(marker)) return undefined;
   const fence = FENCE_OPEN.exec(line)?.[1];
   if (fence) {
     return (next) => {
@@ -235,6 +251,16 @@ function blockCloser(line: string, math: boolean): ((line: string) => boolean) |
         BLANK_LINE.test(next.slice(match[0].length))
       );
     };
+  }
+  if (math && marker === "$") {
+    const opener = DISPLAY_MATH_OPEN.exec(line);
+    if (opener) {
+      const minDollars = opener[1]!.length;
+      return dollarMathCloseKind(line.slice(opener[0].length), minDollars) !== "none"
+        ? null
+        : (next) => dollarMathCloseKind(next, minDollars) !== "none";
+    }
+    return undefined;
   }
   for (const [open, close] of spanningBlocks(math)) {
     const opener = open.exec(line)?.[0];
@@ -1191,7 +1217,9 @@ function splitMarkdownBlocks(
   let quotedMath = false;
   // Quote depth of the bare `$$` that opened display math, or -1 after a `$$` line this scan cannot pair.
   let quotedMathDepth = 0;
-  let openedDollarMath = false;
+  let openedDollarCount = 0;
+  // Content column of the list item that owns the open display math block, or 0 outside lists.
+  let mathListIndent = 0;
   // Set once the renderer may disagree about which `$$` is open; no later math then ends a block.
   let mathOutOfSync = false;
   let definitionChars = 0;
@@ -1402,6 +1430,8 @@ function splitMarkdownBlocks(
     if (closes && blockIndent && !blank && indent < blockIndent) {
       closes = null;
       displayMathStart = -1;
+      openedDollarCount = 0;
+      mathListIndent = 0;
       blockIndent = 0;
       afterHeading = true;
       resetFlow(lineIndex);
@@ -1439,10 +1469,15 @@ function splitMarkdownBlocks(
     if (closes !== null) {
       // After a blank line the lines are separate blocks (code, lists), not one paragraph.
       if (blank) displayMathStart = -1;
+      if (mathListIndent > 0 && !blank && indent < mathListIndent) {
+        openedStandaloneBlock = false;
+        mathOutOfSync = true;
+        mathListIndent = 0;
+      }
       if (closes(continued)) {
         if (
-          openedDollarMath &&
-          (INLINE_MATH_CLOSE.test(continued) || !DISPLAY_MATH_CLOSE.test(continued))
+          openedDollarCount > 0 &&
+          dollarMathCloseKind(continued, openedDollarCount) !== "close"
         ) {
           openedStandaloneBlock = false;
           mathOutOfSync = true;
@@ -1459,6 +1494,8 @@ function splitMarkdownBlocks(
         const itemIndent = blockIndent;
         closes = null;
         displayMathStart = -1;
+        openedDollarCount = 0;
+        mathListIndent = 0;
         blockIndent = 0;
         closedBlock = true;
         resetFlow(lineIndex + 1, itemIndent === 0);
@@ -1778,20 +1815,22 @@ function splitMarkdownBlocks(
                 ? closesAtBlankLine
                 : blockCloser(line, math);
           // Mobile's renderer reads `$$` lines as paragraph text, and a one-line `$$x$$` is inline math.
+          const dollarOpener =
+            math && lineMarker === "$" ? DISPLAY_MATH_OPEN.exec(line)?.[1] : undefined;
           const opensDisplayMath: boolean =
             Boolean(closer) &&
             math &&
             mathHtmlBlocks &&
-            (DISPLAY_MATH_OPEN.test(line) || BRACKET_MATH_OPEN.test(line));
-          openedDollarMath = opensDisplayMath && DISPLAY_MATH_OPEN.test(line);
+            (dollarOpener !== undefined || BRACKET_MATH_OPEN.test(line));
+          openedDollarCount = opensDisplayMath && dollarOpener ? dollarOpener.length : 0;
+          mathListIndent = opensDisplayMath && !dedented ? contentColumn : 0;
           if (
-            LONG_MATH_OPEN.test(line) ||
-            // Indented math can belong to a list item and end with it, which this scan does not see.
-            (opensDisplayMath && line.startsWith(" ")) ||
-            (closer === null &&
-              DISPLAY_MATH_OPEN.test(line) &&
-              !DISPLAY_MATH_CLOSE.test(line) &&
-              !INLINE_MATH_LINE.test(line))
+            itemFenceIndent > 0 &&
+            itemFenceIndent <= 3 &&
+            math &&
+            mathHtmlBlocks &&
+            (itemContent[0] === "$" || itemContent[0] === "\\") &&
+            Boolean(blockCloser(itemContent, true))
           ) {
             mathOutOfSync = true;
           }
@@ -1804,7 +1843,7 @@ function splitMarkdownBlocks(
                 TEXT_SPANNING_BLOCKS.some(([open]) => open.test(line))));
           closes = closer ?? null;
           displayMathStart =
-            !indentedCode && !listCloser && closes !== null && DISPLAY_MATH_OPEN.test(line)
+            !indentedCode && !listCloser && closes !== null && dollarOpener !== undefined
               ? lineIndex
               : -1;
           closedBlock = closer === null;
