@@ -243,6 +243,12 @@ const make = Effect.gen(function* () {
       const words = new Set(
         task.split(/[^\w./-]+|\.{2,}/).map((word) => word.replace(/^refs\/heads\/|\.$/g, "")),
       );
+      // The other clone is of `origin`, and may know no other remote.
+      const remotes = (yield* run(["remote"])).stdout.split("\n").filter(Boolean);
+      const elsewhere = remotes.filter((name) => name !== "origin").map((name) => `${name}/`);
+      if ([...words].some((word) => elsewhere.some((prefix) => word.startsWith(prefix)))) {
+        return false;
+      }
       const branches = (yield* driver.listLocalBranchNames(cwd)).filter((name) => words.has(name));
       const revisions = [
         ...branches.map((name) => `refs/heads/${name}`),
@@ -280,11 +286,20 @@ const make = Effect.gen(function* () {
         Effect.map(({ stdout }) => stdout),
         Effect.orElseSucceed(() => ""),
       );
-    const named = listed.split("\n\n").flatMap((entry) => {
-      const cwd = /^worktree (.+)$/m.exec(entry)?.[1];
-      return cwd !== undefined && cwd !== checkout.cwd && withCheckoutPath(task, cwd, "") !== task
-        ? [{ cwd, branch: /^branch refs\/heads\/(.+)$/m.exec(entry)?.[1] ?? null }]
-        : [];
+    // One checkout can lie in another, whose path a path to it starts with.
+    const checkouts = listed
+      .split("\n\n")
+      .flatMap((entry) => {
+        const cwd = /^worktree (.+)$/m.exec(entry)?.[1];
+        const branch = /^branch refs\/heads\/(.+)$/m.exec(entry)?.[1] ?? null;
+        return cwd === undefined ? [] : [{ cwd, branch }];
+      })
+      .toSorted((left, right) => right.cwd.length - left.cwd.length);
+    let rest = task;
+    const named = checkouts.filter(({ cwd }) => {
+      const before = rest;
+      rest = withCheckoutPath(rest, cwd, "");
+      return rest !== before && cwd !== checkout.cwd;
     });
     return named.length === 1 ? named[0]! : checkout;
   });
@@ -422,6 +437,18 @@ const make = Effect.gen(function* () {
         bundle: { ...bundle, branch: delegatedBranch(workId) },
       });
       yield* prepared.commit ?? Effect.void;
+      // Storage cleanup keeps uncommitted work, which these edits are not: the parent has them.
+      yield* driver
+        .execute({
+          operation: "DelegatedWork.prepare",
+          cwd: repoRoot,
+          args: [
+            "config",
+            HandoffGit.copiedEditsConfigKey(delegatedBranch(workId)),
+            bundle.snapshot,
+          ],
+        })
+        .pipe(Effect.ignoreCause({ log: true }));
       // The bundle brings the parent's commits only. A diff against a stale `origin/main` would
       // show the work of others as the parent's.
       yield* driver.resolvePrimaryRemoteName(repoRoot).pipe(

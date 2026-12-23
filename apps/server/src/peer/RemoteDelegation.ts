@@ -1686,7 +1686,7 @@ const make = Effect.gen(function* () {
     // through the first commit so late followers (including after restart) can reuse it.
     const { environmentId, threadId } = remote;
     const { runId, status } = resultRun;
-    if (status === "failed" && remote.returnBranch !== undefined)
+    if (status === "failed")
       failedThere.set(environmentId, DateTime.toEpochMillis(yield* DateTime.now));
     yield* resultLocks.withLock(
       canonicalJsonDigest([parentThreadId, environmentId, threadId, runId]),

@@ -277,6 +277,15 @@ const layerOrchestration = (
   );
 };
 
+/** The snapshot storage cleanup compares a delegated checkout with. */
+const copiedEdits = (checkout: string) =>
+  git(checkout, ["branch", "--show-current"]).pipe(
+    Effect.flatMap((branch) =>
+      git(checkout, ["config", HandoffGit.copiedEditsConfigKey(branch.trim())]),
+    ),
+    Effect.map((snapshot) => snapshot.trim()),
+  );
+
 /** The box: its real tools on a real /mcp, with uploads, on its own repo. */
 const serveBox = (
   boxRepo: string,
@@ -3198,6 +3207,8 @@ it.effect("Auto sends a review to the idle box in a copy of its parent's checkou
       expect(yield* review("Review origin/main...refs/heads/t3/other.")).toBeNull();
       expect(yield* review(`Review commit ${other}.`)).toBeNull();
       expect(yield* review(`Check it against ${laptopRepo}/notes/plan.md.`)).toBeNull();
+      yield* git(laptopRepo, ["remote", "add", "upstream", path.join(root, "seed")]);
+      expect(yield* review("Review upstream/main...HEAD.")).toBeNull();
       expect((yield* b.orchestrator.getShellSnapshot()).threads).toEqual([]);
 
       yield* fileSystem.writeFileString(path.join(laptopRepo, "app.ts"), "// edited\n");
@@ -3216,6 +3227,9 @@ it.effect("Auto sends a review to the idle box in a copy of its parent's checkou
       expect((yield* git(checkout, ["rev-parse", "HEAD"])).trim()).toBe(parentTip);
       expect(yield* git(checkout, ["status", "--porcelain"])).toBe(" M app.ts\n?? draft.ts\n");
       expect(placed.remoteChild).not.toHaveProperty("returnBranch");
+      expect(
+        (yield* git(checkout, ["diff", "--stat", `HEAD`, yield* copiedEdits(checkout)])).trim(),
+      ).toContain("2 files changed");
       expect(yield* git(checkout, ["log", "-1", "--format=%s", "origin/main"])).toBe(
         "others: pushed\n",
       );
