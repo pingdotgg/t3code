@@ -15,6 +15,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { hasRightToLeftLetter } from "@t3tools/shared/textDirection";
 import { mSource, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { parseInlineMarkdownPieces, type RichTextMark } from "./composerEditor/richText.ts";
@@ -197,6 +198,13 @@ export function secretRequestReasonSpans(reason: string | ReasonParts) {
   const text = before + (link ? "\uFFFC" : "") + after;
   const at = before.length;
   const spans: SecretRequestReasonSpan[] = [];
+  // Most reasons have no markup, so they skip the URL scan and the parse.
+  if (!/[*_`]/.test(text)) {
+    if (before) spans.push({ start: 0, text: before, marks: [], link: null });
+    if (link) spans.push({ start: at, text: link.host, marks: [], link });
+    if (after) spans.push({ start: at + 1, text: after, marks: [], link: null });
+    return spans;
+  }
   // A URL still shown as text may itself contain Markdown delimiters. Mask its UTF-16
   // units for parsing only, then take the visible text from the original offsets.
   // Keep strikethrough literal so no part of a secret instruction is obscured.
@@ -225,10 +233,16 @@ const WORD_START = /(?<=\s)(?=\S)|(?=[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}])
 /**
  * The reason as lines of words of spans, for a renderer that cannot style part of a label and
  * lays out each word itself. A line in one style stays whole, so its label wraps it.
+ * Plain text when one label can show it all: a reason without styles, or one with right-to-left
+ * text, whose words only the platform's own text layout puts in reading order.
  */
 export function secretRequestReasonLines(reason: string) {
+  const reasonSpans = secretRequestReasonSpans(reason);
+  if (reasonSpans.every((span) => span.marks.length === 0) || hasRightToLeftLetter(reason)) {
+    return reasonSpans.map((span) => span.text).join("");
+  }
   const lines: { start: number; spans: SecretRequestReasonSpan[] }[] = [{ start: 0, spans: [] }];
-  for (const span of secretRequestReasonSpans(reason)) {
+  for (const span of reasonSpans) {
     let start = span.start;
     for (const [index, text] of span.text.split("\n").entries()) {
       if (index > 0) lines.push({ start, spans: [] });

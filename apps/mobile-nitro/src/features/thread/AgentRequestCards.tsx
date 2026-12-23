@@ -222,6 +222,7 @@ function PendingSecretRequest(props: {
   const privacyLabel = secretRequestPrivacyLabel(item, m);
   const privacyNote = secretRequestPrivacyNote(item, m);
   const link = secretRequestLink(item);
+  const reason = secretRequestReasonLines(item.reason.replaceAll("\r\n", "\n"));
 
   const send = async (reply: SecretRequestReply) => {
     const input = secretRequestAnswerInput(item, reply);
@@ -314,38 +315,40 @@ function PendingSecretRequest(props: {
   return (
     <Card>
       <View layout={{ gap: 4 }}>
-        <RequestTitle title={item.label} singleLine />
-        {item.reason.trim() ? (
+        <RequestTitle
+          title={item.label}
+          detail={typeof reason === "string" ? reason : undefined}
+          singleLine
+        />
+        {typeof reason !== "string" ? (
           <View>
-            {secretRequestReasonLines(item.reason.replaceAll("\r\n", "\n")).map(
-              ({ start: line, words }) => (
-                <View key={line} layout={{ flexDirection: "row", flexWrap: "wrap", minHeight: 20 }}>
-                  {words.map((word) => (
-                    <View key={word[0]?.start} layout={{ flexDirection: "row", flexWrap: "wrap" }}>
-                      {word.map(({ start, text, marks }) => (
-                        <Text
-                          key={start}
-                          fontSize={14}
-                          lineHeight={20}
-                          // Nitro labels have no italic, so medium weight carries that emphasis.
-                          fontWeight={
-                            marks.includes("bold")
-                              ? "bold"
-                              : marks.includes("italic")
-                                ? "medium"
-                                : "regular"
-                          }
-                          font={marks.includes("code") ? monoFont : undefined}
-                          color={marks.includes("code") ? theme.foreground : theme.muted}
-                        >
-                          {text}
-                        </Text>
-                      ))}
-                    </View>
-                  ))}
-                </View>
-              ),
-            )}
+            {reason.map(({ start: line, words }) => (
+              <View key={line} layout={{ flexDirection: "row", flexWrap: "wrap", minHeight: 20 }}>
+                {words.map((word) => (
+                  <View key={word[0]?.start} layout={{ flexDirection: "row", flexWrap: "wrap" }}>
+                    {word.map(({ start, text, marks }) => (
+                      <Text
+                        key={start}
+                        fontSize={14}
+                        lineHeight={20}
+                        // Nitro labels have no italic, so medium weight carries that emphasis.
+                        fontWeight={
+                          marks.includes("bold")
+                            ? "bold"
+                            : marks.includes("italic")
+                              ? "medium"
+                              : "regular"
+                        }
+                        font={marks.includes("code") ? monoFont : undefined}
+                        color={marks.includes("code") ? theme.foreground : theme.muted}
+                      >
+                        {text}
+                      </Text>
+                    ))}
+                  </View>
+                ))}
+              </View>
+            ))}
           </View>
         ) : null}
       </View>

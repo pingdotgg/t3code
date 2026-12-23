@@ -211,10 +211,17 @@ describe("secretRequestReasonSpans", () => {
 describe("secretRequestReasonLines", () => {
   it("keeps every character and each style across words and lines", () => {
     const lines = secretRequestReasonLines("Open **the\nSettings**.\n\n请复制 `KEY`。");
+    if (typeof lines === "string") throw new Error("expected styled lines");
     expect(
       lines.map(({ words }) => words.map((word) => word.map((span) => span.text).join(""))),
     ).toEqual([["Open ", "the"], ["Settings."], [""], ["请", "复", "制 ", "KEY。"]]);
     expect(lines[1]!.words[0]!.map((span) => span.marks)).toEqual([["bold"], []]);
+  });
+
+  it("keeps right-to-left text whole, so its words stay in reading order", () => {
+    expect(secretRequestReasonLines("פתח את **ההגדרות** והעתק את `API_KEY`")).toBe(
+      "פתח את ההגדרות והעתק את API_KEY",
+    );
   });
 });
 
