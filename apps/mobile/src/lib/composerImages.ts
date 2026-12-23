@@ -379,9 +379,13 @@ export async function removeDocumentPickerCacheFiles(uris: ReadonlyArray<string>
   }
 }
 
+/** The route, and its limit with it, can change while a picker is open. */
+export type LimitForArrival = (largestBytes: number) => Promise<number | undefined>;
+
 export async function pickComposerFiles(input: {
   readonly existingCount: number;
   readonly maxBytes?: number;
+  readonly limitForArrival?: LimitForArrival;
   readonly acceptSelection?: () => boolean;
   readonly resizeImages?: boolean;
 }): Promise<{
@@ -423,7 +427,11 @@ export async function pickComposerFiles(input: {
       return { files: [], error: null };
     }
 
-    const maxBytes = input.maxBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES;
+    const largestBytes = Math.max(...result.assets.map((asset) => asset.size ?? 0));
+    const maxBytes =
+      (await input.limitForArrival?.(largestBytes)) ??
+      input.maxBytes ??
+      PROVIDER_SEND_TURN_MAX_FILE_BYTES;
     const attachments: DraftComposerAttachment[] = [];
     let error: string | null = null;
     let exceededAttachmentLimit = false;
@@ -532,6 +540,7 @@ export async function pickComposerMedia(input: {
   readonly source?: ComposerMediaSource;
   readonly existingCount: number;
   readonly maxVideoBytes?: number;
+  readonly limitForArrival?: LimitForArrival;
   readonly acceptSelection?: () => boolean;
   readonly resizeImages?: boolean;
 }): Promise<{
@@ -583,10 +592,13 @@ export async function pickComposerMedia(input: {
   if (!result || result.canceled) return { attachments: [], error: null };
   try {
     if (input.acceptSelection?.() === false) return { attachments: [], error: null };
+    const videoBytes = result.assets.map(({ type, fileSize }) =>
+      type === "video" ? (fileSize ?? 0) : 0,
+    );
     return await prepareComposerMedia(
       result.assets,
       remainingSlots,
-      input.maxVideoBytes,
+      (await input.limitForArrival?.(Math.max(...videoBytes))) ?? input.maxVideoBytes,
       input.resizeImages,
     );
   } finally {

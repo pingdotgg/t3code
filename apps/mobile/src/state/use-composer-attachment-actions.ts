@@ -8,6 +8,7 @@ import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/at
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
 import { imageMimeType } from "@t3tools/shared/image";
 import type { ComposerTextPaste } from "../components/ComposerEditor";
+import { uploadLimitForArrival } from "../lib/attachmentUpload";
 import {
   convertPastedFilesToAttachments,
   convertPastedImagesToAttachments,
@@ -43,6 +44,10 @@ export function useComposerAttachmentActions(props: {
   const m = useMessages();
   const reservedNames = useRef(new Map<string, Set<string>>());
   const capabilities = props.serverConfig?.environment.capabilities;
+  const limitForArrival = async (largestBytes: number) =>
+    props.serverConfig
+      ? uploadLimitForArrival(props.serverConfig.environment.environmentId, largestBytes)
+      : undefined;
   const readEdit = () =>
     props.queuedEditThreadKey ? getQueuedRunEdit(props.queuedEditThreadKey) : null;
   const countAfterSelection = (key: string, insertion: ComposerDraftInsertion) => {
@@ -105,6 +110,7 @@ export function useComposerAttachmentActions(props: {
         existingCount: countAfterSelection(key, insertion),
         source,
         maxVideoBytes: capabilities?.fileAttachments?.maxUploadBytes,
+        limitForArrival,
         resizeImages: await loadResizeImageAttachments(),
       });
       report(
@@ -130,6 +136,7 @@ export function useComposerAttachmentActions(props: {
       const result = await pickComposerFiles({
         existingCount: countAfterSelection(key, insertion),
         maxBytes,
+        limitForArrival,
         resizeImages: await loadResizeImageAttachments(),
       });
       report(

@@ -9,6 +9,7 @@ import {
   convertPastedImagesToAttachments,
   type ComposerMediaSource,
 } from "../../lib/composerImages";
+import { uploadLimitForArrival } from "../../lib/attachmentUpload";
 import { loadResizeImageAttachments } from "../../state/preferences";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type UserInputQuestion } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -150,6 +151,7 @@ export function QuestionAttachments(props: {
         key,
         kind,
         maxUploadBytes: capabilities?.fileAttachments?.maxUploadBytes,
+        limitForArrival: (largestBytes) => uploadLimitForArrival(environmentId, largestBytes),
         resizeImages: await loadResizeImageAttachments(),
         isActive: () => scope.active,
         append: (attachments) => append(key, attachments),

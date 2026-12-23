@@ -6,6 +6,7 @@ import {
   type AttachmentCreateUploadUrlResult,
   type AttachmentDeleteInput,
   type EnvironmentId,
+  type ServerConfig,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -13,7 +14,8 @@ import * as Exit from "effect/Exit";
 import { GENERIC_MIME_TYPES, imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
-import type { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as Stream from "effect/Stream";
+import { AtomRegistry, type AsyncResult, type Atom } from "effect/reactivity";
 
 import { ConnectionTransientError } from "../connection/model.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
@@ -233,6 +235,26 @@ export function directFileAttachmentUploadBytes(
   return directRoute
     ? Math.min(advertisedMaxUploadBytes, PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES)
     : clampFileAttachmentUploadBytes(advertisedMaxUploadBytes);
+}
+
+/**
+ * Android drops the socket while a picker or another app covers this one. A file over the usual
+ * cap waits a moment for the route to come back, because only the route says if it may be attached.
+ */
+export async function awaitUploadRoute(
+  registry: AtomRegistry.AtomRegistry,
+  /** `initialConfigValueAtom`: null until a connection is live. */
+  sessionConfigAtom: Atom.Atom<ServerConfig | null>,
+  largestBytes: number,
+): Promise<void> {
+  if (largestBytes <= PROVIDER_SEND_TURN_MAX_FILE_BYTES) return;
+  await Effect.runPromise(
+    AtomRegistry.toStream(registry, sessionConfigAtom).pipe(
+      Stream.filter((config) => config !== null),
+      Stream.runHead,
+      Effect.timeoutOption("10 seconds"),
+    ),
+  );
 }
 
 const megabyteFormats = new Map<string | undefined, Intl.NumberFormat>();

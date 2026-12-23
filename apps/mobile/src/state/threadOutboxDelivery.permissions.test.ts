@@ -76,7 +76,10 @@ vi.mock("./session", async () => {
   const sessionHasScope = (granted: boolean, scope: string) =>
     granted && scope === AuthOrchestrationOperateScope;
   return {
-    environmentSession: { sessionStateAtom },
+    environmentSession: {
+      sessionStateAtom,
+      initialConfigValueAtom: Atom.family((_id: string) => Atom.make({})),
+    },
     sessionHasScope,
     readEnvironmentScope: (environmentId: string, scope: string) =>
       sessionHasScope(appAtomRegistry.get(sessionStateAtom(environmentId)), scope),

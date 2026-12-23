@@ -7,6 +7,7 @@ import {
   createAttachmentUploadRegistry,
 } from "@t3tools/client-runtime/state/attachment-uploads";
 import {
+  awaitUploadRoute,
   clampFileAttachmentUploadBytes,
   createAttachmentEnvironmentAtoms,
   deletePendingAttachmentUpload,
@@ -152,6 +153,20 @@ function canUpload(attachment: DraftAttachment, config: UploadConfig): boolean {
     capabilities.fileAttachments !== undefined &&
     attachment.sizeBytes <= capabilities.fileAttachments.maxUploadBytes
   );
+}
+
+/** The limit for files that just arrived; the route can change while a picker is open. */
+async function uploadLimitForArrival(
+  environmentId: EnvironmentId,
+  files: ReadonlyArray<PickedAttachment>,
+): Promise<number | undefined> {
+  await awaitUploadRoute(
+    appAtomRegistry,
+    environmentSession.initialConfigValueAtom(environmentId),
+    Math.max(0, ...files.map(({ sizeBytes }) => sizeBytes)),
+  );
+  return appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId))?.environment
+    .capabilities.fileAttachments?.maxUploadBytes;
 }
 
 function imageMimeType(attachment: DraftAttachment) {
@@ -302,8 +317,8 @@ const uploadRequestsAtom = Atom.make((get) => {
   const disconnected = new Set<EnvironmentId>();
   const drafts = [...Object.values(get(draftsAtom)), ...get(unsentAttachmentsAtom)];
   const requests = drafts.flatMap(({ environmentId, attachments }): UploadRequest[] => {
-    // The session and prepared connection outlive a dropped socket (Android closes it while a
-    // system picker covers the app), and an upload started before the reconnect fails to mint.
+    // The session outlives a dropped socket (Android closes it while a system picker covers the
+    // app), and an upload started before the reconnect fails to mint.
     const config = get(serverEnvironment.configValueAtom(environmentId));
     const connected =
       config !== null &&
@@ -312,7 +327,7 @@ const uploadRequestsAtom = Atom.make((get) => {
         get(environmentSession.sessionStateAtom(environmentId)),
         AuthOrchestrationOperateScope,
       ) &&
-      Option.isSome(get(environmentSession.preparedConnectionValueAtom(environmentId)));
+      get(environmentSession.initialConfigValueAtom(environmentId)) !== null;
     if (!connected) disconnected.add(environmentId);
     return attachments
       .filter((attachment) => !connected || canUpload(attachment, config))
@@ -508,13 +523,16 @@ export async function uploadAttachmentsForSend(
   | { readonly _tag: "Failed"; readonly message: string; readonly temporary: boolean }
 > {
   if (attachments.length === 0) return { _tag: "Ready", references: [] };
-  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
-  const unsupported = attachments.find((attachment) => !canUpload(attachment, config));
-  if (unsupported !== undefined) {
+  const refuseUnsupported = () => {
+    const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
+    const unsupported = attachments.find((attachment) => !canUpload(attachment, config));
+    if (unsupported === undefined) return null;
     const limit = config?.environment.capabilities.fileAttachments?.maxUploadBytes;
     return {
-      _tag: "Failed",
-      temporary: false,
+      _tag: "Failed" as const,
+      // Between routes the limit is the smallest one, and the next route can allow more.
+      temporary:
+        appAtomRegistry.get(environmentSession.initialConfigValueAtom(environmentId)) === null,
       message:
         unsupported.kind === "image"
           ? mNow(msg("This server does not support image uploads."))
@@ -522,8 +540,10 @@ export async function uploadAttachmentsForSend(
             ? mNow(msg("This server does not support file attachments."))
             : fileAttachmentTooLargeMessage(unsupported.name, limit, mNow),
     };
-  }
-  return Effect.runPromise(
+  };
+  const refused = refuseUnsupported();
+  if (refused !== null) return refused;
+  const uploaded = await Effect.runPromise(
     Effect.forEach(
       attachments,
       (attachment) =>
@@ -545,6 +565,8 @@ export async function uploadAttachmentsForSend(
     ),
     { signal },
   );
+  // The route can change while the send waits for its uploads.
+  return uploaded._tag === "Ready" ? (refuseUnsupported() ?? uploaded) : uploaded;
 }
 
 let picker: T3UIKit | undefined;
@@ -892,10 +914,12 @@ async function importPickedAttachments(
     );
     return;
   }
+  const fileLimit =
+    (await uploadLimitForArrival(environmentId, result.attachments)) ??
+    PROVIDER_SEND_TURN_MAX_FILE_BYTES;
   if (!isCurrent()) return discardAttachmentFiles(result.attachments);
   const current = readDraftAttachments(key);
   const available = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - current.length - input.readExistingCount();
-  const fileLimit = maxUploadBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES;
   const problems = result.failedNames.map((name) => mNow(msg`Could not read '${{ name }}'.`));
   const accepted: DraftAttachment[] = [];
   const rejected: PickedAttachment[] = [];
@@ -946,7 +970,6 @@ async function importSharedAttachments(
   }
   const config = appAtomRegistry.get(serverEnvironment.configValueAtom(input.environmentId));
   const maxUploadBytes = config?.environment.capabilities.fileAttachments?.maxUploadBytes;
-  const fileLimit = maxUploadBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES;
   const warnings: string[] = [];
   if (input.fileURLs.length > remaining) {
     warnings.push(mNow(ATTACHMENT_LIMIT_MESSAGE));
@@ -956,7 +979,7 @@ async function importSharedAttachments(
   try {
     result = await picker.importAttachmentFiles(
       input.fileURLs.slice(0, remaining),
-      pickerOptions(remaining, fileLimit),
+      pickerOptions(remaining, maxUploadBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES),
     );
   } catch {
     if (!isCurrent()) return { addedCount: 0, warnings: [] };
@@ -965,6 +988,9 @@ async function importSharedAttachments(
       warnings: [...warnings, mNow(msg("Could not import shared content."))],
     };
   }
+  const fileLimit =
+    (await uploadLimitForArrival(input.environmentId, result.attachments)) ??
+    PROVIDER_SEND_TURN_MAX_FILE_BYTES;
   if (!isCurrent()) {
     discardAttachmentFiles(result.attachments);
     return { addedCount: 0, warnings: [] };

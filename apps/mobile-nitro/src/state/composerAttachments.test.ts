@@ -71,6 +71,7 @@ vi.mock("./environments.ts", () => ({
 vi.mock("./server.ts", () => ({
   environmentSession: {
     sessionStateAtom: () => Atom.make({ scopes: [AuthOrchestrationOperateScope] }),
+    initialConfigValueAtom: () => Atom.make({}),
     preparedConnectionValueAtom: () => Atom.make(Option.some({ httpBaseUrl: "http://host" })),
   },
   readEnvironmentScope: () => true,

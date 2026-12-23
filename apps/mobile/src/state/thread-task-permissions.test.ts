@@ -115,6 +115,8 @@ vi.mock("../lib/clock", () => ({ useNowMinuteMs: () => 0 }));
 vi.mock("../lib/attachmentUpload", async () => {
   const { Effect } = await import("effect");
   return {
+    attachmentRouteRefusal: () => null,
+    uploadLimitForArrival: async () => undefined,
     prepareTurnAttachments: vi.fn(
       (input: { readonly attachments: ReadonlyArray<{ readonly id: string }> }) =>
         Effect.succeed({

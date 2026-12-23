@@ -97,7 +97,9 @@ export interface ShareImportDeps {
     share: IncomingShareDraft,
     environmentId: string,
     m: M,
-  ) => ReturnType<typeof selectIncomingShareAttachmentsForServer>;
+  ) =>
+    | ReturnType<typeof selectIncomingShareAttachmentsForServer>
+    | Promise<ReturnType<typeof selectIncomingShareAttachmentsForServer>>;
   /** Sweeps files no draft retained; the sweep re-checks ownership. */
   readonly releaseUnusedAttachments: (attachments: ReadonlyArray<DraftComposerAttachment>) => void;
   readonly onWarnings: (warnings: ReadonlyArray<string>) => void;
@@ -214,7 +216,8 @@ export function makeIncomingShareImports(deps: ShareImportDeps) {
       advance(entry, "reserved");
       const share = deps.getShare(shareId);
       if (!share) throw new Error(m(msg("The shared content is no longer in the inbox.")));
-      const selected = deps.selectAttachments(share, destination.environmentId, m);
+      const selected = await deps.selectAttachments(share, destination.environmentId, m);
+      if (stopped()) return;
       if (selected.status === "pending") {
         throw new Error(m(msg("Server attachment support is still loading.")));
       }

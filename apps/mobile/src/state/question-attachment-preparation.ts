@@ -1,6 +1,7 @@
 import {
   pickComposerFiles,
   pickComposerMedia,
+  type LimitForArrival,
   type ComposerMediaSource,
   type DraftComposerAttachment,
 } from "../lib/composerImages";
@@ -101,6 +102,7 @@ export async function pickQuestionAttachments(
     readonly key: string;
     readonly kind: ComposerMediaSource | "files";
     readonly maxUploadBytes?: number | undefined;
+    readonly limitForArrival?: LimitForArrival;
     readonly resizeImages?: boolean;
   },
 ): Promise<{ error: string | null; rejected: number }> {
@@ -113,6 +115,7 @@ export async function pickQuestionAttachments(
         ? await pickComposerFiles({
             existingCount,
             maxBytes: input.maxUploadBytes,
+            limitForArrival: input.limitForArrival,
             acceptSelection,
             resizeImages: input.resizeImages,
           })
@@ -120,6 +123,7 @@ export async function pickQuestionAttachments(
             existingCount,
             source: input.kind,
             maxVideoBytes: input.maxUploadBytes,
+            limitForArrival: input.limitForArrival,
             acceptSelection,
             resizeImages: input.resizeImages,
           });

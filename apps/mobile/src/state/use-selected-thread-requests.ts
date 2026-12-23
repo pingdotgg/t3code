@@ -12,6 +12,7 @@ import {
   moveQuestionAttachmentsToThread,
   resolveQuestionImagePreparations,
 } from "./question-attachment-preparation";
+import { attachmentRouteRefusal } from "../lib/attachmentUpload";
 import { scopedThreadKey } from "../lib/scopedEntities";
 import {
   clearComposerDraft,
@@ -441,6 +442,11 @@ export function useSelectedThreadRequests() {
       if ((appAtomRegistry.get(questionAttachmentPreparationAtom)[key] ?? 0) > 0) return;
       const attachments = appAtomRegistry.get(composerDraftsAtom)[key]?.attachments ?? [];
       if (attachments.length === 0) continue;
+      const refusal = attachmentRouteRefusal(selectedThreadShell.environmentId, attachments, m);
+      if (refusal !== null) {
+        Dialog.alert(m(msg("Attachments are not ready")), refusal);
+        return;
+      }
       if (
         attachments.some(
           (attachment) =>

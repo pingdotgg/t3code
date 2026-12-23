@@ -1009,15 +1009,18 @@ export async function writeAgentMcpServerOff<A>(
   }
 }
 
+/** `session` is what the live connection reported; `config` can still be the last route's. */
 function withRouteFileUploadBytes(
   config: ServerConfig,
+  session: ServerConfig | null,
   connection: PreparedConnection | null,
 ): ServerConfig {
   const advertised = config.environment.capabilities.fileAttachments;
   if (advertised === undefined) return config;
+  const current = session?.environment.capabilities.fileAttachments;
   const maxUploadBytes = directFileAttachmentUploadBytes(
-    advertised.maxUploadBytes,
-    isDirectUploadConnection(connection, advertised.tailscalePeer),
+    current?.maxUploadBytes ?? advertised.maxUploadBytes,
+    current !== undefined && isDirectUploadConnection(connection, current.tailscalePeer),
   );
   if (maxUploadBytes === advertised.maxUploadBytes) return config;
   const fileAttachments = { ...advertised, maxUploadBytes };
@@ -1147,18 +1150,16 @@ export function createServerEnvironmentAtoms<R, E>(
     }
     const resolve = makeServerConfigValueResolver();
     const connectionAtom = options.fileUploadConnectionAtom?.(environmentId);
-    let connection: PreparedConnection | null = null;
     return Atom.make((get): ServerConfig | null => {
+      const session = get(options.initialConfigValueAtom(environmentId));
       const config = resolve(
         AsyncResult.getOrElse(get(configProjection({ environmentId, input: {} })), () => null),
-        get(options.initialConfigValueAtom(environmentId)),
+        session,
         get(fetchedWorkspaceSnapshotsAtom(environmentId)),
       );
       if (connectionAtom === undefined) return config;
-      // A dropped socket clears its connection while the phase still reads connected, so the last
-      // route stands until the next one is known. Otherwise a large upload would be let go.
-      connection = Option.getOrElse(get(connectionAtom), () => connection);
-      return config === null ? null : withRouteFileUploadBytes(config, connection);
+      const connection = Option.getOrNull(get(connectionAtom));
+      return config === null ? null : withRouteFileUploadBytes(config, session, connection);
     }).pipe(Atom.withLabel(`environment-data:server:config:${environmentId}`));
   });
   const updateStateValueAtom = Atom.family((environmentId: EnvironmentId) =>

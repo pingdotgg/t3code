@@ -36,6 +36,7 @@ import { liveNewTaskFlowKeys, newTaskFlowKey } from "../threads/new-task-flow-st
 import { appAtomRegistry } from "../../state/atom-registry";
 import { loadResizeImageAttachments } from "../../state/preferences";
 import { serverEnvironment } from "../../state/server";
+import { uploadLimitForArrival } from "../../lib/attachmentUpload";
 import {
   getComposerDraftSnapshot,
   mergeComposerDraftContent,
@@ -363,16 +364,21 @@ export const incomingShareImports = makeIncomingShareImports({
   readDraft: getComposerDraftSnapshot,
   undoMerge: undoComposerDraftMerge,
   mergeIntoDraft: mergeComposerDraftContent,
-  selectAttachments: (share, environmentId, m) =>
-    selectIncomingShareAttachmentsForServer(
+  selectAttachments: async (share, target, m) => {
+    const environmentId = EnvironmentId.make(target);
+    // A share can open the app before it has connected.
+    const fileBytes = share.attachments.map(({ type, sizeBytes }) =>
+      type === "file" ? sizeBytes : 0,
+    );
+    await uploadLimitForArrival(environmentId, Math.max(0, ...fileBytes));
+    return selectIncomingShareAttachmentsForServer(
       {
         attachments: share.attachments,
-        serverConfig: appAtomRegistry.get(
-          serverEnvironment.configValueAtom(EnvironmentId.make(environmentId)),
-        ),
+        serverConfig: appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)),
       },
       m,
-    ),
+    );
+  },
   releaseUnusedAttachments: scheduleUnusedComposerAttachmentCleanup,
   onWarnings: async (warnings) => {
     const m = await getMessages();

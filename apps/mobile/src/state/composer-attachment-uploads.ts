@@ -181,8 +181,11 @@ const recordQueuedAttachmentUpload = Effect.fn("ComposerAttachments.recordQueued
 // operate scope re-syncs the queue.
 const composerAttachmentUploadRequestsAtom = Atom.make((get) => {
   const environments = get(workspaceConnections.environmentsAtom);
+  // A dropped connection loses its route a moment before its state says so.
   const connected = environments.filter(
-    (environment) => environment.connectionState === "connected",
+    ({ environmentId, connectionState }) =>
+      connectionState === "connected" &&
+      get(environmentSession.initialConfigValueAtom(environmentId)) !== null,
   );
   const operableEnvironmentIds = new Set<EnvironmentId>();
   for (const { environmentId } of connected) {
@@ -198,7 +201,10 @@ const composerAttachmentUploadRequestsAtom = Atom.make((get) => {
   // A switched off environment is "available" and stops its uploads.
   const disconnected = new Set(
     environments
-      .filter(({ connectionState }) => !["connected", "available"].includes(connectionState))
+      .filter(
+        (environment) =>
+          environment.connectionState !== "available" && !connected.includes(environment),
+      )
       .map((environment) => environment.environmentId),
   );
   const requests = composerAttachmentUploadRequests({
