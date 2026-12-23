@@ -551,6 +551,8 @@ export const makeSessionTreeFake = Effect.fn("FakePi.makeSessionTreeFake")(funct
   readonly leafIdFor?: (file: string, entries: ReadonlyArray<FakePiSessionEntry>) => string | null;
   readonly hangSwitch?: Deferred.Deferred<void>;
   readonly persistFork?: boolean;
+  /** Fails `get_entries` without `since`, as Pi's response for a long session exceeds the RPC record limit. */
+  readonly oversizedFullListing?: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const sessions = new Map<string, ReadonlyArray<FakePiSessionEntry>>();
@@ -580,6 +582,13 @@ export const makeSessionTreeFake = Effect.fn("FakePi.makeSessionTreeFake")(funct
         const leafId = options.leafIdFor
           ? options.leafIdFor(liveFile, entries)
           : (entries.at(-1)?.id ?? null);
+        if (typeof req.since === "string") {
+          const i = entries.findIndex(({ id }) => id === req.since);
+          if (i === -1) return { ...res, success: false, error: `Entry not found: ${req.since}` };
+          return { ...res, data: { entries: entries.slice(i + 1), leafId } };
+        }
+        if (options.oversizedFullListing)
+          return { ...res, success: false, error: "response is larger than the limit" };
         return { ...res, data: { entries, leafId } };
       }
       if (req.type === "switch_session") {

@@ -11,7 +11,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
 
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
 import {
   SplitInspector,
   type SplitInspectorConfig,
@@ -47,6 +47,7 @@ type FoldChoices = ReadonlyMap<string, boolean>;
 export function PullRequestDiffScreen() {
   const theme = useTheme();
   const m = useMessages();
+  const locale = useLocale();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["PullRequestDiff"];
   const pullRequest = pullRequestTarget(params);
@@ -74,7 +75,10 @@ export function PullRequestDiffScreen() {
   const shownHeadSha = diff.headSha ?? diffHead.sha;
   const staleDiff = Boolean(shownHeadSha && detail?.headSha && shownHeadSha !== detail.headSha);
   const parsed = withoutTestFiles(diff.parsed, hideTests);
-  const baseData = useMemo(() => getCachedNativeReviewDiffData({ parsedDiff: parsed }), [parsed]);
+  const baseData = useMemo(
+    () => getCachedNativeReviewDiffData({ parsedDiff: parsed, locale, resolve: m }),
+    [parsed, locale, m],
+  );
   const reviewThreads = activity?.reviewThreads;
   const data = useMemo(
     () =>
