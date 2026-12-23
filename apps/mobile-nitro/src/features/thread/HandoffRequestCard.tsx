@@ -112,7 +112,7 @@ export function HandoffRequestCard(props: {
   }
   const icon =
     display.kind === "pending-elsewhere" ? "lock" : display.accepted ? "checkmark" : "minus";
-  return <RequestOutcome icon={icon} label={`${m(TITLE)} · ${display.label}`} />;
+  return <RequestOutcome icon={icon} label={`${m(TITLE)} · ${display.label}`} wrap />;
 }
 
 function PendingHandoffRequest(props: {

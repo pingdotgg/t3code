@@ -1514,7 +1514,7 @@ const make = Effect.gen(function* () {
           yield* setHandoff(threadId, "failed", null, "cancel-by-user", handoff.handoffId);
           return;
         }
-        // Queued before the user accepted: the move waits for that turn too.
+        // Queued by the time the user accepted: the move waits for that turn too.
         if (queued.length > 0) return;
         if (yield* subagentsStillWork(threadId)) {
           const { acceptedAt: _a, projectId: _p, continuationPrompt: _c, ...failed } = handoff;

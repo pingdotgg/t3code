@@ -54,6 +54,7 @@ export function HandoffRequestCard(props: {
     <WorkLogRow
       data-v2-item-type={props.item.type}
       icon={<Icon className="size-3.5 text-icon-muted" aria-hidden />}
+      wrapLabel
       label={
         <>
           {m(TITLE)} · {display.label}

@@ -20,7 +20,7 @@ export type HandoffRequestDisplay =
   | { readonly kind: "answered"; readonly accepted: boolean; readonly label: string };
 
 export function handoffRequestDisplay(
-  item: Pick<HandoffRequestItem, "handoffStatus" | "acceptedLabel">,
+  item: Pick<HandoffRequestItem, "handoffStatus" | "acceptedLabel" | "failure">,
   visibility: "local" | "inherited" | "synthetic",
   resolve: M = mSource,
 ): HandoffRequestDisplay {
@@ -30,6 +30,16 @@ export function handoffRequestDisplay(
         ? { kind: "pending" }
         : { kind: "pending-elsewhere", label: resolve(msg("Waiting in the original thread")) };
     case "accepted":
+      if (item.failure !== undefined) {
+        return {
+          kind: "answered",
+          accepted: false,
+          label:
+            item.acceptedLabel === undefined
+              ? item.failure
+              : `${resolve(msg`Could not move to ${{ machine: item.acceptedLabel }}`)} · ${item.failure}`,
+        };
+      }
       return {
         kind: "answered",
         accepted: true,

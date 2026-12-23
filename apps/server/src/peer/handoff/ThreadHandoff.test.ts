@@ -22,6 +22,7 @@ import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Context from "effect/Context";
 import * as Queue from "effect/Queue";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -1657,7 +1658,7 @@ const acceptWhileTurnRuns = Effect.fnUntraced(function* (
   a: Effect.Success<ReturnType<typeof makeLaptop>>,
   b: Effect.Success<ReturnType<typeof serveBox>>,
   laptopRepo: string,
-  queueBeforeAccept: boolean,
+  queued: "none" | "before-accept" | "same-instant",
 ) {
   yield* linkTo(a.links, b, "full-access");
   yield* a.handoff.start_();
@@ -1674,7 +1675,7 @@ const acceptWhileTurnRuns = Effect.fnUntraced(function* (
     dispatchMode: { type: "start_immediately" },
   });
   yield* until(a.orchestrator, threadId, (p) => p.runs.some((run) => run.status === "running"));
-  if (queueBeforeAccept) {
+  if (queued !== "none") {
     yield* a.orchestrator.dispatch({
       type: "message.dispatch",
       createdBy: "user",
@@ -1703,10 +1704,29 @@ const acceptWhileTurnRuns = Effect.fnUntraced(function* (
     },
     { environmentId: box.environmentId },
   );
-  const card = (yield* a.orchestrator.getThreadProjection(threadId)).turnItems.find(
-    (item) => item.type === "handoff_request",
-  );
+  const { runs, turnItems } = yield* a.orchestrator.getThreadProjection(threadId);
+  const card = turnItems.find((item) => item.type === "handoff_request");
   if (card === undefined) return yield* Effect.die("No move card");
+  if (queued === "same-instant") {
+    const queuedRun = runs.find((run) => run.status === "queued");
+    if (queuedRun === undefined) return yield* Effect.die("No queued run");
+    yield* a.orchestrator.dispatch({
+      type: "thread.handoff.update",
+      commandId: CommandId.make("command:handoff:same-instant"),
+      threadId,
+      expected: null,
+      handoff: {
+        state: "pending",
+        handoffId: "same-instant",
+        environmentId: box.environmentId,
+        label: "Box",
+        projectId: ProjectId.make("project:box"),
+        acceptedAt: DateTime.formatIso(queuedRun.requestedAt),
+      },
+      acceptRequestId: card.id,
+    });
+    return card.id;
+  }
   expect(
     (yield* a.handoff.start({
       threadId,
@@ -1731,7 +1751,7 @@ it.live(
         const releases = yield* Queue.unbounded<void>();
         const releaseTurn = Queue.offer(releases, undefined);
         const a = yield* makeLaptop(laptopRepo, turns, Queue.take(releases));
-        const cardId = yield* acceptWhileTurnRuns(a, b, laptopRepo, false);
+        const cardId = yield* acceptWhileTurnRuns(a, b, laptopRepo, "none");
         // A background notice from another agent lands before the turn ends.
         yield* a.orchestrator.dispatch({
           type: "message.dispatch",
@@ -1771,31 +1791,33 @@ it.live(
     ).pipe(Effect.provide(layerTestHost)),
 );
 
-it.live("a message queued before the user accepted does not call the move off", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const { root, laptopRepo, boxRepo } = yield* makeRepos;
-      yield* git(boxRepo, ["remote", "remove", "origin"]);
-      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
-      const releases = yield* Queue.unbounded<void>();
-      const releaseTurn = Queue.offer(releases, undefined);
-      const a = yield* makeLaptop(laptopRepo, turns, Queue.take(releases));
-      yield* acceptWhileTurnRuns(a, b, laptopRepo, true);
-      // Both turns end; the move the user accepted after the queued message still happens.
-      yield* releaseTurn;
-      yield* releaseTurn;
-      yield* until(
-        a.orchestrator,
-        threadId,
-        (p) => p.thread.handoff === undefined || p.thread.handoff.state === "departed",
-      );
-      expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff?.state).toBe(
-        "departed",
-      );
-    }),
-  ).pipe(Effect.provide(layerTestHost)),
+it.live.each(["before-accept", "same-instant"] as const)(
+  "a message queued by the time the user accepted does not call the move off (%s)",
+  (queued) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const { root, laptopRepo, boxRepo } = yield* makeRepos;
+        yield* git(boxRepo, ["remote", "remove", "origin"]);
+        const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+        const releases = yield* Queue.unbounded<void>();
+        const releaseTurn = Queue.offer(releases, undefined);
+        const a = yield* makeLaptop(laptopRepo, turns, Queue.take(releases));
+        yield* acceptWhileTurnRuns(a, b, laptopRepo, queued);
+        // Both turns end; the move the user accepted after the queued message still happens.
+        yield* releaseTurn;
+        yield* releaseTurn;
+        yield* until(
+          a.orchestrator,
+          threadId,
+          (p) => p.thread.handoff === undefined || p.thread.handoff.state === "departed",
+        );
+        expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff?.state).toBe(
+          "departed",
+        );
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
 );
 
 it.live("a move accepted while startup recovery runs departs when its turn ends", () =>

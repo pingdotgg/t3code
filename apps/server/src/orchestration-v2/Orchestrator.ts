@@ -2952,13 +2952,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
         // A thread waiting to move, moving or moved starts nothing more here, except a
-        // turn queued before the user accepted the move: the move waits for it.
+        // turn queued by the time the user accepted the move: the move waits for it.
         (move !== undefined &&
           move.state !== "failed" &&
           !(
             acceptedAt !== undefined &&
             next !== undefined &&
-            DateTime.isLessThan(next.requestedAt, acceptedAt)
+            DateTime.isLessThanOrEqualTo(next.requestedAt, acceptedAt)
           )) ||
         projection.runs.some(isActiveRun)
       ) {
