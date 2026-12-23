@@ -1578,6 +1578,47 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  // regression: #26852 the agent confirms a model change before the turn exists.
+  it.effect("answers a permission request the agent sends during a model switch", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acp-test-confirmed-model");
+      const modelOption = (currentValue: string) =>
+        selectOpt("model", "Agent", "model", currentValue, [
+          ["agent", "Current"],
+          ["beta", "Beta"],
+        ]);
+      const outcomes: Array<EffectAcpSchema.RequestPermissionResponse["outcome"]> = [];
+      const acp = yield* openAcpHarness({
+        instanceId,
+        runtimeMode: "full-access",
+        modelSelection: { instanceId, model: "agent" },
+        runtime: {
+          configOptions: [modelOption("agent")],
+          onSetConfigOption: Effect.fn("confirmedModel.onSetConfigOption")(
+            function* (_id, value, ctrl) {
+              if (value === "agent") return { configOptions: [modelOption("agent")] };
+              const { outcome } = yield* ctrl.requestPermission({
+                sessionId: SESSION_ID,
+                toolCall: { toolCallId: "model-switch", title: "Switch model?", kind: "other" },
+                options: [
+                  { optionId: "allow-once", name: "Switch", kind: "allow_once" },
+                  { optionId: "deny", name: "Keep", kind: "reject_once" },
+                ],
+              });
+              outcomes.push(outcome);
+              return { configOptions: [modelOption(String(value))] };
+            },
+          ),
+        },
+      });
+      const { terminal } = yield* acp.thread.turn("switch", {
+        modelSelection: { instanceId, model: "beta" },
+      });
+      assert.deepStrictEqual(outcomes, [{ outcome: "selected", optionId: "allow-once" }]);
+      assert.equal(terminal.status, "completed");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect(
     "names the session's effort in the runtime notes and resends them when it changes",
     () =>
