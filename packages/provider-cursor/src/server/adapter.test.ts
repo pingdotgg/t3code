@@ -15,7 +15,10 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { OrchestrationV2ProviderTurn } from "@t3tools/contracts/orchestrationV2";
+import {
+  type OrchestrationV2ProviderTurn,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -33,6 +36,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
@@ -44,16 +48,16 @@ import { CURSOR_TEST_LAYER, cursorRunResult, openCursorHarness } from "./fakeCur
 import { loadCursorSqlite } from "./sdk.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 
-// The SDK reads CURSOR_BACKEND_URL once when it loads, before any test body runs.
-const cursorBackendUrl = await vi.hoisted(async () => {
-  const NodeNet = await import("node:net");
-  const probe = NodeNet.createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const address = probe.address();
-  await new Promise((resolve) => probe.close(resolve));
-  const url = `http://127.0.0.1:${typeof address === "object" && address !== null ? address.port : 0}`;
-  process.env.CURSOR_BACKEND_URL = url;
-  return url;
+// The SDK reads CURSOR_BACKEND_URL once when it loads, before any test body runs. The server
+// stays bound for the whole file: a released port can be taken by another test process.
+const cursorBackendServer = await vi.hoisted(async () => {
+  const NodeHttp = await import("node:http");
+  const server = NodeHttp.createServer();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  server.unref();
+  const address = server.address();
+  process.env.CURSOR_BACKEND_URL = `http://127.0.0.1:${typeof address === "object" && address !== null ? address.port : 0}`;
+  return server;
 });
 
 type ToolCallPayload = Extract<
@@ -1540,6 +1544,66 @@ describe("CursorAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
+  it.effect("labels file changes without a path by their tool instead of failing the turn", () =>
+    Effect.gen(function* () {
+      const edited = { linesAdded: 1, linesRemoved: 0, diffString: "+x" };
+      const { harness, thread } = yield* openCursorHarness({
+        agentId: "native-cursor-pathless",
+        onSend: Effect.fn("CursorPathless.onSend")(function* ({ emitDelta, agentId }) {
+          for (const update of [
+            toolDelta("tool-call-started", "edit-started", {
+              type: "edit",
+              args: {},
+            } as ToolCallPayload),
+            toolErr("edit-failed", "edit", {}, "path: Invalid input"),
+            toolErr("read-failed", "read", {}, "path: Invalid input"),
+            toolOk("image-blank", "generateImage", { filePath: " " }, {}),
+            toolOk("edit-none", "edit", {}, edited),
+            toolOk("write-blank", "write", { path: "  ", fileText: "x" }, {}),
+            toolOk("delete-empty", "delete", { path: "" }, {}),
+            toolOk("edit-real", "edit", { path: "src/a.ts" }, edited),
+          ]) {
+            yield* emitDelta(update);
+          }
+          return {
+            agentId,
+            runId: "native-cursor-run",
+            wait: Effect.succeed(cursorRunResult("finished")),
+            cancel: Effect.void,
+          };
+        }),
+      });
+      const { terminal } = yield* thread.turn("hi");
+      assert.equal(terminal.status, "completed");
+      const isTurnItem = Schema.is(OrchestrationV2TurnItem);
+      assert.deepEqual(
+        harness.eventsOf("turn_item.updated").filter((event) => !isTurnItem(event.turnItem)),
+        [],
+      );
+      assert.deepEqual(
+        harness
+          .turnItems()
+          .flatMap((item) =>
+            item.type === "file_change"
+              ? [[item.nativeItemRef?.nativeId, item.fileName, item.status]]
+              : item.type === "dynamic_tool"
+                ? [[item.nativeItemRef?.nativeId, item.title, item.status]]
+                : [],
+          ),
+        [
+          ["edit-started", "edit", "interrupted"],
+          ["edit-failed", "edit", "failed"],
+          ["read-failed", "Read file", "failed"],
+          ["image-blank", "generated-image", "completed"],
+          ["edit-none", "edit", "completed"],
+          ["write-blank", "write", "completed"],
+          ["delete-empty", "delete", "completed"],
+          ["edit-real", "src/a.ts", "completed"],
+        ],
+      );
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
   it.effect(
     "lists background shells, holds for awaited ones, stops them on Stop or rollback and wakes when one exits",
     () =>
@@ -2302,7 +2366,7 @@ const fakeCursorBackend = Effect.gen(function* () {
   const runFrame = Buffer.alloc(5 + requestContextExec.length);
   runFrame.writeUInt32BE(requestContextExec.length, 1);
   requestContextExec.copy(runFrame, 5);
-  const server = NodeHttp.createServer((request, response) => {
+  const handleRequest = (request: NodeHttp.IncomingMessage, response: NodeHttp.ServerResponse) => {
     const chunks: Array<Buffer> = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
     request.on("end", () => {
@@ -2351,15 +2415,13 @@ const fakeCursorBackend = Effect.gen(function* () {
           response.end();
       }
     });
-  });
+  };
   yield* Effect.acquireRelease(
-    Effect.callback<void>((resume) => {
-      server.listen(Number(new URL(cursorBackendUrl).port), "127.0.0.1", () => resume(Effect.void));
-    }),
+    Effect.sync(() => cursorBackendServer.on("request", handleRequest)),
     () =>
-      Effect.callback<void>((resume) => {
-        server.closeAllConnections();
-        server.close(() => resume(Effect.void));
+      Effect.sync(() => {
+        cursorBackendServer.off("request", handleRequest);
+        cursorBackendServer.closeAllConnections();
       }),
   );
   return { requestContext, models };
