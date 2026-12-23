@@ -1,8 +1,9 @@
 import { msg } from "gt-i18n";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { useUnloadedAssetUrl } from "../../state/assets.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -11,20 +12,35 @@ import { ListMessage } from "../forge/ForgeUI.tsx";
 
 /** apps/mobile's WorkspaceFileWebPreview: an HTML file rendered from its signed URL. */
 export function HtmlFilePreview(props: { readonly url: string | null }) {
+  const file = useUnloadedAssetUrl(props.url);
+  return <HtmlPage key={file.url} url={file.url} onLoaded={file.setLoaded} />;
+}
+
+function HtmlPage(props: {
+  readonly url: string | null;
+  readonly onLoaded: (loaded: boolean) => void;
+}) {
   const theme = useTheme();
   const m = useMessages();
-  // A re-signed URL must not reload the page and lose its scroll position.
-  const [url, setUrl] = useState(props.url);
-  if (url === null && props.url !== null) setUrl(props.url);
+  const { url } = props;
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [generation, setGeneration] = useState(0);
+  const retried = useRef(false);
+  const failedGeneration = useRef(-1);
   // The reload takes the freshest signature, since the first may have expired.
   const reload = () => {
-    if (props.url !== null) setUrl(props.url);
+    props.onLoaded(false);
     setFailed(false);
     setLoading(true);
     setGeneration((value) => value + 1);
+  };
+
+  const handleLoadError = () => {
+    failedGeneration.current = generation;
+    if (retried.current) return setFailed(true);
+    retried.current = true;
+    reload();
   };
 
   if (failed) {
@@ -35,7 +51,14 @@ export function HtmlFilePreview(props: { readonly url: string | null }) {
           title={m(msg("No preview for this file"))}
           detail={m(msg("The file could not be rendered."))}
         />
-        <Button label={m(msg("Try again"))} tone="secondary" onPress={reload} />
+        <Button
+          label={m(msg("Try again"))}
+          tone="secondary"
+          onPress={() => {
+            retried.current = false;
+            reload();
+          }}
+        />
       </View>
     );
   }
@@ -47,8 +70,13 @@ export function HtmlFilePreview(props: { readonly url: string | null }) {
           key={generation}
           source={{ url }}
           opensLinksExternally
-          onLoadEnd={() => setLoading(false)}
-          onLoadError={() => setFailed(true)}
+          onLoadEnd={() => {
+            // Android ends a load that failed as well.
+            if (failedGeneration.current === generation) return;
+            setLoading(false);
+            props.onLoaded(true);
+          }}
+          onLoadError={handleLoadError}
           onTerminate={reload}
           layout={{ flex: 1 }}
         />
