@@ -401,6 +401,11 @@ interface LiveSessionEntry {
   readonly busyTurns: ReadonlySet<string>;
   readonly idleFiber: Fiber.Fiber<unknown, unknown> | null;
   readonly pinnedSinceMs: number | null;
+  /**
+   * Whether closing would lose work, as the idle check after a model-list edit found it. Undefined
+   * while that check has not answered since the last turn.
+   */
+  readonly losesWorkIfReplaced: boolean | undefined;
   /** Keyed by native thread: a fresh session leaves the replaced one to unload on its own timer. */
   readonly idleThreadUnloads: ReadonlyMap<ProviderThreadId, IdleThreadUnload>;
   /** The machine's address each thread's connection was opened from, to notice that it is dead. */
@@ -2047,6 +2052,16 @@ export const layerWithOptions = (
           ),
         );
 
+      // Finished work can still owe the agent its result, which ending the session ahead of its idle
+      // timer drops. Adapters answer that for a network change, and a model-list edit asks the same.
+      const owesResult = (runtime: ProviderAdapter.ProviderAdapterSessionRuntime) =>
+        runtime.releaseOnNetworkChange === undefined
+          ? Effect.succeed(false)
+          : runtime.releaseOnNetworkChange.pipe(
+              Effect.map((mayRelease) => !mayRelease),
+              Effect.catchCause(() => Effect.succeed(false)),
+            );
+
       const releaseIfStillIdle = Effect.fn("ProviderSessionManager.releaseIfStillIdle")(
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
@@ -2064,6 +2079,8 @@ export const layerWithOptions = (
           }
           // Capture runtime identity before yielding; replacements can reuse the session id.
           const probedRuntime = entry.runtime;
+          const superseded =
+            entry.superseded !== undefined && (yield* Deferred.isDone(entry.superseded));
           const hasPendingRuntimeWork =
             probedRuntime.hasPendingBackgroundWork === undefined
               ? false
@@ -2072,6 +2089,10 @@ export const layerWithOptions = (
                 );
           const runtimeProcessBound =
             hasPendingRuntimeWork && probedRuntime.backgroundTasksEndWithProcess === true;
+          // A model-list edit runs this check ahead of the idle timer, which otherwise covers the
+          // moment between a command's end and the turn that tells the agent.
+          const owesAgentResult =
+            superseded && !hasPendingRuntimeWork && (yield* owesResult(probedRuntime));
           // Closing a session stops its agent scope and descendant tracker, which would kill a
           // dev server the agent started while its thread is still active.
           const hasListeningAgentServer = runtimeProcessBound
@@ -2079,6 +2100,7 @@ export const layerWithOptions = (
             : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
           const hasPendingWork =
             hasPendingRuntimeWork ||
+            owesAgentResult ||
             hasListeningAgentServer ||
             // Releasing the session drops its background copies, while preparing and once ready.
             (yield* Ref.get(entry.preparingCompactions)) > 0 ||
@@ -2108,7 +2130,13 @@ export const layerWithOptions = (
                   return [false, latest] as const;
                 }
                 const updated = new Map(latest);
-                updated.set(key, { ...latestEntry, pinnedSinceMs });
+                updated.set(key, {
+                  ...latestEntry,
+                  pinnedSinceMs,
+                  ...(superseded && {
+                    losesWorkIfReplaced: runtimeProcessBound || owesAgentResult,
+                  }),
+                });
                 return [true, updated] as const;
               });
               if (!shouldContinuePin) {
@@ -2493,6 +2521,7 @@ export const layerWithOptions = (
                 busyTurns: new Set(entry.busyTurns).add(turnKey),
                 idleFiber: null,
                 pinnedSinceMs: null,
+                losesWorkIfReplaced: undefined,
               });
               return [{ idleFiber: entry.idleFiber }, updated] as const;
             });
@@ -3960,11 +3989,18 @@ export const layerWithOptions = (
                 !existing.supportsMultipleProviderThreads &&
                 existing.attachedThreadIds.has(input.threadId) &&
                 existing.openedCwd !== cwd;
-              if (
-                existing &&
-                (workspaceChanged ||
-                  (existing.superseded && (yield* Deferred.isDone(existing.superseded))))
-              ) {
+              const replaced =
+                existing?.superseded !== undefined && (yield* Deferred.isDone(existing.superseded));
+              // After a model-list edit, work that ends with the process outranks the new catalog.
+              // The idle check that follows every turn knows; a turn that starts before it answers
+              // stays on a session that could hold such work, and the check replaces it afterwards.
+              const keepsWork =
+                existing !== undefined &&
+                !workspaceChanged &&
+                (existing.losesWorkIfReplaced ??
+                  (existing.runtime.backgroundTasksEndWithProcess === true ||
+                    existing.runtime.releaseOnNetworkChange !== undefined));
+              if (existing && (workspaceChanged || replaced) && !keepsWork) {
                 // Pins such as a listening dev server must not keep a new turn on a stale catalog or directory.
                 yield* releaseEntry({
                   providerSessionId: input.providerSessionId,
@@ -4141,6 +4177,7 @@ export const layerWithOptions = (
                 busyTurns: new Set(),
                 idleFiber: null,
                 pinnedSinceMs: null,
+                losesWorkIfReplaced: undefined,
                 idleThreadUnloads: new Map(),
                 internetAddressByThread: new Map(),
               };

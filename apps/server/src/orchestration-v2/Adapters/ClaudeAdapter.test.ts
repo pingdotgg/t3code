@@ -82,6 +82,7 @@ import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as ServerSettings from "../../serverSettings.ts";
 import { attachmentRelativePath } from "../../attachmentStore.ts";
 import { agentTools } from "../../mcp/resolveAgentTools.ts";
 import { StdioRoutes } from "../../mcp/StdioMcp.ts";
@@ -131,6 +132,14 @@ const AUTO_COMPACT_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({
 });
 const ALIAS_CUSTOM_MODEL_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({
   customModels: ["haiku", "sonnet"],
+});
+const claudeInstanceWithCustomModels = (customModels: ReadonlyArray<string>) => ({
+  providerInstances: {
+    [ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID]: {
+      driver: ProviderDriverKind.make("claudeAgent"),
+      config: { customModels },
+    },
+  },
 });
 const CLAUDE_TEST_MODEL_SELECTION: ModelSelection = {
   instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
@@ -4641,7 +4650,12 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
                   profiles: {},
                   models: [
                     { slug: "claude-haiku-6", name: "Claude Haiku 6", status: "current" },
-                    { slug: "claude-sonnet-6", name: "Claude Sonnet 6", status: "current" },
+                    {
+                      slug: "claude-sonnet-6",
+                      name: "Claude Sonnet 6",
+                      status: "current",
+                      aliases: ["sonnet-6"],
+                    },
                   ],
                 },
               },
@@ -4681,7 +4695,26 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
 
         yield* h.startTurn("Five", { modelSelection: sel("claude-haiku-6") });
         assert.deepEqual(pins(), [undefined, undefined]);
-      }).pipe(Effect.provide(layerAdapterTest)),
+        yield* h.finishTurn();
+
+        // A session kept for background work outlives the list it was opened with, and a custom
+        // model added since must not route to the built-in model that shares its name.
+        yield* (yield* ServerSettings.ServerSettingsService).updateSettings(
+          claudeInstanceWithCustomModels(["haiku", "sonnet", "sonnet-6"]),
+        );
+        yield* h.startTurn("Six", { modelSelection: sel("sonnet-6") });
+        assert.deepEqual(
+          h.claude.selectionWrites().findLast((write) => "model" in write),
+          { model: "sonnet-6" },
+        );
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            layerAdapterTest,
+            ServerSettings.layerTest(claudeInstanceWithCustomModels(["haiku", "sonnet"])),
+          ),
+        ),
+      ),
   );
 
   it.effect("keeps a running turn's catalog for a steer after a catalog refresh", () =>

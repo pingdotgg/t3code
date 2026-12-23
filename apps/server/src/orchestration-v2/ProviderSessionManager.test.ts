@@ -1486,6 +1486,73 @@ it.effect.each([false, true])(
     }),
 );
 
+it.effect.each<{
+  readonly keeps: string;
+  readonly owesResult?: true;
+  readonly beforeIdleCheck?: true;
+}>([
+  { keeps: "a running background command" },
+  { keeps: "a finished command's result", owesResult: true },
+  { keeps: "a command the idle check has not answered for", beforeIdleCheck: true },
+])("a model-list edit keeps $keeps through the next turn", (row) =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const superseded = yield* Deferred.make<void>();
+    const working = yield* Ref.make(true);
+    const probes = yield* Ref.make(0);
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-model-list-edit-background-work");
+      const providerSessionId = idAllocator.derive.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+      });
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      const input = { threadId, providerSessionId, modelSelection, runtimePolicy };
+      const runtime = yield* manager.open(input);
+      const providerThread = makeProviderThread({ idAllocator, threadId, providerSessionId, now });
+      yield* runtime.resumeThread({ providerThread });
+      // The list is edited during a turn that leaves the work behind.
+      yield* manager.holdForTurnStart(
+        { providerSessionId, providerThreadId: providerThread.id, runOrdinal: 1 },
+        Deferred.succeed(superseded, undefined),
+      );
+      assert.isTrue(yield* manager.isLive(providerSessionId));
+
+      assert.strictEqual(yield* manager.open(input), runtime);
+      assert.equal((yield* Ref.get(state)).closeCount, 0);
+
+      // The thread moves to the new list once nothing is left to lose.
+      yield* Ref.set(working, false);
+      yield* TestClock.adjust("1 minute");
+      assert.notStrictEqual(yield* manager.open(input), runtime);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          idleTimeoutMs: 60_000,
+          superseded,
+          backgroundTasksEndWithProcess: true,
+          hasPendingBackgroundWork: Ref.getAndUpdate(probes, (count) => count + 1).pipe(
+            // The idle check's probe is still out when the next turn opens the session.
+            Effect.tap((count) =>
+              row.beforeIdleCheck && count === 0 ? Effect.never : Effect.void,
+            ),
+            Effect.andThen(row.owesResult ? Effect.succeed(false) : Ref.get(working)),
+          ),
+          ...(row.owesResult && {
+            runtime: { releaseOnNetworkChange: Ref.get(working).pipe(Effect.map((owed) => !owed)) },
+          }),
+        }),
+      ),
+    );
+  }),
+);
+
 const NO_MAC = "00:00:00:00:00:00";
 it.effect.each<{
   readonly outcome: string;

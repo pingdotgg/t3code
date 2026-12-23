@@ -911,7 +911,8 @@ export interface ProviderAdapterSessionRuntime {
   /**
    * Whether a network change may now end an idle session before its timeout, or unload the idle
    * thread of a shared one. Set it only if that closes the connection to the model, the agent can
-   * resume the conversation, and T3 sees the background work and dev servers it started.
+   * resume the conversation, and T3 sees the background work and dev servers it started. False
+   * also keeps the session through a model-list edit, so the agent still hears a finished result.
    */
   readonly releaseOnNetworkChange?: Effect.Effect<boolean>;
   /** A steering interrupt can leave session-owned work that an explicit Stop must end. */
@@ -1121,7 +1122,8 @@ export class ProviderAdapter extends Context.Service<
     readonly retired?: Effect.Effect<void>;
     /**
      * Completes when a newer configuration of this instance takes new sessions. Sessions this
-     * adapter opened finish their running turn, then are released so the next turn uses the new one.
+     * adapter opened finish their running turn and the background work that ends with their
+     * process, then are released so the next turn uses the new one.
      */
     readonly superseded?: Effect.Effect<void>;
     /** The running process loads helpers from the installation that an update replaces. */

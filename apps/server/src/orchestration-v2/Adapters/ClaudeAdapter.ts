@@ -6785,6 +6785,8 @@ function claudeProposedPlan(input: unknown): string | null {
   return typeof plan === "string" && plan.trim().length > 0 ? plan.trim() : null;
 }
 
+const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
+
 export interface ClaudeAdapterOptions {
   readonly instanceId: ProviderInstanceId;
   readonly settings: ClaudeSettings;
@@ -6851,10 +6853,39 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const { attachmentsDir, fileSystem, path, random, idAllocator, queryRunner } = adapterOptions;
-  const loadModelCatalog = (
-    adapterOptions.modelCatalog ?? Effect.succeed(BUNDLED_CLAUDE_MODEL_CATALOG)
-  ).pipe(
-    Effect.map((catalog) => scopeClaudeModelCatalog(catalog, adapterOptions.settings.customModels)),
+  // A session kept through a model-list edit for its background work outlives the list it was
+  // opened with, and a custom model named like a built-in alias routes by the current one.
+  let customModels = {
+    config: undefined as unknown,
+    models: adapterOptions.settings.customModels,
+  };
+  const currentCustomModels = Option.isNone(serverSettings)
+    ? Effect.succeed(adapterOptions.settings.customModels)
+    : serverSettings.value.getSettings.pipe(
+        Effect.map(({ providerInstances }) => {
+          const config = Object.hasOwn(providerInstances, adapterOptions.instanceId)
+            ? providerInstances[adapterOptions.instanceId]?.config
+            : undefined;
+          if (config === undefined) return adapterOptions.settings.customModels;
+          if (config !== customModels.config) {
+            customModels = {
+              config,
+              models: decodeClaudeSettings(config).pipe(
+                Option.match({
+                  onNone: () => adapterOptions.settings.customModels,
+                  onSome: (settings) => settings.customModels,
+                }),
+              ),
+            };
+          }
+          return customModels.models;
+        }),
+        Effect.orElseSucceed(() => adapterOptions.settings.customModels),
+      );
+  const loadModelCatalog = Effect.zipWith(
+    adapterOptions.modelCatalog ?? Effect.succeed(BUNDLED_CLAUDE_MODEL_CATALOG),
+    currentCustomModels,
+    scopeClaudeModelCatalog,
   );
   // Reloaded at each turn and steer so downloaded manifest updates apply without a release.
   let modelCatalog = yield* loadModelCatalog;
