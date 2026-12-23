@@ -6,6 +6,7 @@ import {
   wholeNativeMarkdown,
   type NativeMarkdownOptions,
 } from "./nativeMarkdownStream";
+import { parseEnrichedMarkdown } from "./parseEnrichedMarkdown.test-support";
 
 const fileLink = inlineCodeFileLinkRegexFor(true);
 const fileEmbedLabel = (href: string, standalone: boolean) =>
@@ -102,5 +103,47 @@ describe("nativeMarkdown", () => {
       nativeMarkdown(reply.slice(0, end), options);
     }
     expect(labelled).toBe(1);
+  });
+});
+
+describe("single tildes", () => {
+  const drawn = async (markdown: string, singleTilde = false) => {
+    const native = nativeMarkdown(markdown, { fileLink, math: true, singleTilde, fileEmbedLabel });
+    return parseEnrichedMarkdown(native.markdown, { preserveWindowsPaths: true, latexMath: true });
+  };
+  const text = (content: string) => ({ type: "Text", content });
+  const struck = (content: string) => ({ type: "Strikethrough", children: [text(content)] });
+
+  it("strikes only double tildes in chat", async () => {
+    const prose = "About 10~20ms (80~90% faster) in com~apple~CloudDocs, see ~/a/x or (~/b). ";
+    expect((await drawn(`${prose}Drop ~~old~~.`)).children?.[0]?.children).toEqual([
+      text(prose + "Drop "),
+      struck("old"),
+      text("."),
+    ]);
+  });
+
+  it("leaves code, formulas and link targets as written", async () => {
+    const markdown = "~1 `a~b~c` $a~b~c$ [x~y~z](https://example.com/~u/a~b) ~2";
+    expect((await drawn(markdown)).children?.[0]?.children).toEqual([
+      text("~1 "),
+      { type: "Code", children: [text("a~b~c")] },
+      text(" "),
+      { type: "LatexMathInline", children: [text("a~b~c")] },
+      text(" "),
+      {
+        type: "Link",
+        attributes: { url: "https://example.com/~u/a~b" },
+        children: [text("x~y~z")],
+      },
+      text(" ~2"),
+    ]);
+  });
+
+  it("strikes a pair in Markdown written for GitHub", async () => {
+    expect((await drawn("~old~ new", true)).children?.[0]?.children).toEqual([
+      struck("old"),
+      text(" new"),
+    ]);
   });
 });

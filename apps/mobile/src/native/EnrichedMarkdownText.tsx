@@ -263,15 +263,16 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     }),
     [gt],
   );
-  const { windowsDrivePaths, localFileLinks = true } = props;
+  const { windowsDrivePaths, localFileLinks = true, singleTilde } = props;
   const { markdown, fileHrefs } = useMemo(
     () =>
       nativeMarkdown(props.markdown, {
         fileLink: localFileLinks ? inlineCodeFileLinkRegexFor(windowsDrivePaths) : undefined,
         math: mathEnabled,
+        singleTilde,
         fileEmbedLabel,
       }),
-    [props.markdown, fileEmbedLabel, mathEnabled, windowsDrivePaths, localFileLinks],
+    [props.markdown, fileEmbedLabel, mathEnabled, windowsDrivePaths, localFileLinks, singleTilde],
   );
   const [parsedLinkUrls, setParsedLinkUrls] = useState<ReadonlyArray<string>>([]);
   const onLinksChange = (links: MarkdownLinkOccurrence[]) => {

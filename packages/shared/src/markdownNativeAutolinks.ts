@@ -15,7 +15,7 @@ import { remarkKeepWindowsProsePaths } from "./markdownWindowsPaths.ts";
 
 const autolinkParser = unified()
   .use(remarkParse)
-  .use(remarkGfm, { singleTilde: false })
+  .use(remarkGfm)
   .use(remarkKeepWindowsProsePaths)
   .use(remarkEndAutolinksAtScriptPunctuation);
 
@@ -35,23 +35,34 @@ const atBoundary = (boundary: RegExp, text: string, index: number): boolean => {
   return boundary.test(text);
 };
 
-function holdsNativeMath(text: string): boolean {
-  const opened = [false, false, false];
+/** Where md4c may read math in `text`, a block's source; an unclosed `\(` or `\[` runs to its end. */
+export function nativeMathRanges(text: string): Array<readonly [start: number, end: number]> {
+  const ranges: Array<readonly [number, number]> = [];
+  const opened = [-1, -1, -1];
   MATH_TOKEN.lastIndex = 0;
   for (let token = MATH_TOKEN.exec(text); token; token = MATH_TOKEN.exec(text)) {
-    if (token[0][0] === "\\") return true;
+    const { index } = token;
     const length = token[0].length;
-    if (opened[length] && atBoundary(BEFORE_BOUNDARY, text, MATH_TOKEN.lastIndex)) return true;
-    if (atBoundary(AFTER_BOUNDARY, text, token.index)) opened[length] = true;
+    if (token[0][0] === "\\") {
+      const close = text.indexOf(token[0][1] === "(" ? "\\)" : "\\]", MATH_TOKEN.lastIndex);
+      ranges.push([index, close < 0 ? text.length : close + 2]);
+      if (close < 0) continue;
+      MATH_TOKEN.lastIndex = close + 2;
+      opened.fill(-1);
+    } else if (opened[length]! >= 0 && atBoundary(BEFORE_BOUNDARY, text, index + length)) {
+      ranges.push([opened[length]!, index + length]);
+      opened.fill(-1);
+    } else if (atBoundary(AFTER_BOUNDARY, text, index)) opened[length] = index;
   }
-  return false;
+  return ranges;
 }
 
 /** md4c may read math in this block when math rendering is on, and a URL inside math is not a link. */
 export function mayHoldNativeMath(node: Root | RootContent, source: string): boolean {
   return (
     (node.type === "paragraph" || node.type === "heading" || node.type === "tableCell") &&
-    holdsNativeMath(source.slice(node.position?.start.offset, node.position?.end.offset))
+    nativeMathRanges(source.slice(node.position?.start.offset, node.position?.end.offset)).length >
+      0
   );
 }
 

@@ -8,7 +8,7 @@ import {
   markdownHasHtml,
   markdownWithFileEmbeds,
   markdownWithInlineFileLinks,
-  markdownWithLiteralTildes,
+  markdownWithNativeTildes,
   markdownWithTableBreaks,
   markdownWithTextDirection,
 } from "./markdownDocument";
@@ -16,6 +16,8 @@ import {
 export interface NativeMarkdownOptions {
   readonly fileLink: RegExp | undefined;
   readonly math: boolean;
+  /** Two single `~` strike the text between them, as on GitHub; chat strikes only `~~`. */
+  readonly singleTilde?: boolean | undefined;
   readonly fileEmbedLabel?: ((href: string, standalone: boolean) => string | null) | undefined;
 }
 
@@ -32,12 +34,14 @@ const NO_FILE_HREFS: ReadonlySet<string> = new Set();
  */
 export function wholeNativeMarkdown(
   markdown: string,
-  { fileLink, math, fileEmbedLabel }: NativeMarkdownOptions,
+  { fileLink, math, singleTilde, fileEmbedLabel }: NativeMarkdownOptions,
   documentChecks?: FileLinkChecks,
 ): NativeMarkdown {
+  const finish = (text: string) =>
+    markdownWithTextDirection(singleTilde ? text : markdownWithNativeTildes(text, math), math);
   if (!fileLink || !fileEmbedLabel) {
-    const rendered = markdownForNativeRendering(markdown, fileLink, documentChecks, math);
-    return { markdown: markdownWithTextDirection(rendered, math), fileHrefs: NO_FILE_HREFS };
+    const rendered = markdownForNativeRendering(markdown, fileLink, documentChecks);
+    return { markdown: finish(rendered), fileHrefs: NO_FILE_HREFS };
   }
   const content = markdownWithInlineFileLinks(
     markdownForNativeParsing(markdown),
@@ -45,9 +49,8 @@ export function wholeNativeMarkdown(
     documentChecks,
   );
   const files = markdownWithFileEmbeds(content, fileEmbedLabel);
-  const rendered = markdownWithLiteralTildes(markdownWithTableBreaks(files.markdown), math);
   return {
-    markdown: markdownWithTextDirection(rendered, math),
+    markdown: finish(markdownWithTableBreaks(files.markdown)),
     fileHrefs: files.fileHrefs,
   };
 }
@@ -153,6 +156,7 @@ export function nativeMarkdown(markdown: string, options: NativeMarkdownOptions)
     (known) =>
       known.options.fileLink === options.fileLink &&
       known.options.math === options.math &&
+      known.options.singleTilde === options.singleTilde &&
       known.options.fileEmbedLabel === options.fileEmbedLabel,
   );
   if (preparer === undefined) {

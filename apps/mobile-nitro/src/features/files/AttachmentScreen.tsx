@@ -396,7 +396,7 @@ function AttachmentText(props: {
               paddingRight: insets.right + 16,
             }}
           >
-            <Markdown text={content.text} />
+            <Markdown text={content.text} singleTilde />
           </ScrollViewContent>
         </ScrollView>
       ) : (

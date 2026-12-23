@@ -16,6 +16,7 @@ import {
   markdownWithNativeAutolinks as wrapNativeAutolinks,
   mayShareUnfinishedHtmlTag,
 } from "@t3tools/shared/markdownNativeAutolinks";
+import { markdownWithLiteralTildes } from "@t3tools/shared/markdownNativeTildes";
 import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
 
 // apps/mobile's useEnrichedLinkVariants pill geometry.
@@ -1023,10 +1024,24 @@ export function markdownWithoutFileLinks(text: string, nativeAutolinks: boolean)
   return nativeAutolinks ? markdownWithNativeAutolinks(markdown) : markdown;
 }
 
-function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: boolean) {
+/** Which single tildes to write as text for md4c, which strikes the text between two of them. */
+export type LiteralTildes = "all" | "outsideMath";
+
+function streamedPreparedMarkdown(
+  nativeAutolinks: boolean,
+  windowsDrivePaths?: boolean,
+  literalTildes?: LiteralTildes,
+) {
   const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
-  const prepared = (block: string) =>
-    multilineFileLinks(nativeAutolinks ? wrapNativeAutolinks(block) : block, fileLink);
+  const withTildes = (markdown: string) =>
+    literalTildes ? markdownWithLiteralTildes(markdown, literalTildes === "outsideMath") : markdown;
+  const prepared = (block: string) => {
+    const links = multilineFileLinks(
+      nativeAutolinks ? wrapNativeAutolinks(block) : block,
+      fileLink,
+    );
+    return { markdown: withTildes(links.markdown), closed: links.closed };
+  };
   const fold = createMarkdownBlockFold(
     // An `<img>` is rewritten with the link definitions of the whole document.
     (source) => {
@@ -1051,9 +1066,11 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
       HTML_IMAGE.test(blocks.tail) ||
       (blocks.finished.opensTag && mayShareUnfinishedHtmlTag.later(blocks.tail))
     ) {
-      return markdownWithMultilineFileLinks(
-        markdownWithoutFileLinks(text, nativeAutolinks),
-        windowsDrivePaths,
+      return withTildes(
+        markdownWithMultilineFileLinks(
+          markdownWithoutFileLinks(text, nativeAutolinks),
+          windowsDrivePaths,
+        ),
       );
     }
     return blocks.finished.markdown + prepared(blocks.tail).markdown;
@@ -1072,11 +1089,12 @@ export function preparedMarkdown(
   text: string,
   nativeAutolinks: boolean,
   windowsDrivePaths?: boolean,
+  literalTildes?: LiteralTildes,
 ): string {
-  const key = `${nativeAutolinks}:${windowsDrivePaths !== false}`;
+  const key = `${nativeAutolinks}:${windowsDrivePaths !== false}:${literalTildes}`;
   let prepare = preparedByOptions.get(key);
   if (prepare === undefined) {
-    prepare = streamedPreparedMarkdown(nativeAutolinks, windowsDrivePaths);
+    prepare = streamedPreparedMarkdown(nativeAutolinks, windowsDrivePaths, literalTildes);
     preparedByOptions.set(key, prepare);
   }
   return prepare(text);

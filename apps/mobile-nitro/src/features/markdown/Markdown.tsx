@@ -74,11 +74,16 @@ function preparedForRenderer(
   theme: Theme,
   variant: MarkdownStyleVariant | undefined,
   windowsDrivePaths: boolean | undefined,
+  singleTilde?: boolean,
 ) {
   if (variant === "forge") {
     return { preparedText: markdownWithoutFileLinks(text, Platform.OS === "ios"), fileLinks: "" };
   }
-  const preparedText = preparedMarkdown(text, Platform.OS === "ios", windowsDrivePaths);
+  const ios = Platform.OS === "ios";
+  // Android's own renderer strikes only `~~`.
+  const literalTildes =
+    ios && !singleTilde ? (variant === "userBubble" ? "all" : "outsideMath") : undefined;
+  const preparedText = preparedMarkdown(text, ios, windowsDrivePaths, literalTildes);
   return { preparedText, fileLinks: markdownLinksJson(preparedText, fileLinkColor(theme)) };
 }
 
@@ -141,6 +146,8 @@ export interface MarkdownProps {
   readonly variant?: MarkdownStyleVariant;
   /** The host's `windowsDrivePaths` capability; `false` leaves inline `C:\x` as code. */
   readonly windowsDrivePaths?: boolean;
+  /** A file's Markdown, where a pair of single `~` strikes through as on GitHub. */
+  readonly singleTilde?: boolean;
   /** An image drawn inside the native renderer tapped; falls back to `onLinkPress`. */
   readonly onImagePress?: (url: string) => void;
   /** Called when a GFM task-list checkbox is toggled. */
@@ -191,6 +198,7 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
         linksJson={props.linksJson}
         variant={props.variant}
         windowsDrivePaths={props.windowsDrivePaths}
+        singleTilde={props.singleTilde}
         onImagePress={props.onImagePress}
         onTaskListItemPress={props.onTaskListItemPress}
         blockSlotsJson={props.blockSlotsJson}
@@ -220,6 +228,7 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
             linksJson={props.linksJson}
             variant={props.variant}
             windowsDrivePaths={props.windowsDrivePaths}
+            singleTilde={props.singleTilde}
             onImagePress={props.onImagePress}
             onTaskListItemPress={props.onTaskListItemPress}
             blockSlotsJson={props.blockSlotsJson}
@@ -244,6 +253,7 @@ const MarkdownText = memo(function MarkdownText(props: {
   readonly linksJson?: string | undefined;
   readonly variant?: MarkdownStyleVariant | undefined;
   readonly windowsDrivePaths?: boolean | undefined;
+  readonly singleTilde?: boolean | undefined;
   readonly onImagePress?: ((url: string) => void) | undefined;
   readonly onTaskListItemPress?:
     | ((index: number, checked: boolean, text: string) => void)
@@ -260,6 +270,7 @@ const MarkdownText = memo(function MarkdownText(props: {
     theme,
     props.variant,
     props.windowsDrivePaths,
+    props.singleTilde,
   );
   const linksJson = joinLinksJson(props.linksJson ?? "", fileLinks);
   const {
