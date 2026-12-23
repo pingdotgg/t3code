@@ -27,7 +27,10 @@ export interface PeerNameResolver {
   ) => Promise<ReadonlyArray<NodeDns.LookupAddress>>;
   /** How many lookups it runs at once. */
   readonly concurrent: number;
-  /** Starts what lookups need. Pending while that is still starting; never rejects. */
+  /**
+   * Starts what lookups need. Pending while that is still starting; rejects when it was
+   * closed before it ran, so nothing that waited on it starts it again.
+   */
   readonly ready?: () => Promise<void> | undefined;
 }
 
@@ -56,6 +59,8 @@ interface RunningWorker {
     | ReturnType<ReturnType<typeof SpawnWorker.makeSpawnPiped>>;
   /** Settles once the process exists or could not be made; unset when the start did not wait. */
   starting: Promise<void> | undefined;
+  /** Rejects `starting` for a start that is closed before the process exists. */
+  cancelStart: () => void;
   readonly asked: Map<
     number,
     {
@@ -140,10 +145,25 @@ export const makeWorkerResolver = (host: {
   const start = (): RunningWorker => {
     const started = launch();
     const asked: RunningWorker["asked"] = new Map();
-    const running: RunningWorker = { process: started, asked, starting: undefined };
+    const running: RunningWorker = {
+      process: started,
+      asked,
+      starting: undefined,
+      cancelStart: () => {},
+    };
     if (host.platform === "win32") {
-      const { promise, resolve } = Promise.withResolvers<void>();
+      const { promise, resolve, reject } = Promise.withResolvers<void>();
+      // Nobody may be waiting on it when it is cancelled.
+      promise.catch(() => {});
       running.starting = promise;
+      running.cancelStart = () => {
+        running.starting = undefined;
+        reject(
+          Object.assign(new Error("The peer name lookup worker was closed."), {
+            code: "EAI_AGAIN",
+          }),
+        );
+      };
       const settled = () => {
         running.starting = undefined;
         resolve();
@@ -206,6 +226,7 @@ export const makeWorkerResolver = (host: {
     clearIdleTimer();
     const current = worker;
     worker = undefined;
+    current?.cancelStart();
     current?.process.kill();
   };
 
@@ -286,11 +307,26 @@ export const make = (resolver: PeerNameResolver, now: () => number) => {
       if (ready !== undefined) {
         const began = { since: time };
         starting = began;
-        void ready.then(() => {
+        const done = () => {
           starting = undefined;
           startedMillis += now() - began.since;
-          admit();
-        });
+        };
+        ready.then(
+          () => {
+            done();
+            admit();
+          },
+          (error: NodeJS.ErrnoException) => {
+            done();
+            // No lookup was started, so whoever still waits is told now rather than left to
+            // start the resolver again after its owner closed it.
+            for (const [host, entry] of pending) {
+              if (entry.startedAt !== undefined) continue;
+              pending.delete(host);
+              for (const waiter of entry.waiters) waiter(error, []);
+            }
+          },
+        );
       }
     }
     if (starting !== undefined) return;

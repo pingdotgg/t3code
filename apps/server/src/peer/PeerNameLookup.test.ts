@@ -285,6 +285,50 @@ it("answers from a running Windows worker while another launch is held in proces
   }
 });
 
+it("starts no second Windows worker for a name that waited on a start its owner closed", async () => {
+  const exited = Promise.withResolvers<void>();
+  const resolver = PeerNameLookup.makeWorkerResolver({
+    executable: process.execPath,
+    isExecutable: false,
+    environment: process.env,
+    platform: "win32",
+    onWorkerExit: () => exited.resolve(),
+  });
+  let starts = 0;
+  const names = PeerNameLookup.make(
+    {
+      ...resolver,
+      ready: () => {
+        starts += 1;
+        return resolver.ready();
+      },
+    },
+    Date.now,
+  );
+  const ask = () =>
+    new Promise<NodeJS.ErrnoException | string>((resolve) => {
+      names.lookup("localhost", {}, (error, address) => resolve(error ?? String(address)));
+    });
+  try {
+    // The start waits for the lock as it would in a slow CreateProcess.
+    Atomics.store(SpawnWorker.windowsSpawnLock, 0, -1);
+    const asked = ask();
+    resolver.close();
+    expect(await asked).toMatchObject({ code: "EAI_AGAIN" });
+    Atomics.store(SpawnWorker.windowsSpawnLock, 0, 0);
+    Atomics.notify(SpawnWorker.windowsSpawnLock, 0);
+    await exited.promise;
+    expect(starts).toBe(1);
+    expect(resolver.pid()).toBeUndefined();
+    // The resolver is still good for whoever asks after that.
+    expect(await ask()).toMatch(/^(127\.0\.0\.1|::1)$/);
+  } finally {
+    Atomics.store(SpawnWorker.windowsSpawnLock, 0, 0);
+    Atomics.notify(SpawnWorker.windowsSpawnLock, 0);
+    resolver.close();
+  }
+});
+
 it("leaves a name to the proxy when the request goes through one", async () => {
   const proxy = NodeHttp.createServer((request, response) => {
     response.end(`proxied ${request.url}`);
