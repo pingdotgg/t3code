@@ -39,7 +39,6 @@ import {
   parseGoalCommand,
   type TurnTokenUsage,
 } from "@t3tools/contracts";
-import { neutralizeAssistantCitationSlashCommands } from "@t3tools/shared/assistantCitations";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { AgentScope, AgentScopeThreadId } from "@t3tools/shared/AgentScope";
 import { parseGrepOutput } from "@t3tools/shared/grepOutput";
@@ -505,8 +504,6 @@ export interface AcpAdapterFlavor {
   readonly driver: ProviderDriverKind;
   readonly capabilities: OrchestrationV2ProviderCapabilities;
   readonly supportsNativeGoals?: Effect.Effect<boolean>;
-  /** Neutralize quoted slash commands in `<assistant_citations>` for agents that scan mid-prompt. */
-  readonly neutralizeCitationSlashCommands?: ReadonlyArray<string>;
   readonly clientCapabilitiesMeta?: NonNullable<
     EffectAcpSchema.InitializeRequest["clientCapabilities"]
   >["_meta"];
@@ -11299,22 +11296,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             );
         });
 
-        const neutralizePromptCitationSlashCommands = Effect.fnUntraced(function* (
-          text: string,
-          sessionId: string | null,
-        ) {
-          if (flavor.neutralizeCitationSlashCommands === undefined) return text;
-          const advertised =
-            sessionId === null
-              ? undefined
-              : (yield* SubscriptionRef.get(advertisedCommandNames)).get(sessionId);
-          const commandNames = [
-            ...flavor.neutralizeCitationSlashCommands,
-            ...[...(advertised ?? [])].map((name) => name.replace(/^\/+/, "")),
-          ];
-          return neutralizeAssistantCitationSlashCommands(text, commandNames);
-        });
-
         const resolvePromptParts = Effect.fnUntraced(function* (
           turnInput: ProviderAdapter.ProviderAdapterTurnInput,
           sessionId: string,
@@ -11328,7 +11309,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             hasBrowserTools: mcpSession?.capabilities?.has("preview") === true,
             ...(toolExposure === undefined ? {} : { toolExposure }),
           } satisfies T3AcpInstructionState;
-          const rewrittenUserText =
+          const userText =
             flavor.rewriteUserText === undefined
               ? turnInput.message.text
               : yield* flavor
@@ -11339,10 +11320,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       childProcessSpawner,
                     ),
                   );
-          const userText = yield* neutralizePromptCitationSlashCommands(
-            rewrittenUserText,
-            sessionId,
-          );
           const messageText = yield* providerMessageTextWithAttachmentPaths({
             text: userText,
             attachments: turnInput.message.attachments,
@@ -12332,13 +12309,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           turnInput: ProviderAdapter.ProviderAdapterSteerInput,
           trackSteer = true,
         ) {
-          const steerText = yield* neutralizePromptCitationSlashCommands(
-            turnInput.message.text,
-            yield* Ref.get(activeSessionId),
+          const isNativeSlashCommand = SLASH_COMMAND_PATTERN.test(
+            turnInput.message.text.trimStart(),
           );
-          const isNativeSlashCommand = SLASH_COMMAND_PATTERN.test(steerText.trimStart());
           const text = yield* providerMessageTextWithAttachmentPaths({
-            text: steerText,
+            text: turnInput.message.text,
             attachments: turnInput.message.attachments,
             resolveAttachmentPath: host.resolveAttachmentPath,
             resolveExtractedTextPath: host.resolveExtractedTextPath,

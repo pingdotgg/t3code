@@ -140,32 +140,6 @@ export function assistantCitationsToPlainText(prompt: string): string {
   });
 }
 
-const CITATIONS_BLOCK = /<assistant_citations>\n[\s\S]*?\n<\/assistant_citations>/g;
-const QUOTED_CITATION_FIELD = /^\s*"(?:text|prefix|suffix)": ".*$/gm;
-
-/**
- * agy runs a known slash command found anywhere in the prompt, so a word joiner keeps the ones
- * quoted in `<assistant_citations>` inert. Paths, URLs and the user's own comments stay as they are.
- */
-export function neutralizeAssistantCitationSlashCommands(
-  prompt: string,
-  commandNames: ReadonlyArray<string>,
-): string {
-  const names = commandNames
-    .filter((name) => name.trim() !== "")
-    .map((name) => name.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&"))
-    .join("|");
-  if (names === "") return prompt;
-  // The fields are JSON, so an escape such as \n or \u003e can also precede a command.
-  const command = new RegExp(
-    String.raw`(?<=\\[nrt]|\\u003e|\\u0026|(?<![\p{L}\p{N}/.\\]|\b[a-z]:|(?<!~)~))/(?=(?:${names})(?![\p{L}\p{N}/-]|[._][\p{L}\p{N}]))`,
-    "giu",
-  );
-  return prompt.replace(CITATIONS_BLOCK, (block) =>
-    block.replace(QUOTED_CITATION_FIELD, (field) => field.replace(command, "/\u2060")),
-  );
-}
-
 export function expandAssistantCitationsForProvider(prompt: string): string {
   const matches = collectAssistantCitations(prompt);
   if (matches.length === 0) return prompt;
