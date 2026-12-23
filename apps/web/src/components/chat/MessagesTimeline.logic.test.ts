@@ -3134,8 +3134,9 @@ it.each([false, true])(
         streaming: false,
       },
     });
-    const present = (intervening: TimelineEntry[] = []) =>
+    const present = (intervening: TimelineEntry[] = [], foldBackgroundUpdates = false) =>
       deriveMessagesTimelineRows({
+        foldBackgroundUpdates,
         timelineEntries: [
           work("launch-tools", "initial", 1),
           ...["wake-a", "wake-b"].map((subagentId) => ({
@@ -3192,6 +3193,19 @@ it.each([false, true])(
       ]).map((row) => row.id);
       expect(separated).toContain("unrelated");
       expect(separated).toContain("summary");
+    }
+
+    const watch = [work("watch", "watch", 28, "monitor"), answer("watch-update", "watch", 29)];
+    expect(present(watch).map((row) => row.id)).toEqual(
+      expect.arrayContaining(["watch", "watch-update"]),
+    );
+    // With the Labs toggle on, pull request updates join too, and only replaced ones fold.
+    const folded = present(watch, true).map((row) => row.id);
+    expect(folded.filter((id) => id.startsWith("turn-fold:"))).toEqual(["turn-fold:initial"]);
+    expect(folded).toContain("launched");
+    expect(folded).toContain(isWorking ? "watch-update" : "summary");
+    for (const hidden of ["ack-a", "watch", ...(isWorking ? [] : ["watch-update"])]) {
+      expect(folded).not.toContain(hidden);
     }
   },
 );
