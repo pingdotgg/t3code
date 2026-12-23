@@ -474,7 +474,8 @@ export const make = Effect.gen(function* PreviewManagerMake() {
   const recordingInputListeners = new Set<RecordingInputListener>();
   let loaded: NativeOperations | undefined;
 
-  // Defer loading the 3,400-line preview tab/recording/annotation runtime until a preview tab opens.
+  // Loads with the first preview. The returned wrappers are untraced: the runtime traces each
+  // operation under the same name.
   const loadOperations = yield* Effect.cached(
     Effect.promise(() => import("./ManagerRuntime.ts")).pipe(
       Effect.flatMap((mod) =>
@@ -526,13 +527,13 @@ export const make = Effect.gen(function* PreviewManagerMake() {
   );
 
   return PreviewManager.of({
-    setMainWindow: Effect.fn("PreviewManager.setMainWindow")((window) => {
+    setMainWindow: Effect.fnUntraced(function* (window) {
       pendingMainWindow = window;
-      return loaded ? loaded.setMainWindow(window) : Effect.void;
+      if (loaded) yield* loaded.setMainWindow(window);
     }),
-    setForwardedShortcuts: Effect.fn("PreviewManager.setForwardedShortcuts")((shortcuts) => {
+    setForwardedShortcuts: Effect.fnUntraced(function* (shortcuts) {
       pendingForwardedShortcuts = shortcuts;
-      return loaded ? loaded.setForwardedShortcuts(shortcuts) : Effect.void;
+      if (loaded) yield* loaded.setForwardedShortcuts(shortcuts);
     }),
     getBrowserSession: Effect.fn("PreviewManager.getBrowserSession")(
       function* (scope, persistent, namespace) {
@@ -549,75 +550,75 @@ export const make = Effect.gen(function* PreviewManagerMake() {
       },
     ),
     isBrowserPartition: browserSession.isPartition,
-    createTab: Effect.fn("PreviewManager.createTab")((tabId, defaults) =>
-      Effect.flatMap(loadOperations, (ops) => ops.createTab(tabId, defaults)),
-    ),
-    closeTab: Effect.fn("PreviewManager.closeTab")((tabId) =>
-      Effect.flatMap(loadOperations, (ops) => ops.closeTab(tabId)),
-    ),
-    registerWebview: Effect.fn("PreviewManager.registerWebview")((tabId, webContentsId) =>
-      Effect.flatMap(loadOperations, (ops) => ops.registerWebview(tabId, webContentsId)),
-    ),
-    prepareWebview: Effect.fn("PreviewManager.prepareWebview")((webContents) =>
-      Effect.flatMap(loadOperations, (ops) => ops.prepareWebview(webContents)),
-    ),
-    navigate: Effect.fn("PreviewManager.navigate")((tabId, url) =>
-      Effect.flatMap(loadOperations, (ops) => ops.navigate(tabId, url)),
-    ),
-    goBack: Effect.fn("PreviewManager.goBack")((tabId) =>
-      Effect.flatMap(loadOperations, (ops) => ops.goBack(tabId)),
-    ),
-    goForward: Effect.fn("PreviewManager.goForward")((tabId) =>
-      Effect.flatMap(loadOperations, (ops) => ops.goForward(tabId)),
-    ),
-    refresh: Effect.fn("PreviewManager.refresh")((tabId) =>
-      Effect.flatMap(loadOperations, (ops) => ops.refresh(tabId)),
-    ),
-    stopLoading: Effect.fn("PreviewManager.stopLoading")((tabId) =>
-      Effect.flatMap(loadOperations, (ops) => ops.stopLoading(tabId)),
-    ),
-    zoomIn: Effect.fn("PreviewManager.zoomIn")((tabId) =>
-      Effect.flatMap(loadOperations, (ops) => ops.zoomIn(tabId)),
-    ),
-    zoomOut: Effect.fn("PreviewManager.zoomOut")((tabId) =>
-      Effect.flatMap(loadOperations, (ops) => ops.zoomOut(tabId)),
-    ),
-    resetZoom: Effect.fn("PreviewManager.resetZoom")((tabId) =>
-      Effect.flatMap(loadOperations, (ops) => ops.resetZoom(tabId)),
-    ),
-    reapplyZoom: Effect.fn("PreviewManager.reapplyZoom")(() =>
-      loaded ? loaded.reapplyZoom() : Effect.void,
-    ),
-    hardReload: Effect.fn("PreviewManager.hardReload")((tabId) =>
-      Effect.flatMap(loadOperations, (ops) => ops.hardReload(tabId)),
-    ),
-    findInPage: Effect.fn("PreviewManager.findInPage")((tabId, text, options) =>
-      Effect.flatMap(loadOperations, (ops) => ops.findInPage(tabId, text, options)),
-    ),
-    stopFindInPage: Effect.fn("PreviewManager.stopFindInPage")((tabId) =>
-      Effect.flatMap(loadOperations, (ops) => ops.stopFindInPage(tabId)),
-    ),
-    setColorScheme: Effect.fn("PreviewManager.setColorScheme")((tabId, colorScheme) =>
-      Effect.flatMap(loadOperations, (ops) => ops.setColorScheme(tabId, colorScheme)),
-    ),
-    setZoomFactor: Effect.fn("PreviewManager.setZoomFactor")((tabId, zoomFactor) =>
-      Effect.flatMap(loadOperations, (ops) => ops.setZoomFactor(tabId, zoomFactor)),
-    ),
-    setAudioMuted: Effect.fn("PreviewManager.setAudioMuted")((tabId, audioMuted) =>
-      Effect.flatMap(loadOperations, (ops) => ops.setAudioMuted(tabId, audioMuted)),
-    ),
-    setShown: Effect.fn("PreviewManager.setShown")((tabId, shown) =>
-      loaded ? loaded.setShown(tabId, shown) : Effect.void,
-    ),
-    setCaptureDrawn: Effect.fn("PreviewManager.setCaptureDrawn")((tabId, drawn) =>
-      loaded ? loaded.setCaptureDrawn(tabId, drawn) : Effect.void,
-    ),
-    openDevTools: Effect.fn("PreviewManager.openDevTools")((tabId) =>
-      Effect.flatMap(loadOperations, (ops) => ops.openDevTools(tabId)),
-    ),
-    closeDevTools: Effect.fn("PreviewManager.closeDevTools")((tabId) =>
-      loaded ? loaded.closeDevTools(tabId) : Effect.void,
-    ),
+    createTab: Effect.fnUntraced(function* (tabId, defaults) {
+      return yield* (yield* loadOperations).createTab(tabId, defaults);
+    }),
+    closeTab: Effect.fnUntraced(function* (tabId) {
+      return yield* (yield* loadOperations).closeTab(tabId);
+    }),
+    registerWebview: Effect.fnUntraced(function* (tabId, webContentsId) {
+      return yield* (yield* loadOperations).registerWebview(tabId, webContentsId);
+    }),
+    prepareWebview: Effect.fnUntraced(function* (webContents) {
+      return yield* (yield* loadOperations).prepareWebview(webContents);
+    }),
+    navigate: Effect.fnUntraced(function* (tabId, url) {
+      return yield* (yield* loadOperations).navigate(tabId, url);
+    }),
+    goBack: Effect.fnUntraced(function* (tabId) {
+      return yield* (yield* loadOperations).goBack(tabId);
+    }),
+    goForward: Effect.fnUntraced(function* (tabId) {
+      return yield* (yield* loadOperations).goForward(tabId);
+    }),
+    refresh: Effect.fnUntraced(function* (tabId) {
+      return yield* (yield* loadOperations).refresh(tabId);
+    }),
+    stopLoading: Effect.fnUntraced(function* (tabId) {
+      return yield* (yield* loadOperations).stopLoading(tabId);
+    }),
+    zoomIn: Effect.fnUntraced(function* (tabId) {
+      return yield* (yield* loadOperations).zoomIn(tabId);
+    }),
+    zoomOut: Effect.fnUntraced(function* (tabId) {
+      return yield* (yield* loadOperations).zoomOut(tabId);
+    }),
+    resetZoom: Effect.fnUntraced(function* (tabId) {
+      return yield* (yield* loadOperations).resetZoom(tabId);
+    }),
+    reapplyZoom: Effect.fnUntraced(function* () {
+      if (loaded) yield* loaded.reapplyZoom();
+    }),
+    hardReload: Effect.fnUntraced(function* (tabId) {
+      return yield* (yield* loadOperations).hardReload(tabId);
+    }),
+    findInPage: Effect.fnUntraced(function* (tabId, text, options) {
+      return yield* (yield* loadOperations).findInPage(tabId, text, options);
+    }),
+    stopFindInPage: Effect.fnUntraced(function* (tabId) {
+      return yield* (yield* loadOperations).stopFindInPage(tabId);
+    }),
+    setColorScheme: Effect.fnUntraced(function* (tabId, colorScheme) {
+      return yield* (yield* loadOperations).setColorScheme(tabId, colorScheme);
+    }),
+    setZoomFactor: Effect.fnUntraced(function* (tabId, zoomFactor) {
+      return yield* (yield* loadOperations).setZoomFactor(tabId, zoomFactor);
+    }),
+    setAudioMuted: Effect.fnUntraced(function* (tabId, audioMuted) {
+      return yield* (yield* loadOperations).setAudioMuted(tabId, audioMuted);
+    }),
+    setShown: Effect.fnUntraced(function* (tabId, shown) {
+      if (loaded) yield* loaded.setShown(tabId, shown);
+    }),
+    setCaptureDrawn: Effect.fnUntraced(function* (tabId, drawn) {
+      if (loaded) yield* loaded.setCaptureDrawn(tabId, drawn);
+    }),
+    openDevTools: Effect.fnUntraced(function* (tabId) {
+      return yield* (yield* loadOperations).openDevTools(tabId);
+    }),
+    closeDevTools: Effect.fnUntraced(function* (tabId) {
+      if (loaded) yield* loaded.closeDevTools(tabId);
+    }),
     clearCookies: Effect.fn("PreviewManager.clearCookies")(function* (partitions) {
       yield* browserSession
         .clearCookies(partitions)
@@ -636,6 +637,9 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     }),
     getBrowserPartition: Effect.fn("PreviewManager.getBrowserPartition")(
       function* (scope, persistent, namespace) {
+        // The renderer needs the partition to mount a guest. Loading first keeps a guest that fails
+        // at once, such as on a refused port, from beating the listeners prepareWebview adds.
+        yield* loadOperations;
         return yield* browserSession
           .getPartition(scope, persistent, namespace)
           .pipe(
@@ -645,65 +649,64 @@ export const make = Effect.gen(function* PreviewManagerMake() {
           );
       },
     ),
-    setAnnotationTheme: Effect.fn("PreviewManager.setAnnotationTheme")((theme) => {
+    setAnnotationTheme: Effect.fnUntraced(function* (theme) {
       pendingAnnotationTheme = theme;
-      return loaded ? loaded.setAnnotationTheme(theme) : Effect.void;
+      if (loaded) yield* loaded.setAnnotationTheme(theme);
     }),
-    setAnnotationSendEnabled: Effect.fn("PreviewManager.setAnnotationSendEnabled")(
-      (tabId, enabled) =>
-        Effect.flatMap(loadOperations, (ops) => ops.setAnnotationSendEnabled(tabId, enabled)),
-    ),
-    pickElement: Effect.fn("PreviewManager.pickElement")((tabId, voice) =>
-      Effect.flatMap(loadOperations, (ops) => ops.pickElement(tabId, voice)),
-    ),
-    updateAnnotationVoice: Effect.fn("PreviewManager.updateAnnotationVoice")((state) =>
-      Effect.flatMap(loadOperations, (ops) => ops.updateAnnotationVoice(state)),
-    ),
-    cancelPickElement: Effect.fn("PreviewManager.cancelPickElement")((tabId) =>
-      Effect.flatMap(loadOperations, (ops) => ops.cancelPickElement(tabId)),
-    ),
-    captureScreenshot: Effect.fn("PreviewManager.captureScreenshot")((tabId) =>
-      Effect.flatMap(loadOperations, (ops) => ops.captureScreenshot(tabId)),
-    ),
-    revealArtifact: Effect.fn("PreviewManager.revealArtifact")((artifactPath) =>
-      Effect.flatMap(loadOperations, (ops) => ops.revealArtifact(artifactPath)),
-    ),
-    copyArtifactToClipboard: Effect.fn("PreviewManager.copyArtifactToClipboard")((artifactPath) =>
-      Effect.flatMap(loadOperations, (ops) => ops.copyArtifactToClipboard(artifactPath)),
-    ),
-    readArtifact: Effect.fn("PreviewManager.readArtifact")((artifactId, maxBytes) =>
-      Effect.flatMap(loadOperations, (ops) => ops.readArtifact(artifactId, maxBytes)),
-    ),
-    openPictureInPicture: Effect.fn("PreviewManager.openPictureInPicture")((tabId) =>
-      Effect.flatMap(loadOperations, (ops) => ops.openPictureInPicture(tabId)),
-    ),
-    closePictureInPicture: Effect.fn("PreviewManager.closePictureInPicture")((tabId) =>
-      Effect.flatMap(loadOperations, (ops) => ops.closePictureInPicture(tabId)),
-    ),
-    startRecording: Effect.fn("PreviewManager.startRecording")((tabId, options) =>
-      Effect.flatMap(loadOperations, (ops) => ops.startRecording(tabId, options)),
-    ),
-    stopRecording: Effect.fn("PreviewManager.stopRecording")((tabId) =>
-      Effect.flatMap(loadOperations, (ops) => ops.stopRecording(tabId)),
-    ),
-    saveRecording: Effect.fn("PreviewManager.saveRecording")((tabId, mimeType, data) =>
-      Effect.flatMap(loadOperations, (ops) => ops.saveRecording(tabId, mimeType, data)),
-    ),
-    subscribeStateChanges: Effect.fn("PreviewManager.subscribeStateChanges")((listener) =>
-      subscribeToSet(stateListeners, listener),
-    ),
-    subscribePointerEvents: Effect.fn("PreviewManager.subscribePointerEvents")((listener) =>
-      subscribeToSet(pointerListeners, listener),
-    ),
-    subscribeOpenLinks: Effect.fn("PreviewManager.subscribeOpenLinks")((listener) =>
-      subscribeToSet(openLinkListeners, listener),
-    ),
-    subscribeFindResults: Effect.fn("PreviewManager.subscribeFindResults")((listener) =>
-      subscribeToSet(findResultListeners, listener),
-    ),
-    subscribeRecordingInputs: Effect.fn("PreviewManager.subscribeRecordingInputs")((listener) =>
-      subscribeToSet(recordingInputListeners, listener),
-    ),
+    setAnnotationSendEnabled: Effect.fnUntraced(function* (tabId, enabled) {
+      return yield* (yield* loadOperations).setAnnotationSendEnabled(tabId, enabled);
+    }),
+    pickElement: Effect.fnUntraced(function* (tabId, voice) {
+      return yield* (yield* loadOperations).pickElement(tabId, voice);
+    }),
+    updateAnnotationVoice: Effect.fnUntraced(function* (state) {
+      return yield* (yield* loadOperations).updateAnnotationVoice(state);
+    }),
+    cancelPickElement: Effect.fnUntraced(function* (tabId) {
+      return yield* (yield* loadOperations).cancelPickElement(tabId);
+    }),
+    captureScreenshot: Effect.fnUntraced(function* (tabId) {
+      return yield* (yield* loadOperations).captureScreenshot(tabId);
+    }),
+    revealArtifact: Effect.fnUntraced(function* (artifactPath) {
+      return yield* (yield* loadOperations).revealArtifact(artifactPath);
+    }),
+    copyArtifactToClipboard: Effect.fnUntraced(function* (artifactPath) {
+      return yield* (yield* loadOperations).copyArtifactToClipboard(artifactPath);
+    }),
+    readArtifact: Effect.fnUntraced(function* (artifactId, maxBytes) {
+      return yield* (yield* loadOperations).readArtifact(artifactId, maxBytes);
+    }),
+    openPictureInPicture: Effect.fnUntraced(function* (tabId) {
+      return yield* (yield* loadOperations).openPictureInPicture(tabId);
+    }),
+    closePictureInPicture: Effect.fnUntraced(function* (tabId) {
+      return yield* (yield* loadOperations).closePictureInPicture(tabId);
+    }),
+    startRecording: Effect.fnUntraced(function* (tabId, options) {
+      return yield* (yield* loadOperations).startRecording(tabId, options);
+    }),
+    stopRecording: Effect.fnUntraced(function* (tabId) {
+      return yield* (yield* loadOperations).stopRecording(tabId);
+    }),
+    saveRecording: Effect.fnUntraced(function* (tabId, mimeType, data) {
+      return yield* (yield* loadOperations).saveRecording(tabId, mimeType, data);
+    }),
+    subscribeStateChanges: Effect.fnUntraced(function* (listener) {
+      yield* subscribeToSet(stateListeners, listener);
+    }),
+    subscribePointerEvents: Effect.fnUntraced(function* (listener) {
+      yield* subscribeToSet(pointerListeners, listener);
+    }),
+    subscribeOpenLinks: Effect.fnUntraced(function* (listener) {
+      yield* subscribeToSet(openLinkListeners, listener);
+    }),
+    subscribeFindResults: Effect.fnUntraced(function* (listener) {
+      yield* subscribeToSet(findResultListeners, listener);
+    }),
+    subscribeRecordingInputs: Effect.fnUntraced(function* (listener) {
+      yield* subscribeToSet(recordingInputListeners, listener);
+    }),
   });
 }).pipe(Effect.withSpan("PreviewManager.make"));
 

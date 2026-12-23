@@ -57,8 +57,6 @@ import {
   EnvironmentResourceNotFoundError,
   EnvironmentScopeRequiredError,
 } from "./environmentHttpErrors.ts";
-export * from "./environmentHttpErrors.ts";
-export * from "./environmentAuthHttp.ts";
 import {
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
@@ -110,6 +108,9 @@ import {
   RelayEnvironmentLinkProof,
   RelayLinkProofRequest,
 } from "./relay.ts";
+
+export * from "./environmentHttpErrors.ts";
+export * from "./environmentAuthHttp.ts";
 
 const OptionalBearerHeaders = Schema.Struct({
   authorization: Schema.optionalKey(Schema.String),

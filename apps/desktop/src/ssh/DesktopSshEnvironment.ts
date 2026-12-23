@@ -6,10 +6,10 @@ import type {
 } from "@t3tools/contracts/ipc";
 import { CLI_RELEASE_BASE_URL_ENV } from "@t3tools/shared/cliRelease";
 import * as NetService from "@t3tools/shared/Net";
-import type {
-  SshCommandError,
-  SshHostDiscoveryError,
-  SshInvalidTargetError,
+import {
+  type SshCommandError,
+  type SshHostDiscoveryError,
+  type SshInvalidTargetError,
   SshLaunchError,
   SshPairingError,
   SshPasswordPromptError,
@@ -23,6 +23,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Option from "effect/Option";
@@ -119,20 +120,17 @@ export const readOrCreateLauncherId = Effect.fn("desktop.ssh.readOrCreateLaunche
   Effect.orElseSucceed(() => null),
 );
 
+const isSshPasswordPromptError = Schema.is(SshPasswordPromptError);
+
 export function isDesktopSshPasswordPromptCancellation(
   error: unknown,
 ): error is SshPasswordPromptError {
   return (
-    typeof error === "object" &&
-    error !== null &&
-    "_tag" in error &&
-    error._tag === "SshPasswordPromptError" &&
-    "cause" in error &&
+    isSshPasswordPromptError(error) &&
     DesktopSshPasswordPrompts.isDesktopSshPasswordPromptCancellation(error.cause)
   );
 }
 
-/** @public */
 export const layer = (options: DesktopSshEnvironmentLayerOptions = {}) =>
   Layer.effect(
     DesktopSshEnvironment,
@@ -144,7 +142,8 @@ export const layer = (options: DesktopSshEnvironmentLayerOptions = {}) =>
         | Scope.Scope
       >();
       let loaded: DesktopSshEnvironment["Service"] | undefined;
-      // Keep @t3tools/ssh out of startup until the first SSH discovery or connection runs.
+      // Keep @t3tools/ssh out of startup until the first SSH discovery or connection runs. The
+      // wrappers below are untraced because the runtime traces its own operations.
       const loadRuntime = yield* Effect.cached(
         Effect.promise(() => import("./DesktopSshEnvironmentRuntime.ts")).pipe(
           Effect.flatMap((mod) => mod.buildDesktopSshEnvironmentRuntime(options)),
@@ -158,22 +157,21 @@ export const layer = (options: DesktopSshEnvironmentLayerOptions = {}) =>
       );
 
       return DesktopSshEnvironment.of({
-        discoverHosts: Effect.fn("DesktopSshEnvironment.discoverHosts")((input) =>
-          Effect.flatMap(loadRuntime, (r) => r.discoverHosts(input)),
-        ),
-        resolveHost: Effect.fn("DesktopSshEnvironment.resolveHost")((alias) =>
-          Effect.flatMap(loadRuntime, (r) => r.resolveHost(alias)),
-        ),
-        ensureEnvironment: Effect.fn("DesktopSshEnvironment.ensureEnvironment")(
-          (target, ensureOptions) =>
-            Effect.flatMap(loadRuntime, (r) => r.ensureEnvironment(target, ensureOptions)),
-        ),
-        finishTunnelClaim: Effect.fn("DesktopSshEnvironment.finishTunnelClaim")((claim, retain) =>
-          loaded ? loaded.finishTunnelClaim(claim, retain) : Effect.void,
-        ),
-        disconnectEnvironment: Effect.fn("DesktopSshEnvironment.disconnectEnvironment")((target) =>
-          Effect.flatMap(loadRuntime, (r) => r.disconnectEnvironment(target)),
-        ),
+        discoverHosts: Effect.fnUntraced(function* (input) {
+          return yield* (yield* loadRuntime).discoverHosts(input);
+        }),
+        resolveHost: Effect.fnUntraced(function* (alias) {
+          return yield* (yield* loadRuntime).resolveHost(alias);
+        }),
+        ensureEnvironment: Effect.fnUntraced(function* (target, ensureOptions) {
+          return yield* (yield* loadRuntime).ensureEnvironment(target, ensureOptions);
+        }),
+        finishTunnelClaim: Effect.fnUntraced(function* (claim, retain) {
+          if (loaded) yield* loaded.finishTunnelClaim(claim, retain);
+        }),
+        disconnectEnvironment: Effect.fnUntraced(function* (target) {
+          return yield* (yield* loadRuntime).disconnectEnvironment(target);
+        }),
         closeAllTunnels: Effect.suspend(() => (loaded ? loaded.closeAllTunnels : Effect.void)),
       });
     }),

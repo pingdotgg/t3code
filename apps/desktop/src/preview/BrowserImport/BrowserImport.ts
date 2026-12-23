@@ -119,9 +119,9 @@ export const make = Effect.gen(function* BrowserImportMake() {
 
   return BrowserImport.of({
     listSources: Effect.flatMap(loadRuntime, (runtime) => runtime.listSources),
-    importCookies: Effect.fn("BrowserImport.importCookies")((input) =>
-      Effect.flatMap(loadRuntime, (runtime) => runtime.importCookies(input)),
-    ),
+    importCookies: Effect.fnUntraced(function* (input) {
+      return yield* (yield* loadRuntime).importCookies(input);
+    }),
   });
 });
 

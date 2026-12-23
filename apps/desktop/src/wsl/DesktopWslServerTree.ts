@@ -9,8 +9,6 @@ import * as Semaphore from "effect/Semaphore";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import { DesktopWslServerTree, type WslServerTreeResult } from "./DesktopWslServices.ts";
 
-export { DesktopWslServerTree, type WslServerTreeResult };
-
 // WSL's plain Node cannot read server.asar. Electron's patched fs also reads its unpacked native siblings.
 
 const MARKER_FILE_NAME = "t3code-wsl-server-tree.json";

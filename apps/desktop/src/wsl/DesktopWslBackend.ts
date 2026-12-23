@@ -18,8 +18,6 @@ import {
   WSL_INSTANCE_ID_PREFIX,
 } from "./DesktopWslServices.ts";
 
-export { DesktopWslBackend, WSL_INSTANCE_ID_PREFIX };
-
 const WSL_DEFAULT_DISTRO_ID = `${WSL_INSTANCE_ID_PREFIX}default`;
 const MAX_TCP_PORT = 65_535;
 

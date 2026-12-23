@@ -423,8 +423,8 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
     return { ok: false, reason, fatal: false } as const;
   });
 
-  let stagedFailure: DesktopWslEnvironment.WslRuntimeFailure | undefined;
-  const failedStaged = (failure: DesktopWslEnvironment.WslRuntimeFailure) =>
+  let stagedFailure: DesktopWslServices.WslRuntimeFailure | undefined;
+  const failedStaged = (failure: DesktopWslServices.WslRuntimeFailure) =>
     ({
       _tag: "Failed",
       reason: `WSL runtime unavailable: ${failure.reason}`,

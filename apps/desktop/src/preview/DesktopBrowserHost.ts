@@ -16,23 +16,7 @@ import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import type {
-  CdpRelayConnection,
-  createCdpRelayConnection as CreateCdpRelayConnection,
-} from "./CdpRelay.ts";
-
-let loadedCreateCdpRelay: typeof CreateCdpRelayConnection | undefined;
-let loadingCreateCdpRelay: Promise<typeof CreateCdpRelayConnection> | undefined;
-const loadCreateCdpRelay = (): Effect.Effect<typeof CreateCdpRelayConnection> =>
-  loadedCreateCdpRelay !== undefined
-    ? Effect.succeed(loadedCreateCdpRelay)
-    : Effect.promise(
-        () =>
-          (loadingCreateCdpRelay ??= import("./CdpRelay.ts").then((mod) => {
-            loadedCreateCdpRelay = mod.createCdpRelayConnection;
-            return mod.createCdpRelayConnection;
-          })),
-      );
+import type * as CdpRelay from "./CdpRelay.ts";
 import {
   type FrameDetachWatch,
   type PointerRoute,
@@ -156,7 +140,7 @@ type DownloadCopy = (source: string, fileName: string) => Effect.Effect<void>;
 interface AttachedTab {
   readonly key: DesktopBrowserTabKey;
   readonly debuggee: DesktopBrowserTabDebugger;
-  relay: CdpRelayConnection | null;
+  relay: CdpRelay.CdpRelayConnection | null;
   navigation: number;
   screenshotTurn: object | null;
   /** Each keeps the guest painting while whoever queued it still waits, and focused while `held`. */
@@ -323,7 +307,7 @@ export const make = Effect.gen(function* () {
    */
   const takeScreenshot = (
     tab: AttachedTab,
-    relay: CdpRelayConnection,
+    relay: CdpRelay.CdpRelayConnection,
     ownerLive: () => boolean,
     /** Sends only while `current` holds; holds focus only while `held`. */
     capture: (current: () => boolean, held: boolean) => Promise<unknown>,
@@ -621,7 +605,7 @@ export const make = Effect.gen(function* () {
 
   const relayFor = (
     tab: AttachedTab,
-    createCdpRelayConnection: typeof CreateCdpRelayConnection,
+    createCdpRelayConnection: typeof CdpRelay.createCdpRelayConnection,
   ) => {
     if (tab.relay) return tab.relay;
     const { webContents, debugger: debuggee, cookiesCleared } = tab.debuggee;
@@ -707,7 +691,7 @@ export const make = Effect.gen(function* () {
     const detachedOwners = new Set<string>();
     /** Viewers and recordings stream; the agent's own sessions never do. */
     const streamingOwners = new Set<string>();
-    const relay: CdpRelayConnection = createCdpRelayConnection(
+    const relay: CdpRelay.CdpRelayConnection = createCdpRelayConnection(
       {
         send: (method, params, sessionId, owner, received) => {
           // A child session's screencast is not the page's, such as a late one on a detached session.
@@ -1108,12 +1092,13 @@ export const make = Effect.gen(function* () {
         tab.relay.receive(message);
         return Effect.void;
       }
-      const key = keyOf(command.value);
-      return Effect.map(loadCreateCdpRelay(), (createCdpRelayConnection) => {
-        const currentTab = tabs.get(key);
-        if (!currentTab) return;
-        relayFor(currentTab, createCdpRelayConnection).receive(message);
-      });
+      // The command stream runs one line at a time, so later messages wait for this load.
+      return Effect.promise(() => import("./CdpRelay.ts")).pipe(
+        Effect.map(({ createCdpRelayConnection }) => {
+          if (tabs.get(keyOf(tab.key)) !== tab) return;
+          relayFor(tab, createCdpRelayConnection).receive(message);
+        }),
+      );
     });
 
   const humanStartedDownload = (source: Electron.WebContents) => {

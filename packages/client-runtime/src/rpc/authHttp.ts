@@ -114,39 +114,46 @@ export const remoteApiBaseUrl = (httpBaseUrl: string): string => {
   return url.toString();
 };
 
-type EnvironmentAuthHttpApiGroup = keyof typeof EnvironmentAuthClientHttpApi.groups;
+// Building a group client compiles a codec per endpoint, which on a phone costs more than the
+// request, so clients are reused per origin. The API registers no client middleware, so the context
+// a group client captures when built is never read.
+export const makeGroupClientCache = () => {
+  const groupClients = new WeakMap<HttpClient.HttpClient, Map<string, unknown>>();
+  return <Client, E, R>(
+    httpBaseUrl: string,
+    group: string,
+    build: (httpClient: HttpClient.HttpClient, baseUrl: string) => Effect.Effect<Client, E, R>,
+  ) =>
+    Effect.flatMap(HttpClient.HttpClient, (httpClient): Effect.Effect<Client, E, R> => {
+      const baseUrl = remoteApiBaseUrl(httpBaseUrl);
+      const key = `${group} ${baseUrl}`;
+      let clients = groupClients.get(httpClient);
+      if (clients === undefined) {
+        clients = new Map();
+        groupClients.set(httpClient, clients);
+      }
+      const cached = clients.get(key) as Client | undefined;
+      if (cached !== undefined) return Effect.succeed(cached);
+      return build(httpClient, baseUrl).pipe(
+        Effect.map((client) => {
+          clients.set(key, client);
+          return client;
+        }),
+      );
+    });
+};
 
-const buildAuthGroupClient = <Group extends EnvironmentAuthHttpApiGroup>(
-  httpClient: HttpClient.HttpClient,
-  group: Group,
-  baseUrl: string,
-) => HttpApiClient.group(EnvironmentAuthClientHttpApi, { httpClient, group, baseUrl });
+const cachedAuthGroupClient = makeGroupClientCache();
 
-const authGroupClients = new WeakMap<HttpClient.HttpClient, Map<string, unknown>>();
-
-export const makeEnvironmentAuthHttpApiGroupClient = <Group extends EnvironmentAuthHttpApiGroup>(
+export const makeEnvironmentAuthHttpApiGroupClient = <
+  Group extends keyof typeof EnvironmentAuthClientHttpApi.groups,
+>(
   httpBaseUrl: string,
   group: Group,
 ) =>
-  Effect.flatMap(HttpClient.HttpClient, (httpClient) => {
-    const baseUrl = remoteApiBaseUrl(httpBaseUrl);
-    const key = `${group} ${baseUrl}`;
-    let clients = authGroupClients.get(httpClient);
-    if (clients === undefined) {
-      clients = new Map();
-      authGroupClients.set(httpClient, clients);
-    }
-    const cached = clients.get(key) as
-      | Effect.Success<ReturnType<typeof buildAuthGroupClient<Group>>>
-      | undefined;
-    if (cached !== undefined) return Effect.succeed(cached);
-    return buildAuthGroupClient(httpClient, group, baseUrl).pipe(
-      Effect.map((client) => {
-        clients.set(key, client);
-        return client;
-      }),
-    );
-  });
+  cachedAuthGroupClient(httpBaseUrl, group, (httpClient, baseUrl) =>
+    HttpApiClient.group(EnvironmentAuthClientHttpApi, { httpClient, group, baseUrl }),
+  );
 
 const failRemoteRequest = (
   requestUrl: string,

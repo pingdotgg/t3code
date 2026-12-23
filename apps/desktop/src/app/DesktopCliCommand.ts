@@ -19,7 +19,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { pathSetup, readUserLoginShell } from "@t3tools/shared/shell";
 
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
-import * as DesktopWslEnvironment from "../wsl/DesktopWslServices.ts";
+import * as DesktopWslServices from "../wsl/DesktopWslServices.ts";
 import {
   buildWslCliCommandScript,
   parseWslCliCommandReport,
@@ -269,7 +269,7 @@ export const make = Effect.gen(function* () {
   // names are case-insensitive only on process.env, not on Config's copy of it.
   const env = yield* HostProcess.Environment;
   const settings = yield* DesktopAppSettings.DesktopAppSettings;
-  const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
+  const wslEnvironment = yield* DesktopWslServices.DesktopWslEnvironment;
   const userPathStore = yield* WindowsUserPathStore;
   const path = environment.path;
   const windows = environment.platform === "win32";

@@ -16,6 +16,7 @@ import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopWslEnvironment from "./DesktopWslEnvironment.ts";
 import * as DesktopWslBackend from "./DesktopWslBackend.ts";
+import * as DesktopWslServices from "./DesktopWslServices.ts";
 
 function makeStubInstance(input: {
   readonly id: DesktopBackendPool.BackendInstanceId;
@@ -124,7 +125,7 @@ describe("DesktopWslBackend", () => {
     } satisfies DesktopBackendPool.DesktopBackendPool["Service"]);
 
     return Effect.gen(function* () {
-      const backend = yield* DesktopWslBackend.DesktopWslBackend;
+      const backend = yield* DesktopWslServices.DesktopWslBackend;
 
       yield* backend.reconcile;
       const spec = registeredSpec;

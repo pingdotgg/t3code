@@ -28,19 +28,9 @@ import {
   type PrepareWslRuntimeResult,
   type ProbeWslRuntimeResult,
   type WslRuntimeArchive,
+  type WslRuntimeFailure,
 } from "./DesktopWslServices.ts";
 import { parseWslDistroList, type WslDistro } from "./wslPathParsing.ts";
-
-export {
-  DesktopWslDistroListError,
-  DesktopWslEnvironment,
-  WSL_RUNTIME_CURRENT_LINK,
-  type EnsureWslNodePtyOptions,
-  type EnsureWslNodePtyResult,
-  type PrepareWslRuntimeResult,
-  type ProbeWslRuntimeResult,
-  type WslRuntimeArchive,
-};
 
 const PROCESS_TERMINATE_GRACE = Duration.seconds(1);
 const LIST_TIMEOUT = Duration.seconds(8);

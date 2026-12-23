@@ -361,21 +361,15 @@ export const make = ElectronUpdater.of({
       autoUpdater.allowPrerelease = value;
     });
   }),
-  allowDowngrade: Effect.sync(() =>
-    loadedUpdaterModule !== undefined
-      ? loadedUpdaterModule.autoUpdater.allowDowngrade
-      : cachedAllowDowngrade,
+  allowDowngrade: Effect.sync(
+    () => loadedUpdaterModule?.autoUpdater.allowDowngrade ?? cachedAllowDowngrade,
   ),
   setAllowDowngrade: Effect.fn("ElectronUpdater.setAllowDowngrade")(function (value) {
-    return Effect.sync(() => {
+    return Effect.suspend(() => {
       cachedAllowDowngrade = value;
-      if (loadedUpdaterModule !== undefined) {
-        loadedUpdaterModule.autoUpdater.allowDowngrade = value;
-      } else {
-        pendingOperations.push((autoUpdater) => {
-          autoUpdater.allowDowngrade = value;
-        });
-      }
+      return configureUpdater((autoUpdater) => {
+        autoUpdater.allowDowngrade = value;
+      });
     });
   }),
   setFullChangelog: Effect.fn("ElectronUpdater.setFullChangelog")(function (value) {

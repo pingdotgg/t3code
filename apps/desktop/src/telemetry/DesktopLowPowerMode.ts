@@ -8,8 +8,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 
 type DbusNextModule = typeof import("dbus-next");
-let dbusNextPromise: Promise<DbusNextModule> | undefined;
-const loadDbusNext = () => (dbusNextPromise ??= import("dbus-next"));
 
 type LowPowerMode = HostPowerSnapshot["lowPowerMode"];
 
@@ -67,16 +65,12 @@ export const make = Effect.fnUntraced(function* (connect?: () => MessageBus) {
   }
   const fs = yield* FileSystem.FileSystem;
 
-  const activeProfile = Effect.promise(loadDbusNext).pipe(
+  const activeProfile = Effect.promise(() => import("dbus-next")).pipe(
     Effect.flatMap((dbus) =>
       Effect.acquireUseRelease(
         Effect.try({ try: () => openBus(connect ?? dbus.systemBus), catch: () => null }),
-        (connection) =>
-          connection === null
-            ? Effect.succeed(null)
-            : Effect.promise(() => readActiveProfile(connection, dbus)),
-        (connection) =>
-          connection === null ? Effect.void : Effect.sync(() => closeBus(connection)),
+        (connection) => Effect.promise(() => readActiveProfile(connection, dbus)),
+        (connection) => Effect.sync(() => closeBus(connection)),
       ),
     ),
     Effect.timeout(PROBE_TIMEOUT_MS),

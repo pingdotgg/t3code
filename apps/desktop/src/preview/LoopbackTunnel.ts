@@ -110,9 +110,11 @@ const make = Effect.gen(function* () {
   const scope = yield* Effect.scope;
   const listeners = new Set<ForwardListener>();
   let loaded: LoopbackTunnel["Service"] | undefined;
+  let requested = false;
 
   // Keep NodeSocket, NodeSocketServer, and ws out of startup until a remote preview or port forward runs.
-  const loadRuntime = yield* Effect.cached(
+  // Untraced wrappers below: the runtime traces its own operations.
+  const cachedRuntime = yield* Effect.cached(
     Effect.promise(() => import("./LoopbackTunnelRuntime.ts")).pipe(
       Effect.flatMap((mod) => mod.makeLoopbackTunnelRuntime),
       Effect.provide(services),
@@ -136,25 +138,32 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  const loadRuntime = Effect.suspend(() => {
+    requested = true;
+    return cachedRuntime;
+  });
+
   return LoopbackTunnel.of({
-    route: Effect.fn("LoopbackTunnel.route")((input) =>
-      Effect.flatMap(loadRuntime, (r) => r.route(input)),
-    ),
-    resolveAccess: Effect.fn("LoopbackTunnel.resolveAccess")((input) =>
-      loaded ? loaded.resolveAccess(input) : Effect.void,
-    ),
-    forward: Effect.fn("LoopbackTunnel.forward")((input) =>
-      Effect.flatMap(loadRuntime, (r) => r.forward(input)),
-    ),
-    stopForward: Effect.fn("LoopbackTunnel.stopForward")((input) =>
-      loaded ? loaded.stopForward(input) : Effect.void,
-    ),
+    // Every local preview asks for this; with no tunnel ever requested there is nothing to undo.
+    route: Effect.fnUntraced(function* (input) {
+      if (!input.tunnelled && !requested) return;
+      yield* (yield* loadRuntime).route(input);
+    }),
+    resolveAccess: Effect.fnUntraced(function* (input) {
+      if (loaded) yield* loaded.resolveAccess(input);
+    }),
+    forward: Effect.fnUntraced(function* (input) {
+      return yield* (yield* loadRuntime).forward(input);
+    }),
+    stopForward: Effect.fnUntraced(function* (input) {
+      if (loaded) yield* loaded.stopForward(input);
+    }),
     forwards: Effect.suspend(() => (loaded ? loaded.forwards : Effect.succeed([]))),
-    sharesLoopback: Effect.fn("LoopbackTunnel.sharesLoopback")((environmentId) =>
-      Effect.flatMap(loadRuntime, (r) => r.sharesLoopback(environmentId)),
-    ),
-    subscribeForwards: Effect.fn("LoopbackTunnel.subscribeForwards")((listener) =>
-      Effect.acquireRelease(
+    sharesLoopback: Effect.fnUntraced(function* (environmentId) {
+      return yield* (yield* loadRuntime).sharesLoopback(environmentId);
+    }),
+    subscribeForwards: Effect.fnUntraced(function* (listener) {
+      yield* Effect.acquireRelease(
         Effect.sync(() => {
           listeners.add(listener);
         }),
@@ -162,8 +171,8 @@ const make = Effect.gen(function* () {
           Effect.sync(() => {
             listeners.delete(listener);
           }),
-      ).pipe(Effect.asVoid),
-    ),
+      ).pipe(Effect.asVoid);
+    }),
   });
 });
 
