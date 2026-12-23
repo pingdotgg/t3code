@@ -110,7 +110,8 @@ export function PullRequestListEmptyState({
   }
 
   if (query.length > 0) {
-    const [searchError, ...otherErrors] = searchErrors;
+    const searchError = searchErrors[0];
+    const otherErrorCount = searchErrors.length - 1;
     return (
       <Empty>
         <BranchMark joined={false} />
@@ -132,14 +133,14 @@ export function PullRequestListEmptyState({
                 The hosts were searched for it. Try fewer words, or search by number, author or
                 branch.
               </T>
-            ) : otherErrors.length === 0 ? (
+            ) : otherErrorCount === 0 ? (
               searchError.message
             ) : (
               gt`${{ error: searchError.message }} ${plural(
-                { count: otherErrors.length },
+                { count: otherErrorCount },
                 {
-                  one: part`${{ count: otherErrors.length }} more project could not be searched.`,
-                  other: part`${{ count: otherErrors.length }} more projects could not be searched.`,
+                  one: part`${{ count: otherErrorCount }} more project could not be searched.`,
+                  other: part`${{ count: otherErrorCount }} more projects could not be searched.`,
                 },
               )}`
             )}
