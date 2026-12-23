@@ -1335,11 +1335,13 @@ export const layer: Layer.Layer<
       },
       (effect, input) =>
         effect.pipe(
-          Effect.catch((cause) =>
-            Effect.logWarning("Could not record the missing checkpoint baseline", {
-              runId: input.run.id,
-              cause,
-            }),
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.logWarning("Could not record the missing checkpoint baseline", {
+                  runId: input.run.id,
+                  cause,
+                }),
           ),
         ),
     );
@@ -1389,6 +1391,7 @@ export const layer: Layer.Layer<
           failure,
           threadDisposition: "reusable",
         });
+        let baselineCaptured = true;
         const responseStreamingMode = yield* Effect.gen(function* () {
           const responseStreamingMode = yield* serverSettings.getSettings.pipe(
             Effect.map(
@@ -1397,14 +1400,13 @@ export const layer: Layer.Layer<
                   .responseStreamingMode,
             ),
           );
-          const baselineCaptured = yield* input.baseline ?? captureRunBaseline(input);
+          baselineCaptured = yield* input.baseline ?? captureRunBaseline(input);
           if (
             input.shouldStartProviderTurn !== undefined &&
             !(yield* input.shouldStartProviderTurn())
           ) {
             return null;
           }
-          if (!baselineCaptured) yield* recordMissingBaseline(input);
           return responseStreamingMode;
         }).pipe(
           Effect.catchCause((cause) =>
@@ -2356,6 +2358,8 @@ export const layer: Layer.Layer<
               Effect.all([
                 ingestDelivered(event, deliveredEvent),
                 shouldStartProviderTurn().pipe(Effect.orElseSucceed(() => true)),
+                // Not earlier: recovery resends a run without a provider turn, and may then save it.
+                baselineCaptured ? Effect.void : recordMissingBaseline(input),
               ]),
             );
             storedEventCount = stored;
