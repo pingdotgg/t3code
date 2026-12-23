@@ -14,6 +14,7 @@ import {
   OPEN_IMAGE_METHOD,
   THEME_FRAGMENT_KEY,
   CONTAIN_SCROLL_FRAGMENT_KEY,
+  INERT_LINKS_FRAGMENT_KEY,
   FILE_PREVIEW_SCROLL_METHOD,
   FILE_PREVIEW_RESTORE_SCROLL_METHOD,
   FILE_PREVIEW_SCROLL_RESTORED_METHOD,
@@ -485,6 +486,9 @@ export function htmlRenderThemeFragment(theme: HtmlRenderTheme): string {
 
 /** Appended after the theme fragment for a frame whose page must not scroll the host. */
 export const HTML_RENDER_CONTAIN_SCROLL_FRAGMENT = `&${CONTAIN_SCROLL_FRAGMENT_KEY}`;
+
+/** For a frame whose sandbox cannot open links such as `mailto:`; clicking one does nothing. */
+export const HTML_RENDER_INERT_LINKS_FRAGMENT = `&${INERT_LINKS_FRAGMENT_KEY}`;
 
 export function htmlRenderThemeMessage(theme: HtmlRenderTheme) {
   return {
