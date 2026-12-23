@@ -180,6 +180,10 @@ describe("ranking what a search found", () => {
     expect(matchesPullRequestQuery(pr, "bitbucket comm")).toBe(true);
     expect(matchesPullRequestQuery(pr, "commit   octo")).toBe(true);
     expect(matchesPullRequestQuery(pr, "bitbucket missing")).toBe(false);
+    expect(matchesPullRequestQuery(pr, "!42")).toBe(false);
+    const mr = { ...pr, provider: SourceControlProviderKind.make("gitlab") };
+    expect(matchesPullRequestQuery(mr, "!42")).toBe(true);
+    expect(matchesPullRequestQuery(mr, "#42")).toBe(true);
   });
 });
 

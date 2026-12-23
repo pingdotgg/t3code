@@ -1,13 +1,21 @@
-import type { RepositoryIdentity } from "@t3tools/contracts";
+import type { PullRequestReferenceSigil, RepositoryIdentity } from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 
-import { sourceControlClients, type ChangeRequestTerminology } from "./sourceControlClients.ts";
+import {
+  changeRequestSigil,
+  sourceControlClients,
+  type ChangeRequestTerminology,
+} from "./sourceControlClients.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-const PULL_REQUEST_NUMBER_PATTERN = /^#?(\d+)$/;
+const PULL_REQUEST_NUMBER_PATTERN = /^([#!]?)(\d+)$/;
 
-export function parsePullRequestReference(input: string): string | null {
+/** `sigil` is the project host's own, read besides `#`. */
+export function parsePullRequestReference(
+  input: string,
+  sigil: PullRequestReferenceSigil = "#",
+): string | null {
   const trimmed = input.trim();
   if (trimmed.length === 0) {
     return null;
@@ -31,9 +39,9 @@ export function parsePullRequestReference(input: string): string | null {
   }
 
   const numberMatch = PULL_REQUEST_NUMBER_PATTERN.exec(normalizedInput);
-  if (numberMatch?.[1]) {
-    const number = Number(numberMatch[1]);
-    return Number.isSafeInteger(number) && number > 0 ? numberMatch[1] : null;
+  if (numberMatch?.[2] && (numberMatch[1] !== "!" || sigil === "!")) {
+    const number = Number(numberMatch[2]);
+    return Number.isSafeInteger(number) && number > 0 ? numberMatch[2] : null;
   }
 
   return null;
@@ -52,6 +60,7 @@ export function pullRequestLinkProject(identity: RepositoryIdentity | null | und
     host,
     repository,
     terminology: definition.changeRequest,
+    sigil: changeRequestSigil(definition.kind),
     webUrl: (number: number) =>
       definition.changeRequestUrl({
         host,
@@ -77,6 +86,7 @@ export function resolveLinkPullRequestInput(
       readonly host: string;
       readonly repository: string;
       readonly terminology: ChangeRequestTerminology;
+      readonly sigil?: PullRequestReferenceSigil;
       readonly webUrl: (number: number) => string | null;
     } | null;
     readonly hasProject: (reference: ResolvedLink) => boolean;
@@ -86,7 +96,7 @@ export function resolveLinkPullRequestInput(
   const parsed =
     sourceControlClients.parseChangeRequestUrl(input.reference.trim()) !== null
       ? input.reference.trim()
-      : parsePullRequestReference(input.reference);
+      : parsePullRequestReference(input.reference, input.project?.sigil);
   if (parsed === null) return null;
   const url = sourceControlClients.parseChangeRequestUrl(parsed)?.link;
   if (url !== undefined) {

@@ -13,7 +13,7 @@ import * as Schema from "effect/Schema";
 import { pullRequestFilterProjects } from "./pullRequestProjectFilter.ts";
 import { combinePullRequestFilters, parsePullRequestQuery } from "./pullRequestQuery.ts";
 import { SavedViewIdentity } from "./savedViews.ts";
-import { sourceControlClients } from "./sourceControlClients.ts";
+import { changeRequestSigil, sourceControlClients } from "./sourceControlClients.ts";
 
 /** Newest update first, parsing each row's time once; an unreadable time sorts as 0. */
 export function sortByUpdatedAtDesc<T extends Pick<PullRequestListEntry, "updatedAt">>(
@@ -328,7 +328,7 @@ export function filterPullRequestList<
     }
     if (words.length && localSearchHosts.has(viewerKey)) {
       const text = foldPullRequestCompletionSearch(
-        `${entry.repository} #${entry.number} ${entry.title} ${entry.author?.login ?? ""} ${entry.headBranch} ${entry.baseBranch} ${entry.labels.map((label) => label.name).join(" ")}`,
+        `${entry.repository} #${entry.number} ${changeRequestSigil(entry.provider)}${entry.number} ${entry.title} ${entry.author?.login ?? ""} ${entry.headBranch} ${entry.baseBranch} ${entry.labels.map((label) => label.name).join(" ")}`,
       );
       if (!words.every((word) => text.includes(word))) return false;
     }

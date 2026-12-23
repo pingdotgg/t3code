@@ -26,7 +26,10 @@ import {
   getSourceControlPresentation,
   getSourceControlPresentationForKind,
 } from "~/sourceControlPresentation";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import {
+  changeRequestSigil,
+  sourceControlClients,
+} from "@t3tools/client-runtime/source-control-clients";
 import { useEnvironmentQuery } from "~/state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { vcsEnvironment } from "~/state/vcs";
@@ -118,8 +121,9 @@ export function PullRequestThreadDialog({
   const term = changeRequestTermKind(terminology);
   const SourceControlIcon = sourceControlPresentation.Icon;
 
-  const parsedReference = parsePullRequestReference(reference);
-  const parsedDebouncedReference = parsePullRequestReference(debouncedReference);
+  const sigil = changeRequestSigil(gitStatus?.sourceControlProvider?.kind);
+  const parsedReference = parsePullRequestReference(reference, sigil);
+  const parsedDebouncedReference = parsePullRequestReference(debouncedReference, sigil);
   const pullRequestResolution = usePullRequestResolutionState({
     environmentId,
     cwd,

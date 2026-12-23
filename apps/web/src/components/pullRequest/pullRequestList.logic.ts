@@ -2,7 +2,10 @@ import {
   pullRequestAuthorPriority,
   pullRequestMergeReadinessTier,
 } from "@t3tools/client-runtime/thread-pull-requests";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import {
+  changeRequestSigil,
+  sourceControlClients,
+} from "@t3tools/client-runtime/source-control-clients";
 import { msg } from "gt-react";
 
 import { resolvePullRequestAuthorFilter } from "@t3tools/contracts";
@@ -298,7 +301,7 @@ export function matchesPullRequestQuery(entry: PullRequestListEntry, query: stri
   const normalizedQuery = foldPullRequestCompletionSearch(query.trim());
   if (normalizedQuery.length === 0) return true;
   const haystack = foldPullRequestCompletionSearch(
-    `#${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch} ${entry.author?.login ?? ""}`,
+    `#${entry.number} ${changeRequestSigil(entry.provider)}${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch} ${entry.author?.login ?? ""}`,
   );
   return normalizedQuery.split(/\s+/u).every((term) => haystack.includes(term));
 }
@@ -713,8 +716,9 @@ export function resolveSelectedEnvironmentId<Id extends string>(
 export function scorePullRequestMatch(entry: PullRequestListEntry, query: string): number {
   const needle = foldPullRequestCompletionSearch(query.trim());
   if (needle.length === 0) return 0;
-  const number = needle.replace(/^#/u, "");
-  if (String(entry.number) === number) return 100;
+  const number = String(entry.number);
+  if ([number, `#${number}`, `${changeRequestSigil(entry.provider)}${number}`].includes(needle))
+    return 100;
 
   const title = foldPullRequestCompletionSearch(entry.title);
   const terms = needle.split(/\s+/u).filter((term) => term.length > 0);
