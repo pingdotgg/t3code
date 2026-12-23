@@ -36,10 +36,18 @@ export async function readFilePreviewSize(
   }
 }
 
-/** The text of a file that is valid UTF-8, or null: legacy encodings fail the strict decode. */
-export function decodeUtf8(bytes: ArrayBuffer | Uint8Array<ArrayBuffer>): string | null {
+const HTML_ENCODING_DECLARATION = /<(?:meta\b[^>]*\bcharset|\?xml\b[^>]*\bencoding)\s*=/i;
+
+/**
+ * The text of a UTF-8 page that declares no encoding, which browsers read as Windows-1252. Null for
+ * any other page. A declaration wins over valid UTF-8 bytes: ISO-2022-JP is all ASCII.
+ */
+export function decodeUndeclaredUtf8Html(
+  bytes: ArrayBuffer | Uint8Array<ArrayBuffer>,
+): string | null {
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    const html = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return HTML_ENCODING_DECLARATION.test(html) ? null : html;
   } catch {
     return null;
   }

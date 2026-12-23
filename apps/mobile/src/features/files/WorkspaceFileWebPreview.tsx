@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { decodeUtf8 } from "@t3tools/client-runtime/file-preview";
+import { decodeUndeclaredUtf8Html } from "@t3tools/client-runtime/file-preview";
 import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -28,11 +28,11 @@ interface LoadHandlers {
   readonly onLoadError?: (() => void) | undefined;
 }
 
-/** Null when the file is not UTF-8 or cannot be read; the web view then loads its URL. */
+/** Null when the web view can load the file by its URL. */
 const localHtmlAtom = Atom.family((uri: string) =>
-  Atom.make(Effect.promise(() => new File(uri).bytes().then(decodeUtf8, () => null))).pipe(
-    Atom.withLabel("local-html-preview"),
-  ),
+  Atom.make(
+    Effect.promise(() => new File(uri).bytes().then(decodeUndeclaredUtf8Html, () => null)),
+  ).pipe(Atom.withLabel("local-html-preview")),
 );
 
 export function WorkspaceFileWebPreview(props: LoadHandlers & { readonly uri: string | null }) {

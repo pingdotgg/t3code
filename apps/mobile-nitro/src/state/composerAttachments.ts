@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
+import { decodeUndeclaredUtf8Html } from "@t3tools/client-runtime/file-preview";
 import { IMAGE_ATTACHMENT_MAX_EDGE } from "@t3tools/client-runtime/image-attachment-size";
 import {
   attachmentUploadError,
@@ -42,13 +43,14 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
+import { Platform } from "nitro-ui-core";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
 import { type MessageResolver, m as mNow } from "../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../platform/native.ts";
 import { showAlert, showCameraError } from "../ui/uikit.ts";
-import { discardAttachmentFiles } from "./attachmentCache.ts";
+import { discardAttachmentFiles, htmlPreviewCopyPath } from "./attachmentCache.ts";
 import { assetEnvironment } from "./assets.ts";
 import { readComposerDraft, setNewChatTarget } from "./composerDrafts.ts";
 import { environmentPresentations } from "./environments.ts";
@@ -817,14 +819,29 @@ async function importPastedText(
   return true;
 }
 
+/** Quick Look reads undeclared UTF-8 HTML as Windows-1252 unless it starts with a byte order mark. */
+async function draftPreviewPath(attachment: DraftAttachment): Promise<string> {
+  const copy = Platform.OS === "ios" ? htmlPreviewCopyPath(attachment) : null;
+  if (copy === null) return attachment.path;
+  try {
+    const html = decodeUndeclaredUtf8Html(await t3Platform().readCacheFileBytes(attachment.path));
+    if (html === null) return attachment.path;
+    await t3Platform().writeCacheFile(copy, `\uFEFF${html}`);
+    return copy;
+  } catch {
+    return attachment.path;
+  }
+}
+
 /** apps/mobile's draft attachment preview: Quick Look over the draft's files, from `id`. */
-export function previewDraftAttachments(
+export async function previewDraftAttachments(
   attachments: ReadonlyArray<DraftAttachment>,
   id: string,
-): void {
+): Promise<void> {
+  const paths = await Promise.all(attachments.map(draftPreviewPath));
   picker ??= new T3UIKit();
   picker.previewCacheFiles(
-    attachments.map((attachment) => attachment.path),
+    paths,
     attachments.map((attachment) =>
       voiceMessageDuration(attachment) === null ? attachment.name : mNow(msg("Audio")),
     ),
