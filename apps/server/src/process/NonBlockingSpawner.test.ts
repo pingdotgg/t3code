@@ -237,4 +237,118 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
       expect(mostRunning).toBe(2);
     }),
   );
+
+  it.live(
+    "drops queued path checks on interruption while keeping running slots until access settles",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const root = yield* fileSystem.realPath(yield* fileSystem.makeTempDirectoryScoped());
+        const hungA = `${root}/hung-a`;
+        const hungB = `${root}/hung-b`;
+        const hungC = `${root}/hung-c`;
+        const queuedD = `${root}/queued-d`;
+        const healthy = `${root}/healthy`;
+        for (const dir of [hungA, hungB, hungC, queuedD, healthy]) {
+          yield* fileSystem.makeDirectory(dir);
+        }
+        const skippedInterpreter = `${root}/skipped-interpreter`;
+        const hungBScript = `${hungB}/script`;
+        yield* fileSystem.writeFileString(hungBScript, `#!${skippedInterpreter}\n`);
+        yield* fileSystem.chmod(hungBScript, 0o755);
+
+        const startedA = Promise.withResolvers<void>();
+        const startedB = Promise.withResolvers<void>();
+        const releaseA = Promise.withResolvers<void>();
+        const releaseB = Promise.withResolvers<void>();
+        const probed: Array<string> = [];
+        const defaultAccess = NonBlockingSpawner.AccessProbe.defaultValue();
+        let blockedFirstA = false;
+
+        const probe: typeof defaultAccess = async (target, mode) => {
+          const targetPath = target.toString();
+          probed.push(targetPath);
+          if (targetPath === hungA && !blockedFirstA) {
+            blockedFirstA = true;
+            startedA.resolve();
+            await releaseA.promise;
+          } else if (targetPath === hungBScript) {
+            startedB.resolve();
+            await releaseB.promise;
+          }
+          return defaultAccess(target, mode);
+        };
+
+        const runTrue = (cwd: string) =>
+          ChildProcessSpawner.ChildProcessSpawner.use((spawner) =>
+            spawner.exitCode(ChildProcess.make("true", [], { cwd })),
+          );
+        const runHungBScript = ChildProcessSpawner.ChildProcessSpawner.use((spawner) =>
+          spawner.exitCode(ChildProcess.make(hungBScript, [])),
+        );
+
+        yield* Effect.gen(function* () {
+          // Saturate both CHECK_LIMIT slots: one F_OK cwd check and one X_OK shebang script check.
+          const runningA = yield* runTrue(hungA).pipe(Effect.forkChild({ startImmediately: true }));
+          const runningB = yield* runHungBScript.pipe(Effect.forkChild({ startImmediately: true }));
+          yield* Effect.promise(() => Promise.all([startedA.promise, startedB.promise]));
+
+          // Queue callers behind a running directory and in the global wait queue, then interrupt them.
+          const queuedSameDirCancelled = yield* runTrue(hungA).pipe(
+            Effect.forkChild({ startImmediately: true }),
+          );
+          const queuedSameDirLive = yield* runTrue(hungA).pipe(
+            Effect.forkChild({ startImmediately: true }),
+          );
+          const queuedOtherDir = yield* runTrue(hungC).pipe(
+            Effect.forkChild({ startImmediately: true }),
+          );
+          // Also queue two callers for queuedD and interrupt only the first so the second must be promoted.
+          const queuedDFirst = yield* runTrue(queuedD).pipe(
+            Effect.forkChild({ startImmediately: true }),
+          );
+          const queuedDSecond = yield* runTrue(queuedD).pipe(
+            Effect.forkChild({ startImmediately: true }),
+          );
+          const healthyFiber = yield* runTrue(healthy).pipe(
+            Effect.forkChild({ startImmediately: true }),
+          );
+
+          yield* Fiber.interrupt(queuedSameDirCancelled);
+          yield* Fiber.interrupt(queuedOtherDir);
+          yield* Fiber.interrupt(queuedDFirst);
+
+          // Interrupting in-flight checks must not free their slots before the underlying access settles.
+          yield* Fiber.interrupt(runningA);
+          yield* Fiber.interrupt(runningB);
+          expect(probed).not.toContain(healthy);
+          expect(probed).not.toContain(queuedD);
+
+          // Releasing only B frees one global slot while A still holds its directory lock.
+          releaseB.resolve();
+          expect(yield* Fiber.join(healthyFiber)).toBe(0);
+          expect(yield* Fiber.join(queuedDSecond)).toBe(0);
+          expect(probed.filter((path) => path === hungA)).toHaveLength(1);
+          expect(probed).not.toContain(skippedInterpreter);
+
+          releaseA.resolve();
+          expect(yield* Fiber.join(queuedSameDirLive)).toBe(0);
+
+          expect(probed.filter((path) => path === hungA)).toHaveLength(2);
+          expect(probed.filter((path) => path === hungBScript)).toHaveLength(1);
+          expect(probed.filter((path) => path === hungC)).toHaveLength(0);
+          expect(probed.filter((path) => path === queuedD)).toHaveLength(1);
+          expect(probed).not.toContain(skippedInterpreter);
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              releaseA.resolve();
+              releaseB.resolve();
+            }),
+          ),
+          Effect.provideService(NonBlockingSpawner.AccessProbe, probe),
+          Effect.provide(wrapped),
+        );
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });
