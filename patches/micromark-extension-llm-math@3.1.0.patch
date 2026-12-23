@@ -345,13 +345,14 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
 @@ -10,1 +10,1 @@
 -import {markdownLineEnding} from 'micromark-util-character'
 +import {asciiAlpha, markdownLineEnding, markdownLineEndingOrSpace} from 'micromark-util-character'
-@@ -19,3 +19,5 @@
+@@ -19,3 +19,6 @@
  export function mathText(options) {
 +  const labelScans = new WeakMap()
 +  const noTail = new WeakMap()
++  const unitDollars = new WeakMap()
    const options_ = options || {}
    let single = options_.singleDollarTextMath
-@@ -42,6 +44,21 @@
+@@ -42,6 +45,21 @@
      let size
      /** @type {Token} */
      let token
@@ -373,7 +374,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
  
      return start
  
-@@ -89,6 +106,16 @@
+@@ -89,6 +107,16 @@
        }
  
        effects.exit('mathTextSequence')
@@ -390,7 +391,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
        return between(code)
      }
  
-@@ -103,13 +130,14 @@
+@@ -103,13 +131,14 @@
       * @type {State}
       */
      function between(code) {
@@ -406,7 +407,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
          return sequenceClose(code)
        }
  
-@@ -144,6 +172,44 @@
+@@ -144,6 +173,44 @@
       * @type {State}
       */
      function data(code) {
@@ -451,18 +452,25 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
        if (
          code === codes.eof ||
          code === codes.space ||
-@@ -161,3 +227,79 @@
+@@ -161,3 +228,86 @@
 +    function finish(code) {
 +      effects.exit('mathTextSequence')
 +      effects.exit('mathText')
 +      return ok(code)
 +    }
 +
-+    // Whether the last parenthesis before the math on its line opens.
++    // Whether a parenthesis is open before the math on its line. Units are
++    // short, so only the nearest 100 characters count.
 +    function insideParen() {
 +      const {start} = self.events[beforeMath][1]
-+      const line = self.sliceSerialize({start: {...start, _bufferIndex: 0}, end: start})
-+      return line.lastIndexOf('(') > line.lastIndexOf(')')
++      const from = Math.max(0, start._bufferIndex - 100)
++      const before = self.sliceSerialize({start: {...start, _bufferIndex: from}, end: start})
++      let closed = 0
++      for (let i = before.length - 1; i >= 0; i--) {
++        if (before[i] === ')') closed++
++        else if (before[i] === '(' && closed-- === 0) return true
++      }
++      return false
 +    }
 +
 +    // The enclosing label owns its closing bracket, as in [$[0,1)$](url).
@@ -531,7 +539,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
      /**
       * In closing sequence.
       *
-@@ -179,9 +321,34 @@
+@@ -179,9 +329,39 @@
  
        // Done!
        if (size === sizeOpen) {
@@ -559,7 +567,12 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
 +          // `($M) | Q4 ($M)` holds two units, not math: the text between them
 +          // closes a parenthesis from before it and leaves another open. A TeX
 +          // command makes it math, as in $]0,1) \cup (1,2[$.
-+          if (closesOuter && depth && !command && insideParen()) return nok(code)
++          // Its second dollar is text too, so it cannot pair with a later formula.
++          if (closesOuter && depth && !command && insideParen()) {
++            unitDollars.set(self.events, self.now().offset - 1)
++            return nok(code)
++          }
++          if (unitDollars.get(self.events) === self.events[beforeMath][1].start.offset) return nok(code)
 +          // A price before [routes/$id](...) must not consume the label.
 +          if (brackets && !inLabel()) return effects.check({tokenize: labelTail, partial: true}, nok, finish)(code)
 +          return finish(code)

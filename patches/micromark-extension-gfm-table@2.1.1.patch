@@ -1,7 +1,39 @@
 diff --git a/dev/lib/syntax.js b/dev/lib/syntax.js
 --- a/dev/lib/syntax.js
 +++ b/dev/lib/syntax.js
-@@ -46,6 +46,10 @@
+@@ -31,7 +31,10 @@ import {gfmTableAlign} from './infer.js'
+ export function gfmTable() {
+   return {
+     flow: {
+-      null: {name: 'table', tokenize: tokenizeTable, resolveAll: resolveTable}
++      null: [
++        {name: 'table', tokenize: tokenizeTable, resolveAll: resolveTable},
++        {name: 'table', tokenize: tokenizeSplitTable, resolveAll: resolveTable}
++      ]
+     }
+   }
+ }
+@@ -40,12 +43,31 @@ export function gfmTable() {
+  * @this {TokenizeContext}
+  * @type {Tokenizer}
+  */
+-function tokenizeTable(effects, ok, nok) {
++function tokenizeSplitTable(effects, ok, nok) {
++  // Retries a head that has the delimiter row's cells only if every pipe ends
++  // one, as in `| Revenue $M | Cost ($M) |`.
++  return this.splitTableHead === this.now().offset
++    ? tokenizeTable.call(this, effects, ok, nok, true)
++    : nok
++}
++
++/**
++ * @this {TokenizeContext}
++ * @type {Tokenizer}
++ */
++function tokenizeTable(effects, ok, nok, splitHead) {
+   const self = this
++  const tableStart = self.now().offset
+   let size = 0
    let sizeB = 0
    /** @type {boolean | undefined} */
    let seen
@@ -9,10 +41,12 @@ diff --git a/dev/lib/syntax.js b/dev/lib/syntax.js
 +  let afterMath
 +  let literalRow = -1
 +  let literalRanges = []
++  let splitSize = 0
++  let splitRow = splitHead
  
    return start
  
-@@ -223,6 +227,21 @@
+@@ -223,6 +245,21 @@ function tokenizeTable(effects, ok, nok) {
     * @type {State}
     */
    function headRowData(code) {
@@ -34,7 +68,22 @@ diff --git a/dev/lib/syntax.js b/dev/lib/syntax.js
      if (
        code === codes.eof ||
        code === codes.verticalBar ||
-@@ -585,6 +604,21 @@
+@@ -486,12 +523,14 @@ function tokenizeTable(effects, ok, nok) {
+       //   underline instead)
+       // * the header cell count is not the delimiter cell count
+       if (!seen || size !== sizeB) {
++        if (seen && splitSize === sizeB) self.splitTableHead = tableStart
+         return headDelimiterNok(code)
+       }
+ 
+       // Note: in markdown-rs`, a reset is needed here.
+       effects.exit('tableDelimiterRow')
+       effects.exit('tableHead')
++      self.tableColumns = size
+       // To do: in `markdown-rs`, resolvers need to be registered manually.
+       // effects.register_resolver(ResolveName::GfmTable)
+       return ok(code)
+@@ -585,6 +624,21 @@ function tokenizeTable(effects, ok, nok) {
     * @type {State}
     */
    function bodyRowData(code) {
@@ -56,14 +105,16 @@ diff --git a/dev/lib/syntax.js b/dev/lib/syntax.js
      if (
        code === codes.eof ||
        code === codes.verticalBar ||
-@@ -618,6 +652,75 @@
+@@ -618,6 +672,85 @@ function tokenizeTable(effects, ok, nok) {
  
      return bodyRowData(code)
    }
 +  function checkMath(effects, ok, nok) {
 +    const context = this
 +    const startLine = context.now().line
-+    const mathStart = context.now().offset
++    const start = context.now()
++    const mathStart = start.offset
++    let spansPipe = false
 +    const row = self.events.findLast(
 +      (event) => event[0] === 'enter' && event[1].type === 'tableRow'
 +    )[1]
@@ -84,6 +135,7 @@ diff --git a/dev/lib/syntax.js b/dev/lib/syntax.js
 +    function done(code) {
 +      if (context.now().line !== startLine) return nok(code)
 +      mathEnd = context.now().offset
++      spansPipe = /^\$[^$].*\|/.test(context.sliceSerialize({start, end: context.now()}))
 +      if (literalRow === row.start.offset) return acceptMath(code)
 +      if (code === codes.eof || markdownLineEnding(code)) return inspectRow(code)
 +      effects.enter(types.data)
@@ -101,10 +153,15 @@ diff --git a/dev/lib/syntax.js b/dev/lib/syntax.js
 +
 +    function inspectRow(code) {
 +      // Inline parsing owns destinations, code, autolinks and tag attributes.
-+      const events = context.parser.text(row.start).write([
-+        ...context.sliceStream({start: row.start, end: context.now()}),
-+        codes.eof
-+      ])
++      const chunks = context.sliceStream({start: row.start, end: context.now()})
++      const events = context.parser.text(row.start).write([...chunks, codes.eof])
++      splitSize = chunks
++        .map((chunk) => (typeof chunk === 'string' ? chunk : ' '))
++        .join('')
++        .replace(/\\[\\|]/g, '')
++        .replace(/^\s*\||\|\s*$/g, '')
++        .split('|').length
++      if (afterMath === bodyRowData) splitRow = splitSize === self.tableColumns
 +      literalRanges = events.flatMap(([kind, token]) =>
 +        kind === 'enter' &&
 +        (token.type === 'resource' || token.type === 'codeText' ||
@@ -116,7 +173,9 @@ diff --git a/dev/lib/syntax.js b/dev/lib/syntax.js
 +      return acceptMath(code)
 +    }
 +
++    // A pipe in a `$` pair ends a cell when the row then has the table's cells.
 +    function acceptMath(code) {
++      if (splitRow && spansPipe) return nok(code)
 +      return literalRanges.some(([start, end]) => start <= mathStart && mathStart < end)
 +        ? nok(code)
 +        : ok(code)

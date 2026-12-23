@@ -86,6 +86,7 @@ describe("chat math parsing", () => {
       expect(formulas(`| Q3 (${unit}) | Q4 (${unit}) |\n| --: | --: |\n| 18 | 21 |`)).toEqual([]);
       expect(formulas(`From Q3 (${unit}) to Q4 (${unit}).`)).toEqual([]);
     }
+    expect(formulas("Revenue ($M) minus cost ($M): **$R-C$**")).toEqual([["inline", "R-C"]]);
     expect(formulas("$[0,1) \\cup (1,2]$ and ($x$)")).toEqual([
       ["inline", "[0,1) \\cup (1,2]"],
       ["inline", "x"],
@@ -93,6 +94,23 @@ describe("chat math parsing", () => {
     expect(formulas("$]0,1) ∪ (1,2[$ and ($]0,1) ∪ (1,2[$)")).toEqual([
       ["inline", "]0,1) ∪ (1,2["],
       ["inline", "]0,1) ∪ (1,2["],
+    ]);
+  });
+
+  it("lets a pipe end a cell when the row then has the table's columns", () => {
+    const cells = (markdown: string) =>
+      collect(parse(markdown)).filter((node) => node.type === "tableCell").length;
+    for (const row of ["| Revenue $M | Cost ($M) |", "| $/mo | Cost ($) |"]) {
+      const table = `${row}\n| --- | --- |\n${row}`;
+      expect(cells(table)).toBe(4);
+      expect(formulas(table)).toEqual([]);
+    }
+    const row = "| $|x|$ | $P(A|B)$ |";
+    expect(formulas(`${row}\n| --- | --- |\n${row}`).map(([, tex]) => tex)).toEqual([
+      "|x|",
+      "P(A|B)",
+      "|x|",
+      "P(A|B)",
     ]);
   });
 

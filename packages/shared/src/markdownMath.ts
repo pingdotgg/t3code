@@ -87,9 +87,10 @@ export function markdownMathRanges(source: string, tree?: Root) {
 }
 
 // `($/mo) to ($)`: closed where md4c would close it, and not across the cells of a table row, so
-// `($5) and ($10)`, `$f(x)$` and a header with a unit per column skip the parse.
+// `($5) and ($10)`, `$f(x)$` and a header with a unit per column skip the parse. The look-back is
+// bounded so a row of many pipes stays linear.
 const NATIVE_UNIT_PAIR =
-  /\([^()$]*\$[^()$]*\)[^$|]*(?:(?<!^[ \t>]*\|.*)\|[^$|]*)*\([^()$]*\$(?![^\s\p{P}\p{S}])/mu;
+  /\([^()$]*\$[^()$]*\)[^$|]*(?:(?<!^[ \t>]*\|.{0,200})\|[^$|]*)*\([^()$]*\$(?![^\s\p{P}\p{S}])/mu;
 
 /**
  * md4c, which the mobile apps render with, pairs the `$` of `($/mo) to ($/mo)` as math. Escapes

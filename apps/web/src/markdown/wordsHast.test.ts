@@ -628,12 +628,16 @@ describe("wordsHast", () => {
       ),
     ).toContain("<table ");
     const units = toHtml(
-      wordsHast("| Region | Q3 ($M) | Q4 ($M) |\n|---|--:|--:|\n| EMEA | 18 | 21 |", options),
+      wordsHast("| Region $M | Q3 ($M) | Q4 ($M) |\n|---|--:|--:|\n| EMEA | 18 | 21 |", options),
     );
+    expect(units).toContain("Region $M</th>");
     expect(units).toContain("Q3 ($M)</th>");
     expect(units).toContain("Q4 ($M)</th>");
     expect(units).not.toContain("<svg ");
-    expect(toHtml(wordsHast("$]0,1) \\cup (1,2[$", options))).toContain("<svg ");
+    expect(toHtml(wordsHast("$]0,1) ∪ (1,2[$", options))).toContain("<svg ");
+    expect(toHtml(wordsHast("Revenue ($M) minus cost ($M): **$R-C$**", options))).toContain(
+      'aria-label="R-C"',
+    );
   });
 
   it.each([
