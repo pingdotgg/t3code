@@ -3,8 +3,8 @@ import {
   type HtmlRenderReference,
   HTML_RENDER_COLUMN_WIDTH,
   HTML_RENDER_CONTAIN_SCROLL_FRAGMENT,
-  htmlRenderFrameHeight,
   HTML_RENDER_PHONE_PARAM,
+  htmlRenderFitHeight,
   htmlRenderHeightFollower,
   htmlRenderResult,
   htmlRenderThemeFragment,
@@ -91,7 +91,7 @@ export function GuestHtmlRender({
     <div
       ref={boxRef}
       style={{
-        height: htmlRenderFrameHeight(reference, width ?? HTML_RENDER_COLUMN_WIDTH, contentHeight),
+        height: htmlRenderFitHeight(reference, width ?? HTML_RENDER_COLUMN_WIDTH, contentHeight),
       }}
     >
       {src === null ? null : (
