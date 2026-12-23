@@ -7,7 +7,7 @@ import * as Layer from "effect/Layer";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
-import { makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
+import { DEFAULT_CAPABILITIES, makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
 
 const settingsApp = (url: string) => Layer.mergeAll(makePlayApp({ url }), TestGlobalEvents.layer);
 
@@ -37,15 +37,21 @@ it.effect(
 );
 
 it.effect(
-  "Labs asks first, then its switches save server settings and the rail and search follow them [#52992]",
+  "Labs warns in a dismissible notice, then its switches save server settings and the rail and search follow them [#52992, #55310, #63120]",
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       const settings = (yield* PlayServers).primary.settings;
       const search = HtmlLocator.role("combobox", { name: "Search settings" });
-      const unstable = HtmlLocator.role("dialog", { name: "Labs features are not stable" });
+      // The notice sits over switches that already work.
+      const unstable = Locator.text("These are EXPERIMENTAL features.");
       yield* play.expect(unstable).toExist();
-      yield* play.click(HtmlLocator.role("button", { name: "I understand" }));
+      yield* play.click(HtmlLocator.label("Delete old tool calls"));
+      assert.deepInclude(
+        settings.settingsWrites.map((write) => write.patch),
+        { deleteOldToolCalls: true },
+      );
+      yield* play.click(HtmlLocator.role("button", { name: "Dismiss" }));
       yield* play.expect(unstable).toBeAbsent();
 
       // Workflows reveals its skipped-runs field, which saves once the edit is committed.
@@ -82,7 +88,17 @@ it.effect(
       // T3 Connect rows need a cloud sign-in the browser build doesn't have.
       yield* play.type(search, "managed tunnel");
       yield* play.expect(Locator.text("No settings found")).toExist();
-    }).pipe(Effect.provide(settingsApp("/settings/labs"))),
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/settings/labs",
+            primary: { capabilities: { ...DEFAULT_CAPABILITIES, deleteOldToolCalls: true } },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
 );
 
 it.effect(

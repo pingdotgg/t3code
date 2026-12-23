@@ -2612,7 +2612,9 @@ function renderEntryDetail(h: H, m: M, entry: WorkEntry, props: TimelineRowProps
                   .class("text-destructive")
                   .children(m(msg`Couldn't load output: ${{ error: fetched.error }}`))
               : fetched.state === "gone"
-                ? h.div.class("text-destructive").children(m(msg("Output is no longer available.")))
+                ? h.div
+                    .class("italic text-muted-foreground")
+                    .children(m(msg("Output is no longer available.")))
                 : h.div.class("italic text-muted-foreground").children(m(msg("No output."))),
       );
   }
