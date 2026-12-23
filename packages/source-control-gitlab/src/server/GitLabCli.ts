@@ -316,6 +316,9 @@ export class GitLabCli extends Context.Service<
       readonly maxOutputBytes?: number;
     }) => Effect.Effect<SourceControlHost.SourceControlProcessOutput, GitLabCliError>;
 
+    /** The name `glab` saved the login for `host:port` under, which may leave out the port. */
+    readonly loginHost: (host: string) => Effect.Effect<string>;
+
     readonly listMergeRequests: (input: {
       readonly cwd: string;
       readonly headSelector: string;
@@ -522,6 +525,15 @@ export const hostOf = (value: string) =>
     .replace(/^[a-z][a-z0-9+.-]*:\/\//, "")
     .replace(/\/.*$/, "");
 
+const SavedLogin = Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown));
+const decodeSavedLogins = Schema.decodeUnknownEffect(
+  Schema.Struct({ hosts: Schema.Record(Schema.String, SavedLogin) }),
+);
+
+/** `glab auth logout` keeps the entry and its `api_host`, and drops these. */
+const isLoggedIn = (login: typeof SavedLogin.Type | undefined) =>
+  Boolean(login?.token || login?.job_token || String(login?.use_keyring) === "true");
+
 /** @public */
 export const make = Effect.gen(function* () {
   const { process } = yield* SourceControlHost.SourceControlHost;
@@ -529,6 +541,42 @@ export const make = Effect.gen(function* () {
   const environment = yield* HostProcess.Environment;
   const defaultGitLabHost = defaultHost(environment);
   const defaultHostname = defaultGitLabHost.replace(/:\d+$/, "");
+  const home = yield* HostProcess.HomeDirectory;
+  const platform = yield* HostProcess.Platform;
+
+  // Where glab looks for its config, in its order.
+  const platformConfigHome =
+    platform === "darwin"
+      ? `${home}/Library/Application Support`
+      : platform === "win32"
+        ? environment.LOCALAPPDATA || `${home}/AppData/Local`
+        : `${home}/.config`;
+  const configDirectories = environment.GLAB_CONFIG_DIR
+    ? [environment.GLAB_CONFIG_DIR]
+    : [`${home}/.config/glab-cli`, `${environment.XDG_CONFIG_HOME || platformConfigHome}/glab-cli`];
+
+  // Reads the file because `glab config get` lets GITLAB_API_HOST answer and contacts gitlab.com.
+  // The file holds tokens, so its errors are dropped unread.
+  const loginHost = Effect.fnUntraced(
+    function* (host: string) {
+      const hostname = host.replace(/:\d+$/, "");
+      const usesEnvironmentToken = host === defaultGitLabHost && hasEnvironmentToken(environment);
+      if (hostname === host || usesEnvironmentToken) return host;
+      const text = yield* Effect.firstSuccessOf(
+        configDirectories.map((directory) => fileSystem.readFileString(`${directory}/config.yml`)),
+      );
+      const { parse } = yield* Effect.promise(() => import("yaml"));
+      const saved = yield* Effect.try({
+        try: (): unknown => parse(text, { logLevel: "error" }),
+        catch: () => "unreadable config" as const,
+      });
+      const { hosts } = yield* decodeSavedLogins(saved);
+      const login = hosts[hostname];
+      const reachesHost = hostOf(String(login?.api_host ?? "")) === host;
+      return !isLoggedIn(hosts[host]) && isLoggedIn(login) && reachesHost ? hostname : host;
+    },
+    (effect, host) => Effect.orElseSucceed(effect, () => host),
+  );
 
   // With no host named, glab picks one from the checkout's remotes.
   const checkoutHasOtherHost = (cwd: string) =>
@@ -641,6 +689,7 @@ export const make = Effect.gen(function* () {
 
   return GitLabCli.of({
     execute,
+    loginHost,
     listMergeRequests: Effect.fn("GitLabCli.listMergeRequests")(function* (input) {
       const limit = input.limit ?? 20;
       let pageSize = limit;
