@@ -1147,15 +1147,18 @@ export function createServerEnvironmentAtoms<R, E>(
     }
     const resolve = makeServerConfigValueResolver();
     const connectionAtom = options.fileUploadConnectionAtom?.(environmentId);
+    let connection: PreparedConnection | null = null;
     return Atom.make((get): ServerConfig | null => {
       const config = resolve(
         AsyncResult.getOrElse(get(configProjection({ environmentId, input: {} })), () => null),
         get(options.initialConfigValueAtom(environmentId)),
         get(fetchedWorkspaceSnapshotsAtom(environmentId)),
       );
-      return config === null || connectionAtom === undefined
-        ? config
-        : withRouteFileUploadBytes(config, Option.getOrNull(get(connectionAtom)));
+      if (connectionAtom === undefined) return config;
+      // A dropped socket clears its connection while the phase still reads connected, so the last
+      // route stands until the next one is known. Otherwise a large upload would be let go.
+      connection = Option.getOrElse(get(connectionAtom), () => connection);
+      return config === null ? null : withRouteFileUploadBytes(config, connection);
     }).pipe(Atom.withLabel(`environment-data:server:config:${environmentId}`));
   });
   const updateStateValueAtom = Atom.family((environmentId: EnvironmentId) =>

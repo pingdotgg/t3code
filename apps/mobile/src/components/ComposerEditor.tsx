@@ -5,7 +5,7 @@ import {
   secretRequestPrivacyNote,
 } from "@t3tools/client-runtime/secret-request";
 import * as Dialog from "./ui/Dialog";
-import { ComposerContextId, getProviderAttachmentLimitError } from "@t3tools/contracts";
+import { ComposerContextId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -33,7 +33,6 @@ import {
   insertComposerDraftContext,
   insertComposerDraftText,
   rememberComposerDraftSelection,
-  scheduleUnusedComposerAttachmentCleanup,
   setComposerDraftContext,
   setComposerContextImporting,
   useComposerDraft,
@@ -42,7 +41,7 @@ import {
 import { importComposerContextClipboard } from "../lib/composerContextClipboard";
 import { startComposerDraftOperation } from "../state/composerDraftOperations";
 import { appAtomRegistry } from "../state/atom-registry";
-import { keptQueuedEditAttachments, queuedEditForDraft } from "../state/queued-run-edit";
+import { queuedEditAttachmentIds } from "../state/queued-run-edit";
 import { enrichedModelDetails, enrichedModelReference } from "../lib/enrichedLinkPresentation";
 import { useModelMentions } from "../state/model-mentions";
 import { mobilePreferencesAtom } from "../state/preferences";
@@ -133,7 +132,6 @@ export function ComposerEditor({
     const settled = await settlePromise(async () => {
       const retained = getComposerDraftAfterSelection(draftKey, insertion);
       const cutImageIds = cutComposerDraftImageIds(retained, environmentId);
-      const edit = queuedEditForDraft(draftKey);
       const result = await importComposerContextClipboard(
         clipboard,
         retained.attachments.length,
@@ -141,7 +139,7 @@ export function ComposerEditor({
         retained.context?.records.length ?? 0,
         environmentId,
         linkedEnvironments,
-        new Set([...(edit?.existingAttachments.map(({ id }) => id) ?? []), ...cutImageIds.keys()]),
+        new Set([...queuedEditAttachmentIds(draftKey), ...cutImageIds.keys()]),
       );
       if (signal.aborted) return false;
       if (!result) {
@@ -152,25 +150,6 @@ export function ComposerEditor({
         const reused = "attachmentId" in record ? cutImageIds.get(record.attachmentId) : undefined;
         return reused ? { ...record, attachmentId: reused } : record;
       });
-      if (result.attachments.length > 0) {
-        const current = getComposerDraftAfterSelection(draftKey, insertion);
-        const kept = edit
-          ? keptQueuedEditAttachments(edit, {
-              version: 1,
-              records: [...(current.context?.records ?? []), ...records],
-            })
-          : [];
-        const problem = getProviderAttachmentLimitError([
-          ...kept,
-          ...current.attachments,
-          ...result.attachments,
-        ]);
-        if (problem) {
-          scheduleUnusedComposerAttachmentCleanup(result.attachments);
-          Dialog.alert(gt`Could not paste context`, problem);
-          return false;
-        }
-      }
       if (
         !insertComposerDraftContext(
           draftKey,

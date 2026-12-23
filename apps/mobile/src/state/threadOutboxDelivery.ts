@@ -284,14 +284,11 @@ export const prepareQueuedMessageAttachments = Effect.fn("ThreadOutbox.prepareAt
       ) {
         if (isEditingQueuedMessage(queuedMessage.messageId)) return "abandon" as const;
         const updatedMessage = { ...queuedMessage, attachments: draftAttachments };
-        const saved = yield* Effect.promise(() =>
-          updateThreadOutboxMessage(updatedMessage, deliveryRevision),
-        );
-        if (!saved) {
+        if (!(yield* Effect.promise(() => updateThreadOutboxMessage(updatedMessage, revision)))) {
           return "abandon" as const;
         }
         persistedMessage = updatedMessage;
-        deliveryRevision += 1;
+        deliveryRevision = revision + 1;
         return "persisted" as const;
       }),
     });
@@ -1408,11 +1405,7 @@ export function createThreadOutboxDelivery(): {
     const dispatchStep = resolveThreadOutboxDispatchStep({
       deliveryAction,
       fileAttachments: nextQueuedMessage.attachments.filter(
-        (attachment) =>
-          attachment.type === "file" &&
-          (serverConfig?.environment.capabilities.fileAttachments === undefined ||
-            !attachment.uploadedAttachmentId ||
-            attachment.uploadEnvironmentId !== nextQueuedMessage.environmentId),
+        (attachment) => attachment.type === "file",
       ),
       serverConfig: serverConfig
         ? {

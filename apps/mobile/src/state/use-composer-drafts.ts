@@ -10,7 +10,6 @@ import {
   ComposerContextRecord,
   COMPOSER_CONTEXT_MAX_RECORDS,
   ForwardCompatibleArray,
-  getProviderAttachmentLimitError,
   ForwardCompatibleOptional,
   OrchestrationMessageContext,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -1666,10 +1665,6 @@ export function appendComposerDraftAttachments(
     readonly skipImageReferencesWithoutText?: boolean;
     readonly insertion?: ComposerDraftInsertion;
     readonly maxAttachments?: number | ((retained: ComposerDraft) => number);
-    readonly accept?: (
-      attachments: ReadonlyArray<DraftComposerAttachment>,
-      retained: ComposerDraft,
-    ) => boolean;
     /** Leaves the draft unchanged unless every attachment is accepted. */
     readonly allOrNothing?: boolean;
   },
@@ -1715,11 +1710,6 @@ export function appendComposerDraftAttachments(
       const accepted: DraftComposerAttachment[] = [];
       for (const attachment of unique) {
         if (slots === 0) break;
-        if (
-          options?.accept &&
-          !options.accept([...retained.attachments, ...accepted, attachment], retained)
-        )
-          continue;
         if (needsReference(attachment)) {
           if (contextSlots === 0) continue;
           contextSlots -= 1;
@@ -2090,13 +2080,10 @@ export function mergeComposerDraftContentState(
     attachmentIds.add(attachment.id);
     return true;
   });
-  const attachments = [...existing.attachments];
-  for (const attachment of incomingAttachments) {
-    if (attachments.length >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) break;
-    if (content.sourceShareId && getProviderAttachmentLimitError([...attachments, attachment]))
-      continue;
-    attachments.push(attachment);
-  }
+  const attachments = [...existing.attachments, ...incomingAttachments].slice(
+    0,
+    PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  );
   const text = mergeComposerDraftText(existing.text, content.text);
   const context = mergeReferencedComposerContext(text, existing.context, content.context);
   const importedShareIds = content.sourceShareId

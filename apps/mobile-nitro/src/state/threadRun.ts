@@ -47,7 +47,6 @@ import {
   draftAttachmentKeysAtom,
   moveDraftAttachments,
   readDraftAttachments,
-  releasePendingUploads,
   uploadAttachmentsForSend,
 } from "./composerAttachments.ts";
 import {
@@ -554,7 +553,6 @@ export async function saveQueuedRunEdit(
   });
   if (result._tag === "Success") {
     if (finish(true)) discardEditDraft(ref, edit.runId);
-    else releasePendingUploads(ref.environmentId, uploaded.pendingAttachmentIds);
     return null;
   }
   return finish(false)

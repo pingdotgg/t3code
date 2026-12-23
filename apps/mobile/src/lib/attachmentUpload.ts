@@ -1,13 +1,12 @@
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import {
-  fileAttachmentTooLargeMessage,
   isAssetAttachmentNotFoundFailure,
   runAttachmentUploadCycle,
   verifyPersistedAttachmentUpload,
 } from "@t3tools/client-runtime/state/attachments";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { getMessages, msg } from "gt-react-native";
+import { msg } from "gt-react-native";
 import { translatableDetail, translatableError } from "@t3tools/client-runtime/errors";
 import type {
   ChatFileAttachment,
@@ -17,12 +16,10 @@ import type {
 } from "@t3tools/contracts";
 import {
   AuthOrchestrationOperateScope,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Semaphore from "effect/Semaphore";
 
 import { appAtomRegistry } from "../state/atom-registry";
 import { assetEnvironment } from "../state/assets";
@@ -225,16 +222,6 @@ async function uploadFileBytes(
   if (signal.aborted) throw new Error("Upload cancelled.");
   if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
     throw translatableError(msg("This connection cannot upload attachments."));
-  }
-  if (attachment.type === "file" && attachment.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES) {
-    const { serverEnvironment } = await import("../state/server");
-    const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
-    const limit =
-      config?.environment.capabilities.fileAttachments?.maxUploadBytes ??
-      PROVIDER_SEND_TURN_MAX_FILE_BYTES;
-    if (attachment.sizeBytes > limit) {
-      throw new Error(fileAttachmentTooLargeMessage(attachment.name, limit, await getMessages()));
-    }
   }
   const fileUri = attachment.fileUri;
   const inlineDataUrl = attachment.type === "image" ? attachment.dataUrl : undefined;
@@ -445,45 +432,36 @@ export const prepareTurnAttachments = Effect.fn("prepareTurnAttachments")(functi
     try: () => requireUploadAccess(environmentId),
     catch: attachmentUploadError,
   });
-  let draftAttachments = input.attachments;
-  let abandoned = false;
-  const saving = Semaphore.makeUnsafe(1);
-  // Save replacement ids as they land, before another transfer can fail.
-  const save = Effect.fnUntraced(function* (index: number, uploaded: UploadedMobileAttachment) {
-    if (abandoned) return;
-    const uploadedAttachments: UploadedMobileAttachment[] = [];
-    uploadedAttachments[index] = uploaded;
-    const next = withUploadedMobileAttachmentReferences({
-      environmentId,
-      attachments: draftAttachments,
-      uploadedAttachments,
-    });
-    if (next[index] === draftAttachments[index]) return;
-    draftAttachments = next;
-    if (input.persistUploadedReferences) {
-      abandoned = (yield* input.persistUploadedReferences(next)) === "abandon";
-    }
-  });
   const upload = (
     attachment: DraftComposerAttachment,
-    index: number,
   ): Effect.Effect<ReadonlyArray<UploadedMobileAttachment>, AttachmentUploadError> =>
     attachment.type === "image" && !input.supportsImageUploads
       ? inlineImages([attachment])
-      : input.uploadAttachment(attachment).pipe(
-          Effect.map((id) => uploadedReference(attachment, id)),
-          Effect.tap((uploaded) => Semaphore.withPermits(saving, 1)(save(index, uploaded))),
-          Effect.map((uploaded) => [uploaded]),
-        );
+      : Effect.map(input.uploadAttachment(attachment), (id) => [uploadedReference(attachment, id)]);
   // Joined all at once: an upload that ends while the send waits for another one is let go, and
   // a send that joined it only then would send its bytes again.
   const uploadedAttachments = (yield* Effect.forEach(input.attachments, upload, {
     concurrency: "unbounded",
   })).flat();
-  if (abandoned) return { status: "abandoned" } as PrepareTurnAttachmentsResult;
   const pendingAttachmentIds = uploadedAttachments.flatMap((uploaded) =>
     "dataUrl" in uploaded ? [] : [uploaded.id],
   );
+
+  const draftAttachments = withUploadedMobileAttachmentReferences({
+    environmentId,
+    attachments: input.attachments,
+    uploadedAttachments,
+  });
+  const referencesChanged = draftAttachments.some(
+    (attachment, index) => attachment !== input.attachments[index],
+  );
+  if (
+    referencesChanged &&
+    input.persistUploadedReferences &&
+    (yield* input.persistUploadedReferences(draftAttachments)) === "abandon"
+  ) {
+    return { status: "abandoned" } as PrepareTurnAttachmentsResult;
+  }
   return {
     status: "ready",
     attachments: uploadedAttachments,

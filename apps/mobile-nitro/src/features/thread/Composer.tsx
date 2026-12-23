@@ -103,7 +103,6 @@ import {
   pickDraftAttachments,
   previewDraftAttachments,
   readDraftAttachments,
-  releasePendingUploads,
   removeDraftAttachment,
   restoreDraftAttachments,
   takeDraftAttachments,
@@ -1294,7 +1293,6 @@ export const Composer = memo(function Composer(props: {
       return;
     }
     let references: ReadonlyArray<ChatAttachment> = [];
-    let releasePending: (() => void) | undefined;
     if (sending.length > 0 && props.onSend === undefined) {
       setUploading(true);
       const uploaded = await uploadAttachmentsForSend(environmentId, sending);
@@ -1304,7 +1302,6 @@ export const Composer = memo(function Composer(props: {
         return;
       }
       references = uploaded.references;
-      releasePending = () => releasePendingUploads(environmentId, uploaded.pendingAttachmentIds);
     }
     const releaseAttachments = takeDraftAttachments(draftKey, environmentId, sending);
     // Only a message can wait. The outbox keeps a new chat, and a side chat fails at once.
@@ -1316,7 +1313,6 @@ export const Composer = memo(function Composer(props: {
     };
     const settle = (failure: string | null, restoreReviewComments?: () => void) => {
       release();
-      if (failure === null) releasePending?.();
       // A message can wait while its server is removed, which cleared the drafts of its threads.
       const serverRemoved =
         appAtomRegistry.get(environmentPresentations.presentationAtom(environmentId)) === null;
@@ -1752,7 +1748,6 @@ export const Composer = memo(function Composer(props: {
           key: draftKey,
           environmentId,
           source,
-          keptAttachments,
           readExistingCount: () => readQueuedEditAttachmentCount(props.threadRef, draftKey),
         })
       }
@@ -2097,7 +2092,6 @@ export const Composer = memo(function Composer(props: {
                     void addPastedImages({
                       key: draftKey,
                       environmentId,
-                      keptAttachments,
                       existingCount: keptAttachments.length,
                       fileURLs,
                       providerFailed,

@@ -7,11 +7,7 @@ import {
   attachmentUploadError,
   createAttachmentUploadRegistry,
 } from "@t3tools/client-runtime/state/attachment-uploads";
-import { getMessages, msg } from "gt-react-native";
-import {
-  fileAttachmentTooLargeMessage,
-  verifyPersistedAttachmentUpload,
-} from "@t3tools/client-runtime/state/attachments";
+import { verifyPersistedAttachmentUpload } from "@t3tools/client-runtime/state/attachments";
 import { Atom } from "effect/reactivity";
 
 import { uploadComposerAttachment } from "../lib/attachmentUpload";
@@ -28,7 +24,7 @@ import {
 } from "../lib/composerAttachmentUploadQueue";
 import { appAtomRegistry } from "./atom-registry";
 import { assetEnvironment } from "./assets";
-import { environmentServerConfigsAtom, serverEnvironment } from "./server";
+import { environmentServerConfigsAtom } from "./server";
 import {
   flattenQueuedThreadMessages,
   threadOutboxManager,
@@ -294,39 +290,20 @@ export const uploadComposerAttachmentShared = Effect.fn("ComposerAttachments.upl
     const uploads = composerAttachmentUploads();
     const request = { environmentId, attachment };
     const key = composerAttachmentUploadKey(environmentId, attachment.id);
-    // Pending uploads can expire. Only a verified reference can skip the current upload limit.
+    // An upload that finished earlier can outlive the server's pending-upload sweep.
     const finishedEarlier = uploads.status(key)?.status === "ready";
-    let uploadedId = finishedEarlier
-      ? yield* uploads.upload(request)
-      : attachment.type === "file" && attachment.uploadEnvironmentId === environmentId
-        ? attachment.uploadedAttachmentId
-        : undefined;
-    if (uploadedId) {
-      const verification = yield* verifyPersistedAttachmentUpload({
-        registry: appAtomRegistry,
-        createAssetUrl: assetEnvironment.createUrl,
-        environmentId,
-        attachmentId: uploadedId,
-      });
-      if (verification.status === "failed") return yield* attachmentUploadError(verification.error);
-      if (verification.status === "missing") uploadedId = undefined;
-    }
-    if (attachment.type === "file") {
-      const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
-      const limit = config?.environment.capabilities.fileAttachments?.maxUploadBytes;
-      if (limit === undefined || (!uploadedId && attachment.sizeBytes > limit)) {
-        const m = yield* Effect.promise(() => getMessages());
-        return yield* attachmentUploadError(
-          new Error(
-            limit === undefined
-              ? m(msg("This server does not support file attachments."))
-              : fileAttachmentTooLargeMessage(attachment.name, limit, m),
-          ),
-        );
-      }
-    }
-    if (uploadedId) return uploadedId;
-    if (finishedEarlier) uploads.restart(key);
+    const uploadedId = yield* uploads.upload(request);
+    if (!finishedEarlier) return uploadedId;
+    const verification = yield* verifyPersistedAttachmentUpload({
+      registry: appAtomRegistry,
+      createAssetUrl: assetEnvironment.createUrl,
+      environmentId,
+      attachmentId: uploadedId,
+    });
+    if (verification.status === "verified") return uploadedId;
+    if (verification.status === "failed") return yield* attachmentUploadError(verification.error);
+    // Starting over verifies the saved id again and uploads the bytes when it is gone.
+    uploads.restart(key);
     return yield* uploads.upload(request);
   },
 );

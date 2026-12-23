@@ -10,7 +10,7 @@ import {
   type ComposerMediaSource,
 } from "../../lib/composerImages";
 import { loadResizeImageAttachments } from "../../state/preferences";
-import type { UserInputQuestion } from "@t3tools/contracts";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type UserInputQuestion } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { View, type TextInputInstance } from "react-native";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -22,9 +22,13 @@ import { useMessages, useGT } from "gt-react-native";
 
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
-import { readFileUploadLimit, useServerConfigs } from "../../state/entities";
+import { useServerConfigs } from "../../state/entities";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { composerDraftsAtom, removeComposerDraftAttachment } from "../../state/use-composer-drafts";
+import {
+  appendComposerDraftAttachments,
+  composerDraftsAtom,
+  removeComposerDraftAttachment,
+} from "../../state/use-composer-drafts";
 import { questionAttachmentDraftKey } from "../../state/question-attachments";
 import {
   pickQuestionAttachments,
@@ -79,18 +83,23 @@ export function QuestionAttachments(props: {
     nativeText.current = "";
     inputRef.current?.clear();
   }, [props.value]);
-  const otherAttachments = () => {
-    if (!selectedThread) return [];
+  const append = (
+    key: string,
+    attachments: Parameters<typeof appendComposerDraftAttachments>[1],
+  ) => {
+    if (!selectedThread) return 0;
     const current = appAtomRegistry.get(composerDraftsAtom);
-    return props.questions.flatMap((question) => {
-      if (question.id === props.question.id) return [];
+    const otherCount = props.questions.reduce((count, question) => {
       const target = questionAttachmentDraftKey(
         selectedThread.environmentId,
         selectedThread.id,
         props.requestId,
         question.id,
       );
-      return current[target]?.attachments ?? [];
+      return target === key ? count : count + (current[target]?.attachments.length ?? 0);
+    }, 0);
+    return appendComposerDraftAttachments(key, attachments, {
+      maxAttachments: Math.max(0, PROVIDER_SEND_TURN_MAX_ATTACHMENTS - otherCount),
     });
   };
   const paste = useNativePaste((uris) => {
@@ -108,11 +117,15 @@ export function QuestionAttachments(props: {
       .then((result) =>
         preparation.complete(result, {
           isActive: () => scope.active,
-          otherAttachments,
+          append: (attachments) => append(key, attachments),
         }),
       )
-      .then((error) => {
-        if (error) Dialog.alert(gt`Could not paste image`, error);
+      .then(({ error, rejected }) => {
+        const problems = [
+          ...(error ? [error] : []),
+          ...(rejected > 0 ? [gt`Too many attachments.`] : []),
+        ];
+        if (problems.length) Dialog.alert(gt`Could not paste image`, problems.join("\n\n"));
       })
       .catch((error) =>
         Dialog.alert(gt`Could not paste image`, errorDisplayMessage(error, m) ?? gt`Try again.`),
@@ -133,15 +146,16 @@ export function QuestionAttachments(props: {
   const pick = async (kind: ComposerMediaSource | "files") => {
     const scope = pickerScope.current;
     const picked = await settlePromise(async () => {
-      const error = await pickQuestionAttachments({
+      const result = await pickQuestionAttachments({
         key,
         kind,
-        readMaxUploadBytes: () => readFileUploadLimit(environmentId),
+        maxUploadBytes: capabilities?.fileAttachments?.maxUploadBytes,
         resizeImages: await loadResizeImageAttachments(),
         isActive: () => scope.active,
-        otherAttachments,
+        append: (attachments) => append(key, attachments),
       });
-      if (error) Dialog.alert(gt`Could not attach file`, error);
+      if (result.error || result.rejected > 0)
+        Dialog.alert(gt`Could not attach file`, result.error ?? gt`Too many attachments.`);
     });
     if (AsyncResult.isFailure(picked)) {
       const error = squashAtomCommandFailure(picked);

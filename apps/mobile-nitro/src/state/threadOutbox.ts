@@ -12,7 +12,6 @@ import {
 import {
   AuthOrchestrationOperateScope,
   type ChatAttachment,
-  ChatAttachmentId,
   CommandId,
   EnvironmentId,
   MessageId,
@@ -20,7 +19,6 @@ import {
   OrchestrationMessageContext,
   ProjectId,
   ProviderInteractionMode,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
@@ -37,12 +35,7 @@ import { OutboxPairings } from "../connection/storage.ts";
 import { m as mNow } from "../i18n/messages.ts";
 import { t3Platform } from "../platform/native.ts";
 import { discardAttachmentFiles, SavedDraftAttachment } from "./attachmentCache.ts";
-import {
-  releasePendingUploads,
-  unsentAttachmentsAtom,
-  uploadAttachmentsForSend,
-} from "./composerAttachments.ts";
-import { completedDraftUploads } from "./composerDrafts.ts";
+import { unsentAttachmentsAtom, uploadAttachmentsForSend } from "./composerAttachments.ts";
 import { environmentShell } from "./environments.ts";
 import { alert } from "../ui/uikit.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -72,14 +65,7 @@ const QueuedNewChat = Schema.Struct({
   messageId: MessageId,
   commandId: CommandId,
   text: Schema.String,
-  attachments: Schema.Array(
-    Schema.Struct({
-      ...SavedDraftAttachment.fields,
-      uploadedAttachmentId: Schema.optionalKey(ChatAttachmentId),
-    }),
-  ),
-  /** Server ids survive an app restart between accepting the turn and receiving its reply. */
-  pendingAttachmentIds: Schema.optional(Schema.Array(ChatAttachmentId)),
+  attachments: Schema.Array(SavedDraftAttachment),
   title: Schema.String,
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
@@ -327,8 +313,6 @@ function pruneDelivered() {
 }
 
 function finish(chat: QueuedNewChat, attachments: DeliveredChat["attachments"] = chat.attachments) {
-  if (chat.pendingAttachmentIds)
-    releasePendingUploads(chat.environmentId, chat.pendingAttachmentIds);
   releaseSavedModelPick(chat, chat.modelSelection);
   const { environmentId, threadId, messageId, text, createdAt } = chat;
   appAtomRegistry.set(deliveredChatsAtom, [
@@ -371,42 +355,11 @@ async function deliver(chat: QueuedNewChat) {
       await finish(chat);
       return;
     }
-    const saveUploads = chat.pullRequestReference !== undefined || chat.attachments.length > 1;
-    let sending = chat;
-    const uploaded = await uploadAttachmentsForSend(
-      chat.environmentId,
-      chat.attachments,
-      signal,
-      // Uploads finish together, so each id joins the chat as the one before it left it.
-      (index, id) =>
-        runSerialized(async () => {
-          const current = readOutbox().find((entry) => entry.messageId === chat.messageId);
-          const attachment = current?.attachments[index];
-          if (signal.aborted || !current || !attachment) return;
-          if (attachment.uploadedAttachmentId === id) return;
-          const large = attachment.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES;
-          if (!saveUploads && !large) return;
-          sending = {
-            ...current,
-            attachments: current.attachments.map((entry) =>
-              entry === attachment ? { ...entry, uploadedAttachmentId: id } : entry,
-            ),
-            ...(large
-              ? {
-                  pendingAttachmentIds: [...new Set([...(current.pendingAttachmentIds ?? []), id])],
-                }
-              : {}),
-          };
-          const next = readOutbox().map((entry) => (entry === current ? sending : entry));
-          publishOutbox(next);
-          // A failed cache write still leaves the server sweep as a fallback.
-          await writeOutbox(next).catch(() => undefined);
-        }),
-    );
+    const uploaded = await uploadAttachmentsForSend(chat.environmentId, chat.attachments, signal);
     if (signal.aborted) return;
     if (uploaded._tag === "Failed") {
-      if (uploaded.temporary || !readEnvironmentReady(chat.environmentId)) scheduleRetry(sending);
-      else await fail(sending, uploaded.message);
+      if (uploaded.temporary || !readEnvironmentReady(chat.environmentId)) scheduleRetry(chat);
+      else await fail(chat, uploaded.message);
       return;
     }
     const workspace = await pullRequestWorkspace(chat, signal);
@@ -464,7 +417,7 @@ async function deliver(chat: QueuedNewChat) {
     );
     if (signal.aborted) return;
     if (result._tag === "Success") {
-      await finish(sending, uploaded.references);
+      await finish(chat, uploaded.references);
       return;
     }
     await retryOrFail(chat, result.cause, mNow(msg("The thread could not be started.")));
@@ -609,25 +562,7 @@ export async function enqueueNewChat(
     if (pairings === null) return null;
     const pairingId = pairings.get(chat.environmentId);
     if (pairingId === undefined) return "removed";
-    const pendingAttachmentIds = new Set(chat.pendingAttachmentIds);
-    const attachments = chat.attachments.map((attachment) => {
-      const upload = completedDraftUploads.get(attachment);
-      if (upload?.environmentId !== chat.environmentId) return attachment;
-      if (attachment.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES)
-        pendingAttachmentIds.add(upload.id);
-      return { ...attachment, uploadedAttachmentId: upload.id };
-    });
-    const next = [
-      ...readOutbox(),
-      {
-        ...chat,
-        attachments,
-        ...(pendingAttachmentIds.size > 0
-          ? { pendingAttachmentIds: [...pendingAttachmentIds] }
-          : {}),
-        pairingId: pairingId ?? undefined,
-      },
-    ];
+    const next = [...readOutbox(), { ...chat, pairingId: pairingId ?? undefined }];
     try {
       await writeOutbox(next);
     } catch {
@@ -687,8 +622,6 @@ export async function removeQueuedChat(messageId: MessageId): Promise<boolean> {
     return chat;
   });
   if (typeof removed === "boolean") return removed;
-  if (removed.pendingAttachmentIds)
-    releasePendingUploads(removed.environmentId, removed.pendingAttachmentIds);
   discardAttachmentFiles(removed.attachments);
   return true;
 }
