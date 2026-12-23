@@ -591,9 +591,8 @@ type SortableThreadRowBag = Pick<
 >;
 
 export const draftSurfaceClassName = "bg-warning/4 hover:bg-warning/8";
-/** The same resting tint on the sidebar's own surface, so a group's color can't show through. */
-const groupedDraftSurfaceClassName =
-  "not-hover:bg-sidebar not-hover:bg-linear-to-b not-hover:from-warning/4 not-hover:to-warning/4";
+/** Stronger inside a colored group, whose own tint mutes the amber. */
+const groupedDraftSurfaceClassName = "bg-warning/8 hover:bg-warning/12";
 export const draftPenClassName = "size-3 shrink-0 text-warning-foreground";
 
 /** A card's height in rem, from the lines it shows; summed in px at the 16px default. */
@@ -1317,12 +1316,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         ? "bg-sidebar-row-selected text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
         : hasUnsentDraft
           ? cn(
-              draftSurfaceClassName,
+              groupTint ? groupedDraftSurfaceClassName : draftSurfaceClassName,
               "text-sidebar-foreground",
-              groupTint &&
-                !isFileDragOver &&
-                !props.sortable?.isDragging &&
-                groupedDraftSurfaceClassName,
             )
           : shouldRecede
             ? "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
