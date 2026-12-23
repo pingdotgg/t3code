@@ -1075,6 +1075,7 @@
   "5cd79b8d0ea64179": ["Åtgärder för ", ["term", "select", { "cr": "ändringsbegäran", "mr": "merge request", "other": "pull request" }]],
   "f5241e2cbb0a4c18": "Redigera",
   "6e3e39ec5d8319cb": "godkände",
+  "bfaa7f90c32d95c8": "drog tillbaka sitt godkännande",
   "19457e00ddb1a4bb": "begärde ändringar",
   "c6ddd60e25c3224f": "kommenterade",
   "4d4125862abfa642": "startade en diskussion",
@@ -5985,6 +5986,10 @@
   "928d3424675dfce4": [
     { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
     { "t": "Text", "i": 3, "c": " godkände" }
+  ],
+  "c74217b40d06cd8f": [
+    { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
+    { "t": "Text", "i": 3, "c": " drog tillbaka sitt godkännande" }
   ],
   "e22ef57cbb035e7f": [
     { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },

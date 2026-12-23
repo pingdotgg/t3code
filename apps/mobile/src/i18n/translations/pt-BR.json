@@ -1075,6 +1075,7 @@
   "5cd79b8d0ea64179": ["Ações ", ["term", "select", { "cr": "da solicitação de alteração", "mr": "do merge request", "other": "do pull request" }]],
   "f5241e2cbb0a4c18": "Editar",
   "6e3e39ec5d8319cb": "aprovou",
+  "bfaa7f90c32d95c8": "retirou a aprovação",
   "19457e00ddb1a4bb": "solicitou alterações",
   "c6ddd60e25c3224f": "comentou",
   "4d4125862abfa642": "iniciou uma discussão",
@@ -6179,6 +6180,10 @@
   "928d3424675dfce4": [
     { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
     { "t": "Text", "i": 3, "c": " aprovou" }
+  ],
+  "c74217b40d06cd8f": [
+    { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
+    { "t": "Text", "i": 3, "c": " retirou a aprovação" }
   ],
   "e22ef57cbb035e7f": [
     { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },

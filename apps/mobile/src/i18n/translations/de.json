@@ -1091,6 +1091,7 @@
   "5cd79b8d0ea64179": [["term", "select", { "cr": "Aktionen für Änderungsanfrage", "mr": "Aktionen für Merge Request", "other": "Aktionen für Pull Request" }]],
   "f5241e2cbb0a4c18": "Bearbeiten",
   "6e3e39ec5d8319cb": "hat genehmigt",
+  "bfaa7f90c32d95c8": "hat die Genehmigung zurückgezogen",
   "19457e00ddb1a4bb": "hat Änderungen angefordert",
   "c6ddd60e25c3224f": "hat kommentiert",
   "4d4125862abfa642": "hat eine Diskussion gestartet",
@@ -6357,6 +6358,10 @@
   "928d3424675dfce4": [
     { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
     { "t": "Text", "i": 3, "c": " hat genehmigt" }
+  ],
+  "c74217b40d06cd8f": [
+    { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
+    { "t": "Text", "i": 3, "c": " hat die Genehmigung zurückgezogen" }
   ],
   "e22ef57cbb035e7f": [
     { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },

@@ -10,6 +10,7 @@ import {
   pullRequestConversationThreads,
   type PullRequestActivity,
   type PullRequestComment,
+  type SourceControlProviderKind,
 } from "@t3tools/contracts";
 import { StackActions, type NavigationProp } from "@react-navigation/native";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
@@ -18,6 +19,7 @@ import { Pressable, View } from "react-native";
 import { parseMarkdownDocument } from "../../lib/markdownDocument";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
+import { isGitLabApprovalWithdrawal } from "@t3tools/client-runtime/pull-request-activity-filter";
 import { orderByTime } from "@t3tools/client-runtime/time-order";
 import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { PullRequestAvatar } from "./PullRequestPresentation";
@@ -73,6 +75,7 @@ function TimelineEvent(props: {
 }
 
 type CommentActions = {
+  readonly provider: SourceControlProviderKind | undefined;
   readonly permissions: ComponentProps<typeof PullRequestCommentFooter>["permissions"];
   readonly onChanged: () => void;
 };
@@ -127,6 +130,13 @@ function TimelineComment({
                   <Var>{comment.author?.login ?? gt`Unknown author`}</Var>
                 </Text>
                 <Text className="text-foreground-muted"> approved</Text>
+              </T>
+            ) : isGitLabApprovalWithdrawal(comment, actions.provider) ? (
+              <T>
+                <Text className="font-t3-medium">
+                  <Var>{comment.author?.login ?? gt`Unknown author`}</Var>
+                </Text>
+                <Text className="text-foreground-muted"> withdrew approval</Text>
               </T>
             ) : changes ? (
               <T>

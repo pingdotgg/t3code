@@ -1075,6 +1075,7 @@
   "5cd79b8d0ea64179": ["Actions de la ", ["term", "select", { "cr": "demande de modification", "mr": "merge request", "other": "pull request" }]],
   "f5241e2cbb0a4c18": "Modifier",
   "6e3e39ec5d8319cb": "a approuvé",
+  "bfaa7f90c32d95c8": "a retiré son approbation",
   "19457e00ddb1a4bb": "a demandé des modifications",
   "c6ddd60e25c3224f": "a commenté",
   "4d4125862abfa642": "a lancé une discussion",
@@ -6243,6 +6244,10 @@
   "928d3424675dfce4": [
     { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
     { "t": "Text", "i": 3, "c": " a approuvé" }
+  ],
+  "c74217b40d06cd8f": [
+    { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
+    { "t": "Text", "i": 3, "c": " a retiré son approbation" }
   ],
   "e22ef57cbb035e7f": [
     { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },

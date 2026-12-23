@@ -1,4 +1,7 @@
-import type { ActivityFilter } from "@t3tools/client-runtime/pull-request-activity-filter";
+import {
+  isGitLabApprovalWithdrawal,
+  type ActivityFilter,
+} from "@t3tools/client-runtime/pull-request-activity-filter";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type {
   PullRequestComment,
@@ -317,7 +320,13 @@ export const TimelineCommentRow = memo(function TimelineCommentRow(props: {
             ? m(msg({ context: "timeline event, follows the author's name" })`approved`)
             : changes
               ? m(msg({ context: "timeline event, follows the author's name" })`requested changes`)
-              : m(msg({ context: "timeline event, follows the author's name" })`commented`)
+              : isGitLabApprovalWithdrawal(comment, props.pr?.provider)
+                ? m(
+                    msg({
+                      context: "timeline event, follows the author's name",
+                    })`withdrew approval`,
+                  )
+                : m(msg({ context: "timeline event, follows the author's name" })`commented`)
         }
         date={comment.createdAt}
         nowMs={props.nowMs}

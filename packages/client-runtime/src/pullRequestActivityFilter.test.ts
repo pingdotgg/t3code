@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
-import { IsoDateTime, type PullRequestActivity, type PullRequestActor } from "@t3tools/contracts";
+import {
+  IsoDateTime,
+  SourceControlProviderKind,
+  type PullRequestActivity,
+  type PullRequestActor,
+} from "@t3tools/contracts";
 import { DEFAULT_ACTIVITY_FILTER, filterPullRequestActivity } from "./pullRequestActivityFilter.ts";
 
 const date = IsoDateTime.make("2026-10-11T00:00:00.000Z");
@@ -52,6 +57,25 @@ describe("mobile activity filters", () => {
       DEFAULT_ACTIVITY_FILTER,
     );
     expect(result.activity.comments.map((entry) => entry.id)).toEqual(["approved", "changes"]);
+  });
+
+  it("keeps GitLab approval withdrawals beside the original verdict even for bots", () => {
+    const history = {
+      ...activity,
+      comments: [
+        { ...comment("approved", bot, "APPROVED"), kind: "review", body: "" },
+        { ...comment("withdrawn", bot, "DISMISSED"), kind: "review", body: "" },
+        { ...comment("human", human, "DISMISSED"), kind: "review", body: "" },
+      ],
+    } as const;
+    const visible = (provider: string) =>
+      filterPullRequestActivity(
+        history,
+        DEFAULT_ACTIVITY_FILTER,
+        SourceControlProviderKind.make(provider),
+      ).activity.comments.map((entry) => entry.id);
+    expect(visible("gitlab")).toEqual(["approved", "withdrawn", "human"]);
+    expect(visible("github")).toEqual(["approved"]);
   });
 
   it("counts hidden comments, threads, and commits", () => {

@@ -175,14 +175,16 @@ function usePullRequestActivityRows(params: PullRequestParams, filter: ActivityF
   const result = useEnvironmentQuery(composerPullRequests.activity(requestTarget(params)));
   const detail = useEnvironmentQuery(composerPullRequests.detail(requestTarget(params)));
   const permissions = usePullRequestPermissions(params, detail.data);
-  const filtered = result.data ? filterPullRequestActivity(result.data, filter) : null;
+  const filtered = result.data
+    ? filterPullRequestActivity(result.data, filter, detail.data?.provider)
+    : null;
   const rows = (() => {
     if (!filtered) return [];
     const rows = pullRequestTimelineRows(
       filtered.activity,
       params,
       navigation,
-      { permissions, onChanged: result.refresh },
+      { permissions, onChanged: result.refresh, provider: detail.data?.provider },
       filter.newestFirst,
       messages,
     );

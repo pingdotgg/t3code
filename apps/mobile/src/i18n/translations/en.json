@@ -1075,6 +1075,7 @@
   "5cd79b8d0ea64179": [["term", "select", { "cr": "Change request", "mr": "Merge request", "other": "Pull request" }], " actions"],
   "f5241e2cbb0a4c18": "Edit",
   "6e3e39ec5d8319cb": "approved",
+  "bfaa7f90c32d95c8": "withdrew approval",
   "19457e00ddb1a4bb": "requested changes",
   "c6ddd60e25c3224f": "commented",
   "4d4125862abfa642": "started a discussion",
@@ -5733,6 +5734,10 @@
   "928d3424675dfce4": [
     { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
     { "t": "Text", "i": 3, "c": " approved" }
+  ],
+  "c74217b40d06cd8f": [
+    { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
+    { "t": "Text", "i": 3, "c": " withdrew approval" }
   ],
   "e22ef57cbb035e7f": [
     { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
