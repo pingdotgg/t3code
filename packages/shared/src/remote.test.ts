@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildPairingAppLink, readPairingAppLink, resolveRemotePairingTarget } from "./remote.ts";
+import {
+  buildPairingAppLink,
+  defaultRemoteScheme,
+  readPairingAppLink,
+  resolveRemotePairingTarget,
+} from "./remote.ts";
 
 describe("remote", () => {
   it("derives backend urls and token from a pairing url", () => {
@@ -77,6 +82,22 @@ describe("remote", () => {
       httpBaseUrl: "http://10.0.0.10:3773/",
       wsBaseUrl: "ws://10.0.0.10:3773/",
     });
+  });
+
+  it.each([
+    ["[fd00::10]:3773", "http"],
+    ["203.0.113.7:3773", "http"],
+    ["10.0.0.10", "http"],
+    ["10.0.0.10:443", "https"],
+    ["devbox:3773", "http"],
+    ["devbox.local:3773", "http"],
+    ["devbox.lan:3773", "http"],
+    ["devbox.local", "https"],
+    ["devbox.tailnet.ts.net:3773", "https"],
+    ["backend.example.com:3773", "https"],
+    ["10.0.0.10@backend.example.com", "https"],
+  ])("defaults %s to %s", (address, scheme) => {
+    expect(defaultRemoteScheme(address)).toBe(scheme);
   });
 
   it("round-trips pairing urls through app links on every channel scheme", () => {
