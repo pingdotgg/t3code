@@ -1626,23 +1626,22 @@ it.effect(
           yield* eventSink.write({
             events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
           });
-          const attach = manager.open({
-            threadId,
-            providerSessionId,
-            modelSelection,
-            runtimePolicy,
-          });
-          return { attach, runtime: yield* attach };
+          return manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
         });
-        const first = yield* open("first");
+        const openFirst = Effect.scoped(yield* open("first"));
+        const openSecond = yield* open("second");
+        const original = yield* openFirst;
         yield* Ref.set(replaced, true);
-        const reopened = yield* first.attach;
-        assert.notStrictEqual(reopened, first.runtime);
+        const reopened = yield* openFirst;
+        assert.notStrictEqual(reopened, original);
         yield* Ref.set(replaced, false);
-        const second = yield* open("second");
-        assert.strictEqual(second.runtime, reopened);
-        yield* Ref.set(replaced, true);
-        assert.strictEqual(yield* first.attach, reopened);
+        yield* Effect.gen(function* () {
+          assert.strictEqual(yield* openSecond, reopened);
+          yield* Ref.set(replaced, true);
+          assert.strictEqual(yield* openFirst, reopened);
+        }).pipe(Effect.scoped);
+        // The second thread's start ended without a turn.
+        assert.notStrictEqual(yield* openFirst, reopened);
       }).pipe(
         Effect.provide(
           layerTest({

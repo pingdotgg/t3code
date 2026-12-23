@@ -290,7 +290,12 @@ export interface ProviderSessionManagerV2Shape {
     readonly resumeFromSession?: OrchestrationV2ProviderSession;
     readonly initialNativeThreadId?: string;
     readonly initialProviderItemIdentityVersion?: 2;
-  }) => Effect.Effect<ProviderAdapter.ProviderAdapterSessionRuntime, ProviderSessionManagerV2Error>;
+  }) => Effect.Effect<
+    ProviderAdapter.ProviderAdapterSessionRuntime,
+    ProviderSessionManagerV2Error,
+    // Until it closes, another thread's open keeps this process, even after an outside update.
+    Scope.Scope
+  >;
   /** Refuses, before any workspace change, a session `open` would refuse for its driver. */
   readonly checkCompatible: (input: {
     readonly providerSessionId: ProviderSessionId;
@@ -407,8 +412,8 @@ interface LiveSessionEntry {
   readonly idleThreadUnloads: ReadonlyMap<ProviderThreadId, IdleThreadUnload>;
   /** The machine's address each thread's connection was opened from, to notice that it is dead. */
   readonly internetAddressByThread: Map<ThreadId, string | undefined>;
-  /** Threads that opened this session for a turn that has not started. */
-  readonly startingThreadIds: Set<ThreadId>;
+  /** Scopes of the starts and rollbacks using this session, which do not count as busy turns. */
+  readonly openScopes: Set<Scope.Scope>;
 }
 
 interface IdleThreadUnload {
@@ -3031,10 +3036,7 @@ export const layerWithOptions = (
                   // start instead of running it on a runtime being torn down.
                   Effect.flatMap((marked) =>
                     marked
-                      ? Effect.map(Ref.get(sessions), (current) => {
-                          const entry = current.get(sessionKey(providerSessionId));
-                          entry?.startingThreadIds.delete(input.threadId);
-                        })
+                      ? Effect.void
                       : Effect.fail(
                           new ProviderAdapter.ProviderAdapterTurnStartError({
                             driver: runtime.driver,
@@ -3918,6 +3920,12 @@ export const layerWithOptions = (
           sessionOpen.withLock(
             input.providerSessionId,
             Effect.gen(function* () {
+              const openScope = yield* Effect.scope;
+              const holdOpen = ({ openScopes }: LiveSessionEntry) =>
+                Effect.acquireRelease(
+                  Effect.sync(() => openScopes.add(openScope)),
+                  () => Effect.sync(() => openScopes.delete(openScope)),
+                );
               const cwd = input.runtimePolicy.cwd;
               if (cwd !== null) {
                 const workspaceIsDirectory = yield* fileSystem.stat(cwd).pipe(
@@ -3953,13 +3961,15 @@ export const layerWithOptions = (
                 existing?.internetAddressByThread.set(input.threadId, dead ? now : last);
               }
               if (existing?.runtime.programReplaced && (yield* existing.runtime.programReplaced)) {
-                const { idleFiber, startingThreadIds } = existing;
-                // A thread between its open and its turn does not count as busy yet.
-                const starting = [...startingThreadIds].some((id) => id !== input.threadId);
-                if (idleFiber !== null && !starting) {
+                // Read again: a turn or activity can have changed the entry during the file check.
+                const latest = (yield* Ref.get(sessions)).get(key);
+                const openedElsewhere = [...(latest?.openScopes ?? [])].some(
+                  (scope) => scope !== openScope,
+                );
+                if (latest && latest.idleFiber !== null && !openedElsewhere) {
                   yield* releaseIfStillIdle({
                     providerSessionId: input.providerSessionId,
-                    idleFiber,
+                    idleFiber: latest.idleFiber,
                   });
                 }
                 existing = (yield* Ref.get(sessions)).get(key);
@@ -4013,7 +4023,7 @@ export const layerWithOptions = (
                 yield* touchActivity(input.providerSessionId);
                 const live = (yield* Ref.get(sessions)).get(key);
                 if (live?.runtime === existing.runtime) {
-                  live.startingThreadIds.add(input.threadId);
+                  yield* holdOpen(live);
                   return existing.exposedRuntime;
                 }
                 // Released before the attach could hold it: open a fresh session instead.
@@ -4157,7 +4167,7 @@ export const layerWithOptions = (
                 pinnedSinceMs: null,
                 idleThreadUnloads: new Map(),
                 internetAddressByThread: new Map(),
-                startingThreadIds: new Set([input.threadId]),
+                openScopes: new Set(),
               };
               // Publish the entry and its generation in one step, so an interruption cannot leave a
               // live replacement whose release still looks stale.
@@ -4218,6 +4228,7 @@ export const layerWithOptions = (
               yield* scheduleIdleRelease(input.providerSessionId);
               if (runtime.releaseOnNetworkChange)
                 entry.internetAddressByThread.set(input.threadId, yield* internetAddress);
+              yield* holdOpen(entry);
               return exposedRuntime;
             }),
           ),

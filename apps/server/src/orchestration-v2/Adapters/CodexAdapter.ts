@@ -2292,36 +2292,45 @@ function isSensitiveCodexProtocolKey(key: string): boolean {
   );
 }
 
-/** The native Codex behind `pid`: a launcher becomes it or, like npm's, runs it as a child. */
+/** The native Codex behind `pid`. A launcher becomes it or runs it below itself, so the last match wins. */
 const findCodexProgram = Effect.fn("CodexAdapter.findCodexProgram")(function* (
   pid: number,
+  platform: NodeJS.Platform,
   fileSystem: FileSystem.FileSystem,
   spawner: ChildProcessSpawner.ChildProcessSpawner["Service"],
 ) {
-  const platform = yield* HostProcess.Platform;
-  const programs: Array<string> = [];
-  if (platform === "linux") {
-    const children = yield* fileSystem
-      .readFileString(`/proc/${pid}/task/${pid}/children`)
-      .pipe(Effect.orElseSucceed(() => ""));
-    for (const candidate of [pid, ...children.split(" ").filter(Boolean)]) {
-      const link = yield* fileSystem
-        .readLink(`/proc/${candidate}/exe`)
-        .pipe(Effect.orElseSucceed(() => ""));
-      programs.push(link.replace(/ \(deleted\)$/, ""));
+  const table =
+    platform === "darwin"
+      ? yield* spawner
+          .string(ChildProcess.make("ps", ["-A", "-o", "pid=,ppid=,comm="]))
+          .pipe(Effect.orElseSucceed(() => ""))
+      : "";
+  const rows = table.split("\n").flatMap((line) => {
+    const row = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);
+    return row ? [{ pid: row[1]!, parent: row[2]!, path: row[3]! }] : [];
+  });
+  const pids = [String(pid)];
+  let program: string | undefined;
+  for (const candidate of pids) {
+    const path =
+      platform === "darwin"
+        ? rows.find((row) => row.pid === candidate)?.path
+        : yield* fileSystem
+            .readLink(`/proc/${candidate}/exe`)
+            .pipe(Effect.orElseSucceed(() => undefined));
+    if (path && /^\/(?:.*\/)?codex(?:-(?:x86_64|aarch64)[^/]*)?(?: \(deleted\))?$/.test(path)) {
+      program = path;
     }
-  } else if (platform === "darwin") {
-    const table = yield* spawner
-      .string(ChildProcess.make("ps", ["-A", "-o", "pid=,ppid=,comm="]))
-      .pipe(Effect.orElseSucceed(() => ""));
-    for (const line of table.split("\n")) {
-      const row = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);
-      if (row && (Number(row[1]) === pid || Number(row[2]) === pid)) programs.push(row[3]!);
+    if (platform === "darwin") {
+      pids.push(...rows.filter((row) => row.parent === candidate).map((row) => row.pid));
+    } else {
+      const children = yield* fileSystem
+        .readFileString(`/proc/${candidate}/task/${candidate}/children`)
+        .pipe(Effect.orElseSucceed(() => ""));
+      pids.push(...children.split(" ").filter(Boolean));
     }
   }
-  const program = programs.find((path) => /^\/(?:.*\/)?codex(?:-[^/]*)?$/.test(path));
-  if (program === undefined) return undefined;
-  return yield* fileSystem.realPath(program).pipe(Effect.orElseSucceed(() => program));
+  return program;
 });
 
 const watchCodexProgram = Effect.fn("CodexAdapter.watchCodexProgram")(function* (
@@ -2329,8 +2338,13 @@ const watchCodexProgram = Effect.fn("CodexAdapter.watchCodexProgram")(function* 
   fileSystem: FileSystem.FileSystem,
   spawner: ChildProcessSpawner.ChildProcessSpawner["Service"],
 ) {
-  const program = yield* findCodexProgram(pid, fileSystem, spawner);
-  if (program === undefined) return Effect.succeed(false);
+  const platform = yield* HostProcess.Platform;
+  if (platform !== "linux" && platform !== "darwin") return Effect.succeed(false);
+  const found = yield* findCodexProgram(pid, platform, fileSystem, spawner);
+  if (found === undefined) return Effect.succeed(false);
+  // Replaced before this first look. The path may already name the new program.
+  if (found.endsWith(" (deleted)")) return Effect.succeed(true);
+  const program = yield* fileSystem.realPath(found).pipe(Effect.orElseSucceed(() => found));
   const identify = fileSystem.stat(program).pipe(
     Effect.map(
       ({ ino, size, mtime }) =>
@@ -2339,11 +2353,11 @@ const watchCodexProgram = Effect.fn("CodexAdapter.watchCodexProgram")(function* 
     Effect.catch((error) => Effect.succeed(error.reason._tag === "NotFound" ? "gone" : undefined)),
   );
   const launched = yield* identify;
+  // Linux marks a deleted program itself. A path missing without that mark is inside a container.
+  if (launched === "gone") return Effect.succeed(platform === "darwin");
   return identify.pipe(
     Effect.map(
-      (current) =>
-        current === "gone" ||
-        (current !== undefined && launched !== undefined && current !== launched),
+      (current) => current !== undefined && launched !== undefined && current !== launched,
     ),
   );
 });
@@ -9065,7 +9079,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 context,
                 `codex-program-replaced:${payload.turn.id}`,
                 "Codex was updated outside T3 Code",
-                "Codex was updated while running, so tools may have failed. Send another message.",
+                "Tools may have failed, Codex was updated. Send another message.",
                 "warning",
               );
             }
