@@ -19,6 +19,7 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ThreadShell,
   type ScheduledTask,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { formatAssistantCitationHref } from "@t3tools/shared/assistantCitations";
@@ -56,6 +57,7 @@ import * as ThreadManagement from "../../orchestration-v2/ThreadManagementServic
 import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
 import * as PreviewBrowser from "../../preview/PreviewBrowser.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
+import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
 import * as McpHttpServer from "../McpHttpServer.ts";
 import * as McpInvocationContext from "../McpInvocationContext.ts";
@@ -119,6 +121,7 @@ const client = McpSchema.McpServerClient.of({
 interface CoreSupportOptions {
   readonly adapterRegistry?: Layer.Layer<ProviderAdapterRegistry.ProviderAdapterRegistryV2>;
   readonly prefix?: string;
+  readonly providers?: ReadonlyArray<ServerProvider>;
   readonly seedThreads?: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly wrapThreads?: (
     real: ThreadManagement.ThreadManagementService["Service"],
@@ -155,6 +158,19 @@ const seedThreadsLayer = (shells: ReadonlyArray<OrchestrationV2ThreadShell>) =>
 const layerCoreSupport = (options: CoreSupportOptions = {}) => {
   const layerBase = McpToolkitSupport.makeMcpTestBaseLayer({
     ...(options.adapterRegistry ? { adapterRegistry: options.adapterRegistry } : {}),
+    ...(options.providers
+      ? {
+          providerRegistry: Layer.effect(
+            ProviderRegistry.ProviderRegistry,
+            Effect.map(ProviderRegistry.ProviderRegistry, (real) =>
+              ProviderRegistry.ProviderRegistry.of({
+                ...real,
+                getProviders: Effect.succeed(options.providers!),
+              }),
+            ),
+          ).pipe(Layer.provide(ProviderRegistry.layerEmpty)),
+        }
+      : {}),
     prefix: options.prefix ?? "t3-mcp-core-",
     name: "mcp-core",
     environmentDescriptor: {
@@ -746,6 +762,78 @@ it.effect("only a full-access client may change a thread's own agent mode", () =
             "modelSelection" in command
               ? Effect.sync(() => {
                   picks.push(command.modelSelection);
+                  return { sequence: 7, storedEvents: [] };
+                })
+              : real.dispatch(command),
+        }),
+      }),
+    ),
+  );
+});
+
+it.effect("t3_thread_configure refuses a model its provider does not advertise", () => {
+  const childThreadId = ThreadId.make("delegated-child");
+  const instanceId = ProviderInstanceId.make("claudeAgent");
+  const picks: Array<string> = [];
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const configure = (model: string) =>
+      server
+        .callTool({
+          name: "t3_thread_configure",
+          arguments: { threadId: childThreadId, modelSelection: { instanceId, model } },
+        })
+        .pipe(
+          Effect.provideService(
+            McpInvocationContext.McpInvocationContext,
+            clientScope("full-access"),
+          ),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+
+    expect((yield* configure("claude-sonnet")).isError).toBe(false);
+    expect(picks).toEqual(["claude-sonnet"]);
+
+    expect(declaredFailure(yield* configure("gpt-unadvertised"))).toMatchObject({
+      code: "model_unavailable",
+    });
+    expect(picks).toEqual(["claude-sonnet"]);
+  }).pipe(
+    Effect.provide(
+      layerThreadServer({
+        providers: [
+          {
+            instanceId,
+            driver: ProviderDriverKind.make("claudeAgent"),
+            enabled: true,
+            installed: true,
+            status: "ready",
+            version: null,
+            auth: { status: "authenticated" },
+            checkedAt: "2026-01-01T00:00:00Z",
+            models: ["claude-opus", "claude-sonnet"].map((slug) => ({
+              slug,
+              name: slug,
+              isCustom: false,
+              capabilities: null,
+            })),
+            slashCommands: [],
+            skills: [],
+          },
+        ],
+        seedThreads: [
+          {
+            ...McpToolAccessTestkit.liveThreadShell(childThreadId, { activeRunId: null }),
+            projectId: ProjectId.make("project"),
+            providerInstanceId: instanceId,
+            modelSelection: { instanceId, model: "claude-opus" },
+          },
+        ],
+        wrapThreads: (real) => ({
+          dispatch: (command) =>
+            "modelSelection" in command && command.modelSelection !== undefined
+              ? Effect.sync(() => {
+                  picks.push(command.modelSelection!.model);
                   return { sequence: 7, storedEvents: [] };
                 })
               : real.dispatch(command),
