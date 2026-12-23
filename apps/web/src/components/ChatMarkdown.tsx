@@ -989,7 +989,7 @@ function useChatMarkdownState(
     event.preventDefault();
     event.clipboardData.setData("text/plain", payload.text);
     const view = event.currentTarget.ownerDocument.defaultView;
-    if (view) rememberRenderedCopy(payload.text, view);
+    if (view) rememberRenderedCopy(payload.text, payload.unstyled, view);
     const fragment = event.clipboardData.getData(COMPOSER_CONTEXT_CLIPBOARD_MIME);
     event.clipboardData.setData(
       "text/html",

@@ -33,7 +33,9 @@ import {
   isMarkdownFileLinkLabel,
   shouldRenderMarkdownImageAsFileLink,
 } from "@t3tools/shared/markdownLinks";
+import { rememberRenderedCopy } from "~/lib/renderedCopy";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
+import { unstyledMarkdown } from "@t3tools/shared/markdownUnstyled";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
 import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
 import {
@@ -381,13 +383,10 @@ function copyEnclosedMarkdown(event: ClipboardEvent, container: HTMLElement, mar
     selection.addRange(part);
     return selection.toString();
   };
-  const text = [
-    textOf(span(selectionStart, listStart)),
-    markdown,
-    textOf(span(listEnd, selectionEnd)),
-  ]
-    .filter((part) => part.trim())
-    .join("\n");
+  const before = textOf(span(selectionStart, listStart));
+  const after = textOf(span(listEnd, selectionEnd));
+  const join = (source: string) => [before, source, after].filter((part) => part.trim()).join("\n");
+  const text = join(markdown);
   if (anchorNode && focusNode) {
     selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
   }
@@ -395,6 +394,8 @@ function copyEnclosedMarkdown(event: ClipboardEvent, container: HTMLElement, mar
   // A rendered piece's own handler may already have written just its part.
   event.clipboardData.clearData();
   event.clipboardData.setData("text/plain", text);
+  const view = ownerDocument.defaultView;
+  if (view) rememberRenderedCopy(text, () => join(unstyledMarkdown(markdown)), view);
 }
 
 // LegendList unmounts rows that leave its draw distance, which moves the start of a selection

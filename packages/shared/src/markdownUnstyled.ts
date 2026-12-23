@@ -21,8 +21,8 @@ const parser = unified()
 const STYLES = new Set(["strong", "emphasis", "delete"]);
 
 /**
- * Markdown without its heading, bold, italic and strikethrough markers. Only the markers are cut:
- * lists, links, code, images and every other character stay as written.
+ * Markdown source without its heading, bullet, bold, italic and strikethrough markers. Only the
+ * markers are cut: numbers, task boxes, links, code, images and every other character stay.
  */
 export function unstyledMarkdown(markdown: string): string {
   // Remark positions start after a byte order mark; clipboard readers strip it before this.
@@ -51,6 +51,22 @@ export function unstyledMarkdown(markdown: string): string {
         blockStarts.add(node.position.start.offset!);
         cutAround(node);
       }
+    } else if (node.type === "list" && !node.ordered) {
+      for (const item of node.children) {
+        const start = item.position?.start.offset;
+        const first = item.children[0]?.position?.start.offset;
+        if (item.checked != null || start === undefined || first === undefined) continue;
+        if (!/^[-+*][ \t]+$/.test(markdown.slice(start, first))) continue;
+        // Other blocks hang on the bullet's indentation, which only a list item gives meaning.
+        if (!item.children.every((child) => child.type === "paragraph" || child.type === "list")) {
+          continue;
+        }
+        // A nested bullet's indentation would turn the bare line into code.
+        let indent = start;
+        while (markdown[indent - 1] === " " || markdown[indent - 1] === "\t") indent -= 1;
+        const lineStart = indent === 0 || markdown[indent - 1] === "\n";
+        cuts.push({ start: lineStart ? indent : start, end: first });
+      }
     } else if (STYLES.has(node.type)) {
       cutAround(node as Parents);
     }
@@ -64,27 +80,37 @@ export function unstyledMarkdown(markdown: string): string {
   if (cuts.length === 0) return markdown;
   cuts.sort((a, b) => a.start - b.start || a.end - b.end);
 
-  let out = "";
+  const pieces: string[] = [];
+  let length = 0;
   let at = 0;
   // Where a cut left text at the start of a line, which may now read as a list, quote or heading.
-  const exposed = new Set<number>();
+  const exposed: number[] = [];
   for (const cut of cuts) {
     if (cut.start < at || cut.end <= cut.start) continue;
-    out += markdown.slice(at, cut.start);
+    pieces.push(markdown.slice(at, cut.start));
+    length += cut.start - at;
+    let before = cut.start;
+    while (before > at && /[ \t>]/.test(markdown[before - 1]!)) before -= 1;
     if (
       blockStarts.has(cut.start) ||
-      exposed.has(out.length) ||
-      /^[ \t>]*$/.test(out.slice(out.lastIndexOf("\n") + 1))
+      before === 0 ||
+      (before > at && markdown[before - 1] === "\n")
     ) {
-      exposed.add(out.length);
+      exposed.push(length);
     }
     at = cut.end;
   }
-  out += markdown.slice(at);
-  for (const offset of [...exposed].sort((a, b) => b - a)) {
-    const lineEnd = out.indexOf("\n", offset);
-    const end = lineEnd < 0 ? out.length : lineEnd;
-    out = out.slice(0, offset) + escapeBlockStarts(out.slice(offset, end)) + out.slice(end);
+  pieces.push(markdown.slice(at));
+  const cut = pieces.join("");
+  const out: string[] = [];
+  let done = 0;
+  for (const offset of exposed) {
+    if (offset < done) continue;
+    const lineEnd = cut.indexOf("\n", offset);
+    const end = lineEnd < 0 ? cut.length : lineEnd;
+    out.push(cut.slice(done, offset), escapeBlockStarts(cut.slice(offset, end)));
+    done = end;
   }
-  return out;
+  out.push(cut.slice(done));
+  return out.join("");
 }

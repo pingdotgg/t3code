@@ -6,7 +6,7 @@ Use the composer to send prompts, attach files, reference threads or pull reques
 
 - **Message length**: Up to 120,000 characters.
 - **Large pastes**: Pasting 32 KiB+ of text (or any paste that would exceed the message limit) turns it into a text-file attachment so it doesn't bloat the prompt. Use `Cmd+Shift+V` (Apple) or `Ctrl+Shift+V` (Windows/Linux) to paste inline instead.
-- **Paste as text**: The same shortcut pastes text you copied from a message or a rendered Markdown file without its heading, bold, italic or strikethrough styling. Lists, links and code stay as they are.
+- **Paste as text**: The same shortcut pastes text you copied from a message or a rendered Markdown file without its heading, bullet, bold, italic or strikethrough styling. Numbered and task lists, links and code stay as they are.
 
 ## Formatting
 

@@ -83,7 +83,7 @@ describe("readPasteAsText", () => {
     const view = new EventTarget();
     const paste = () => readPasteAsText({ getData: () => source }).text;
     expect(paste()).toBe(source);
-    rememberRenderedCopy(source, view);
+    rememberRenderedCopy(source, () => "Heading\n\nsome bold", view);
     expect(paste()).toBe("Heading\n\nsome bold");
     // Another tab or app may have copied the same characters as literal text.
     view.dispatchEvent(new Event("blur"));

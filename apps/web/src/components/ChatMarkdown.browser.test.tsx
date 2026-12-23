@@ -1429,7 +1429,19 @@ describe("ChatMarkdown copy", () => {
     const selection = window.getSelection()!;
     selection.removeAllRanges();
     selection.addRange(range);
-    expect(chatMarkdownClipboardPayload(selection)?.text).toBe("items[0]*_");
+    const copied = chatMarkdownClipboardPayload(selection)!;
+    expect(copied.text).toBe("items[0]*_");
+    // Paste as Text drops only the markers the copy wrote, never the code's own characters.
+    expect(copied.unstyled()).toBe("items[0]*_");
+    await using mixed = await renderText(
+      "# Notes\n\n- plain\n- **bold** `a*b*c`\n- [x] done\n\n1. one\n\n```sh\n# install **deps**\n```",
+    );
+    range.selectNodeContents(mixed.container);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    expect(chatMarkdownClipboardPayload(selection)!.unstyled()).toBe(
+      "Notes\n\nplain\nbold `a*b*c`\n- [x] done\n\n1. one\n\n# install **deps**",
+    );
   });
 
   it("copies an image's literal character references as text", async () => {

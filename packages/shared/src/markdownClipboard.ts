@@ -29,6 +29,11 @@ export interface MarkdownClipboardPayload {
   html: string;
 }
 
+export interface RenderedMarkdownClipboardPayload extends MarkdownClipboardPayload {
+  /** `text` without the heading, bold, italic, strikethrough and bullet markers this copy wrote. */
+  unstyled: () => string;
+}
+
 function checkboxMarker(element: Element): string {
   return (element as HTMLInputElement).checked ? "[x]" : "[ ]";
 }
@@ -45,7 +50,8 @@ function wrapInlineMarker(content: string, marker: string): string {
   const match = /^(\s*)([\s\S]*?)(\s*)$/.exec(content);
   const core = match?.[2] ?? "";
   if (!core) return content;
-  return `${match?.[1] ?? ""}${marker}${core}${marker}${match?.[3] ?? ""}`;
+  // The guards change nothing in the copied text; `unstyledFragment` finds the markers by them.
+  return `${match?.[1] ?? ""}${BLOCK_GUARD}${marker}${core}${BLOCK_GUARD}${marker}${match?.[3] ?? ""}`;
 }
 
 // Highlighter spans or newlines identify block code even when its pre wrapper was not copied.
@@ -90,6 +96,7 @@ export function serializeCodeBlockToMarkdown(source: string, language: string | 
 const CODE_BOUNDARY = "\u0000";
 // An empty code part before a marker the serializer writes keeps escapeBlockStarts off it.
 const BLOCK_GUARD = `${CODE_BOUNDARY}${CODE_BOUNDARY}`;
+const STYLE_GUARD = /\u0000\u0000(?=\*|~~)/g;
 // CommonMark/GFM block starts: headings, quotes, lists, rules, setext, fences, table delimiters.
 // Deeper indentation is indented code or a continuation line, where a backslash would show.
 const BLOCK_START =
@@ -498,7 +505,9 @@ function serializeAnchor(anchor: Element, inTableCell: boolean, following: strin
   if (fragment || label !== content) return markdownAnchor(content, href, inTableCell);
   // The label arrives escaped; a bare address goes out as shown, since GFM links it again.
   const shown = label.replace(ESCAPED_PUNCTUATION, "$1");
-  const bare = !/&#?[A-Za-z0-9]+;/.test(href) && autolinksBare(shown, href, () => following);
+  const bare =
+    !/&#?[A-Za-z0-9]+;/.test(href) &&
+    autolinksBare(shown, href, () => following.replace(STYLE_GUARD, ""));
   if (bare) return escapeTablePipes(shown, inTableCell);
   // GFM autolinks a bare address only when it fits this shape.
   if (href === `mailto:${shown}` && /^[\w.+-]+@[\w-]+(?:\.[\w-]+)+(?<=[a-zA-Z])$/.test(shown)) {
@@ -770,10 +779,40 @@ function tidyMarkdown(markdown: string): string {
     .join("");
 }
 
-export function serializeRenderedMarkdownFragment(container: Node): string {
+/** The fragment's Markdown, and for prose the serializer's output before `tidyMarkdown`. */
+function serializeFragment(container: Node): { text: string; guarded: string | null } {
   const codeBlock = soleCodeBlock(container);
-  if (codeBlock) return (codeBlock.textContent ?? "").replace(/\n$/, "");
-  return tidyMarkdown(serializeChildren(container));
+  if (codeBlock) return { text: (codeBlock.textContent ?? "").replace(/\n$/, ""), guarded: null };
+  const guarded = serializeChildren(container);
+  return { text: tidyMarkdown(guarded), guarded };
+}
+
+export function serializeRenderedMarkdownFragment(container: Node): string {
+  return serializeFragment(container).text;
+}
+
+const UNSTYLED_MARKER = /^(?:#{1,6} |- (?!\[[ xX]\] )|\*\*|\*|~~)/;
+
+/**
+ * Drops the markers the serializer wrote behind a guard for a heading, a bullet and text styling,
+ * so the same characters in code or prose stay. Numbers, task boxes, quotes and tables keep theirs.
+ */
+function unstyledFragment(guarded: string): string {
+  const parts = guarded.split(CODE_BOUNDARY);
+  const kept = [parts[0]!];
+  for (let index = 1; index < parts.length; index += 2) {
+    const prose = parts[index + 1] ?? "";
+    const marker = parts[index] === "" ? UNSTYLED_MARKER.exec(prose)?.[0] : undefined;
+    if (marker === undefined) {
+      kept.push(parts[index]!, prose);
+      continue;
+    }
+    const last = kept.length - 1;
+    // A nested bullet's indentation would turn the bare line into code.
+    if (marker === "- ") kept[last] = kept[last]!.replace(/(^|\n)[ \t]+$/, "$1");
+    kept[last] += prose.slice(marker.length);
+  }
+  return tidyMarkdown(kept.join(CODE_BOUNDARY));
 }
 
 export function serializeTableElementToMarkdown(table: Element): string {
@@ -1460,9 +1499,11 @@ function cloneWithListMarkers(range: Range, container: Element): void {
 
 export function chatMarkdownClipboardPayload(
   selection: Selection,
-): MarkdownClipboardPayload | null {
+): RenderedMarkdownClipboardPayload | null {
   const texts: string[] = [];
   const htmls: string[] = [];
+  // Per range, what `unstyledFragment` reads; a range copied as code has none.
+  const guardeds: Array<string | null> = [];
   for (let index = 0; index < selection.rangeCount; index += 1) {
     const range = selection.getRangeAt(index);
     if (range.collapsed) continue;
@@ -1502,11 +1543,22 @@ export function chatMarkdownClipboardPayload(
       }
       continue;
     }
-    const text = serializeRenderedMarkdownFragment(container);
+    const { text, guarded } = serializeFragment(container);
     if (!text) continue;
+    guardeds[texts.length] = guarded;
     texts.push(text);
     htmls.push(sanitizedHtmlFrom(container));
   }
   if (texts.length === 0) return null;
-  return { text: texts.join("\n\n"), html: htmls.join("") };
+  return {
+    text: texts.join("\n\n"),
+    html: htmls.join(""),
+    unstyled: () =>
+      texts
+        .map((text, index) => {
+          const guarded = guardeds[index];
+          return guarded == null ? text : unstyledFragment(guarded);
+        })
+        .join("\n\n"),
+  };
 }
