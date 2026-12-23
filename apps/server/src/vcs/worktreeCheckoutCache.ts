@@ -97,9 +97,9 @@ interface CacheEntry {
 
 /**
  * Populates new worktrees from a private, Git-written checkout cached per repository, then rewrites
- * the index's stat data so Git trusts the files without re-reading them. Uses copy-on-write cloning
- * where supported (APFS `clonefile(2)`, Linux Btrfs/XFS reflinks) and atomically moves a standby
- * checkout via `rename(2)` elsewhere, replenishing the standby slot in the background.
+ * the index's stat data so Git trusts the files without re-reading them. Clones the cached checkout
+ * on APFS and moves it into the worktree elsewhere, building its replacement in the background.
+ * Linux reflinks gained little over Git when measured, as `cp` clones a folder file by file.
  */
 export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")(function* (input: {
   readonly cacheDir: string;
@@ -599,7 +599,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
             Effect.orElseSucceed(() => false),
           );
           if (!usedCow) {
-            // CoW failed (for example Linux ext4 without reflinks): clean partial entries before standby move.
+            // Only APFS can clone: remove any partial entries before moving the checkout.
             const partial = yield* fileSystem
               .readDirectory(worktreePath)
               .pipe(Effect.orElseSucceed(() => []));

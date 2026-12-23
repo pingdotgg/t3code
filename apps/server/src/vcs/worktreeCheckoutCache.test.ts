@@ -312,7 +312,7 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  // Without a working copy-on-write clone (none on Windows, ext4 refuses reflinks) the cached
+  // Without a working copy-on-write clone (only APFS has one) the cached
   // checkout itself is moved into the worktree.
   it.effect.each([
     { label: "no cloner", cloner: undefined },

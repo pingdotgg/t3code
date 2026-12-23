@@ -1466,7 +1466,7 @@
   "84629ebbe25ce4a5": ["Agent feedback · ", ["label"]],
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
   "eaa192350a5a77de": "Fast worktree checkout",
-  "8febb102a8034de1": "Create new worktrees from a pre-warmed checkout cached in the T3 home folder (copy-on-write on APFS/Btrfs/XFS, instant move elsewhere) instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
+  "4f2175f3c515f592": "Start new worktrees faster by reusing a checkout kept ready in the T3 home folder. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
   "5d4bc25be26e6736": "Delete old tool calls",
   "770555c758a61386": "Permanently delete tool calls and reasoning after a subagent is idle for 2 days or another thread for 30 days, and long tool input and output from before a compaction after 2 days. Messages and answers stay. Runs only when the database is over 1 GiB.",
   "bfe8496c33b2169d": "Background compaction",
