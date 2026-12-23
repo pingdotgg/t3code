@@ -146,24 +146,31 @@ describe("extractAppStackFrames", () => {
       "    at main (/usr/lib/node_modules/t3/dist/bin.mjs:4411:9)",
       "    at render (https://app.t3.codes/assets/index-Ab12.js:1:9920)",
       "    at /Users/sam/notes/apps/../../etc/passwd:1:1",
+      "    at async file:///Users/sam/Code/t3code/apps/server/src/bin.ts:8:1",
     ].join("\n");
     const failure = (text: string) => Object.assign(new TypeError(message), { stack: text });
     const frames = stack.slice(stack.indexOf("    at handler"));
     // Safari and Firefox write only frames.
-    expect(
-      extractAppStackFrames(
-        failure(frames.replace(/^\s+at .*\(|^\s+at /gmu, "run@").replaceAll(")", "")),
-      ),
-    ).toEqual(extractAppStackFrames(failure(stack)));
+    const safari = frames
+      .replace(/^\s+at .* \((?:<anonymous>|index \d+)\)$/gmu, "map@[native code]")
+      .replace(/^\s+at .*\(|^\s+at async |^\s+at /gmu, "run@")
+      .replaceAll(")", "");
+    expect(extractAppStackFrames(failure(safari))).toEqual(extractAppStackFrames(failure(stack)));
     // A header that does not hold the message cannot be told from frames.
     expect(extractAppStackFrames(failure(stack.replace("cannot read", "could not read")))).toEqual(
       [],
     );
+    // A message cleared after its stack was captured stays out up to its last non-frame line.
+    const cleared = Object.assign(new TypeError(""), {
+      stack: stack.replace(message, `${message}\nat cleanup`),
+    });
+    expect(extractAppStackFrames(cleared)).toEqual(extractAppStackFrames(failure(stack)));
     expect(extractAppStackFrames(failure(stack))).toEqual([
       "apps/server/src/ws.ts:120",
       "packages/shared/src/model.ts:8",
       "dist/bin.mjs:4411",
       "assets/index-Ab12.js:1",
+      "apps/server/src/bin.ts:8",
     ]);
   });
 });
