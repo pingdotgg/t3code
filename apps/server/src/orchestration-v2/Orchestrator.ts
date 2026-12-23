@@ -243,6 +243,7 @@ import {
   type ProjectionRecordFilter,
   type ProjectionRecords,
   type ProjectionCheckpointContext,
+  type ProjectionDelegatedStopTargets,
   type OlderSettledThreadsListing,
   type ActiveShellIndexEntry,
   type ActiveThreadListEntry,
@@ -619,6 +620,9 @@ export interface OrchestratorV2Shape {
   readonly listAppOwnedChildThreadIds: (
     threadId: ThreadId,
   ) => Effect.Effect<ReadonlyArray<ThreadId>, OrchestratorV2Error>;
+  readonly getDelegatedStopTargets: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ProjectionDelegatedStopTargets, OrchestratorV2Error>;
   readonly findAppOwnedTaskThreadId: (
     taskId: NodeId,
   ) => Effect.Effect<ThreadId | null, OrchestratorV2Error>;
@@ -21173,6 +21177,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       function (threadId) {
         return projectionStore
           .listAppOwnedChildThreadIds(threadId)
+          .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+      },
+    ),
+    getDelegatedStopTargets: Effect.fn("OrchestratorV2.getDelegatedStopTargets")(
+      function (threadId) {
+        return projectionStore
+          .getDelegatedStopTargets(threadId)
           .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
       },
     ),

@@ -2287,7 +2287,8 @@ const make = Effect.gen(function* () {
     return { matched, unmatched: input.taskIds.filter((taskId) => !matchedIds.has(taskId)) };
   });
 
-  // Mirrors what Orchestrator's thread.stop would change; a clause missing here leaves that work running.
+  // Mirrors what Orchestrator's thread.stop would change; a clause missing here, or in
+  // ProjectionStore.getDelegatedStopTargets, which picks the children, leaves that work running.
   const childNeedsStop = (
     child: ProjectionRecords<"runs" | "providerThreads" | "turnItems" | "subagents">,
   ): boolean => {
@@ -2342,65 +2343,19 @@ const make = Effect.gen(function* () {
   const stopDelegatedTasks: ThreadManagementServiceShape["stopDelegatedTasks"] = Effect.fn(
     "ThreadManagementService.stopDelegatedTasks",
   )(function* (input) {
-    const { subagents } = yield* orchestrator.getThreadRecords(input.threadId, ["subagents"]);
+    let targets = yield* orchestrator.getDelegatedStopTargets(input.threadId);
     const failures: Array<
       Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
     > = [];
-    const activeChildThreadIds = new Set(
-      subagents.flatMap((task) =>
-        task.origin === "app_owned" &&
-        task.childThreadId !== null &&
-        isOrchestrationV2WorkActive(task.status)
-          ? [task.childThreadId]
-          : [],
-      ),
-    );
-    const stoppedChildThreadIds = new Set<ThreadId>();
-    for (const task of subagents) {
-      if (task.origin !== "app_owned") continue;
-      if (task.childThreadId === null) {
-        // A task in a linked environment ends here; its follower then stops it there.
-        // One with its result keeps it, but its thread there may run follow-up work.
-        if (task.remoteChild === undefined) continue;
-        const commandId = CommandId.make(`${input.commandId}:stop:${task.id}`);
-        yield* (input.remoteDispatch ?? dispatch)(
-          task.result === null
-            ? {
-                type: "delegated_task.remote.complete",
-                commandId,
-                parentThreadId: input.threadId,
-                taskId: task.id,
-                status: "interrupted",
-                result:
-                  input.reason === undefined
-                    ? "Stopped with its parent."
-                    : `Stopped with its parent: ${input.reason}`,
-              }
-            : {
-                type: "delegated_task.remote.stop",
-                commandId,
-                parentThreadId: input.threadId,
-                taskId: task.id,
-              },
-        ).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("Unable to stop a delegated task", {
-              parentThreadId: input.threadId,
-              taskId: task.id,
-              error,
-            }).pipe(Effect.andThen(Effect.sync(() => failures.push(error)))),
-          ),
-        );
-        continue;
-      }
-      const threadId = task.childThreadId;
-      // Follow-up tasks reuse a child thread; walk its subtree only once.
-      if (stoppedChildThreadIds.has(threadId)) continue;
-      stoppedChildThreadIds.add(threadId);
-      yield* Effect.gen(function* () {
-        let shouldStop = activeChildThreadIds.has(threadId);
-        let hasAppOwnedChildren = true;
-        if (!shouldStop) {
+    const collectFailure = (annotations: { readonly [key: string]: string }) =>
+      Effect.catch((error: (typeof failures)[number]) =>
+        Effect.logWarning("Unable to stop a delegated task", { ...annotations, error }).pipe(
+          Effect.andThen(Effect.sync(() => failures.push(error))),
+        ),
+      );
+    const stopThread = Effect.fnUntraced(
+      function* ({ threadId, state }: (typeof targets.threads)[number]) {
+        if (state !== "task_active") {
           const child = yield* orchestrator.getThreadRecords(
             threadId,
             ["runs", "providerThreads", "turnItems", "subagents"],
@@ -2409,39 +2364,74 @@ const make = Effect.gen(function* () {
               turnItemStatuses: ["pending", "running", "waiting"],
             },
           );
-          shouldStop = childNeedsStop(child);
-          hasAppOwnedChildren = child.subagents.some(
-            (childTask) => childTask.origin === "app_owned",
-          );
+          if (!childNeedsStop(child)) return;
         }
-        if (shouldStop) {
-          yield* dispatch({
-            type: "thread.stop",
-            commandId: CommandId.make(`${input.commandId}:stop:${threadId}`),
-            threadId,
-            stopDelegatedTasks: false,
-            ...(input.reason === undefined ? {} : { reason: input.reason }),
-            ...(input.stoppedBy === undefined ? {} : { stoppedBy: input.stoppedBy }),
-          });
-        }
-        if (hasAppOwnedChildren) {
-          yield* stopDelegatedTasks({
-            threadId,
-            commandId: input.commandId,
-            reason: input.reason,
-            stoppedBy: input.stoppedBy,
-          });
-        }
-      }).pipe(
-        Effect.catch((error) =>
-          Effect.logWarning("Unable to stop a delegated task", {
-            parentThreadId: input.threadId,
-            threadId,
-            error,
-          }).pipe(Effect.andThen(Effect.sync(() => failures.push(error)))),
-        ),
+        yield* dispatch({
+          type: "thread.stop",
+          commandId: CommandId.make(`${input.commandId}:stop:${threadId}`),
+          threadId,
+          stopDelegatedTasks: false,
+          ...(input.reason === undefined ? {} : { reason: input.reason }),
+          ...(input.stoppedBy === undefined ? {} : { stoppedBy: input.stoppedBy }),
+        });
+      },
+      (effect, { threadId }) =>
+        effect.pipe(collectFailure({ parentThreadId: input.threadId, threadId })),
+    );
+    // A task in a linked environment ends here; its follower then stops it there.
+    // One with its result keeps it, but its thread there may run follow-up work.
+    const stopRemoteTask = ({
+      parentThreadId,
+      taskId,
+      hasResult,
+    }: (typeof targets.remoteTasks)[number]) => {
+      const commandId = CommandId.make(`${input.commandId}:stop:${taskId}`);
+      const send =
+        parentThreadId === input.threadId ? (input.remoteDispatch ?? dispatch) : dispatch;
+      return send(
+        hasResult
+          ? { type: "delegated_task.remote.stop", commandId, parentThreadId, taskId }
+          : {
+              type: "delegated_task.remote.complete",
+              commandId,
+              parentThreadId,
+              taskId,
+              status: "interrupted",
+              result:
+                input.reason === undefined
+                  ? "Stopped with its parent."
+                  : `Stopped with its parent: ${input.reason}`,
+            },
+      ).pipe(collectFailure({ parentThreadId, taskId }));
+    };
+    // The worker bounds this walk and the thread's next message waits for it, so running work
+    // goes first. A thread stops before its own tasks, or their end could wake it.
+    const reached = new Set<ThreadId>();
+    while (true) {
+      const live = targets.threads.filter(
+        ({ threadId, state }) => state !== "may_resume" && !reached.has(threadId),
       );
+      if (live.length === 0) break;
+      for (const { threadId } of live) reached.add(threadId);
+      yield* Effect.forEach(live, stopThread, { discard: true });
+      // Until its own stop, a thread could still delegate.
+      targets = yield* orchestrator.getDelegatedStopTargets(input.threadId);
     }
+    yield* Effect.forEach(
+      targets.remoteTasks.filter((task) => !task.hasResult),
+      stopRemoteTask,
+      { discard: true },
+    );
+    yield* Effect.forEach(
+      targets.threads.filter(({ threadId }) => !reached.has(threadId)),
+      stopThread,
+      { discard: true },
+    );
+    yield* Effect.forEach(
+      targets.remoteTasks.filter((task) => task.hasResult),
+      stopRemoteTask,
+      { discard: true },
+    );
     if (failures[0] !== undefined) return yield* failures[0];
   });
 

@@ -1040,13 +1040,16 @@ it.effect("Stop reaches a running delegated task before older finished ones", ()
       creationSource: "web",
     });
     const parentRun = (yield* orchestrator.getThreadProjection(parentId)).runs[0]!;
-    const delegate = Effect.fnUntraced(function* (name: string) {
+    const delegate = Effect.fnUntraced(function* (
+      name: string,
+      from = { threadId: parentId, run: parentRun },
+    ) {
       yield* orchestrator.dispatch({
         type: "delegated_task.request",
         commandId: CommandId.make(`stop-finished-first:${name}`),
-        parentThreadId: parentId,
-        parentRunId: parentRun.id,
-        parentNodeId: parentRun.rootNodeId!,
+        parentThreadId: from.threadId,
+        parentRunId: from.run.id,
+        parentNodeId: from.run.rootNodeId!,
         task: name,
         title: name,
         modelSelection,
@@ -1056,34 +1059,81 @@ it.effect("Stop reaches a running delegated task before older finished ones", ()
         createdBy: "agent",
         creationSource: "mcp",
       });
-      const { subagents } = yield* orchestrator.getThreadProjection(parentId);
+      const { subagents } = yield* orchestrator.getThreadProjection(from.threadId);
       const task = subagents.find((candidate) => candidate.title === name)!;
       const run = (yield* orchestrator.getThreadProjection(task.childThreadId!)).runs[0]!;
       return { task, run, threadId: task.childThreadId! };
     });
 
-    const finished = yield* delegate("finished");
     const now = yield* DateTime.now;
+    const end = (
+      { task, run, threadId }: Effect.Success<ReturnType<typeof delegate>>,
+      status: "completed" | "failed",
+    ) =>
+      eventSink.write({
+        events: [
+          {
+            id: EventId.make(`stop-finished-first:${task.title}:run`),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status, startedAt: now, completedAt: now },
+          },
+          {
+            id: EventId.make(`stop-finished-first:${task.title}:task`),
+            type: "subagent.updated",
+            threadId: parentId,
+            runId: parentRun.id,
+            occurredAt: now,
+            payload: { ...task, status, result: "Ended.", completedAt: now },
+          },
+        ],
+      });
+
+    const finished = yield* delegate("finished");
+    yield* end(finished, "failed");
+    const limited = yield* delegate("limited");
+    yield* end(limited, "failed");
+    const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 1 }));
     yield* eventSink.write({
       events: [
         {
-          id: EventId.make("stop-finished-first:run-failed"),
-          type: "run.updated",
-          threadId: finished.threadId,
-          runId: finished.run.id,
+          id: EventId.make("stop-finished-first:limited:error"),
+          type: "turn-item.updated",
+          threadId: limited.threadId,
+          runId: limited.run.id,
           occurredAt: now,
-          payload: { ...finished.run, status: "failed", startedAt: now, completedAt: now },
-        },
-        {
-          id: EventId.make("stop-finished-first:task-failed"),
-          type: "subagent.updated",
-          threadId: parentId,
-          runId: parentRun.id,
-          occurredAt: now,
-          payload: { ...finished.task, status: "failed", result: "Failed.", completedAt: now },
+          payload: {
+            id: TurnItemId.make("stop-finished-first:limited:error"),
+            type: "error",
+            threadId: limited.threadId,
+            runId: limited.run.id,
+            nodeId: limited.run.rootNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 100,
+            status: "failed",
+            title: "Provider error",
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            failure: {
+              class: "usage_limit",
+              message: "Usage limit reached.",
+              code: null,
+              retryable: null,
+              resetAt,
+            },
+          },
         },
       ],
     });
+    const coordinator = yield* delegate("coordinator");
+    const grandchild = yield* delegate("grandchild", coordinator);
+    yield* end(coordinator, "completed");
     yield* TestClock.adjust("1 second");
     const running = yield* delegate("running");
 
@@ -1101,5 +1151,16 @@ it.effect("Stop reaches a running delegated task before older finished ones", ()
       commandId: CommandId.make("stop-finished-first:stop"),
     });
     expect(yield* Fiber.join(firstReached)).toEqual(["running"]);
+
+    const stopRequests = Effect.fnUntraced(function* (threadId: ThreadId) {
+      const { turnItems } = yield* orchestrator.getThreadProjection(threadId);
+      return turnItems.filter((item) => item.type === "run_interrupt_request").length;
+    });
+    expect(yield* stopRequests(finished.threadId)).toBe(0);
+    // A running task below a finished one, and a usage limit that would resume by itself.
+    expect(yield* stopRequests(grandchild.threadId)).toBe(1);
+    expect(
+      (yield* orchestrator.getThreadProjection(limited.threadId)).thread.limitRecovery,
+    ).toMatchObject({ runId: limited.run.id, autoResume: false });
   }).pipe(Effect.scoped, Effect.provide(makeLayer())),
 );
