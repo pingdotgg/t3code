@@ -7,34 +7,21 @@ import {
   type PullRequestLinkedThreadsResult,
   type ReviewCommentContextRecord,
 } from "@t3tools/contracts";
-import { msg } from "gt-i18n";
 import { sanitizeComposerContextLabel } from "@t3tools/shared/composerContextReferences";
 
 import { sourceControlClients, type ChangeRequestTerminology } from "./sourceControlClients.ts";
 
 /**
- * Where a handoff checks a pull request out. A server that says whether the project it names is
- * a checkout is believed; an older one names whichever project lent its credentials, so the
- * caller's own project stands.
+ * The project a new pull request thread starts in: the one the server matched to the pull
+ * request's repository by name, else the caller's own. An older server names whichever project
+ * lent its credentials, and marks nothing.
  */
 export function pullRequestCheckoutProject(
-  pullRequest: Pick<PullRequestDetail, "projectId" | "repository" | "url"> & {
-    readonly checkout?: boolean | undefined;
-  },
-  fallbackProjectId: ProjectId,
-): { readonly projectId: ProjectId } | { readonly refused: ReturnType<typeof noCheckout> } {
-  if (pullRequest.checkout === undefined) return { projectId: fallbackProjectId };
-  if (pullRequest.checkout) return { projectId: pullRequest.projectId };
-  return {
-    refused: noCheckout(
-      sourceControlClients.parseChangeRequestUrl(pullRequest.url)?.link.repository ??
-        pullRequest.repository,
-    ),
-  };
+  pullRequest: Pick<PullRequestDetail, "projectId" | "checkout">,
+  ownProjectId: ProjectId,
+): ProjectId {
+  return pullRequest.checkout === true ? pullRequest.projectId : ownProjectId;
 }
-
-const noCheckout = (repository: string) =>
-  msg`No project here is a checkout of ${{ repository }}. Add it as a project, then try again.`;
 
 export type PullRequestAgentTask = "ask" | "explain" | "feedback" | "conflicts" | "watch";
 

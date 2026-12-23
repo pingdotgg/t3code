@@ -109,7 +109,9 @@ interface FakeProviderScenario {
   prListByRepository?: Record<string, ReadonlyArray<FakeChangeRequest>>;
   defaultBranch?: string;
   pullRequest?: FakeChangeRequest;
-  repositoryCloneUrls?: Record<string, { url: string; sshUrl: string }>;
+  /** The name the host answers every repository lookup with, as after a rename. */
+  renamedTo?: string;
+  repositoryCloneUrls?: Record<string, { url: string; sshUrl: string; forkOf?: string | null }>;
   failWith?: string;
   failAfterCalls?: number;
   /** Check out the pull request head from its pull ref: fast-forward only unless forced. */
@@ -537,7 +539,10 @@ function createFakeSourceControlProvider(scenario: FakeProviderScenario = {}): {
                 ? scenario.repositoryCloneUrls?.[input.repository]
                 : undefined);
             return cloneUrls
-              ? Effect.succeed({ nameWithOwner: input.repository, ...cloneUrls })
+              ? Effect.succeed({
+                  nameWithOwner: scenario.renamedTo ?? input.repository,
+                  ...cloneUrls,
+                })
               : Effect.fail(
                   new SourceControlProviderFailure({
                     provider: kind,
@@ -702,6 +707,8 @@ function makeManager(input?: {
   sourceControlProvider?: SourceControlProvider["Service"];
   /** Other forges, reached by kind, beside the one the checkout's remotes resolve to. */
   providersByKind?: Readonly<Record<string, SourceControlProvider["Service"]>>;
+  /** The remote the checkout's provider was resolved from, as the real registry reports it. */
+  remoteUrl?: string;
   textGeneration?: Partial<FakeGitTextGeneration>;
   providers?: ReadonlyArray<ServerProvider>;
   serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
@@ -806,7 +813,21 @@ function makeManager(input?: {
             const other = kind === undefined ? undefined : input?.providersByKind?.[kind];
             return Effect.succeed(
               other === undefined
-                ? { provider, context: null }
+                ? {
+                    provider,
+                    context:
+                      input?.remoteUrl === undefined
+                        ? null
+                        : {
+                            provider: {
+                              kind: provider.kind,
+                              name: "GitHub",
+                              baseUrl: "https://github.com",
+                            },
+                            remoteName: "origin",
+                            remoteUrl: input.remoteUrl,
+                          },
+                  }
                 : { provider: other, context: handleInput.context ?? null },
             );
           },
@@ -5402,6 +5423,76 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           (yield* runGit(repoDir, ["rev-parse", "--abbrev-ref", "@{upstream}"])).stdout.trim(),
         ).toBe("origin/feature/pr-local-upstream");
       }),
+  );
+
+  it.effect.each([
+    {
+      case: "refuses a repository the host places in another fork network",
+      origin: "acme/unrelated",
+      lookups: { "acme/unrelated": null, "octocat/spoon": null },
+      refused: true,
+    },
+    {
+      case: "allows a renamed fork whose only remote is the fork",
+      origin: "me/renamed-fork",
+      lookups: { "me/renamed-fork": "octocat/spoon", "octocat/spoon": null },
+      refused: false,
+    },
+    {
+      case: "allows a remote that still has the repository's old name",
+      origin: "octocat/old-spoon",
+      lookups: { "octocat/old-spoon": null },
+      renamedTo: "octocat/spoon",
+      refused: false,
+    },
+    {
+      case: "allows a checkout the host cannot place",
+      origin: "acme/unrelated",
+      lookups: {},
+      refused: false,
+    },
+  ])("$case when preparing a pull request named by URL", (input) =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      yield* runGit(repoDir, ["remote", "add", "origin", `https://github.com/${input.origin}.git`]);
+      // Tracked changes stop an allowed local checkout before it reaches the network.
+      NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "changed\n");
+      const url = "https://github.com/octocat/spoon/pull/7";
+      const { manager } = yield* makeManager({
+        remoteUrl: `https://github.com/${input.origin}.git`,
+        providerScenario: {
+          pullRequest: {
+            number: 7,
+            title: "Third-party head",
+            url,
+            baseRefName: "main",
+            headRefName: "feature/spoon",
+            state: "open",
+            isCrossRepository: true,
+            headRepositoryNameWithOwner: "contributor/spoon",
+            headRepositoryOwnerLogin: "contributor",
+          },
+          repositoryCloneUrls: Object.fromEntries(
+            Object.entries(input.lookups).map(([repository, forkOf]) => [
+              repository,
+              { url: repository, sshUrl: repository, forkOf },
+            ]),
+          ),
+          ...(input.renamedTo === undefined ? {} : { renamedTo: input.renamedTo }),
+        },
+      });
+
+      const error = yield* preparePullRequestThread(manager, {
+        cwd: repoDir,
+        reference: url,
+        mode: "local",
+      }).pipe(Effect.flip);
+
+      expect(error.message).toContain(
+        input.refused ? "not a checkout of octocat/spoon" : "uncommitted changes",
+      );
+    }),
   );
 
   it.effect("prepares a worktree from the head branch when the host has no pull ref", () =>

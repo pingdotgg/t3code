@@ -42,6 +42,8 @@ export const SourceControlRepositoryCloneUrls = Schema.Struct({
   nameWithOwner: TrimmedNonEmptyString,
   url: TrimmedNonEmptyString,
   sshUrl: TrimmedNonEmptyString,
+  /** The repository its fork network starts from, null when it is no fork. Absent when unknown. */
+  forkOf: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
 });
 export type SourceControlRepositoryCloneUrls = typeof SourceControlRepositoryCloneUrls.Type;
 

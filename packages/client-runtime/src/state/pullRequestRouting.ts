@@ -7,7 +7,6 @@ import {
   PullRequestState,
   PullRequestUnavailableError,
   ProjectId,
-  pullRequestCheckoutCandidate,
   type EnvironmentId,
   type PullRequestRoutingResult,
   type PullRequestRoutingIdentityResult,
@@ -20,7 +19,6 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
-import { sourceControlClients } from "../sourceControlClients.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import {
@@ -294,8 +292,8 @@ export interface PullRequestRouterOptions {
 
 /**
  * Another environment's answer names its own projects. The checkout is the origin's: the project
- * its routing answer names, or, when that project only lends credentials there, the origin
- * project whose repository the answer shows the pull request to belong to.
+ * its routing answer describes, which is the asking project when the origin only borrows
+ * credentials for the read. An older origin describes whichever project lent them.
  */
 function withOriginCheckout<A extends object>(
   result: A,
@@ -307,43 +305,15 @@ function withOriginCheckout<A extends object>(
     checkout: _checkout,
     servingProjectId: _serving,
     ...answer
-  } = result as A & {
-    readonly checkout?: unknown;
-    readonly servingProjectId?: unknown;
-  };
-  // An older origin describes whichever project lent its credentials, checkout or not.
-  if (identity.checkout === undefined) {
-    return {
-      ...answer,
-      projectId: ref.projectId,
-      ...(detail
-        ? { projectTitle: identity.projectTitle, workspaceRoot: identity.workspaceRoot }
-        : {}),
-    } as unknown as A;
-  }
-  const url = "url" in answer && typeof answer.url === "string" ? answer.url : null;
-  const link =
-    url === null ? null : (sourceControlClients.parseChangeRequestUrl(url)?.link ?? null);
-  const head =
-    "headRepositoryNameWithOwner" in answer &&
-    typeof answer.headRepositoryNameWithOwner === "string"
-      ? answer.headRepositoryNameWithOwner
-      : null;
-  const place = identity.checkout
-    ? undefined
-    : pullRequestCheckoutCandidate(identity.checkoutCandidates ?? [], {
-        base: link?.host.toLowerCase() === identity.host.toLowerCase() ? link.repository : null,
-        head,
-        requestedProjectId: identity.projectId ?? ref.projectId,
-      });
+  } = result as A & { readonly checkout?: unknown; readonly servingProjectId?: unknown };
   return {
     ...answer,
-    projectId: place?.projectId ?? identity.projectId ?? ref.projectId,
-    ...(detail || !identity.checkout ? { checkout: identity.checkout || place !== undefined } : {}),
+    projectId: identity.projectId ?? ref.projectId,
     ...(detail
       ? {
-          projectTitle: place?.projectTitle ?? identity.projectTitle,
-          workspaceRoot: place?.workspaceRoot ?? identity.workspaceRoot,
+          projectTitle: identity.projectTitle,
+          workspaceRoot: identity.workspaceRoot,
+          ...(identity.checkout === undefined ? {} : { checkout: identity.checkout }),
         }
       : {}),
   } as unknown as A;

@@ -527,47 +527,6 @@ export const PullRequestRoutingIdentityResult = Schema.Struct({
 });
 export type PullRequestRoutingIdentityResult = typeof PullRequestRoutingIdentityResult.Type;
 
-export const PullRequestCheckoutCandidate = Schema.Struct({
-  projectId: ProjectId,
-  projectTitle: TrimmedNonEmptyString,
-  workspaceRoot: TrimmedNonEmptyString,
-  repository: TrimmedNonEmptyString,
-});
-export type PullRequestCheckoutCandidate = typeof PullRequestCheckoutCandidate.Type;
-
-/**
- * The checkout of a pull request another project's credentials read, by name: the project of its
- * `base` repository (the host's current name for it) or its `head`, else the asking project when
- * it carries the base's name under another owner, as a fork does. None means none is known.
- */
-export function pullRequestCheckoutCandidate<
-  C extends { readonly projectId: string; readonly repository: string },
->(
-  candidates: ReadonlyArray<C>,
-  pullRequest: {
-    readonly base: string | null | undefined;
-    readonly head: string | null | undefined;
-    readonly requestedProjectId: string;
-  },
-): C | undefined {
-  const base = pullRequest.base?.trim().toLowerCase();
-  const head = pullRequest.head?.trim().toLowerCase();
-  const named = (name: string | undefined) =>
-    name ? candidates.find((candidate) => candidate.repository.toLowerCase() === name) : undefined;
-  const baseName = base?.slice(base.lastIndexOf("/"));
-  return (
-    named(base) ??
-    named(head) ??
-    (baseName
-      ? candidates.find(
-          (candidate) =>
-            candidate.projectId === pullRequest.requestedProjectId &&
-            candidate.repository.toLowerCase().endsWith(baseName),
-        )
-      : undefined)
-  );
-}
-
 export const PullRequestRoutingResult = Schema.Struct({
   accountId: TrimmedNonEmptyString,
   host: TrimmedNonEmptyString,
@@ -577,14 +536,8 @@ export const PullRequestRoutingResult = Schema.Struct({
   workspaceRoot: TrimmedNonEmptyString,
   /** The project `projectTitle` and `workspaceRoot` describe. Absent from older servers. */
   projectId: Schema.optionalKey(ProjectId),
-  /**
-   * False when that project is not known to be a checkout of the repository, because the route
-   * only borrows another project's credentials. Absent from older servers, which then describe
-   * the lending project.
-   */
+  /** As on `PullRequestDetail`. Absent from older servers, which describe the lending project. */
   checkout: Schema.optionalKey(Schema.Boolean),
-  /** With `checkout: false`: the projects on the host, to match once the read names the repository. */
-  checkoutCandidates: Schema.optionalKey(Schema.Array(PullRequestCheckoutCandidate)),
 });
 export type PullRequestRoutingResult = typeof PullRequestRoutingResult.Type;
 
@@ -766,10 +719,9 @@ export const PullRequestDetail = Schema.Struct({
   projectTitle: TrimmedNonEmptyString,
   workspaceRoot: TrimmedNonEmptyString,
   /**
-   * Whether that project is a checkout of this pull request's repository. False when the read
-   * borrowed another project's credentials and no project matches: the fields then name the
-   * project the reference came from, where the pull request must not be checked out. Absent from
-   * older servers, which name the lending project instead.
+   * Whether that project's repository is this pull request's by name. False for a read on
+   * borrowed credentials that no project matches: the project is then the one that asked, which
+   * may still be a checkout (a fork, an old remote name). Older servers name the lender, unmarked.
    */
   checkout: Schema.optionalKey(Schema.Boolean),
   /** The project whose credentials read this, when it is not `projectId`: refreshes arrive under it. */

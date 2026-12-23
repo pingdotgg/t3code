@@ -196,7 +196,6 @@
     ]
   ],
   "0cf800d9fc9b0151": [["runtime", "select", { "codex": ["Zaktualizuj interfejs Codex CLI do wersji ", ["version"], " lub nowszej, aby korzystać z ", ["names"], "."], "other": ["Zaktualizuj ", ["providerName"], " do wersji ", ["version"], " lub nowszej, aby korzystać z ", ["names"], "."] }]],
-  "c1ee0149c3c8a3bd": ["Żaden projekt tutaj nie jest checkoutem repozytorium ", ["repository"], ". Dodaj je jako projekt i spróbuj ponownie."],
   "59f4536684883ae6": ["Żaden projekt w tym środowisku nie może odczytać ", ["host"], "/", ["repository"], "."],
   "932382623564401f": "Wklej pełny adres URL pull requesta; ten wątek nie ma repozytorium, względem którego można rozpoznać numer.",
   "5bff70a6466d1937": ["Wklej pełny adres URL; host tego projektu nie ma znanego adresu URL dla ", ["changeRequest"], "."],

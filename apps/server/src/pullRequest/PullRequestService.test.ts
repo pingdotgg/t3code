@@ -1619,30 +1619,36 @@ it.effect(
         [moved.projectId, moved.workspaceRoot, moved.checkout, moved.servingProjectId],
         ["app", "/app", true, "unrelated"],
       );
-      // No project is a checkout: the answer stays with the project that asked and says so.
+      // No project has the name: the answer stays with the project that asked, unverified.
       const absent = yield* service.detail({ ...renamed, repository: "acme/backend" });
       assert.deepStrictEqual(
         [absent.projectId, absent.workspaceRoot, absent.checkout, absent.servingProjectId],
         ["web", "/web", false, "unrelated"],
       );
-      // A fork keeps the repository's name under another owner.
+      // The read is cached under the lender for every caller, and each gets its own project back.
+      const other = yield* service.detail({
+        ...renamed,
+        projectId: "app" as ProjectId,
+        repository: "acme/backend",
+      });
+      assert.deepStrictEqual(
+        [other.projectId, other.workspaceRoot, other.checkout],
+        ["app", "/app", false],
+      );
+      // A fork or an old remote name is not known by name: it stays with the project that asked.
       const fork = yield* service.detail({ ...renamed, repository: "upstream/web" });
-      assert.deepStrictEqual([fork.projectId, fork.checkout], ["web", true]);
+      assert.deepStrictEqual([fork.projectId, fork.checkout], ["web", false]);
       const own = yield* service.detail({ ...renamed, repository: "acme/web" });
       assert.deepStrictEqual(
         [own.projectId, own.checkout, own.servingProjectId],
         ["web", true, undefined],
       );
 
-      // Routing does not read the pull request, so it hands the client what to match instead.
+      // Routing does not read the pull request: it describes the project that asked.
       const routing = yield* service.routing({ ...renamed, repository: "old-org/app" });
       assert.deepStrictEqual(
         [routing.projectId, routing.workspaceRoot, routing.checkout],
         ["web", "/web", false],
-      );
-      assert.deepStrictEqual(
-        routing.checkoutCandidates?.map((candidate) => candidate.repository),
-        ["acme/unrelated", "acme/app", "acme/web"],
       );
     }),
 );

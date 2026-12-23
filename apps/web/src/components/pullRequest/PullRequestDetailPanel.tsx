@@ -6,7 +6,6 @@ import {
 } from "@t3tools/shared/pullRequestAnchor";
 import { PULL_REQUEST_ACTIVITY_STALE_TIME_MS } from "@t3tools/client-runtime/state/pull-requests";
 import { normalizeThreadPullRequestKey } from "@t3tools/client-runtime/thread-pull-requests";
-import { pullRequestCheckoutProject } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { useAtomValue } from "@effect/atom-react";
 import { usePullRequestStack } from "~/state/usePullRequestStack";
 import { pullRequestReferenceHostTarget } from "@t3tools/client-runtime/change-request-links";
@@ -976,7 +975,15 @@ export function PullRequestDetailPanel({
   const pickableEnvironments =
     context === "page"
       ? resolvePickableEnvironments(
-          { environmentId, projectId: reference.projectId },
+          // Other environments are offered their copy of the project the server placed the
+          // pull request in. A server that places none names whichever project lent credentials.
+          {
+            environmentId,
+            projectId:
+              handoffSummary?.checkout === undefined
+                ? reference.projectId
+                : handoffSummary.projectId,
+          },
           projects,
           environments.map((environment) => ({
             environmentId: environment.environmentId,
@@ -998,7 +1005,7 @@ export function PullRequestDetailPanel({
   const checkoutRoot =
     acting?.workspaceRoot ??
     detail?.workspaceRoot ??
-    (sharedSummary?.checkout === true
+    (sharedSummary?.checkout !== undefined
       ? projects.find(
           (candidate) =>
             candidate.environmentId === environmentId && candidate.id === sharedSummary.projectId,
@@ -1239,29 +1246,6 @@ export function PullRequestDetailPanel({
     }
     if (checkoutRoot === null) {
       releaseClaim();
-      return;
-    }
-    // Another environment's copy of the project is that environment's to judge.
-    const place =
-      acting !== null && acting.environmentId !== environmentId
-        ? null
-        : pullRequestCheckoutProject(handoffSummary, handoffSummary.projectId);
-    if (place !== null && "refused" in place) {
-      releaseClaim();
-      toastManager.add({
-        type: "error",
-        title: resolve(
-          msg`Could not prepare the ${select(
-            { term: changeRequestTermKind(terminology) },
-            {
-              mr: "merge request",
-              cr: "change request",
-              other: "pull request",
-            },
-          )} checkout`,
-        ),
-        description: resolve(place.refused),
-      });
       return;
     }
     if (

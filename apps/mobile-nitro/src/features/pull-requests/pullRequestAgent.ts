@@ -150,19 +150,13 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
       );
       return;
     }
-    const place =
-      thread === undefined ? pullRequestCheckoutProject(pr, params.projectId) : undefined;
-    if (place !== undefined && "refused" in place) {
-      alert(mNow(msg("Couldn't open a thread")), mNow(place.refused));
-      return;
-    }
     const ref =
       thread === undefined
         ? {
             environmentId: params.environmentId,
             threadId: beginNewChatFromPullRequest({
               environmentId: params.environmentId,
-              projectId: place?.projectId ?? params.projectId,
+              projectId: pullRequestCheckoutProject(pr, params.projectId),
               pullRequestReference: pr.url,
             }).threadId,
           }

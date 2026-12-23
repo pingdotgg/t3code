@@ -4401,6 +4401,77 @@ export const make = Effect.gen(function* () {
           Effect.orElseSucceed(() => false),
         );
 
+  // A pull request named by URL is checked out only where the host does not say the checkout is
+  // another repository. Names settle most cases without asking; a renamed repository or a fork
+  // is asked about, and anything the host cannot answer is allowed, as before.
+  const refuseAnotherRepository = Effect.fn("GitManager.refuseAnotherRepository")(function* (
+    cwd: string,
+    reference: string,
+    provider: SourceControlProvider.SourceControlProvider["Service"],
+    pullRequest: {
+      readonly url: string;
+      readonly headRepositoryNameWithOwner?: string | null | undefined;
+    },
+  ) {
+    const link = sourceControlDefinitions.parseChangeRequestUrl(reference)?.link;
+    if (link === undefined) return;
+    const host = link.host.toLowerCase();
+    const answered = sourceControlDefinitions.parseChangeRequestUrl(pullRequest.url)?.link;
+    const base =
+      answered !== undefined && answered.host.toLowerCase() === host
+        ? answered.repository
+        : link.repository;
+    const names = new Set(
+      [link.repository, base, pullRequest.headRepositoryNameWithOwner ?? base].map((name) =>
+        name.toLowerCase(),
+      ),
+    );
+    // Reads the cached remote the provider was resolved from. A remote on another host is a
+    // mirror, which the host cannot place.
+    const remoteUrl = yield* sourceControlProviders.resolveHandle({ cwd }).pipe(
+      Effect.map((handle) => handle.context?.remoteUrl ?? null),
+      Effect.orElseSucceed(() => null),
+    );
+    const own = parseRepositoryNameWithOwnerFromRemoteUrl(remoteUrl);
+    if (remoteUrl === null || own === null || names.has(own.toLowerCase())) return;
+    if (!remoteUrl.toLowerCase().includes(host)) return;
+    const others = yield* readLookupRemotes(cwd, "GitManager.refuseAnotherRepository.remotes").pipe(
+      Effect.flatMap(
+        Effect.forEach((remote) => resolveRemoteRepositoryContext(cwd, remote), {
+          concurrency: "unbounded",
+        }),
+      ),
+      Effect.orElseSucceed(() => null),
+    );
+    if (
+      others === null ||
+      others.some((remote) => names.has(remote.repositoryNameWithOwner?.toLowerCase() ?? ""))
+    ) {
+      return;
+    }
+    const network = (repository: string) =>
+      provider.getRepositoryCloneUrls({ cwd, repository, host: link.host }).pipe(
+        Effect.map((found) =>
+          found.forkOf === undefined
+            ? null
+            : {
+                name: found.nameWithOwner.toLowerCase(),
+                root: (found.forkOf ?? found.nameWithOwner).toLowerCase(),
+              },
+        ),
+        Effect.orElseSucceed(() => null),
+      );
+    const [mine, theirs] = yield* Effect.all([network(own), network(base)], { concurrency: 2 });
+    if (mine === null || theirs === null || names.has(mine.name) || mine.root === theirs.root) {
+      return;
+    }
+    return yield* new GitManagerError({
+      operation: "preparePullRequestThread",
+      cwd,
+      detail: `This project is not a checkout of ${base}. Add ${base} as a project and check the pull request out there.`,
+    });
+  });
+
   const preparePullRequestThread: GitManager["Service"]["preparePullRequestThread"] = Effect.fn(
     "preparePullRequestThread",
   )(function* (input) {
@@ -4432,6 +4503,7 @@ export const make = Effect.gen(function* () {
         reference: normalizedReference,
       });
       const pullRequest = toResolvedPullRequest(pullRequestSummary);
+      yield* refuseAnotherRepository(input.cwd, normalizedReference, provider, pullRequestSummary);
 
       if (input.mode === "local") {
         yield* ensureNoTrackedChanges(input.cwd, pullRequest.number);

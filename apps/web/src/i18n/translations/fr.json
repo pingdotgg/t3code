@@ -196,7 +196,6 @@
     ]
   ],
   "0cf800d9fc9b0151": [["runtime", "select", { "codex": ["Mettez à jour la CLI Codex vers la version ", ["version"], " ou ultérieure pour utiliser ", ["names"], "."], "other": ["Mettez à jour ", ["providerName"], " vers la version ", ["version"], " ou ultérieure pour utiliser ", ["names"], "."] }]],
-  "c1ee0149c3c8a3bd": ["Aucun projet ici n’est un checkout de ", ["repository"], ". Ajoutez-le comme projet, puis réessayez."],
   "59f4536684883ae6": ["Aucun projet de cet environnement ne peut lire ", ["host"], "/", ["repository"], "."],
   "932382623564401f": "Collez l’URL complète de la pull request ; ce fil n’a pas de dépôt auquel rattacher le numéro.",
   "5bff70a6466d1937": ["Collez une URL complète ; l’hôte de ce projet n’a pas de format d’URL connu pour ", ["changeRequest"], "."],

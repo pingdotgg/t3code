@@ -29,8 +29,6 @@ import {
   type PullRequestArtifactsInput,
   type PullRequestCommentInput,
   type PullRequestCommentUpdateInput,
-  pullRequestCheckoutCandidate,
-  type PullRequestCheckoutCandidate,
   type PullRequestDetail,
   type PullRequestPreview,
   type PullRequestChecks,
@@ -411,12 +409,12 @@ export interface SupportedProject {
    */
   readonly credentialScope: string;
   /**
-   * Set when `project` only serves the read and is not a checkout of `repository`: the project
-   * the reference came from, and the projects on the host that the read may show to be one.
+   * Set when `project` only serves the read and its repository is not `repository` by name: the
+   * project the reference came from, and the host's projects, one of which the read may name.
    */
   readonly lends?: {
     readonly requested: OrchestrationProjectShell | undefined;
-    readonly candidates: ReadonlyArray<PullRequestCheckoutCandidate>;
+    readonly onHost: ReadonlyArray<SupportedProject>;
   };
 }
 
@@ -1481,7 +1479,7 @@ const make = Effect.gen(function* () {
                           `https://${host}/${repository}`,
                         ),
                         repositoryKey: null,
-                        lends: { requested: selected.value, candidates: [] },
+                        lends: { requested: selected.value, onHost: [] },
                       });
                     }
                   }
@@ -1512,15 +1510,7 @@ const make = Effect.gen(function* () {
                     remote: sourceControlDefinitions.repositoryKeyFromRemote(
                       `https://${host}/${repository}`,
                     ),
-                    lends: {
-                      requested,
-                      candidates: onHost.map((candidate) => ({
-                        projectId: candidate.project.id,
-                        projectTitle: candidate.project.title,
-                        workspaceRoot: candidate.project.workspaceRoot,
-                        repository: candidate.repository,
-                      })),
-                    },
+                    lends: { requested, onHost },
                   });
             }),
           );
@@ -1528,8 +1518,10 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  // A project that only lends its credentials is never the checkout: handoffs open their thread
-  // in the project named here and fetch the pull request into its folder.
+  // A project that only lends its credentials is never named as the checkout: handoffs open
+  // their thread in the project named here and fetch the pull request into its folder. The host
+  // answers a renamed repository under its current name, which a project may carry. Otherwise
+  // the asking project stands, unverified, and the checkout itself decides whether it is one.
   const checkoutOf = (
     project: SupportedProject,
     changeRequest?: {
@@ -1537,29 +1529,31 @@ const make = Effect.gen(function* () {
       readonly headRepositoryNameWithOwner?: string | null | undefined;
     },
   ) => {
-    if (project.lends === undefined) {
-      return {
-        projectId: project.project.id,
-        projectTitle: project.project.title,
-        workspaceRoot: project.project.workspaceRoot,
-        checkout: true,
-      };
-    }
+    const named = (shell: OrchestrationProjectShell, checkout: boolean) => ({
+      projectId: shell.id,
+      projectTitle: shell.title,
+      workspaceRoot: shell.workspaceRoot,
+      checkout,
+    });
+    if (project.lends === undefined) return named(project.project, true);
+    const { onHost, requested } = project.lends;
     const link =
       changeRequest === undefined
         ? null
         : (sourceControlDefinitions.parseChangeRequestUrl(changeRequest.url)?.link ?? null);
-    const requested = project.lends.requested ?? project.project;
-    const found = pullRequestCheckoutCandidate(project.lends.candidates, {
-      base: link?.host.toLowerCase() === project.host ? link.repository : null,
-      head: changeRequest?.headRepositoryNameWithOwner,
-      requestedProjectId: requested.id,
-    });
+    const base = link?.host.toLowerCase() === project.host ? link.repository.toLowerCase() : null;
+    const head = changeRequest?.headRepositoryNameWithOwner?.toLowerCase() ?? null;
+    const found =
+      (base === null
+        ? undefined
+        : onHost.find((candidate) => candidate.repository.toLowerCase() === base)) ??
+      (head === null
+        ? undefined
+        : onHost.find((candidate) => candidate.repository.toLowerCase() === head));
     return {
-      projectId: found?.projectId ?? requested.id,
-      projectTitle: found?.projectTitle ?? requested.title,
-      workspaceRoot: found?.workspaceRoot ?? requested.workspaceRoot,
-      checkout: found !== undefined,
+      ...(found === undefined
+        ? named(requested ?? project.project, false)
+        : named(found.project, true)),
       servingProjectId: project.project.id,
     };
   };
@@ -2366,8 +2360,6 @@ const make = Effect.gen(function* () {
       projectTitle: place.projectTitle,
       workspaceRoot: place.workspaceRoot,
       checkout: place.checkout,
-      // Routing does not read the pull request, so the client matches these against the answer.
-      ...(project.lends === undefined ? {} : { checkoutCandidates: project.lends.candidates }),
     };
   });
 
@@ -2375,8 +2367,8 @@ const make = Effect.gen(function* () {
     project: SupportedProject,
     changeRequest: Parameters<typeof checkoutOf>[1],
   ) => {
-    const { projectId, checkout, servingProjectId } = checkoutOf(project, changeRequest);
-    return { projectId, checkout, ...(servingProjectId === undefined ? {} : { servingProjectId }) };
+    const { projectId, checkout } = checkoutOf(project, changeRequest);
+    return { projectId, checkout, servingProjectId: project.project.id };
   };
 
   const toSummary = (
@@ -5209,34 +5201,24 @@ const make = Effect.gen(function* () {
         return placeCheckout(project, result);
       });
 
-  // Borrowed reads are cached under the lending project, for every project that asks. One with
-  // no checkout by name is placed per caller: in the project that asked, never the lender.
+  // Borrowed reads are cached under the lending project, for every project that asks. One the
+  // host's names place in no project goes to the caller's own project, never the lender.
   const placeCheckout = <A>(project: SupportedProject, result: A): A => {
+    const requested = project.lends?.requested;
     if (
-      project.lends === undefined ||
+      requested === undefined ||
       typeof result !== "object" ||
       result === null ||
       !("checkout" in result) ||
-      result.checkout !== false ||
-      !("url" in result) ||
-      typeof result.url !== "string"
+      result.checkout !== false
     ) {
       return result;
     }
-    const place = checkoutOf(project, {
-      url: result.url,
-      headRepositoryNameWithOwner:
-        "headRepositoryNameWithOwner" in result &&
-        typeof result.headRepositoryNameWithOwner === "string"
-          ? result.headRepositoryNameWithOwner
-          : null,
-    });
     return {
       ...result,
-      projectId: place.projectId,
-      checkout: place.checkout,
+      projectId: requested.id,
       ...("workspaceRoot" in result
-        ? { projectTitle: place.projectTitle, workspaceRoot: place.workspaceRoot }
+        ? { projectTitle: requested.title, workspaceRoot: requested.workspaceRoot }
         : {}),
     };
   };

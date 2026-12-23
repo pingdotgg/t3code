@@ -121,14 +121,12 @@ export function usePullRequestThreads(
             },
           )} requires source control write access.`,
         );
-      const place = thread ? null : pullRequestCheckoutProject(pr, target.input.projectId);
-      if (place !== null && "refused" in place) throw new Error(m(place.refused));
       await waitForComposerDraftsLoaded();
       const draftKey = thread
         ? scopedThreadKey(target.environmentId, ThreadId.make(thread.id))
         : createNewTaskDraft({
             environmentId: target.environmentId,
-            projectId: place?.projectId ?? target.input.projectId,
+            projectId: pullRequestCheckoutProject(pr, target.input.projectId),
           });
       if (!thread)
         updateComposerDraftSettings(draftKey, {

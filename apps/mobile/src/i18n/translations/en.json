@@ -3113,7 +3113,6 @@
     ]
   ],
   "0cf800d9fc9b0151": [["runtime", "select", { "codex": ["Update the Codex CLI to ", ["version"], " or newer to use ", ["names"], "."], "other": ["Update ", ["providerName"], " to ", ["version"], " or newer to use ", ["names"], "."] }]],
-  "c1ee0149c3c8a3bd": ["No project here is a checkout of ", ["repository"], ". Add it as a project, then try again."],
   "59f4536684883ae6": ["No project in this environment can read ", ["host"], "/", ["repository"], "."],
   "932382623564401f": "Paste the full pull request URL; this thread has no repository to resolve the number against.",
   "5bff70a6466d1937": ["Paste a full URL; this project's host has no known ", ["changeRequest"], " URL."],
