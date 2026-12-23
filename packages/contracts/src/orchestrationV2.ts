@@ -2323,6 +2323,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       ...base,
       type: Schema.Literal("command_execution"),
       input: Schema.String,
+      /** The provider returned a preview. Null when the saved path is unavailable. */
+      savedOutputPath: Schema.optional(Schema.NullOr(Schema.String)),
       description: Schema.optional(Schema.String),
       output: Schema.optional(Schema.String),
       /** Set on the wire when output was withheld; fetch it with getTurnItem. */
@@ -2488,6 +2490,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       output: Schema.optional(Schema.Unknown),
       /** Set on the wire when output was withheld; fetch it with getTurnItem. */
       outputOmitted: Schema.optional(Schema.Boolean),
+      /** The result was deleted from history. Fetching the item does not return it. */
+      outputExpired: Schema.optional(Schema.Literal(true)),
     }),
   ]);
 }
@@ -4547,6 +4551,8 @@ export type OrchestrationV2SubscribeCommandOutputInput =
 export const OrchestrationV2CommandOutputFrame = Schema.Struct({
   kind: Schema.Literals(["replace", "append"]),
   text: Schema.String,
+  /** The provider returned a preview. Null when the saved path is unavailable. */
+  savedOutputPath: Schema.optional(Schema.NullOr(Schema.String)),
   /** Earlier output was dropped to keep the tail bounded. */
   truncated: Schema.Boolean,
   running: Schema.Boolean,
