@@ -533,19 +533,36 @@ describe("evaluatePullRequestWatch", () => {
       required: true,
     });
     const early = detail({
-      checks: [required("test", "success"), check("e2e", "pending")],
+      checks: [required("test", "success"), check("CI", "pending")],
     });
     const first = evaluatePullRequestWatch(watch(), early, noRemarks);
     assert.deepEqual(first.changes, [{ kind: "checks-passed", count: 1, required: true }]);
 
-    const done = detail({
-      checks: [required("test", "success"), check("e2e", "success")],
-    });
-    const final = evaluatePullRequestWatch(first.next, done, noRemarks);
-    assert.deepEqual(
-      final.changes.map((change) => change.kind),
-      ["checks-passed"],
+    const incomplete = evaluatePullRequestWatch(
+      first.next,
+      detail({
+        checks: [
+          required("test", "success"),
+          { ...check("Workflow run status", "pending"), placeholder: true },
+        ],
+      }),
+      noRemarks,
     );
+    assert.deepEqual(incomplete.changes, []);
+    assert.isTrue(incomplete.next.checksPending);
+
+    // The host replaces the pending workflow with its individual jobs.
+    const running = evaluatePullRequestWatch(
+      incomplete.next,
+      detail({ checks: [required("test", "success"), check("reader", "pending")] }),
+      noRemarks,
+    );
+    assert.deepEqual(running.changes, []);
+    const done = detail({
+      checks: [required("test", "success"), check("reader", "success")],
+    });
+    const final = evaluatePullRequestWatch(running.next, done, noRemarks);
+    assert.deepEqual(final.changes, [{ kind: "checks-passed", count: 2, required: false }]);
     assert.deepEqual(evaluatePullRequestWatch(final.next, done, noRemarks).changes, []);
     // A later advisory job running and passing is not more news.
     const botPending = detail({ checks: [...done.checks, check("bot", "pending")] });
@@ -556,7 +573,7 @@ describe("evaluatePullRequestWatch", () => {
 
     // A pending check that turns required on the next read still finishes with one wake.
     const promoted = detail({
-      checks: [required("test", "success"), required("e2e", "success")],
+      checks: [required("test", "success"), required("CI", "success")],
     });
     const gated = evaluatePullRequestWatch(first.next, promoted, noRemarks);
     assert.deepEqual(gated.changes, [{ kind: "checks-passed", count: 2, required: true }]);

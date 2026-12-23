@@ -489,6 +489,47 @@ it.effect("adds unstarted same-repository workflow runs as pending, not as appro
   ),
 );
 
+it.effect("marks checks incomplete when GitHub cannot list unfinished workflows", () =>
+  Effect.gen(function* () {
+    const passed = {
+      name: "test",
+      status: "success" as const,
+      required: true,
+      description: null,
+      url: null,
+    };
+    const provider = yield* make.pipe(
+      Effect.provide(
+        mockApi({
+          revalidateChecks: (_input, read) => read,
+          getPullRequestDetail: () => Effect.succeed({ ...openDetail, checks: [passed] }),
+          listWorkflowRunsRequiringApproval: () => Effect.succeed([]),
+          listUnfinishedWorkflowRuns: () =>
+            Effect.fail(
+              new GitHubRequestPolicy.GitHubApiResponseError({
+                host: "github.com",
+                operation: "listUnfinishedWorkflowRuns",
+                status: 503,
+                githubErrorTypes: [],
+              }),
+            ),
+        }),
+      ),
+    );
+    const detail = yield* provider.getChangeRequest({
+      cwd: "/w",
+      repository: "acme/web",
+      host: "github.com",
+      number: 7,
+    });
+    expect(detail.workflowApprovalsRequired).toBe(0);
+    expect(detail.checks).toEqual([
+      passed,
+      expect.objectContaining({ placeholder: true, status: "pending" }),
+    ]);
+  }),
+);
+
 describe("getViewerPermissions", () => {
   const layerWithDetail = (
     detail: Effect.Effect<GitHubPullRequestCore, GitHubPullRequestApi.GitHubPullRequestApiError>,
