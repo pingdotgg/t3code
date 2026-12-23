@@ -67,14 +67,38 @@ function deduplicateSubagentsByThread(subagents: ReadonlyArray<Subagent>): Reado
   return [...latestByChildThread.values(), ...latestByRemoteKey.values(), ...threadless];
 }
 
+/** An excluded child was archived or deleted, unless its shell returned or it works again. */
+function isGoneChildSubagent(
+  subagent: Subagent,
+  excludedChildIds: ReadonlySet<ThreadId>,
+  shellIds: ReadonlySet<ThreadId>,
+): boolean {
+  return (
+    subagent.childThreadId !== null &&
+    excludedChildIds.has(subagent.childThreadId) &&
+    !shellIds.has(subagent.childThreadId) &&
+    !isOrchestrationV2WorkActive(normalizeSubagentStatus(subagent.status))
+  );
+}
+
 export function deriveThreadTurnSubagents(
   projection: Pick<Projection, "runs" | "subagents">,
+  family?: {
+    readonly shells: ReadonlyArray<OrchestrationV2ThreadShell>;
+    readonly excludedChildIds?: ReadonlySet<ThreadId> | null;
+  },
 ): ThreadTurnSubagents | null {
   const rolledBackRunIds = new Set(
     projection.runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
   );
+  const excludedChildIds = family?.excludedChildIds ?? null;
+  const shellIds = new Set(
+    excludedChildIds === null ? [] : family?.shells.map((shell) => shell.id),
+  );
   const eligible = projection.subagents.filter(
-    (subagent) => subagent.runId === null || !rolledBackRunIds.has(subagent.runId),
+    (subagent) =>
+      (subagent.runId === null || !rolledBackRunIds.has(subagent.runId)) &&
+      (excludedChildIds === null || !isGoneChildSubagent(subagent, excludedChildIds, shellIds)),
   );
   const [first] = eligible;
   if (first === undefined) return null;
@@ -572,16 +596,10 @@ export function hasAnyThreadSubagents(input: {
     let shellIds: Set<ThreadId> | null = null;
     for (const subagent of projection.subagents) {
       if (subagent.runId !== null && rolledBackRunIds?.has(subagent.runId) === true) continue;
-      // Matches deriveThreadSubagentsOverview: a settled child missing from a settled family read
-      // was archived or deleted.
-      if (
-        input.excludedChildIds != null &&
-        subagent.childThreadId !== null &&
-        input.excludedChildIds.has(subagent.childThreadId) &&
-        !isOrchestrationV2WorkActive(normalizeSubagentStatus(subagent.status))
-      ) {
+      // Matches deriveThreadSubagentsOverview.
+      if (input.excludedChildIds != null) {
         shellIds ??= new Set(input.shells.map((shell) => shell.id));
-        if (!shellIds.has(subagent.childThreadId)) continue;
+        if (isGoneChildSubagent(subagent, input.excludedChildIds, shellIds)) continue;
       }
       return true;
     }

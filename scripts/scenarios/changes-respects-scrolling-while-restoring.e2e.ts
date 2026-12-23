@@ -56,12 +56,14 @@ test(
       WebSocket.prototype.send = function (data) {
         const request: { _tag: string; tag: string; payload?: ReviewDiffPreviewInput } | null =
           typeof data === "string" ? JSON.parse(data) : null;
+        const { file, files = file ? [file] : [] } = request?.payload ?? {};
         if (
           !released &&
           request?._tag === "Request" &&
           request.tag === "review.getDiffPreview" &&
-          request.payload?.file?.sourceKind === "branch-range" &&
-          request.payload.file.path === "file-20.txt"
+          files.some(
+            ({ sourceKind, path }) => sourceKind === "branch-range" && path === "file-20.txt",
+          )
         ) {
           document.documentElement.setAttribute("data-changes-patch-held", "");
           queued.push(() => send.call(this, data));

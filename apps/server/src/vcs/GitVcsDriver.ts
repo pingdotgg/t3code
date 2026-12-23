@@ -128,6 +128,8 @@ export interface GitLocalStatusOptions {
   readonly includeBranchChanges?: boolean;
   /** Git actions can skip line counts. Branch totals still need the shared diff. */
   readonly includeNumstat?: boolean;
+  /** Guards that act on a clean tree must not use the relaxed drive-mount check. */
+  readonly fullStatCheck?: boolean;
 }
 
 export interface GitRemoteStatusDetails {
@@ -372,6 +374,8 @@ export interface GitRemoteStatusOptions {
   readonly refreshUpstream?: boolean;
   /** False skips the base-branch lookups and reports `aheadOfDefaultCount`, and `aheadCount` without an upstream, as 0. */
   readonly includeAheadOfDefault?: boolean;
+  /** Fail if Git cannot compare a tracked branch, so a failed read cannot suppress a push. */
+  readonly requireUpstreamDivergence?: boolean;
 }
 
 /**
@@ -1898,13 +1902,34 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         );
         const ignoreCase =
           ignoreCaseValue !== undefined && CheckpointCaptureIndex.gitBool(ignoreCaseValue);
+        const stagedDiffArgs = (filter: string) => [
+          "-c",
+          "core.quotePath=true",
+          // Not --no-relative, which Git before 2.28 rejects.
+          "-c",
+          "diff.relative=false",
+          "diff",
+          "--cached",
+          "--raw",
+          "--no-abbrev",
+          "--no-renames",
+          "--ignore-submodules=none",
+          "--no-color",
+          "--no-ext-diff",
+          "--no-textconv",
+          "--ita-visible-in-index",
+          `--diff-filter=${filter}`,
+          "--",
+          ".",
+          ...excludedPathspecs(input.excludePaths),
+        ];
         // Rebuilding or claiming can omit staged-only additions (e.g. git add -f on an ignored
         // file) that git add -A would skip and git restore --staged would then delete.
         const needsStagedAdditions = workspaceIgnored
           ? true
           : yield* Effect.gen(function* () {
               const userIndex = indexPath ?? (yield* resolveDirectIndexPath(input.cwd));
-              if (userIndex === null) return true;
+              if (userIndex === null) return null;
               const userSize = yield* fileSystem.stat(userIndex).pipe(
                 Effect.map((info): bigint | null => info.size),
                 Effect.catchIf(
@@ -1913,18 +1938,33 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 ),
               );
               if (userSize === null) return false;
-              if (userSize > IN_PROCESS_INDEX_DIFF_MAX_BYTES) return true;
+              if (userSize > IN_PROCESS_INDEX_DIFF_MAX_BYTES) return null;
               const userBytes = yield* fileSystem.readFile(userIndex);
               if (!headExists && previousTree === undefined) {
-                return indexHasAdditionalEntries(userBytes, null, { prefix, ignoreCase }) ?? true;
+                return indexHasAdditionalEntries(userBytes, null, { prefix, ignoreCase });
               }
               const baseSize = (yield* fileSystem.stat(tempIndexPath)).size;
-              if (baseSize > IN_PROCESS_INDEX_DIFF_MAX_BYTES) return true;
+              if (baseSize > IN_PROCESS_INDEX_DIFF_MAX_BYTES) return null;
               const baseBytes = yield* fileSystem.readFile(tempIndexPath);
-              return (
-                indexHasAdditionalEntries(userBytes, baseBytes, { prefix, ignoreCase }) ?? true
-              );
-            }).pipe(Effect.orElseSucceed(() => true));
+              return indexHasAdditionalEntries(userBytes, baseBytes, { prefix, ignoreCase });
+            }).pipe(
+              Effect.orElseSucceed(() => null),
+              // Git answers for an index this process cannot compare. Usually nothing is staged that
+              // HEAD lacks, and listing a large repository's ignored paths costs ten times as much.
+              Effect.filterOrElse(
+                (needed) => needed !== null,
+                () =>
+                  execute({
+                    operation,
+                    cwd: input.cwd,
+                    args: stagedDiffArgs("A"),
+                    env: { GIT_OPTIONAL_LOCKS: "0" },
+                    maxOutputBytes: 1,
+                    outputMode: "truncate",
+                  }).pipe(Effect.map((staged) => staged.stdout.length > 0)),
+              ),
+              Effect.orElseSucceed(() => true),
+            );
 
         if (needsStagedAdditions) {
           // HEAD omits staged-only paths. Seed just this workspace's additions—only ignored ones
@@ -2021,27 +2061,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 return;
               deletions.push({ oid, quoted, decoded });
             };
-            const diffArgs = [
-              "-c",
-              "core.quotePath=true",
-              // Not --no-relative, which Git before 2.28 rejects.
-              "-c",
-              "diff.relative=false",
-              "diff",
-              "--cached",
-              "--raw",
-              "--no-abbrev",
-              "--no-renames",
-              "--ignore-submodules=none",
-              "--no-color",
-              "--no-ext-diff",
-              "--no-textconv",
-              "--ita-visible-in-index",
-              `--diff-filter=${ignoreCase ? "AD" : "A"}`,
-              "--",
-              ".",
-              ...excludedPathspecs(input.excludePaths),
-            ];
+            const diffArgs = stagedDiffArgs(ignoreCase ? "AD" : "A");
             if (ignoredPaths === undefined) {
               const diff = yield* execute({
                 operation,
@@ -3066,6 +3086,62 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
       return true;
     }, Effect.scoped),
+
+    saveIndex: Effect.fn("GitVcsDriver.checkpoints.saveIndex")(
+      function* (cwd) {
+        const operation = "GitVcsDriver.checkpoints.saveIndex";
+        const submodules = (yield* hasGitlinks(cwd))
+          ? yield* listSubmodules(cwd).pipe(Effect.orElseSucceed(() => []))
+          : [];
+        const putSubmodulesBack = yield* Effect.forEach(submodules, checkpoints.saveIndex);
+        const located = yield* execute({
+          operation,
+          cwd,
+          args: ["rev-parse", "--git-path", "index"],
+        });
+        const index = path.resolve(
+          yield* fileSystem.realPath(cwd),
+          located.stdout.replace(/\n$/, ""),
+        );
+        const directory = yield* Effect.acquireRelease(
+          fileSystem.makeTempDirectory({ directory: path.dirname(index), prefix: "t3-index-" }),
+          (created) =>
+            fileSystem.remove(created, { recursive: true }).pipe(Effect.ignore({ log: "Warn" })),
+        );
+        // The file keeps what a tree cannot: conflicts, intent-to-add and entry flags.
+        const copy = path.join(directory, "index");
+        const mtime = yield* Effect.fromOption((yield* fileSystem.stat(index)).mtime);
+        yield* fileSystem.copyFile(index, copy);
+        // Git's racy-entry check needs a copy no newer than the original.
+        const at = Math.floor(mtime.getTime() / 1000);
+        yield* fileSystem.utimes(copy, at, at);
+        // The shared half of a split index can expire while the copy still needs it.
+        yield* execute({
+          operation,
+          cwd,
+          args: [...longPaths, "-c", "core.splitIndex=false", "update-index", "--no-split-index"],
+          env: { GIT_INDEX_FILE: copy },
+        });
+        const lock = `${index}.lock`;
+        // Hold Git's own lock, so a Git command running now is not overwritten.
+        const putBack = Effect.acquireUseRelease(
+          fileSystem.writeFileString(lock, "", { flag: "wx" }),
+          () => fileSystem.rename(copy, index),
+          () => fileSystem.remove(lock, { force: true }).pipe(Effect.ignore),
+        ).pipe(
+          Effect.catch((cause) => Effect.logWarning("Could not put staging back", { cwd, cause })),
+        );
+        return Effect.all([putBack, ...putSubmodulesBack], { discard: true });
+      },
+      (effect, cwd) =>
+        effect.pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not save staging before a rewind", { cwd, cause }).pipe(
+              Effect.as(Effect.void),
+            ),
+          ),
+        ),
+    ),
 
     diffCheckpoints: Effect.fn("GitVcsDriver.checkpoints.diffCheckpoints")(function* (input) {
       const operation = "GitVcsDriver.checkpoints.diffCheckpoints";

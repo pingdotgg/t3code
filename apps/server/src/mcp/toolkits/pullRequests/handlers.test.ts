@@ -938,8 +938,17 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
                 ...activity,
                 comments: [
                   { ...edited, kind: "issue-comment" as const, path: null, reviewState: null },
+                  {
+                    ...edited,
+                    id: "reset",
+                    kind: "review" as const,
+                    path: null,
+                    reviewState: "APPROVED",
+                    approvalConfirmed: false,
+                  },
                 ],
-                commentCount: 1,
+                commentCount: 2,
+                currentApprovers: [{ login: "julius", name: null, avatarUrl: null }],
                 reviewThreads: activity.reviewThreads.map((thread) => ({
                   ...thread,
                   comments: [edited],
@@ -988,8 +997,12 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         });
         const commentsOnly = yield* harness.call("pull_request_read", { include: ["comments"] });
         expect(commentsOnly.conversation?.truncated).toBe(false);
+        expect(commentsOnly.conversation?.currentApprovers).toEqual(["julius"]);
         const timestamps = { createdAt: edited.createdAt, editedAt: edited.editedAt };
         expect(commentsOnly.conversation?.comments?.[0]).toMatchObject(timestamps);
+        expect(
+          commentsOnly.conversation?.comments?.find((comment) => comment.id === "reset"),
+        ).toMatchObject({ reviewState: "APPROVED", approvalConfirmed: false });
         expect(result.conversation?.reviewThreads?.[0]?.comments[0]).toMatchObject(timestamps);
         const threadsOnly = yield* harness.call("pull_request_read", { include: ["threads"] });
         expect(threadsOnly.conversation?.truncated).toBe(true);
@@ -1200,6 +1213,63 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
+    it.effect("does not pass off unsearched PRs as matches on a host without text search", () =>
+      Effect.gen(function* () {
+        const listWith = Effect.fn(function* (searchesOnHost: boolean) {
+          const harness = yield* makeHarness({
+            thread: branchThread,
+            pullRequests: {
+              list: () =>
+                Effect.succeed({
+                  viewers: {},
+                  providers: [
+                    {
+                      host: "dev.azure.com",
+                      kind: SourceControlProviderKind.make("azure-devops"),
+                      searchesOnHost,
+                      actions: [],
+                      projectCount: 1,
+                      configured: true,
+                      detail: null,
+                    },
+                  ],
+                  entries: [
+                    {
+                      provider: SourceControlProviderKind.make("azure-devops"),
+                      host: "dev.azure.com",
+                      projectId: branchThread.projectId,
+                      projectTitle: "Project",
+                      repository: "org/project/repo",
+                      number: 7,
+                      title: "Unrelated change",
+                      url: "https://dev.azure.com/org/project/_git/repo/pullrequest/7",
+                      author: null,
+                      headBranch: "unrelated",
+                      baseBranch: "main",
+                      state: "open",
+                      isDraft: false,
+                      mergeability: "unknown",
+                      additions: 0,
+                      deletions: 0,
+                      createdAt: "2026-11-01T00:00:00Z",
+                      updatedAt: "2026-11-01T00:00:00Z",
+                      viewerReviewRequested: false,
+                      labels: [],
+                    },
+                  ],
+                  errors: [],
+                  truncated: true,
+                  nextCursors: {},
+                }),
+            },
+          });
+          return yield* harness.call("pull_request_list", { query: "TICKET-4711", limit: 1 });
+        });
+        // Dropping the row or saying the host did not search both satisfy this.
+        expect(yield* listWith(false)).not.toEqual(yield* listWith(true));
+      }),
+    );
+
     it.effect("reads the PR this thread opened before status sync reports it", () =>
       Effect.gen(function* () {
         const asked: Array<PullRequestRef> = [];
@@ -1294,11 +1364,19 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
                       layer(43, "open", "ddd"),
                     ],
                   }),
-            runAction: (input) => Effect.sync(() => void actions.push(input)),
-            summary: () => Effect.succeed(makeSummary({ state: "merged" })),
+            runAction: (input) =>
+              Effect.sync(() => {
+                actions.push(input);
+                return input.replyWithSummary ? makeSummary({ state: "merged" }) : undefined;
+              }),
+            summary: () => Effect.die("the merge was already confirmed"),
           },
         });
-        yield* harness.call("pull_request_merge", { expectedHeadSha: "ccc", stack: true });
+        const result = yield* harness.call("pull_request_merge", {
+          expectedHeadSha: "ccc",
+          stack: true,
+        });
+        expect(result).toMatchObject({ number: 42, state: "merged" });
         expect(actions).toMatchObject([
           {
             number: 42,
