@@ -45,6 +45,8 @@ const PREVIEW_ANNOTATION_SHAPES_MAX = 500;
 export interface PastedComposerClipboard {
   readonly text: string;
   readonly context: ComposerContextClipboardFragment | null;
+  /** The text names a chip a T3 copy brought, not only thread links read from it. */
+  readonly hasCopiedContext: boolean;
 }
 
 /**
@@ -57,7 +59,7 @@ export function readPastedComposerClipboard(
   plainTextOnly: boolean,
 ): PastedComposerClipboard {
   const plain = data.getData("text/plain").replace(/^﻿/, "").replace(/\r\n?/g, "\n");
-  if (plainTextOnly || !plain) return { text: plain, context: null };
+  if (plainTextOnly || !plain) return { text: plain, context: null, hasCopiedContext: false };
   const html = data.getData("text/html");
   const text = restorePastedMarkdownLinks(plain, html);
   const copied =
@@ -67,7 +69,7 @@ export function readPastedComposerClipboard(
   const source =
     copied?.source ??
     (threads.records[0] ? { environmentId: threads.records[0].environmentId } : null);
-  if (source === null) return { text, context: null };
+  if (source === null) return { text, context: null, hasCopiedContext: false };
   const pastedIds = new Set<string>(
     collectComposerContextReferences(threads.text).map((occurrence) => occurrence.contextId),
   );
@@ -90,6 +92,7 @@ export function readPastedComposerClipboard(
       source,
       records: [...records.values()].filter((record) => pastedIds.has(record.contextId)),
     },
+    hasCopiedContext: copied?.records.some((record) => pastedIds.has(record.contextId)) ?? false,
   };
 }
 

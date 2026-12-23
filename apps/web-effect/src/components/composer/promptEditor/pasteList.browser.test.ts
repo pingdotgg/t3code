@@ -149,3 +149,32 @@ it("pastes a key as text where the server keeps no pasted keys, as apps/web", ()
   assert.strictEqual(value, OPENROUTER_KEY);
   assert.deepStrictEqual(keys, []);
 });
+
+it("folds a large log that links a thread into an attachment, as apps/web (#37889)", () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const events: Array<PromptEditorEvent> = [];
+  const controller = createPromptEditor(
+    host,
+    { ...stateFor(""), pasteAttachLimit: 10_000_000 },
+    (event) => events.push(event),
+  );
+  try {
+    controller.focusAt(0);
+    const clipboardData = new DataTransfer();
+    clipboardData.setData(
+      "text/plain",
+      `see https://app.t3.codes/threads/env/thread-1\n${"retrying build job\n".repeat(2_000)}`,
+    );
+    host
+      .querySelector("[contenteditable]")
+      ?.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+    assert.deepStrictEqual(
+      events.map((event) => event._tag),
+      ["PastedLongText"],
+    );
+  } finally {
+    controller.destroy();
+    host.remove();
+  }
+});
