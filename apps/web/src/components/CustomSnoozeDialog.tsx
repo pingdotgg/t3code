@@ -3,11 +3,10 @@ import { T, useGT } from "gt-react";
 import { useNavigate } from "@tanstack/react-router";
 import { finishCustomSnooze } from "./customSnoozeDialogStore";
 import {
-  localSnoozeDate,
-  localSnoozeTime,
   resolveCustomSnooze,
   type CustomSnoozeInput,
 } from "@t3tools/client-runtime/state/thread-settled";
+import { formatLocalDate, formatLocalTime } from "@t3tools/client-runtime/time-field";
 import { Button } from "./ui/button";
 import { CalendarIcon, Settings2Icon } from "lucide-react";
 import { Calendar } from "./ui/calendar";
@@ -54,7 +53,7 @@ export function CustomSnoozeDialog() {
   const [mode, setMode] = useState<CustomSnoozeInput["mode"]>("date");
   const [date, setDate] = useState(initial);
   const [calendarOpen, setCalendarOpen] = useState(false);
-  const [time, setTime] = useState(localSnoozeTime(initial));
+  const [time, setTime] = useState(formatLocalTime(initial));
   const [amount, setAmount] = useState("2");
   const [unit, setUnit] = useState<"minutes" | "hours" | "days">("hours");
   const [error, setError] = useState<string | null>(null);
@@ -62,7 +61,7 @@ export function CustomSnoozeDialog() {
   // Base UI reports no number for text it can't parse, so remember what was typed since the last one.
   const unparsedAmounts = useRef(new Set<string>());
   const input: CustomSnoozeInput =
-    mode === "date" ? { mode, date: localSnoozeDate(date), time } : { mode, amount, unit };
+    mode === "date" ? { mode, date: formatLocalDate(date), time } : { mode, amount, unit };
   return (
     <Dialog
       open

@@ -1,5 +1,4 @@
 import { type TimestampFormat } from "@t3tools/contracts/settings";
-import { type TimeHourCycle } from "@t3tools/client-runtime/time-field";
 import { mSource, getLocale, msg } from "gt-react";
 
 import { DEFAULT_LOCALE } from "./i18n/locales";
@@ -225,44 +224,6 @@ export function formatTimeOfDay(timeOfDay: string, timestampFormat: TimestampFor
   return getTimestampFormatter(timestampFormat, false).format(
     Date.UTC(2000, 0, 1, Number(match[1]), Number(match[2])),
   );
-}
-
-const timeOfDayFormatInfoCache = new Map<
-  TimestampFormat,
-  {
-    readonly hour12: boolean;
-    readonly hourCycle: TimeHourCycle | undefined;
-    readonly am: string | null;
-    readonly pm: string | null;
-  }
->();
-
-function asTimeHourCycle(value: string | undefined): TimeHourCycle | undefined {
-  return value === "h11" || value === "h12" || value === "h23" ? value : undefined;
-}
-
-/** Hour cycle and localized AM/PM labels from the active wall-clock time formatter. */
-export function getTimeOfDayFormatInfo(timestampFormat: TimestampFormat): {
-  readonly hour12: boolean;
-  readonly hourCycle: TimeHourCycle | undefined;
-  readonly am: string | null;
-  readonly pm: string | null;
-} {
-  const cached = timeOfDayFormatInfoCache.get(timestampFormat);
-  if (cached) return cached;
-  const formatter = getTimestampFormatter(timestampFormat, false);
-  const resolved = formatter.resolvedOptions();
-  const readPeriod = (hour: number) =>
-    formatter.formatToParts(Date.UTC(2000, 0, 1, hour, 0)).find((part) => part.type === "dayPeriod")
-      ?.value ?? null;
-  const info = {
-    hour12: resolved.hour12 ?? false,
-    hourCycle: asTimeHourCycle(resolved.hourCycle),
-    am: readPeriod(9),
-    pm: readPeriod(21),
-  };
-  timeOfDayFormatInfoCache.set(timestampFormat, info);
-  return info;
 }
 
 const numericDateOptions: Intl.DateTimeFormatOptions = { month: "numeric", day: "numeric" };

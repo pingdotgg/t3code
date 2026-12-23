@@ -27,6 +27,7 @@ import {
   type WebhookFilterDraft,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
+import { toDateTimeLocalValue } from "@t3tools/client-runtime/time-field";
 import { weekdayShortLabel as sharedWeekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { type M, mSource, getLocale, msg, type Msg } from "gt-react";
@@ -163,52 +164,6 @@ export const WEBHOOK_SIGNATURE_DEFAULTS = {
   signatureEncoding: "hex",
   signaturePrefix: "sha256=",
 } as const;
-
-const pad = (value: number, length = 2) => String(value).padStart(length, "0");
-
-function formatLocalDatePart(date: Date): string {
-  return `${pad(date.getFullYear(), 4)}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-}
-
-/** Formats a date as a `datetime-local` input value in the browser's time zone. */
-export function toDateTimeLocalValue(date: Date): string {
-  return `${formatLocalDatePart(date)}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
-export function parseDateTimeLocalParts(value: string): {
-  readonly date: Date | null;
-  readonly datePart: string;
-  readonly timePart: string;
-} {
-  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2})?$/.exec(value);
-  if (!match) return { date: null, datePart: "", timePart: "" };
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  // `new Date(year, ...)` reads years 0-99 as 1900-1999.
-  const date = new Date(2000, 0, 1);
-  date.setFullYear(year, month - 1, day);
-  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) {
-    return { date: null, datePart: "", timePart: "" };
-  }
-  return { date, datePart: `${match[1]}-${match[2]}-${match[3]}`, timePart: match[4] ?? "" };
-}
-
-export function updateDateTimeLocalDate(current: string, selected: Date): string {
-  const parts = parseDateTimeLocalParts(current);
-  // Keep an invalidated empty time (`YYYY-MM-DDT`) invalid when changing the date; only default when starting empty.
-  const timePart = parts.datePart ? parts.timePart : "09:00";
-  return `${formatLocalDatePart(selected)}T${timePart}`;
-}
-
-export function updateDateTimeLocalTime(current: string, time: string, fallbackDate: Date): string {
-  const parts = parseDateTimeLocalParts(current);
-  if (!time) {
-    return parts.datePart ? `${parts.datePart}T` : "";
-  }
-  const datePart = parts.datePart || formatLocalDatePart(fallbackDate);
-  return `${datePart}T${time}`;
-}
 
 export function scheduleDraftErrors(draft: DraftState, resolve: MessageResolver = mSource) {
   const invalidRunTime = (description: string) => [

@@ -1,8 +1,6 @@
-export type TimeHourCycle = "h11" | "h12" | "h23";
-
+// oxlint-disable effecttsgo/global-date -- time and date fields edit local calendar dates.
 export interface TimeParseOptions {
   readonly hour12: boolean;
-  readonly hourCycle?: TimeHourCycle | undefined;
   readonly amTokens?: ReadonlyArray<string> | undefined;
   readonly pmTokens?: ReadonlyArray<string> | undefined;
   readonly preferredPeriod?: "am" | "pm" | undefined;
@@ -31,21 +29,17 @@ export function normalizeHHMM(value: string): string {
   return parsed ? formatHHMM(parsed.hours, parsed.minutes) : "";
 }
 
-function buildTimeSlots(stepMinutes = 15): ReadonlyArray<string> {
-  const step = Math.max(1, Math.min(60, Math.round(stepMinutes)));
-  const slots: string[] = [];
-  for (let total = 0; total < 24 * 60; total += step) {
-    slots.push(formatHHMM(Math.floor(total / 60), total % 60));
-  }
-  return slots;
-}
+const QUARTERS = [0, 15, 30, 45];
 
-export const DEFAULT_TIME_SLOTS: ReadonlyArray<string> = buildTimeSlots(15);
+const DEFAULT_TIME_SLOTS: ReadonlyArray<string> = Array.from({ length: 24 }, (_, hours) =>
+  QUARTERS.map((minutes) => formatHHMM(hours, minutes)),
+).flat();
 
-function insertSortedTimeSlot(slots: ReadonlyArray<string>, value: string): ReadonlyArray<string> {
+/** The slots to pick from, with an off-grid current value in its place. */
+export function timeSlotsWith(value: string): ReadonlyArray<string> {
   const normalized = normalizeHHMM(value);
-  if (!normalized || slots.includes(normalized)) return slots;
-  const next = [...slots];
+  if (!normalized || DEFAULT_TIME_SLOTS.includes(normalized)) return DEFAULT_TIME_SLOTS;
+  const next = [...DEFAULT_TIME_SLOTS];
   const index = next.findIndex((slot) => slot > normalized);
   if (index === -1) {
     next.push(normalized);
@@ -81,6 +75,18 @@ function normalizeToken(text: string): string {
     .replace(/[\s.\u00a0\u202f]/g, "");
 }
 
+/** Reads the clock and its AM/PM labels off a formatter, so any time it displays also parses. */
+export function timeParseOptions(formatSlot: (value: string) => string): TimeParseOptions {
+  const morning = normalizeToken(formatSlot("09:00"));
+  const evening = normalizeToken(formatSlot("21:00"));
+  if (evening.includes("21")) return { hour12: false };
+  return {
+    hour12: true,
+    amTokens: [morning.replace(/[\d:]/g, "")],
+    pmTokens: [evening.replace(/[\d:]/g, "")],
+  };
+}
+
 function collectPeriodTokens(
   extra: ReadonlyArray<string> | undefined,
   defaults: ReadonlyArray<string>,
@@ -104,7 +110,7 @@ function stripMeridiem(
     ...pmTokens.map((token) => [token, "pm"] as const),
   ].sort((a, b) => b[0].length - a[0].length);
 
-  const parts = /^([^\d]*?)(\d[\d:.\shH]*\d|\d\s*[hH]|\d)([^\d]*)$/.exec(trimmed);
+  const parts = /^([^\d]*?)(\d[\d:.\shH]*)([^\d]*)$/.exec(trimmed);
   if (!parts) return { core: trimmed, meridiem: null };
 
   const leadingRaw = parts[1] ?? "";
@@ -138,143 +144,110 @@ function stripMeridiem(
   return { core, meridiem: null };
 }
 
-/**
- * Parses typed time text (e.g. "9", "930", "9:37pm", "21:30", "午前0:30")
- * into candidate `"HH:MM"` values ordered by likelihood.
- */
-export function parseTimeCandidates(raw: string, options: TimeParseOptions): ReadonlyArray<string> {
-  const trimmed = normalizeDigits(raw).trim();
-  if (!trimmed) return [];
-
-  const amTokens = collectPeriodTokens(options.amTokens, DEFAULT_AM_TOKENS);
-  const pmTokens = collectPeriodTokens(options.pmTokens, DEFAULT_PM_TOKENS);
-  const { core, meridiem } = stripMeridiem(trimmed, amTokens, pmTokens);
-
-  let hours: number;
-  let minutes: number;
-
-  const separated = /^(\d{1,2})\s*[:.hH\s]\s*(\d{2})$/.exec(core);
-  if (separated) {
-    hours = Number(separated[1]);
-    minutes = Number(separated[2]);
-  } else {
-    const compact = /^(\d{3,4})$/.exec(core);
-    if (compact) {
-      const digits = compact[1] ?? "";
-      hours = Number(digits.slice(0, digits.length - 2));
-      minutes = Number(digits.slice(-2));
-    } else {
-      const hourOnly = /^(\d{1,2})(?:\s*[hH])?$/.exec(core);
-      if (!hourOnly) return [];
-      hours = Number(hourOnly[1]);
-      minutes = 0;
-    }
-  }
-
-  if (minutes < 0 || minutes > 59) return [];
+/** The hours typed text can mean, most likely first, and its minute digits as typed so far. */
+function readTypedTime(
+  raw: string,
+  options: TimeParseOptions,
+): { readonly hours: ReadonlyArray<number>; readonly minutes: string } | null {
+  const { core, meridiem } = stripMeridiem(
+    normalizeDigits(raw).trim(),
+    collectPeriodTokens(options.amTokens, DEFAULT_AM_TOKENS),
+    collectPeriodTokens(options.pmTokens, DEFAULT_PM_TOKENS),
+  );
+  const match =
+    /^(\d{1,2})(?:\s*[:.hH\s]\s*(\d{0,2}))?$/.exec(core) ?? /^(\d{1,2})(\d{2})$/.exec(core);
+  if (!match) return null;
+  const hour = Number(match[1]);
+  const minutes = match[2] || "00";
+  if (minutes > "59") return null;
 
   if (meridiem !== null) {
-    const minHour = options.hourCycle === "h11" ? 0 : 1;
-    if (hours < minHour || hours > 12) return [];
-    const resolvedHour = (hours % 12) + (meridiem === "pm" ? 12 : 0);
-    return [formatHHMM(resolvedHour, minutes)];
+    return hour > 12 ? null : { hours: [(hour % 12) + (meridiem === "pm" ? 12 : 0)], minutes };
   }
-
-  if (hours < 0 || hours > 23) return [];
-
-  if (!options.hour12 || hours === 0 || hours >= 13) {
-    return [formatHHMM(hours, minutes)];
-  }
-
-  if (hours === 12) {
-    // Bare "12" in 12-hour mode means noon first; explicit "12am" selects midnight.
-    return [formatHHMM(12, minutes), formatHHMM(0, minutes)];
-  }
-
-  const amValue = formatHHMM(hours, minutes);
-  const pmValue = formatHHMM(hours + 12, minutes);
-  return options.preferredPeriod === "pm" ? [pmValue, amValue] : [amValue, pmValue];
+  if (hour > 23) return null;
+  if (!options.hour12 || hour === 0 || hour > 12) return { hours: [hour], minutes };
+  // Bare "12" in 12-hour mode means noon first; explicit "12am" selects midnight.
+  if (hour === 12) return { hours: [12, 0], minutes };
+  return {
+    hours: options.preferredPeriod === "pm" ? [hour + 12, hour] : [hour, hour + 12],
+    minutes,
+  };
 }
 
+/** Parses typed time text (e.g. "9", "930", "9:37pm", "21:30", "午前0:30") into `"HH:MM"`. */
 export function parseTimeInput(raw: string, options: TimeParseOptions): string | null {
-  return parseTimeCandidates(raw, options)[0] ?? null;
+  const typed = readTypedTime(raw, options);
+  const hour = typed?.hours[0];
+  if (!typed || hour === undefined || typed.minutes.length < 2) return null;
+  return formatHHMM(hour, Number(typed.minutes));
 }
 
-function squashForMatch(text: string, keepColon: boolean): string {
-  const normalized = normalizeDigits(text).toLowerCase();
-  if (keepColon) {
-    return normalized.replaceAll(".", ":").replace(/[\s\u00a0\u202f]/g, "");
+/**
+ * Times to offer for typed text. Built from the typed digits, so a keystroke never formats or
+ * renders the whole slot list. The first is what `parseTimeInput` returns, so Enter and blur agree.
+ */
+export function suggestTimes(raw: string, options: TimeParseOptions): ReadonlyArray<string> {
+  const typed = readTypedTime(raw, options);
+  if (!typed) return [];
+  const digits = typed.minutes;
+  let minutes = [Number(digits)];
+  if (digits === "00") {
+    minutes = QUARTERS;
+  } else if (digits.length === 1) {
+    // "9:3" is on its way to 9:30; tens without a quarter still offer their start, as in "9:2".
+    const quarters = QUARTERS.filter((quarter) => String(quarter).padStart(2, "0")[0] === digits);
+    minutes = quarters.length > 0 ? quarters : [Number(digits) * 10];
   }
-  return normalized.replace(/[\s.:,\u00a0\u202f]/g, "");
+  return typed.hours.flatMap((hour) => minutes.map((minute) => formatHHMM(hour, minute)));
 }
 
-function stripLeadingPeriodPrefix(
-  squashedLabel: string,
-  periodPrefixes: ReadonlyArray<string>,
-): string {
-  for (const prefix of periodPrefixes) {
-    if (squashedLabel.startsWith(prefix)) {
-      return squashedLabel.slice(prefix.length);
-    }
-  }
-  return squashedLabel;
+/** A date's `YYYY-MM-DD` in the local time zone. */
+export function formatLocalDate(date: Date): string {
+  const year = String(date.getFullYear()).padStart(4, "0");
+  return `${year}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
-export function filterTimeOptions(params: {
-  readonly query: string | null;
-  readonly currentValue: string;
-  readonly slots: ReadonlyArray<string>;
-  readonly formatSlot: (value: string) => string;
-  readonly parseOptions: TimeParseOptions;
-}): ReadonlyArray<string> {
-  const { query, currentValue, slots, formatSlot, parseOptions } = params;
-  const normalizedCurrent = normalizeHHMM(currentValue);
+/** A date's `HH:MM` in the local time zone. */
+export function formatLocalTime(date: Date): string {
+  return formatHHMM(date.getHours(), date.getMinutes());
+}
 
-  if (query === null || query.trim() === "") {
-    return insertSortedTimeSlot(slots, normalizedCurrent);
+/** Formats a date as `YYYY-MM-DDTHH:MM` in the local time zone. */
+export function toDateTimeLocalValue(date: Date): string {
+  return `${formatLocalDate(date)}T${formatLocalTime(date)}`;
+}
+
+export function parseDateTimeLocalParts(value: string): {
+  readonly date: Date | null;
+  readonly datePart: string;
+  readonly timePart: string;
+} {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2})?$/.exec(value);
+  if (!match) return { date: null, datePart: "", timePart: "" };
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  // `new Date(year, ...)` reads years 0-99 as 1900-1999.
+  const date = new Date(2000, 0, 1);
+  date.setFullYear(year, month - 1, day);
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) {
+    return { date: null, datePart: "", timePart: "" };
   }
+  return { date, datePart: `${match[1]}-${match[2]}-${match[3]}`, timePart: match[4] ?? "" };
+}
 
-  const hasSeparator = /[:.：．]/.test(query);
-  const squashedQuery = squashForMatch(query, hasSeparator);
-  const hasDigits = /\d/.test(squashedQuery);
+export function updateDateTimeLocalDate(current: string, selected: Date): string {
+  const parts = parseDateTimeLocalParts(current);
+  // Keep an invalidated empty time (`YYYY-MM-DDT`) invalid when changing the date; only default when starting empty.
+  const timePart = parts.datePart ? parts.timePart : "09:00";
+  return `${formatLocalDate(selected)}T${timePart}`;
+}
 
-  const periodPrefixes = [...(parseOptions.amTokens ?? []), ...(parseOptions.pmTokens ?? [])]
-    .map(normalizeToken)
-    .filter((token) => token.length > 0)
-    .sort((a, b) => b.length - a.length);
-
-  const matches = slots.filter((slot) => {
-    const formatted = formatSlot(slot);
-    const squashedLabel = squashForMatch(formatted, hasSeparator);
-    const squashedLabelNoPrefix = stripLeadingPeriodPrefix(squashedLabel, periodPrefixes);
-    const squashedRaw = squashForMatch(slot, hasSeparator);
-    const squashedRawNoLeadingZero = squashedRaw.startsWith("0")
-      ? squashedRaw.slice(1)
-      : squashedRaw;
-
-    if (!hasDigits) {
-      return squashedLabel.includes(squashedQuery);
-    }
-
-    return (
-      squashedLabel.startsWith(squashedQuery) ||
-      squashedLabelNoPrefix.startsWith(squashedQuery) ||
-      squashedRaw.startsWith(squashedQuery) ||
-      squashedRawNoLeadingZero.startsWith(squashedQuery)
-    );
-  });
-
-  const candidates = parseTimeCandidates(query, parseOptions);
-  if (candidates.length === 0) {
-    if (parseOptions.hour12 && parseOptions.preferredPeriod === "pm") {
-      const pmMatches = matches.filter((slot) => slot >= "12:00");
-      const amMatches = matches.filter((slot) => slot < "12:00");
-      return [...pmMatches, ...amMatches];
-    }
-    return matches;
+export function updateDateTimeLocalTime(current: string, time: string, fallbackDate: Date): string {
+  const parts = parseDateTimeLocalParts(current);
+  if (!time) {
+    return parts.datePart ? `${parts.datePart}T` : "";
   }
-
-  // Put parsed candidates first in parser order so Enter and blur commit the same time.
-  const remainingMatches = matches.filter((slot) => !candidates.includes(slot));
-  return [...candidates, ...remainingMatches];
+  const datePart = parts.datePart || formatLocalDate(fallbackDate);
+  return `${datePart}T${time}`;
 }

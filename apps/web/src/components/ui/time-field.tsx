@@ -3,17 +3,17 @@ import { ClockIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import {
-  DEFAULT_TIME_SLOTS,
-  filterTimeOptions,
   normalizeHHMM,
-  parseHHMM,
   parseTimeInput,
+  suggestTimes,
+  timeParseOptions,
+  timeSlotsWith,
   type TimeParseOptions,
 } from "@t3tools/client-runtime/time-field";
 
 import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
-import { formatTimeOfDay, getTimeOfDayFormatInfo } from "~/timestampFormat";
+import { formatTimeOfDay } from "~/timestampFormat";
 import {
   Combobox,
   ComboboxEmpty,
@@ -52,11 +52,7 @@ export function TimeField({
   const gt = useGT();
   const clientTimestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const timestampFormat = timestampFormatProp ?? clientTimestampFormat;
-  const formatInfo = getTimeOfDayFormatInfo(timestampFormat);
   const normalizedValue = normalizeHHMM(value);
-  const parsedCurrent = parseHHMM(normalizedValue);
-  const preferredPeriod: "am" | "pm" | undefined =
-    parsedCurrent === null ? undefined : parsedCurrent.hours >= 12 ? "pm" : "am";
 
   const formatSlot = (slot: string) => (slot ? formatTimeOfDay(slot, timestampFormat) : "");
   const formattedValue = formatSlot(normalizedValue);
@@ -84,20 +80,14 @@ export function TimeField({
   };
 
   const parseOptions: TimeParseOptions = {
-    hour12: formatInfo.hour12,
-    ...(formatInfo.hourCycle !== undefined ? { hourCycle: formatInfo.hourCycle } : {}),
-    ...(formatInfo.am ? { amTokens: [formatInfo.am] } : {}),
-    ...(formatInfo.pm ? { pmTokens: [formatInfo.pm] } : {}),
-    ...(preferredPeriod !== undefined ? { preferredPeriod } : {}),
+    ...timeParseOptions(formatSlot),
+    preferredPeriod: normalizedValue >= "12:00" ? "pm" : "am",
   };
 
-  const items = filterTimeOptions({
-    query: draftQuery,
-    currentValue: normalizedValue,
-    slots: DEFAULT_TIME_SLOTS,
-    formatSlot,
-    parseOptions,
-  });
+  const items =
+    draftQuery === null || draftQuery.trim() === ""
+      ? timeSlotsWith(normalizedValue)
+      : suggestTimes(draftQuery, parseOptions);
 
   const hasNoMatches = draftQuery !== null && draftQuery.trim() !== "" && items.length === 0;
   const isInvalidDraft = hasNoMatches || committedInvalid;

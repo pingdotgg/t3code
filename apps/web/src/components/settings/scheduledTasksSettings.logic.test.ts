@@ -16,11 +16,8 @@ import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope"
 import {
   changeDraftProject,
   matchesScheduledTaskScope,
-  parseDateTimeLocalParts,
   scheduleFromDraft,
   taskToDraft,
-  updateDateTimeLocalDate,
-  updateDateTimeLocalTime,
 } from "./scheduledTasksSettings.logic";
 
 const laptopId = EnvironmentId.make("laptop");
@@ -185,21 +182,6 @@ describe("one-time scheduled tasks", () => {
       type: "once",
       runAt: "2026-11-01T09:35:00.000Z",
     });
-  });
-
-  it("edits the run date and time separately without losing the other part", () => {
-    expect(updateDateTimeLocalDate("2026-11-02T15:30", new Date(2026, 11, 5))).toBe(
-      "2026-12-05T15:30",
-    );
-    expect(updateDateTimeLocalTime("2026-11-02T15:30", "08:45", new Date(2026, 0, 1))).toBe(
-      "2026-11-02T08:45",
-    );
-    const invalidated = updateDateTimeLocalTime("2026-11-02T15:30", "", new Date(2026, 0, 1));
-    expect(parseDateTimeLocalParts(invalidated)).toMatchObject({
-      datePart: "2026-11-02",
-      timePart: "",
-    });
-    expect(updateDateTimeLocalDate(invalidated, new Date(2026, 10, 5))).toBe("2026-11-05T");
   });
 });
 

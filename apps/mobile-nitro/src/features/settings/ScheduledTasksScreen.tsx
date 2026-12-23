@@ -98,6 +98,8 @@ import {
   scheduleDraftForTask,
   scheduleFromDraft,
   type ScheduleDraft,
+  timeEntryText,
+  timeFromEntry,
   toggleWeekday,
 } from "./scheduledTaskForm.ts";
 import {
@@ -1195,10 +1197,10 @@ function ScheduledTaskEditor(props: {
             <FormField
               key={`time:${base.schedule.timeOfDay}`}
               label={m(msg({ context: "time of day" })`Time`)}
-              placeholder="09:00"
-              defaultValue={draft.schedule.timeOfDay}
+              placeholder={timeEntryText("09:00")}
+              defaultValue={timeEntryText(draft.schedule.timeOfDay)}
               disabled={disabled}
-              onChange={(timeOfDay) => updateSchedule({ timeOfDay: timeOfDay.trim() })}
+              onChange={(text) => updateSchedule({ timeOfDay: timeFromEntry(text) })}
             />
             <View
               key="days"

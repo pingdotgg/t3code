@@ -6,6 +6,7 @@ import {
   type SnoozePresetSetting,
 } from "@t3tools/contracts/settings";
 
+import { formatLocalDate, formatLocalTime } from "../timeField.ts";
 import type { EnvironmentThreadShell, PendingSubagentRequest } from "./models.ts";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -487,20 +488,12 @@ export function resolveCustomSnooze(input: CustomSnoozeInput, now: Date): string
     if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date) || !/^\d{2}:\d{2}$/.test(input.time)) return null;
     wake = new Date(`${input.date}T${input.time}:00`);
     // Reject rolled-over dates and nonexistent local times during DST changes.
-    if (localSnoozeDate(wake) !== input.date || localSnoozeTime(wake) !== input.time) return null;
+    if (formatLocalDate(wake) !== input.date || formatLocalTime(wake) !== input.time) return null;
     wake = nextSnoozeOccurrence(wake, now);
   }
   return Number.isFinite(wake.getTime()) && wake.getTime() > now.getTime()
     ? wake.toISOString()
     : null;
-}
-
-export function localSnoozeDate(date: Date): string {
-  return `${String(date.getFullYear()).padStart(4, "0")}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-}
-
-export function localSnoozeTime(date: Date): string {
-  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 
 /**
