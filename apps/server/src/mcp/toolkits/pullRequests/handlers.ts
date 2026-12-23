@@ -1407,11 +1407,7 @@ const make = Effect.gen(function* () {
           .pipe(
             Effect.catchTags({
               WorkspaceFoldersError: (cause) =>
-                new PullRequestForgeError({
-                  local: "project-unreadable",
-                  detail: cause.message,
-                  cause,
-                }),
+                new PullRequestForgeError({ local: "project-unreadable", cause }),
               RepositoryNotInThreadError: (cause) =>
                 new PullRequestForgeError({
                   local: "not_a_repository",
@@ -1422,7 +1418,7 @@ const make = Effect.gen(function* () {
               SeveralRepositoriesError: (cause) =>
                 new PullRequestForgeError({
                   local: "several-repositories",
-                  detail: `${cause.message} Pass repositoryPath to select one.`,
+                  detail: `This folder holds several repositories (${cause.candidates.join(", ")}). Pass repositoryPath to select one.`,
                   cause,
                 }),
             }),
