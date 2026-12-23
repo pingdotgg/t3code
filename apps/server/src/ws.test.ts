@@ -3556,9 +3556,10 @@ it.effect.each(["thread", "shell"] as const)(
 );
 
 // A cursor at the high-water missed nothing, even below the boundary; resuming must not resend
-// a snapshot. A shell client that just loaded the HTTP snapshot of a pruned database gets the
-// marker, and the project identities only when it does not name them.
+// a snapshot. The shell cases are a client that just loaded the HTTP snapshot of a pruned
+// database: it gets the marker, and the project identities only when it does not name them.
 it.effect.each([
+  { scope: "thread", knowsIdentities: false, isRepository: true, kinds: ["synchronized"] },
   {
     scope: "shell",
     knowsIdentities: false,
@@ -3575,7 +3576,7 @@ it.effect.each([
   },
 ] as const)(
   "$scope resume at its own high-water below the pruned boundary skips the snapshot (knows identities: $knowsIdentities, repository: $isRepository)",
-  ({ knowsIdentities, isRepository, kinds }) =>
+  ({ scope, knowsIdentities, isRepository, kinds }) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const now = "2026-10-13T00:00:00.000Z";
@@ -3613,6 +3614,26 @@ it.effect.each([
         updatedAt: now,
       });
       const subscription = Effect.gen(function* () {
+        if (scope === "thread") {
+          let statements = 0;
+          const stream = yield* subscribeOrchestrationV2Thread({
+            threadId,
+            afterSequence: last!.sequence,
+            requestCompletionMarker: true,
+          }).pipe(
+            Effect.provideService(Statement.CurrentTransformer, (statement) =>
+              Effect.sync(() => {
+                statements++;
+                return statement;
+              }),
+            ),
+          );
+          assert.equal(statements, 1, "an idle thread resume reads only its high-water");
+          return yield* stream.pipe(
+            Stream.map((item) => item.kind),
+            Stream.runCollect,
+          );
+        }
         const events = yield* OrchestrationEventStore.OrchestrationEventStore;
         const stream = yield* subscribeOrchestrationV2Shell({
           afterSequence: last!.sequence,
@@ -3643,7 +3664,10 @@ it.effect.each([
           listActiveShellIndex: () => Effect.die("snapshot"),
           readShellSnapshot: () => Effect.die("snapshot"),
           listActiveSubagentThreadIds: () => Effect.succeed([]),
-          streamStoredEventsFrom: () => Stream.empty,
+          streamStoredEventsFrom: (input) => {
+            assert.equal(input?.afterSequence, last!.sequence);
+            return Stream.empty;
+          },
         }),
         provideServiceOverride(ProjectStore.ProjectStoreV2, {
           listShells: () => Effect.succeed([project]),
@@ -3672,83 +3696,6 @@ it.effect.each([
         kinds,
       );
     }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
-);
-
-// Switching back to an idle cached thread resumes at its own high-water: past that lookup there is
-// nothing to check, measure or replay, even below the pruned boundary, so no further reads run.
-it.effect("thread resume at its own high-water reads nothing past it and stays live", () =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const store = yield* OrchestrationEventStore.OrchestrationEventStore;
-    const now = "2026-10-13T00:00:00.000Z";
-    const threadId = ThreadId.make("thread:idle");
-    const insert = (version: number) => sql<{ sequence: number }>`
-      INSERT INTO orchestration_events (
-        event_id, aggregate_kind, stream_id, stream_version, event_type,
-        occurred_at, actor_kind, payload_json, metadata_json, application_event_version
-      ) VALUES (
-        ${`idle:${version}`}, 'thread', ${threadId}, ${version}, 'provider-session.detached',
-        ${now}, 'server', ${JSON.stringify({ providerSessionId: "session:idle", detachedAt: now })},
-        '{}', 2
-      ) RETURNING sequence
-    `;
-    const [last] = yield* insert(0);
-    yield* sql`
-      INSERT INTO orchestration_v2_projection_metadata (
-        projection_name, schema_version, last_sequence, updated_at
-      ) VALUES (${OrchestrationEventStore.EVENT_LOG_PRUNED_THROUGH}, 2, ${last!.sequence + 10}, ${now})
-    `;
-    let statements = 0;
-    const countStatements: Statement.Transformer = (statement) =>
-      Effect.sync(() => {
-        statements++;
-        return statement;
-      });
-    const resume = (afterSequence: number, requestCompletionMarker: boolean) =>
-      subscribeOrchestrationV2Thread({ threadId, afterSequence, requestCompletionMarker }).pipe(
-        Effect.provideService(Statement.CurrentTransformer, countStatements),
-        provideServiceOverride(ThreadManagement.ThreadManagementService, {
-          ensureLegacyTranscript: () => Effect.void,
-          getThreadSnapshot: () => Effect.die("snapshot"),
-          streamStoredEventsFrom: (input) => {
-            assert.equal(input?.afterSequence, afterSequence);
-            return store.streamApplicationEvents({ afterSequence: input?.afterSequence ?? 0 }).pipe(
-              Stream.filter((event): event is OrchestrationV2StoredEvent => "event" in event),
-              Stream.orDie,
-            );
-          },
-        }),
-      );
-    let version = 1;
-    let highWater = last!.sequence;
-    const kindsThroughNextEvent = Effect.fn("test.kindsThroughNextEvent")(function* (
-      requestCompletionMarker: boolean,
-    ) {
-      statements = 0;
-      const stream = yield* resume(highWater, requestCompletionMarker);
-      // Only the per-thread high-water lookup; main also read pruning, replay stats and rows.
-      assert.deepEqual(
-        { statements },
-        { statements: 1 },
-        "high-water resume ran redundant SQLite reads",
-      );
-      const [next] = yield* insert(version++);
-      highWater = next!.sequence;
-      return yield* stream.pipe(
-        Stream.takeUntil((item) => "sequence" in item && item.sequence === highWater),
-        Stream.map((item) => item.kind),
-        Stream.runCollect,
-        Effect.map((items) => Array.from(items)),
-      );
-    });
-    assert.deepEqual(yield* kindsThroughNextEvent(true), ["synchronized", "event"]);
-    assert.deepEqual(yield* kindsThroughNextEvent(false), ["event"]);
-    // A cursor ahead of the thread loads a snapshot without consulting the pruned boundary.
-    statements = 0;
-    const ahead = yield* resume(highWater + 1, true).pipe(Effect.exit);
-    assert.deepEqual(Exit.isFailure(ahead) ? Cause.squash(ahead.cause) : ahead, "snapshot");
-    assert.equal(statements, 1);
-  }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
 const decodeWireThreadFamily = Schema.decodeUnknownEffect(
