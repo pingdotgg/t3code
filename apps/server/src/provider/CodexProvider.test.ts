@@ -410,3 +410,25 @@ it("keeps Codex's requests to T3's loopback MCP endpoint off an HTTP proxy", () 
     "localhost",
   ]);
 });
+
+it("adds the loopback exemption only where a proxy can apply, in the spelling already set", () => {
+  const proxy = { http_proxy: "http://proxy.example:8080" };
+
+  const lowerCase = codexAppServerEnvironment(
+    { ...proxy, no_proxy: "intranet.example, localhost" },
+    "linux",
+  );
+  assert.strictEqual(lowerCase.no_proxy, "intranet.example,localhost,127.0.0.1,::1");
+  assert.isUndefined(lowerCase.NO_PROXY);
+  assert.strictEqual(codexAppServerEnvironment({ ...proxy, NO_PROXY: "*" }, "linux").NO_PROXY, "*");
+  assert.strictEqual(codexAppServerEnvironment(proxy, "win32").NO_PROXY, "127.0.0.1,localhost,::1");
+  assert.strictEqual(
+    codexAppServerEnvironment({ No_Proxy: "intranet.example" }, "win32").No_Proxy,
+    "intranet.example,127.0.0.1,localhost,::1",
+  );
+  // Windows drops the system proxy's exceptions once NO_PROXY is set, and Linux has no system proxy.
+  for (const platform of ["win32", "linux"] as const) {
+    const environment = codexAppServerEnvironment({}, platform);
+    assert.isUndefined(environment.NO_PROXY ?? environment.no_proxy);
+  }
+});

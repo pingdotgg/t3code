@@ -2297,7 +2297,7 @@ export const openCodexAppServerClient: (
   const portDiscovery = yield* PortScanner.PortDiscovery;
   const scope = yield* Scope.Scope;
   const environment = {
-    ...codexAppServerEnvironment(input.environment),
+    ...codexAppServerEnvironment(input.environment, yield* HostProcess.Platform),
     ...(input.settings.homePath ? { CODEX_HOME: input.settings.homePath } : {}),
   };
   const binaryPath = input.settings.binaryPath || "codex";

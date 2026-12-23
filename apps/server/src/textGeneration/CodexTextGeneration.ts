@@ -324,7 +324,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         resolved || fellBack ? undefined : getCodexServiceTierOptionValue(modelSelection);
       const binary = effectiveConfig.binaryPath || "codex";
       const env = {
-        ...codexAppServerEnvironment(effectiveEnvironment),
+        ...codexAppServerEnvironment(effectiveEnvironment, yield* HostProcess.Platform),
         ...(effectiveConfig.homePath
           ? {
               CODEX_HOME: expandHomePath(

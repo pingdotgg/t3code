@@ -631,12 +631,56 @@ const requestCodexChatGptModels = Effect.fn("requestCodexChatGptModels")(functio
   );
 });
 
+const CODEX_LOOPBACK_NO_PROXY = ["127.0.0.1", "localhost", "::1"];
+
+/**
+ * Codex sends requests for T3's own MCP endpoint through an HTTP proxy unless NO_PROXY exempts
+ * loopback. It reads the macOS system proxy without its exceptions list, so macOS always needs
+ * the exemption. On Windows a NO_PROXY variable replaces the system proxy's exceptions, so none
+ * is added there unless the environment itself configures a proxy or a list.
+ */
+function codexLoopbackNoProxy(
+  environment: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform | undefined,
+): NodeJS.ProcessEnv {
+  const windows = platform === "win32";
+  const named = (name: string) =>
+    Object.entries(environment).flatMap(([key, value]) =>
+      value !== undefined &&
+      (windows ? key.toUpperCase() === name : key === name || key === name.toLowerCase())
+        ? [[key, value] as const]
+        : [],
+    );
+  const lists = named("NO_PROXY");
+  const proxied = [...named("HTTP_PROXY"), ...named("ALL_PROXY")].some(([, value]) => value !== "");
+  if (platform !== "darwin" && !proxied && lists.length === 0) return {};
+  // Each spelling keeps its own hosts: tools disagree on which one they read first.
+  return Object.fromEntries(
+    (lists.length === 0 ? [["NO_PROXY", ""] as const] : lists).map(([key, value]) => {
+      const hosts = value
+        .split(",")
+        .map((entry) => entry.trim())
+        .filter((entry) => entry !== "");
+      return [
+        key,
+        hosts.includes("*")
+          ? value
+          : [...hosts, ...CODEX_LOOPBACK_NO_PROXY.filter((entry) => !hosts.includes(entry))].join(
+              ",",
+            ),
+      ];
+    }),
+  );
+}
+
 /** Set originator at spawn; the pre-initialize refresh otherwise overwrites shared cache with plain-CLI models. */
 export const codexAppServerEnvironment = (
   environment: NodeJS.ProcessEnv | undefined,
+  platform?: NodeJS.Platform,
 ): NodeJS.ProcessEnv => ({
   CODEX_INTERNAL_ORIGINATOR_OVERRIDE: CODEX_CLIENT_NAME,
   ...environment,
+  ...codexLoopbackNoProxy(environment ?? {}, platform),
 });
 
 export function buildCodexInitializeParams(): CodexSchema.InitializeParams {
@@ -661,7 +705,11 @@ const codexProcessEnvironment = Effect.fn("codexProcessEnvironment")(function* (
     ? expandHomePath(input.homePath, yield* HostProcess.HomeDirectory)
     : undefined;
   return {
-    ...codexAppServerEnvironment(input.environment),
+    // The spawn extends the host environment, so that is what an unset one inherits.
+    ...codexAppServerEnvironment(
+      input.environment ?? (yield* HostProcess.Environment),
+      yield* HostProcess.Platform,
+    ),
     ...(resolvedHomePath ? { CODEX_HOME: resolvedHomePath } : {}),
   };
 });
