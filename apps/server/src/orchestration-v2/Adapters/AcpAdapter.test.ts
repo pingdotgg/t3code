@@ -4115,13 +4115,9 @@ describe("AcpAdapter", () => {
       // session/new can take many seconds, so the rewind leaves it to the next turn.
       assert.isNull(rolledBack.providerThread.nativeThreadRef);
       assert.lengthOf(acp.runtimeInputs, 1);
-      // A late report from the dropped session must not bring it back.
-      const threadUpdates = acp.eventsOf("provider_thread.updated").length;
       yield* acp
         .controller()
         .emitSessionUpdate({ sessionUpdate: "usage_update", used: 1_000, size: 10_000 });
-      for (let i = 0; i < 20; i++) yield* Effect.yieldNow;
-      assert.lengthOf(acp.eventsOf("provider_thread.updated"), threadUpdates);
       const reopened = yield* acp.harness.session.ensureThread({
         threadId: rollbackThreadId,
         modelSelection: acp.modelSelection,
@@ -4156,6 +4152,14 @@ describe("AcpAdapter", () => {
       assert.equal(
         (yield* acp.harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 2)).status,
         "completed",
+      );
+      // Events arrive in order, so the dropped session's late report would be listed by now.
+      assert.isFalse(
+        acp
+          .eventsOf("provider_thread.updated")
+          .some(
+            (e) => e.sessionScoped === true && e.providerThread.contextUsage?.usedTokens === 1_000,
+          ),
       );
       yield* Effect.yieldNow;
       assert.isAbove(sessionEventCount, eventsBeforeSecond);
