@@ -21,41 +21,40 @@ export const WorktreeIndexRefreshes = Context.Reference<{
   defaultValue: () => ({ track: (_, refresh) => refresh, settled: () => Effect.void }),
 });
 
-export const layer = Layer.effect(
-  WorktreeIndexRefreshes,
-  Effect.gen(function* () {
-    const path = yield* Path.Path;
-    const running = new Map<string, Deferred.Deferred<void>>();
-    // Untraced: the refresh and its readers have their own spans, and status polls call `settled`.
-    return {
-      track: Effect.fnUntraced(function* <A, E, R>(
-        worktreePath: string,
-        refresh: Effect.Effect<A, E, R>,
-      ) {
-        const root = path.resolve(worktreePath);
-        return yield* Effect.acquireUseRelease(
-          Effect.sync(() => {
-            const done = Deferred.makeUnsafe<void>();
-            running.set(root, done);
-            return done;
+const make = Effect.gen(function* () {
+  const path = yield* Path.Path;
+  const running = new Map<string, Deferred.Deferred<void>>();
+  // Untraced: the refresh and its readers have their own spans, and status polls call `settled`.
+  return {
+    track: Effect.fnUntraced(function* <A, E, R>(
+      worktreePath: string,
+      refresh: Effect.Effect<A, E, R>,
+    ) {
+      const root = path.resolve(worktreePath);
+      return yield* Effect.acquireUseRelease(
+        Effect.sync(() => {
+          const done = Deferred.makeUnsafe<void>();
+          running.set(root, done);
+          return done;
+        }),
+        () => refresh,
+        (done) =>
+          Effect.suspend(() => {
+            if (running.get(root) === done) running.delete(root);
+            return Deferred.succeed(done, undefined);
           }),
-          () => refresh,
-          (done) =>
-            Effect.suspend(() => {
-              if (running.get(root) === done) running.delete(root);
-              return Deferred.succeed(done, undefined);
-            }),
-        );
-      }),
-      settled: Effect.fnUntraced(function* (cwd: string) {
-        if (running.size === 0) return;
-        let folder = path.resolve(cwd);
-        while (!running.has(folder) && folder !== path.dirname(folder)) {
-          folder = path.dirname(folder);
-        }
-        const done = running.get(folder);
-        if (done !== undefined) yield* Deferred.await(done);
-      }),
-    };
-  }),
-);
+      );
+    }),
+    settled: Effect.fnUntraced(function* (cwd: string) {
+      if (running.size === 0) return;
+      let folder = path.resolve(cwd);
+      while (!running.has(folder) && folder !== path.dirname(folder)) {
+        folder = path.dirname(folder);
+      }
+      const done = running.get(folder);
+      if (done !== undefined) yield* Deferred.await(done);
+    }),
+  };
+});
+
+export const layer = Layer.effect(WorktreeIndexRefreshes, make);
