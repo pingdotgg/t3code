@@ -2409,8 +2409,10 @@ export function ThreadsSettingsPanel() {
             {...setting("auto-settle-inactive-threads")}
             description={gt`Sidebar threads with no activity for this long settle automatically.`}
             resetAction={
+              // While off, only the switch may enable it, since that asks for the interval first.
+              settings.sidebarAutoSettleAfterDays !== null &&
               settings.sidebarAutoSettleAfterDays !==
-              DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays ? (
+                DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays ? (
                 <SettingResetButton
                   ariaLabel={gt`Reset auto-settle to default`}
                   onClick={() =>

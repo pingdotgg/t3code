@@ -531,7 +531,17 @@ export function ServerSettingsScreen() {
     ) {
       return;
     }
-    const writes = planServerSettingsWrites(targets, projectSelected, patch);
+    // A prompt can confirm after the render that opened it, and project overrides are replaced
+    // whole, so plan from the settings as of now.
+    const currentTargets = targets.map((target) => {
+      const serverConfig = appAtomRegistry.get(
+        serverEnvironment.configValueAtom(target.environment.environmentId),
+      );
+      return serverConfig === null
+        ? target
+        : { ...target, environment: { ...target.environment, serverConfig } };
+    });
+    const writes = planServerSettingsWrites(currentTargets, projectSelected, patch);
     executeWrites(writes, () => {
       const queued = queuedPatch.current;
       queuedPatch.current = null;
