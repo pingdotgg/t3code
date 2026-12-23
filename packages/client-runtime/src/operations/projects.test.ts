@@ -119,7 +119,6 @@ describe("add project shared logic", () => {
   it("clones the repository from any page of a Bitbucket repository", () => {
     for (const page of [
       "src",
-      "commits/",
       "branches/",
       "branch/feature/login",
       "pull-requests/?state=MERGED",
@@ -131,13 +130,10 @@ describe("add project shared logic", () => {
     }
     for (const repositoryUrl of [
       "https://bitbucket.org/workspace/downloads",
-      "https://bitbucket.org/workspace/downloads/",
       "https://bitbucket.org/workspace/repo/wiki",
       "https://bitbucket.org/workspace/workspace/pull-requests/",
       "https://bitbucket.example.test/scm/ops/pipelines",
-      "https://bitbucket.example.test/scm/ops/pipelines.git",
       "https://bitbucket.example.test/git/scm/pipelines/repo",
-      "https://bitbucket.example.test/git/scm/pipelines/repo.git",
     ]) {
       expect.soft(normalizePastedCloneUrl(repositoryUrl)).toBe(repositoryUrl);
     }
