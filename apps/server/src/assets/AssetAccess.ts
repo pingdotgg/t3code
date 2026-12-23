@@ -51,6 +51,7 @@ import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../atta
 import * as ServerConfig from "../config.ts";
 import { findThemeBackground } from "../environmentTheme.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import { servedImageSource } from "../orchestration-v2/toolOutputImageBytes.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
@@ -279,7 +280,9 @@ const readToolOutputImage = Effect.fn("AssetAccess.readToolOutputImage")(functio
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const item = yield* orchestrator.getTurnItem(input);
   const image =
-    item?.type === "dynamic_tool" ? toolOutputImages(item.output)[input.index] : undefined;
+    item?.type === "dynamic_tool"
+      ? toolOutputImages(servedImageSource(item.output))[input.index]
+      : undefined;
   return image?.data === undefined || image.data.length > MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH
     ? null
     : { mimeType: image.mimeType, bytes: Buffer.from(image.data, "base64") };

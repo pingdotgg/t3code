@@ -117,6 +117,21 @@ const oversizedScreenshotItem = {
   },
 };
 
+const mcpAppScreenshotItem = {
+  ...screenshotItem,
+  id: TurnItemId.make("tool-screenshot-mcp-app"),
+  toolName: "repro.chart",
+  output: {
+    t3McpApp: {
+      attachmentId: "app-html",
+      server: "repro",
+      tool: "chart",
+      resourceUri: "ui://repro/chart",
+    },
+    result: screenshotItem.output,
+  },
+};
+
 const gitHubMedia = sourceControlDefinitions.mediaUrl(
   "https://raw.githubusercontent.com/owner/repo/main/shot.png",
 )!.definition;
@@ -182,6 +197,15 @@ const layerOrchestrator = Layer.effectDiscard(
           providerInstanceId: codexInstanceId,
           occurredAt: oversizedScreenshotItem.startedAt,
           payload: oversizedScreenshotItem,
+        },
+        {
+          id: EventId.make("event:tool-screenshot-mcp-app"),
+          type: "turn-item.updated",
+          threadId: mcpAppScreenshotItem.threadId,
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: codexInstanceId,
+          occurredAt: mcpAppScreenshotItem.startedAt,
+          payload: mcpAppScreenshotItem,
         },
       ],
     });
@@ -256,6 +280,10 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         mimeType: "image/png",
         bytes: Buffer.from(screenshotPng),
       });
+      const fromMcpApp = yield* issueAssetUrl({
+        resource: { ...resource, itemId: mcpAppScreenshotItem.id },
+      });
+      expect(fromMcpApp.imageDimensions).toEqual({ width: 390, height: 844 });
       const missing = yield* issueAssetUrl({ resource: { ...resource, index: 1 } }).pipe(
         Effect.flip,
       );

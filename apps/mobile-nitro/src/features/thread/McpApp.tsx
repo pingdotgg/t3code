@@ -31,7 +31,7 @@ import { type EdgeInsets, Text, View } from "nitro-ui-renderer";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrlState } from "../../state/assets.ts";
+import { refreshAssetUrl, useAssetUrlState } from "../../state/assets.ts";
 import { mcpAppEnvironment } from "../../state/mcpApps.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { readEnvironmentPreviewTunnelOff } from "../../state/preview.ts";
@@ -518,6 +518,10 @@ export function McpAppFrame(props: {
           if (current.displayMode === "fullscreen") current.onExitFullscreen?.();
           else setClosed(true);
         });
+      },
+      toolOutputImageUrl: (index) => {
+        const { environmentId, input } = scope();
+        return refreshAssetUrl(environmentId, { _tag: "tool-output-image", ...input, index });
       },
       onSizeChanged: (size) => {
         if (latest.current.props.displayMode === "fullscreen") return;

@@ -281,6 +281,24 @@ describe("orchestration V2 wire projection", () => {
     const projected = (output as { result: { content: ReadonlyArray<{ text: string }> } }).result;
     expect(Buffer.byteLength(JSON.stringify(projected), "utf8")).toBeLessThanOrEqual(262_144);
 
+    const withImage = projectTurnItemForDetail({
+      ...base,
+      type: "dynamic_tool" as const,
+      toolName: "repro.tasks",
+      input: {},
+      output: {
+        t3McpApp,
+        result: {
+          content: [...result.content, { type: "image", mimeType: "image/png", data: "iVBORw==" }],
+        },
+      },
+    });
+    const withImageResult = (
+      withImage as { output: { result: { content: ReadonlyArray<unknown> } } }
+    ).output.result;
+    expect(withImageResult.content[1]).toEqual({ type: "image", mimeType: "image/png" });
+    expect(Buffer.byteLength(JSON.stringify(withImageResult), "utf8")).toBeLessThanOrEqual(262_144);
+
     // JSON escaping grows this text sixfold; it must still be cut, not dropped.
     const escaped = projectTurnItemForDetail({
       ...base,

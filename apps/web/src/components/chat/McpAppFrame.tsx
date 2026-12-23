@@ -27,6 +27,7 @@ import { Minimize2Icon } from "lucide-react";
 import { useEffect, useRef, useState, type FocusEvent, type ToggleEvent } from "react";
 import { flushSync } from "react-dom";
 
+import { resolveAssetUrl } from "~/assets/assetUrls";
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { APP_BASE_NAME, APP_VERSION } from "~/branding";
@@ -39,11 +40,14 @@ import { isElectron } from "~/env";
 import { cn, randomUUID } from "~/lib/utils";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
+import { assetEnvironment } from "~/state/assets";
 import { readThreadShell } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { useTurnItemDetail } from "~/state/queries";
 import { mcpAppEnvironment } from "~/state/mcpApps";
+import { readPreparedConnection } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 import { observeResize } from "~/lib/observeResize";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
 import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
@@ -180,6 +184,10 @@ export function McpAppFrame(props: {
   const updateModelContext = useAtomCommand(mcpAppEnvironment.updateModelContext, {
     reportFailure: false,
   });
+  const createAssetUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
+    reportFailure: false,
+    refresh: true,
+  });
 
   const navigate = useNavigate();
   const view = useOwnerWindow();
@@ -196,6 +204,7 @@ export function McpAppFrame(props: {
     toolInfo,
     readResource,
     updateModelContext,
+    createAssetUrl,
     displayMode,
     toolDefinition,
   }));
@@ -430,6 +439,17 @@ export function McpAppFrame(props: {
         void host.teardown().then(() => {
           if (hostRef.current === host) setClosed(true);
         });
+      },
+      toolOutputImageUrl: async (index) => {
+        const { environmentId, input } = scope();
+        const result = await readLive().createAssetUrl({
+          environmentId,
+          input: { resource: { _tag: "tool-output-image", ...input, index } },
+        });
+        const httpBaseUrl = readPreparedConnection(environmentId)?.httpBaseUrl;
+        return result._tag === "Success" && httpBaseUrl
+          ? resolveAssetUrl(httpBaseUrl, result.value.relativeUrl)
+          : null;
       },
       onSizeChanged: (size) => {
         // Ignore fullscreen height when restoring inline sizing.

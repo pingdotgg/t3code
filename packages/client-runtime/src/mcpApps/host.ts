@@ -1,5 +1,6 @@
-// oxlint-disable effecttsgo/global-timers -- The bridge runs in the client, outside an Effect runtime.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/global-fetch -- The bridge runs in the client, outside an Effect runtime.
 import { MCP_APP_PROTOCOL_VERSION, type McpAppReference } from "@t3tools/shared/mcpApp";
+import { MAX_TOOL_OUTPUT_IMAGES, readToolOutputImage } from "@t3tools/shared/toolOutput";
 import * as Base64 from "effect/encoding/Base64";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
@@ -8,6 +9,7 @@ import * as Schema from "effect/Schema";
 const MAX_MESSAGE_BYTES = 256 * 1024;
 const MAX_PENDING_REQUESTS = 16;
 const TEARDOWN_TIMEOUT_MS = 2000;
+const IMAGE_LOAD_TIMEOUT_MS = 30_000;
 const encoder = new TextEncoder();
 
 type JsonRpcId = string | number;
@@ -101,6 +103,8 @@ export interface McpAppHostOptions {
   readonly downloadFile: (files: ReadonlyArray<McpAppDownload>) => Promise<void>;
   readonly onRequestTeardown: () => void;
   readonly onSizeChanged: (size: { readonly width?: number; readonly height?: number }) => void;
+  /** URL of the stored result's image at this `tool-output-image` index. */
+  readonly toolOutputImageUrl: (index: number) => Promise<string | null>;
 }
 
 export interface McpAppHost {
@@ -152,6 +156,13 @@ function isMcpContentBlock(block: unknown): boolean {
   return fields !== undefined && fields.every((field) => typeof block[field] === "string");
 }
 
+/** Threads stored before the server converted them hold Claude's images in the Messages API shape. */
+function toMcpContentBlock(block: unknown): unknown {
+  if (!Predicate.isObject(block) || !Predicate.isObject(block.source)) return block;
+  const image = readToolOutputImage(block);
+  return image?.data === undefined ? block : { type: "image", ...image };
+}
+
 /**
  * The MCP Apps SDK rejects the whole notification or response over one field it
  * does not accept: null for an absent field (Codex sends `_meta: null`), or a
@@ -159,13 +170,58 @@ function isMcpContentBlock(block: unknown): boolean {
  */
 function normalizeMcpAppToolResult(result: McpAppCallToolResult): McpAppCallToolResult {
   return {
-    content: Array.isArray(result.content) ? result.content.filter(isMcpContentBlock) : [],
+    content: Array.isArray(result.content)
+      ? result.content.map(toMcpContentBlock).filter(isMcpContentBlock)
+      : [],
     ...(Predicate.isObject(result.structuredContent)
       ? { structuredContent: result.structuredContent }
       : {}),
     ...(result.isError === true ? { isError: true } : {}),
     ...(Predicate.isObject(result._meta) ? { _meta: result._meta } : {}),
   };
+}
+
+async function fetchImageData(
+  imageUrl: McpAppHostOptions["toolOutputImageUrl"],
+  index: number,
+): Promise<string | undefined> {
+  const url = await imageUrl(index);
+  if (url === null) return undefined;
+  const response = await fetch(url);
+  return response.ok ? Base64.encode(new Uint8Array(await response.arrayBuffer())) : undefined;
+}
+
+/**
+ * Item detail leaves the image bytes out of a large result. Loads them, or returns undefined when
+ * none are missing; an image that fails or stalls stays without bytes.
+ */
+function loadOmittedImages(
+  result: McpAppCallToolResult,
+  imageUrl: McpAppHostOptions["toolOutputImageUrl"],
+): Promise<McpAppCallToolResult> | undefined {
+  if (!Array.isArray(result.content)) return undefined;
+  const images = result.content
+    .filter((block) => readToolOutputImage(block) !== null)
+    .slice(0, MAX_TOOL_OUTPUT_IMAGES);
+  if (images.every((block) => readToolOutputImage(block)?.data !== undefined)) return undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), IMAGE_LOAD_TIMEOUT_MS);
+  });
+  const load = async (block: unknown): Promise<unknown> => {
+    const index = images.indexOf(block);
+    const image = readToolOutputImage(block);
+    if (index === -1 || image === null || image.data !== undefined) return block;
+    const data = await Promise.race([
+      fetchImageData(imageUrl, index).catch(() => undefined),
+      timeout,
+    ]);
+    return data === undefined ? block : { type: "image", data, mimeType: image.mimeType };
+  };
+  return Promise.all(result.content.map(load)).then((content) => {
+    clearTimeout(timer);
+    return { ...result, content };
+  });
 }
 
 const errorMessage = (error: unknown) =>
@@ -196,15 +252,22 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
   const fail = (id: JsonRpcId, code: number, message: string) =>
     post({ jsonrpc: "2.0", id, error: { code, message } });
 
+  let loadingToolResult: Promise<void> | undefined;
+  const sendToolResult = (result: McpAppCallToolResult) => {
+    const send = (complete: McpAppCallToolResult) =>
+      notify("ui/notifications/tool-result", normalizeMcpAppToolResult(complete));
+    const loading = loadOmittedImages(result, options.toolOutputImageUrl);
+    if (loading === undefined) send(result);
+    else loadingToolResult = loading.then(send);
+  };
+
   const sendToolCall = () => {
     if (!initialized || toolCall === undefined || toolCallSent) return;
     toolCallSent = true;
     notify("ui/notifications/tool-input", {
       arguments: Predicate.isObject(toolCall.arguments) ? toolCall.arguments : {},
     });
-    if (toolCall.result !== undefined) {
-      notify("ui/notifications/tool-result", normalizeMcpAppToolResult(toolCall.result));
-    }
+    if (toolCall.result !== undefined) sendToolResult(toolCall.result);
   };
 
   const answer = (id: JsonRpcId, run: () => Promise<unknown>) => {
@@ -270,9 +333,11 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
           return;
         }
         answer(id, () =>
-          options
-            .callTool({ name, arguments: args as Record<string, unknown> })
-            .then(normalizeMcpAppToolResult),
+          options.callTool({ name, arguments: args as Record<string, unknown> }).then((result) => {
+            const normalized = normalizeMcpAppToolResult(result);
+            // The stored result must not arrive after, and replace, this newer one.
+            return loadingToolResult?.then(() => normalized) ?? normalized;
+          }),
         );
         return;
       }
@@ -448,7 +513,7 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
       if (toolCall.result !== undefined || call.result === undefined) return;
       // The app already has this call's input; it only needs the result.
       toolCall = { arguments: toolCall.arguments, result: call.result };
-      notify("ui/notifications/tool-result", normalizeMcpAppToolResult(call.result));
+      sendToolResult(call.result);
     },
     updateHostContext: () => {
       // The spec forbids messages before the app finishes initializing; it

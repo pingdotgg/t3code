@@ -25,6 +25,7 @@ import {
   commandIndicatesFailure,
   compactDynamicToolOutput,
   omitToolOutputImageData,
+  toolOutputImageBlocks,
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
 
@@ -585,7 +586,10 @@ function boundMcpAppResult(result: unknown): unknown {
     return boundToolResult(result);
   }
   const { content, ...rest } = result;
-  let remaining = MAX_ON_DEMAND_BYTES - jsonBytes({ ...rest, content: [] });
+  const blocks = omitToolOutputImageData(content) as ReadonlyArray<unknown>;
+  // Clients load an omitted image by its position among the markers, so no marker may be cut.
+  const markers = toolOutputImageBlocks(blocks);
+  let remaining = MAX_ON_DEMAND_BYTES - jsonBytes({ ...rest, content: markers });
   if (remaining < 0) {
     return {
       content: [
@@ -598,9 +602,15 @@ function boundMcpAppResult(result: unknown): unknown {
     };
   }
   const bounded: unknown[] = [];
-  for (const block of omitToolOutputImageData(content) as ReadonlyArray<unknown>) {
+  let full = false;
+  for (const block of blocks) {
+    if (markers.includes(block)) {
+      bounded.push(block);
+      continue;
+    }
+    if (full) continue;
     // A comma separates every block after the first.
-    if (bounded.length > 0) remaining -= 1;
+    if (bounded.length > 0 || markers.length > 0) remaining -= 1;
     const bytes = jsonBytes(block);
     if (bytes <= remaining) {
       bounded.push(block);
@@ -624,7 +634,7 @@ function boundMcpAppResult(result: unknown): unknown {
       }
       if (fitting !== undefined) bounded.push(fitting);
     }
-    break;
+    full = true;
   }
   return { ...rest, content: bounded };
 }

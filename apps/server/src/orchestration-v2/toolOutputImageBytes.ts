@@ -54,9 +54,11 @@ function base64DecodedLength(encoded: string): number {
   return Math.floor((length * 3) / 4);
 }
 
-// An MCP app receives `result` as its tool result, so those images are served too.
-function servedImageSource(output: object): unknown {
-  return "result" in output &&
+/** An MCP app receives `result` as its tool result, so those images are served too. */
+export function servedImageSource(output: unknown): unknown {
+  return typeof output === "object" &&
+    output !== null &&
+    "result" in output &&
     MCP_APP_OUTPUT_KEY in output &&
     readMcpAppReference(output[MCP_APP_OUTPUT_KEY]) !== undefined
     ? output.result

@@ -58,6 +58,7 @@ function setup(overrides: Partial<Parameters<typeof makeMcpAppHost>[0]> = {}) {
     downloadFile: async () => undefined,
     onRequestTeardown: () => undefined,
     onSizeChanged: () => undefined,
+    toolOutputImageUrl: async () => null,
     ...overrides,
   });
   return {
@@ -154,6 +155,51 @@ describe("makeMcpAppHost", () => {
         method: "ui/notifications/tool-result",
         params: { content: [{ type: "text", text: "Sunny" }] },
       },
+    ]);
+  });
+
+  // regression: #32002
+  it("loads the images detail left out, before answering the app's own tool call", async () => {
+    const answered = Promise.withResolvers<void>();
+    const sent: Array<Record<string, unknown>> = [];
+    const png = { type: "image", mimeType: "image/png" };
+    const { host } = setup({
+      post: (message) => {
+        const record = message as Record<string, unknown>;
+        sent.push(record);
+        if (record.id === 9) answered.resolve();
+      },
+      toolOutputImageUrl: async (index) => {
+        if (index === 2) throw new Error("gone");
+        return `data:image/png;base64,${["AAAA", "AQID"][index]}`;
+      },
+    });
+    host.setToolCall({
+      arguments: {},
+      result: {
+        content: [
+          { type: "image", source: { type: "base64", media_type: "image/png", data: "BBBB" } },
+          { type: "text", text: "shot" },
+          png,
+          { ...png },
+        ],
+      },
+    });
+    initialize(host);
+    host.receive({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "refresh" } });
+    await answered.promise;
+    expect(sent.slice(-2)).toMatchObject([
+      {
+        method: "ui/notifications/tool-result",
+        params: {
+          content: [
+            { ...png, data: "BBBB" },
+            { type: "text", text: "shot" },
+            { ...png, data: "AQID" },
+          ],
+        },
+      },
+      { id: 9 },
     ]);
   });
 

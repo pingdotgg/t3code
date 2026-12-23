@@ -38,7 +38,7 @@ import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useStableCallback } from "../../lib/useStableCallback";
 import { uuidv4 } from "../../lib/uuid";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
-import { useAssetUrlState } from "../../state/assets";
+import { refreshAssetUrl, useAssetUrlState } from "../../state/assets";
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
   resolveThreadLink,
@@ -527,6 +527,10 @@ export function ThreadMcpApp(props: {
           if (current.displayMode === "fullscreen") current.onExitFullscreen?.();
           else setClosed(true);
         });
+      },
+      toolOutputImageUrl: (index) => {
+        const { environmentId, input } = scope();
+        return refreshAssetUrl(environmentId, { _tag: "tool-output-image", ...input, index });
       },
       onSizeChanged: (size) => {
         if (latest.current.props.displayMode === "fullscreen") return;

@@ -1177,6 +1177,18 @@ function claudeMcpToolForApps(
   };
 }
 
+/** Claude reports MCP images in the Messages API shape; MCP apps accept only MCP's own. */
+function claudeMcpContentBlock(block: unknown): unknown {
+  if (!Predicate.isObject(block) || block.type !== "image") return block;
+  const source = block.source;
+  return Predicate.isObject(source) &&
+    source.type === "base64" &&
+    typeof source.data === "string" &&
+    typeof source.media_type === "string"
+    ? { type: "image", data: source.data, mimeType: source.media_type }
+    : block;
+}
+
 /** A model-turn MCP `tool_use_result` flattens text `content` to a string; app calls return MCP's raw `CallToolResult`. */
 function claudeMcpCallToolResult(value: unknown): ProviderAdapter.ProviderAdapterMcpCallToolResult {
   const record = Predicate.isObject(value) && !Array.isArray(value) ? value : undefined;
@@ -1186,7 +1198,7 @@ function claudeMcpCallToolResult(value: unknown): ProviderAdapter.ProviderAdapte
       typeof content === "string"
         ? [{ type: "text", text: content }]
         : Array.isArray(content)
-          ? content
+          ? content.map(claudeMcpContentBlock)
           : [],
     ...(record?.structuredContent === undefined
       ? {}
