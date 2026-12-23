@@ -10927,17 +10927,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             worktreePath = `${basePath}-${suffix}`;
           }
         }
-        // --force also allows a branch another worktree has, so it needs the emptied folder and
-        // no other worktree listed on the branch.
-        const held = options?.replaceRegistration
-          ? yield* readBranchWorktree(input.cwd, checkoutRef)
-          : null;
-        const force =
-          held !== null &&
-          (yield* fileSystem.realPath(worktreePath).pipe(
-            Effect.map((folder) => held === "" || folder === path.resolve(held)),
-            Effect.orElseSucceed(() => false),
-          ));
         const stockCheckout = executeGitWithStableDiagnostics(
           "GitVcsDriver.createWorktree",
           input.cwd,
@@ -10947,7 +10936,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             "worktree",
             "add",
             ...(sparsePatterns === null ? [] : ["--no-checkout"]),
-            ...(force ? ["--force"] : []),
             ...(lockReason ? ["--lock", "--reason", lockReason] : []),
             "--",
             worktreePath,
@@ -11736,18 +11724,38 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const pruneWorktrees: GitVcsDriver.GitVcsDriver["Service"]["pruneWorktrees"] = Effect.fn(
     "pruneWorktrees",
   )(function* (input) {
-    const held =
-      input.branch === undefined ? null : yield* readBranchWorktree(input.cwd, input.branch);
-    for (const target of new Set([input.path, held || input.path])) {
-      // `git worktree prune` would also forget worktrees on a drive that is away. The invalid value
-      // fails the status check Git makes only when the folder exists, so Git never deletes one.
-      yield* executeGit(
+    // `git worktree prune` would also forget worktrees on a drive that is away. The invalid value
+    // fails the status check Git makes only when the folder exists, so Git never deletes one.
+    const forget = (target: string) =>
+      executeGitWithStableDiagnostics(
         "GitVcsDriver.pruneWorktrees",
         input.cwd,
         ["-c", "status.showUntrackedFiles=refuse", "worktree", "remove", "--", target],
         { timeoutMs: 15_000, allowNonZeroExit: true },
       );
+    const target = path.resolve(input.cwd, input.path);
+    // Git forgets a worktree only once its folder is gone, so an emptied one has to go first.
+    if (
+      (yield* forget(target)).stderr.includes("/.git' does not exist") &&
+      (yield* removeEmptyDirectory(target).pipe(
+        Effect.mapError(
+          (cause) =>
+            new GitCommandError({
+              operation: "GitVcsDriver.pruneWorktrees",
+              command: "git worktree remove",
+              cwd: input.cwd,
+              detail:
+                "The worktree's empty folder could not be removed. Close any terminal or agent that is using it, then try again.",
+              cause,
+            }),
+        ),
+      ))
+    ) {
+      yield* forget(target);
     }
+    const held =
+      input.branch === undefined ? null : yield* readBranchWorktree(input.cwd, input.branch);
+    if (held) yield* forget(held);
   });
 
   const deleteLocalBranch: GitVcsDriver.GitVcsDriver["Service"]["deleteLocalBranch"] = Effect.fn(

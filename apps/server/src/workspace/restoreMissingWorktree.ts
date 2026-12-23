@@ -1,4 +1,5 @@
 import {
+  GitCommandError,
   ThreadId,
   type OrchestrationV2LinkOrigin,
   type Project,
@@ -28,6 +29,8 @@ import { withWorkspaceLease } from "./workspaceLease.ts";
 import * as TaskFolders from "./TaskFolders.ts";
 import { TerminalCwdRecovery } from "../terminal/Manager.ts";
 
+const isGitCommandError = Schema.is(GitCommandError);
+
 export class WorktreeRecreateError extends Schema.TaggedError<WorktreeRecreateError>()(
   "WorktreeRecreateError",
   {
@@ -37,7 +40,10 @@ export class WorktreeRecreateError extends Schema.TaggedError<WorktreeRecreateEr
   },
 ) {
   override get message(): string {
-    return `Could not recreate the worktree for branch '${this.branch}' at ${this.worktreePath}.`;
+    const message = `Could not recreate the worktree for branch '${this.branch}' at ${this.worktreePath}.`;
+    return isGitCommandError(this.cause) && this.cause.operation === "GitVcsDriver.pruneWorktrees"
+      ? `${message} ${this.cause.detail}`
+      : message;
   }
 }
 
@@ -308,7 +314,6 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
   ) {
     let mark: string | null = null;
     yield* addCheckout(input, {
-      replaceRegistration: true,
       progress: {
         onWorktreeClaimed: (worktreePath) =>
           recordPendingSubmodules(worktreePath).pipe(
