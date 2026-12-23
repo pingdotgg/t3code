@@ -152,13 +152,16 @@ describe.skipIf(!symlinksSupported)("restatIndex", () => {
       const restated = restatIndex(parsed, stats, { verify: true, posixStat: false });
       assert.deepStrictEqual(Buffer.from(restated!), Buffer.from(parsed.bytes));
 
-      // A build has to record the mtime of a symlink Git recreated within the same second.
-      const recreated = stats.map((stat) => ({ ...stat, mtimeNanoseconds: 100 }));
-      assert.isNull(restatIndex(parsed, recreated, { verify: true, posixStat: false }));
-      const rebuilt = restatIndex(parsed, recreated, { verify: false, posixStat: false })!;
-      assert.isNotNull(
-        restatIndex(parseIndex(rebuilt)!, recreated, { verify: true, posixStat: false }),
-      );
+      // A build records a symlink Git recreated within the same second, but not an edited file.
+      const rebuild = (changed: string, kind: "file" | "symlink") => {
+        const later = stats.map((stat, index) =>
+          paths[index] === changed ? { ...stat, kind, mtimeNanoseconds: 100 } : stat,
+        );
+        const built = restatIndex(parsed, later, { verify: false, posixStat: false })!;
+        return restatIndex(parseIndex(built)!, later, { verify: true, posixStat: false });
+      };
+      assert.isNotNull(rebuild("link", "symlink"));
+      assert.isNull(rebuild("a.txt", "file"));
     }),
   );
 });

@@ -403,9 +403,10 @@ export function restatIndex(
       return null;
     }
     // Git for Windows can recreate a symlink after recording it, and compares mtimes by the second.
-    view.setUint32(offset + 8, stat.mtimeSeconds);
-    view.setUint32(offset + 12, stat.mtimeNanoseconds);
-    if (options.posixStat || stat.kind !== "symlink") view.setUint32(offset + 36, stat.size);
+    if (options.posixStat || stat.kind === "symlink") {
+      view.setUint32(offset + 8, stat.mtimeSeconds);
+      view.setUint32(offset + 12, stat.mtimeNanoseconds);
+    }
     // Git for Windows records inode 0 and the creation time where Node reports the file ID and the
     // change time. Its own values stay right, because a rename changes none of them.
     if (!options.posixStat) continue;
@@ -415,6 +416,7 @@ export function restatIndex(
     view.setUint32(offset + 20, stat.ino);
     view.setUint32(offset + 28, stat.uid);
     view.setUint32(offset + 32, stat.gid);
+    view.setUint32(offset + 36, stat.size);
   }
   bytes.set(
     NodeCrypto.createHash("sha1")
