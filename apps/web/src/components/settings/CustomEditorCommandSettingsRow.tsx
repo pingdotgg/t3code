@@ -1,8 +1,8 @@
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import {
-  AuthProvidersManageScope,
   configuredCustomEditorCommand,
   normalizeCustomEditorCommand,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/editor";
 import { T, useGT } from "gt-react";
 import { useRef, useState } from "react";
 

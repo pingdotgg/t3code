@@ -1,10 +1,10 @@
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type {
-  ModelSelection,
   OrchestrationV2TurnItemStatus,
   OrchestrationV2ThreadShell,
-  OrchestrationProjectShell,
-  ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
@@ -102,8 +102,14 @@ export function resolveSubagentMetadata(
   resolve: M = mSource,
 ) {
   const model = input.model?.trim() || input.modelSelection?.model.trim();
+  // A reported ID outside the catalog (e.g. one encoding the effort) can still have a catalog selection.
   const slug = input.provider
-    ? resolveSelectableModel(input.provider.driver, model, input.provider.models)
+    ? (resolveSelectableModel(input.provider.driver, model, input.provider.models) ??
+      resolveSelectableModel(
+        input.provider.driver,
+        input.modelSelection?.model,
+        input.provider.models,
+      ))
     : model;
   const catalogModel = input.provider?.models.find((candidate) => candidate.slug === slug);
   const reportedLabel = catalogModel
@@ -203,7 +209,11 @@ function markdownText(markdown: string): string {
   if (!/[[#*`_-]/.test(markdown)) return markdown;
   return (
     markdown
-      .replace(/!?\[([^\]]+)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g, "$1")
+      // Brackets that are no link are matched and kept whole: retrying from each `[` is quadratic.
+      .replace(
+        /!?\[([^\]]+)(?:$|\](\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\))?)/g,
+        (match, label: string, destination?: string) => (destination === undefined ? match : label),
+      )
       .replace(/^[ \t]*[-*][ \t]+/gm, "")
       .replace(/^[ \t]{0,3}#{1,6}[ \t]+(?=\S)/gm, "")
       // Odd parts are code spans, where `*` and `_` are literal.
