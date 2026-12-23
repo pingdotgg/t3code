@@ -372,6 +372,7 @@ export function ProviderModelsSection({
               type="button"
               size="xs"
               variant="ghost-muted"
+              disabled={!canWritePreferences}
               onClick={() => {
                 setHeldPlacements(new Map());
                 onHiddenModelsChange(

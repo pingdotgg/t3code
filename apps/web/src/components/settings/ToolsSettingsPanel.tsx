@@ -5,7 +5,7 @@ import {
   type AgentMcpServerSource,
   type McpServerConfig,
 } from "@t3tools/contracts/agentTools";
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { AuthProvidersManageScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import type { McpGatewayServer } from "@t3tools/contracts/provider";
@@ -28,7 +28,7 @@ import { cn } from "../../lib/utils";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
-import { useEnvironmentScope } from "../../state/session";
+import { useEnvironmentScope, useEnvironmentScopeDenied } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { mcpFailuresByEnvironmentAtom } from "../../state/presentation";
 import { McpSessionSignIn } from "../chat/McpSignInAction";
@@ -116,7 +116,7 @@ export function ToolsSettingsPanel() {
 function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
   const m = useMessages();
-  const { scope, groups } = useSettingsScope();
+  const { scope, groups, connectedEnvironments } = useSettingsScope();
   const navigate = useNavigate();
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   // Changing servers and reading other agents' configs both need the providers permission.
@@ -156,13 +156,16 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
       if (config.transport.type === "http") setSignInNext(name);
     },
   });
-  const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const maySaveSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const canWriteSettings = maySaveSettings && connectedEnvironments.length > 0;
+  const writeDenied = useEnvironmentScopeDenied(environmentId, AuthSettingsWriteScope);
+  const manageDenied = useEnvironmentScopeDenied(environmentId, AuthProvidersManageScope);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
   const canChange = canManage && canWriteSettings && settings !== null;
   // The environment's servers are environment-wide, like the other settings a project can't change.
   const canEdit = canChange && !projectScoped;
   const writeDisabledReason =
-    canManage && !canWriteSettings
+    canManage && !maySaveSettings
       ? gt`This connection lacks permission to change settings on the selected environment.`
       : undefined;
   const editDisabledReason =
@@ -234,9 +237,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
                       <EditControl
                         lockedReason={locked}
                         disabledReason={
-                          definedBy === "project" && canWriteSettings
-                            ? undefined
-                            : editDisabledReason
+                          definedBy === "project" ? writeDisabledReason : editDisabledReason
                         }
                       >
                         <RemoveMcpServer
@@ -379,7 +380,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
           </div>
         </FoldedSettingsSection>
       ) : null}
-      {servers.dialog}
+      {writeDenied || manageDenied ? null : servers.dialog}
     </SettingsPageContainer>
   );
 }
@@ -953,16 +954,20 @@ function ServerAddressText({ summary }: { readonly summary: string }) {
 /** Wraps an unavailable edit control so hover and keyboard focus still explain why it is off. */
 function EditControl({
   lockedReason,
-  disabledReason,
+  disabledReason: deniedReason,
   children,
 }: {
   readonly lockedReason: string | undefined;
   readonly disabledReason: string | undefined;
   readonly children: ReactNode;
 }) {
+  const gt = useGT();
+  const dropped = useSettingsScope().connectedEnvironments.length === 0;
   if (lockedReason !== undefined) {
     return <ManagedControl reason={lockedReason}>{children}</ManagedControl>;
   }
+  const disabledReason =
+    deniedReason ?? (dropped ? gt`The environment is not connected.` : undefined);
   if (disabledReason === undefined) return children;
   return (
     <SharedTooltipTrigger

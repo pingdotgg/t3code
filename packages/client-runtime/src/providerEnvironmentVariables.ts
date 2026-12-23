@@ -43,7 +43,7 @@ export function environmentRowBlocksPublish(row: EnvironmentDraftRow): boolean {
 
 // A reseed gives each variable the id of the next unclaimed row with its current name, so another
 // tab's edit neither remounts a row mid-typing nor hands its typed value to another variable.
-function toEnvironmentDraftRows(
+export function toEnvironmentDraftRows(
   environment: Environment,
   previousRows: ReadonlyArray<EnvironmentDraftRow> = [],
 ): ReadonlyArray<EnvironmentDraftRow> {

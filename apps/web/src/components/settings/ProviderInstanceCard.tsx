@@ -12,6 +12,7 @@ import {
   publishEnvironmentRows,
   reconcileEnvironmentDraft,
   seedEnvironmentDraft,
+  toEnvironmentDraftRows,
   withEnvironmentRowSecret,
 } from "@t3tools/client-runtime/provider-environment-variables";
 import {
@@ -83,6 +84,7 @@ import { SecretSourceInput, type SecretSource } from "./SecretSourceInput";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Switch } from "../ui/switch";
 import { ManagedControl, ManagedNotice } from "../ManagedPolicy";
+import { useEnvironmentConnected } from "../../state/environments";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import type {
@@ -298,12 +300,24 @@ export function ProviderEnvironmentSection(props: {
   readonly managed?: { readonly names: ReadonlySet<string>; readonly reason: string } | undefined;
   readonly secretSources?: ReadonlyArray<SecretSource>;
   readonly environmentId?: EnvironmentId | undefined;
+  /** The connection dropped. Boxes turn read-only, which keeps a half-typed one and its cursor. */
+  readonly dropped?: boolean;
 }) {
   const gt = useGT();
+  const dropped = props.dropped === true;
   const [storedDraft, setDraft] = useState(() => seedEnvironmentDraft(props.environment));
   const draft = reconcileEnvironmentDraft(storedDraft, props.environment);
   if (draft !== storedDraft) setDraft(draft);
   const rows = draft.rows;
+  const isStored = (row: EnvironmentDraftRow) => draft.seen.some(({ name }) => name === row.name);
+  const [wasDropped, setWasDropped] = useState(dropped);
+  if (dropped !== wasDropped) {
+    setWasDropped(dropped);
+    // A save cut off by the drop may never arrive: show the server's list, plus rows it lacks.
+    const stored = toEnvironmentDraftRows(draft.seen, rows);
+    const unsaved = rows.filter((row) => !isStored(row));
+    setDraft({ rows: [...stored, ...unsaved], seen: draft.seen, lastPublished: undefined });
+  }
   const setRows = (nextRows: ReadonlyArray<EnvironmentDraftRow>) =>
     setDraft({ ...draft, rows: nextRows });
 
@@ -341,9 +355,13 @@ export function ProviderEnvironmentSection(props: {
   return (
     <SettingsRow
       title={gt`Variables`}
-      description={gt`API keys, base URLs, and other per-instance CLI settings.`}
+      description={
+        dropped
+          ? gt`The environment is not connected.`
+          : gt`API keys, base URLs, and other per-instance CLI settings.`
+      }
       control={
-        <Button type="button" size="sm" variant="outline" onClick={addVariable}>
+        <Button type="button" size="sm" variant="outline" disabled={dropped} onClick={addVariable}>
           <PlusIcon className="size-3" />
           <T>Add variable</T>
         </Button>
@@ -370,11 +388,15 @@ export function ProviderEnvironmentSection(props: {
                 value={variable.name}
                 onCommit={(name) => updateVariable(variable.id, { name: name.trim() })}
                 disabled={variable.valueRedacted === true}
+                readOnly={dropped}
                 placeholder={ENVIRONMENT_VARIABLE_NAME_PLACEHOLDER}
                 spellCheck={false}
                 aria-label={gt`Environment variable name ${{ number: index + 1 }}`}
                 aria-invalid={
                   (variable.valueRedacted !== true && environmentRowBlocksPublish(variable)) ||
+                  (draft.lastPublished === undefined &&
+                    variable.name !== "" &&
+                    !isStored(variable)) ||
                   undefined
                 }
               />
@@ -384,6 +406,7 @@ export function ProviderEnvironmentSection(props: {
                 type="button"
                 size="icon-micro"
                 variant="ghost-destructive"
+                disabled={dropped}
                 onClick={() => removeVariable(variable.id)}
                 aria-label={gt`Remove environment variable ${{ name: variable.name || index + 1 }}`}
               >
@@ -398,7 +421,7 @@ export function ProviderEnvironmentSection(props: {
                       type="button"
                       size="icon-micro"
                       variant="ghost-muted"
-                      disabled={variable.valueRedacted === true}
+                      disabled={dropped || variable.valueRedacted === true}
                       onClick={() => {
                         const sensitive = !variable.sensitive;
                         updateVariable(variable.id, {
@@ -447,6 +470,7 @@ export function ProviderEnvironmentSection(props: {
                       context: "placeholder for an environment variable value",
                     })`value`}
                     configured={variable.valueRedacted === true}
+                    readOnly={dropped}
                     spellCheck={false}
                     aria-label={gt`Environment variable value ${{ number: index + 1 }}`}
                     sources={props.secretSources ?? []}
@@ -468,6 +492,7 @@ export function ProviderEnvironmentSection(props: {
                           : variable.value
                       }
                       onCommit={(value) => updateVariable(variable.id, { value })}
+                      readOnly={dropped}
                       autoComplete="off"
                       placeholder={gt({
                         context: "placeholder for an environment variable value",
@@ -736,6 +761,8 @@ export function ProviderInstanceCard({
   const displayName =
     instance.displayName?.trim() || driverOption?.label || String(instance.driver);
   const accentColor = normalizeProviderAccentColor(instance.accentColor);
+  const connected = useEnvironmentConnected(environmentId ?? null);
+  const dropped = environmentId !== undefined && !connected;
   const managedPolicy = useManagedPolicy(environmentId);
   const instanceLocks = managedInstanceLocks(managedPolicy, instance.driver, m);
   const managedDriverReason = managedProviderEnableDenial(managedPolicy, instance.driver);
@@ -1316,8 +1343,9 @@ export function ProviderInstanceCard({
         {instanceLocks?.wholeEnvironment ? (
           <ManagedNotice>{instanceLocks.reason}</ManagedNotice>
         ) : null}
-        <div className={instanceLocks?.wholeEnvironment ? "opacity-50" : undefined}>
+        <div className={instanceLocks?.wholeEnvironment || dropped ? "opacity-50" : undefined}>
           <ProviderEnvironmentSection
+            dropped={dropped}
             environment={genericEnvironment}
             onChange={updateGenericEnvironment}
             secretSources={secretSources}

@@ -18,7 +18,7 @@ import { type ServerProvider, resolveEnvironmentMachineKind } from "@t3tools/con
 import { resolveProviderInstanceEnabled, type UnifiedSettings } from "@t3tools/contracts/settings";
 import { useEnvironmentScope, readEnvironmentScope } from "../../state/session";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
+import { connectionStatusTitle, isConnectionDropped } from "@t3tools/client-runtime/connection";
 import {
   errorDisplayMessage,
   safeErrorLogAttributes,
@@ -76,6 +76,7 @@ import { ensureLocalApi } from "../../localApi";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { cn } from "../../lib/utils";
 import {
+  useEnvironmentConnected,
   useEnvironments,
   usePrimaryEnvironmentId,
   type EnvironmentPresentation,
@@ -505,7 +506,10 @@ function AccessGatedProviderSettings({
   readonly projectIds: readonly ProjectId[];
 }) {
   const access = classifyProviderEnvironmentAccess({
-    connectionPhase: environment.connection.phase,
+    // The settings scope hands over a dropped environment only to keep its open form.
+    connectionPhase: isConnectionDropped(environment.connection)
+      ? "connected"
+      : environment.connection.phase,
     hasServerConfig: environment.serverConfig !== null,
     operateAccess,
   });
@@ -553,6 +557,7 @@ export function EnvironmentProviderSettings({
   const gt = useGT();
   const registry = useContext(RegistryContext);
   const settings = useEnvironmentSettings(environmentId);
+  const connected = useEnvironmentConnected(environmentId);
   const managedPolicy = useManagedPolicy(environmentId);
   // A policy that allows no provider leaves nothing to add.
   const canAddProvider =
@@ -836,7 +841,7 @@ export function EnvironmentProviderSettings({
         mode={mode}
         selected={mode === "list" && selectedRow?.instanceId === row.instanceId}
         readOnly={readOnly}
-        canWriteSettings={canWriteSettings}
+        canWriteSettings={canWriteSettings && connected}
         liveProvider={serverProviders.find((candidate) => candidate.instanceId === row.instanceId)}
         isUpdateDispatching={updatingProviderInstanceIds.has(row.instanceId)}
         showProjectOverride={enablement.projectScoped}
@@ -895,7 +900,7 @@ export function EnvironmentProviderSettings({
                 <Button
                   size="xs"
                   variant="ghost-muted"
-                  disabled={isRefreshingProviders || !canRefreshProviders}
+                  disabled={isRefreshingProviders || !canRefreshProviders || !connected}
                   aria-busy={isRefreshingProviders}
                   onClick={() => void refreshProviders()}
                 >
@@ -1085,7 +1090,7 @@ export function EnvironmentProviderSettings({
             </div>
           }
         />
-        <CompactIdleThreadsRow />
+        {connected ? <CompactIdleThreadsRow /> : null}
       </SettingsSection>
 
       {isAddInstanceDialogOpen && !readOnly ? (

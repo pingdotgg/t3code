@@ -48,7 +48,14 @@ function ProviderCommandArguments({
     setDraft({ rows: nextRows, seen: draft.seen, lastPublished: next });
     const config =
       value !== null && typeof value === "object" ? { ...(value as Record<string, unknown>) } : {};
-    onChange({ ...config, commandArgs: next });
+    // Like the other fields, a failed save goes back to what the server has.
+    void onChange({ ...config, commandArgs: next })?.then((saved) => {
+      setDraft((now) =>
+        saved || now.lastPublished !== next
+          ? now
+          : seedRowsDraft(now.seen, (seen) => toCommandArgumentRows(seen, now.rows)),
+      );
+    });
   };
 
   return (
@@ -76,7 +83,8 @@ interface ProviderSettingsFormProps {
   readonly definition: SettingsFormDefinition;
   readonly value: unknown;
   readonly idPrefix: string;
-  readonly onChange: (nextConfig: Record<string, unknown> | undefined) => void;
+  /** Resolves to false when the config was not saved. */
+  readonly onChange: (nextConfig: Record<string, unknown> | undefined) => Promise<boolean> | void;
   /** Config keys an administrator's policy pins, shown inert with the reason. */
   readonly managed?: { readonly keys: ReadonlySet<string>; readonly reason: string } | undefined;
   /** Where the secret providers offered for `SettingsSecretValue` fields are configured. */

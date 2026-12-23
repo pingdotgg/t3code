@@ -1,11 +1,12 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T3_PROJECT_FILE_NAME, type T3ProjectFile } from "@t3tools/contracts/t3ProjectFile";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
+import { isConnectionDropped } from "@t3tools/client-runtime/connection";
 import { useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { useMessages } from "gt-react";
-import { createContext, type ReactNode, useContext } from "react";
+import { createContext, type ReactNode, useContext, useState } from "react";
 
 import { environmentCatalog } from "../../connection/catalog";
 import { type EnvironmentPresentation, useEnvironments } from "../../state/environments";
@@ -65,7 +66,11 @@ function useMemberProjectFiles(scope: ReturnType<typeof resolveSettingsScope>) {
   );
 }
 
-function useResolvedSettingsScope(rawSearch: SettingsScopeSearch, singleEnvironment: boolean) {
+function useResolvedSettingsScope(
+  requested: SettingsScopeSearch,
+  singleEnvironment: boolean,
+  formPage: string | undefined,
+) {
   const groups = useSettingsProjectGroups();
   const catalogEntries = useAtomValue(environmentCatalog.catalogValueAtom).entries;
   const { environments: orderedEnvironments } = useEnvironments();
@@ -82,6 +87,15 @@ function useResolvedSettingsScope(rawSearch: SettingsScopeSearch, singleEnvironm
       : orderedEnvironments;
   const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
   const m = useMessages();
+  // A form page keeps the environment it shows while that connection is dropped, so an open form
+  // survives. Lost access, another page or another target lets go of it until it connects again.
+  const [shown, setShown] = useState<string | null>(null);
+  const shownKey = (id: EnvironmentId) => JSON.stringify([formPage, requested, id]);
+  const dropped = availableEnvironments.find(
+    ({ environmentId, connection }) =>
+      shown === shownKey(environmentId) && isConnectionDropped(connection),
+  );
+  const rawSearch = dropped ? { ...requested, machine: dropped.environmentId } : requested;
   const search = singleEnvironment
     ? selectSingleEnvironmentScope(
         rawSearch,
@@ -98,6 +112,10 @@ function useResolvedSettingsScope(rawSearch: SettingsScopeSearch, singleEnvironm
     availableEnvironments,
     localEnvironmentId,
   );
+  const environment =
+    selected.environment ?? selected.environments.find((entry) => entry === dropped) ?? null;
+  const nextShown = formPage && environment ? shownKey(environment.environmentId) : null;
+  if (nextShown !== shown) setShown(nextShown);
   const targets = resolveScopedSettingsTargets(
     scope,
     applyPendingScopedWrites(selected.connectedEnvironments, pendingWrites),
@@ -107,7 +125,7 @@ function useResolvedSettingsScope(rawSearch: SettingsScopeSearch, singleEnvironm
     targets.find((candidate) => candidate.environmentId === selected.environment?.environmentId) ??
     targets[0] ??
     null;
-  return { scope, groups, search, ...selected, targets, target };
+  return { scope, groups, search, ...selected, environment, targets, target };
 }
 
 const SettingsScopeContext = createContext<
@@ -125,16 +143,19 @@ export function SettingsScopeProvider({
   onChange,
   children,
   singleEnvironment = false,
+  formPage,
   deviceOnly = false,
 }: {
   singleEnvironment?: boolean;
+  /** Path of a page whose open form must survive a dropped connection. */
+  formPage?: string | undefined;
   /** The page hides the scope picker, so its client settings save for this device. */
   deviceOnly?: boolean;
   search: SettingsScopeSearch;
   onChange: (next: SettingsScopeSearch) => void;
   children: ReactNode;
 }) {
-  const resolved = useResolvedSettingsScope(search, singleEnvironment);
+  const resolved = useResolvedSettingsScope(search, singleEnvironment, formPage);
   const value = { ...resolved, singleEnvironment, deviceOnly, selectScope: onChange };
   return <SettingsScopeContext value={value}>{children}</SettingsScopeContext>;
 }

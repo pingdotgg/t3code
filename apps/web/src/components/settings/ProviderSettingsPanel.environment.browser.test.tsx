@@ -125,6 +125,10 @@ vi.mock(import("../../state/session"), async (original) => {
     readEnvironmentScope: scope as never,
   };
 });
+vi.mock(import("../../state/environments"), async (original) => ({
+  ...(await original()),
+  useEnvironmentConnected: () => true,
+}));
 vi.mock(import("../../state/entities"), async (original) => ({
   ...(await original()),
   useProjects: (() => []) as never,

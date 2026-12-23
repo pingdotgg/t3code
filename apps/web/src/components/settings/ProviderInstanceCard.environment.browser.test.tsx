@@ -54,6 +54,42 @@ describe("ProviderEnvironmentSection saved secrets", () => {
   });
 });
 
+describe("ProviderEnvironmentSection dropped connection", () => {
+  it("keeps a half-typed value and undoes a save that never arrived", async () => {
+    const onChange = vi.fn();
+    const section = (dropped: boolean) => (
+      <ProviderEnvironmentSection
+        environment={[
+          { name: "REGION", value: "one", sensitive: false },
+          { name: "STAGE", value: "beta", sensitive: false },
+        ]}
+        onChange={onChange}
+        dropped={dropped}
+      />
+    );
+    await using screen = await render(section(false));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Remove environment variable STAGE" }),
+    );
+    const value = screen.getByLabelText("Environment variable value 1");
+    await userEvent.type(value, "-half");
+    await screen.rerender(section(true));
+    await expect.element(value).toHaveFocus();
+    await userEvent.tab();
+    await screen.rerender(section(false));
+    await expect.element(value).toHaveValue("one-half");
+    await expect.element(screen.getByLabelText("Environment variable value 2")).toHaveValue("beta");
+    expect(onChange).toHaveBeenCalledTimes(1);
+
+    await userEvent.type(value, "-done");
+    await userEvent.tab();
+    expect(onChange).toHaveBeenLastCalledWith([
+      { name: "REGION", value: "one-half-done", sensitive: false, valueRedacted: false },
+      { name: "STAGE", value: "beta", sensitive: false },
+    ]);
+  });
+});
+
 describe("ProviderEnvironmentSection external settings writes", () => {
   it("does not duplicate a redacted published row on the sibling reseed", async () => {
     const onChange = vi.fn();

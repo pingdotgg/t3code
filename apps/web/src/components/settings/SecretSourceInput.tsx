@@ -250,6 +250,7 @@ export function SecretSourceInput({
         value={provider}
         sources={sources}
         label={label}
+        disabled={input.readOnly === true}
         onValueChange={(next) => {
           setRejectedReference(null);
           if (next === null) {
@@ -297,6 +298,7 @@ export function SecretSourceInput({
               onValidityChange?.(true);
               onSecretChange(decoded.value);
             }}
+            readOnly={input.readOnly}
             autoComplete="off"
             placeholder={definition?.referencePlaceholder}
             spellCheck={false}
@@ -319,7 +321,7 @@ export function SecretSourceInput({
               environmentId={environmentId}
               secret={secret}
               label={gt`Check ${{ label }}`}
-              disabled={input.disabled}
+              disabled={input.disabled || input.readOnly}
             />
           ) : null}
         </div>

@@ -96,6 +96,12 @@ export function presentConnectionState(
   }
 }
 
+/** Lost to a restart or the network, not refused by the host or closed by the user. */
+export function isConnectionDropped(connection: EnvironmentConnectionPresentation): boolean {
+  if (connection.awaitingApproval || connection.signInMissing) return false;
+  return ["connecting", "reconnecting", "offline"].includes(connection.phase);
+}
+
 /** The connection's error in the active language, or null when it has none. */
 export function connectionErrorText(
   connection: Pick<EnvironmentConnectionPresentation, "error" | "i18nError">,

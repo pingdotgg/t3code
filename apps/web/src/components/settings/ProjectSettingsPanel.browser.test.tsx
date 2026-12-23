@@ -73,7 +73,7 @@ vi.mock(import("../../state/assets"), async (original) => ({
 }));
 vi.mock(import("~/state/environments"), async (original) => ({
   ...(await original()),
-  useEnvironments: (() => ({ environments })) as never,
+  useEnvironments: (() => ({ environments: [...environments] })) as never,
   readEnvironment: ((id: EnvironmentId) =>
     environments.find((environment) => environment.environmentId === id) ?? null) as never,
   usePrimaryEnvironmentId: () => primaryId,
@@ -151,7 +151,7 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
 import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
 import { ProjectsSettings } from "./ProjectsSettings";
-import { SettingsScopeProvider } from "./SettingsScopeContext";
+import { SettingsScopeProvider, useSettingsScope } from "./SettingsScopeContext";
 import { validateSettingsScopeSearch, type SettingsScopeSearch } from "./settingsScope";
 import { retainSettingsScope, validateSettingsRouteSearch } from "./settingsScopeNavigation";
 
@@ -535,6 +535,36 @@ describe("project settings permissions", () => {
 });
 
 describe("project settings scope", () => {
+  it("keeps a form page on its machine while the connection is dropped, not once it is refused", async () => {
+    setup();
+    const ShownMachine = () => useSettingsScope().environment?.environmentId ?? "none";
+    const formPage = () => (
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <SettingsScopeProvider
+          search={{}}
+          singleEnvironment
+          formPage="/settings/tools"
+          onChange={() => {}}
+        >
+          <ShownMachine />
+        </SettingsScopeProvider>
+      </RegistryContext.Provider>
+    );
+    await using screen = await render(formPage());
+    const shownWhile = async (phase: string) => {
+      environments[0]!.connection = { phase };
+      await screen.rerender(formPage());
+      return screen.container.textContent;
+    };
+
+    expect(await shownWhile("connected")).toBe(primaryId);
+    expect(await shownWhile("reconnecting")).toBe(primaryId);
+    expect(await shownWhile("error")).toBe(remoteId);
+    // A refused connection also reads as reconnecting on each retry.
+    expect(await shownWhile("reconnecting")).toBe(remoteId);
+    expect(await shownWhile("connected")).toBe(primaryId);
+  });
+
   it("lists only the selected environment's projects and keeps it when one is opened", async () => {
     setup();
     const [primaryProject, remoteProject] = state.projects;

@@ -50,7 +50,7 @@ function RestoreDeviceDefaultsButton({ onRestored }: { onRestored: () => void })
 }
 
 function SettingsScopeBoundary({ pathname, children }: { pathname: string; children: ReactNode }) {
-  const { scope, connectedEnvironments, configPending } = useSettingsScope();
+  const { scope, environment, connectedEnvironments, configPending } = useSettingsScope();
   const { environments } = useEnvironments();
   const gt = useGT();
   const m = useMessages();
@@ -131,14 +131,14 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
         <p className="text-sm text-muted-foreground">{scope.message}</p>
       </SettingsPageContainer>
     );
-  if (scope.kind === "environment" && configPending) {
+  if (scope.kind === "environment" && configPending && environment === null) {
     return (
       <SettingsPageContainer>
         <SettingsLoadingNotice />
       </SettingsPageContainer>
     );
   }
-  if (scope.kind === "environment" && connectedEnvironments.length === 0) {
+  if (scope.kind === "environment" && environment === null) {
     return (
       <SettingsPageContainer>
         <p className="text-sm text-muted-foreground">
@@ -149,7 +149,19 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
       </SettingsPageContainer>
     );
   }
-  return children;
+  // Below the page, so nothing moves under the pointer when the connection drops or returns.
+  return (
+    <>
+      {children}
+      {environment !== null && connectedEnvironments.length === 0 ? (
+        <p role="status" className="border-t px-6 py-2 text-sm text-muted-foreground">
+          <T>
+            Reconnect <Var>{environment.label}</Var> to change its settings.
+          </T>
+        </p>
+      ) : null}
+    </>
+  );
 }
 
 function SettingsContentLayout() {
@@ -205,6 +217,9 @@ function SettingsRouteLayout() {
         pathname === "/settings/providers" ||
         pathname === "/settings/secrets" ||
         pathname === "/settings/tools"
+      }
+      formPage={
+        pathname === "/settings/providers" || pathname === "/settings/tools" ? pathname : undefined
       }
       deviceOnly={SETTINGS_DEVICE_ONLY_PATHS.has(pathname)}
       onChange={(next) => {

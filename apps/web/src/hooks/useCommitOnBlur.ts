@@ -1,4 +1,4 @@
-import { type ChangeEvent, type KeyboardEvent, useRef, useState } from "react";
+import { type ChangeEvent, type FocusEvent, type KeyboardEvent, useRef, useState } from "react";
 
 export function useCommitOnBlur(
   value: string,
@@ -7,6 +7,8 @@ export function useCommitOnBlur(
 ) {
   const [draft, setDraft] = useState<string | null>(null);
   const valueOnFocus = useRef(value);
+  // Left while read-only: neither saved nor dropped, so it is marked until someone returns to it.
+  const [unfinished, setUnfinished] = useState(false);
 
   return {
     value: draft ?? value,
@@ -16,10 +18,15 @@ export function useCommitOnBlur(
     },
     onFocus: () => {
       valueOnFocus.current = value;
-      setDraft(value);
+      setDraft(draft ?? value);
+      setUnfinished(false);
     },
-    onBlur: () => {
+    onBlur: (event: FocusEvent<HTMLInputElement>) => {
       const next = draft ?? value;
+      if (event.target.readOnly && next !== valueOnFocus.current && next !== value) {
+        setUnfinished(true);
+        return;
+      }
       setDraft(null);
       if (next !== valueOnFocus.current && next !== value) {
         onCommit(next);
@@ -32,5 +39,6 @@ export function useCommitOnBlur(
         (event.target as HTMLInputElement).blur();
       }
     },
+    ...(unfinished && draft !== value ? { "aria-invalid": true } : {}),
   };
 }
