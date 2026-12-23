@@ -1,4 +1,7 @@
-import { fileAttachmentTooLargeMessage } from "@t3tools/client-runtime/state/attachments";
+import {
+  awaitFileUploadLimit,
+  fileAttachmentTooLargeMessage,
+} from "@t3tools/client-runtime/state/attachments";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   isProviderSendTurnSupportedImageMimeType,
@@ -11,9 +14,11 @@ import {
 } from "@t3tools/contracts";
 import type { AttachmentUploadStatus } from "@t3tools/client-runtime/state/attachment-uploads";
 import * as Schema from "effect/Schema";
+import type { Atom } from "effect/reactivity";
 import type { ImagePickerResult } from "expo-image-picker";
 import type { DocumentPickerResult } from "expo-document-picker";
 import { getMessages, msg } from "gt-react-native";
+import { appAtomRegistry } from "../state/atom-registry";
 import { estimateBase64ByteSize } from "./base64";
 import {
   COMPOSER_ATTACHMENT_DIRECTORY,
@@ -379,13 +384,19 @@ export async function removeDocumentPickerCacheFiles(uris: ReadonlyArray<string>
   }
 }
 
-/** The route, and its limit with it, can change while a picker is open. */
-export type LimitForArrival = (largestBytes: number) => Promise<number | undefined>;
+/** Reads sizes from disk: the camera and some pickers report none, and a large file must wait. */
+async function limitForPicked(
+  assets: ReadonlyArray<{ readonly uri: string }>,
+  limitAtom: Atom.Atom<number | null> | undefined,
+) {
+  const { File } = await import("expo-file-system");
+  const files = assets.map(({ uri }) => ({ sizeBytes: new File(uri).size ?? 0 }));
+  return limitAtom && awaitFileUploadLimit(appAtomRegistry, limitAtom, files);
+}
 
 export async function pickComposerFiles(input: {
   readonly existingCount: number;
-  readonly maxBytes?: number;
-  readonly limitForArrival?: LimitForArrival;
+  readonly limitAtom?: Atom.Atom<number | null>;
   readonly acceptSelection?: () => boolean;
   readonly resizeImages?: boolean;
 }): Promise<{
@@ -427,11 +438,8 @@ export async function pickComposerFiles(input: {
       return { files: [], error: null };
     }
 
-    const largestBytes = Math.max(...result.assets.map((asset) => asset.size ?? 0));
     const maxBytes =
-      (await input.limitForArrival?.(largestBytes)) ??
-      input.maxBytes ??
-      PROVIDER_SEND_TURN_MAX_FILE_BYTES;
+      (await limitForPicked(result.assets, input.limitAtom)) ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES;
     const attachments: DraftComposerAttachment[] = [];
     let error: string | null = null;
     let exceededAttachmentLimit = false;
@@ -539,8 +547,7 @@ export async function pickComposerImages(input: {
 export async function pickComposerMedia(input: {
   readonly source?: ComposerMediaSource;
   readonly existingCount: number;
-  readonly maxVideoBytes?: number;
-  readonly limitForArrival?: LimitForArrival;
+  readonly limitAtom?: Atom.Atom<number | null>;
   readonly acceptSelection?: () => boolean;
   readonly resizeImages?: boolean;
 }): Promise<{
@@ -564,11 +571,11 @@ export async function pickComposerMedia(input: {
   let result: ImagePickerResult | null;
   try {
     if (source !== "library") {
-      result = await source.captureMedia(input.maxVideoBytes ?? 0);
+      result = await source.captureMedia((await limitForPicked([], input.limitAtom)) ?? 0);
     } else {
       const imagePicker = await loadImagePicker();
       result = await imagePicker.launchImageLibraryAsync({
-        mediaTypes: input.maxVideoBytes === undefined ? ["images"] : ["images", "videos"],
+        mediaTypes: input.limitAtom === undefined ? ["images"] : ["images", "videos"],
         allowsMultipleSelection: true,
         selectionLimit: remainingSlots,
         // Base64 makes iOS decode all full-size photos and stalls JS with large strings; read bytes only as needed.
@@ -592,13 +599,10 @@ export async function pickComposerMedia(input: {
   if (!result || result.canceled) return { attachments: [], error: null };
   try {
     if (input.acceptSelection?.() === false) return { attachments: [], error: null };
-    const videoBytes = result.assets.map(({ type, fileSize }) =>
-      type === "video" ? (fileSize ?? 0) : 0,
-    );
     return await prepareComposerMedia(
       result.assets,
       remainingSlots,
-      (await input.limitForArrival?.(Math.max(...videoBytes))) ?? input.maxVideoBytes,
+      await limitForPicked(result.assets, input.limitAtom),
       input.resizeImages,
     );
   } finally {

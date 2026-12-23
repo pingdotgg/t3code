@@ -1,15 +1,13 @@
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import {
-  awaitUploadRoute,
-  fileAttachmentTooLargeMessage,
+  fileUploadRefusal,
   isAssetAttachmentNotFoundFailure,
   runAttachmentUploadCycle,
   verifyPersistedAttachmentUpload,
 } from "@t3tools/client-runtime/state/attachments";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { getMessages, msg } from "gt-react-native";
-import type { MessageResolver } from "../i18n/messages";
 import { translatableDetail, translatableError } from "@t3tools/client-runtime/errors";
 import type {
   ChatFileAttachment,
@@ -306,44 +304,6 @@ function requireUploadAccess(environmentId: EnvironmentId): void {
   }
 }
 
-/** The largest file the environment takes over its route right now. */
-function readMaxFileUploadBytes(environmentId: EnvironmentId): number | undefined {
-  return appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId))?.environment
-    .capabilities.fileAttachments?.maxUploadBytes;
-}
-
-/** The limit for files that just arrived from a picker or another app. */
-export async function uploadLimitForArrival(
-  environmentId: EnvironmentId,
-  largestBytes: number,
-): Promise<number | undefined> {
-  await awaitUploadRoute(
-    appAtomRegistry,
-    environmentSession.initialConfigValueAtom(environmentId),
-    largestBytes,
-  );
-  return readMaxFileUploadBytes(environmentId);
-}
-
-/**
- * Why a send must not go out: a file attached on a direct route can exceed the limit of the
- * route in use now. Between routes there is no limit to judge by, so nothing is refused.
- */
-export function attachmentRouteRefusal(
-  environmentId: EnvironmentId,
-  attachments: ReadonlyArray<DraftComposerAttachment>,
-  resolve: MessageResolver,
-): string | null {
-  const maxBytes = readMaxFileUploadBytes(environmentId);
-  if (maxBytes === undefined) return null;
-  const session = appAtomRegistry.get(environmentSession.initialConfigValueAtom(environmentId));
-  if (session === null) return null;
-  const oversized = attachments.find(
-    ({ type, sizeBytes }) => type === "file" && sizeBytes > maxBytes,
-  );
-  return oversized ? fileAttachmentTooLargeMessage(oversized.name, maxBytes, resolve) : null;
-}
-
 /**
  * Uploads one attachment and returns its uploaded id, reusing an earlier upload the server
  * still has. Interrupting it aborts the native transfer and deletes the pending upload it minted;
@@ -476,8 +436,9 @@ export const prepareTurnAttachments = Effect.fn("prepareTurnAttachments")(functi
   });
   const refuseOversized = Effect.gen(function* () {
     const resolve = yield* Effect.promise(() => getMessages());
-    const refusal = attachmentRouteRefusal(environmentId, input.attachments, resolve);
-    if (refusal !== null) return yield* attachmentUploadError(new Error(refusal));
+    const limit = appAtomRegistry.get(serverEnvironment.fileUploadLimitAtom(environmentId));
+    const refusal = fileUploadRefusal(limit, files, resolve);
+    if (refusal !== null) return yield* attachmentUploadError(refusal);
   });
   yield* refuseOversized;
   const upload = (

@@ -678,7 +678,7 @@ const deliveryInputsAtom = Atom.make((get) => {
   for (const { environmentId } of connectedEnvironments) {
     // Between routes the upload limit is the smallest one, which would refuse a large file.
     if (
-      get(environmentSession.initialConfigValueAtom(environmentId)) !== null &&
+      get(serverEnvironment.fileUploadLimitAtom(environmentId)) !== null &&
       sessionHasScope(
         get(environmentSession.sessionStateAtom(environmentId)),
         AuthOrchestrationOperateScope,

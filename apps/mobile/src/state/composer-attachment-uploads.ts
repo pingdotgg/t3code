@@ -24,7 +24,7 @@ import {
 } from "../lib/composerAttachmentUploadQueue";
 import { appAtomRegistry } from "./atom-registry";
 import { assetEnvironment } from "./assets";
-import { environmentServerConfigsAtom } from "./server";
+import { environmentServerConfigsAtom, serverEnvironment } from "./server";
 import {
   flattenQueuedThreadMessages,
   threadOutboxManager,
@@ -185,7 +185,7 @@ const composerAttachmentUploadRequestsAtom = Atom.make((get) => {
   const connected = environments.filter(
     ({ environmentId, connectionState }) =>
       connectionState === "connected" &&
-      get(environmentSession.initialConfigValueAtom(environmentId)) !== null,
+      get(serverEnvironment.fileUploadLimitAtom(environmentId)) !== null,
   );
   const operableEnvironmentIds = new Set<EnvironmentId>();
   for (const { environmentId } of connected) {
@@ -201,10 +201,7 @@ const composerAttachmentUploadRequestsAtom = Atom.make((get) => {
   // A switched off environment is "available" and stops its uploads.
   const disconnected = new Set(
     environments
-      .filter(
-        (environment) =>
-          environment.connectionState !== "available" && !connected.includes(environment),
-      )
+      .filter((env) => env.connectionState !== "available" && !connected.includes(env))
       .map((environment) => environment.environmentId),
   );
   const requests = composerAttachmentUploadRequests({

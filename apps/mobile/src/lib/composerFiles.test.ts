@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 import type { ImagePickerAsset } from "expo-image-picker";
 
 // Bytes of image files the tests create, so stored attachments can be read back and measured.
@@ -296,7 +297,7 @@ describe("composer file attachments", () => {
       const result = await pickComposerMedia({
         existingCount: 0,
         source: { captureMedia: mocks.pickMedia },
-        maxVideoBytes: 25 * 1024 * 1024,
+        limitAtom: Atom.make(25 * 1024 * 1024),
       });
 
       expect(mocks.pickMedia).toHaveBeenCalledWith(25 * 1024 * 1024);
@@ -313,7 +314,7 @@ describe("composer file attachments", () => {
         uri.endsWith("clip.mov") ? video.fileSize : 3,
       );
 
-      const result = await pickComposerMedia({ existingCount: 0, maxVideoBytes: 50 * 1024 * 1024 });
+      const result = await pickComposerMedia({ existingCount: 0, limitAtom: Atom.make(5e7) });
 
       expect(mocks.pickMedia).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -359,7 +360,7 @@ describe("composer file attachments", () => {
         });
         mocks.size.mockImplementation((uri: string) => (uri.endsWith("clip.mov") ? stored : 3));
 
-        const result = await pickComposerMedia({ existingCount: 0, maxVideoBytes: limit });
+        const result = await pickComposerMedia({ existingCount: 0, limitAtom: Atom.make(limit) });
 
         expect(result).toEqual({
           attachments: [expect.objectContaining({ type: "image" })],
@@ -460,7 +461,7 @@ describe("composer file attachments", () => {
 
         const result = await pickComposerFiles({
           existingCount: 0,
-          maxBytes: size > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES ? size : 1024,
+          limitAtom: Atom.make(size > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES ? size : 1024),
         });
 
         expect(result.error).toBeNull();
@@ -662,7 +663,8 @@ describe("composer file attachments", () => {
       ],
     });
 
-    await expect(pickComposerFiles({ existingCount: 0, maxBytes: 1024 * 1024 })).resolves.toEqual({
+    const limitAtom = Atom.make(1024 * 1024);
+    await expect(pickComposerFiles({ existingCount: 0, limitAtom })).resolves.toEqual({
       files: [],
       error: "'archive.zip' exceeds the 1 MB attachment limit.",
     });

@@ -1,10 +1,10 @@
 import {
   pickComposerFiles,
   pickComposerMedia,
-  type LimitForArrival,
   type ComposerMediaSource,
   type DraftComposerAttachment,
 } from "../lib/composerImages";
+import type { Atom } from "effect/reactivity";
 import { startComposerDraftOperation } from "./composerDraftOperations";
 import { changeQuestionAttachmentPreparation } from "./question-attachments";
 import {
@@ -101,8 +101,7 @@ export async function pickQuestionAttachments(
   input: QuestionAttachmentScope & {
     readonly key: string;
     readonly kind: ComposerMediaSource | "files";
-    readonly maxUploadBytes?: number | undefined;
-    readonly limitForArrival?: LimitForArrival;
+    readonly limitAtom?: Atom.Atom<number | null> | undefined;
     readonly resizeImages?: boolean;
   },
 ): Promise<{ error: string | null; rejected: number }> {
@@ -114,16 +113,14 @@ export async function pickQuestionAttachments(
       input.kind === "files"
         ? await pickComposerFiles({
             existingCount,
-            maxBytes: input.maxUploadBytes,
-            limitForArrival: input.limitForArrival,
+            limitAtom: input.limitAtom,
             acceptSelection,
             resizeImages: input.resizeImages,
           })
         : await pickComposerMedia({
             existingCount,
             source: input.kind,
-            maxVideoBytes: input.maxUploadBytes,
-            limitForArrival: input.limitForArrival,
+            limitAtom: input.limitAtom,
             acceptSelection,
             resizeImages: input.resizeImages,
           });

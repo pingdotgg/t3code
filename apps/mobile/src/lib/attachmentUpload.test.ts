@@ -15,7 +15,6 @@ const mocks = vi.hoisted(() => ({
   executeAtomQuery: vi.fn(),
   removeUpload: Symbol("remove-upload"),
   preparedConnection: Symbol("prepared-connection"),
-  serverConfig: Symbol("server-config"),
   runAtomCommand: vi.fn(),
   readAtom: vi.fn(),
   upload: vi.fn(),
@@ -50,9 +49,7 @@ vi.mock("@t3tools/client-runtime/state/runtime", async () => {
 });
 
 vi.mock("../state/atom-registry", () => ({
-  appAtomRegistry: {
-    get: (atom: unknown) => (atom === mocks.serverConfig ? null : mocks.readAtom(atom)),
-  },
+  appAtomRegistry: { get: mocks.readAtom },
 }));
 
 vi.mock("./composerAttachmentPreviewRetention", () => ({
@@ -79,10 +76,7 @@ vi.mock("../state/attachments", async () => {
   };
 });
 
-vi.mock("../state/server", () => ({
-  serverEnvironment: { configValueAtom: () => mocks.serverConfig },
-}));
-
+vi.mock("../state/server", () => ({ serverEnvironment: { fileUploadLimitAtom: () => null } }));
 vi.mock("../state/session", () => ({
   readEnvironmentScope: () => mocks.canOperate,
   environmentSession: {

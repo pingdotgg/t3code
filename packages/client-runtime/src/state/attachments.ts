@@ -6,7 +6,6 @@ import {
   type AttachmentCreateUploadUrlResult,
   type AttachmentDeleteInput,
   type EnvironmentId,
-  type ServerConfig,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -14,6 +13,7 @@ import * as Exit from "effect/Exit";
 import { GENERIC_MIME_TYPES, imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { AtomRegistry, type AsyncResult, type Atom } from "effect/reactivity";
 
@@ -238,23 +238,39 @@ export function directFileAttachmentUploadBytes(
 }
 
 /**
- * Android drops the socket while a picker or another app covers this one. A file over the usual
- * cap waits a moment for the route to come back, because only the route says if it may be attached.
+ * The limit for files that just arrived. Android drops the socket while another app covers this one,
+ * so a large file waits for the route. Without one in time it is kept: sending checks again.
  */
-export async function awaitUploadRoute(
+export async function awaitFileUploadLimit(
   registry: AtomRegistry.AtomRegistry,
-  /** `initialConfigValueAtom`: null until a connection is live. */
-  sessionConfigAtom: Atom.Atom<ServerConfig | null>,
-  largestBytes: number,
-): Promise<void> {
-  if (largestBytes <= PROVIDER_SEND_TURN_MAX_FILE_BYTES) return;
-  await Effect.runPromise(
-    AtomRegistry.toStream(registry, sessionConfigAtom).pipe(
-      Stream.filter((config) => config !== null),
+  limitAtom: Atom.Atom<number | null>,
+  files: ReadonlyArray<{ readonly sizeBytes: number }>,
+  signal?: AbortSignal,
+): Promise<number> {
+  if (files.every(({ sizeBytes }) => sizeBytes <= PROVIDER_SEND_TURN_MAX_FILE_BYTES)) {
+    return registry.get(limitAtom) ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES;
+  }
+  const limit = await Effect.runPromise(
+    AtomRegistry.toStream(registry, limitAtom).pipe(
+      Stream.filter((limit) => limit !== null),
       Stream.runHead,
       Effect.timeoutOption("10 seconds"),
     ),
+    { signal },
   );
+  return Option.getOrElse(Option.flatten(limit), () => PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES);
+}
+
+/** Why `files` must not be sent now: too large for the route, or no route yet to judge them by. */
+export function fileUploadRefusal(
+  limit: number | null,
+  files: ReadonlyArray<{ readonly name: string; readonly sizeBytes: number }>,
+  resolve: M,
+): Error | null {
+  const large = files.find((file) => file.sizeBytes > (limit ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES));
+  if (large === undefined) return null;
+  if (limit === null) return notConnected();
+  return new Error(fileAttachmentTooLargeMessage(large.name, limit, resolve));
 }
 
 const megabyteFormats = new Map<string | undefined, Intl.NumberFormat>();

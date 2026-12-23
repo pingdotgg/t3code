@@ -76,10 +76,7 @@ vi.mock("./session", async () => {
   const sessionHasScope = (granted: boolean, scope: string) =>
     granted && scope === AuthOrchestrationOperateScope;
   return {
-    environmentSession: {
-      sessionStateAtom,
-      initialConfigValueAtom: Atom.family((_id: string) => Atom.make({})),
-    },
+    environmentSession: { sessionStateAtom },
     sessionHasScope,
     readEnvironmentScope: (environmentId: string, scope: string) =>
       sessionHasScope(appAtomRegistry.get(sessionStateAtom(environmentId)), scope),
@@ -100,7 +97,10 @@ vi.mock("./workspace", async () => {
 vi.mock("./server", async () => {
   const { Atom } = await import("effect/reactivity");
   return {
-    serverEnvironment: { configValueAtom: Atom.family((_id: string) => Atom.make(state.config)) },
+    serverEnvironment: {
+      configValueAtom: Atom.family((_id: string) => Atom.make(state.config)),
+      fileUploadLimitAtom: Atom.family((_id: string) => Atom.make(1024)),
+    },
     environmentServerConfigsAtom: Atom.make(new Map([["secondary", state.config]])),
   };
 });

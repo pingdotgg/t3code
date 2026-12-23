@@ -9,7 +9,6 @@ import {
   convertPastedImagesToAttachments,
   type ComposerMediaSource,
 } from "../../lib/composerImages";
-import { uploadLimitForArrival } from "../../lib/attachmentUpload";
 import { loadResizeImageAttachments } from "../../state/preferences";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type UserInputQuestion } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -25,6 +24,7 @@ import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/Fi
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
 import { useServerConfigs } from "../../state/entities";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { serverEnvironment } from "../../state/server";
 import {
   appendComposerDraftAttachments,
   composerDraftsAtom,
@@ -150,8 +150,8 @@ export function QuestionAttachments(props: {
       const result = await pickQuestionAttachments({
         key,
         kind,
-        maxUploadBytes: capabilities?.fileAttachments?.maxUploadBytes,
-        limitForArrival: (largestBytes) => uploadLimitForArrival(environmentId, largestBytes),
+        limitAtom:
+          capabilities?.fileAttachments && serverEnvironment.fileUploadLimitAtom(environmentId),
         resizeImages: await loadResizeImageAttachments(),
         isActive: () => scope.active,
         append: (attachments) => append(key, attachments),

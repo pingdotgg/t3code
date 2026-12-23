@@ -1,4 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { awaitFileUploadLimit } from "@t3tools/client-runtime/state/attachments";
 import * as Dialog from "../../components/ui/Dialog";
 import Constants from "expo-constants";
 import * as Crypto from "expo-crypto";
@@ -36,7 +37,6 @@ import { liveNewTaskFlowKeys, newTaskFlowKey } from "../threads/new-task-flow-st
 import { appAtomRegistry } from "../../state/atom-registry";
 import { loadResizeImageAttachments } from "../../state/preferences";
 import { serverEnvironment } from "../../state/server";
-import { uploadLimitForArrival } from "../../lib/attachmentUpload";
 import {
   getComposerDraftSnapshot,
   mergeComposerDraftContent,
@@ -364,17 +364,20 @@ export const incomingShareImports = makeIncomingShareImports({
   readDraft: getComposerDraftSnapshot,
   undoMerge: undoComposerDraftMerge,
   mergeIntoDraft: mergeComposerDraftContent,
-  selectAttachments: async (share, target, m) => {
+  selectAttachments: async (share, target, m, signal) => {
     const environmentId = EnvironmentId.make(target);
     // A share can open the app before it has connected.
-    const fileBytes = share.attachments.map(({ type, sizeBytes }) =>
-      type === "file" ? sizeBytes : 0,
+    const maxFileBytes = await awaitFileUploadLimit(
+      appAtomRegistry,
+      serverEnvironment.fileUploadLimitAtom(environmentId),
+      share.attachments,
+      signal,
     );
-    await uploadLimitForArrival(environmentId, Math.max(0, ...fileBytes));
     return selectIncomingShareAttachmentsForServer(
       {
         attachments: share.attachments,
         serverConfig: appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)),
+        maxFileBytes,
       },
       m,
     );

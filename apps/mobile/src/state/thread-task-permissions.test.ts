@@ -115,8 +115,6 @@ vi.mock("../lib/clock", () => ({ useNowMinuteMs: () => 0 }));
 vi.mock("../lib/attachmentUpload", async () => {
   const { Effect } = await import("effect");
   return {
-    attachmentRouteRefusal: () => null,
-    uploadLimitForArrival: async () => undefined,
     prepareTurnAttachments: vi.fn(
       (input: { readonly attachments: ReadonlyArray<{ readonly id: string }> }) =>
         Effect.succeed({
@@ -161,6 +159,7 @@ vi.mock("@effect/atom-react", async () => {
 vi.mock("./entities", () => ({ useEnvironmentServerConfig: () => null }));
 vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
 vi.mock("./query", () => ({ useEnvironmentQuery: () => ({ data: undefined }) }));
+vi.mock("./server", () => ({ serverEnvironment: {} }));
 vi.mock("./session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
     scope === AuthOrchestrationOperateScope && state.grantedEnvironments.has(environmentId),

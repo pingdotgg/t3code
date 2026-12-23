@@ -8,7 +8,6 @@ import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/at
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
 import { imageMimeType } from "@t3tools/shared/image";
 import type { ComposerTextPaste } from "../components/ComposerEditor";
-import { uploadLimitForArrival } from "../lib/attachmentUpload";
 import {
   convertPastedFilesToAttachments,
   convertPastedImagesToAttachments,
@@ -32,6 +31,7 @@ import {
 import { startComposerDraftOperation } from "./composerDraftOperations";
 import { getQueuedRunEdit, keptQueuedEditAttachments } from "./queued-run-edit";
 import { loadResizeImageAttachments } from "./preferences";
+import { serverEnvironment } from "./server";
 import type { AttachPreviewFile } from "../lib/mediaActionsSource";
 
 export function useComposerAttachmentActions(props: {
@@ -44,9 +44,9 @@ export function useComposerAttachmentActions(props: {
   const m = useMessages();
   const reservedNames = useRef(new Map<string, Set<string>>());
   const capabilities = props.serverConfig?.environment.capabilities;
-  const limitForArrival = async (largestBytes: number) =>
-    props.serverConfig
-      ? uploadLimitForArrival(props.serverConfig.environment.environmentId, largestBytes)
+  const limitAtom =
+    props.serverConfig && capabilities?.fileAttachments
+      ? serverEnvironment.fileUploadLimitAtom(props.serverConfig.environment.environmentId)
       : undefined;
   const readEdit = () =>
     props.queuedEditThreadKey ? getQueuedRunEdit(props.queuedEditThreadKey) : null;
@@ -109,8 +109,7 @@ export function useComposerAttachmentActions(props: {
       const result = await pickComposerMedia({
         existingCount: countAfterSelection(key, insertion),
         source,
-        maxVideoBytes: capabilities?.fileAttachments?.maxUploadBytes,
-        limitForArrival,
+        limitAtom,
         resizeImages: await loadResizeImageAttachments(),
       });
       report(
@@ -123,8 +122,7 @@ export function useComposerAttachmentActions(props: {
   const onPickDraftFiles = async () => {
     const key = props.draftKey;
     if (!key || props.locked) return;
-    const maxBytes = capabilities?.fileAttachments?.maxUploadBytes;
-    if (maxBytes === undefined) {
+    if (limitAtom === undefined) {
       Dialog.alert(
         m(msg("Could not attach file")),
         m(msg("This server does not support file attachments.")),
@@ -135,8 +133,7 @@ export function useComposerAttachmentActions(props: {
     await withDraftOperation(key, async (signal) => {
       const result = await pickComposerFiles({
         existingCount: countAfterSelection(key, insertion),
-        maxBytes,
-        limitForArrival,
+        limitAtom,
         resizeImages: await loadResizeImageAttachments(),
       });
       report(

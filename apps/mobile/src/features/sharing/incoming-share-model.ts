@@ -170,6 +170,7 @@ export function selectIncomingShareAttachmentsForServer(
         };
       };
     } | null;
+    readonly maxFileBytes?: number;
   },
   m: M = mSource,
 ):
@@ -184,7 +185,9 @@ export function selectIncomingShareAttachmentsForServer(
     return { status: "pending" };
   }
   const capabilities = input.serverConfig?.environment.capabilities;
-  const maxFileAttachmentBytes = capabilities?.fileAttachments?.maxUploadBytes ?? null;
+  const maxFileAttachmentBytes = capabilities?.fileAttachments
+    ? (input.maxFileBytes ?? capabilities.fileAttachments.maxUploadBytes)
+    : null;
   return {
     status: "ready",
     ...selectIncomingShareAttachments(

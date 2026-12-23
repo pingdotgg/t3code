@@ -12,7 +12,9 @@ import {
   moveQuestionAttachmentsToThread,
   resolveQuestionImagePreparations,
 } from "./question-attachment-preparation";
-import { attachmentRouteRefusal } from "../lib/attachmentUpload";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { fileUploadRefusal } from "@t3tools/client-runtime/state/attachments";
+import { serverEnvironment } from "./server";
 import { scopedThreadKey } from "../lib/scopedEntities";
 import {
   clearComposerDraft,
@@ -442,9 +444,15 @@ export function useSelectedThreadRequests() {
       if ((appAtomRegistry.get(questionAttachmentPreparationAtom)[key] ?? 0) > 0) return;
       const attachments = appAtomRegistry.get(composerDraftsAtom)[key]?.attachments ?? [];
       if (attachments.length === 0) continue;
-      const refusal = attachmentRouteRefusal(selectedThreadShell.environmentId, attachments, m);
+      const refusal = fileUploadRefusal(
+        appAtomRegistry.get(
+          serverEnvironment.fileUploadLimitAtom(selectedThreadShell.environmentId),
+        ),
+        attachments.filter(({ type }) => type === "file"),
+        m,
+      );
       if (refusal !== null) {
-        Dialog.alert(m(msg("Attachments are not ready")), refusal);
+        Dialog.alert(m(msg("Attachments are not ready")), errorDisplayMessage(refusal, m) ?? "");
         return;
       }
       if (

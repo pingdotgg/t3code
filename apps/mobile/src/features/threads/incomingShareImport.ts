@@ -97,6 +97,7 @@ export interface ShareImportDeps {
     share: IncomingShareDraft,
     environmentId: string,
     m: M,
+    signal: AbortSignal,
   ) =>
     | ReturnType<typeof selectIncomingShareAttachmentsForServer>
     | Promise<ReturnType<typeof selectIncomingShareAttachmentsForServer>>;
@@ -216,7 +217,7 @@ export function makeIncomingShareImports(deps: ShareImportDeps) {
       advance(entry, "reserved");
       const share = deps.getShare(shareId);
       if (!share) throw new Error(m(msg("The shared content is no longer in the inbox.")));
-      const selected = await deps.selectAttachments(share, destination.environmentId, m);
+      const selected = await deps.selectAttachments(share, destination.environmentId, m, signal);
       if (stopped()) return;
       if (selected.status === "pending") {
         throw new Error(m(msg("Server attachment support is still loading.")));
