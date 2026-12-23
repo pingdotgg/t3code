@@ -3191,7 +3191,10 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         })
         .pipe(Effect.forkScoped({ startImmediately: true }));
       yield* agy.offers[0]!.dispatchIfCurrent!(Effect.void);
-      const wake = yield* agy.thread.startTurn("wake", agy.continuation);
+      // A model picked before the wake makes the server resume the thread first.
+      const modelSelection = { ...agy.modelSelection, model: "gemini-test-high" };
+      yield* agy.thread.resume({ modelSelection });
+      const wake = yield* agy.thread.startTurn("wake", { ...agy.continuation, modelSelection });
       assert.deepEqual(yield* Fiber.join(permission), {
         outcome: { outcome: "selected", optionId: "allow" },
       });
