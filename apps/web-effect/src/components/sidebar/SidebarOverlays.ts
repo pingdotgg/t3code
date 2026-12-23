@@ -5,7 +5,11 @@ import type { ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { isPinShortcut } from "../settings/connections/environmentPin.ts";
 import { shortcutLabelForCommand } from "../../lib/keybindings.ts";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import { threadGroupName } from "@t3tools/client-runtime/state/thread-groups";
+import {
+  searchableThreadGroups,
+  threadGroupName,
+  threadGroupSearch,
+} from "@t3tools/client-runtime/state/thread-groups";
 import type { EnvironmentMachineKind, ThreadGroup } from "@t3tools/contracts";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { markdownProseDirection, textDirection } from "@t3tools/shared/textDirection";
@@ -1171,9 +1175,12 @@ export function ThreadGroupDialog(
         ? m(msg("Ungroup threads"))
         : m(msg("Add to group"));
   // Groups that do not already hold every thread, matching the typed text.
+  const matchesSearch = threadGroupSearch(name);
   const joinable =
     dialog.kind === "add"
-      ? groups.filter((group) => group.name.toLowerCase().includes(name.toLowerCase()))
+      ? searchableThreadGroups(groups)
+          .filter(matchesSearch)
+          .map(({ group }) => group)
       : [];
   // apps/web's ThreadGroupIconEditor: the picker sits in the dialog and keeps its own draft.
   const picker =
