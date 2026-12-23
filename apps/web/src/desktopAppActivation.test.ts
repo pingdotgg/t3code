@@ -22,7 +22,7 @@ function dependencies(
   overrides: Partial<DesktopAppActivationDependencies> = {},
 ): DesktopAppActivationDependencies {
   return {
-    getTarget: () => ({ environmentId, platform: "linux" }),
+    getTarget: () => ({ environmentId, platform: "linux", wslDistro: "Ubuntu" }),
     findProject: () => ({
       id: existingProjectId,
       environmentId,
@@ -57,5 +57,17 @@ describe("desktop app activation", () => {
 
     expect(order).toEqual(["create", "project-event", "open-thread"]);
     expect(response).toMatchObject({ ok: true, projectId: createdProjectId });
+  });
+
+  it("does not open a path from another WSL distro", async () => {
+    const deps = dependencies({ findProject: () => null });
+
+    const response = await handleDesktopAppActivationRequest(
+      { ...request, wslDistro: "Debian" },
+      deps,
+    );
+
+    expect(response).toMatchObject({ ok: false, code: "platform-mismatch" });
+    expect(deps.createProject).not.toHaveBeenCalled();
   });
 });

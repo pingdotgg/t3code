@@ -13,6 +13,8 @@ export const DesktopAppActivationRequest = Schema.Struct({
   type: Schema.Literal("open-workspace"),
   workspaceRoot: TrimmedNonEmptyString,
   platform: DesktopAppActivationPlatform,
+  /** Set when the request comes from a WSL distro to the app on its Windows host. */
+  wslDistro: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type DesktopAppActivationRequest = typeof DesktopAppActivationRequest.Type;
 

@@ -4,7 +4,7 @@ import {
   inferProjectTitleFromPath,
 } from "@t3tools/client-runtime/state/projects";
 import { useAtomValue } from "@effect/atom-react";
-import type { DesktopAppActivationRequest } from "@t3tools/contracts";
+import { PRIMARY_LOCAL_ENVIRONMENT_ID, type DesktopAppActivationRequest } from "@t3tools/contracts";
 import { useMessages, msg } from "gt-react";
 
 import { handleDesktopAppActivationRequest } from "../desktopAppActivation";
@@ -52,6 +52,11 @@ export function useOpenLocalWorkspace() {
         return {
           environmentId: localEnvironment.environmentId,
           platform: localEnvironment.serverConfig.environment.platform.os,
+          wslDistro:
+            window.desktopBridge
+              ?.getLocalEnvironmentBootstraps()
+              .find((bootstrap) => bootstrap.id === PRIMARY_LOCAL_ENVIRONMENT_ID)?.runningDistro ??
+            null,
         };
       },
       findProject: (environmentId, workspaceRoot) =>
