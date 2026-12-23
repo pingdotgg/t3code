@@ -1,4 +1,5 @@
 import * as Electron from "electron";
+import { writePng } from "../electron/ClipboardImage.ts";
 import { sourceDimensions } from "../preview/FaviconCapture.ts";
 
 const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
@@ -69,7 +70,6 @@ export async function copyContextMenuImage(
   if (contents.isDestroyed() || frame.isDestroyed()) return;
   const image = Electron.nativeImage.createFromBuffer(bytes);
   let png: Buffer;
-  let clipboardImage = image;
   if (image.isEmpty()) {
     const decoded: unknown = await contents.executeJavaScriptInIsolatedWorld(1002, [
       {
@@ -95,12 +95,12 @@ export async function copyContextMenuImage(
     ]);
     if (!(decoded instanceof ArrayBuffer)) throw new Error("Image could not be decoded");
     png = Buffer.from(decoded);
-    clipboardImage = Electron.nativeImage.createFromBuffer(png);
-    if (clipboardImage.isEmpty()) throw new Error("Image could not be decoded");
+    if (Electron.nativeImage.createFromBuffer(png).isEmpty())
+      throw new Error("Image could not be decoded");
   } else {
     png = image.toPNG();
   }
   if (png.byteLength > MAX_IMAGE_BYTES) throw new Error("PNG exceeded the size limit");
   if (contents.isDestroyed() || frame.isDestroyed() || copy !== latestCopy) return;
-  await Electron.clipboard.writeImage(clipboardImage);
+  await writePng(png);
 }

@@ -41,6 +41,7 @@ import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
 import * as DesktopShellEnvironment from "../../shell/DesktopShellEnvironment.ts";
 import * as DesktopWslBackend from "../../wsl/DesktopWslBackend.ts";
 import * as DesktopWslEnvironment from "../../wsl/DesktopWslEnvironment.ts";
+import { writePng } from "../../electron/ClipboardImage.ts";
 import * as ElectronApp from "../../electron/ElectronApp.ts";
 import * as ElectronAudio from "../../electron/ElectronAudio.ts";
 import * as ElectronDialog from "../../electron/ElectronDialog.ts";
@@ -533,11 +534,11 @@ export const writeClipboardPng = DesktopIpc.makeIpcMethod({
   payload: Schema.Uint8Array,
   result: Schema.Void,
   handler: Effect.fn("desktop.ipc.window.writeClipboardPng")(function* (png) {
-    yield* Effect.try({
+    yield* Effect.tryPromise({
       try: () => {
         const image = Electron.nativeImage.createFromBuffer(Buffer.from(png));
         if (image.isEmpty()) throw new Error("Invalid clipboard image");
-        Electron.clipboard.writeImage(image);
+        return writePng(png);
       },
       catch: (cause) => new ClipboardImageWriteError({ cause }),
     });

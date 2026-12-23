@@ -98,7 +98,7 @@ const {
   /** The Leave/Stay box; 0 is Leave. */
   showMessageBoxSync: vi.fn((_options: Electron.MessageBoxSyncOptions) => 0),
   browserWindowConstructor: vi.fn(),
-  createFromPath: vi.fn((): { readonly isEmpty: () => boolean } => ({ isEmpty: () => false })),
+  createFromPath: vi.fn(() => ({ isEmpty: (): boolean => false, toPNG: () => Buffer.from("png") })),
   fromId: vi.fn<(_id?: number) => Electron.WebContents | null>((_id?: number) => null),
   getFocusedWebContents: vi.fn(() => null),
   mkdir: vi.fn((_path: string) => undefined),
@@ -112,9 +112,8 @@ const {
 vi.mock("electron", () => ({
   app: { getPath: vi.fn() },
   BrowserWindow: browserWindowConstructor,
-  clipboard: {
-    writeImage,
-  },
+  ClipboardItem: vi.fn(),
+  clipboard: { write: writeImage },
   nativeImage: {
     createFromPath,
   },
@@ -563,7 +562,7 @@ describe("PreviewManager", () => {
     previewSession.on.mockClear();
     writeFile.mockClear();
     showItemInFolder.mockClear();
-    writeImage.mockClear();
+    writeImage.mockReset().mockResolvedValue(undefined);
     showMessageBoxSync.mockClear();
     createFromPath.mockClear();
     webviewSend.mockClear();
@@ -2611,7 +2610,7 @@ describe("PreviewManager", () => {
         });
         expect("cause" in error).toBe(false);
 
-        createFromPath.mockReturnValueOnce({ isEmpty: () => true });
+        createFromPath.mockReturnValueOnce({ isEmpty: () => true, toPNG: () => Buffer.alloc(0) });
         const invalidImageExit = yield* Effect.exit(manager.copyArtifactToClipboard(artifactPath));
         expect(Exit.isFailure(invalidImageExit)).toBe(true);
         if (Exit.isSuccess(invalidImageExit)) return;
@@ -2621,9 +2620,7 @@ describe("PreviewManager", () => {
         });
 
         const writeCause = new Error("clipboard write failed");
-        writeImage.mockImplementationOnce(() => {
-          throw writeCause;
-        });
+        writeImage.mockRejectedValueOnce(writeCause);
         const writeExit = yield* Effect.exit(manager.copyArtifactToClipboard(artifactPath));
         expect(Exit.isFailure(writeExit)).toBe(true);
         if (Exit.isSuccess(writeExit)) return;

@@ -65,6 +65,17 @@ const pinUnpackedAssetTimes = Effect.fn("pinUnpackedAssetTimes")(function* (
 });
 
 const afterPackEffect = Effect.fn("macosAfterPack")(function* (context: AfterPackContext) {
+  // electron-builder skips its default app cleanup for a custom electronDist.
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* fs.remove(
+    path.join(
+      context.appOutDir,
+      `${context.packager.appInfo.productFilename}.app`,
+      "Contents/Resources/default_app.asar",
+    ),
+    { force: true },
+  );
   yield* pinUnpackedAssetTimes(context);
   yield* Effect.tryPromise({
     try: () => prepareServerCompileCache(context),

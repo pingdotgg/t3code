@@ -23,7 +23,7 @@
     "@t3tools/tailscale": "workspace:*",
     "dbus-next": "0.10.2",
     "effect": "catalog:",
-    "electron": "43.6.0",
+    "electron": "44.12.2",
     "electron-store": "^8.2.0",
     "electron-updater": "6.8.9",
     "electron-webauthn": "catalog:",
@@ -36,6 +36,7 @@
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
+    "@electron/get": "5.1.0",
     "@types/node": "catalog:",
     "acorn": "8.16.0",
     "cross-env": "^10.1.0",

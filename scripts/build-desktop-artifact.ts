@@ -22,6 +22,7 @@ import { clerkFrontendApiHostnameFromPublishableKey } from "@t3tools/shared/rela
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import rootPackageJson from "../package.json" with { type: "json" };
 import desktopPackageJson from "../apps/desktop/package.json" with { type: "json" };
+import { downloadIntelElectron } from "../apps/desktop/scripts/intel-electron.ts";
 import gnomeCaptureBundle from "../apps/desktop/gnome-extension/bundle.json" with { type: "json" };
 import serverPackageJson from "../apps/server/package.json" with { type: "json" };
 
@@ -4275,6 +4276,17 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     },
   };
 
+  if (options.platform === "mac" && options.arch === "x64") {
+    stagePackageJson.build.electronDist = yield* Effect.tryPromise({
+      try: () => downloadIntelElectron(electronVersion),
+      catch: (cause) =>
+        new DesktopBuildDependencyResolutionError({
+          kind: "desktop-runtime",
+          manifestPath: "apps/desktop/package.json",
+          cause,
+        }),
+    });
+  }
   const stagePackageJsonString = yield* encodeJsonString(stagePackageJson);
   yield* fs.writeFileString(path.join(stageAppDir, "package.json"), `${stagePackageJsonString}\n`);
   const stageWorkspaceConfig = createStageWorkspaceConfig({

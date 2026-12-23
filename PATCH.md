@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Keep desktop usable on the user's Intel Mac running unsupported macOS 15. User reports that a newer Chromium graphics change causes CPU rendering and lag, and has downgraded Electron locally. The graphics cause and runtime improvement have not been independently verified during this documentation setup.
+Keep hardware rendering working on MacBookPro11,5 with the Radeon R9 M370X and patched macOS 15.
 
 Keep project Codespaces work available with the user's existing local provider login. Remote execution must not depend on maintainer-owned relay infrastructure.
 
@@ -29,28 +29,21 @@ Keep project Codespaces work available with the user's existing local provider l
 - Compatibility patches, including PR #2, are committed. Superseded local Codespaces drafts were stashed before the 2026-10-13 integration; see Previous update, 2026-10-18.
 - Last behaviorally verified baseline: `56a9bf2bd7d3dcdae722a5de84578909dc11aeda` (release `0.0.42` built locally on 2026-09-18 with Electron `43.6.0` was extracted and interactively confirmed working by the user on the target Intel Mac macOS 15 system).
 
-## P001: Preserve the compatible Electron runtime
+## P001: Use the Intel Metal build of Electron
 
-- Status: active. Version observed in the user's existing patch, runtime result not independently verified.
-- Required behavior: preserve desktop usability on the target Intel Mac. Retain exact Electron `43.6.0` until another version is verified on that machine and the constraint is deliberately revised.
-- Implementation hints: `apps/desktop/package.json` pins Electron to `43.6.0` instead of upstream stable v0.1.9's `44.10.1`; `pnpm-workspace.yaml` aligns the minimum-release-age exception; `pnpm-lock.yaml` resolves the desktop importer and affected peer snapshots to `43.6.0`.
-- Regenerate the lockfile through the current package manager when dependencies change. Check the desktop importer directly; peer snapshots or other importers do not establish the active desktop runtime.
-- Verification: confirm the desktop manifest, resolved importer, installed Electron binary, and packaged runtime agree. On the target machine, inspect Electron GPU feature status and renderer information, then check representative scrolling, chat rendering, and CPU use against the user's working baseline. Do not claim acceleration based only on compilation or a version number.
-- Retirement: a newer runtime satisfies these hardware checks, or the user changes the hardware requirement. If upstream requires incompatible APIs, adapt those call sites or report the concrete blocker; do not silently upgrade Electron.
+- Intel macOS development and packaging use [Electron 44.12.2 with the ANGLE Metal patch](https://github.com/Saikrishna1876/electron-intel-metal-build/releases/tag/v44.12.2-intel-metal.1). Other targets use the official Electron distribution.
+- Keep the desktop dependency and lockfile aligned with the verified build. When updating Electron, build and test the matching Intel ZIP first, then update the version, SHA-256 in `apps/desktop/scripts/intel-electron.ts` and framework UUID in the Intel release workflow. Never fall back to the stock Intel ZIP on download or verification failure.
+- On 2026-12-23, stock T3 Code 0.1.17 used ANGLE Metal on the Radeon with a separate local backend and `--force-high-performance-gpu`. WebSocket connection, compositing and Settings scrolling passed. Recheck the GPU renderer on hardware for each new build.
 
-## P002: Keep clipboard behavior compatible with P001
+## P002: Copy images with Electron 44
 
-- Status: active, observed alongside the runtime downgrade.
-- Required behavior: text copying remains tolerant of clipboard failures and a synchronous return value. Preview image copying works without relying on `ClipboardItem`; invalid images and clipboard write failures retain meaningful errors. Desktop preview paste uses native Chromium clipboard handling through upstream server-owned browser automation, preserving native formats without Electron 44 clipboard APIs.
-- Implementation hints: `apps/desktop/src/electron/ElectronShell.ts` awaits `clipboard.writeText` inside try/catch without calling `.catch` on its return value. `apps/desktop/src/preview/Manager.ts` uses `clipboard.writeImage` through the synchronous error wrapper. `apps/desktop/src/preview/Manager.test.ts` covers that clipboard path and synchronous failure. Upstream iframe image copying in `apps/desktop/src/window/ContextMenuImage.ts` keeps bounded fetching and Chromium decoding, then uses native `clipboard.writeImage` without `ClipboardItem`. Its focused tests cover synchronous clipboard failure.
-- Paste implementation: upstream `ac8e9453c` moved automation to `apps/server/src/preview/ServerBrowserPage.ts`, whose `press` uses Playwright keyboard events against desktop tabs through the CDP relay. The old synchronous format reader and its tests are retired because that Electron clipboard API path no longer exists. Interactive native-format paste acceptance remains pending.
-- Verification from repo root: `./node_modules/.bin/vp test run apps/desktop/src/preview/Manager.test.ts apps/desktop/src/electron/ElectronShell.test.ts apps/desktop/src/preview/DesktopBrowserHost.test.ts apps/server/src/preview/ServerBrowser.test.ts apps/desktop/src/window/ContextMenuImage.test.ts` and `vp exec effect-tsgo tsrs --noEmit -p apps/desktop/tsconfig.json`. Confirm text and preview-image copying in the desktop application when runtime testing is authorized.
-- Retirement: the selected runtime supports an equivalent upstream implementation and clipboard checks pass.
+- Electron 44 removed `clipboard.writeImage`. Use `ClipboardItem` with PNG data for screenshots, browser previews and context menu images. Preserve the size and decoding checks, error reporting and protection against stale copy requests.
+- Verify with the desktop clipboard and preview tests. Interactive paste verification remains pending.
 
 ## P003: Cloud releases for the Intel Mac fork
 
 - Status: active automation configuration. Hardware acceptance remains subject to P001 and P002.
-- Required behavior: the T3 scheduled task performs integration and validation in a disposable GitHub Codespace. GitHub Actions builds the Intel Mac release, embeds `Saikrishna1876/t3code` as the update repository, verifies the packaged Electron `43.6.0` runtime, and publishes a DMG, ZIP, channel manifest, blockmaps, and checksums. Preserve the custom workflow and updater devcontainer across upstream merges. Startup recovery download links follow the packaged GitHub update repository, with the fork releases page as the fallback when that configuration is unavailable. The desktop updater checks the fork feed first, then checks upstream releases on the selected track. Compare source ancestry because fork build numbers advance independently. Missing upstream releases open a new thread in the configured project with the saved prompt, unsent by default; the user can opt into immediate sending.
+- Required behavior: the T3 scheduled task performs integration and validation in a disposable GitHub Codespace. GitHub Actions builds the Intel Mac release, embeds `Saikrishna1876/t3code` as the update repository, verifies the packaged Intel Metal framework UUID and version, and publishes a DMG, ZIP, channel manifest, blockmaps, and checksums. Preserve the custom workflow and updater devcontainer across upstream merges. Startup recovery download links follow the packaged GitHub update repository, with the fork releases page as the fallback when that configuration is unavailable. The desktop updater checks the fork feed first, then checks upstream releases on the selected track. Compare source ancestry because fork build numbers advance independently. Missing upstream releases open a new thread in the configured project with the saved prompt, unsent by default; the user can opt into immediate sending.
 - Implementation: `.github/workflows/fork-macos-release.yml` and `.devcontainer/fork-update/devcontainer.json`. Releases use increasing stable numeric versions and retain the exact source SHA in their notes. Duplicate source releases are skipped; partial uploads stay draft. A `publish=false` dispatch validates signing and uploads artifacts without creating a release.
 - Signing: support one persistent private certificate without a paid Apple account, the existing Apple credentials, or unsigned manual downloads. Private mode requires an exact certificate SHA-1 fingerprint, fails rather than silently producing an unsigned app, and retains bundle ID `com.t3tools.t3code`. Reuse the same certificate and private key across releases. Isolate CI keys in a temporary keychain and verify the archived app's certificate-bound designated requirement before publication. Private signing is not Apple notarization; existing hash-bound TCC grants need one-time migration. Do not claim permission persistence until two different signed builds pass capture without reauthorization, or automatic installation until an updater install passes. Setup and acceptance steps live in [fork cloud updates](docs/operations/fork-cloud-updates.md#macos-signing).
 - Verification: focused clipboard tests and desktop typecheck in the Codespace and Mac runner; archive integrity, packaged runtime, and embedded update repository in the workflow. Runtime graphics and clipboard acceptance on the target Mac stay separate.
@@ -82,13 +75,13 @@ Keep project Codespaces work available with the user's existing local provider l
 - Verification: `vp run --filter t3 typecheck`, including `src/cli/app.test.ts` and `src/cli/theme.test.ts`, plus a successful Linux CI Typecheck job. Scope the local program only if resource limits require it.
 - Retirement: Linux CI checks those unchanged fixtures with the same strict settings successfully.
 
-## P007: Serve packaged desktop assets on Electron 43
+## P007: Serve packaged desktop assets from ASAR
 
 - Status: active. Native startup verified on the target Intel Mac on 2026-10-18.
-- Required behavior: packaged desktop startup must load JavaScript, styles, and images from ASAR with Electron `43.6.0`. Keep missing-file responses, MIME types, HEAD requests, navigation fallback, and path containment intact.
+- Required behavior: packaged desktop startup must load JavaScript, styles, and images from ASAR with the selected runtime. Keep missing-file responses, MIME types, HEAD requests, navigation fallback, and path containment intact.
 - Constraint: Electron returns number-valued ASAR metadata even for `fs.stat` with `bigint: true`. Effect `4.0.5` rejects it with `FileSystem.stat: Cannot convert 1 to a BigInt`. Treating that failure as a missing file left the app on its splash screen with 404 responses for existing assets.
 - Implementation: `apps/desktop/src/electron/ElectronProtocol.ts` reads assets directly before applying the existing navigation fallback. It needs no metadata lookup. `ElectronProtocol.test.ts` covers script/image responses and navigation when archive metadata cannot be decoded.
-- The HTTP server still needs file metadata for shared chats. When upgrading Effect, keep the `@effect/platform-node-shared` patch that converts numeric ASAR fields to BigInt until the packaged server serves `/guest` and its entry script on Electron 43 without it.
+- The HTTP server still needs file metadata for shared chats. When upgrading Effect, keep the `@effect/platform-node-shared` patch that converts numeric ASAR fields to BigInt until the packaged server serves `/guest` and its entry script without it.
 - Verification: `vp test run apps/desktop/src/electron/ElectronProtocol.test.ts`, scoped desktop typecheck, targeted lint and formatting, then launch the packaged app with an isolated `T3CODE_HOME`. Verify the native `t3code://app/` renderer reaches the chat UI and serves its actual entry script and logo with status 200. A development browser alone does not exercise ASAR.
 - Retirement: the pinned Electron runtime and Effect metadata decoder interoperate and a packaged startup test proves it. Direct reads may remain as the simpler asset-serving path.
 

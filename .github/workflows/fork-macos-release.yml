@@ -115,10 +115,10 @@ jobs:
         if: steps.meta.outputs.skip != 'true'
         run: |
           set -euo pipefail
-          node -e "if (require('./apps/desktop/package.json').dependencies.electron !== '43.6.0') throw Error('Compatibility Electron pin changed')"
+          node -e "if (require('./apps/desktop/package.json').dependencies.electron !== '44.12.2') throw Error('Compatibility Electron pin changed')"
           vp install --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
           vp run --filter @t3tools/desktop ensure:electron
-          node -e "if (require('./apps/desktop/node_modules/electron/package.json').version !== '43.6.0') throw Error('Installed Electron pin changed')"
+          node -e "if (require('./apps/desktop/node_modules/electron/package.json').version !== '44.12.2') throw Error('Installed Electron pin changed')"
           node apps/server/node_modules/playwright-core/cli.js install --only-shell chromium
           # Run from each package so the root config does not load uninstalled mobile projects.
           (cd apps/desktop && ../../node_modules/.bin/vp test run src/preview/Manager.test.ts src/electron/ElectronShell.test.ts src/preview/DesktopBrowserHost.test.ts src/window/ContextMenuImage.test.ts)
@@ -264,12 +264,19 @@ jobs:
           test -s release/latest-mac.yml
           test -s "release/T3-Code-${RELEASE_VERSION}-x64.zip.blockmap"
           python3 - <<'PYTHON'
-          import os, plistlib, zipfile
+          import os, plistlib, shutil, subprocess, tempfile, zipfile
           version = os.environ['RELEASE_VERSION']
           with zipfile.ZipFile(f'release/T3-Code-{version}-x64.zip') as archive:
               names = archive.namelist()
               plist = next(n for n in names if '/Electron Framework.framework/' in n and n.endswith('/Resources/Info.plist'))
-              assert plistlib.loads(archive.read(plist))['CFBundleVersion'] == '43.6.0'
+              assert plistlib.loads(archive.read(plist))['CFBundleVersion'] == '44.12.2'
+              # Signing preserves the Mach-O UUID. Stock Electron has the same version.
+              framework = next(n for n in names if n.endswith('/Electron Framework.framework/Versions/A/Electron Framework'))
+              with tempfile.TemporaryDirectory() as temp:
+                  binary = os.path.join(temp, 'framework')
+                  with archive.open(framework) as src, open(binary, 'wb') as dst:
+                      shutil.copyfileobj(src, dst)
+                  assert '4C4C44C7-5555-3144-A12F-0791B3607B92 (x86_64)' in subprocess.check_output(['dwarfdump', '--uuid', binary], text=True)
               feed_path = next(n for n in names if n.endswith('.app/Contents/Resources/app-update.yml'))
               feed = dict(line.split(':', 1) for line in archive.read(feed_path).decode().splitlines() if ':' in line)
               feed = {k.strip(): v.strip().strip("\"'") for k, v in feed.items()}
@@ -363,7 +370,7 @@ jobs:
         run: |
           set -euo pipefail
           notes="$RUNNER_TEMP/fork-release-notes.md"
-          printf 'Intel Mac compatibility build. Electron 43.6.0.\n\nFork source: %s\n\nSigning: %s\n' "$SOURCE_SHA" "$SIGNING" > "$notes"
+          printf 'Intel Mac build with Electron 44.12.2 and patched ANGLE Metal.\n\nFork source: %s\n\nSigning: %s\n' "$SOURCE_SHA" "$SIGNING" > "$notes"
           if [[ "$SIGNING" == private ]]; then
             printf '\nPrivately signed, not Apple-notarized. First installation and screenshot permission migration require manual setup. Automatic installation remains unverified.\n' >> "$notes"
           elif [[ "$SIGNING" == unsigned ]]; then

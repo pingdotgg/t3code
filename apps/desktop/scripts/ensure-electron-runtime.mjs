@@ -4,12 +4,17 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as NodeChildProcess from "node:child_process";
+import { downloadIntelElectron, intelElectronSha256 } from "./intel-electron.ts";
 
 const require = NodeModule.createRequire(import.meta.url);
 // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone repair script has no Effect runtime.
 const hostPlatform = NodeOS.platform();
 // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone repair script has no Effect runtime.
 const hostArch = NodeOS.arch();
+const intelZip =
+  hostPlatform === "darwin" && hostArch === "x64"
+    ? await downloadIntelElectron(require("electron/package.json").version)
+    : undefined;
 
 function getPlatformPath() {
   switch (hostPlatform) {
@@ -183,7 +188,13 @@ export function ensureElectronRuntime() {
     missingRuntimePaths(electronDir, platformPath).length > 0 ||
     invalidRuntimePaths(electronDir, platformPath).length > 0;
 
-  if (needsInstall()) {
+  // Upstream and the Metal build report the same version.
+  const metalMarker = NodePath.join(electronDir, "dist", intelElectronSha256);
+  if (intelZip && (!NodeFS.existsSync(metalMarker) || needsInstall())) {
+    resetRuntime(electronDir);
+    runChecked("ditto", ["-x", "-k", intelZip, NodePath.join(electronDir, "dist")]);
+    NodeFS.writeFileSync(metalMarker, "");
+  } else if (!intelZip && needsInstall()) {
     resetRuntime(electronDir);
     if (!installFromElectronCache(electronDir) || needsInstall()) {
       resetRuntime(electronDir);

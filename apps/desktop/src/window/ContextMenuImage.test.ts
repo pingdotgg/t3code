@@ -5,7 +5,7 @@ import { copyContextMenuImage } from "./ContextMenuImage.ts";
 const native = vi.hoisted(() => ({
   fetch: vi.fn(),
   createFromBuffer: vi.fn(),
-  writeImage: vi.fn(),
+  writeImage: vi.fn<(items: [{ blobs: { "image/png": Blob } }]) => Promise<void>>(),
   decodedImage: { isEmpty: vi.fn(() => false) },
   image: { isEmpty: vi.fn(() => false), toPNG: vi.fn(() => Buffer.from("png")) },
 }));
@@ -13,9 +13,16 @@ const native = vi.hoisted(() => ({
 vi.mock("electron", () => ({
   net: { fetch: native.fetch },
   nativeImage: { createFromBuffer: native.createFromBuffer },
-  clipboard: { writeImage: native.writeImage },
+  ClipboardItem: class {
+    readonly blobs: Record<string, Blob>;
+    constructor(blobs: Record<string, Blob>) {
+      this.blobs = blobs;
+    }
+  },
+  clipboard: { write: native.writeImage },
 }));
 
+const writtenPng = () => native.writeImage.mock.calls[0]?.[0][0].blobs["image/png"];
 const mainFrame = { isDestroyed: vi.fn(() => false) };
 const frame = { isDestroyed: vi.fn(() => false) };
 const contents = {
@@ -48,7 +55,7 @@ beforeEach(() => {
   native.image.isEmpty.mockReturnValue(false);
   native.createFromBuffer.mockReturnValue(native.image);
   native.fetch.mockResolvedValue(new Response(Uint8Array.from(sourcePng)));
-  native.writeImage.mockReset().mockReturnValue(undefined);
+  native.writeImage.mockReset().mockResolvedValue(undefined);
   contents.executeJavaScriptInIsolatedWorld.mockRejectedValue(
     new Error("Image could not be decoded"),
   );
@@ -79,7 +86,7 @@ it.each(["https://example.com/image.png", `data:image/png;base64,${sourcePng.toS
     }
     expect(contents.copyImageAt).not.toHaveBeenCalled();
     expect(native.createFromBuffer).toHaveBeenCalledWith(sourcePng);
-    expect(native.writeImage).toHaveBeenCalledWith(native.image);
+    expect(await writtenPng()?.text()).toBe("png");
   },
 );
 
@@ -93,7 +100,7 @@ it.each([
   contents.executeJavaScriptInIsolatedWorld.mockResolvedValue(Uint8Array.from(sourcePng).buffer);
   await copyImage();
   expect(native.createFromBuffer).toHaveBeenLastCalledWith(sourcePng);
-  expect(native.writeImage).toHaveBeenCalledWith(native.decodedImage);
+  expect(await writtenPng()?.bytes()).toEqual(Uint8Array.from(sourcePng));
   expect(native.image.toPNG).not.toHaveBeenCalled();
 });
 
@@ -118,7 +125,7 @@ it("copies a GIF larger than the favicon pixel limit", async () => {
   contents.executeJavaScriptInIsolatedWorld.mockResolvedValue(Uint8Array.from(sourcePng).buffer);
   await copyImage();
   expect(native.createFromBuffer).toHaveBeenLastCalledWith(sourcePng);
-  expect(native.writeImage).toHaveBeenCalledWith(native.decodedImage);
+  expect(await writtenPng()?.bytes()).toEqual(Uint8Array.from(sourcePng));
 });
 
 it.each([
