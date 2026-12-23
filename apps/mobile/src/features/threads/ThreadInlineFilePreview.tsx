@@ -1,3 +1,4 @@
+import { RegistryContext, useAtomMount } from "@effect/atom-react";
 import { useIsFocused } from "@react-navigation/native";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
@@ -6,12 +7,15 @@ import { useGT, useMessages } from "gt-react-native";
 import { useContext, useEffect, useRef, useState } from "react";
 import { AppState, Pressable, View } from "react-native";
 import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
+import * as Effect from "effect/Effect";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { localAttachmentPreviewAtom } from "../../lib/localAttachmentPreview";
 import { filePreviewKey } from "../../lib/filePreviewGallery";
 import { PierreEntryIcon } from "../../components/PierreEntryIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useFullscreenVideoOpen, useMediaAudioSessionHold } from "../../lib/videoAudioSession";
-import { useRefreshAssetUrl } from "../../state/assets";
+import { useRefreshAssetUrlSuccess } from "../../state/assets";
 import { ThreadMediaRetainContext, ThreadMediaVisibleContext } from "./ThreadMarkdownVideo";
 import {
   acquireAudioSession,
@@ -25,7 +29,9 @@ import { usePlaybackAudioPlayer } from "../voice-input/usePlaybackAudioPlayer";
 type PreviewProps = {
   readonly source: FilePreviewSource;
   readonly sizeBytes?: number;
-  readonly onOpen: () => void;
+  readonly voiceDuration?: number | null;
+  readonly draft?: boolean;
+  readonly onOpen?: () => void;
   readonly onPlaybackStart?: () => void;
   readonly onLongPress?: () => void;
 };
@@ -65,9 +71,90 @@ function timestamp(seconds: number) {
   return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, "0")}`;
 }
 
+const VOICE_BLUE = "#087AFF";
+
+function VoiceMessage(props: {
+  readonly duration: number;
+  readonly currentTime?: number;
+  readonly progress?: number;
+  readonly playing?: boolean;
+  readonly busy?: boolean;
+  readonly failed?: boolean;
+  readonly onToggle?: () => void;
+  readonly onOpen?: () => void;
+  readonly onLongPress?: () => void;
+}) {
+  const gt = useGT();
+  const progress = props.progress ?? 0;
+  const name = gt`Audio`;
+  const toggleLabel = props.playing
+    ? gt`Pause audio`
+    : props.failed
+      ? gt`Retry audio`
+      : gt`Play audio`;
+  const wave = (
+    <View className="flex-row" style={{ width: 66 }}>
+      <SymbolView name="waveform" size={22} tintColor="#ffffff" />
+      <SymbolView name="waveform" size={22} tintColor="#ffffff" />
+      <SymbolView name="waveform" size={22} tintColor="#ffffff" />
+    </View>
+  );
+  return (
+    <View
+      className="h-12 flex-row items-center self-start rounded-full"
+      style={{ backgroundColor: VOICE_BLUE }}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={toggleLabel}
+        accessibilityState={{ busy: props.busy }}
+        accessibilityValue={{ min: 0, max: props.duration, now: props.currentTime ?? 0 }}
+        onPress={props.onToggle}
+        onLongPress={props.onLongPress}
+        className="h-full flex-row items-center gap-2 pl-2 active:opacity-70"
+      >
+        <View className="size-8 items-center justify-center rounded-full bg-white">
+          <SymbolView
+            name={props.playing ? "pause.fill" : props.failed ? "arrow.clockwise" : "play.fill"}
+            size={16}
+            tintColor={VOICE_BLUE}
+          />
+        </View>
+        <View>
+          <View style={{ opacity: progress > 0 || props.playing ? 0.5 : 1 }}>{wave}</View>
+          {progress > 0 ? (
+            <View
+              className="absolute inset-y-0 left-0 overflow-hidden"
+              style={{ width: 66 * progress }}
+            >
+              {wave}
+            </View>
+          ) : null}
+        </View>
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={props.onOpen ? gt`Open ${{ name }}` : toggleLabel}
+        accessibilityValue={{ text: timestamp(props.duration) }}
+        onPress={props.onOpen ?? props.onToggle}
+        onLongPress={props.onLongPress}
+        className="h-full justify-center pl-2 pr-4 active:opacity-70"
+      >
+        <Text className="font-t3-medium text-sm tabular-nums text-white" numberOfLines={1}>
+          {timestamp(progress > 0 && progress < 1 ? (props.currentTime ?? 0) : props.duration)}
+        </Text>
+      </Pressable>
+    </View>
+  );
+}
+
 function InlineAudio(
   props: PreviewProps & {
-    readonly resolveUri: () => Promise<string | null>;
+    readonly resolveUri: () => Promise<{
+      readonly url: string;
+      readonly fileRevision?: string;
+    } | null>;
+    readonly revisioned: boolean;
     readonly onPlaybackActivityChange?: (active: boolean) => void;
   },
 ) {
@@ -81,6 +168,7 @@ function InlineAudio(
   const active = useRef(true);
   const requestGeneration = useRef(0);
   const playRequested = useRef(false);
+  const loadedRevision = useRef<string | undefined>(undefined);
   const audioToken = useRef<ReturnType<typeof acquireAudioSession> | null>(null);
   const [playbackRequested, setPlaybackRequested] = useState(false);
   const requestPlayback = (requested: boolean) => {
@@ -167,17 +255,29 @@ function InlineAudio(
       .then(async () => {
         if (!isCurrentRequest()) return;
         if (!status.isLoaded || status.error) {
-          const uri = await props.resolveUri();
+          const resolved = await props.resolveUri();
           if (!isCurrentRequest() || AppState.currentState !== "active") return;
-          if (!uri) {
+          if (!resolved) {
             requestPlayback(false);
             onPlaybackActivityChange?.(false);
             setError(true);
             return;
           }
-          player.replace({ uri });
+          loadedRevision.current = resolved.fileRevision;
+          player.replace({ uri: resolved.url });
         } else if (status.didJustFinish || status.currentTime >= status.duration) {
-          await player.seekTo(0);
+          // A workspace recording can be overwritten at the same path; replay loads the new bytes.
+          const resolved = props.revisioned ? await props.resolveUri() : null;
+          if (!isCurrentRequest() || AppState.currentState !== "active") return;
+          if (
+            resolved?.fileRevision !== undefined &&
+            resolved.fileRevision !== loadedRevision.current
+          ) {
+            loadedRevision.current = resolved.fileRevision;
+            player.replace({ uri: resolved.url });
+          } else {
+            await player.seekTo(0);
+          }
         }
         if (!isCurrentRequest() || AppState.currentState !== "active") return;
         await activateAudioSession(token);
@@ -198,16 +298,29 @@ function InlineAudio(
     status.duration > 0 ? Math.min(1, Math.max(0, status.currentTime / status.duration)) : 0;
   const playing = playbackRequested || status.playing;
   const busy = loading || (playbackRequested && status.isBuffering);
+  const open = () => {
+    requestPlayback(false);
+    pauseAudioPlayer(player);
+    props.onOpen?.();
+  };
+  if (props.voiceDuration != null) {
+    return (
+      <VoiceMessage
+        duration={status.duration || props.voiceDuration}
+        currentTime={status.currentTime}
+        progress={progress}
+        playing={playing}
+        busy={busy}
+        failed={error || Boolean(status.error)}
+        onToggle={toggle}
+        onOpen={props.onOpen ? open : undefined}
+        onLongPress={props.onLongPress}
+      />
+    );
+  }
   return (
     <>
-      <FileCardHeader
-        {...props}
-        onOpen={() => {
-          requestPlayback(false);
-          pauseAudioPlayer(player);
-          props.onOpen();
-        }}
-      />
+      <FileCardHeader {...props} onOpen={open} />
       <View className="h-14 flex-row items-center gap-3 px-3 pb-2">
         <Pressable
           accessibilityRole="button"
@@ -250,12 +363,27 @@ function VisibleFilePreview(
 ) {
   // Each mounted preview owns its source; feed streaming must not restart a fetch or player.
   const [source] = useState(props.source);
-  const refresh = useRefreshAssetUrl(
+  const resource = "resource" in source ? source.resource : null;
+  const refresh = useRefreshAssetUrlSuccess(
     "environmentId" in source ? source.environmentId : null,
-    "resource" in source ? source.resource : null,
+    resource,
   );
-  const resolveUri = () => ("uri" in source ? Promise.resolve(source.uri) : refresh());
-  return <InlineAudio {...props} resolveUri={resolveUri} />;
+  const registry = useContext(RegistryContext);
+  const local = localAttachmentPreviewAtom("attachment" in source ? source.attachment : null);
+  useAtomMount(local);
+  const resolveUri = () => {
+    if ("attachment" in source) {
+      return Effect.runPromise(
+        AtomRegistry.getResult(registry, local, { suspendOnWaiting: true }),
+      ).then(({ uri }) => ({ url: uri }));
+    }
+    return "uri" in source ? Promise.resolve({ url: source.uri }) : refresh();
+  };
+  const revisioned =
+    resource?._tag === "media-file" ||
+    resource?._tag === "workspace-file" ||
+    resource?._tag === "draft-workspace-file";
+  return <InlineAudio {...props} resolveUri={resolveUri} revisioned={revisioned} />;
 }
 
 export function ThreadInlineFilePreview(props: PreviewProps) {
@@ -271,18 +399,31 @@ export function ThreadInlineFilePreview(props: PreviewProps) {
     setPlaybackActive(active);
     retainRow(active);
   };
+  const player =
+    focused && (props.draft || visible || playbackActive) ? (
+      <VisibleFilePreview
+        key={filePreviewKey(props.source)}
+        {...props}
+        onPlaybackActivityChange={onPlaybackActivityChange}
+      />
+    ) : null;
+  if (props.voiceDuration != null) {
+    return (
+      player ?? (
+        <VoiceMessage
+          duration={props.voiceDuration}
+          onOpen={props.onOpen}
+          onLongPress={props.onLongPress}
+        />
+      )
+    );
+  }
   return (
     <View
       className="my-1 overflow-hidden rounded-xl border border-border bg-card"
       style={{ width: 280, maxWidth: "100%" }}
     >
-      {focused && (visible || playbackActive) ? (
-        <VisibleFilePreview
-          key={filePreviewKey(props.source)}
-          {...props}
-          onPlaybackActivityChange={onPlaybackActivityChange}
-        />
-      ) : (
+      {player ?? (
         <>
           <FileCardHeader {...props} />
           <View className="h-14" />

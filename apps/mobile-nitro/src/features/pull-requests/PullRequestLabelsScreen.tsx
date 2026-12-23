@@ -3,15 +3,18 @@ import {
   changeBatches,
   emptySelection,
   isSelected,
+  matchingPullRequestLabels,
   selectionChanges,
   toggleSelection,
 } from "@t3tools/client-runtime/pull-request-selection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { PullRequestLabelCandidate } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import type { PullRequestLabelCandidate } from "@t3tools/contracts/pullRequest";
+import { withTextDirectionMark } from "@t3tools/shared/textDirection";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
+import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
@@ -75,7 +78,13 @@ export function SelectionRow(props: {
         <Icon
           name={props.selected ? "checkmark.circle.fill" : "circle"}
           size={20}
-          color={props.selected ? theme.primary : theme.iconMuted}
+          color={
+            !props.selected
+              ? theme.iconMuted
+              : Platform.OS === "android"
+                ? theme.variables["--color-focus"]
+                : theme.icon
+          }
         />
       )}
     </View>
@@ -106,11 +115,9 @@ export function PullRequestLabelsScreen() {
   const data = AsyncResult.getOrElse(result, () => null);
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useState(emptySelection<PullRequestLabelCandidate>);
-  const needle = query.trim().toLowerCase();
+  const searching = query.trim().length > 0;
   // Host order, not applied-first: re-sorting on toggle would move the row out from under a tap.
-  const candidates = (data?.candidates ?? []).filter((candidate) =>
-    `${candidate.name} ${candidate.description ?? ""}`.toLowerCase().includes(needle),
-  );
+  const candidates = matchingPullRequestLabels(data?.candidates ?? [], query);
 
   const latest = useRef({ draft, candidates: data?.candidates });
   useLayoutEffect(() => {
@@ -176,7 +183,9 @@ export function PullRequestLabelsScreen() {
                 <SelectionRow
                   key={label.name}
                   title={label.name}
-                  {...(label.description ? { subtitle: label.description } : {})}
+                  {...(label.description
+                    ? { subtitle: withTextDirectionMark(label.description) }
+                    : {})}
                   selected={isSelected(draft, label.name, label.isApplied)}
                   disabled={!allowed}
                   leading={
@@ -203,13 +212,13 @@ export function PullRequestLabelsScreen() {
               title={
                 loadError
                   ? m(msg("Couldn't load labels"))
-                  : needle
+                  : searching
                     ? m(msg("No matching labels"))
                     : m(msg("This repository has no labels"))
               }
               detail={
                 loadError ??
-                (needle
+                (searching
                   ? m(msg("Try another name."))
                   : m(msg("Create labels on the provider to use them here.")))
               }

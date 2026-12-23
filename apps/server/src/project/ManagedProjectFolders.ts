@@ -1,12 +1,7 @@
-import {
-  CommandId,
-  GitCommandError,
-  type GitManagerServiceError,
-  ProjectId,
-  type ProjectScript,
-  type ThreadId,
-  VcsProcessSpawnError,
-} from "@t3tools/contracts";
+import { CommandId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { GitCommandError, type GitManagerServiceError } from "@t3tools/contracts/git";
+import type { ProjectScript } from "@t3tools/contracts/project";
+import { VcsProcessSpawnError } from "@t3tools/contracts/vcs";
 import { foldLatinDiacritics, newProjectFolderName } from "@t3tools/shared/path";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -311,6 +306,7 @@ const make = Effect.gen(function* () {
       : Effect.succeedNone;
   const scratchRoot = scratchProbe.pipe(Effect.flatMap(rootFromProbe));
   const settledScratchRoot = probe.pipe(
+    // oxlint-disable-next-line t3code/no-unbounded-retry -- the scratch folder can appear at any time; backs off to a minute until the scope closes
     Effect.retry({ schedule: settledProbeRetry }),
     Effect.orElseSucceed(() =>
       Result.fail(new ScratchUnavailableError({ baseDir: config.baseDir })),
@@ -501,7 +497,7 @@ const make = Effect.gen(function* () {
       random
         .uuidV4()
         .pipe(Effect.mapError((cause) => new NamedProjectCreateError({ workspaceRoot, cause }))),
-    ]).pipe(Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : removeFolder)));
+    ]).pipe(Effect.onError(() => removeFolder));
     const [commitError, id] = prepared;
     const project = yield* projects
       .create({

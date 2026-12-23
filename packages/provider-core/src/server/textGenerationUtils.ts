@@ -1,4 +1,6 @@
-import { TextGenerationError } from "@t3tools/contracts";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
+
+import { TextGenerationError } from "@t3tools/contracts/git";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -35,15 +37,7 @@ export function sanitizeCommitSubject(raw: string): string {
   if (withoutTrailingPeriod.length <= 72) {
     return withoutTrailingPeriod;
   }
-  const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(
-    withoutTrailingPeriod,
-  );
-  let subject = "";
-  for (const { segment } of segments) {
-    if (subject.length + segment.length > 72) break;
-    subject += segment;
-  }
-  return subject.trimEnd() || "Update project files";
+  return graphemePrefix(withoutTrailingPeriod, 72).trimEnd() || "Update project files";
 }
 
 export function sanitizePrTitle(raw: string): string {
@@ -76,13 +70,7 @@ export function sanitizeThreadTitle(raw: string): string {
     return normalized;
   }
 
-  let end = MAX_THREAD_TITLE_CHARS - 3;
-  const previous = normalized.charCodeAt(end - 1);
-  const next = normalized.charCodeAt(end);
-  if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
-    end -= 1;
-  }
-  return `${normalized.slice(0, end).trimEnd()}...`;
+  return `${graphemePrefix(normalized, MAX_THREAD_TITLE_CHARS - 3).trimEnd()}...`;
 }
 
 function cliLabel(cliName: string): string {

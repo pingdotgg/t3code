@@ -2,7 +2,7 @@ import { trimOptionalString } from "@t3tools/source-control-core/server/pullRequ
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { GitRefName, PositiveInt, TrimmedNonEmptyString } from "@t3tools/contracts";
+import { GitRefName, PositiveInt, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 
 export interface NormalizedBitbucketPullRequestRecord {
   readonly number: number;
@@ -60,7 +60,7 @@ export const BitbucketPullRequestListSchema = Schema.Struct({
   next: Schema.optional(TrimmedNonEmptyString),
 });
 
-function repositoryOwner(repository: Schema.Schema.Type<typeof BitbucketRepositoryRefSchema>) {
+function repositoryOwner(repository: typeof BitbucketRepositoryRefSchema.Type) {
   return (
     trimOptionalString(repository.workspace?.slug) ??
     (repository.full_name?.includes("/") ? (repository.full_name.split("/")[0] ?? null) : null)
@@ -81,7 +81,7 @@ function normalizeBitbucketPullRequestState(state: string | null | undefined) {
 }
 
 export function normalizeBitbucketPullRequestRecord(
-  raw: Schema.Schema.Type<typeof BitbucketPullRequestSchema>,
+  raw: typeof BitbucketPullRequestSchema.Type,
 ): NormalizedBitbucketPullRequestRecord {
   const headRepositoryNameWithOwner = trimOptionalString(raw.source.repository?.full_name);
   const baseRepositoryNameWithOwner = trimOptionalString(raw.destination.repository?.full_name);

@@ -1,11 +1,13 @@
 import {
-  DEFAULT_SERVER_SETTINGS,
   compactProviderModelCapabilities,
-  diffServerSettingsWire,
-  encodeSparseServerSettings,
   type ServerConfig,
   type ServerConfigStreamEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  diffServerSettingsWire,
+  encodeSparseServerSettings,
+} from "@t3tools/contracts/settings";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
   compileResolvedKeybindingsConfig,
@@ -34,6 +36,24 @@ describe("reuseUnchanged", () => {
     expect(next[0]!.models).toBe(previous[0]!.models);
     const dropped = reuseUnchanged({ a: 1, b: 2 }, { a: 1 });
     expect(dropped).toEqual({ a: 1 });
+
+    const beforeModel = {
+      slug: "opus",
+      aliases: ["claude-opus"],
+      capabilities: { reasoning: true },
+      badge: "new",
+    };
+    const afterModel = {
+      slug: "opus",
+      aliases: ["claude-opus"],
+      capabilities: { reasoning: true },
+    };
+    const pruned = reuseUnchanged(beforeModel, afterModel);
+    expect(pruned).toEqual(afterModel);
+    expect(pruned).not.toBe(beforeModel);
+    expect(pruned).not.toBe(afterModel);
+    expect(pruned.aliases).toBe(beforeModel.aliases);
+    expect(pruned.capabilities).toBe(beforeModel.capabilities);
   });
 });
 
@@ -486,5 +506,55 @@ describe("applyServerConfigProjection checkStampsUpdated", () => {
       },
     });
     expect(Option.getOrThrow(unchanged).config).toBe(config);
+  });
+});
+
+describe("applyServerConfigProjection usageLimitSourcesUpdated", () => {
+  type Source = NonNullable<ServerConfig["usageLimitSources"]>[number];
+  const source = (usedPercent: number) =>
+    ({
+      id: "hub",
+      kind: "cliproxy",
+      label: "Hub",
+      checkedAt: "2026-10-25T00:00:00.000Z",
+      accounts: [
+        {
+          id: "acc-1",
+          driver: "codex",
+          usageLimits: {
+            checkedAt: "2026-10-25T00:00:00.000Z",
+            windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent }],
+          },
+        },
+      ],
+    }) as unknown as Source;
+  const update = (sources: ReadonlyArray<Source>) =>
+    ({ version: 1, type: "usageLimitSourcesUpdated", payload: { sources } }) as const;
+
+  it("keeps the projection on unchanged sources and omits the key when they clear", () => {
+    const snap = {
+      version: 1,
+      type: "snapshot",
+      config: {
+        environment: { capabilities: {} },
+        providers: [],
+        settings: DEFAULT_SERVER_SETTINGS,
+      } as unknown as ServerConfig,
+    } as const;
+    const initial = applyServerConfigProjection(Option.none(), snap);
+    expect(applyServerConfigProjection(initial, update([]))).toBe(initial);
+
+    const populated = applyServerConfigProjection(initial, update([source(20)]));
+    expect(applyServerConfigProjection(populated, update([source(20)]))).toBe(populated);
+
+    const changed = applyServerConfigProjection(populated, update([source(35)]));
+    expect(changed).not.toBe(populated);
+
+    const cleared = applyServerConfigProjection(changed, update([]));
+    const clearedConfig = Option.getOrThrow(cleared).config;
+    expect(Object.hasOwn(clearedConfig, "usageLimitSources")).toBe(false);
+    // A reconnect snapshot must reuse the cleared config, which an `undefined` key would defeat.
+    const resnapped = applyServerConfigProjection(cleared, snap);
+    expect(Option.getOrThrow(resnapped).config).toBe(clearedConfig);
   });
 });

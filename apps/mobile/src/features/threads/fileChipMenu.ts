@@ -1,12 +1,12 @@
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { fileBasename } from "@t3tools/shared/path";
-import type { ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { resolveMarkdownLinkPresentation } from "../../lib/markdownLinks";
 import type { MarkdownFileContextMenu } from "../../native/SelectableMarkdownText.types";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 import {
   isAbsolutePath,
@@ -31,10 +31,11 @@ export function fileChipClipboardPath(
 export function resolveFileChipTarget(
   href: string,
   workspaceRoot: string | null | undefined,
+  homeDirectory?: string,
 ): FileChipTarget | null {
   const presentation = resolveMarkdownLinkPresentation(href);
   if (presentation.kind !== "file") return null;
-  const path = resolveFileLinkPath(workspaceRoot, presentation.path);
+  const path = resolveFileLinkPath(workspaceRoot, presentation.path, homeDirectory);
   if (path === null) return null;
   const relativePath = resolveWorkspaceRelativeFilePath(workspaceRoot, path);
   const fullPath = isAbsolutePath(path)
@@ -72,14 +73,17 @@ export function fileChipShareSource(target: FileChipTarget, threadId: ThreadId) 
 
 export function fileChipMenu(
   target: FileChipTarget,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
   resolveLibraryKind?: (mimeType: string) => "image" | "video" | null,
+  /** Whether a turn of the thread changed the file, so its diff can open at it. */
+  canOpenInDiff = false,
 ): MarkdownFileContextMenu {
   const metadata = fileChipMetadata(target);
   const libraryKind = metadata ? (resolveLibraryKind?.(metadata.mimeType) ?? null) : null;
   return {
     title: target.fullPath ?? target.relativePath ?? "",
     actions: [
+      ...(canOpenInDiff ? [{ id: "open-in-diff", title: resolve(msg("Open diff")) }] : []),
       ...(target.fullPath ? [{ id: "copy-full-path", title: resolve(msg("Copy full path")) }] : []),
       ...(target.relativePath
         ? [{ id: "copy-relative-path", title: resolve(msg("Copy relative path")) }]

@@ -1,5 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "vite-plus/test";
 
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
@@ -12,18 +12,22 @@ const sideChatRef = scopeThreadRef(environmentId, ThreadId.make("side-chat"));
 
 it("routes a side chat to its parent with the side chat tab active", () => {
   useRightPanelStore.setState(useRightPanelStore.getInitialState());
-  const route = resolveThreadOpenRoute(sideChatRef, {
-    lineage: { sideChat: true, parentThreadId: mainRef.threadId } as never,
-  });
+  const route = resolveThreadOpenRoute(
+    sideChatRef,
+    { lineage: { sideChat: true, parentThreadId: mainRef.threadId } as never },
+    false,
+  );
 
   expect(route).toEqual(mainRef);
   expect(
     selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, mainRef)?.id,
   ).toBe("thread:side-chat");
   expect(
-    resolveThreadOpenRoute(mainRef, {
-      lineage: { sideChat: false, parentThreadId: null } as never,
-    }),
+    resolveThreadOpenRoute(
+      mainRef,
+      { lineage: { sideChat: false, parentThreadId: null } as never },
+      false,
+    ),
   ).toBe(mainRef);
 });
 

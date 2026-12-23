@@ -6,16 +6,17 @@ import {
   GuestMessageId,
   GuestShareId,
   MessageId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2Run,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RuntimeRequestId,
   ThreadId,
-  type ThreadGuestMessage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ThreadGuestMessage } from "@t3tools/contracts/guestShare";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -23,24 +24,24 @@ import * as Layer from "effect/Layer";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as MilestoneHub from "./MilestoneHub.ts";
 import * as OrchestrationMilestones from "./OrchestrationMilestones.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const modelSelection = { instanceId, model: "gpt-5.1-codex" };
 const adapter = {
   instanceId,
   driver: ProviderDriverKind.make("codex"),
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
   openSession: () => Effect.die("No provider process needed for milestones"),
-} as ProviderAdapter.ProviderAdapterV2["Service"];
+} as ProviderAdapter.ProviderAdapter["Service"];
 const layerDatabase = SqlitePersistence.layerMemory;
 const layerTest = OrchestrationMilestones.layer.pipe(
   Layer.provideMerge(MilestoneHub.layer),
@@ -185,6 +186,10 @@ it.effect("tells each thread transition once, with its lineage", () =>
     const shared = (
       id: string,
       messages: ReadonlyArray<ThreadGuestMessage> | null,
+      type:
+        | "thread.guest-share-updated"
+        | "thread.archived"
+        | "thread.deleted" = "thread.guest-share-updated",
     ): OrchestrationV2DomainEvent => {
       const payload: OrchestrationV2AppThread = {
         ...parent,
@@ -200,7 +205,7 @@ it.effect("tells each thread transition once, with its lineage", () =>
                 messages,
               },
       };
-      return { ...base(id, parentThreadId), type: "thread.guest-share-updated", payload };
+      return { ...base(id, parentThreadId), type, payload };
     };
     const wake = {
       ...base("event:wake", parentThreadId),
@@ -250,6 +255,11 @@ it.effect("tells each thread transition once, with its lineage", () =>
         guestMessage("guest:two", "pending"),
       ]),
       shared("event:guest-closed", null),
+      // Archiving clears the share; deleting keeps it on the final snapshot. Both end the link.
+      shared("event:guest-asked-before-archive", [guestMessage("guest:three", "pending")]),
+      shared("event:guest-archived", null, "thread.archived"),
+      shared("event:guest-asked-before-delete", [guestMessage("guest:four", "pending")]),
+      shared("event:guest-deleted", [guestMessage("guest:four", "pending")], "thread.deleted"),
       wake,
       wake,
       ended("event:step-done", stepRun, "completed"),
@@ -274,6 +284,10 @@ it.effect("tells each thread transition once, with its lineage", () =>
         ["thread.guest_request_resolved:guest:one", parentThreadId, null, false],
         ["thread.guest_request:guest:two", parentThreadId, null, false],
         ["thread.guest_request_resolved:guest:two", parentThreadId, null, false],
+        ["thread.guest_request:guest:three", parentThreadId, null, false],
+        ["thread.guest_request_resolved:guest:three", parentThreadId, null, false],
+        ["thread.guest_request:guest:four", parentThreadId, null, false],
+        ["thread.guest_request_resolved:guest:four", parentThreadId, null, false],
         ["pr.watch_wake:message:pr-wake", parentThreadId, null, false],
         [`thread.run_settled:${stepRun.id}`, stepThreadId, null, false],
       ],
@@ -284,12 +298,14 @@ it.effect("tells each thread transition once, with its lineage", () =>
       ),
       [stepThreadId],
     );
-    const [, child, asked, answered, , sent, , closed, woke] = events;
+    const [, child, asked, answered, , sent, , closed, , archived, , deleted, woke] = events;
     assert.deepInclude(child, { outcome: "failed", projectId: parent.projectId });
     assert.deepInclude(asked, { kind: "approval" });
     assert.deepInclude(answered, { resolution: "resolved", actor: { type: "user" } });
     assert.deepInclude(sent, { resolution: "sent" });
     assert.deepInclude(closed, { resolution: "closed" });
+    assert.deepInclude(archived, { resolution: "closed" });
+    assert.deepInclude(deleted, { resolution: "closed" });
     assert.deepInclude(woke, {
       pullRequests: [{ host: "github.com", repository: "me/app", number: 7 }],
       watchEnded: true,

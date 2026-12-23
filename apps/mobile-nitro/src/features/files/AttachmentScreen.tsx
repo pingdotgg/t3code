@@ -1,23 +1,35 @@
+import { threadErrorText } from "@t3tools/client-runtime/state/threads";
 import { useAtomValue } from "@effect/atom-react";
+import {
+  downloadError,
+  downloadWithRetry,
+  filePreviewResponseSize,
+} from "@t3tools/client-runtime/file-preview";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import {
   decodeFilePreviewText,
   FILE_TEXT_PREVIEW_MAX_BYTES,
-  filePreviewKind,
+  isFilePreviewDecodeError,
 } from "@t3tools/shared/filePreview";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
 import { ScrollView, ScrollViewContent, View } from "nitro-ui-renderer";
 
 import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
-import { copyText } from "../../platform/native.ts";
+import { copyText, randomUUID, t3Platform } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrl } from "../../state/assets.ts";
+import { useShownAssetUrl } from "../../state/assets.ts";
+import { threadPendingMessageAtom } from "../../state/threadOutbox.ts";
+import { environmentThreadDetails } from "../../state/threads.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
@@ -25,35 +37,55 @@ import { preferencesAtom } from "../../state/preferences.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { Markdown } from "../markdown/Markdown.tsx";
+import { attachmentViewer } from "./attachmentViewer.ts";
 import { AudioFilePreview } from "./AudioFilePreview.tsx";
 import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
 import { EpubFilePreview } from "./EpubFilePreview.tsx";
-import { ExternalFilePreview, FittedImage, urlMenuItems } from "./FilePreviews.tsx";
+import {
+  ExternalFilePreview,
+  FittedImage,
+  SystemFilePreview,
+  urlMenuItems,
+} from "./FilePreviews.tsx";
+import { HtmlFilePreview } from "./HtmlFilePreview.tsx";
 import { PdfFilePreview } from "./PdfFilePreview.tsx";
 import { SourceView } from "./SourceView.tsx";
 import { SvgFilePreview } from "./SvgFilePreview.tsx";
 import { VideoFilePreview } from "./VideoFilePreview.tsx";
-import { isZipFile, ZipArchiveView } from "./ZipArchiveView.tsx";
+import { ZipArchiveView } from "./ZipArchiveView.tsx";
 
 class AttachmentTextError extends Schema.TaggedError<AttachmentTextError>()("AttachmentTextError", {
   message: Schema.String,
   cause: Schema.Defect(),
 }) {}
 
-async function readAttachmentText(url: string, ranged: boolean, signal: AbortSignal) {
+async function readText(url: string, ranged: boolean, fresh: boolean, signal: AbortSignal) {
   const response = await fetch(url, {
     signal,
-    ...(ranged ? { headers: { Range: `bytes=0-${FILE_TEXT_PREVIEW_MAX_BYTES}` } } : {}),
+    headers: {
+      ...(ranged ? { Range: `bytes=0-${FILE_TEXT_PREVIEW_MAX_BYTES}` } : {}),
+      ...(fresh ? { "Cache-Control": "no-cache" } : {}),
+    },
   });
-  if (!response.ok)
-    throw new Error(mNow(msg("The file could not be loaded. Reconnect and try again.")));
-  return decodeFilePreviewText(new Uint8Array(await response.arrayBuffer()));
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  // Android keeps the start of a cut download, and can return only that part the next time.
+  const size = Math.min(filePreviewResponseSize(response) ?? 0, FILE_TEXT_PREVIEW_MAX_BYTES + 1);
+  if (!response.ok || bytes.byteLength < size)
+    throw downloadError(
+      response,
+      new Error(mNow(msg("The file could not be loaded. Reconnect and try again."))),
+    );
+  return decodeFilePreviewText(bytes);
 }
 
 const attachmentTextAtom = Atom.family((key: { readonly url: string; readonly ranged: boolean }) =>
   Atom.make(
     Effect.tryPromise({
-      try: (signal) => readAttachmentText(key.url, key.ranged, signal),
+      // Not with a new address: that one changes `key.url`, which starts another read.
+      try: (signal) =>
+        downloadWithRetry((_, isRetry) => readText(key.url, key.ranged, isRetry, signal), {
+          signal,
+        }),
       catch: (cause) =>
         new AttachmentTextError({
           message: cause instanceof Error ? cause.message : mNow(msg("Could not read this file.")),
@@ -65,25 +97,121 @@ const attachmentTextAtom = Atom.family((key: { readonly url: string; readonly ra
 
 /**
  * apps/mobile's AttachmentFileScreen: full rich in-app previews for attachments
- * (text/source, Markdown, CSV/TSV, SVG, pinch-zoomable images, PDF, Video, Audio, EPUB, ZIP).
+ * (text/source, Markdown, CSV/TSV, SVG, pinch-zoomable images, PDF, Video, Audio, EPUB, HTML, ZIP).
  */
 export function ThreadAttachmentScreen() {
+  const params = useRoute().params as DetailRoutes["ThreadAttachment"];
+  const { attachment, environmentId, threadId } = params;
+  return "id" in attachment ? (
+    <AttachmentContent environmentId={environmentId} attachment={attachment} />
+  ) : (
+    <PendingRecording environmentId={environmentId} threadId={threadId} attachment={attachment} />
+  );
+}
+
+type AttachmentParams = DetailRoutes["ThreadAttachment"];
+
+// The outbox removes local files on delivery, even when the viewer is still open.
+function PendingRecording(
+  props: AttachmentParams & {
+    readonly attachment: Extract<AttachmentParams["attachment"], { recordingIndex: number }>;
+  },
+) {
+  const m = useMessages();
+  const theme = useTheme();
+  const { environmentId, threadId, attachment } = props;
+  const threadRef = { environmentId, threadId };
+  const pending = useAtomValue(threadPendingMessageAtom(scopedThreadKey(threadRef)));
+  const deleted = useAtomValue(environmentThreadDetails.statusAtom(threadRef)) === "deleted";
+  const error = useAtomValue(environmentThreadDetails.errorAtom(threadRef));
+  const delivered = useAtomValue(
+    environmentThreadDetails.timelineVisibleTurnItemsAtom(threadRef),
+    (items) => {
+      const item = items.find(
+        ({ item }) => item.type === "user_message" && item.messageId === attachment.messageId,
+      )?.item;
+      return item?.type === "user_message" ? item.attachments : undefined;
+    },
+  );
+  const files =
+    delivered ?? (pending?.messageId === attachment.messageId ? pending.attachments : []);
+  const file = files.filter((file) => voiceMessageDuration(file) !== null)[
+    attachment.recordingIndex
+  ];
+  const [path] = useState(() => (file && "path" in file ? file.path : null));
+  const [localUrl, setLocalUrl] = useState<string | null>();
+  useEffect(() => {
+    if (!path) return;
+    let disposed = false;
+    const copy = `composer-attachments/${randomUUID()}.${path.endsWith(".m4a") ? "m4a" : "wav"}`;
+    const preview = t3Platform()
+      .copyCacheFile(path, copy)
+      .catch(() => null);
+    void preview.then((url) => {
+      if (!disposed) setLocalUrl(url);
+    });
+    return () => {
+      disposed = true;
+      void preview.then(() => t3Platform().removeCacheFiles(copy)).catch(() => undefined);
+    };
+  }, [path]);
+  const [opened, setOpened] = useState<Extract<AttachmentParams["attachment"], { id: string }>>();
+  if (!opened && file && "type" in file) setOpened(file);
+  if (localUrl || (opened && (!path || localUrl === null))) {
+    return (
+      <AttachmentContent
+        environmentId={environmentId}
+        attachment={opened ?? attachment}
+        localAudioUrl={localUrl}
+      />
+    );
+  }
+  const unavailable =
+    (delivered !== undefined && !opened) ||
+    (localUrl === null && pending && "commandId" in pending);
+  const failure = deleted
+    ? m(msg("This thread was deleted."))
+    : (pending?.failure ??
+      (error === null ? null : threadErrorText(error, m)) ??
+      (unavailable ? m(msg("File unavailable")) : null));
+  return (
+    <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+      <NavigationBar title={{ text: m(msg("Audio")) }} />
+      <ListMessage
+        icon={failure ? "exclamationmark.triangle" : "ellipsis"}
+        title={failure ?? m(msg("Loading file..."))}
+      />
+    </View>
+  );
+}
+
+function AttachmentContent(props: {
+  readonly environmentId: AttachmentParams["environmentId"];
+  readonly attachment: AttachmentParams["attachment"];
+  readonly localAudioUrl?: string | null | undefined;
+}) {
   const theme = useTheme();
   const m = useMessages();
   const locale = useFormattingLocale();
-  const params = useRoute().params as DetailRoutes["ThreadAttachment"];
-  const { attachment } = params;
-  const url = useAssetUrl(params.environmentId, {
-    _tag: "attachment",
-    attachmentId: attachment.id,
-    fileName: attachment.name,
-    mimeType: attachment.mimeType,
-    disposition: "inline",
-  });
-  const kind = filePreviewKind({ name: attachment.name, mimeType: attachment.mimeType });
-  const isSvg = /\.svg$/i.test(attachment.name) || attachment.mimeType === "image/svg+xml";
-  const isZip = isZipFile({ name: attachment.name, mimeType: attachment.mimeType });
-  const textual = kind === "text" || kind === "markdown" || isSvg;
+  const { attachment } = props;
+  const { state: asset, refused } = useShownAssetUrl(
+    props.environmentId,
+    "id" in attachment
+      ? {
+          _tag: "attachment",
+          attachmentId: attachment.id,
+          fileName: attachment.name,
+          mimeType: attachment.mimeType,
+          disposition: "inline",
+        }
+      : null,
+  );
+  const url = asset._tag === "Success" ? asset.url : null;
+  // The host refused the file (deleted, or unreachable): say so instead of loading forever. A
+  // dropped connection is not that, and must not close a viewer that is already open.
+  const unavailable = refused && !props.localAudioUrl;
+  const viewer = attachmentViewer(attachment);
+  const textual = viewer === "text" || viewer === "markdown" || viewer === "svg";
   const subtitle =
     attachment.sizeBytes > 0
       ? m(msg`Attachment · ${{ size: formatAttachmentSize(attachment.sizeBytes, m, locale) }}`)
@@ -91,7 +219,16 @@ export function ThreadAttachmentScreen() {
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-      {textual ? (
+      {unavailable ? (
+        <>
+          <NavigationBar title={{ text: attachment.name, subtitle }} />
+          <ListMessage
+            icon="exclamationmark.triangle"
+            title={m(msg("File unavailable"))}
+            detail={m(msg("Reconnect to this environment and try again."))}
+          />
+        </>
+      ) : textual ? (
         url === null ? (
           <>
             <NavigationBar title={{ text: attachment.name, subtitle }} />
@@ -103,14 +240,17 @@ export function ThreadAttachmentScreen() {
             name={attachment.name}
             mimeType={attachment.mimeType}
             subtitle={subtitle}
-            kind={isSvg ? "svg" : kind === "markdown" ? "markdown" : "text"}
+            kind={viewer}
             ranged={attachment.sizeBytes > 0}
           />
         )
       ) : (
         <>
           <NavigationBar
-            title={{ text: attachment.name, subtitle }}
+            title={{
+              text: voiceMessageDuration(attachment) === null ? attachment.name : m(msg("Audio")),
+              subtitle,
+            }}
             menu={{
               title: m(msg("File actions")),
               items: urlMenuItems(url, m, {
@@ -119,28 +259,25 @@ export function ThreadAttachmentScreen() {
               }),
             }}
           />
-          {isZip ? (
+          {viewer === "zip" ? (
             <ZipArchiveView name={attachment.name} url={url} sizeBytes={attachment.sizeBytes} />
-          ) : kind === "image" ? (
+          ) : viewer === "image" ? (
             <FittedImage url={url} />
-          ) : kind === "pdf" || /\.pdf$/i.test(attachment.name) ? (
+          ) : viewer === "pdf" ? (
             <PdfFilePreview url={url} />
-          ) : kind === "video" ? (
+          ) : viewer === "video" ? (
             <VideoFilePreview
               url={url}
               media={{ name: attachment.name, mimeType: attachment.mimeType }}
             />
-          ) : kind === "audio" ? (
-            <AudioFilePreview url={url} />
-          ) : kind === "epub" ? (
+          ) : viewer === "audio" ? (
+            <AudioFilePreview url={props.localAudioUrl ?? url} />
+          ) : viewer === "epub" ? (
             <EpubFilePreview url={url} name={attachment.name} />
+          ) : viewer === "html" ? (
+            <HtmlFilePreview url={url} />
           ) : (
-            <ExternalFilePreview
-              url={url}
-              icon="doc"
-              title={m(msg("Preview not available here"))}
-              detail={m(msg("Open it in Safari or share it to another app."))}
-            />
+            <SystemFilePreview url={url} name={attachment.name} />
           )}
         </>
       )}
@@ -165,8 +302,13 @@ function AttachmentText(props: {
   const wordWrap = wordWrapOverride ?? defaultWordWrap;
   const setWordWrap = (update: (current: boolean) => boolean) =>
     setWordWrapOverride((current) => update(current ?? defaultWordWrap));
-  const result = useAtomValue(attachmentTextAtom({ url: props.url, ranged: props.ranged }));
+  const [url, setUrl] = useState(props.url);
+  const result = useAtomValue(attachmentTextAtom({ url, ranged: props.ranged }));
   const content = AsyncResult.getOrElse(result, () => null);
+  const readError = Option.getOrNull(AsyncResult.error(result))?.cause;
+  // A URL minted again, as after a reconnect, loads only a text that is not shown yet.
+  if (url !== props.url && content === null && !isFilePreviewDecodeError(readError))
+    setUrl(props.url);
   const delimiter = filePreviewDelimiter({ name: props.name, mimeType: props.mimeType });
   const table =
     content && delimiter
@@ -228,12 +370,16 @@ function AttachmentText(props: {
       />
       {content === null ? (
         result._tag === "Failure" ? (
-          <ExternalFilePreview
-            url={props.url}
-            icon="exclamationmark.triangle"
-            title={m(msg("Couldn't show this file"))}
-            detail={formatQueryError(result.cause)}
-          />
+          isFilePreviewDecodeError(readError) ? (
+            <SystemFilePreview url={url} name={props.name} />
+          ) : (
+            <ExternalFilePreview
+              url={props.url}
+              icon="exclamationmark.triangle"
+              title={m(msg("Couldn't show this file"))}
+              detail={formatQueryError(result.cause, m)}
+            />
+          )
         ) : (
           <ListMessage icon="ellipsis" title={m(msg("Loading file..."))} />
         )

@@ -1,5 +1,5 @@
 import { deriveProjectGroupLabel } from "@t3tools/client-runtime/state/project-grouping";
-import type { ProjectIconOverride } from "@t3tools/contracts";
+import type { ProjectIconOverride } from "@t3tools/contracts/project";
 
 import type {
   SidebarProjectGroupMember,
@@ -7,7 +7,6 @@ import type {
 } from "../../sidebarProjectGrouping";
 import type { Project } from "../../types";
 
-export const SCRATCH_PROJECT_TITLE = "No project";
 const SCRATCH_PROJECT_ICON = {
   kind: "lucide",
   name: "message-square-dashed",

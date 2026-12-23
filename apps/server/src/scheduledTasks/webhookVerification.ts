@@ -1,4 +1,4 @@
-import type { ScheduledTaskWebhookSignature } from "@t3tools/contracts";
+import type { ScheduledTaskWebhookSignature } from "@t3tools/contracts/scheduledTask";
 import * as Digest from "effect/crypto/Digest";
 import * as Mac from "effect/crypto/Mac";
 import * as Effect from "effect/Effect";
@@ -28,8 +28,11 @@ export const verifyWebhookSignature = Effect.fn("webhookVerification.verifyWebho
     readonly headers: Readonly<Record<string, string>>;
     readonly body: Uint8Array;
   }) {
-    const received = input.headers[input.signature.header.toLowerCase()];
-    if (received === undefined) return false;
+    const headerName = input.signature.header.toLowerCase();
+    const received = Object.hasOwn(input.headers, headerName)
+      ? input.headers[headerName]
+      : undefined;
+    if (typeof received !== "string") return false;
     const value = received.trim();
     const prefix = input.signature.prefix;
     if (prefix !== "" && !value.toLowerCase().startsWith(prefix.toLowerCase())) return false;

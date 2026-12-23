@@ -1,4 +1,4 @@
-import { m } from "../i18n/messages";
+import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useParams } from "@tanstack/react-router";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
@@ -6,14 +6,13 @@ import {
   getAddProjectInitialQuery,
   getCloneDestinationPath,
   getCloneDirectoryPath,
+  projectSubdirectory,
 } from "@t3tools/client-runtime/operations/projects";
 import { resolvePastedPath } from "@t3tools/shared/path";
-import {
-  type EnvironmentId,
-  type ProjectIgnoredFile,
-  type ScopedProjectRef,
-  resolveEnvironmentMachineKind,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import type { ProjectIgnoredFile } from "@t3tools/contracts/project";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import {
   type CloneProtocol,
   cloneUrlForProtocol,
@@ -22,7 +21,7 @@ import {
 } from "@t3tools/shared/cloneUrl";
 import { ArrowRightIcon } from "lucide-react";
 import { useId, useState } from "react";
-import { T, useGT, Var, plural, part } from "gt-react";
+import { useMessages, T, useGT, Var, plural, part } from "gt-react";
 import { create } from "zustand";
 
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
@@ -61,6 +60,7 @@ import { Label } from "./ui/label";
 import { MiddleTruncate } from "./ui/middle-truncate";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
 import { Toggle, ToggleGroup } from "./ui/toggle-group";
+import { textDirection } from "~/textDirection";
 
 interface AddProjectToMachineRequest {
   readonly projectRef: ScopedProjectRef;
@@ -100,6 +100,7 @@ export function AddProjectToMachineDialogHost() {
 }
 
 function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRequest }) {
+  const m = useMessages();
   const gt = useGT();
   const id = useId();
   const project = useProject(request.projectRef);
@@ -212,7 +213,8 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
       draft &&
       !draft.promotedTo &&
       draft.environmentId === request.projectRef.environmentId &&
-      draft.projectId === request.projectRef.projectId
+      draft.projectId === request.projectRef.projectId &&
+      pastedSecretReferenceFiles(drafts.getComposerDraft(draftId)?.prompt ?? "").length === 0
     ) {
       drafts.setDraftThreadContext(draftId, {
         projectRef: targetRef,
@@ -305,7 +307,9 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                     kind={resolveEnvironmentMachineKind(source?.serverConfig ?? null)}
                     className="size-3.5 shrink-0"
                   />
-                  <span className="truncate">{source?.label ?? gt`This machine`}</span>
+                  <span className="truncate" dir={source ? textDirection(source.label) : undefined}>
+                    {source?.label ?? gt`This machine`}
+                  </span>
                 </span>
                 <span className="flex min-w-0 font-mono text-muted-foreground text-xs">
                   <MiddleTruncate value={project?.workspaceRoot ?? ""} />
@@ -363,7 +367,12 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                     {target ? (
                       <EnvironmentMachineIcon kind={target.machine} className="size-3.5 shrink-0" />
                     ) : null}
-                    <span className="truncate">{target?.label ?? gt`No machine available`}</span>
+                    <span
+                      className="truncate"
+                      dir={target ? textDirection(target.label) : undefined}
+                    >
+                      {target?.label ?? gt`No machine available`}
+                    </span>
                   </span>
                 )}
                 <span className="flex min-w-0 font-mono text-muted-foreground text-xs">
@@ -402,6 +411,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
               </Label>
               <Input
                 id={`${id}-path`}
+                dir="ltr"
                 value={destinationPath}
                 onChange={(event) => {
                   setPathOverride(resolvePastedPath(destinationPath, event.target.value));
@@ -435,6 +445,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                 {canSearchFiles && (allIgnoredFiles.data?.truncated || fileQuery.length > 0) ? (
                   // Native search inputs clear on Escape even during IME composition.
                   <Input
+                    dir="ltr"
                     size="sm"
                     type="text"
                     role="searchbox"
@@ -527,19 +538,6 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
       </DialogPopup>
     </Dialog>
   );
-}
-
-/**
- * A project can be rooted below its repository's top folder. The clone lands
- * at the top, so copied files keep the same path below it.
- */
-function projectSubdirectory(repositoryRoot: string | undefined, workspaceRoot: string) {
-  if (!repositoryRoot) return "";
-  const prefix = repositoryRoot.replace(/[\\/]+$/, "");
-  const rest = workspaceRoot.slice(prefix.length);
-  return workspaceRoot.startsWith(prefix) && /^[\\/]/.test(rest)
-    ? rest.slice(1).replaceAll("\\", "/")
-    : "";
 }
 
 function defaultSelection(

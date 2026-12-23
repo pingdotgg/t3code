@@ -1,14 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
-import { getCloneDirectoryName } from "@t3tools/client-runtime/operations/projects";
+import {
+  getCloneDirectoryName,
+  projectSubdirectory,
+} from "@t3tools/client-runtime/operations/projects";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
-  type EnvironmentId,
-  type ProjectId,
-  type ScopedThreadRef,
-  type ThreadHandoffProjectChoice,
-  type TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadHandoffProjectChoice } from "@t3tools/contracts/rpc";
 import { withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
 import { msg } from "gt-i18n";
 import { useState } from "react";
@@ -38,9 +39,8 @@ function ProjectChoiceRow(props: {
   const theme = useTheme();
   return (
     <Pressable
-      onPress={() => {
-        if (!props.disabled) props.onPress();
-      }}
+      onPress={props.onPress}
+      disabled={props.disabled}
       layout={{
         flexDirection: "row",
         alignItems: "center",
@@ -67,7 +67,7 @@ function ProjectChoiceRow(props: {
           {props.description}
         </Text>
       </View>
-      {props.selected ? <Icon name="checkmark" size={16} color={theme.primary} /> : null}
+      {props.selected ? <Icon name="checkmark" size={16} color={theme.primaryText} /> : null}
     </Pressable>
   );
 }
@@ -127,6 +127,9 @@ export function useHandoffProject(
               remoteUrl,
               repositoryTitle: source?.title ?? getCloneDirectoryName(remoteUrl),
               repositoryName: getCloneDirectoryName(remoteUrl),
+              subdirectory: source
+                ? projectSubdirectory(source.repositoryIdentity?.rootPath, source.workspaceRoot)
+                : "",
               handoff: {
                 environmentId: threadRef.environmentId,
                 threadId: threadRef.threadId,

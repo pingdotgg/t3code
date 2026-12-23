@@ -1,18 +1,20 @@
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   DEFAULT_SERVER_SETTINGS,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  SecretProviderId,
   SecretProviderKind,
   ServerSettings,
   ServerSettingsPatch,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
-import { resolveServerBackgroundActivitySettings } from "./backgroundActivitySettings.ts";
+import {
+  getBackgroundActivityPresetSettings,
+  resolveServerBackgroundActivitySettings,
+} from "./backgroundActivitySettings.ts";
 import { createModelSelection } from "./model.ts";
 import { resolveProjectScripts } from "./projectScripts.ts";
 import {
@@ -57,6 +59,14 @@ describe("fallbackTextGenerationModelSelection", () => {
         { defaultModelSelection: threadDefault },
       ),
     ).toEqual({ instanceId: "opencode", model: "opencode/big-pickle" });
+  });
+  it("replaces the sidebar row layout whole, so an empty one restores the stock layout", () => {
+    const custom = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      defaultSidebarRowLayout: { top: ["title"], keep: ["middle"] },
+    });
+    expect(
+      applyServerSettingsPatch(custom, { defaultSidebarRowLayout: {} }).defaultSidebarRowLayout,
+    ).toEqual({});
   });
   it.each(["claude_work"])("uses the configured driver's text model for %s", (id) => {
     const configured = ProviderInstanceId.make(id);
@@ -470,6 +480,30 @@ describe("serverSettings helpers", () => {
     expect(Object.keys(removed.secretProviders)).toEqual([work]);
   });
 
+  it("applies a text generator update only while the generator exists", () => {
+    const id = ProviderInstanceId.make("openrouter");
+    const generator = {
+      kind: "openaiCompatible" as const,
+      baseUrl: "https://openrouter.ai/api/v1",
+      apiKey: "",
+      enabled: true,
+    };
+    const saved = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      textGenerators: { [id]: generator },
+    });
+    const edited = applyServerSettingsPatch(saved, {
+      textGenerators: { [id]: { update: { ...generator, enabled: false } } },
+    });
+    expect(edited.textGenerators[id]?.enabled).toBe(false);
+
+    // Removed elsewhere while an editor was open: its save must not bring it back.
+    const removed = applyServerSettingsPatch(edited, { textGenerators: { [id]: null } });
+    const lateEdit = applyServerSettingsPatch(removed, {
+      textGenerators: { [id]: { update: generator } },
+    });
+    expect(lateEdit.textGenerators).toEqual({});
+  });
+
   it("stores background activity profiles as a versioned object and syncs legacy aliases", () => {
     const next = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
       backgroundActivity: {
@@ -508,6 +542,23 @@ describe("serverSettings helpers", () => {
     expect(
       Duration.toMillis(resolveServerBackgroundActivitySettings(next).automaticGitFetchInterval),
     ).toBe(15_000);
+  });
+
+  it("keeps the chosen base profile when custom values match another preset", () => {
+    const { profile: _profile, ...performanceValues } =
+      getBackgroundActivityPresetSettings("performance");
+    const next = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      backgroundActivity: {
+        schemaVersion: 1,
+        profile: "custom",
+        baseProfile: "balanced",
+        overrides: performanceValues,
+      },
+    });
+
+    expect(next.backgroundActivity.profile).toBe("custom");
+    expect(next.backgroundActivity.baseProfile).toBe("balanced");
+    expect(next.backgroundActivityProfile).toBe("balanced");
   });
 
   it("preserves legacy background activity settings when applying an unrelated patch", () => {
@@ -708,5 +759,67 @@ describe("resolveSpeechPostProcessingModelSelection", () => {
       applyServerSettingsPatch(pinned, { speechPostProcessingModelSelection: null })
         .speechPostProcessingModelSelection,
     ).toBeNull();
+  });
+});
+
+describe("resolveReviewGuideModelSelection", () => {
+  it("falls back when the saved review guide provider cannot investigate a checkout", () => {
+    const writer = createModelSelection(ProviderInstanceId.make("codex"), "gpt-6-luna");
+    const openCode = createModelSelection(ProviderInstanceId.make("opencode"), "gpt-5");
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      sourceControlWriterModelSelection: writer,
+      reviewGuideModelSelection: openCode,
+      providerInstances: {
+        [writer.instanceId]: {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          config: {},
+        },
+        [openCode.instanceId]: {
+          driver: ProviderDriverKind.make("opencode"),
+          enabled: true,
+          config: {},
+        },
+      },
+    };
+    const codexSnapshot = {
+      instanceId: writer.instanceId,
+      enabled: true,
+      installed: true,
+      investigatesCheckout: true,
+    };
+
+    expect(
+      resolveReviewGuideModelSelection(
+        settings,
+        [
+          codexSnapshot,
+          {
+            instanceId: openCode.instanceId,
+            enabled: true,
+            installed: true,
+            investigatesCheckout: false,
+          },
+        ] as never,
+        null,
+      ),
+    ).toBe(writer);
+
+    // Legacy servers omit investigatesCheckout; keep the saved selection until reported.
+    expect(
+      resolveReviewGuideModelSelection(
+        settings,
+        [
+          codexSnapshot,
+          {
+            instanceId: openCode.instanceId,
+            enabled: true,
+            installed: true,
+          },
+        ] as never,
+        null,
+      ),
+    ).toBe(openCode);
   });
 });

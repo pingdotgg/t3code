@@ -1,19 +1,22 @@
 import {
   AuthSessionId,
-  type MilestoneEvent as MilestoneEventValue,
-  MilestoneEvent,
-  type MilestoneFilter,
   ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import {
+  type MilestoneEvent as MilestoneEventValue,
+  type MilestoneFilter,
+  MilestoneEvent,
+} from "@t3tools/contracts/milestones";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { McpSchema, type McpServer } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import type * as McpServer from "effect/ai/McpServer";
 
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -92,7 +95,7 @@ export const make = Effect.gen(function* () {
     );
     return items.pipe(Stream.interruptWhen(revoked));
   });
-  const digest = yield* Effect.service(Digest.Digest).pipe(Effect.provide(Digest.layerWebCrypto));
+  const digest = yield* Digest.Digest;
   // TODO(#41158): drop this bridge for clients predating SEP-3415 (ChatGPT, @ai-sdk/mcp).
   // They take an event's eventId as its webhook-id, which allows only [A-Za-z0-9_-], so the
   // eventId is a hash of the milestone id, the same in every delivery mode.

@@ -7,7 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProcessRunner from "../processRunner.ts";
 import { resolveServerEnvironmentLabel } from "./ServerEnvironmentLabel.ts";
@@ -49,5 +49,27 @@ it.effect("falls back to the hostname when hostnamectl never answers", () =>
     );
     yield* TestClock.adjust("5 seconds");
     assert.equal(yield* Fiber.join(label), "devbox");
+  }),
+);
+
+it.effect("decodes systemd escapes in a double-quoted PRETTY_HOSTNAME", () =>
+  Effect.gen(function* () {
+    const label = yield* resolveServerEnvironmentLabel({ cwdBaseName: "project" }).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(HostProcess.Hostname, "devbox"),
+      Effect.provide(
+        Layer.mergeAll(
+          FileSystem.layerNoop({
+            exists: () => Effect.succeed(true),
+            readFileString: () =>
+              Effect.succeed('PRETTY_HOSTNAME="Bob\\"s \\\\ \\`box\\` \\$HOME"\n'),
+          }),
+          ProcessRunner.layer.pipe(
+            Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, neverExits)),
+          ),
+        ),
+      ),
+    );
+    assert.equal(label, 'Bob"s \\ `box` $HOME');
   }),
 );

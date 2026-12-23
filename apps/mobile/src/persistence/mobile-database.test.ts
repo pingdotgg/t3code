@@ -10,8 +10,10 @@ vi.mock("expo-sqlite", () => ({ openDatabaseAsync }));
 import * as MobileDatabase from "./mobile-database";
 
 describe("offline pull request cache", () => {
-  const environmentId = "cached-environment" as import("@t3tools/contracts").EnvironmentId;
-  const otherEnvironment = "other-environment" as import("@t3tools/contracts").EnvironmentId;
+  const environmentId =
+    "cached-environment" as import("@t3tools/contracts/baseSchemas").EnvironmentId;
+  const otherEnvironment =
+    "other-environment" as import("@t3tools/contracts/baseSchemas").EnvironmentId;
 
   async function sqliteDatabase() {
     const { DatabaseSync } = await import("node:sqlite");
@@ -145,5 +147,43 @@ describe("offline pull request cache", () => {
           .get(environmentId) as { readonly count: number };
         expect(countRow.count).toBe(256);
       }),
+  );
+
+  it.effect("skips schema migration on reopen once user_version is current", () =>
+    Effect.gen(function* () {
+      const { DatabaseSync } = yield* Effect.promise(() => import("node:sqlite"));
+      const sqlite = new DatabaseSync(":memory:");
+      sqlite.exec("PRAGMA user_version = 1");
+      const withExclusiveTransactionAsync = vi.fn(
+        async (run: (transaction: unknown) => Promise<void>) => {
+          await run(database);
+        },
+      );
+      const database = {
+        execAsync: async (sql: string) => {
+          sqlite.exec(sql);
+        },
+        runAsync: async (sql: string, ...args: Array<string | number>) =>
+          sqlite.prepare(sql).run(...args),
+        getFirstAsync: async (sql: string, ...args: Array<string | number>) =>
+          sqlite.prepare(sql).get(...args),
+        getAllAsync: async (sql: string, ...args: Array<string | number>) =>
+          sqlite.prepare(sql).all(...args),
+        withExclusiveTransactionAsync,
+        closeAsync: async () => undefined,
+      };
+      openDatabaseAsync.mockResolvedValueOnce(database).mockResolvedValueOnce(database);
+
+      const first = yield* MobileDatabase.make;
+      yield* first.saveCache(environmentId, "shell", "snapshot", 1, '{"ok":true}');
+      expect(withExclusiveTransactionAsync).toHaveBeenCalledTimes(1);
+
+      const reopened = yield* MobileDatabase.make;
+      expect(withExclusiveTransactionAsync).toHaveBeenCalledTimes(1);
+      expect(yield* reopened.loadCache(environmentId, "shell", "snapshot")).toEqual(
+        Option.some('{"ok":true}'),
+      );
+      sqlite.close();
+    }),
   );
 });

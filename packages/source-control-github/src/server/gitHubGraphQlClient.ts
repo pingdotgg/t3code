@@ -1,14 +1,18 @@
 import { normalizeHost } from "@t3tools/source-control-core/server/pullRequestUtils";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import { dual } from "effect/Function";
+import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Headers from "effect/http/Headers";
-import { GraphQLClientError, GraphQLMiddleware, GraphQLProtocol } from "effect/graphql";
+import * as GraphQLClientError from "effect/graphql/GraphQLClientError";
+import * as GraphQLMiddleware from "effect/graphql/GraphQLMiddleware";
+import * as GraphQLProtocol from "effect/graphql/GraphQLProtocol";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import {
   collectUint8StreamChunks,
@@ -23,6 +27,11 @@ const DEFAULT_MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 const CREDENTIAL_SOURCE_HEADER = "x-t3code-credential-source";
 const CREDENTIAL_ACCOUNT_HEADER = "x-t3code-credential-account";
 const isCredentialSource = Schema.is(GitHubCredentials.GitHubCredentialSource);
+const hasQueryCost = Schema.is(
+  Schema.Struct({
+    rateLimit: Schema.Struct({ cost: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) }),
+  }),
+);
 
 /**
  * The credential a refused answer was given to, as the not-found error records it, and whether
@@ -59,6 +68,7 @@ export class GitHubGraphQlTarget extends Context.Service<
   {
     readonly host: string;
     readonly operation: string;
+    readonly onResponseDate?: (time: number) => void;
     /** Overrides `SourceControlRateLimit.Interactive` for this one call. */
     readonly allowReserve?: boolean | undefined;
     /** A longer answer fails as a `GitHubApiResponseError`. Defaults to 8 MB. */
@@ -115,11 +125,20 @@ export class GitHubGraphQlAuth extends GraphQLMiddleware.Service<
         execute: Effect.fn("GitHubGraphQlAuth.execute")(function* ({ request, next }) {
           const target = yield* GitHubGraphQlTarget;
           const host = normalizeHost(target.host);
+          // Effect has already rendered all aliases. Add one root field to the generated
+          // query so each batch reports its cost once and the result schemas stay unchanged.
+          const query =
+            request.kind === "query"
+              ? request.query.replace(/^query \w+(?:\([^{}]*\))?\{/, "$&rateLimit{cost} ")
+              : request.query;
           yield* Effect.annotateCurrentSpan({
             "github.kind": "graphql",
-            "github.graphql.query_hash": queryHash(request.query),
+            "github.graphql.operation_name": request.operationName,
+            "github.graphql.query_hash": queryHash(query),
           });
-          return yield* policy.request(
+          // The policy can retry with a personal credential on the same span.
+          let cost = 0;
+          const response = yield* policy.request(
             {
               host,
               operation: target.operation,
@@ -127,11 +146,16 @@ export class GitHubGraphQlAuth extends GraphQLMiddleware.Service<
               allowReserve: target.allowReserve ?? (yield* SourceControlRateLimit.Interactive),
             },
             (headers, held) =>
-              next({ ...request, headers: Headers.setAll(request.headers, headers) }).pipe(
+              next({ ...request, query, headers: Headers.setAll(request.headers, headers) }).pipe(
+                Effect.tap(({ data }) => {
+                  if (request.kind !== "query" || !hasQueryCost(data)) return Effect.void;
+                  cost += data.rateLimit.cost;
+                  return Effect.annotateCurrentSpan("github.graphql.cost", cost);
+                }),
                 Effect.map((answer) => {
                   const status = answer.status;
                   const responseHeaders = answer.headers ?? Headers.empty;
-                  const rateLimited = GitHubRequestPolicy.isRateLimited({
+                  const limit = GitHubRequestPolicy.rateLimitTag({
                     status: status ?? 200,
                     headers: responseHeaders,
                     ...(answer.errors === undefined ? {} : { graphqlErrors: answer.errors }),
@@ -152,8 +176,8 @@ export class GitHubGraphQlAuth extends GraphQLMiddleware.Service<
                     errors.some(
                       (error) => error["type"] === "NOT_FOUND" || error["type"] === "FORBIDDEN",
                     );
-                  return rateLimited
-                    ? { _tag: "RateLimited" as const, status, headers: responseHeaders }
+                  return limit
+                    ? { _tag: limit, status, headers: responseHeaders }
                     : {
                         _tag: "Ok" as const,
                         // The origin is local; never trust one GitHub's answer carries.
@@ -184,6 +208,11 @@ export class GitHubGraphQlAuth extends GraphQLMiddleware.Service<
                 ),
               ),
           );
+          if (target.onResponseDate) {
+            const date = Date.parse(response.headers.date ?? "");
+            if (Number.isFinite(date)) target.onResponseDate(date);
+          }
+          return response;
         }),
         subscribe: () => Stream.die(new Error("GitHub GraphQL has no subscriptions.")),
       });
@@ -216,18 +245,13 @@ const refused = Effect.fn("gitHubGraphQlClient.refused")(function* (
     reason.cause.response !== undefined
       ? yield* reason.cause.response.text.pipe(Effect.orElseSucceed(() => ""))
       : "";
-  const tag = GitHubRequestPolicy.isRateLimited({
+  const limit = GitHubRequestPolicy.rateLimitTag({
     status: status ?? 200,
     headers,
     body,
     ...(reason._tag === "ResponseError" ? { graphqlErrors: reason.errors } : {}),
-  })
-    ? "RateLimited"
-    : status === 401
-      ? "Unauthorized"
-      : status === 404
-        ? "NotFound"
-        : "Failed";
+  });
+  const tag = limit ?? (status === 401 ? "Unauthorized" : status === 404 ? "NotFound" : "Failed");
   return { _tag: tag, status: status ?? 200, headers } as const;
 });
 
@@ -289,13 +313,24 @@ const layerProtocol = GraphQLProtocol.layerHttp({
 
 export const layer = Layer.merge(GitHubGraphQlAuth.layer, layerProtocol);
 
-/** Isolate credentials/rate-limit scopes; transport URLs already separate hosts. */
-export const batchKey = (context: Context.Context<GitHubGraphQlTarget>) =>
-  JSON.stringify([
+/**
+ * Isolate credentials (pinned, or chosen for the repository) and rate-limit scopes; transport
+ * URLs already separate hosts.
+ */
+export const batchKey = (context: Context.Context<GitHubGraphQlTarget>) => {
+  const scoped = Context.getOrElse(
+    context,
+    GitHubRequestPolicy.GitHubCredentialRepository,
+    () => null,
+  );
+  return JSON.stringify([
     Context.getOrElse(context, GitHubRequestPolicy.PinnedGitHubCredential, () => null)
       ?.credentialFingerprint ?? null,
+    // A repository whose credential could not be chosen batches alone, never under another's.
+    scoped === null ? null : (scoped.held?.fingerprint ?? `unchosen:${scoped.repository}`),
     Context.getOrElse(context, SourceControlRateLimit.CredentialScope, () => ""),
   ]);
+};
 
 const fromClientError = (
   target: { readonly host: string; readonly operation: string },
@@ -341,16 +376,18 @@ export const call: {
     E | GitHubRequestPolicy.GitHubApiNotFoundError | GitHubRequestPolicy.GitHubApiResponseError,
     Exclude<R, GitHubGraphQlTarget>
   >;
-} = dual(2, <A, E, R>(effect: Effect.Effect<A, E, R>, target: GitHubGraphQlTarget["Service"]) =>
-  effect.pipe(
-    Effect.mapError((error) =>
-      GraphQLClientError.isGraphQLClientError(error)
-        ? (fromClientError(target, error) as
-            | E
-            | GitHubRequestPolicy.GitHubApiNotFoundError
-            | GitHubRequestPolicy.GitHubApiResponseError)
-        : error,
+} = Function.dual(
+  2,
+  <A, E, R>(effect: Effect.Effect<A, E, R>, target: GitHubGraphQlTarget["Service"]) =>
+    effect.pipe(
+      Effect.mapError((error) =>
+        GraphQLClientError.isGraphQLClientError(error)
+          ? (fromClientError(target, error) as
+              | E
+              | GitHubRequestPolicy.GitHubApiNotFoundError
+              | GitHubRequestPolicy.GitHubApiResponseError)
+          : error,
+      ),
+      Effect.provideService(GitHubGraphQlTarget, target),
     ),
-    Effect.provideService(GitHubGraphQlTarget, target),
-  ),
 );

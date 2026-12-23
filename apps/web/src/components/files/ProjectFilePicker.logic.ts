@@ -1,4 +1,4 @@
-import type { ProjectEntry } from "@t3tools/contracts";
+import type { ProjectEntry } from "@t3tools/contracts/project";
 import { normalizeSearchQuery, PATH_QUERY_PREFIX_PATTERN } from "@t3tools/shared/searchRanking";
 
 export const PROJECT_FILE_PICKER_RESULT_LIMIT = 200;
@@ -10,11 +10,46 @@ export interface ProjectFilePickerMatch {
   readonly pathMatchIndices: ReadonlyArray<number>;
 }
 
+const ASCII = /^[\x00-\x7f]*$/;
 // Accents only: Indic and Thai vowel signs are letters and still have to match.
 const COMBINING_ACCENTS = /[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\ufe20-\ufe2f]/g;
 
 function foldCharacter(char: string) {
-  return char.normalize("NFD").replace(COMBINING_ACCENTS, "");
+  if (char.length === 1 && char <= "\x7f") return char;
+  return char.normalize("NFD").replace(COMBINING_ACCENTS, "").replace("ς", "σ");
+}
+
+// A letter and the marks or jamo that compose onto it (NFD が, 한) are one character.
+// Nothing below U+0300 composes onto the character before it.
+function composedCharacters(text: string): string[] {
+  const chars: string[] = [];
+  for (const char of text) {
+    const previous = chars.at(-1);
+    if (
+      previous !== undefined &&
+      char >= "\u0300" &&
+      (previous + char).normalize("NFC") !== previous.normalize("NFC") + char.normalize("NFC")
+    ) {
+      chars[chars.length - 1] = previous + char;
+    } else {
+      chars.push(char);
+    }
+  }
+  return chars;
+}
+
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+// A bold part is shaped alone, so a highlight inside 👍🏽 or किताबें takes the whole cluster.
+function wholeGraphemes(value: string, indices: ReadonlyArray<number>): number[] {
+  const segments = graphemes.segment(value);
+  const whole: number[] = [];
+  for (const [start, end] of groupMatchRanges(indices)) {
+    const last = segments.containing(end - 1)!;
+    const from = Math.max(segments.containing(start)!.index, (whole.at(-1) ?? -1) + 1);
+    for (let i = from; i < last.index + last.segment.length; i += 1) whole.push(i);
+  }
+  return whole;
 }
 
 function fileName(path: string): string {
@@ -22,14 +57,26 @@ function fileName(path: string): string {
 }
 
 /** Return null for unmatched subsequences; server-matched entries still render without highlights. */
-function findMatchIndices(value: string, rawQueryChars: ReadonlyArray<string>): number[] | null {
-  // Accents and normalization form never block a highlight.
-  const queryChars = rawQueryChars.map(foldCharacter).filter((char) => char.length > 0);
+function findMatchIndices(value: string, queryChars: ReadonlyArray<string>): number[] | null {
   if (queryChars.length === 0) return [];
 
-  // Whole-string lowercasing preserves context-sensitive rules like Greek final sigma (Σ → ς);
-  // lowercasing lengthens İ (to i̇) and shortens nothing, so only a length change needs mapping back.
+  // Whole-string lowercasing preserves context-sensitive rules like Greek final sigma (Σ → ς).
   const normalizedValue = value.toLowerCase();
+  const indices: number[] = [];
+  let offset = 0;
+  if (ASCII.test(value)) {
+    // Each folded query character must match exactly one ASCII character.
+    for (const char of queryChars) {
+      if (char.length !== 1) return null;
+      const index = normalizedValue.indexOf(char, offset);
+      if (index === -1) return null;
+      indices.push(index);
+      offset = index + 1;
+    }
+    return indices;
+  }
+
+  // Lowercasing lengthens İ (to i̇) and shortens nothing, so only a length change needs mapping back.
   const sourceSpans: Array<readonly [number, number]> = [];
   if (normalizedValue.length !== value.length) {
     let sourceOffset = 0;
@@ -40,14 +87,13 @@ function findMatchIndices(value: string, rawQueryChars: ReadonlyArray<string>): 
     }
   }
 
-  const indices: number[] = [];
   let queryIndex = 0;
-  let offset = 0;
   let highlighting = false;
 
-  for (const char of normalizedValue) {
+  for (const char of composedCharacters(normalizedValue)) {
     const folded = foldCharacter(char);
-    const [start, end] = sourceSpans[offset] ?? [offset, offset + char.length];
+    const start = sourceSpans[offset]?.[0] ?? offset;
+    const end = sourceSpans[offset + char.length - 1]?.[1] ?? offset + char.length;
     offset += char.length;
 
     // An accent has no match of its own; it joins the highlight of the letter before it.
@@ -61,7 +107,7 @@ function findMatchIndices(value: string, rawQueryChars: ReadonlyArray<string>): 
     }
   }
 
-  return queryIndex === queryChars.length ? indices : null;
+  return queryIndex === queryChars.length ? wholeGraphemes(value, indices) : null;
 }
 
 export function groupMatchRanges(
@@ -87,11 +133,13 @@ export function getProjectFilePickerMatches(
 ): ProjectFilePickerMatch[] {
   if (limit <= 0) return [];
 
-  const queryChars = Array.from(
+  const queryChars = composedCharacters(
     normalizeSearchQuery(rawQuery, {
       trimLeadingPattern: PATH_QUERY_PREFIX_PATTERN,
     }).replaceAll(/\s/g, ""),
-  );
+  )
+    .map(foldCharacter)
+    .filter((char) => char.length > 0);
   const matches: ProjectFilePickerMatch[] = [];
 
   for (const entry of entries) {
@@ -99,7 +147,10 @@ export function getProjectFilePickerMatches(
 
     const name = fileName(entry.path);
     const nameMatchIndices = findMatchIndices(name, queryChars);
-    const pathMatchIndices = findMatchIndices(entry.path, queryChars);
+    // The path bolds the name's match, not the first letters it finds across folder names.
+    const pathMatchIndices =
+      nameMatchIndices?.map((index) => index + entry.path.length - name.length) ??
+      findMatchIndices(entry.path, queryChars);
     matches.push({
       name,
       nameMatchIndices: nameMatchIndices ?? [],

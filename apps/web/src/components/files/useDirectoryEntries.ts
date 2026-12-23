@@ -1,17 +1,20 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import type { EnvironmentId, ProjectEntry } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectEntry } from "@t3tools/contracts/project";
 import { useAtomMount, useAtomSubscribe } from "@effect/atom-react";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
-import { msg } from "gt-react";
+import * as Option from "effect/Option";
+import { useMessages, msg } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
 import { environmentCatalog } from "~/connection/catalog";
-import { m } from "~/i18n/messages";
+
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { projectEnvironment } from "~/state/projects";
 
 export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
+  const m = useMessages();
   const [directories, setDirectories] = useState(new Map<string, readonly ProjectEntry[]>());
   const [errors, setErrors] = useState(new Map<string, string>());
   const [pending, setPending] = useState(1);
@@ -37,11 +40,25 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
     stale.current.delete(directoryPath);
     const atom = projectEnvironment.listEntries({ environmentId, input: { cwd, directoryPath } });
     const detached = detachedRequests.current.get(directoryPath);
+    let readAgain = false;
     const request = (async () => {
       // A shared query still waiting would join the removed folder's read.
       if (detached) await detached;
       if (running.current >= 4) await new Promise<void>((resolve) => waiting.current.push(resolve));
       else running.current++;
+      // A first read joins a listing already in flight, as one a closed explorer left behind,
+      // which may predate the latest workspace mutation, so one fresh read follows it. A refresh
+      // that joins one reads what another reader fetched for the same mutation.
+      readAgain =
+        !refresh &&
+        active.current &&
+        Option.exists(
+          appAtomRegistry
+            .getNodes()
+            .get(atom.initialValueTarget ?? atom)
+            ?.valueOption() ?? Option.none(),
+          (result) => result.waiting,
+        );
       const result = active.current
         ? await executeAtomQuery(appAtomRegistry, atom, {
             refresh: true,
@@ -57,6 +74,8 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
       .then((result) => {
         // A request is dropped from `requests` when its folder disappears, so its read is stale.
         if (!active.current || !result || requests.current.get(directoryPath) !== request) return;
+        // Queued while this request is registered, so it shares a refresh already waiting on it.
+        if (readAgain) void load(directoryPath, true);
         if (result._tag === "Success") {
           const children = result.value.entries.filter(
             (entry) =>

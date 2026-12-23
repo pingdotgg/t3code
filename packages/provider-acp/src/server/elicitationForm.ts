@@ -1,7 +1,5 @@
-import type {
-  OrchestrationV2UserInputQuestion,
-  ProviderUserInputAnswers,
-} from "@t3tools/contracts";
+import type { OrchestrationV2UserInputQuestion } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import { unknownRecord } from "./clientPolicy.ts";
@@ -164,6 +162,28 @@ function optionValue(option: Option): string {
   return option.value ?? option.label;
 }
 
+const ZERO = 48;
+
+/**
+ * The exact value of a literal `Number()` accepted as finite, in a form equal values share: sign,
+ * digits without outer zeros, and the power of ten of the last digit. Each digit is read once, so
+ * a long run of zeros costs no more than its length.
+ */
+function exactDecimal(literal: string): string | undefined {
+  const decimal = /^0[xob]/i.test(literal) ? BigInt(literal).toString() : literal;
+  const match = /^([+-]?)(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(decimal);
+  if (match === null) return undefined;
+  const [, sign, whole = "", fraction = "", exponent = "0"] = match;
+  const digits = whole + fraction;
+  let start = 0;
+  while (start < digits.length && digits.charCodeAt(start) === ZERO) start += 1;
+  if (start === digits.length) return "0";
+  let end = digits.length;
+  while (digits.charCodeAt(end - 1) === ZERO) end -= 1;
+  const scale = Number(exponent) - fraction.length + (digits.length - end);
+  return `${sign === "-" ? "-" : ""}${digits.slice(start, end)}e${scale}`;
+}
+
 function typedAnswer(
   field: Field,
   answer: unknown,
@@ -178,14 +198,21 @@ function typedAnswer(
       if (typeof answer === "boolean") return answer;
       return answer === "true" ? true : answer === "false" ? false : undefined;
     case "number": {
+      const literal = typeof answer === "string" ? answer.trim() : undefined;
       const parsed =
         typeof answer === "number"
           ? answer
-          : typeof answer === "string" && answer.trim().length > 0
-            ? Number(answer.trim())
+          : literal !== undefined && literal.length > 0
+            ? Number(literal)
             : Number.NaN;
       if (!Number.isFinite(parsed)) return undefined;
-      return field.integer && !Number.isInteger(parsed) ? undefined : parsed;
+      if (!field.integer) return parsed;
+      if (!Number.isInteger(parsed)) return undefined;
+      // A double rounds integers past 2^53: send one only when the agent reads the typed value
+      // back from the JSON number.
+      return literal === undefined || exactDecimal(literal) === exactDecimal(JSON.stringify(parsed))
+        ? parsed
+        : undefined;
     }
     case "choice":
       return typeof answer === "string" && field.values.has(answer) ? answer : undefined;
@@ -247,7 +274,7 @@ export function withOptionalChoices(
 }
 
 // Decline unaskable forms; validate types and selection counts, leaving other constraints to the agent.
-// `allowOther` lets single choices take typed text, sent as the field's value.
+// `allowOther` lets single choices take typed text, sent as the field's value unless a companion field takes it.
 export function parseElicitationForm(
   requestedSchema: unknown,
   message: string,
@@ -321,16 +348,16 @@ export function parseElicitationForm(
         const companionId = companions.get(id);
         const companion = companionId === undefined ? undefined : fields.get(companionId);
         if (typed !== undefined) entries.push([id, typed]);
-        else if (
+        else if (companionId !== undefined && companion !== undefined) {
+          const companionAnswer = typedAnswer(companion, answer);
+          if (companionAnswer !== undefined) entries.push([companionId, companionAnswer]);
+        } else if (
           allowOther &&
           field.kind === "choice" &&
           typeof answer === "string" &&
           answer.trim() !== ""
         ) {
           entries.push([id, answer]);
-        } else if (companionId !== undefined && companion !== undefined) {
-          const companionAnswer = typedAnswer(companion, answer);
-          if (companionAnswer !== undefined) entries.push([companionId, companionAnswer]);
         } else if (required.has(id)) return undefined;
       }
       // Own properties for every field, `__proto__` included; assigning to

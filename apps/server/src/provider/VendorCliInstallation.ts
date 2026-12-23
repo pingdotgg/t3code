@@ -1,4 +1,5 @@
-import { ProviderDriverKind, type ProviderInstallState } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ProviderInstallState } from "@t3tools/contracts/providerSetup";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
@@ -15,7 +16,6 @@ import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -418,20 +418,18 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
         // Uninterruptible outside `run`, so the bookkeeping always finishes.
         const fiber = yield* Effect.forkIn(
           Effect.interruptible(run).pipe(
-            Effect.onExit((exit) =>
-              Exit.isFailure(exit)
-                ? settle(
-                    Cause.hasInterruptsOnly(exit.cause)
-                      ? { phase: "cancelled", message: "Installation cancelled." }
-                      : {
-                          phase: "failed",
-                          message: Option.match(Cause.findErrorOption(exit.cause), {
-                            onNone: () => `Could not install ${name}.`,
-                            onSome: (error) => error.detail,
-                          }),
-                        },
-                  )
-                : Effect.void,
+            Effect.onError((cause) =>
+              settle(
+                Cause.hasInterruptsOnly(cause)
+                  ? { phase: "cancelled", message: "Installation cancelled." }
+                  : {
+                      phase: "failed",
+                      message: Option.match(Cause.findErrorOption(cause), {
+                        onNone: () => `Could not install ${name}.`,
+                        onSome: (error) => error.detail,
+                      }),
+                    },
+              ),
             ),
             Effect.ignoreCause,
             Effect.ensuring(

@@ -1,14 +1,12 @@
 import { assert, it } from "@effect/vitest";
-import {
-  type ModelSelection,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2CommandOutputFrame,
-  type OrchestrationV2TurnItem,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+import { type ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2CommandOutputFrame,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   appendTerminalOutput,
   EMPTY_TERMINAL_OUTPUT,
@@ -43,7 +41,7 @@ const layerTest = Layer.mergeAll(
   layerTestEventSink,
   IdAllocator.layer,
   CommandOutputHub.layer.pipe(Layer.provide(Layer.merge(layerTestEventSink, layerTestStores))),
-);
+).pipe(Layer.provide(NodeCrypto.layerSecureRandom));
 
 const modelSelection = {
   instanceId: ProviderInstanceId.make("codex"),
@@ -110,7 +108,7 @@ const writeCommandItem = (
   threadId: ThreadId,
   fields: Pick<
     Extract<OrchestrationV2TurnItem, { type: "command_execution" }>,
-    "status" | "output" | "exitCode"
+    "status" | "output" | "exitCode" | "savedOutputPath"
   > & {
     readonly driver?: ProviderDriverKind;
     readonly startedAt?: DateTime.Utc;
@@ -152,6 +150,7 @@ const writeCommandItem = (
         },
       ],
     });
+    return item;
   });
 
 const subscribeFrames = (threadId: ThreadId) =>
@@ -216,11 +215,13 @@ layer("CommandOutputHub", (it) => {
           status: "completed",
           exitCode: 0,
           output: "building\n100%\ndone\n",
+          savedOutputPath: "/logs/output.txt",
         });
         const final = yield* takeFrame(frames);
         assert.deepEqual(final, {
           kind: "replace",
           text: "building\n100%\ndone\n",
+          savedOutputPath: "/logs/output.txt",
           truncated: false,
           running: false,
         });
@@ -282,6 +283,43 @@ layer("CommandOutputHub", (it) => {
         running: false,
       });
       assert.equal(yield* Queue.take(frames), "ended");
+    }),
+  );
+
+  it.effect("a replacing delta resets a stale live tail without duplicating output", () =>
+    Effect.gen(function* () {
+      const hub = yield* CommandOutputHub.CommandOutputHub;
+      const threadId = yield* seedThread;
+      yield* writeCommandItem(threadId, { status: "running" });
+      yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "retained\n" });
+      const existing = yield* subscribeFrames(threadId);
+      assert.equal((yield* takeFrame(existing)).text, "retained\n");
+      // Queue a throttled append so we verify replace clears pendingAppend before flushing.
+      yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "stale\n" });
+      yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "retained\nmore\n", replace: true });
+      yield* TestClock.adjust("1 second");
+      assert.deepEqual(yield* takeFrame(existing), {
+        kind: "replace",
+        text: "retained\nmore\n",
+        truncated: false,
+        running: true,
+      });
+      const late = yield* subscribeFrames(threadId);
+      assert.equal((yield* takeFrame(late)).text, "retained\nmore\n");
+    }),
+  );
+
+  it.effect("an item read gets a running command's live tail, not a settled one's", () =>
+    Effect.gen(function* () {
+      const hub = yield* CommandOutputHub.CommandOutputHub;
+      const threadId = yield* seedThread;
+      const running = yield* writeCommandItem(threadId, { status: "running", output: "first\n" });
+      yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "first\nready\n" });
+      assert.deepInclude(yield* hub.withLiveOutput(running), { output: "first\nready\n" });
+      yield* hub.finish({ threadId, itemId: ITEM_ID });
+      assert.deepInclude(yield* hub.withLiveOutput(running), { output: "first\nready\n" });
+      const settled = { ...running, status: "completed" as const, output: "done\n" };
+      assert.equal(yield* hub.withLiveOutput(settled), settled);
     }),
   );
 });

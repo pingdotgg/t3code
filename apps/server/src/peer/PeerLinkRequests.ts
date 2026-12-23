@@ -6,22 +6,28 @@
  */
 import {
   CommandId,
-  type EnvironmentId,
   MessageId,
+  TurnItemId,
+  type EnvironmentId,
   type NodeId,
-  type OrchestrationV2Notification,
-  type OrchestrationV2TurnItem,
+  type RunId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Notification,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import {
   type OrchestratorMcpEnvironmentLinkInput,
   type OrchestratorMcpEnvironmentLinkResult,
   OrchestratorMcpFailure,
+} from "@t3tools/contracts/orchestratorMcp";
+import {
   type PeerLink,
+  type PeerLinkRequestAnswerInput,
   PeerLinkError,
   PeerLinkRequestError,
-  type PeerLinkRequestAnswerInput,
-  type RunId,
-  type ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/peerLink";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -191,10 +197,10 @@ const make = Effect.gen(function* () {
         "t3_environment_link",
       );
       const threadId = threadScope.thread.threadId;
-      if (!(yield* peerLinks.enabled)) {
+      if (peerLinks.disabled !== undefined) {
         return yield* new OrchestratorMcpFailure({
           code: "capability_denied",
-          message: PeerLinks.LINKED_ENVIRONMENTS_OFF,
+          message: peerLinks.disabled,
         });
       }
       const unreadable = (error: unknown) =>

@@ -1,8 +1,9 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { afterEach, assert, describe, expect, it, vi } from "@effect/vitest";
-import { VcsProcessExitError } from "@t3tools/contracts";
+import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as GitLabCli from "./GitLabCli.ts";
 import * as GitLabPullRequestCli from "./GitLabPullRequestCli.ts";
@@ -16,6 +17,7 @@ const layer = it.layer(
         execute: mockedExecute,
       }),
     ),
+    Layer.provide(NodeCrypto.layerDigest),
   ),
 );
 
@@ -153,6 +155,30 @@ afterEach(() => {
 });
 
 layer("GitLabPullRequestCli.layer", (it) => {
+  it.effect("keeps reading approvers after the last page of notes", () =>
+    Effect.gen(function* () {
+      const first = Array.from({ length: 100 }, (_, i) => ({ username: `user${i}` }));
+      mockedExecute.mockImplementation(({ stdin }) => {
+        const { variables } = JSON.parse(stdin ?? "{}");
+        const more = variables.approverCursor === null;
+        const mergeRequest = {
+          diffHeadSha: "head",
+          approvedBy: {
+            nodes: more ? first : [{ username: "last" }],
+            pageInfo: { hasNextPage: more, endCursor: more ? "more" : null },
+          },
+          ...(more ? { notes: { nodes: [], pageInfo: { hasNextPage: false } } } : {}),
+        };
+        return Effect.succeed(output(JSON.stringify({ data: { project: { mergeRequest } } })));
+      });
+      const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+      const result = yield* cli.listReactions({ cwd: "/w", repository: "acme/web", number: 7 });
+      expect(result.approvers.size).toBe(101);
+      expect(result.approvers.has("last")).toBe(true);
+      expect(result.approvalHeadSha).toBe("head");
+    }),
+  );
+
   it.effect("batches approval reads at GitLab's page limit and skips an empty list", () =>
     Effect.gen(function* () {
       mockedExecute.mockImplementation(({ stdin }) => {

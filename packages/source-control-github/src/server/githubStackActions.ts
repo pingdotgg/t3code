@@ -2,10 +2,12 @@ import type {
   PullRequestAction,
   PullRequestMergeMethod,
   PullRequestStackHead,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import * as Effect from "effect/Effect";
 import * as Clock from "effect/Clock";
-import { GraphQLClient, GraphQLClientError, GraphQLResolver } from "effect/graphql";
+import * as GraphQLClient from "effect/graphql/GraphQLClient";
+import * as GraphQLClientError from "effect/graphql/GraphQLClientError";
+import * as GraphQLResolver from "effect/graphql/GraphQLResolver";
 import * as RequestResolver from "effect/RequestResolver";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -108,7 +110,7 @@ const MergeResponse = Schema.Struct({
 
 const decodeMergeResponse = Schema.decodeEffect(Schema.fromJsonString(MergeResponse));
 
-export const runGitHubStackAction = Effect.fn("runGitHubStackAction")(function* (input: {
+export const runGitHubStackAction = Effect.fn("runGitHubStackAction")(function* <E>(input: {
   cwd: string;
   repository: string;
   host: string;
@@ -116,7 +118,9 @@ export const runGitHubStackAction = Effect.fn("runGitHubStackAction")(function* 
   stackNumber: number;
   expectedStackHeads?: ReadonlyArray<PullRequestStackHead>;
   action: PullRequestAction;
-  mergeMethod?: PullRequestMergeMethod;
+  resolveMergeMethod: (
+    branch: string,
+  ) => Effect.Effect<Exclude<PullRequestMergeMethod, "fast-forward">, E>;
 }) {
   const api = yield* GitHubRest.GitHubRest;
   const identity = {
@@ -234,8 +238,9 @@ export const runGitHubStackAction = Effect.fn("runGitHubStackAction")(function* 
   }
   if (open.some((layer) => layer.isDraft))
     return yield* new GitHubStackUnsupportedError({ ...identity });
+  const mergeMethod = yield* input.resolveMergeMethod(stack.base);
   // Auto-merge is armed by the caller's GraphQL mutation once the layers are pinned here.
-  if (input.action === "enable-auto-merge") return;
+  if (input.action === "enable-auto-merge") return mergeMethod;
   const decode = (raw: string) =>
     decodeMergeResponse(raw).pipe(
       Effect.mapError((cause) => new GitHubStackResponseInvalidError({ ...identity, cause })),
@@ -246,7 +251,7 @@ export const runGitHubStackAction = Effect.fn("runGitHubStackAction")(function* 
     method: "PUT",
     path: `${endpoint}/pulls/${input.number}/merge-async`,
     body: {
-      merge_method: input.mergeMethod ?? "merge",
+      merge_method: mergeMethod,
       merge_action: "default",
       sha: target.headSha,
     },

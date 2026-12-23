@@ -1,4 +1,5 @@
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
 
 import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE, type Thread } from "./types";
@@ -49,6 +50,39 @@ describe("getOrphanedWorktreePathForThread", () => {
     ];
     const result = getOrphanedWorktreePathForThread(threads, ThreadId.make("thread-1"));
     expect(result).toBeNull();
+  });
+
+  it("returns null when another thread works in a checkout inside the worktree", () => {
+    const threads = [
+      makeThread({
+        id: ThreadId.make("thread-1"),
+        worktreePath: "/tmp/repo/worktrees/feature-a",
+      }),
+      makeThread({
+        id: ThreadId.make("thread-2"),
+        worktreePath: "/tmp/repo/worktrees/feature-a/nested",
+      }),
+    ];
+    const result = getOrphanedWorktreePathForThread(threads, ThreadId.make("thread-1"));
+    expect(result).toBeNull();
+  });
+
+  it("returns null when a project's root is the worktree or inside it", () => {
+    const threads = [makeThread({ worktreePath: "/tmp/repo/worktrees/feature-a" })];
+    for (const workspaceRoot of [
+      "/tmp/repo/worktrees/feature-a/",
+      "/tmp/repo/worktrees/feature-a/packages/app",
+    ]) {
+      expect(
+        getOrphanedWorktreePathForThread(threads, ThreadId.make("thread-1"), [{ workspaceRoot }]),
+      ).toBeNull();
+    }
+    expect(
+      getOrphanedWorktreePathForThread(threads, ThreadId.make("thread-1"), [
+        { workspaceRoot: "/tmp/repo" },
+        { workspaceRoot: "/tmp/repo/worktrees/feature-a-2" },
+      ]),
+    ).toBe("/tmp/repo/worktrees/feature-a");
   });
 
   it.each([

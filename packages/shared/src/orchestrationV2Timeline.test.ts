@@ -1,5 +1,5 @@
-import { NodeId, RunId } from "@t3tools/contracts";
-import { DateTime } from "effect";
+import { NodeId, RunId } from "@t3tools/contracts/baseSchemas";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -191,6 +191,7 @@ describe("looksLikeInterimNarration", () => {
     ["Let me check the changed files.", true],
     ["I'm still running the build.", true],
     ["Let me know if you want changes.", false],
+    ["Let me summarise: the build passes.", false],
     ["No files were changed.", false],
   ])("%j is narration: %s", (text, expected) => {
     expect(looksLikeInterimNarration(text)).toBe(expected);

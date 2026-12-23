@@ -5,9 +5,9 @@ import {
   deviceToolVersionLabels,
 } from "@t3tools/client-runtime/state/device";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -21,6 +21,7 @@ import { deviceEnvironment, useDeviceHubAccess } from "../../state/device.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
+import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
@@ -218,7 +219,9 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
 
   const handleMenuSelect = (id: string) => {
     if (id.startsWith("device:")) {
-      setSelectedKey(id.slice("device:".length));
+      const next = id.slice("device:".length);
+      setSelectedKey(next);
+      if (inspector === undefined) navigation.setParams({ deviceKey: next });
       return;
     }
     if (id.startsWith("retry:")) {
@@ -328,19 +331,9 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
               paddingRight: insets.right + 12,
             }}
           >
-            <View
-              layout={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 6,
-                padding: 6,
-                borderWidth: 1,
-              }}
-              style={{
-                background: theme.glassFallback,
-                borderColor: theme.border,
-                cornerRadius: 28,
-              }}
+            <GlassSurface
+              cornerRadius={28}
+              layout={{ flexDirection: "row", alignItems: "center", gap: 6, padding: 6 }}
             >
               <RoundButton icon="xmark" ink={ink} scheme={scheme} onPress={onClose} />
               <Text
@@ -375,7 +368,7 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
                   onSelect={handleMenuSelect}
                 />
               </RoundButton>
-            </View>
+            </GlassSurface>
           </View>
         </View>
       ) : (
@@ -386,19 +379,9 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
             alignSelf: "center",
           }}
         >
-          <View
-            layout={{
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 6,
-              padding: 6,
-              borderWidth: 1,
-            }}
-            style={{
-              background: theme.glassFallback,
-              borderColor: theme.border,
-              cornerRadius: 28,
-            }}
+          <GlassSurface
+            cornerRadius={28}
+            layout={{ flexDirection: "row", alignItems: "center", gap: 6, padding: 6 }}
           >
             <RoundButton icon="xmark" ink={ink} scheme={scheme} onPress={onClose} />
             <RoundButton
@@ -407,7 +390,7 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
               scheme={scheme}
               onPress={() => setControlsVisible(true)}
             />
-          </View>
+          </GlassSurface>
         </View>
       )}
     </View>
