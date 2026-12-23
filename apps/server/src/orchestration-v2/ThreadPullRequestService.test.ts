@@ -100,12 +100,9 @@ describe("ThreadPullRequestServiceV2 reads", () => {
     };
   };
 
-  const checkpointCapturedEvent = (
-    threadId: ThreadId,
-    eventId = `event:${threadId}:checkpoint`,
-  ): OrchestrationV2DomainEvent => ({
+  const checkpointCapturedEvent = (threadId: ThreadId): OrchestrationV2DomainEvent => ({
     type: "checkpoint.captured",
-    id: EventId.make(eventId),
+    id: EventId.make(`event:${threadId}:checkpoint`),
     threadId,
     occurredAt: NOW,
     payload: {
@@ -122,6 +119,43 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       files: [],
       capturedAt: NOW,
     },
+  });
+
+  const runCompletedEvent = (
+    thread: OrchestrationV2AppThread,
+    checkpointId: CheckpointId | null = null,
+  ): OrchestrationV2DomainEvent => ({
+    type: "run.updated",
+    id: EventId.make(`event:${thread.id}:run:${checkpointId}`),
+    threadId: thread.id,
+    occurredAt: NOW,
+    payload: {
+      id: RunId.make("run-1"),
+      threadId: thread.id,
+      ordinal: 1,
+      providerInstanceId: thread.providerInstanceId,
+      modelSelection: thread.modelSelection,
+      providerThreadId: null,
+      userMessageId: MessageId.make("message-1"),
+      rootNodeId: null,
+      activeAttemptId: null,
+      status: "completed",
+      requestedAt: NOW,
+      startedAt: NOW,
+      completedAt: NOW,
+      checkpointId,
+      contextHandoffId: null,
+    },
+  });
+
+  const scopeCreatedEvent = (
+    scope: OrchestrationV2CheckpointScope,
+  ): OrchestrationV2DomainEvent => ({
+    type: "checkpoint-scope.created",
+    id: EventId.make(`event:scope:${scope.id}`),
+    threadId: scope.threadId,
+    occurredAt: NOW,
+    payload: scope,
   });
 
   const acmeIdentity = {
@@ -313,7 +347,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         yield* Deferred.succeed(activation, undefined);
 
         // A finished turn still discovers the pull request for its branch.
-        yield* Queue.offer(domainEvents, checkpointCapturedEvent(thread.id));
+        yield* Queue.offer(domainEvents, runCompletedEvent(thread));
         yield* Deferred.await(turnLookup);
         yield* service.drain;
         const lookupsBeforeIdle = lookups.length;
@@ -330,29 +364,6 @@ describe("ThreadPullRequestServiceV2 reads", () => {
     Effect.gen(function* () {
       const thread = makeThread("finished-turn-thread", { branch: "feature/finished" });
       const project = defaultProject({ id: thread.projectId });
-      const runCompleted = (checkpointId: CheckpointId | null): OrchestrationV2DomainEvent => ({
-        type: "run.updated",
-        id: EventId.make(`event:${thread.id}:run:${checkpointId}`),
-        threadId: thread.id,
-        occurredAt: NOW,
-        payload: {
-          id: RunId.make("run-1"),
-          threadId: thread.id,
-          ordinal: 1,
-          providerInstanceId: thread.providerInstanceId,
-          modelSelection: thread.modelSelection,
-          providerThreadId: null,
-          userMessageId: MessageId.make("message-1"),
-          rootNodeId: null,
-          activeAttemptId: null,
-          status: "completed",
-          requestedAt: NOW,
-          startedAt: NOW,
-          completedAt: NOW,
-          checkpointId,
-          contextHandoffId: null,
-        },
-      });
       const completionHandled = yield* Deferred.make<void>();
       const captureCheckpoint = yield* Deferred.make<void>();
       const captureHandled = yield* Deferred.make<void>();
@@ -361,7 +372,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         projects: [project],
         threads: [thread],
         // The run completes in its own commit; checkpoint capture commits afterwards.
-        domainEvents: Stream.make(runCompleted(null)).pipe(
+        domainEvents: Stream.make(runCompletedEvent(thread)).pipe(
           Stream.concat(
             Stream.fromEffectDrain(
               Deferred.succeed(completionHandled, undefined).pipe(
@@ -371,8 +382,22 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           ),
           Stream.concat(
             Stream.make(
+              scopeCreatedEvent({
+                id: CheckpointScopeId.make("scope-api"),
+                threadId: thread.id,
+                runId: null,
+                nodeId: NodeId.make("node-api"),
+                parentScopeId: null,
+                providerThreadId: null,
+                kind: "manual",
+                ordinalWithinParent: 1,
+                advancesAppRunCount: false,
+                cwd: "/worktrees/task/api",
+                repositoryPath: "/workspace/project/api",
+                createdAt: NOW,
+              }),
               checkpointCapturedEvent(thread.id),
-              runCompleted(CheckpointId.make(`checkpoint:${thread.id}:1`)),
+              runCompletedEvent(thread, CheckpointId.make(`checkpoint:${thread.id}:1`)),
             ),
           ),
           Stream.concat(Stream.fromEffectDrain(Deferred.succeed(captureHandled, undefined))),
@@ -637,7 +662,8 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             yield* service.drain;
             expect(lookups).toEqual([]);
 
-            yield* Queue.offer(domainEvents, checkpointCapturedEvent(thread.id, "event:turn-1"));
+            // The first capture that finds a changed repository records its scope.
+            yield* Queue.offer(domainEvents, scopeCreatedEvent(checkpointScopes[0]!));
             yield* Queue.take(refreshed);
             if (!links) {
               yield* service.drain;
@@ -665,7 +691,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             ]);
 
             // The real Orchestrator persisted the link above, so a second turn does not re-link it.
-            yield* Queue.offer(domainEvents, checkpointCapturedEvent(thread.id, "event:turn-2"));
+            yield* Queue.offer(domainEvents, runCompletedEvent(thread));
             yield* Queue.take(refreshed);
             yield* Queue.take(lookedUp);
             yield* service.drain;
