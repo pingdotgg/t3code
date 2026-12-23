@@ -100,6 +100,15 @@ describe("workspace file previews", () => {
     ).toBe("unsupported");
   });
   it.each([
+    ["playlist.m3u", "audio/x-mpegurl"],
+    ["playlist.m3u8", "audio/mpegurl"],
+    ["playlist.m3u8", "audio/x-mpegurl"],
+    ["playlist.asx", "audio/x-ms-asx"],
+    ["playlist.m3u8", "application/vnd.apple.mpegurl"],
+  ])("previews playlist %s with %s as text", (name, mimeType) => {
+    expect(filePreviewKind({ name, mimeType })).toBe("text");
+  });
+  it.each([
     [
       "quarterly-report.DOCX",
       "docx",
