@@ -11,8 +11,8 @@ import {
 import {
   isPlacementSession,
   placementAccountKey,
+  placementBankedCount,
   placementReading,
-  placementResetCredits,
 } from "@t3tools/shared/placement";
 
 /** An account the placement profiles list, with what its rule can limit. */
@@ -80,8 +80,7 @@ export function placementRuleAccounts(input: {
           rule.minWeeklyPercent !== undefined ||
           reading?.windows.some((window) => window.kind === "weekly") === true,
         bankedResets:
-          placementResetCredits(selection, input.providers, input.sources, input.now)
-            ?.availableCount ??
+          placementBankedCount(selection, input.providers, input.sources, input.now) ??
           known?.bankedResets ??
           (rule.useBankedResets === true ? 0 : null),
         rule,
