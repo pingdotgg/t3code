@@ -2733,12 +2733,12 @@ function claudeLiveSelectionFlagSettings(
 // connect, and Claude Code tells the agent they disconnected. Explicit instance values still win.
 export function claudeQueryEnvironment(
   environment: NodeJS.ProcessEnv,
-  appThread: Pick<OrchestrationV2AppThread, "lineage" | "delegatedFrom">,
+  appThread: Pick<OrchestrationV2AppThread, "lineage" | "delegatedFrom"> | undefined,
   subagentPromptCacheTtl: "5m" | "1h" | undefined,
   resume = false,
 ): NodeJS.ProcessEnv {
   const promptCacheTtl =
-    appThread.lineage.relationshipToParent === "subagent" &&
+    appThread?.lineage.relationshipToParent === "subagent" &&
     subagentPromptCacheTtl !== undefined &&
     environment.CLAUDE_CODE_PROMPT_CACHE_TTL === undefined
       ? subagentPromptCacheTtl
@@ -2747,6 +2747,7 @@ export function claudeQueryEnvironment(
   // The Artifact tools cost a child about 8k tokens per request, and its parent can publish for it.
   // Windows reads names in any case, so any spelling is the user's choice.
   const withoutArtifacts =
+    appThread !== undefined &&
     isDelegatedAppThread(appThread) &&
     !Object.keys(environment).some((name) => name.toUpperCase() === "CLAUDE_CODE_ARTIFACT");
   if (promptCacheTtl === undefined && !blockingMcpConnect && !withoutArtifacts) {
@@ -5679,9 +5680,9 @@ function isClaudeActiveSteeringAbortResult(message: SDKResultMessage): boolean {
 }
 
 function isClaudeProviderContinuationTurn(
-  input: ProviderAdapter.ProviderAdapterTurnInput,
+  input: Pick<ProviderAdapter.ProviderAdapterTurnInput | ClaudeSignInOpenInput, "message">,
 ): boolean {
-  return input.message.createdBy === "agent" && input.message.creationSource === "provider";
+  return input.message?.createdBy === "agent" && input.message.creationSource === "provider";
 }
 
 function isClaudePromptEchoGatedFrame(message: SDKMessage): boolean {
@@ -6328,6 +6329,21 @@ interface ClaudeLiveQueryContext {
   // Root messages this process streamed; what it holds beyond the history it resumed.
   readonly emittedMessageUuids: Set<string>;
   transcriptPath: string | undefined;
+  // Opened by an MCP sign-in, without a turn's launch settings, so the next turn replaces it.
+  readonly signInOnly: boolean;
+}
+
+/** A sign-in opens the thread's process outside any turn, so it has no app thread or message. */
+interface ClaudeSignInOpenInput extends Pick<
+  ProviderAdapter.ProviderAdapterTurnInput,
+  "threadId" | "providerThread" | "modelSelection" | "runtimePolicy"
+> {
+  readonly nativeThreadHasTurns: true;
+  readonly appThread?: undefined;
+  readonly message?: undefined;
+  readonly providerTurnOrdinal?: undefined;
+  readonly resume?: undefined;
+  readonly agentFeedback?: undefined;
 }
 
 interface ActiveClaudeToolCall {
@@ -7238,7 +7254,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         let bypassCache: { cwd: string | null; availability: ClaudeBypassAvailability } | null =
           null;
         const queryPolicyForTurn = Effect.fnUntraced(function* (
-          turnInput: ProviderAdapter.ProviderAdapterTurnInput,
+          turnInput: Pick<ProviderAdapter.ProviderAdapterTurnInput, "runtimePolicy">,
         ) {
           if (
             permissionModeForClaudeRuntimePolicy(turnInput.runtimePolicy) !== "bypassPermissions"
@@ -16096,12 +16112,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           );
 
         const openQuery = Effect.fnUntraced(function* (
-          turnInput: ProviderAdapter.ProviderAdapterTurnInput,
+          turnInput: ProviderAdapter.ProviderAdapterTurnInput | ClaudeSignInOpenInput,
           nativeThreadId: string,
           queryPolicy: Effect.Success<ReturnType<typeof queryPolicyForTurn>>,
         ) {
           let mcpSession = yield* mcpSessions.read(turnInput.threadId);
-          if (mcpSession?.refreshGatewayTools && !isClaudeProviderContinuationTurn(turnInput)) {
+          if (
+            mcpSession?.refreshGatewayTools &&
+            turnInput.appThread !== undefined &&
+            !isClaudeProviderContinuationTurn(turnInput)
+          ) {
             mcpSession = yield* mcpSession.refreshGatewayTools(turnInput.appThread);
           }
           // Claude Code defers its goal Stop hook only for its own background tasks, so a goal
@@ -16184,8 +16204,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ? existing.queryPolicyKey
               : openedQueryPolicyKey;
           const promptSuggestionsSetting = yield* promptSuggestionsEnabled;
-          const promptSuggestions = canSuggestPrompt(turnInput) && promptSuggestionsSetting;
-          let replaceIdleProcess = false;
+          const promptSuggestions =
+            turnInput.appThread !== undefined &&
+            canSuggestPrompt(turnInput) &&
+            promptSuggestionsSetting;
+          let replaceIdleProcess =
+            existing?.signInOnly === true && turnInput.appThread !== undefined;
           if (
             !turnInput.resume &&
             existing !== null &&
@@ -16398,7 +16422,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const openedWithResume = (yield* Ref.get(openedNativeThreads)).has(nativeThreadId);
           // Idle release loses openedNativeThreads; persisted turns still require resume to avoid "already in use".
           const hasPersistedProviderTurn =
-            turnInput.nativeThreadHasTurns ?? turnInput.providerTurnOrdinal > 1;
+            turnInput.nativeThreadHasTurns ?? (turnInput.providerTurnOrdinal ?? 0) > 1;
           const shouldResume =
             resumeSessionAt !== undefined || openedWithResume || hasPersistedProviderTurn;
           const sdkSettings = withThreadSkillSettings(
@@ -16412,7 +16436,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             modelSelection: turnInput.modelSelection,
             modelCatalog: catalog,
             nativeThreadId,
-            title: turnInput.appThread.title,
+            ...(turnInput.appThread === undefined ? {} : { title: turnInput.appThread.title }),
             resume: shouldResume,
             ...(resumeSessionAt === undefined ? {} : { resumeSessionAt }),
             cwd: turnInput.runtimePolicy.cwd,
@@ -16429,7 +16453,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 ...ProviderAdapter.runtimePolicyEnvironment(turnInput.runtimePolicy),
               },
               turnInput.appThread,
-              turnInput.appThread.lineage.relationshipToParent === "subagent"
+              turnInput.appThread?.lineage.relationshipToParent === "subagent"
                 ? yield* resolveSubagentPromptCacheTtl(turnInput.runtimePolicy.cwd)
                 : undefined,
               shouldResume,
@@ -16526,7 +16550,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           );
           // A new session's spawn applied this turn's title. A resume keeps the session's stored
           // title, so the last applied one stays authoritative until a turn compares again.
-          if (!shouldResume) {
+          if (!shouldResume && turnInput.appThread !== undefined) {
             appliedSessionTitles.set(nativeThreadId, turnInput.appThread.title);
           }
           for (const server of querySession.unavailableMcpServers ?? []) {
@@ -16538,6 +16562,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 canDisable: true,
               },
             );
+          }
+          const signInOnly = turnInput.appThread === undefined;
+          // A sign-in and a turn can each open a process; a turn's process is never displaced.
+          const openedMeanwhile = (current: ClaudeLiveQueryContext | null) =>
+            current !== null && current !== existing && !current.stopping ? current : null;
+          const openedDuringSignIn = signInOnly
+            ? openedMeanwhile(yield* Ref.get(queryContext))
+            : null;
+          if (openedDuringSignIn !== null) {
+            yield* querySession.close.pipe(Effect.ignore);
+            return openedDuringSignIn;
           }
           yield* resetBackgroundTaskStateForNativeThreadProcess(nativeThreadId, {
             status: "active",
@@ -16590,18 +16625,40 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ),
             emittedMessageUuids: new Set(),
             transcriptPath: undefined,
+            signInOnly,
           };
           // One step, so the replaced process cannot exit between the install and the handoff.
-          yield* Ref.update(queryContext, (replaced) => {
-            if (replaced !== null) {
-              replaced.handedOffSubagents = new Set(
-                [...context.subagentsFromEarlierProcesses].filter(
-                  (subagent) => !replaced.subagentsFromEarlierProcesses.has(subagent),
-                ),
-              );
-            }
-            return context;
-          });
+          const install = yield* Ref.modify(
+            queryContext,
+            (
+              replaced,
+            ): readonly [
+              {
+                readonly kept: ClaudeLiveQueryContext | null;
+                readonly closes: ClaudeLiveQueryContext | null;
+              },
+              ClaudeLiveQueryContext | null,
+            ] => {
+              const other = openedMeanwhile(replaced);
+              if (signInOnly && other !== null) return [{ kept: other, closes: null }, replaced];
+              if (replaced !== null) {
+                replaced.handedOffSubagents = new Set(
+                  [...context.subagentsFromEarlierProcesses].filter(
+                    (subagent) => !replaced.subagentsFromEarlierProcesses.has(subagent),
+                  ),
+                );
+              }
+              const closes = other?.signInOnly === true ? other : null;
+              if (closes !== null) closes.stopping = true;
+              return [{ kept: null, closes }, context];
+            },
+          );
+          if (install.kept !== null) {
+            context.stopping = true;
+            yield* querySession.close.pipe(Effect.ignore);
+            return install.kept;
+          }
+          if (install.closes !== null) yield* install.closes.query.close.pipe(Effect.ignore);
           if (shouldResume) {
             yield* markOpenedNativeThread(nativeThreadId);
           }
@@ -16771,6 +16828,41 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           );
           return context;
         });
+
+        const signInQueryLock = yield* Semaphore.make(1);
+        // An idle release ends the process that announced the sign-in, so Sign in opens one itself.
+        const signInQuery = (providerThread: OrchestrationV2ProviderThread) =>
+          signInQueryLock.withPermits(1)(
+            Effect.gen(function* () {
+              const live = yield* Ref.get(queryContext);
+              const nativeId = providerThread.nativeThreadRef?.nativeId;
+              if ((live !== null && !live.stopping) || nativeId == null) {
+                return yield* liveQueryForThread(providerThread);
+              }
+              const open: ClaudeSignInOpenInput = {
+                threadId: input.threadId,
+                providerThread,
+                modelSelection: input.modelSelection,
+                runtimePolicy: input.runtimePolicy,
+                // Only a turn announces a sign-in, so the conversation already exists.
+                nativeThreadHasTurns: true,
+              };
+              return yield* openQuery(
+                open,
+                resolveAdoptedNativeThreadId(nativeId),
+                yield* queryPolicyForTurn(open),
+              ).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderAdapter.ProviderAdapterProtocolError({
+                      driver: CLAUDE_PROVIDER,
+                      detail: "Claude could not start a session for the MCP sign-in.",
+                      cause,
+                    }),
+                ),
+              );
+            }),
+          );
 
         const startTurn = Effect.fn("ClaudeAdapter.startTurn")(
           function* (turnInput: ProviderAdapter.ProviderAdapterTurnInput) {
@@ -18566,7 +18658,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               providerThread,
               server,
             }) {
-              const liveQuery = yield* liveQueryForThread(providerThread);
+              const liveQuery = yield* signInQuery(providerThread);
               const authorizationUrl = yield* liveQuery.query.mcpAuthenticate(server).pipe(
                 Effect.mapError(
                   () =>
@@ -18601,7 +18693,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               callbackUrl,
             }) {
               const fail = (detail: string) => new ProviderMcpSignInError({ server, detail });
-              const liveQuery = yield* liveQueryForThread(providerThread);
+              const liveQuery = yield* signInQuery(providerThread);
               const statuses = yield* liveQuery.query.mcpServerStatus.pipe(
                 Effect.mapError(() => fail(`Claude couldn't finish the sign-in to ${server}.`)),
               );

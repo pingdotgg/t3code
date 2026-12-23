@@ -5766,6 +5766,70 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #42868 Sign in works after an idle release ended the process that asked for it
+  it.effect("opens Claude for an MCP sign-in, and never takes a turn's process away", () =>
+    Effect.gen(function* () {
+      const signInOpening = yield* Deferred.make<void>();
+      const releaseSignIn = yield* Deferred.make<void>();
+      const authorizationUrl = "https://linear.example/authorize";
+      const h = yield* makeClaudeHarness({
+        environment: yield* savedClaudeHome(NATIVE_SESSION),
+        query: {
+          mcp: { mcpAuthenticate: () => Effect.succeed(authorizationUrl) },
+          // The second sign-in's process stalls until a turn has opened its own.
+          onOpen: (_input, _controller, processIndex) =>
+            processIndex === 3
+              ? Deferred.succeed(signInOpening, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseSignIn)),
+                )
+              : Effect.void,
+        },
+      });
+      yield* h.startTurn("Plan the sprint.");
+      yield* h.claude.emitAndWait(F.init());
+      yield* h.finishTurn();
+
+      const reopen = Effect.fnUntraced(function* (id: string) {
+        const session = yield* h.adapter.openSession({
+          threadId: h.threadId,
+          providerSessionId: ProviderSessionId.make(id),
+          modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+          runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+        });
+        const providerThread = yield* session.resumeThread({
+          providerThread: h.lastProviderThread(),
+          threadId: h.threadId,
+          modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+          runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+        });
+        return {
+          signIn: session.mcpSignIn!.start({ providerThread, server: "linear" }),
+          startTurn: h
+            .buildTurnInput("Use Linear.", { providerThread, nativeThreadHasTurns: true })
+            .pipe(Effect.flatMap(session.startTurn)),
+        };
+      });
+
+      const idle = yield* reopen("provider-session-sign-in");
+      assert.deepStrictEqual(yield* idle.signIn, { authorizationUrl });
+      assert.isDefined(h.claude.openedInputs()[1]?.options.resume);
+      // The sign-in's process has none of a turn's launch settings, so the turn replaces it.
+      yield* idle.startTurn;
+      assert.equal(h.claude.processCount(), 3);
+      assert.equal(h.claude.closeCount(), 1);
+
+      const racing = yield* reopen("provider-session-sign-in-race");
+      const signIn = yield* racing.signIn.pipe(Effect.forkScoped);
+      yield* Deferred.await(signInOpening);
+      yield* racing.startTurn;
+      yield* Deferred.succeed(releaseSignIn, undefined);
+      assert.deepStrictEqual(yield* Fiber.join(signIn), { authorizationUrl });
+      assert.equal(h.claude.processCount(), 5);
+      // Only the sign-in's own process closed; the turn still runs on its own.
+      assert.equal(h.claude.closeCount(), 2);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   describe("MCP elicitations", () => {
     const approvalOnly: ElicitationRequest = {
       serverName: "deploys",

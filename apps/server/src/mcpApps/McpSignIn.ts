@@ -53,11 +53,13 @@ import * as ServerSettings from "../serverSettings.ts";
 import { parseCredentialDestination } from "../mcp/mcpUpstreamDestination.ts";
 import { resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
+import * as RuntimePolicy from "../orchestration-v2/RuntimePolicy.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 
 /**
  * Signs an agent's MCP server in through the session that reported it needs
- * one. Agents keep the credential themselves, so this never starts a session.
+ * one, reopening it when it was released while idle. Agents keep the credential
+ * themselves, so this never starts a new conversation.
  * With the MCP gateway on, T3 signs a server it can relay in itself and keeps the token.
  */
 export class McpSignIn extends Context.Service<
@@ -111,6 +113,7 @@ const isSignInError = Schema.is(ProviderMcpSignInError);
 const make = Effect.gen(function* () {
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+  const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
 
   const gateway = yield* Effect.serviceOption(McpGateway.McpGateway);
   const oauth = yield* Effect.serviceOption(McpClientOAuth.McpClientOAuth);
@@ -295,23 +298,68 @@ const make = Effect.gen(function* () {
   );
   const stopped = (server: string) =>
     fail(server, "The agent session has ended. Send a message, then sign in again.");
+  const unsupported = (server: string) =>
+    fail(server, "This agent can't sign MCP servers in from T3 Code.");
 
-  const resolve = Effect.fn("McpSignIn.resolve")(function* (input: ProviderMcpSignInStartInput) {
+  const resolve = Effect.fn("McpSignIn.resolve")(function* (
+    input: ProviderMcpSignInStartInput,
+    released: "reopen" | "leave" = "reopen",
+  ) {
     const projection = yield* threadManagement.getThreadRecords(input.threadId, [
       "providerThreads",
+      "providerSessions",
     ]);
+    const { thread } = projection;
     const providerThread = projection.providerThreads.find(
       (candidate) => candidate.id === input.providerThreadId,
     );
     if (providerThread?.providerSessionId == null) return yield* stopped(input.server);
-    const runtime = Option.getOrUndefined(
-      yield* providerSessions.get(providerThread.providerSessionId),
-    );
-    if (runtime === undefined) return yield* stopped(input.server);
-    if (runtime.mcpSignIn === undefined) {
-      return yield* fail(input.server, "This agent can't sign MCP servers in from T3 Code.");
+    const providerSessionId = providerThread.providerSessionId;
+    const live = Option.getOrUndefined(yield* providerSessions.get(providerSessionId));
+    if (live !== undefined) {
+      if (live.mcpSignIn === undefined) return yield* unsupported(input.server);
+      return { providerThread, mcpSignIn: live.mcpSignIn };
     }
-    return { providerThread, mcpSignIn: runtime.mcpSignIn };
+    // Only the thread's current agent is reopened, the way a turn would open it.
+    if (
+      released === "leave" ||
+      thread.deletedAt !== null ||
+      providerThread.id !== thread.activeProviderThreadId ||
+      providerThread.providerInstanceId !== thread.modelSelection.instanceId
+    ) {
+      return yield* stopped(input.server);
+    }
+    const resolvedRuntimePolicy = yield* runtimePolicy.resolve({
+      thread,
+      modelSelection: thread.modelSelection,
+    });
+    const existingSession = projection.providerSessions.find(
+      (candidate) => candidate.id === providerSessionId,
+    );
+    const session = yield* providerSessions.open({
+      threadId: thread.id,
+      providerSessionId,
+      modelSelection: thread.modelSelection,
+      runtimePolicy: resolvedRuntimePolicy,
+      expectedDriver: providerThread.nativeThreadRef?.driver ?? providerThread.driver,
+      ...(existingSession === undefined ? {} : { resumeFromSession: existingSession }),
+      ...(providerThread.nativeThreadRef?.nativeId == null
+        ? {}
+        : { initialNativeThreadId: providerThread.nativeThreadRef.nativeId }),
+      ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
+        ? {}
+        : {
+            initialProviderItemIdentityVersion: providerThread.nativeMetadata.itemIdentityVersion,
+          }),
+    });
+    if (session.mcpSignIn === undefined) return yield* unsupported(input.server);
+    const resumed = yield* session.resumeThread({
+      providerThread,
+      threadId: thread.id,
+      modelSelection: thread.modelSelection,
+      runtimePolicy: resolvedRuntimePolicy,
+    });
+    return { providerThread: resumed, mcpSignIn: session.mcpSignIn };
   });
 
   /** Adapter and lookup failures can echo URLs or tokens, so callers see only a generic line. */
@@ -402,7 +450,8 @@ const make = Effect.gen(function* () {
       : false;
     // A route recorded for the server as it was configured then would reach the old address.
     if (!routed || !(yield* routeCurrent(input))) return yield* reopenThroughGateway(input);
-    const live = yield* resolve(input).pipe(Effect.option);
+    // A released session connects the server itself when the next message opens it.
+    const live = yield* resolve(input, "leave").pipe(Effect.option);
     if (Option.isNone(live)) return;
     const reconnect = live.value.mcpSignIn.reconnect;
     if (reconnect === undefined) return yield* reopenThroughGateway(input);

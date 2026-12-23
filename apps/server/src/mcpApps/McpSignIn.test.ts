@@ -84,7 +84,7 @@ const makeSessionAdapter = (options: {
         },
         events: Stream.never,
         ensureThread: unsupported,
-        resumeThread: unsupported,
+        resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
         startTurn: unsupported,
         steerTurn: unsupported,
         interruptTurn: unsupported,
@@ -238,6 +238,8 @@ const withHarness = <A, E>(
     readonly noReconnect?: boolean;
     /** Another thread still works on the shared provider session. */
     readonly othersWorking?: boolean;
+    /** The thread's session was released while idle. */
+    readonly sessionReleased?: boolean;
   },
   body: (input: {
     readonly service: McpSignIn.McpSignIn["Service"];
@@ -359,16 +361,18 @@ const withHarness = <A, E>(
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const gateway = yield* McpGateway.McpGateway;
     yield* seedThread({ id: threadId, providerThreadId, providerSessionId });
-    yield* providerSessions.open({
-      threadId,
-      providerSessionId,
-      modelSelection,
-      runtimePolicy: {
-        cwd: process.cwd(),
-        runtimeMode: "full-access",
-        interactionMode: "default",
-      },
-    });
+    if (options.sessionReleased !== true) {
+      yield* providerSessions.open({
+        threadId,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy: {
+          cwd: process.cwd(),
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        },
+      });
+    }
     if (options.othersWorking) {
       yield* seedThread({ id: otherThreadId, runningRun: true });
       yield* providerSessions.open({
@@ -444,6 +448,30 @@ it.effect(
         );
       }
     }),
+);
+
+// regression: #42868 Sign in must reopen a session that was released while idle
+it.effect("reopens a released session for the agent's sign-in, but not after T3's own", () =>
+  Effect.gen(function* () {
+    yield* withHarness({ enabled: false, sessionReleased: true }, ({ service, calls }) =>
+      Effect.gen(function* () {
+        const started = yield* service.start(input);
+        assert.strictEqual(started.authorizationUrl, "https://agent.example/authorize");
+        yield* service.complete({ ...input, callbackUrl });
+        assert.deepStrictEqual(calls.native, ["start", "complete"]);
+      }),
+    );
+    yield* withHarness(
+      { enabled: true, routed: true, sessionReleased: true },
+      ({ service, calls }) =>
+        Effect.gen(function* () {
+          yield* service.start(input);
+          yield* service.complete({ ...input, callbackUrl });
+          assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
+          assert.deepStrictEqual(calls.reconnected, []);
+        }),
+    );
+  }),
 );
 
 it.effect("finishes a sign-in only with the owner that started it", () =>
