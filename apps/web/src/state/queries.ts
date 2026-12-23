@@ -8,7 +8,6 @@ import {
 import {
   createThreadSearchResultsAtomFamily,
   makeThreadSearchKey,
-  THREAD_SEARCH_SETTLE_MS,
   visibleThreadSearch,
   type EnvironmentThreadSearchMatch,
   type SettledThreadSearch,
@@ -57,6 +56,9 @@ const PROJECT_CONTENT_SEARCH_LIMIT = 500;
 const PROJECT_CONTENT_SEARCH_SCAN_RETRY_MS = 30_000;
 const isProjectSearchContentsError = Schema.is(ProjectSearchContentsError);
 const THREAD_SEARCH_DEBOUNCE_MS = 120;
+// A linked server with a large history takes about a second to search. Rows may re-rank this long
+// only because the sidebar and palette hold them once the user points at or steps into them.
+const THREAD_SEARCH_SETTLE_MS = 2_000;
 const THREAD_SEARCH_MULTI_ENV_DEBOUNCE_MS = 180;
 const VCS_REF_LIST_LIMIT = 100;
 const EMPTY_REFS: ReadonlyArray<VcsRef> = [];

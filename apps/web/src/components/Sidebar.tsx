@@ -57,9 +57,11 @@ import {
   filterSearchableThreads,
   groupProjectIdsByEnvironment,
   leadFor,
+  holdRows,
   nextShownOrder,
   threadSearchMatchKey,
   threadSearchSubject,
+  type HeldRows,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
 import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
@@ -1150,7 +1152,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const [threadSearchQuery, setThreadSearchQuery] = useState("");
   const recentSearches = useSearchQueryHistoryStore((state) => state.queries);
   const [searchHighlight] = useState(createSearchHighlight);
-  const isSearchHighlightMoved = useStore(searchHighlight, ({ key }) => key !== null);
+  const [heldSearchRows, setHeldSearchRows] = useState<HeldRows | null>(null);
   const [lostSearchHighlightKey, setLostSearchHighlightKey] = useState<string | null>(null);
   const clearSearchHighlight = () => searchHighlight.setState({ key: null, scrollIntoView: true });
   const connectedEnvironmentIds = useConnectedEnvironmentIds().filter(
@@ -1541,7 +1543,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     );
   // Ranked across environments as the palette ranks them, so one
   // environment's list does not sit above another's better matches; rows
-  // lock in place once multi-environment responses settle or the user navigates.
+  // lock in place once multi-environment responses settle or the user moves into them.
   const searchCandidates = isSearchingThreads
     ? filterSearchableThreads(searchableThreads)
     : searchableThreads;
@@ -1595,7 +1597,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     [...serverMatchByKey.keys()],
     Number.POSITIVE_INFINITY,
     {
-      locked: isSearchHighlightMoved || threadSearch.isSettled,
+      locked: threadSearch.isSettled,
       canLead: (key) =>
         canLeadThreadList({
           match: serverMatchByKey.get(key),
@@ -1608,7 +1610,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   if (messageOrder !== shownMessageOrder) setShownMessageOrder(messageOrder);
   const leadKey = leadFor(messageOrder, threadSearchQuery);
-  const { results: threadSearchResults, contentMatches: threadContentResults } = searchThreadList(
+  const { results: rankedSearchResults, contentMatches: threadContentResults } = searchThreadList(
     searchCandidates,
     threadSearchQuery,
     new Map(messageOrder.keys.map((key) => [key, { leads: key === leadKey }])),
@@ -1622,6 +1624,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       titleLimit: 50,
     },
   );
+  const threadMatchKeyOf = (thread: EnvironmentThreadShell) =>
+    threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id });
+  const heldSearch = holdRows(
+    heldSearchRows,
+    threadSearchQuery,
+    rankedSearchResults,
+    threadMatchKeyOf,
+    (key) => searchCandidates.find((thread) => threadMatchKeyOf(thread) === key),
+  );
+  if (heldSearch.held !== heldSearchRows) setHeldSearchRows(heldSearch.held);
+  const threadSearchResults = heldSearch.rows;
+  const holdSearchRows = useStableCallback(() => {
+    if (heldSearchRows !== null || !isSearchingThreads) return;
+    setHeldSearchRows({
+      query: threadSearchQuery,
+      keys: threadSearchResults.map(threadMatchKeyOf),
+    });
+  });
   // Only rows listed for their messages show one, and open find on it.
   const threadSearchMatchByKey = new Map(
     threadContentResults.flatMap((thread) => {
@@ -1649,6 +1669,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const readActiveSearchResultIndex = () =>
     activeSearchResultIndex(searchResultKeys, searchHighlight.getState().key, showRecentSearches);
   const highlightSearchResult = (index: number, isKeyboard: boolean) => {
+    holdSearchRows();
     // Setting the same null again can still render the sidebar once.
     if (lostSearchHighlightKey !== null) setLostSearchHighlightKey(null);
     searchHighlight.setState({
@@ -3893,6 +3914,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   matchByKey={threadSearchMatchByKey}
                   searchQuery={threadSearchQuery}
                   searchMatchQuery={threadSearch.query}
+                  onInteract={holdSearchRows}
                   onHighlight={highlightHoveredSearchResult}
                   onSelect={selectThreadSearchResult}
                   onContextMenu={handleSearchResultContextMenu}

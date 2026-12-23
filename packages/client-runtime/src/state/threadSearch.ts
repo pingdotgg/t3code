@@ -453,6 +453,34 @@ const LATE_ROOM = 3;
  */
 export const THREAD_SEARCH_SETTLE_MS = 250;
 
+/** The rows on screen when the user started choosing one, and those that arrived since. */
+export interface HeldRows {
+  readonly query: string;
+  readonly keys: ReadonlyArray<string>;
+}
+
+/**
+ * `rows` with the held ones first, in their held order. `find` returns a held row the ranking
+ * dropped, for example past its limit. The hold ends when the query changes.
+ */
+export function holdRows<T extends object>(
+  held: HeldRows | null,
+  query: string,
+  rows: ReadonlyArray<T>,
+  keyOf: (row: T) => string,
+  find?: (key: string) => T | undefined,
+): { readonly rows: ReadonlyArray<T>; readonly held: HeldRows | null } {
+  if (held?.query !== query) return { rows, held: null };
+  const byKey = new Map(rows.map((row) => [keyOf(row), row]));
+  const known = new Set(held.keys);
+  const late = rows.filter((row) => !known.has(keyOf(row)));
+  const kept = held.keys.flatMap((key) => byKey.get(key) ?? find?.(key) ?? []);
+  return {
+    rows: [...kept, ...late],
+    held: late.length === 0 ? held : { query, keys: [...held.keys, ...late.map(keyOf)] },
+  };
+}
+
 /**
  * The message match to list above threads matched only by project or environment name, or null
  * while the results on screen are for another query than `typed`. Keeping it for a longer query

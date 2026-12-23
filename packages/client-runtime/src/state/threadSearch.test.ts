@@ -18,8 +18,10 @@ import {
   filterSearchableThreads,
   groupProjectIdsByEnvironment,
   makeThreadSearchKey,
+  holdRows,
   leadFor,
   nextShownOrder,
+  type HeldRows,
   type ShownOrder,
   threadSearchMatchKey,
   threadTitleMatchesQuery,
@@ -340,6 +342,28 @@ it("reranks freely while nextShownOrder is unlocked, then locks on settlement", 
   const locked = nextShownOrder(unlocked, "rust", ["c0", ...slow, ...fast], 10, { locked: true });
   expect(locked.keys.slice(0, 10)).toEqual(unlocked.keys.slice(0, 10));
   expect(locked.keys[10]).toBe("c0");
+});
+
+it("keeps held rows in place, with late ones below, until the query changes", () => {
+  const all = ["late", "a", "b", "past-limit"].map((key) => ({ key }));
+  const hold = (held: HeldRows | null, query: string, keys: ReadonlyArray<string>) => {
+    const result = holdRows(
+      held,
+      query,
+      keys.map((key) => ({ key })),
+      (row) => row.key,
+      (key) => all.find((row) => row.key === key),
+    );
+    return { keys: result.rows.map((row) => row.key), held: result.held };
+  };
+  const held = { query: "rust", keys: ["b", "past-limit", "a", "deleted"] };
+  const late = hold(held, "rust", ["late", "a", "b"]);
+  expect(late.keys).toEqual(["b", "past-limit", "a", "late"]);
+  expect(hold(late.held, "rust", ["later", "late", "a", "b"]).keys).toEqual([
+    ...late.keys,
+    "later",
+  ]);
+  expect(hold(late.held, "rusty", ["late", "a"])).toEqual({ keys: ["late", "a"], held: null });
 });
 
 it("holds the leading match once locked, and never adds one above rows the user moved into", () => {
