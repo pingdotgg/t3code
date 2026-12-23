@@ -1277,6 +1277,27 @@ describe("v2 thread shell lists", () => {
 });
 
 describe("filterVisibleThreadListThreads", () => {
+  it("lists a subagent the user pinned", () => {
+    const parentId = ThreadId.make("thread-parent");
+    const subagent = {
+      environmentId: EnvironmentId.make("environment-here"),
+      id: ThreadId.make("thread-subagent"),
+      projectId: "project",
+      archivedAt: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      pinnedAt: "2026-01-01T00:01:00.000Z",
+      lineage: {
+        rootThreadId: parentId,
+        parentThreadId: parentId,
+        relationshipToParent: "subagent" as const,
+      },
+    };
+    const unpinned = { ...subagent, id: ThreadId.make("thread-unpinned"), pinnedAt: null };
+    expect(filterVisibleThreadListThreads([subagent, unpinned]).map((entry) => entry.id)).toEqual([
+      "thread-subagent",
+    ]);
+  });
+
   it("lists a moved thread once, where it continues", () => {
     const here = EnvironmentId.make("environment-here");
     const there = EnvironmentId.make("environment-there");
