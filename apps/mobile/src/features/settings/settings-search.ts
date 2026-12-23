@@ -1,6 +1,8 @@
+import { languageSearchTerms } from "@t3tools/client-runtime/locales";
 import { foldSearchQuery, rankSearchItems, scoreSearchTerms } from "@t3tools/shared/paletteSearch";
 import { mSource, msg, type Msg } from "gt-react-native";
 
+import { SUPPORTED_LOCALES } from "../../i18n/locales";
 import type { MessageResolver } from "../../i18n/messages";
 
 import type { SettingsPageTarget } from "./components/settings-page-targets";
@@ -152,6 +154,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`locale`,
     msg({ context: "settings search keyword" })`translation`,
     msg({ context: "settings search keyword" })`english`,
+    ...languageSearchTerms(SUPPORTED_LOCALES),
     msg({ context: "settings search keyword" })`project grouping`,
     msg({ context: "settings search keyword" })`group projects`,
     msg({ context: "settings search keyword" })`organization`,
@@ -212,6 +215,9 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`sign in`,
     msg({ context: "settings search keyword" })`login`,
     msg({ context: "settings search keyword" })`auth`,
+    msg({ context: "settings search keyword" })`environment variables`,
+    msg({ context: "settings search keyword" })`API key`,
+    msg({ context: "settings search keyword" })`binary path`,
   ],
   SettingsEnvironmentSourceControl: [
     "git",
