@@ -2004,12 +2004,13 @@ const make = Effect.gen(function* () {
   const activeStateKeys = new Set<string>();
   const openingKeys = new Set<string>();
   const anyOpening = yield* SubscriptionRef.make(false);
+  // Uninterruptible, because a reader that leaves between the two writes would block saves.
   const setOpening = (key: string, opening: boolean) =>
     Effect.suspend(() => {
       if (openingKeys.has(key) === opening) return Effect.void;
       openingKeys[opening ? "add" : "delete"](key);
       return SubscriptionRef.set(anyOpening, openingKeys.size > 0);
-    });
+    }).pipe(Effect.uninterruptible);
   // Keyed like the live syncs, and held by each one, so it lives the idle TTL past the last.
   const resumes = yield* RcMap.make({
     lookup: (key: string) =>
