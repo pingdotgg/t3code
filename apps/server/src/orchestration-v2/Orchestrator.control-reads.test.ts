@@ -6,12 +6,8 @@ import {
   MessageId,
   EventId,
   NodeId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2Run,
   PlanId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
@@ -20,7 +16,12 @@ import {
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -3165,6 +3166,7 @@ const checkQueueAndStopReads = (type: "thread.stop" | "run.interrupt") =>
       }),
     );
     walks.push(...(yield* historyWalks("queued-run.edit")));
+    stopReads.length = 0;
     yield* observed(
       orchestrator.dispatch({
         type: "queued-message.promote-to-steer",
@@ -3175,6 +3177,14 @@ const checkQueueAndStopReads = (type: "thread.stop" | "run.interrupt") =>
       }),
     );
     walks.push(...(yield* historyWalks("queued-message.promote-to-steer")));
+    const unboundedSteerReads: Array<string> = [];
+    for (const [query, params] of stopReads) {
+      const plan = yield* sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, params);
+      if (plan.some(({ detail }) => /^SEARCH .*(runs|messages) .*\(thread_id=\?\)$/.test(detail))) {
+        unboundedSteerReads.push(query.replace(/\s+/g, " ").trim());
+      }
+    }
+    assert.deepEqual(unboundedSteerReads, [], "steering read every run or user message");
     yield* dispatch("cancelled");
     const cancelledRun = (yield* projections.getThreadProjection(threadId)).runs.at(-1)!;
     assert.equal(cancelledRun.status, "queued");
