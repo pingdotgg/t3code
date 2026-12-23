@@ -198,7 +198,7 @@ interface ClaudeHarnessOptions {
   readonly title?: string;
   readonly modelSelection?: ModelSelection;
   readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
-  readonly promptSuggestions?: boolean | Effect.Effect<boolean>;
+  readonly promptSuggestions?: Effect.Effect<boolean>;
   readonly backgroundCompaction?: boolean;
 }
 
@@ -292,10 +292,7 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
     providerSessionId: ProviderSessionId.make("provider-session-claude-test"),
     modelSelection: baseModelSelection,
     runtimePolicy: baseRuntimePolicy,
-    promptSuggestions:
-      options.promptSuggestions === undefined || typeof options.promptSuggestions === "boolean"
-        ? Effect.succeed(options.promptSuggestions === true)
-        : options.promptSuggestions,
+    promptSuggestions: options.promptSuggestions ?? Effect.succeed(false),
     backgroundCompaction: Effect.succeed(options.backgroundCompaction === true),
   });
   const thread = yield* harness.ensureThread({
@@ -7002,7 +6999,7 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     "asks Claude for prompt suggestions only on user-driven threads (%s)",
     (lineage) =>
       Effect.gen(function* () {
-        const h = yield* makeClaudeHarness({ promptSuggestions: true });
+        const h = yield* makeClaudeHarness({ promptSuggestions: Effect.succeed(true) });
         const parentThreadId = ThreadId.make("thread-claude-suggestion-parent");
         const offered = lineage === "root" || lineage === "mcp";
         const turn = yield* h.startTurn("Add a subtract function.", {
@@ -9940,7 +9937,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         const settingsPath = NodePath.join(directory, "settings.json");
         yield* fileSystem.writeFileString(settingsPath, "{}");
         const h = yield* makeClaudeHarness({
-          promptSuggestions: true,
+          promptSuggestions: Effect.succeed(true),
           settings: { ...DEFAULT_CLAUDE_SETTINGS, launchArgs: `--settings "${settingsPath}"` },
         });
 
