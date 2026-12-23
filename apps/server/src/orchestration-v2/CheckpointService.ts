@@ -541,8 +541,9 @@ export const layer: Layer.Layer<
       {
         readonly ordinal: number;
         readonly excludePaths: ReadonlyArray<string>;
-        /** When each of that turn's tool calls began. */
-        readonly calls: Map<TurnItemId, number>;
+        /** The tool calls that turn has made, and when the first of them began. */
+        readonly calls: Set<TurnItemId>;
+        firstCallAt: number;
         /** A snapshot from the beginning of that turn, and when it was done. */
         start?: Deferred.Deferred<{ readonly commit: string; readonly at: number } | null>;
       }
@@ -979,8 +980,7 @@ export const layer: Layer.Layer<
             Effect.timeoutOption(TURN_START_BUDGET),
             Effect.map(Option.getOrNull),
           );
-          const firstCall = Math.min(...turn.calls.values());
-          if (start !== null && start.at < firstCall) turnStart = start.commit;
+          if (start !== null && start.at < turn.firstCallAt) turnStart = start.commit;
         }
         idleScopes.delete(input.scope.id);
         const { checkpoint } = yield* captureSummarized({
@@ -991,7 +991,8 @@ export const layer: Layer.Layer<
           idleScopes.set(input.scope.id, {
             ordinal: input.ordinalWithinScope + 1,
             excludePaths: input.excludePaths ?? [],
-            calls: new Map(),
+            calls: new Set(),
+            firstCallAt: Infinity,
           });
         }
         return checkpoint;
@@ -1421,15 +1422,16 @@ export const layer: Layer.Layer<
 
     const noteTurnItem: CheckpointServiceV2Shape["noteTurnItem"] = (scopeId, item) =>
       Effect.sync(() => {
-        const calls = idleScopes.get(scopeId)?.calls;
-        if (calls === undefined || calls.has(item.id)) return;
+        const turn = idleScopes.get(scopeId);
+        if (turn === undefined || turn.calls.has(item.id)) return;
         if (!EXECUTION_TURN_ITEM_TYPES.has(item.type)) return;
         // One that is over when it is first reported can have begun at any time before.
         const began =
           item.startedAt !== null && isOrchestrationV2WorkActive(item.status)
             ? DateTime.toEpochMillis(item.startedAt)
             : 0;
-        calls.set(item.id, began);
+        turn.calls.add(item.id);
+        turn.firstCallAt = Math.min(turn.firstCallAt, began);
       });
 
     const deleteStaleRefs: CheckpointServiceV2Shape["deleteStaleRefs"] = (input) =>
