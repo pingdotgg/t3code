@@ -66,11 +66,8 @@ export function readPastedComposerClipboard(
     source,
     records: [...records.values()].filter((record) => pastedIds.has(record.contextId)),
   };
-  // A plain URL for another environment can replace a copied record with the same thread ID.
   const hasCopiedContext =
-    copied?.records.some(
-      (record) => pastedIds.has(record.contextId) && records.get(record.contextId) === record,
-    ) ?? false;
+    copied?.records.some((record) => pastedIds.has(record.contextId)) ?? false;
   return { text, context, hasCopiedContext };
 }
 

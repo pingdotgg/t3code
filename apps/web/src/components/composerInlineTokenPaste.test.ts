@@ -40,13 +40,17 @@ describe("importPastedComposerText", () => {
     expect(imported.map((fragment) => fragment.records)).toEqual([target.fragment!.records]);
   });
 
-  it("allows folding when a pasted URL names a different thread than the copied chip", () => {
+  it("only keeps the paste inline when it references the copied thread on its machine", () => {
     const target = threadChipCopyTarget(thread, "Fix the login flow");
-    const paste = clipboard({
-      "text/plain": "See https://app.t3.codes/threads/env-2/thread-1",
-      [COMPOSER_CONTEXT_CLIPBOARD_MIME]: encodeComposerContextFragment(target.fragment!)!,
-    });
-    expect(paste.hasCopiedContext).toBe(false);
+    const other = "https://app.t3.codes/threads/env-2/thread-1";
+    const paste = (text: string) =>
+      clipboard({
+        "text/plain": text,
+        [COMPOSER_CONTEXT_CLIPBOARD_MIME]: encodeComposerContextFragment(target.fragment!)!,
+      });
+    expect(paste(other).hasCopiedContext).toBe(false);
+    expect(paste(`${target.value} ${other}`).hasCopiedContext).toBe(true);
+    expect(paste(`${other} ${target.value}`).hasCopiedContext).toBe(true);
   });
 
   it("makes a chip of a v2 link pasted without T3's clipboard format", () => {
