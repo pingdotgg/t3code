@@ -192,22 +192,22 @@ export function toggleWeekday(weekdays: ReadonlyArray<number>, day: number): Rea
 }
 
 // A stored wall time names no date or zone, so format it in UTC where nothing can shift it.
-export function formatTime(value: string): string {
+export function formatTime(value: string, locale: string): string {
   const [hours, minutes] = value.split(":").map(Number);
   if (!Number.isInteger(hours) || !Number.isInteger(minutes)) return value;
-  return new Date(Date.UTC(2000, 0, 1, hours ?? 9, minutes ?? 0)).toLocaleTimeString([], {
+  return new Date(Date.UTC(2000, 0, 1, hours ?? 9, minutes ?? 0)).toLocaleTimeString(locale, {
     hour: "numeric",
     minute: "2-digit",
     timeZone: "UTC",
   });
 }
 
-export function formatRunAtDate(value: Date): string {
-  return value.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+export function formatRunAtDate(value: Date, locale: string): string {
+  return value.toLocaleDateString(locale, { month: "short", day: "numeric", year: "numeric" });
 }
 
-export function formatRunAtTime(value: Date): string {
-  return value.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+export function formatRunAtTime(value: Date, locale: string): string {
+  return value.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
 }
 
 export function describeSchedule(
@@ -220,7 +220,7 @@ export function describeSchedule(
   if (task.schedule.type === "once") {
     const runAt = new Date(task.schedule.runAt);
     return resolve(
-      msg`Once, ${{ date: formatRunAtDate(runAt) }} at ${{ time: formatRunAtTime(runAt) }}`,
+      msg`Once, ${{ date: formatRunAtDate(runAt, locale) }} at ${{ time: formatRunAtTime(runAt, locale) }}`,
     );
   }
   if (task.schedule.type === "interval")
@@ -229,7 +229,7 @@ export function describeSchedule(
     ? repeatLabel(task.schedule.weekdays, resolve, locale)
     : resolve(msg("Every day"));
   const zone = scheduleTimeZoneLabel(timeZone, task.nextRunAt);
-  const time = formatTime(task.schedule.timeOfDay);
+  const time = formatTime(task.schedule.timeOfDay, locale);
   return zone === undefined
     ? resolve(msg`${{ days }} at ${{ time }}`)
     : resolve(msg`${{ days }} at ${{ time }} ${{ zone }}`);
@@ -310,6 +310,7 @@ export function formatNextScheduledTaskRun(
   nextRunAt: string,
   now: number,
   resolve: MessageResolver,
+  locale: string,
 ): string {
   const next = new Date(nextRunAt);
   const current = new Date(now);
@@ -331,14 +332,14 @@ export function formatNextScheduledTaskRun(
     );
   }
 
-  const time = next.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const time = next.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
   if (days === 1) return resolve(msg`Next run tomorrow at ${{ time }}`);
   if (days <= 7) {
     return resolve(
       msg`${select({ day: WEEKDAY_KEYS[next.getDay()] ?? "saturday" }, { sunday: part`Next run next Sunday at ${{ time }}`, monday: part`Next run next Monday at ${{ time }}`, tuesday: part`Next run next Tuesday at ${{ time }}`, wednesday: part`Next run next Wednesday at ${{ time }}`, thursday: part`Next run next Thursday at ${{ time }}`, friday: part`Next run next Friday at ${{ time }}`, other: part`Next run next Saturday at ${{ time }}` })}`,
     );
   }
-  const date = next.toLocaleDateString([], {
+  const date = next.toLocaleDateString(locale, {
     month: "short",
     day: "numeric",
     ...(next.getFullYear() !== current.getFullYear() ? { year: "numeric" as const } : {}),
