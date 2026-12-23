@@ -21,6 +21,7 @@ import { expect, vi } from "vite-plus/test";
 
 import { runCliWith } from "../binCli.ts";
 import { buildTriageLaunchPrompt } from "../triage/triagePrompt.ts";
+import { hostShellWord } from "./invocation.ts";
 import { matchAgentAnswer, pickAgent } from "./triage.ts";
 
 const cliPath = NodeURL.fileURLToPath(new URL("../bin.ts", import.meta.url));
@@ -287,4 +288,36 @@ it.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, TestConsole.layer),
       ),
     ),
+);
+
+it.live(
+  "requires an explicit choice when Codex and Antigravity are installed without a terminal",
+  () =>
+    Effect.promise(async () => {
+      await using setup = await fixture(["agy", "codex"]);
+      const result = await setup.run(["--model", "test model"]);
+      const output = result.stdout + result.stderr;
+      expect(result.code).toBe(1);
+      const rerun = (agent: string) =>
+        [
+          "triage",
+          "--base-dir",
+          NodePath.join(setup.root, "home with spaces"),
+          "--agent",
+          agent,
+          "--model",
+          "test model",
+        ]
+          .map((word, index) =>
+            index === 0 ? word : hostShellWord(HostProcess.Platform.defaultValue(), word),
+          )
+          .join(" ");
+      expect(output).toContain(rerun("antigravity"));
+      expect(output).toContain(rerun("codex"));
+      expect(output).not.toContain("--agent claude");
+      expect(output).toContain(TRIAGE_PROMPT_FILE_NAME);
+      expect(output).not.toContain("Starting");
+      expect(output).not.toContain("ERROR (");
+      await expect(NodeFSP.stat(setup.record)).rejects.toMatchObject({ code: "ENOENT" });
+    }),
 );
