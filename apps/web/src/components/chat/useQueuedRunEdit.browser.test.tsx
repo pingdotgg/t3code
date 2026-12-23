@@ -180,6 +180,7 @@ function Harness(props: {
       ],
       props.messages,
     ),
+    openQuestionCount: 0,
     promptRef: props.composer?.promptRef ?? { current: "" },
     composerRef: props.composer?.composerRef ?? { current: null },
   });
