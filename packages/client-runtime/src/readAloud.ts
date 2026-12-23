@@ -221,9 +221,13 @@ export function createTimedWords(input: {
         estimated = true;
       }
       refresh();
-      if (timings.done) return;
+      if (timings.done) return settle(timings.durationSeconds);
     }
   };
+  let settle: (durationSeconds: number | undefined) => void = () => {};
+  const ended = new Promise<number | undefined>((resolve) => {
+    settle = resolve;
+  });
   // Highlighting is best effort; the audio plays on without it.
   void load().catch(() => {});
   return {
@@ -234,6 +238,11 @@ export function createTimedWords(input: {
       };
     },
     refresh,
+    /**
+     * Resolves once synthesis ends with how long its audio is, or undefined when it was cut off;
+     * stays pending when the environment cannot be asked.
+     */
+    ended,
     /**
      * Reports the measured loudness at the playing position each meter interval, smoothed as a
      * player measuring its own audio would; returns the way to stop.
@@ -321,7 +330,7 @@ export function createEnvironmentReadAloud(options: {
       signal.throwIfAborted();
       if (catalog.error) throw new Error(catalog.error);
       const model = settings.model || catalog.defaultModel;
-      const { url, token } = await options.run(
+      const { url, token, playlistUrl } = await options.run(
         startSpeechSynthesis(prepared, provider, {
           text,
           model,
@@ -337,6 +346,8 @@ export function createEnvironmentReadAloud(options: {
       const synthesizedSpeed = speechSpeedAppliedByProvider(catalog, model) ? settings.speed : 1;
       return {
         url,
+        /** The same audio as an HLS playlist, where the environment serves one. */
+        playlistUrl,
         rate: (speed: number) => speed / synthesizedSpeed,
         /** The audio from `seconds` on, for players that cannot seek a stream of unknown length. */
         urlAt: (seconds: number) => {

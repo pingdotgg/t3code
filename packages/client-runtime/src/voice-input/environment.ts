@@ -15,6 +15,7 @@ import {
   OpenRouterSignInError,
   SPEECH_STREAM_PATH,
   SPEECH_SYNTHESIS_AUDIO_PATH,
+  SPEECH_SYNTHESIS_PLAYLIST_PATH,
   SpeechSynthesisError,
 } from "@t3tools/contracts";
 import type {
@@ -500,7 +501,10 @@ export const getSpeechSynthesisModels = (
     run: ({ client, headers }) => client.synthesisModels({ headers, params: { provider } }),
   });
 
-/** Starts synthesis and resolves, once audio exists, with the URL of its live MP3 stream and its token. */
+/**
+ * Starts synthesis and resolves, once audio exists, with the URL of its live MP3 stream, its token,
+ * and the URL of its HLS playlist where the environment serves one.
+ */
 export const startSpeechSynthesis = (
   prepared: PreparedConnection,
   provider: SpeechSynthesisProvider,
@@ -523,10 +527,17 @@ export const startSpeechSynthesis = (
         ? error.cause
         : error,
     ),
-    Effect.map(({ token }) => {
-      const url = new URL(SPEECH_SYNTHESIS_AUDIO_PATH, endpoint);
-      url.searchParams.set("token", token);
-      return { url: url.toString(), token };
+    Effect.map(({ token, playlist }) => {
+      const urlOf = (path: string) => {
+        const url = new URL(path, endpoint);
+        url.searchParams.set("token", token);
+        return url.toString();
+      };
+      return {
+        url: urlOf(SPEECH_SYNTHESIS_AUDIO_PATH),
+        token,
+        playlistUrl: playlist ? urlOf(SPEECH_SYNTHESIS_PLAYLIST_PATH) : undefined,
+      };
     }),
   );
 };

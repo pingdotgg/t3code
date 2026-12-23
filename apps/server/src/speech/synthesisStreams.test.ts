@@ -123,6 +123,52 @@ it.effect("opens the audio at a time for players that cannot seek it", () =>
   }),
 );
 
+it.effect("serves a playlist's segments as they are made, each frame once", () =>
+  Effect.gen(function* () {
+    const source = yield* Queue.unbounded<Uint8Array, SpeechSynthesisError | Cause.Done>();
+    // An MPEG-1 Layer III frame at 64 kbps and 44.1 kHz.
+    const frame = (marker: number) =>
+      Uint8Array.from({ length: 208 }, (_, index) =>
+        index === 0 ? 0xff : index === 1 ? 0xfb : index === 2 ? 0x50 : index === 3 ? marker : 0,
+      );
+    const markers = (bytes: ReadonlyArray<number>) =>
+      bytes.flatMap((byte, at) =>
+        byte === 0xff && bytes[at + 1] === 0xfb && bytes[at + 2] === 0x50 ? [bytes[at + 3]] : [],
+      );
+    yield* Effect.gen(function* () {
+      const streams = yield* SpeechSynthesisStreams.SpeechSynthesisStreams;
+      // Half a second of frames, so the first one-second segment is still being made. The chunk
+      // ends inside a frame.
+      const made = Array.from({ length: 100 }, (_, index) => [...frame(index + 1)]).flat();
+      yield* Queue.offer(source, Uint8Array.from(made.slice(0, 20 * 208 + 5)));
+      const token = yield* streams.start("xai", request);
+      // Listed before the speech's length is known, so with room for all of it.
+      expect(yield* streams.playlist(token)).toContain(`audio?token=${token}&segment=59\n`);
+      const reading = yield* Effect.forkChild(
+        Effect.forEach([0, 1, 2, 3, 40], (index) =>
+          Effect.flatMap(streams.segment(token, index), audio),
+        ),
+      );
+      yield* Queue.offer(source, Uint8Array.from(made.slice(20 * 208 + 5)));
+      yield* Queue.end(source);
+      const segments = yield* Fiber.join(reading);
+      // 100 frames last 2.6 seconds, so the third segment ends in silence, which a player needs to
+      // go on to the end of the speech. Far past it, segments are empty. Silent frames copy the
+      // first frame's header, marker included.
+      expect(segments.map((segment) => markers(segment).length)).toEqual([39, 38, 38, 39, 0]);
+      expect(segments.flatMap(markers)).toEqual([
+        ...Array.from({ length: 100 }, (_, index) => index + 1),
+        ...Array(54).fill(1),
+      ]);
+      expect(segments.map((segment) => String.fromCharCode(...segment.slice(0, 3)))).toEqual(
+        Array(5).fill("ID3"),
+      );
+      expect(yield* streams.segment(token, 1_000_000)).toBeUndefined();
+      expect(yield* streams.playlist("unknown")).toBeUndefined();
+    }).pipe(Effect.provide(withSource(Stream.fromQueue(source))));
+  }),
+);
+
 it.effect("answers word timings as they arrive and the audio length once synthesis ends", () =>
   Effect.gen(function* () {
     const source = yield* Queue.unbounded<

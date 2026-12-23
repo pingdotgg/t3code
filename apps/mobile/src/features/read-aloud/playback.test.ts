@@ -1,11 +1,16 @@
 import { startSpeechSynthesis } from "@t3tools/client-runtime/voice-input";
-import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId } from "@t3tools/contracts";
+import {
+  DEFAULT_READ_ALOUD_SETTINGS,
+  EMPTY_SPEECH_SYNTHESIS_CATALOG,
+  EnvironmentId,
+} from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import * as Speech from "expo-speech";
 import { AppState, Platform } from "react-native";
 import { createAudioPlayer, setAudioModeAsync, type AudioStatus } from "expo-audio";
 import { File } from "expo-file-system";
 import { acquireAudioSession, releaseAudioSession } from "../../lib/audioSession";
+import { runSpeech } from "../voice-input/voiceDestination";
 import { readAloudController } from "./playback";
 
 vi.mock("react-native", () => ({
@@ -64,7 +69,7 @@ vi.mock("@t3tools/client-runtime/voice-input", () => ({
 vi.mock("../voice-input/voiceDestination", async () => {
   const { EMPTY_SPEECH_SYNTHESIS_CATALOG } = await import("@t3tools/contracts");
   return {
-    runSpeech: async (operation: { kind: string; provider?: string }) =>
+    runSpeech: vi.fn(async (operation: { kind: string; provider?: string }) =>
       operation.kind === "catalog"
         ? {
             ...EMPTY_SPEECH_SYNTHESIS_CATALOG,
@@ -74,6 +79,7 @@ vi.mock("../voice-input/voiceDestination", async () => {
         : operation.kind === "timings"
           ? { words: [], done: true }
           : { url: "https://host.test/api/voice/synthesis/audio?token=stream", token: "stream" },
+    ),
   };
 });
 
@@ -378,5 +384,57 @@ it("reads an iOS stream again from the current word at a new speed", async () =>
   } finally {
     unsubscribe();
     readAloudController.stop();
+  }
+});
+
+it("plays an iOS playlist at the chosen speed and ends where its speech does", async () => {
+  vi.useFakeTimers();
+  vi.mocked(File.downloadFileAsync).mockClear();
+  vi.mocked(runSpeech).mockImplementation((async (operation: { kind: string }) =>
+    operation.kind === "catalog"
+      ? EMPTY_SPEECH_SYNTHESIS_CATALOG
+      : operation.kind === "timings"
+        ? { words: [], done: true, durationSeconds: 3 }
+        : {
+            url: "https://host.test/audio",
+            playlistUrl: "https://host.test/playlist",
+            token: "stream",
+          }) as never);
+  const player = {
+    currentTime: 0,
+    play: vi.fn(),
+    pause: vi.fn(),
+    release: vi.fn(),
+    replace: vi.fn(),
+    setPlaybackRate: vi.fn(),
+    setActiveForLockScreen: vi.fn(),
+    addListener: vi.fn(),
+  };
+  vi.mocked(createAudioPlayer).mockReturnValue(
+    player as unknown as ReturnType<typeof createAudioPlayer>,
+  );
+  try {
+    const run = readAloudController.start("playlist", "reply", {
+      ...DEFAULT_READ_ALOUD_SETTINGS,
+      provider: "local",
+      speed: 1.25,
+      environmentId: EnvironmentId.make("host"),
+    });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(createAudioPlayer).toHaveBeenLastCalledWith(
+      "https://host.test/playlist",
+      expect.anything(),
+    );
+    expect(File.downloadFileAsync).not.toHaveBeenCalled();
+    expect(player.setPlaybackRate).toHaveBeenCalledWith(1.25);
+    expect(readAloudController.getSnapshot().status).toBe("playing");
+    // The playlist goes on in silence, so the player itself does not finish here.
+    player.currentTime = 3;
+    await vi.advanceTimersByTimeAsync(500);
+    await run;
+    expect(readAloudController.getSnapshot().status).toBe("idle");
+  } finally {
+    readAloudController.stop();
+    vi.useRealTimers();
   }
 });

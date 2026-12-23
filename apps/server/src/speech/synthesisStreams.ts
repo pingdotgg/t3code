@@ -1,5 +1,6 @@
 import {
   SPEECH_SYNTHESIS_AUDIO_PATH,
+  SPEECH_SYNTHESIS_PLAYLIST_PATH,
   SpeechSynthesisError,
   type ServerSettingsError,
   type SpeechSynthesisLevel,
@@ -26,6 +27,13 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as CloudSpeech from "./CloudSpeech.ts";
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
 import * as SpeechAligner from "./SpeechAligner.ts";
+import {
+  speechPlaylist,
+  speechSegmentCount,
+  speechSegmentStart,
+  speechSegmentTag,
+  speechSilence,
+} from "./synthesisPlaylist.ts";
 import {
   MP3_ENCODER_DELAY_SAMPLES,
   mp3Duration,
@@ -54,8 +62,28 @@ function joined(chunks: ReadonlyArray<Uint8Array>) {
   return bytes;
 }
 
+/** The bytes from `start` to `end` of the stream that `chunks` make up. */
+function bytesBetween(chunks: ReadonlyArray<Uint8Array>, start: number, end: number) {
+  const parts: Uint8Array[] = [];
+  let at = 0;
+  for (const chunk of chunks) {
+    if (at >= end) break;
+    const part = chunk.subarray(Math.max(0, start - at), end - at);
+    if (part.byteLength) parts.push(part);
+    at += chunk.byteLength;
+  }
+  return parts;
+}
+
 type Job = {
   readonly chunks: Uint8Array[];
+  /** Where each playlist segment made so far starts, and its first frame. */
+  readonly segments: Array<{
+    readonly offset: number;
+    readonly seconds: number;
+    readonly frame: { readonly length: number; readonly seconds: number };
+  }>;
+  readonly segmentCount: number;
   readonly words: SpeechSynthesisWord[];
   readonly levels: SpeechSynthesisLevel[];
   readonly duration: ReturnType<typeof mp3Duration>;
@@ -90,6 +118,13 @@ export class SpeechSynthesisStreams extends Context.Service<
     readonly read: (
       token: string,
       at?: number,
+    ) => Effect.Effect<Stream.Stream<Uint8Array> | undefined>;
+    /** An HLS playlist of the audio's segments; `undefined` once expired. */
+    readonly playlist: (token: string) => Effect.Effect<string | undefined>;
+    /** One segment of the playlist, as it is produced; `undefined` once expired or not listed. */
+    readonly segment: (
+      token: string,
+      index: number,
     ) => Effect.Effect<Stream.Stream<Uint8Array> | undefined>;
     /**
      * Words after the first `after`, once there are any or synthesis ends; with `levelsAfter`,
@@ -131,11 +166,17 @@ const make = Effect.gen(function* () {
       SpeechSynthesisError | ServerSettingsError
     > = provider === "local" ? local.stream(request) : cloud.stream(provider, request);
     const first = yield* Deferred.make<void, SpeechSynthesisError | ServerSettingsError>();
+    const segments: Job["segments"] = [];
     const job: Job = {
       chunks: [],
+      segments,
+      segmentCount: speechSegmentCount(request.text),
       words: [],
       levels: [],
-      duration: mp3Duration(),
+      duration: mp3Duration((offset, seconds, frame) => {
+        if (seconds >= speechSegmentStart(segments.length))
+          segments.push({ offset, seconds, frame });
+      }),
       progress: yield* SubscriptionRef.make({
         count: 0,
         words: 0,
@@ -338,6 +379,22 @@ const make = Effect.gen(function* () {
     return token;
   });
 
+  // Audio is kept while someone reads it.
+  const tracked = (token: string, job: Job) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        job.readers++;
+        job.everRead = true;
+        job.idle++;
+      }),
+      () =>
+        Effect.suspend(() =>
+          --job.readers === 0
+            ? expireWhenIdle(token, job).pipe(Effect.forkIn(scope), Effect.asVoid)
+            : Effect.void,
+        ),
+    );
+
   const read = (token: string, at?: number) =>
     Effect.sync(() => {
       const job = jobs.get(token);
@@ -351,21 +408,8 @@ const make = Effect.gen(function* () {
         if (!frame) return undefined;
         head = Stream.make(bytes.subarray(frame.offset));
       }
-      const tracked = Effect.acquireRelease(
-        Effect.sync(() => {
-          job.readers++;
-          job.everRead = true;
-          job.idle++;
-        }),
-        () =>
-          Effect.suspend(() =>
-            --job.readers === 0
-              ? expireWhenIdle(token, job).pipe(Effect.forkIn(scope), Effect.asVoid)
-              : Effect.void,
-          ),
-      );
       return Stream.unwrap(
-        tracked.pipe(
+        tracked(token, job).pipe(
           Effect.as(
             SubscriptionRef.changes(job.progress).pipe(
               Stream.takeUntil((progress) => progress.done),
@@ -380,6 +424,63 @@ const make = Effect.gen(function* () {
                 ),
               ),
               (live) => Stream.concat(head, live),
+            ),
+          ),
+        ),
+      );
+    });
+
+  const playlist = (token: string) =>
+    Effect.sync(() => {
+      const job = jobs.get(token);
+      return job && speechPlaylist(token, job.segmentCount);
+    });
+
+  const segment = (token: string, index: number) =>
+    Effect.sync(() => {
+      const job = jobs.get(token);
+      if (!job || index >= job.segmentCount) return undefined;
+      const complete = () => job.segments[index + 1] !== undefined;
+      return Stream.unwrap(
+        tracked(token, job).pipe(
+          Effect.as(
+            SubscriptionRef.changes(job.progress).pipe(
+              Stream.takeUntil((progress) => progress.done || complete()),
+              Stream.mapAccum(
+                () => -1,
+                (sent, progress): readonly [number, ReadonlyArray<Uint8Array>] => {
+                  const first = job.segments[index];
+                  const parts: Uint8Array[] = [];
+                  if (first) {
+                    const end = job.segments[index + 1]?.offset ?? job.duration.offset;
+                    if (sent < 0) parts.push(speechSegmentTag(first.seconds));
+                    parts.push(...bytesBetween(job.chunks, Math.max(sent, first.offset), end));
+                    sent = end;
+                  }
+                  const [start] = job.segments;
+                  if (progress.done && !job.failed && !complete() && start) {
+                    const silence = speechSilence(
+                      {
+                        ...start.frame,
+                        header: joined(bytesBetween(job.chunks, start.offset, start.offset + 4)),
+                      },
+                      job.duration.seconds,
+                      speechSegmentStart(index),
+                      speechSegmentStart(index + 1),
+                    );
+                    if (!first) parts.push(speechSegmentTag(silence.seconds));
+                    parts.push(silence.frames);
+                  }
+                  return [sent, parts];
+                },
+              ),
+              Stream.concat(
+                Stream.suspend(() =>
+                  job.failed && !complete()
+                    ? Stream.die(new Error("Speech synthesis failed."))
+                    : Stream.empty,
+                ),
+              ),
             ),
           ),
         ),
@@ -412,7 +513,7 @@ const make = Effect.gen(function* () {
     };
   });
 
-  return SpeechSynthesisStreams.of({ start, read, timings });
+  return SpeechSynthesisStreams.of({ start, read, playlist, segment, timings });
 });
 
 export const layer = Layer.effect(SpeechSynthesisStreams, make);
@@ -420,7 +521,7 @@ export const layer = Layer.effect(SpeechSynthesisStreams, make);
 export const speechSynthesisAudioRouteLayer = Layer.unwrap(
   Effect.gen(function* () {
     const streams = yield* SpeechSynthesisStreams;
-    return HttpRouter.add(
+    const audioRoute = HttpRouter.add(
       "GET",
       SPEECH_SYNTHESIS_AUDIO_PATH,
       Effect.gen(function* () {
@@ -433,7 +534,18 @@ export const speechSynthesisAudioRouteLayer = Layer.unwrap(
           Option.filter((seconds) => Number.isFinite(seconds) && seconds >= 0),
           Option.getOrUndefined,
         );
-        const audio = Option.isSome(token) ? yield* streams.read(token.value, at) : undefined;
+        const segment = Option.flatMapNullishOr(url, (value) =>
+          value.searchParams.get("segment"),
+        ).pipe(
+          Option.map(Number),
+          Option.filter((index) => Number.isSafeInteger(index) && index >= 0),
+          Option.getOrUndefined,
+        );
+        const audio = Option.isNone(token)
+          ? undefined
+          : segment === undefined
+            ? yield* streams.read(token.value, at)
+            : yield* streams.segment(token.value, segment);
         if (!audio) return HttpServerResponse.empty({ status: 404 });
         return HttpServerResponse.stream(audio, {
           contentType: "audio/mpeg",
@@ -442,5 +554,22 @@ export const speechSynthesisAudioRouteLayer = Layer.unwrap(
         });
       }),
     );
+    const playlistRoute = HttpRouter.add(
+      "GET",
+      SPEECH_SYNTHESIS_PLAYLIST_PATH,
+      Effect.gen(function* () {
+        const request = yield* HttpServerRequest.HttpServerRequest;
+        const token = Option.flatMapNullishOr(HttpServerRequest.toURL(request), (value) =>
+          value.searchParams.get("token"),
+        );
+        const playlist = Option.isSome(token) ? yield* streams.playlist(token.value) : undefined;
+        if (!playlist) return HttpServerResponse.empty({ status: 404 });
+        return HttpServerResponse.text(playlist, {
+          contentType: "application/vnd.apple.mpegurl",
+          headers: { "cache-control": "no-store" },
+        });
+      }),
+    );
+    return Layer.merge(audioRoute, playlistRoute);
   }),
 );

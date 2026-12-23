@@ -68,6 +68,8 @@ export const ReadAloudPreference = ReadAloudSettings.pipe(
 export const SPEECH_SYNTHESIS_MAX_TEXT = 32_000;
 /** Serves a started synthesis as one MP3 stream that native players read while it is produced. */
 export const SPEECH_SYNTHESIS_AUDIO_PATH = "/api/voice/synthesis/audio";
+/** Serves the same audio as an HLS playlist, which AVPlayer plays at any rate while it is produced. */
+export const SPEECH_SYNTHESIS_PLAYLIST_PATH = "/api/voice/synthesis/playlist";
 export const SpeechSynthesisRequest = Schema.Struct({
   text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(SPEECH_SYNTHESIS_MAX_TEXT)),
   model: Schema.String.check(Schema.isMaxLength(160)),
@@ -81,8 +83,12 @@ export const SpeechSynthesisRequest = Schema.Struct({
   from: Schema.optionalKey(NonNegativeInt),
 });
 export type SpeechSynthesisRequest = typeof SpeechSynthesisRequest.Type;
-/** Single-purpose credential for `SPEECH_SYNTHESIS_AUDIO_PATH`, so media elements need no headers. */
-export const SpeechSynthesisStream = Schema.Struct({ token: Schema.String });
+/** Single-purpose credential for the audio and playlist paths, so media elements need no headers. */
+export const SpeechSynthesisStream = Schema.Struct({
+  token: Schema.String,
+  /** Absent on environments that predate `SPEECH_SYNTHESIS_PLAYLIST_PATH`. */
+  playlist: Schema.optionalKey(Schema.Boolean),
+});
 /**
  * Where a provider's word timings come from: `provider` timestamps from its API, `boundary`
  * events from a platform voice, or an `estimated` spread of the text over the audio.

@@ -229,7 +229,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
               ServerSettingsError: (error) => failEnvironmentInternal("internal_error", error),
             }),
           );
-          return { token };
+          return { token, playlist: true };
         }),
       )
       .handle(

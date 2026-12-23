@@ -122,6 +122,8 @@ const makeSpeechSynthesisStreams = (
     SpeechSynthesisStreams.SpeechSynthesisStreams.of({
       start: () => Effect.succeed("stream-token"),
       read: () => Effect.undefined,
+      playlist: () => Effect.undefined,
+      segment: () => Effect.undefined,
       timings: () => Effect.succeed({ words: [], done: true }),
       ...overrides,
     }),
@@ -280,7 +282,10 @@ effectIt.effect.each([false, true])(
       expect((yield* call(payload.text, "local")).status).toBe(allowed ? 200 : 403);
       expect(start).toHaveBeenCalledTimes(allowed ? 2 : 0);
       if (allowed) {
-        expect(yield* Effect.promise(() => response.json())).toEqual({ token: "stream-token" });
+        expect(yield* Effect.promise(() => response.json())).toEqual({
+          token: "stream-token",
+          playlist: true,
+        });
         expect(start).toHaveBeenCalledWith("xai", payload);
         expect(start).toHaveBeenCalledWith("local", payload);
         expect((yield* call("a".repeat(SPEECH_SYNTHESIS_MAX_TEXT + 1))).status).toBe(400);
