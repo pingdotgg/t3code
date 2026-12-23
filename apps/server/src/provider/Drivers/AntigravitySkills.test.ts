@@ -298,6 +298,52 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
     }),
   );
 
+  it.effect(
+    "trims trailing spaces on colon scalars and ignores colons in keys during fallback",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const input = yield* makeWorkspace();
+        const root = path.join(input.cwd, ".agents", "skills");
+        const trimmedPath = yield* writeSkill(
+          path.join(root, "trimmed"),
+          "---\nname: my: skill   \ndescription: Demo: detail   \n---\n\nSkill body.\n",
+        );
+        const trailingColonPath = yield* writeSkill(
+          path.join(root, "trailing-colon"),
+          "---\nname: trailing-colon\ndescription: Steps:   \nlicense: MIT\n---\n\nSkill body.\n",
+        );
+        const colonKeyPath = yield* writeSkill(
+          path.join(root, "colon-key"),
+          "---\nname: colon-key\ndescription: Run: now\nfoo:bar: [baz]\n---\n\nSkill body.\n",
+        );
+
+        assert.deepEqual(yield* discoverAntigravitySkills(input), [
+          {
+            name: "colon-key",
+            description: "Run: now",
+            path: colonKeyPath,
+            scope: "project",
+            enabled: true,
+          },
+          {
+            name: "my: skill",
+            description: "Demo: detail",
+            path: trimmedPath,
+            scope: "project",
+            enabled: true,
+          },
+          {
+            name: "trailing-colon",
+            description: "Steps:",
+            path: trailingColonPath,
+            scope: "project",
+            enabled: true,
+          },
+        ]);
+      }),
+  );
+
   it.effect("rejects frontmatter that does not close within the per-skill limit", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;

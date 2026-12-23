@@ -66,6 +66,7 @@ import {
 import {
   compactHistoryPageForWire,
   compactThreadStreamItemForWire,
+  isToolOutputExpired,
   makeLiveBodyDeduper,
   projectThreadProjectionForWire,
   projectTurnItemForDetail,
@@ -248,18 +249,21 @@ const threadOf = (event: OrchestrationV2DomainEvent): OrchestrationV2AppThread |
 };
 
 /**
- * A guest sees that a file changed, never the text of the change, whatever its status. The page
- * never shows a checkpoint's row, so its list of changed files goes too.
+ * Guests see the command preview and changed filenames, without host log paths or file diffs. The
+ * page never shows a checkpoint's row, so its list of changed files goes too.
  */
-const withoutFileText = (item: OrchestrationV2TurnItem): OrchestrationV2TurnItem => {
+const guestTurnItem = (item: OrchestrationV2TurnItem): OrchestrationV2TurnItem => {
   if (item.type === "checkpoint") return { ...item, files: [] };
+  if (item.type === "command_execution" && item.savedOutputPath) {
+    return { ...item, savedOutputPath: null };
+  }
   if (item.type !== "file_change") return item;
   const { diffStr: _diff, oldStr: _old, newStr: _new, ...shown } = item;
   return shown;
 };
-const rowWithoutFileText = <Row extends { readonly item: OrchestrationV2TurnItem }>(
+const guestTurnItemRow = <Row extends { readonly item: OrchestrationV2TurnItem }>(
   row: Row,
-): Row => ({ ...row, item: withoutFileText(row.item) });
+): Row => ({ ...row, item: guestTurnItem(row.item) });
 
 const make = Effect.gen(function* () {
   const observe = yield* HistoryReads.HistoryReads;
@@ -653,7 +657,7 @@ const make = Effect.gen(function* () {
           if (endsShare(item.event)) return Result.succeed(item);
           if (item.event.type === "turn-item.updated") {
             rememberSent(share.id, [item.event.payload]);
-            const payload = withoutFileText(item.event.payload);
+            const payload = guestTurnItem(item.event.payload);
             return Result.succeed({ ...item, event: { ...item.event, payload } });
           }
           const event = projectDomainEventForGuest(item.event);
@@ -670,8 +674,8 @@ const make = Effect.gen(function* () {
       snapshotSequence: snapshot.snapshotSequence,
       projection: projectThreadProjectionForWire({
         ...projectThreadProjectionForGuest(snapshot.projection),
-        turnItems: snapshot.projection.turnItems.map(withoutFileText),
-        visibleTurnItems: snapshot.projection.visibleTurnItems.map(rowWithoutFileText),
+        turnItems: snapshot.projection.turnItems.map(guestTurnItem),
+        visibleTurnItems: snapshot.projection.visibleTurnItems.map(guestTurnItemRow),
       }),
       pruneOffWindowMessages,
     });
@@ -801,7 +805,8 @@ const make = Effect.gen(function* () {
 
   const item = Effect.fn("GuestShareService.item")(function* (session: string, itemId: string) {
     const { item } = yield* threadItem(session, itemId);
-    const detail = projectTurnItemForDetail(withoutFileText(item));
+    if (isToolOutputExpired(item)) return yield* unavailable;
+    const detail = projectTurnItemForDetail(guestTurnItem(item));
     observe?.("guestDetail", [detail]);
     return { item: detail };
   });
@@ -821,7 +826,7 @@ const make = Effect.gen(function* () {
     );
     observe?.("guestHistory", page.items);
     const { subagents: _subagents, ...shown } = page;
-    const stripped = { ...shown, items: page.items.map(rowWithoutFileText) };
+    const stripped = { ...shown, items: page.items.map(guestTurnItemRow) };
     return options?.compactItemBodies === true ? compactHistoryPageForWire(stripped) : stripped;
   });
 
@@ -849,6 +854,7 @@ const make = Effect.gen(function* () {
       Math.max(0, Date.parse(share.expiresAt) - DateTime.toEpochMillis(yield* DateTime.now)),
     );
     return commandOutputs.subscribe({ threadId: item.threadId, itemId: item.id }).pipe(
+      Stream.map((frame) => (frame.savedOutputPath ? { ...frame, savedOutputPath: null } : frame)),
       // A lost hub stream ends the output; the row reloads it when reopened.
       Stream.catchCause(() => Stream.empty),
       Stream.interruptWhen(Effect.raceAll([shareEnded, untilExpiry, untilRevoked(session)])),

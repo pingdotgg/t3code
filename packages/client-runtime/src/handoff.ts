@@ -14,6 +14,7 @@ import {
 } from "@t3tools/shared/model";
 
 import { isReasoningSelect } from "./modelTraits.ts";
+import { resolveModelShortName } from "./providerClients.ts";
 import type { ThreadStructure } from "./state/models.ts";
 import { REASONING_EFFORT_OPTION_IDS } from "./state/threadExecution.ts";
 
@@ -133,6 +134,30 @@ export function resolveModelSwitchChange(
       ? { from: fromEffort.label, to: toEffort.label }
       : null;
   return modelChanged || effort ? { modelChanged, effort } : null;
+}
+
+/**
+ * The note under the message that switched models, such as `GPT-5 → Mini` or `Medium → High`,
+ * or null when the switch changed nothing visible.
+ */
+export function resolveModelSwitchLabel(
+  modelSwitch: OrchestrationV2ModelSwitch,
+  providers: ReadonlyArray<ServerProvider>,
+  displayModelName: (model: ServerProviderModel, provider: ServerProvider | undefined) => string = (
+    model,
+    provider,
+  ) => resolveModelShortName(model, provider?.driver) ?? model.name,
+): string | null {
+  const change = resolveModelSwitchChange(modelSwitch, providers);
+  if (change === null) return null;
+  const nameOf = (selection: ModelSelection) => {
+    const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
+    const model = provider?.models.find((candidate) => candidate.slug === selection.model);
+    return model ? displayModelName(model, provider) : selection.model;
+  };
+  const describe = (selection: ModelSelection, effort: string | undefined) =>
+    [change.modelChanged ? nameOf(selection) : null, effort].filter(Boolean).join(" ");
+  return `${describe(modelSwitch.from, change.effort?.from)} → ${describe(modelSwitch.to, change.effort?.to)}`;
 }
 
 /** The composer's reasoning control for the model; stated values only when the catalog lacks it. */
