@@ -1,4 +1,4 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type {
   EditorId,
   ProjectId,
@@ -121,6 +121,16 @@ export function openFileLinkFromChat(
     threadKey: scopedThreadKey(hostRef),
     value: { relativePath, line, revealRequestId: ++lastRevealRequestId },
   });
+}
+
+/** For an action that moves the cursor to the message box, which the open dialog would hide. */
+export function dismissFilePreviewDialog(): void {
+  const threadKey = appAtomRegistry.get(filePreviewDialogAtom)?.threadKey;
+  const threadRef = threadKey === undefined ? null : parseScopedThreadKey(threadKey);
+  if (threadRef === null) return;
+  // A link clicked in the dialog may still be looking up its file; it must not reopen this.
+  useRightPanelStore.getState().markUserAction(threadRef);
+  closeThreadOverlay(filePreviewDialogAtom);
 }
 
 // Anything the dialog's content opens in the side panel (a folder, a diff, a browser tab) would

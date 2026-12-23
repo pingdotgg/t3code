@@ -23,6 +23,7 @@ import { m } from "~/i18n/messages";
 import { readLocalApi } from "~/localApi";
 
 import { joinHostPath } from "./filePath";
+import { dismissFilePreviewDialog } from "./FilePreviewDialog";
 import { isMarkdownPreviewFile } from "./filePreviewMode";
 import { useFileCopy } from "./useFileCopy";
 import { useFileDownload } from "./useFileDownload";
@@ -83,7 +84,9 @@ async function handleEntryContextMenuSelection(input: {
         title: m(msg("Unable to add to chat")),
         description: m(msg("The chat isn't ready to accept input right now.")),
       });
+      return;
     }
+    dismissFilePreviewDialog();
   }
 }
 
