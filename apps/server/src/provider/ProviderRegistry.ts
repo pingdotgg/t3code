@@ -117,7 +117,7 @@ export class ProviderRegistry extends Context.Service<
 
     /**
      * Queues a rescan of `cwd` for every instance that already scanned it, for when T3 itself
-     * changed its skills (a worktree setup script). Clients refetch when the result differs.
+     * changed its skills (a worktree setup script, a folder added to its project). Clients refetch when the result differs.
      */
     readonly rescanWorkspace: (cwd: string) => Effect.Effect<void>;
 
@@ -554,10 +554,9 @@ export const layer = Layer.effect(
     const extraRootsOf = (cwd: string) =>
       Option.isNone(workspaceFolders)
         ? Effect.succeed<ReadonlyArray<string>>([])
-        : workspaceFolders.value.forCwd(cwd).pipe(
-            Effect.map((workspace) => workspace.extraRoots),
-            Effect.orElseSucceed((): ReadonlyArray<string> => []),
-          );
+        : workspaceFolders.value
+            .extraRootsForCwd(cwd)
+            .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
     if (Option.isSome(installationGate)) {
       yield* installationGate.value.setInstallationResolver((instanceId) =>
         instanceRegistry

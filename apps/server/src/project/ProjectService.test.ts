@@ -42,6 +42,8 @@ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as ProjectService from "./ProjectService.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
 
 const layerWorkspacePaths = Layer.succeed(WorkspacePaths.WorkspacePaths, {
@@ -283,6 +285,45 @@ it.effect("a retry finishes saving project actions after a settings write failur
         ServerSettings.layerTest({ projectSettingsFolded: true }),
       ),
     ),
+  ),
+);
+
+it.effect("rescans a project's skills when its tracked folders change", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const work = yield* fileSystem.realPath(
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-rescan-" }),
+    );
+    yield* fileSystem.makeDirectory(`${work}/app`);
+    yield* fileSystem.makeDirectory(`${work}/api`);
+    const rescanned: Array<string> = [];
+    const service = yield* ProjectService.make.pipe(
+      Effect.provideService(ProviderRegistry.ProviderRegistry, {
+        ...(yield* ProviderRegistry.ProviderRegistry),
+        rescanWorkspace: (cwd) => Effect.sync(() => void rescanned.push(cwd)),
+      }),
+    );
+    const projectId = ProjectId.make("project:rescan");
+    const workspaceRoot = `${work}/app`;
+    const cmd = (suffix: string) => CommandId.make(`command:rescan:${suffix}`);
+    yield* service.create({ commandId: cmd("create"), projectId, title: "Rescan", workspaceRoot });
+    yield* service.update({ commandId: cmd("rename"), projectId, title: "Renamed" });
+    assert.deepEqual(rescanned, []);
+    yield* service.update({
+      commandId: cmd("add"),
+      projectId,
+      trackFolders: [{ name: "api", path: `${work}/api` }],
+    });
+    assert.deepEqual(rescanned, [workspaceRoot]);
+    yield* service.update({
+      commandId: cmd("remove"),
+      projectId,
+      untrackFolders: [`${work}/api`],
+    });
+    assert.deepEqual(rescanned, [workspaceRoot, workspaceRoot]);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.merge(layerProjectServiceDependencies, ProviderRegistryMock.layer())),
   ),
 );
 

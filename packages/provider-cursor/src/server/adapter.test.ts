@@ -1889,7 +1889,17 @@ describe("CursorAdapter", () => {
           yield* fileSystem.writeFileString(path.join(dir, "SKILL.md"), body);
         }
 
-        const turn = yield* thread.startTurn("Review the code.");
+        // The agent gets tracked folders as `local.dirs`, so their skills are invoked the same way.
+        const tracked = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-tracked-" });
+        const release = path.join(tracked, ".agents", "skills", "release");
+        yield* fileSystem.makeDirectory(release, { recursive: true });
+        yield* fileSystem.writeFileString(path.join(release, "SKILL.md"), "# Release");
+
+        const turn = yield* thread.startTurn("Review the code.", {
+          runtimePolicy: { workspace: { folders: [], extraRoots: [tracked] } },
+        });
+        yield* turn.steer("$release Ship it.");
+        assert.equal(steered.pop(), "/release Ship it.");
         yield* turn.steer("$review Look at the tests instead.");
         assert.deepEqual(steered, ["/review Look at the tests instead."]);
         assert.equal(cancelled, 0);

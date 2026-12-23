@@ -64,8 +64,10 @@ export class WorkspaceFolders extends Context.Service<
       readonly projectId: ProjectId;
       readonly worktreePath: string | null;
     }) => Effect.Effect<ThreadWorkspace, WorkspaceFoldersError>;
-    /** `forThread` for a thread working in `cwd`: a task folder's worktree or a project's root. */
-    readonly forCwd: (cwd: string) => Effect.Effect<ThreadWorkspace, WorkspaceFoldersError>;
+    /** The `extraRoots` of a thread working in `cwd`: a task folder's worktree or a project's root. */
+    readonly extraRootsForCwd: (
+      cwd: string,
+    ) => Effect.Effect<ReadonlyArray<string>, WorkspaceFoldersError>;
     /**
      * Submodules checked out inside the thread's cwd or its folders. Their repository owns how
      * they get there, so they are reviewed like the folders but never granted or announced.
@@ -639,6 +641,22 @@ const make = Effect.gen(function* () {
     return found.flat();
   });
 
+  // Both spellings are granted: agents are told the stored path, sandboxes check the real one.
+  const rootsOutside = Effect.fnUntraced(function* (
+    root: string,
+    folders: ReadonlyArray<{ readonly path: string }>,
+  ) {
+    const outside = yield* Effect.forEach(
+      folders,
+      (folder) =>
+        realPath(folder.path).pipe(
+          Effect.map((real) => (isWithinRoot(path, real, root) ? [] : [folder.path, real])),
+        ),
+      { concurrency: DETECTION_CONCURRENCY },
+    );
+    return [...new Set(outside.flat())];
+  });
+
   // A task folder's worktrees stand in for the tracked folders: the thread is told about, granted
   // and checkpoints only those, never the checkouts they were made from.
   const forTaskFolder = Effect.fnUntraced(function* (worktreePath: string, taskFolder: TaskFolder) {
@@ -650,19 +668,13 @@ const make = Effect.gen(function* () {
       repositoryPath: repository.repositoryPath,
     }));
     const folders = [...recorded, ...(yield* checkedOutSince(cwd, taskFolder))];
-    const outside = yield* Effect.forEach(
-      folders,
-      (folder) =>
-        realPath(folder.path).pipe(
-          Effect.map((real) => (isWithinRoot(path, real, cwd) ? [] : [folder.path, real])),
-        ),
-      { concurrency: DETECTION_CONCURRENCY },
-    );
-    return { folders, extraRoots: [...new Set(outside.flat())] };
+    return { folders, extraRoots: yield* rootsOutside(cwd, folders) };
   });
 
-  const forProject = Effect.fnUntraced(function* (project: ProjectStore.ProjectRow) {
-    const tracked = yield* foldersOf(project);
+  const forProject = Effect.fnUntraced(function* (
+    project: ProjectStore.ProjectRow,
+    tracked: ReadonlyArray<ProjectTrackedFolder>,
+  ) {
     if (tracked.length === 0) return EMPTY_WORKSPACE;
     const folders = (yield* classifyAll(tracked)).flatMap((folder) =>
       folder.state === "missing"
@@ -670,16 +682,7 @@ const make = Effect.gen(function* () {
         : [{ name: folder.name, path: folder.path, isGitRepository: folder.state === "git" }],
     );
     const projectRoot = yield* realPath(project.workspaceRoot);
-    // Both spellings are granted: agents are told the stored path, sandboxes check the real one.
-    const outside = yield* Effect.forEach(
-      folders,
-      (folder) =>
-        realPath(folder.path).pipe(
-          Effect.map((real) => (isWithinRoot(path, real, projectRoot) ? [] : [folder.path, real])),
-        ),
-      { concurrency: DETECTION_CONCURRENCY },
-    );
-    return { folders, extraRoots: [...new Set(outside.flat())] };
+    return { folders, extraRoots: yield* rootsOutside(projectRoot, folders) };
   });
 
   const findTaskFolder = (worktreePath: string) =>
@@ -700,22 +703,32 @@ const make = Effect.gen(function* () {
         ? EMPTY_WORKSPACE
         : yield* forTaskFolder(input.worktreePath, taskFolder);
     }
-    return yield* forProject(yield* readProject(input.projectId));
+    const project = yield* readProject(input.projectId);
+    return yield* forProject(project, yield* foldersOf(project));
   });
 
-  const forCwd: WorkspaceFolders["Service"]["forCwd"] = Effect.fn("WorkspaceFolders.forCwd")(
-    function* (cwd) {
-      const taskFolder = yield* findTaskFolder(cwd);
-      if (taskFolder !== null) return yield* forTaskFolder(cwd, taskFolder);
-      const project = yield* projects.findActiveByWorkspaceRoot(cwd).pipe(
-        Effect.mapError(
-          // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error with no cause field; clients show only this detail
-          () => new WorkspaceFoldersError({ operation: "list", detail: "Failed to read project." }),
-        ),
+  // Repositories found inside the thread's folder are never extra roots, so nothing looks for them:
+  // skill scans wait for this.
+  const extraRootsForCwd: WorkspaceFolders["Service"]["extraRootsForCwd"] = Effect.fn(
+    "WorkspaceFolders.extraRootsForCwd",
+  )(function* (cwd) {
+    const taskFolder = yield* findTaskFolder(cwd);
+    if (taskFolder !== null) {
+      return yield* rootsOutside(
+        yield* realPath(cwd),
+        taskFolder.repositories.map((repository) => ({ path: repository.worktreePath })),
       );
-      return Option.isNone(project) ? EMPTY_WORKSPACE : yield* forProject(project.value);
-    },
-  );
+    }
+    const project = yield* projects.findActiveByWorkspaceRoot(cwd).pipe(
+      Effect.mapError(
+        // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error with no cause field; clients show only this detail
+        () => new WorkspaceFoldersError({ operation: "list", detail: "Failed to read project." }),
+      ),
+    );
+    if (Option.isNone(project)) return [];
+    const added = mergeProjectFolders([], project.value.trackedFolders);
+    return (yield* forProject(project.value, added)).extraRoots;
+  });
 
   const submodules: WorkspaceFolders["Service"]["submodules"] = Effect.fn(
     "WorkspaceFolders.submodules",
@@ -776,7 +789,7 @@ const make = Effect.gen(function* () {
       Effect.provideService(Path.Path, path),
     );
 
-  return WorkspaceFolders.of({ forThread, forCwd, submodules, list, scan });
+  return WorkspaceFolders.of({ forThread, extraRootsForCwd, submodules, list, scan });
 });
 
 export const layer = Layer.effect(WorkspaceFolders, make);

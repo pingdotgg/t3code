@@ -2860,18 +2860,26 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
         });
 
         let cursorSkills: ReadonlyMap<string, ServerProviderSkill> | undefined;
+        let cursorSkillFolders = "";
         const resolveCursorSkillText = Effect.fn("CursorAdapter.resolveCursorSkillText")(function* (
           rawText: string,
-          cwd: string | undefined,
+          { cwd, workspace }: ProviderAdapter.ProviderAdapterRuntimePolicy,
         ) {
+          const folders = [cwd, ...(workspace?.extraRoots ?? [])].join("\0");
+          if (folders !== cursorSkillFolders) cursorSkills = undefined;
           if (
             cursorSkills === undefined &&
             (hasCursorSkillMention(rawText) || cursorSlashSkillNames(rawText).size > 0)
           ) {
-            const skills = yield* discoverCursorSkills(cwd, adapterOptions.environment).pipe(
+            const skills = yield* discoverCursorSkills(
+              cwd ?? undefined,
+              adapterOptions.environment,
+              workspace?.extraRoots,
+            ).pipe(
               Effect.provideService(FileSystem.FileSystem, fileSystem),
               Effect.provideService(Path.Path, path),
             );
+            cursorSkillFolders = folders;
             cursorSkills = new Map(
               skills
                 .filter((skill) => skill.enabled && skill.userInvocable !== false)
@@ -2912,10 +2920,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           }
           const newText = t3OrchestrationPrompt({
             prompt: yield* providerMessageTextWithAttachmentPaths({
-              text: yield* resolveCursorSkillText(
-                rawText,
-                turnInput.runtimePolicy.cwd ?? undefined,
-              ),
+              text: yield* resolveCursorSkillText(rawText, turnInput.runtimePolicy),
               attachments: turnInput.message.attachments,
               resolveAttachmentPath: host.resolveAttachmentPath,
               resolveExtractedTextPath: host.resolveExtractedTextPath,
@@ -3527,7 +3532,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               const text = yield* providerMessageTextWithAttachmentPaths({
                 text: yield* resolveCursorSkillText(
                   turnInput.message.text,
-                  context.input.runtimePolicy.cwd ?? undefined,
+                  context.input.runtimePolicy,
                 ),
                 attachments: turnInput.message.attachments,
                 resolveAttachmentPath: host.resolveAttachmentPath,

@@ -974,6 +974,8 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       });
       yield* thread.turn("Hello");
       yield* thread.turn("Use $review then $release, and $release again");
+      // Names the listing had do not make a later message wait for another one.
+      yield* thread.turn("Now $review");
       const inputs = controller
         .requests()
         .filter((request) => request.method === "turn/start")
@@ -987,6 +989,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
             text: `<skill name="release" location="${skillPath}">\nFollow the release steps.\n</skill>`,
           },
         ],
+        [{ type: "text", text: "Now $review" }],
       ]);
       // The app-server is shared, so its skill roots must stay as they are.
       const methods = controller.requests().map((request) => request.method);

@@ -3,9 +3,9 @@ import { resolveSelfInvocation, type SelfInvocation } from "@t3tools/shared/node
 import type { FxSettings } from "../settings.ts";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
-import type * as FileSystem from "effect/FileSystem";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
-import type * as Path from "effect/Path";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -46,6 +46,9 @@ import {
 } from "@t3tools/provider-acp/server/adapter";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
 
+import { namedSkillInstructions } from "@t3tools/provider-core/server/skillPrompt";
+import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
+import { discoverFxTrackedSkills } from "./skills.ts";
 import { FxProviderCapabilities } from "./constants.ts";
 export { FX_DRIVER_KIND } from "./constants.ts";
 
@@ -208,7 +211,11 @@ export interface FxAdapterOptions {
   readonly assertComplete?: Effect.Effect<void, EffectAcpErrors.AcpError>;
 }
 
-function makeFxAcpAdapterFlavor(options: FxAdapterOptions): AcpAdapterFlavor {
+export function makeFxAcpAdapterFlavor(
+  options: FxAdapterOptions,
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+): AcpAdapterFlavor {
   const makeRuntime =
     options.makeRuntime ??
     (({ runtimePolicy: _runtimePolicy, processEnvironment, ...input }: AcpAdapterRuntimeInput) =>
@@ -224,6 +231,25 @@ function makeFxAcpAdapterFlavor(options: FxAdapterOptions): AcpAdapterFlavor {
     runtimeHarness: "fx",
     capabilities: FxProviderCapabilities,
     deferMcpTools: "proxy",
+    rewriteUserText: Effect.fn("FxAdapter.rewriteUserText")(function* (text, { runtimePolicy }) {
+      const extraRoots = runtimePolicy.workspace?.extraRoots ?? [];
+      if (
+        runtimePolicy.cwd === null ||
+        extraRoots.length === 0 ||
+        text.search(SKILL_MENTION_PATTERN) < 0
+      ) {
+        return text;
+      }
+      const tracked = yield* discoverFxTrackedSkills({
+        cwd: runtimePolicy.cwd,
+        extraRoots,
+        environment: options.environment,
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+      );
+      return [text, ...(yield* namedSkillInstructions(fileSystem, text, tracked))].join("\n\n");
+    }),
     makeRuntime: (input) =>
       makeRuntime({ ...input, sessionMeta: () => FX_SESSION_META }).pipe(
         Effect.map(withFxSessionMode),
@@ -265,7 +291,7 @@ function makeFxAcpAdapterFlavor(options: FxAdapterOptions): AcpAdapterFlavor {
 export const makeFxAdapter = Effect.fn("makeFxAdapter")(function* (options: FxAdapterOptions) {
   return yield* makeAcpAdapter({
     instanceId: options.instanceId,
-    flavor: makeFxAcpAdapterFlavor(options),
+    flavor: makeFxAcpAdapterFlavor(options, yield* FileSystem.FileSystem, yield* Path.Path),
     selfInvocation: options.selfInvocation,
     ...(options.nativeLogging === undefined ? {} : { nativeLogging: options.nativeLogging }),
     ...(options.testHooks === undefined ? {} : { testHooks: options.testHooks }),

@@ -288,6 +288,8 @@ function resolveSkillsConfigPath(
 /** Keep read errors typed so workspace snapshots cannot cache partial results. */
 export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(function* (input: {
   readonly cwd: string;
+  /** Folders the session gets as ACP `additionalDirectories`; agy loads their `.agent(s)` skills. */
+  readonly extraRoots?: ReadonlyArray<string> | undefined;
   readonly userHome: string;
   /** The instance's GEMINI_HOME, where agy loads plugins from. */
   readonly profileDirectory: string;
@@ -330,6 +332,13 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     ...(yield* userSkillRoots(profileCliSkills, cliSkills)),
     { directory: path.resolve(input.cwd, ".agents", "skills"), scope: "project", agentRoot: true },
     { directory: path.resolve(input.cwd, ".agent", "skills"), scope: "project", agentRoot: true },
+    ...(input.extraRoots ?? []).flatMap((root) =>
+      [".agents", ".agent"].map((name) => ({
+        directory: path.resolve(root, name, "skills"),
+        scope: "project",
+        agentRoot: true,
+      })),
+    ),
   ];
   const budget: ScanBudget = {
     remainingBytes: MAX_SCAN_BYTES,

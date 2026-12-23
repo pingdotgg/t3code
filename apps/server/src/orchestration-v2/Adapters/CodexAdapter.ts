@@ -70,7 +70,7 @@ import {
 } from "@t3tools/contracts";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
-import { matchInlineSkills } from "@t3tools/shared/inlineSkills";
+import { namedSkillInstructions } from "@t3tools/provider-core/server/skillPrompt";
 import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
@@ -4699,6 +4699,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           Effect.orElseSucceed(() => undefined),
         );
 
+        const threadSkillLists = new Map<
+          string,
+          Effect.Success<ReturnType<typeof listCodexThreadSkills>>
+        >();
         /**
          * The instructions of tracked-folder skills a message names. Codex loads skills for the
          * thread's cwd alone, and its `skills/extraRoots/set` would add them to every thread here.
@@ -4712,40 +4716,35 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           if (cwd === null || extraRoots.length === 0 || text.search(SKILL_MENTION_PATTERN) < 0) {
             return [];
           }
-          const { tracked } = yield* listCodexThreadSkills(client, {
-            cwd,
-            extraRoots,
-            forceReload: true,
-          }).pipe(
-            Effect.timeout("10 seconds"),
-            Effect.catch((cause) =>
-              Effect.logWarning("Could not list the skills of a Codex thread's folders.", {
-                cause,
-              }).pipe(Effect.as({ tracked: [] })),
-            ),
+          const key = [cwd, ...extraRoots].join("\0");
+          const held = threadSkillLists.get(key);
+          const heldNames = new Set(
+            [...(held?.own ?? []), ...(held?.tracked ?? [])].map((skill) => skill.name),
           );
+          // Only a name the last listing did not have makes the message wait for another.
+          const skills =
+            held !== undefined &&
+            Array.from(text.matchAll(SKILL_MENTION_PATTERN)).every((match) =>
+              heldNames.has(match[2] ?? ""),
+            )
+              ? held
+              : yield* listCodexThreadSkills(client, { cwd, extraRoots, forceReload: true }).pipe(
+                  Effect.timeout("10 seconds"),
+                  Effect.tap((listed) => Effect.sync(() => threadSkillLists.set(key, listed))),
+                  Effect.catch((cause) =>
+                    Effect.logWarning("Could not list the skills of a Codex thread's folders.", {
+                      cause,
+                    }).pipe(Effect.as(held)),
+                  ),
+                );
+          if (skills === undefined || skills.tracked.length === 0) return [];
           const disabled = (yield* mcpSessions.read(turn.threadId))?.tools?.disabledSkills ?? [];
-          const usable = tracked.filter((skill) => skill.enabled && !disabled.includes(skill.name));
-          const named = new Set(
-            Array.from(matchInlineSkills(text, usable), (match) => match.skill),
+          const instructions = yield* namedSkillInstructions(
+            fileSystem,
+            text,
+            skills.tracked.filter((skill) => skill.enabled && !disabled.includes(skill.name)),
           );
-          return yield* Effect.forEach(named, (skill) =>
-            fileSystem.readFileString(skill.path).pipe(
-              Effect.map((instructions) => [
-                {
-                  type: "text" as const,
-                  // Not Codex's own bare `<skill>` tag, which marks a message as not the user's.
-                  text: `<skill name="${skill.name}" location="${skill.path}">\n${instructions}\n</skill>`,
-                },
-              ]),
-              Effect.catch((cause) =>
-                Effect.logWarning("Could not read a skill for Codex.", {
-                  path: skill.path,
-                  cause,
-                }).pipe(Effect.as([])),
-              ),
-            ),
-          ).pipe(Effect.map((items) => items.flat()));
+          return instructions.map((text) => ({ type: "text" as const, text }));
         });
 
         const toCodexInput = Effect.fn("CodexAdapter.toCodexInput")(function* (

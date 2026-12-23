@@ -225,12 +225,13 @@ function validSkillName(name: string): boolean {
  * fx scans the workspace roots of each directory from the workspace up to,
  * not including, HOME, then its managed root, then the home roots.
  */
-function skillRoots(path: Path.Path, cwd: string, home: string) {
+function skillRoots(path: Path.Path, cwd: string, home: string, extraRoots: ReadonlyArray<string>) {
   const roots: Array<{
     readonly directory: string;
     readonly scope: string;
     readonly rank: number;
     readonly followsLinks: boolean;
+    readonly tracked?: true;
   }> = [];
   for (let current = cwd; current !== home;) {
     for (const root of FX_WORKSPACE_ROOTS) {
@@ -252,6 +253,18 @@ function skillRoots(path: Path.Path, cwd: string, home: string) {
       rank: root.rank,
       followsLinks: root.followsLinks ?? true,
     });
+  }
+  // fx does not read these itself, so its own skills win a shared name.
+  for (const extraRoot of extraRoots) {
+    for (const root of FX_WORKSPACE_ROOTS) {
+      roots.push({
+        directory: path.join(extraRoot, root.relative),
+        scope: "project",
+        rank: 3,
+        followsLinks: true,
+        tracked: true,
+      });
+    }
   }
   return roots;
 }
@@ -345,10 +358,22 @@ const discoverSkillsInRoot = Effect.fn("discoverFxSkillsInRoot")(function* (inpu
  * the model choose from fx's catalog, which lists them in scan order; it
  * takes the first copy, so that is the one listed here.
  */
-export const discoverFxSkills = Effect.fn("discoverFxSkills")(function* (input: {
+export const discoverFxSkills = (input: FxSkillScan) =>
+  scanFxSkills(input).pipe(Effect.map((found) => found.map(({ skill }) => skill)));
+
+/** The skills only a thread's tracked folders have. fx never loads them, so a prompt carries them. */
+export const discoverFxTrackedSkills = (input: FxSkillScan) =>
+  scanFxSkills(input).pipe(
+    Effect.map((found) => found.flatMap(({ skill, tracked }) => (tracked ? [skill] : []))),
+  );
+
+interface FxSkillScan {
   readonly cwd: string;
   readonly environment: NodeJS.ProcessEnv;
-}): Effect.fn.Return<ReadonlyArray<ServerProviderSkill>, never, FileSystem.FileSystem | Path.Path> {
+  readonly extraRoots?: ReadonlyArray<string> | undefined;
+}
+
+const scanFxSkills = Effect.fn("discoverFxSkills")(function* (input: FxSkillScan) {
   // fx reads skills only under a set HOME, and compares HOME and the
   // workspace by their real paths.
   const configuredHome = input.environment.HOME?.trim();
@@ -363,15 +388,19 @@ export const discoverFxSkills = Effect.fn("discoverFxSkills")(function* (input: 
   // `$review` and `$Review` each load the skill whose name matches the typed
   // case, so only an exact repeat of a name is dropped.
   const seenNames = new Set<string>();
-  const found: Array<{ readonly skill: ServerProviderSkill; readonly rank: number }> = [];
-  for (const root of skillRoots(path, cwd, home)) {
+  const found: Array<{
+    readonly skill: ServerProviderSkill;
+    readonly rank: number;
+    readonly tracked: boolean;
+  }> = [];
+  for (const root of skillRoots(path, cwd, home, input.extraRoots ?? [])) {
     for (const { skill, folder } of yield* discoverSkillsInRoot(root)) {
       if (seenFolders.has(folder)) continue;
       seenFolders.add(folder);
       if (seenNames.has(skill.name)) continue;
       seenNames.add(skill.name);
-      found.push({ skill, rank: root.rank });
+      found.push({ skill, rank: root.rank, tracked: root.tracked === true });
     }
   }
-  return found.sort((left, right) => left.rank - right.rank).map(({ skill }) => skill);
+  return found.sort((left, right) => left.rank - right.rank);
 });

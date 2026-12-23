@@ -60,6 +60,31 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
     }),
   );
 
+  // agy 1.6.2 loads .agents and .agent skills from ACP additionalDirectories, but not .gemini ones.
+  it.effect("adds the skills agy loads from the thread's tracked folders", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      const tracked = path.join(path.dirname(input.cwd), "tracked");
+      const write = (root: string, directory: string, name: string) =>
+        writeSkill(
+          path.join(root, directory, "skills", name),
+          `---\nname: ${name}\ndescription: ${name}.\n---\n`,
+        );
+      const own = yield* write(input.cwd, ".agents", "review");
+      yield* write(tracked, ".agents", "review");
+      const release = yield* write(tracked, ".agents", "release");
+      const deploy = yield* write(tracked, ".agent", "deploy");
+      yield* write(tracked, ".gemini", "ignored");
+      assert.deepEqual(
+        (yield* discoverAntigravitySkills({ ...input, extraRoots: [tracked] })).map(
+          (skill) => skill.path,
+        ),
+        [deploy, release, own],
+      );
+    }),
+  );
+
   it.effect("reads skills from enabled plugins in the instance's Antigravity profile", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

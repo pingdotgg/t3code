@@ -341,12 +341,12 @@ export const CursorDriver: ProviderDriver<
       enabled,
       auth: auth.controller,
       snapshot,
-      snapshotForCwd: (cwd) =>
+      snapshotForCwd: (cwd, extraRoots) =>
         !effectiveConfig.enabled
           ? snapshot.getSnapshot
           : Effect.all([
               snapshot.getSnapshot,
-              probeCursorSkills(cwd, processEnv).pipe(
+              probeCursorSkills(cwd, processEnv, extraRoots).pipe(
                 Effect.provideService(FileSystem.FileSystem, fileSystem),
                 Effect.provideService(Path.Path, path),
                 Effect.mapError(

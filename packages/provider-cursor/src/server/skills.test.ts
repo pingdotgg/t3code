@@ -77,6 +77,27 @@ describe("Cursor skills", () => {
           "not a directory",
         );
 
+        const tracked = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-tracked-" });
+        yield* writeSkill(path.join(tracked, ".agents", "skills"), "release", "# Release");
+        yield* writeSkill(path.join(tracked, ".agents", "skills"), "internal", "# Shadowed");
+        const withTrackedRoots = yield* discoverCursorSkills(workspace, { HOME: userHome }, [
+          tracked,
+        ]);
+        expect(
+          withTrackedRoots
+            .filter((skill) => skill.name === "release" || skill.name === "internal")
+            .map((skill) => skill.path),
+        ).toEqual([
+          path.join(workspace, ".cursor", "skills", "internal", "SKILL.md"),
+          path.join(
+            yield* fileSystem.realPath(tracked),
+            ".agents",
+            "skills",
+            "release",
+            "SKILL.md",
+          ),
+        ]);
+
         const skills = yield* discoverCursorSkills(workspace, { HOME: userHome });
         expect(skills).toEqual([
           {
