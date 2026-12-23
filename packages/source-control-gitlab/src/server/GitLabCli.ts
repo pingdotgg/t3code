@@ -621,6 +621,9 @@ export const make = Effect.gen(function* () {
       (yield* checkoutHasRemote(cwd, (hostname) => /(?:^|\.)gitlab\.com$/.test(hostname)))
     )
       return undefined;
+    // A default host in glab's config is the user's choice too, and reading it needs no network.
+    const config = yield* execute({ cwd, args: ["config", "get", "host"] });
+    if (hostOf(config.stdout.trim() || "gitlab.com") !== "gitlab.com") return undefined;
     // `glab auth status` waits on every host, so a gitlab.com login is ruled out on its own first.
     const publicLogins = yield* configuredLogins(cwd, ["--hostname", "gitlab.com"]);
     if (publicLogins.some((entry) => entry.host === "gitlab.com")) return undefined;

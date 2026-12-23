@@ -275,28 +275,47 @@ layer("GitLabCli.layer", (it) => {
   );
 
   it.effect.each([
-    { repository: "group/project", args: ["api", "projects/group%2Fproject"], env: {} },
+    {
+      repository: "group/project",
+      defaultHost: "gitlab.com",
+      args: ["api", "projects/group%2Fproject"],
+      env: {},
+      checksLogins: true,
+    },
+    // glab already sends this one to the user's server, so it must not wait on gitlab.com.
+    {
+      repository: "group/project",
+      defaultHost: "gitlab.example.com",
+      args: ["api", "projects/group%2Fproject"],
+      env: {},
+      checksLogins: false,
+    },
     {
       repository: "https://gitlab.example.com:8443/group/sub/project.git",
+      defaultHost: "gitlab.com",
       args: ["api", "--hostname", "gitlab.example.com:8443", "projects/group%2Fsub%2Fproject"],
       // The environment token is the default host's login, not this host's.
       env: { GITLAB_TOKEN: "", GITLAB_ACCESS_TOKEN: "", OAUTH_TOKEN: "" },
+      checksLogins: false,
     },
-  ])("looks up $repository by its project path", ({ repository, args, env }) =>
+  ])("looks up $repository with default host $defaultHost", (testCase) =>
     Effect.gen(function* () {
+      const { repository, defaultHost, args, env, checksLogins } = testCase;
       mockedRun.mockImplementation(({ command, args }) =>
         Effect.succeed(
           processOutput(
             command === "git"
               ? ""
-              : args[0] === "auth"
-                ? "gitlab.com\n  ✓ Logged in to gitlab.com as sample\n"
-                : JSON.stringify({
-                    path_with_namespace: "group/project",
-                    web_url: "https://sourcecontrol.example.com/group/project",
-                    http_url_to_repo: "https://sourcecontrol.example.com/group/project.git",
-                    ssh_url_to_repo: "git@sourcecontrol.example.com:group/project.git",
-                  }),
+              : args[0] === "config"
+                ? `${defaultHost}\n`
+                : args[0] === "auth"
+                  ? "gitlab.com\n  ✓ Logged in to gitlab.com as sample\n"
+                  : JSON.stringify({
+                      path_with_namespace: "group/project",
+                      web_url: "https://sourcecontrol.example.com/group/project",
+                      http_url_to_repo: "https://sourcecontrol.example.com/group/project.git",
+                      ssh_url_to_repo: "git@sourcecontrol.example.com:group/project.git",
+                    }),
           ),
         ),
       );
@@ -306,6 +325,10 @@ layer("GitLabCli.layer", (it) => {
 
       expect(mockedRun).toHaveBeenCalledWith(
         expect.objectContaining({ command: "glab", args, env }),
+      );
+      assert.strictEqual(
+        mockedRun.mock.calls.some(([input]) => input.args[0] === "auth"),
+        checksLogins,
       );
     }),
   );
