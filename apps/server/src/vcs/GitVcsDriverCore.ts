@@ -54,6 +54,7 @@ import { RAISE_OOM_SCORE_LINE } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { compactTraceAttributes } from "@t3tools/shared/observability";
+import { isUncPath } from "@t3tools/shared/path";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import { resolveSpawnCommand, runsGitWithoutConsole } from "@t3tools/shared/shell";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
@@ -1567,20 +1568,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // re-read the whole checkout on every poll.
   const failedDriveRefreshes = new Map<string, string>();
   const automaticFetchInterval = yield* VcsAutomaticFetchInterval;
-  // WSL Git reading an index Git for Windows wrote on a drive mount sees every inode, owner and
-  // ctime differ and re-reads every file, which can outlast a status poll.
+  // Git on one OS reading an index Git on the other wrote (WSL on a drive mount, Windows on a
+  // network share) sees every inode, owner and ctime differ and re-reads every file, which can
+  // outlast a status poll.
   const driveMountInfo =
     hostPlatform === "linux"
       ? yield* fileSystem
           .readFileString("/proc/self/mountinfo")
           .pipe(Effect.orElseSucceed(() => ""))
       : "";
-  // Untraced: it runs on every status poll, and off Linux it does no work.
-  const isOnWindowsDrive = Effect.fnUntraced(function* (cwd: string) {
-    if (driveMountInfo === "") return false;
+  // Windows resolves a mapped network drive to its UNC path.
+  const isPhysicalPathOnSharedDrive = (physicalPath: string) =>
+    hostPlatform === "win32"
+      ? isUncPath(physicalPath)
+      : driveMountInfo !== "" && windowsMountFor(driveMountInfo, physicalPath) !== undefined;
+  // Untraced: it runs on every status poll.
+  const isOnSharedDrive = Effect.fnUntraced(function* (cwd: string) {
+    if (hostPlatform !== "win32" && driveMountInfo === "") return false;
     // A symlinked alias must classify by the mount the checkout really lives on.
     const physicalCwd = yield* fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => cwd));
-    return windowsMountFor(driveMountInfo, physicalCwd) !== undefined;
+    return isPhysicalPathOnSharedDrive(physicalCwd);
   });
   type StatusFetchState = {
     phase: "queued" | "running" | "claimed";
@@ -3324,7 +3331,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const currentBranch = needsCurrentBranch
       ? yield* readLiveCurrentBranch("GitVcsDriver.review.currentBranch", cwd, repository)
       : null;
-    return { worktreeRoot: repository.worktreeRoot, currentBranch };
+    return { ...repository, worktreeRoot: repository.worktreeRoot, currentBranch };
   });
 
   const defaultBranchCache = yield* Cache.makeWith(
@@ -4913,6 +4920,71 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return false;
   });
 
+  // git-lfs's clean filter copies each file into <lfs.storage>/tmp while hashing it and strands
+  // that copy when killed. Give the scan storage that is removed with it; tmp_objdir- lets gc
+  // collect it if the server dies first.
+  const withPrivateLfsStorage = <A, E, R>(
+    gitCommonDir: string | undefined,
+    use: (env: NodeJS.ProcessEnv | undefined) => Effect.Effect<A, E, R>,
+  ) =>
+    Effect.acquireUseRelease(
+      gitCommonDir === undefined
+        ? Effect.undefined
+        : fileSystem
+            .makeTempDirectory({
+              directory: path.join(gitCommonDir, "objects"),
+              prefix: "tmp_objdir-t3-status-",
+            })
+            .pipe(Effect.orElseSucceed(() => undefined)),
+      (directory) =>
+        directory === undefined
+          ? use(undefined)
+          : Effect.flatMap(HostProcess.Environment, (hostEnv) =>
+              use(gitConfigEnv(hostEnv, "lfs.storage", directory, hostPlatform)),
+            ),
+      (directory) =>
+        directory === undefined
+          ? Effect.void
+          : fileSystem.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore),
+    );
+
+  // On a shared drive the refresh runs in the background, since rehashing an index the other OS
+  // wrote can outlast the read. Until one succeeds, reads compare only size and whole-second mtime.
+  const driveIndexReady = Effect.fnUntraced(function* (
+    cwd: string,
+    indexFile: string,
+    repositoryPaths: Pick<GitRepositoryPaths, "gitCommonDir" | "worktreeRoot"> | null,
+  ) {
+    const currentStamp = readIndexStamp(cwd, indexFile).pipe(Effect.orElseSucceed(() => undefined));
+    const isRefreshed = Effect.map(
+      currentStamp,
+      (current) => current !== undefined && refreshedIndexKeys.get(indexFile)?.key === current,
+    );
+    if (yield* isRefreshed) return true;
+    const stamp = yield* currentStamp;
+    if (stamp === undefined || failedDriveRefreshes.get(indexFile) === stamp) return false;
+    const key = path.resolve(repositoryPaths?.worktreeRoot ?? cwd);
+    yield* FiberMap.run(
+      indexRefreshes,
+      key,
+      withPrivateLfsStorage(repositoryPaths?.gitCommonDir, (env) =>
+        saveIndexRefresh(cwd, indexFile, env, false, WORKTREE_INDEX_REFRESH_TIMEOUT_MS),
+      ).pipe(
+        Effect.andThen(isRefreshed),
+        Effect.map((refreshed) => {
+          if (refreshed) failedDriveRefreshes.delete(indexFile);
+          else failedDriveRefreshes.set(indexFile, stamp);
+        }),
+      ),
+      { onlyIfMissing: true },
+    );
+    const running = yield* FiberMap.get(indexRefreshes, key);
+    if (Option.isSome(running)) {
+      yield* Fiber.await(running.value).pipe(Effect.timeoutOption(DRIVE_INDEX_REFRESH_WAIT));
+    }
+    return yield* isRefreshed;
+  });
+
   const isDefaultRefName = (name: string | null, base: string | null) =>
     name !== null && (name === base || (base === null && (name === "main" || name === "master")));
 
@@ -5163,76 +5235,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           );
         }),
       );
-    // git-lfs's clean filter copies each file into <lfs.storage>/tmp while hashing it and strands
-    // that copy when killed. Give the scan storage that is removed with it; tmp_objdir- lets gc
-    // collect it if the server dies first.
-    const privateLfs = repositoryPaths
-      ? fileSystem
-          .makeTempDirectory({
-            directory: path.join(repositoryPaths.gitCommonDir, "objects"),
-            prefix: "tmp_objdir-t3-status-",
-          })
-          .pipe(Effect.orElseSucceed(() => undefined))
-      : Effect.undefined;
     const withPrivateLfs = <A, E, R>(
       use: (env: NodeJS.ProcessEnv | undefined) => Effect.Effect<A, E, R>,
-    ) =>
-      Effect.acquireUseRelease(
-        privateLfs,
-        (directory) =>
-          use(
-            directory === undefined
-              ? undefined
-              : gitConfigEnv(hostEnv, "lfs.storage", directory, hostPlatform),
-          ),
-        (directory) =>
-          directory === undefined
-            ? Effect.void
-            : fileSystem.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore),
-      );
-    // On a drive mount the refresh runs in the background, since rehashing a Windows-written index
-    // can outlast the poll. Until one succeeds, reads compare only size and whole-second mtime.
-    const onWindowsDrive =
-      indexPath !== undefined && options?.fullStatCheck !== true && (yield* isOnWindowsDrive(cwd));
-    const driveIndexReady = Effect.fnUntraced(function* (indexFile: string) {
-      const currentStamp = readIndexStamp(cwd, indexFile).pipe(
-        Effect.orElseSucceed(() => undefined),
-      );
-      const isRefreshed = Effect.map(
-        currentStamp,
-        (current) => current !== undefined && refreshedIndexKeys.get(indexFile)?.key === current,
-      );
-      if (yield* isRefreshed) return true;
-      const stamp = yield* currentStamp;
-      if (stamp === undefined || failedDriveRefreshes.get(indexFile) === stamp) return false;
-      const key = path.resolve(repositoryPaths?.worktreeRoot ?? cwd);
-      yield* FiberMap.run(
-        indexRefreshes,
-        key,
-        withPrivateLfs((env) =>
-          saveIndexRefresh(cwd, indexFile, env, false, WORKTREE_INDEX_REFRESH_TIMEOUT_MS),
-        ).pipe(
-          Effect.andThen(isRefreshed),
-          Effect.map((refreshed) => {
-            if (refreshed) failedDriveRefreshes.delete(indexFile);
-            else failedDriveRefreshes.set(indexFile, stamp);
-          }),
-        ),
-        { onlyIfMissing: true },
-      );
-      const running = yield* FiberMap.get(indexRefreshes, key);
-      if (Option.isSome(running)) {
-        yield* Fiber.await(running.value).pipe(Effect.timeoutOption(DRIVE_INDEX_REFRESH_WAIT));
-      }
-      return yield* isRefreshed;
-    });
+    ) => withPrivateLfsStorage(repositoryPaths?.gitCommonDir, use);
+    const onSharedDrive =
+      indexPath !== undefined && options?.fullStatCheck !== true && (yield* isOnSharedDrive(cwd));
     const relaxStatCheck =
-      onWindowsDrive && !(yield* driveIndexReady(path.resolve(cwd, indexPath)));
+      onSharedDrive &&
+      !(yield* driveIndexReady(cwd, path.resolve(cwd, indexPath), repositoryPaths));
     const pollStatConfig = relaxStatCheck ? ["-c", "core.checkStat=minimal"] : [];
     // Each reader re-hashes every stat-stale file itself, so the refresh saves the hashes first.
     // diff-index does not read status output, so both spawn together; a non-repository discards it.
     const resolvedIndexPath = indexPath ? path.resolve(cwd, indexPath) : undefined;
-    const slowReadMs = onWindowsDrive
+    const slowReadMs = onSharedDrive
       ? DRIVE_INDEX_REFRESH_SLOW_READ_MS
       : INDEX_REFRESH_SLOW_READ_MS;
     const refreshOnNextRead = () => {
@@ -5245,9 +5260,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       yield* withPrivateLfs((env) =>
         Effect.all(
           [
-            (resolvedIndexPath && !onWindowsDrive
+            (resolvedIndexPath && !onSharedDrive
               ? saveIndexRefresh(cwd, resolvedIndexPath, env, indexRefreshReusable)
-              : Effect.succeed(onWindowsDrive)
+              : Effect.succeed(onSharedDrive)
             ).pipe(
               Effect.flatMap((skippedRefresh) =>
                 Effect.gen(function* () {
@@ -8115,7 +8130,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     {
       readonly key: string;
       readonly expiresAt: number;
-      readonly repository: { readonly worktreeRoot: string; readonly currentBranch: string | null };
+      readonly repository: NonNullable<Effect.Success<ReturnType<typeof resolveReviewRepository>>>;
       readonly review: { readonly baseRef: string | null; readonly mergeBase: string | null };
       readonly dirty: ReviewTrackedDiff;
       readonly base: ReviewTrackedDiff;
@@ -9215,7 +9230,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ? { baseRef: input.baseRef ?? null, mergeBase: previewMergeBase }
           : yield* resolveReviewMergeBase(cwd, repository.currentBranch, input.baseRef));
 
+    const relaxStatCheck =
+      repository.gitDir !== null &&
+      isPhysicalPathOnSharedDrive(repository.physicalCwd ?? cwd) &&
+      !(yield* driveIndexReady(cwd, path.join(repository.gitDir, "index"), repository));
     const diffArgs = [
+      ...(relaxStatCheck ? ["-c", "core.checkStat=minimal"] : []),
       ...REVIEW_DIFF_ARGS,
       ...(input.ignoreWhitespace ? ["--ignore-all-space"] : []),
     ];

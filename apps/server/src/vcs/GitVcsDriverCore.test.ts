@@ -646,6 +646,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WSL stat check
         let refreshFails = true;
         let stalledStatus = false;
         let relaxed = false;
+        let reviewRelaxed = false;
         const driver = yield* makeGitVcsDriverCore().pipe(
           Effect.provideService(
             ChildProcessSpawner.ChildProcessSpawner,
@@ -661,6 +662,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WSL stat check
                     }),
                   );
                 }
+              }
+              if (command.args.includes("--numstat") && command.args.includes("diff")) {
+                reviewRelaxed = command.args.includes("core.checkStat=minimal");
               }
               if (command.args.includes("--porcelain=2")) {
                 relaxed = command.args.includes("core.checkStat=minimal");
@@ -687,12 +691,19 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WSL stat check
         // A failed refresh is not retried until the index changes: it re-reads the whole drive.
         assert.deepStrictEqual(yield* poll, { refreshes: 1, relaxed: true, files: [] });
         assert.deepStrictEqual(yield* poll, { refreshes: 1, relaxed: true, files: [] });
+        yield* driver.getReviewDiffPreview({ cwd, sourceKind: "working-tree" });
+        assert.deepStrictEqual({ refreshes, reviewRelaxed }, { refreshes: 1, reviewRelaxed: true });
 
         refreshFails = false;
         yield* git(cwd, ["commit", "--allow-empty", "-m", "same index"]);
         NodeFS.utimesSync(path.join(cwd, "README.md"), 1, 1);
         yield* git(cwd, ["update-index", "--refresh"]);
         assert.deepStrictEqual(yield* poll, { refreshes: 2, relaxed: false, files: [] });
+        yield* driver.getReviewDiffPreview({ cwd, sourceKind: "working-tree" });
+        assert.deepStrictEqual(
+          { refreshes, reviewRelaxed },
+          { refreshes: 2, reviewRelaxed: false },
+        );
 
         // The refresh cannot see a later touch, so only `git status` proves the file unchanged.
         NodeFS.utimesSync(blob, 100, 100);
