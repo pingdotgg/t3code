@@ -447,7 +447,7 @@ export function delegatedTaskProgress(
   },
   options?: {
     readonly unsettled?: boolean;
-    /** Queued runs a usage limit blocks. They stay unheld so they start after the reset. */
+    /** Queued runs a usage limit blocks that nobody waits on. They stay unheld to start after the reset. */
     readonly limitedRunIds?: ReadonlySet<RunId>;
   },
 ) {
@@ -462,10 +462,10 @@ export function delegatedTaskProgress(
   const workRuns = projection.runs.filter(
     (run) => !monitorRuns.has(run.id) && run.status !== "rolled_back",
   );
-  const held = (run: OrchestrationV2Run) =>
-    run.status === "queued" &&
-    (run.queueHeld === true || options?.limitedRunIds?.has(run.id) === true);
-  const active = workRuns.some((run) => !terminal(run.status) && !held(run));
+  const held = (run: OrchestrationV2Run) => run.status === "queued" && run.queueHeld === true;
+  const active = workRuns.some(
+    (run) => !terminal(run.status) && !held(run) && options?.limitedRunIds?.has(run.id) !== true,
+  );
   // Held wakes wait on nobody, but a held message the user wrote is the child's next work.
   const userRunIds = new Set(
     projection.messages.flatMap((message) =>

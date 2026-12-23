@@ -548,7 +548,10 @@ export interface OrchestratorV2Shape {
     taskId?: NodeId,
     onPendingContinuation?: (run: OrchestrationV2Run) => void,
   ) => Effect.Effect<boolean, OrchestratorProjectionError>;
-  /** Queued runs among `runs` that a usage limit keeps from starting, though nothing holds them. */
+  /**
+   * Unheld queued runs among `runs` that a usage limit keeps from starting and nobody waits on.
+   * Leaves out messages the user sent and answers, which are the thread's next work.
+   */
   readonly usageLimitedRunIds: (
     threadId: ThreadId,
     runs: ReadonlyArray<OrchestrationV2Run>,
@@ -18104,9 +18107,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         turnItemRunIds: failedRunIds,
       })
       .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+    const awaitedRunIds = new Set(
+      records.messages.flatMap((message) =>
+        message.id.startsWith("async-answer:") ||
+        (message.createdBy === "user" &&
+          message.notification === undefined &&
+          message.delegatedCompletion === undefined &&
+          message.scheduledTaskId === undefined)
+          ? [message.runId]
+          : [],
+      ),
+    );
     const now = yield* DateTime.now;
     return new Set(
       waiting.flatMap((run) =>
+        !awaitedRunIds.has(run.id) &&
         usageLimitHoldsQueue(
           { ...records, runs },
           queuedRunModelSelection(records, run).instanceId,
@@ -18140,11 +18155,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const withProgress = Effect.fn("Orchestrator.readDelegatedChildProgress")(function* (
         read: DelegatedChildControls,
       ) {
-        const limitedRunIds = yield* readUsageLimitedRunIds(childThreadId, read.runs);
+        // The limit that blocks a queued run can be older than the window.
+        const limitOutsideWindow =
+          read.runsFloor !== undefined &&
+          read.runs.some(
+            (run) =>
+              run.status === "queued" &&
+              run.queueHeld !== true &&
+              latestExecutedRun(
+                read.runs.filter((other) => other.providerInstanceId === run.providerInstanceId),
+              ) === null,
+          );
+        const limitedRunIds = yield* readUsageLimitedRunIds(
+          childThreadId,
+          limitOutsideWindow
+            ? (yield* projectionStore.getThreadRecords(childThreadId, ["runs"])).runs
+            : read.runs,
+        );
         const heldRunIds = read.runs.flatMap((run) =>
-          run.status === "queued" && (run.queueHeld === true || limitedRunIds.has(run.id))
-            ? [run.id]
-            : [],
+          run.status === "queued" && run.queueHeld === true ? [run.id] : [],
         );
         const { messages } =
           heldRunIds.length === 0
