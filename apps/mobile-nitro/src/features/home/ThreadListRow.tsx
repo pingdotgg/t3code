@@ -1,5 +1,6 @@
 import { ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
 import { toServerClock } from "@t3tools/client-runtime/clock";
+import { issueChoiceLabels } from "@t3tools/client-runtime/issue-presentation";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import {
@@ -1591,21 +1592,29 @@ function ThreadListRowView(props: ThreadRowData) {
     setTimeout(release, 1000);
   };
   const firstIssue = thread.issues?.[0];
-  // One linked issue opens it; several open the thread, which lists them.
+  const openIssue = (issue: NonNullable<typeof firstIssue>) =>
+    navigation.push("Issue", {
+      environmentId: thread.environmentId,
+      projectId: issue.projectId,
+      tracker: issue.tracker,
+      host: issue.host,
+      scope: issue.scope,
+      issueKey: issue.key,
+      title: issue.title,
+      url: issue.url,
+    });
   const openIssues =
     firstIssue === undefined
       ? undefined
       : () => {
-          if (thread.issues?.length !== 1) return openThread();
-          navigation.push("Issue", {
-            environmentId: thread.environmentId,
-            projectId: firstIssue.projectId,
-            tracker: firstIssue.tracker,
-            host: firstIssue.host,
-            scope: firstIssue.scope,
-            issueKey: firstIssue.key,
-            title: firstIssue.title,
-            url: firstIssue.url,
+          const issues = thread.issues ?? [];
+          if (issues.length === 1) return openIssue(firstIssue);
+          void chooseOption(
+            thread.title,
+            issueChoiceLabels(issues).map((title) => ({ title, selected: false })),
+          ).then((index) => {
+            const issue = issues[index];
+            if (issue) openIssue(issue);
           });
         };
   const live: ThreadCardLive = {
