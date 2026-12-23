@@ -1337,21 +1337,44 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           item: PiStreamItemState,
           streaming: boolean,
         ) {
+          const firstPublication = !item.published;
           item.published = true;
           const emittedAt = yield* DateTime.now;
           const base = baseItemFields(turn, item.nativeItemId, item.startedAt, emittedAt);
-          yield* emitItemNode(
-            turn,
-            item.nativeItemId,
-            item.kind,
-            streaming ? "running" : "completed",
-            item.startedAt,
-            streaming ? null : emittedAt,
-          );
+          // A running node never changes between flushes, and each re-emit costs a stored-node check.
+          if (firstPublication || !streaming) {
+            yield* emitItemNode(
+              turn,
+              item.nativeItemId,
+              item.kind,
+              streaming ? "running" : "completed",
+              item.startedAt,
+              streaming ? null : emittedAt,
+            );
+          }
           if (item.kind === "assistant_message") {
             const messageId = idAllocator.derive.messageFromProviderItem({
               driver: PI_PROVIDER,
               nativeItemId: item.nativeItemId,
+            });
+            // Message before its turn item lets the wire fuse both into one text delta.
+            yield* emit({
+              type: "message.updated",
+              driver: PI_PROVIDER,
+              message: {
+                id: messageId,
+                threadId: turn.turnInput.threadId,
+                runId: turn.turnInput.runId,
+                nodeId: base.nodeId,
+                role: "assistant",
+                text: item.text,
+                attachments: [],
+                streaming,
+                createdBy: "agent",
+                creationSource: "provider",
+                createdAt: item.startedAt,
+                updatedAt: emittedAt,
+              },
             });
             yield* emit({
               type: "turn_item.updated",
@@ -1365,27 +1388,6 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 messageId,
                 text: item.text,
                 streaming,
-              },
-            });
-            yield* emit({
-              type: "message.updated",
-              driver: PI_PROVIDER,
-              message: {
-                id: messageId,
-                threadId: turn.turnInput.threadId,
-                runId: turn.turnInput.runId,
-                nodeId: idAllocator.derive.nodeFromProviderItem({
-                  driver: PI_PROVIDER,
-                  nativeItemId: item.nativeItemId,
-                }),
-                role: "assistant",
-                text: item.text,
-                attachments: [],
-                streaming,
-                createdBy: "agent",
-                creationSource: "provider",
-                createdAt: item.startedAt,
-                updatedAt: emittedAt,
               },
             });
             return;
@@ -2715,9 +2717,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             addMessageUsage(turn, recordField(message, "usage"));
             // Some providers stream zero usage and report it only on the finished message, whose
             // totalTokens is the context Pi compares to its compaction point.
-            if (yield* backgroundCompactionEnabled) {
-              yield* reportLiveUsage(turn, recordField(message, "usage"));
-            }
+            yield* reportLiveUsage(turn, recordField(message, "usage"));
             return;
           }
           case "tool_execution_start":

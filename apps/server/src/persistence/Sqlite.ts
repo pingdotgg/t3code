@@ -74,6 +74,13 @@ const runMigrationsAsOwner = Effect.fn("SqlitePersistence.runMigrationsAsOwner")
         Effect.fail(new ServerOwnsDatabaseError({ stateDir })),
     }),
   );
+  const sql = yield* SqlClient.SqlClient;
+  // Existing databases need doctor's offline VACUUM to add pointer maps for this mode.
+  const tables = yield* sql<{
+    readonly count: number;
+  }>`SELECT COUNT(*) AS count FROM sqlite_schema WHERE type = 'table'`;
+  if (tables[0]?.count === 0) yield* sql`PRAGMA auto_vacuum = INCREMENTAL;`;
+  yield* sql`PRAGMA journal_mode = WAL;`;
   yield* runAllMigrations();
 }, Effect.scoped);
 
@@ -85,44 +92,66 @@ export const lastSetup: { durationMs?: number; migrated?: boolean } = {};
 // Set when a database file starts to open, so the setup time includes the file check and the open.
 let openStartedAtMs: number | undefined;
 
-const makeLayerSetup = <E, R>(migrate: Effect.Effect<unknown, E, R>, durableCommits = false) =>
+const makeLayerSetup = <E, R>(
+  migrate: Effect.Effect<unknown, E, R>,
+  options?: { readonly cli?: boolean; readonly durableCommits?: boolean },
+) =>
   Layer.effectDiscard(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
+      const cli = options?.cli === true;
+      const durableCommits = options?.durableCommits === true;
       const startedAtMs = openStartedAtMs ?? (yield* Clock.currentTimeMillis);
       openStartedAtMs = undefined;
       // CLI and server write from separate processes; wait rather than fail with SQLITE_BUSY.
       yield* sql`PRAGMA busy_timeout = 5000;`;
       const { latest } = yield* checkForkAwareMigrations();
       yield* sql`PRAGMA foreign_keys = ON;`;
-      // Existing databases need doctor's offline VACUUM to add pointer maps for this mode.
-      const tables = yield* sql<{
-        readonly count: number;
-      }>`SELECT COUNT(*) AS count FROM sqlite_schema WHERE type = 'table'`;
-      if (tables[0]?.count === 0) yield* sql`PRAGMA auto_vacuum = INCREMENTAL;`;
-      yield* sql`PRAGMA journal_mode = WAL;`;
       if (durableCommits) {
         // JetStream can discard an acknowledged occurrence before the next WAL checkpoint.
         yield* sql`PRAGMA fullfsync = ON;`;
         yield* sql`PRAGMA synchronous = FULL;`;
       } else {
+        // FULL fsyncs every event commit; NORMAL syncs only at WAL checkpoints.
+        // App crashes lose nothing; OS crashes or power loss can roll back post-checkpoint commits without corruption.
         yield* sql`PRAGMA synchronous = NORMAL;`;
-        yield* sql`PRAGMA checkpoint_fullfsync = ON;`;
       }
-      // PASSIVE checkpoints retain peak WAL size until the last connection closes.
-      yield* sql.unsafe(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};`);
-      if (latest < BUILD_MIGRATION_HEAD || (yield* hasPendingAnyMigrations())) {
-        // Index builds sort the entire history. Let SQLite spill to disk on the writer worker.
-        yield* sql`PRAGMA temp_store = FILE;`;
-        yield* migrate;
-      }
-      yield* sql`PRAGMA temp_store = MEMORY;`;
-      // Collecting stats scans every page, and stale small-table stats cause scans after growth; use indexes by default.
-      // Connections cache stats; reload after deleting them.
-      const statTables = yield* sql`SELECT 1 FROM sqlite_schema WHERE name = 'sqlite_stat1'`;
-      if (statTables.length > 0) {
-        yield* sql`DELETE FROM sqlite_stat1;`;
-        yield* sql`ANALYZE sqlite_schema;`;
+      const migrationsPending = latest < BUILD_MIGRATION_HEAD || (yield* hasPendingAnyMigrations());
+      if (cli) {
+        if (migrationsPending) {
+          yield* sql`PRAGMA temp_store = FILE;`;
+          yield* migrate;
+        } else {
+          // A running server owns WAL checkpointing; avoid synchronous checkpoints on a large WAL.
+          yield* sql`PRAGMA wal_autocheckpoint = 0;`;
+        }
+        yield* sql`PRAGMA temp_store = MEMORY;`;
+      } else {
+        // Existing databases need doctor's offline VACUUM to add pointer maps for this mode.
+        const tables = yield* sql<{
+          readonly count: number;
+        }>`SELECT COUNT(*) AS count FROM sqlite_schema WHERE type = 'table'`;
+        if (tables[0]?.count === 0) yield* sql`PRAGMA auto_vacuum = INCREMENTAL;`;
+        yield* sql`PRAGMA journal_mode = WAL;`;
+        if (!durableCommits) {
+          // macOS fsync misses drive caches; F_FULLFSYNC flushes them at checkpoints and is ignored elsewhere.
+          yield* sql`PRAGMA checkpoint_fullfsync = ON;`;
+        }
+        // PASSIVE checkpoints retain peak WAL size until the last connection closes.
+        yield* sql.unsafe(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};`);
+        if (migrationsPending) {
+          // Index builds sort the entire history. Let SQLite spill to disk on the writer worker.
+          yield* sql`PRAGMA temp_store = FILE;`;
+          yield* migrate;
+        }
+        yield* sql`PRAGMA temp_store = MEMORY;`;
+        // Collecting stats scans every page, and stale small-table stats cause scans after growth; use indexes by default.
+        // Connections cache stats; reload after deleting them.
+        const statTables = yield* sql`SELECT 1 FROM sqlite_schema WHERE name = 'sqlite_stat1'`;
+        if (statTables.length > 0) {
+          yield* sql`DELETE FROM sqlite_stat1;`;
+          yield* sql`ANALYZE sqlite_schema;`;
+        }
       }
       lastSetup.durationMs = Math.max(0, (yield* Clock.currentTimeMillis) - startedAtMs);
       lastSetup.migrated = latest < BUILD_MIGRATION_HEAD;
@@ -135,16 +164,22 @@ const layerServerSetup = Layer.unwrap(
   Config.String("T3CODE_TASK_CLOCK").pipe(
     Config.withDefault("local"),
     Effect.map((clock) =>
-      clock === "trogon" ? makeLayerSetup(runAllMigrations(), true) : layerSetup,
+      clock === "trogon"
+        ? makeLayerSetup(runAllMigrations(), { durableCommits: true })
+        : layerSetup,
     ),
   ),
 );
 
-const makeLayerFromPath = <E, R>(makeSetup: (dbPath: string) => Layer.Layer<never, E, R>) =>
+const makeLayerFromPath = <E, R>(
+  makeSetup: (dbPath: string) => Layer.Layer<never, E, R>,
+  options?: { readonly workers?: boolean },
+) =>
   Effect.fn("makeSqlitePersistenceLive")(function* (dbPath: string) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const sqliteClientLayer = yield* SqliteClientLayer;
+    const workers = options?.workers ?? true;
     openStartedAtMs = yield* Clock.currentTimeMillis;
     yield* fs.makeDirectory(path.dirname(dbPath), { recursive: true });
 
@@ -174,9 +209,13 @@ const makeLayerFromPath = <E, R>(makeSetup: (dbPath: string) => Layer.Layer<neve
       makeSetup(dbPath),
       sqliteClientLayer({
         filename: dbPath,
-        readerWorker: true,
-        // A slow disk then delays writes instead of freezing every client.
-        writerWorker: true,
+        ...(workers
+          ? {
+              readerWorker: true,
+              // A slow disk then delays writes instead of freezing every client.
+              writerWorker: true,
+            }
+          : {}),
         spanAttributes: {
           "db.name": path.basename(dbPath),
           "service.name": "t3code-server",
@@ -211,5 +250,7 @@ export const layerConfig = makeLayerConfig(makeLayerFromPath(() => layerServerSe
 
 /** For CLI commands: pending migrations run only while no server owns the T3 home. */
 export const layerCliConfig = makeLayerConfig(
-  makeLayerFromPath(() => makeLayerSetup(runMigrationsAsOwner())),
+  makeLayerFromPath(() => makeLayerSetup(runMigrationsAsOwner(), { cli: true }), {
+    workers: false,
+  }),
 );

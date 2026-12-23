@@ -323,6 +323,8 @@ export function makeGuestGitCheckpoints(workspace: GuestWorkspace, cwd: string) 
       return diff.stdout;
     }),
     listAuthoredPaths,
+    // Guest capture and restore run on a temporary index, so the real one never needs saving.
+    saveIndex: () => Effect.succeed(Effect.void),
     deleteCheckpointRefs: Effect.fn("GuestGitCheckpoints.deleteCheckpointRefs")(function* (input) {
       if (input.checkpointRefs.length === 0) return;
       yield* run(

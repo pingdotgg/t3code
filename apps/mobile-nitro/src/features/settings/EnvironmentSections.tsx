@@ -13,6 +13,7 @@ import {
   signsInThroughConnect,
 } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   runAtomCommand,
   squashAtomCommandFailure,
@@ -453,7 +454,9 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
           const name = provider.displayName ?? provider.driver;
           const installed = provider.installed
             ? (provider.version ?? m(msg("Version unknown")))
-            : m(msg("Not installed"));
+            : provider.driver !== "acpRegistry" && isProviderCheckPending(provider)
+              ? m(msg("Checking…"))
+              : m(msg("Not installed"));
           const latest = provider.versionAdvisory?.latestVersion;
           const update = provider.updateState;
           const providerUpdating = updatingProviders.has(provider.instanceId);

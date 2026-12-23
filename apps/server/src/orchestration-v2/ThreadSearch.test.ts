@@ -251,6 +251,13 @@ it.layer(layerTest)("ThreadSearch", (it) => {
           ),
           details.join("\n"),
         );
+        // The few-hit branch must seek by thread ID even with a project filter.
+        assert.isTrue(
+          details.some(
+            (detail) => detail.startsWith("SEARCH threads ") && detail.includes("thread_id=?"),
+          ),
+          details.join("\n"),
+        );
         assert.isFalse(
           details.some((detail) => detail.includes("TEMP B-TREE")),
           details.join("\n"),
