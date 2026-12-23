@@ -528,11 +528,12 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   const scopeUnit = scopedLaunch.unit;
   const stopper = createScopeStopper(agentScope, scopeUnit);
   yield* Scope.addFinalizer(runtimeScope, stopper.stop());
+  const hostPlatform = yield* HostProcess.Platform;
   const child = yield* spawner
     .spawn(
       ChildProcess.make(scopedSpawnCommand.command, scopedSpawnCommand.args, {
         ...(options.spawn.cwd ? { cwd: options.spawn.cwd } : {}),
-        env: { ...options.spawn.env, ...gitMaintenanceEnv(commandLookupEnv, process.platform) },
+        env: { ...options.spawn.env, ...gitMaintenanceEnv(commandLookupEnv, hostPlatform) },
         extendEnv: spawnExtendsEnv(options.spawn),
         shell: scopedSpawnCommand.shell,
         // Without it, closing the runtime waits forever on an agent that ignores SIGTERM.
