@@ -36,6 +36,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { IssueTrackerSection } from "./components/IssueTrackerSection";
+import { PlacementRulesSections } from "./components/PlacementRulesSections";
 import { SourceControlProvidersSection } from "./components/SourceControlProvidersSection";
 import { SettingsProjectOverridesSection } from "./components/SettingsProjectOverridesSection";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
@@ -58,10 +59,11 @@ import {
   supportsSharedSettingsSync,
 } from "@t3tools/client-runtime/state/shared-settings";
 
-type SettingsPage = "threads" | "source-control" | "worktrees" | "maintenance";
+type SettingsPage = "threads" | "profile-rules" | "source-control" | "worktrees" | "maintenance";
 
 const PAGE_TITLES: Record<SettingsPage, string | Msg> = {
   threads: msg({ context: "settings page title" })`Threads`,
+  "profile-rules": msg("Profile rules"),
   "source-control": msg("Source control & issues"),
   worktrees: msg("Worktrees"),
   maintenance: msg("Maintenance"),
@@ -76,6 +78,7 @@ const PAGE_PROJECT_KEYS: Record<SettingsPage, readonly ProjectScopedServerSettin
     "sidebarAutoSettleOnMerge",
     "sidebarAutoSettleAfterDays",
   ],
+  "profile-rules": [],
   "source-control": ["defaultAutoPull", "removeAgentCreditsOnMerge"],
   worktrees: [
     "newWorktreesStartFromOrigin",
@@ -181,6 +184,10 @@ function planServerSettingsWrites(
 
 export function SettingsThreadsRouteScreen() {
   return <ServerSettingsDetail page="threads" />;
+}
+
+export function SettingsProfileRulesRouteScreen() {
+  return <ServerSettingsDetail page="profile-rules" />;
 }
 
 export function SettingsEnvironmentSourceControlRouteScreen() {
@@ -329,7 +336,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
         ) : (
           <>
             <ManagedPolicyNotice targets={targets} />
-            {projectSelected ? (
+            {projectSelected && props.page !== "profile-rules" ? (
               <SettingsProjectOverridesSection
                 projectLabel={selectedProject?.label ?? gt`Unavailable project`}
                 hasOverrides={targets.some((target) =>
@@ -534,6 +541,22 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   </SettingsSection>
                 ) : null}
               </>
+            ) : null}
+
+            {props.page === "profile-rules" ? (
+              projectSelected ? (
+                <Text className="px-2 text-base text-foreground-muted">
+                  {gt`Environment-wide setting. Select All projects to change it.`}
+                </Text>
+              ) : (
+                <PlacementRulesSections
+                  targets={targets}
+                  writable={writableEnvironments}
+                  save={(environmentId, patch) =>
+                    writeSettings(targets, [{ environmentId, patch }])
+                  }
+                />
+              )
             ) : null}
 
             {props.page === "source-control" ? (

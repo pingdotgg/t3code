@@ -235,6 +235,8 @@ export interface EventSinkV2Shape {
     readonly cancelUnsettledEffects?: EffectCancellation;
     /** Like writeWithEffects' updateDelegatedCompletionOnly, for this run's run.updated only. */
     readonly updateDelegatedCompletionOnlyRunId?: RunId;
+    /** Rejects the command once this run is no longer running: its end commits outside the thread's lock. */
+    readonly onlyWhileRunning?: RunId;
   }) => Effect.Effect<
     {
       readonly receipt: CommandReceiptStore.CommandReceiptV2;
@@ -1221,6 +1223,32 @@ const layerBase: Layer.Layer<
                   cancelledEffectIds: [],
                 };
               }
+            }
+          }
+
+          if (input.onlyWhileRunning !== undefined) {
+            const running = yield* sql`
+              SELECT 1 FROM orchestration_v2_projection_runs
+              WHERE run_id = ${input.onlyWhileRunning} AND thread_id = ${input.threadId}
+                AND status = 'running'
+            `;
+            if (running.length === 0) {
+              const receipt: CommandReceiptStore.CommandReceiptV2 = {
+                commandId: input.commandId,
+                threadId: input.threadId,
+                commandType: input.commandType,
+                acceptedAt: input.acceptedAt,
+                resultSequence: yield* eventStore.latestSequence({ threadId: input.threadId }),
+                status: "rejected",
+                error: "The turn ended first.",
+              };
+              yield* commandReceipts.upsert(receipt);
+              return {
+                receipt,
+                storedEvents: [],
+                committed: false as const,
+                cancelledEffectIds: [],
+              };
             }
           }
 

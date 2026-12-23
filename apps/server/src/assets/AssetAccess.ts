@@ -1007,6 +1007,24 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
   };
 });
 
+/** A signed download of a stored file attachment, for a server that fetches it without a client. */
+export const issueAttachmentDownloadUrl = Effect.fn("AssetAccess.issueAttachmentDownloadUrl")(
+  function* (input: { readonly attachmentId: string; readonly fileName: string }) {
+    const encodedPayload = base64UrlEncode(
+      encodeAssetClaims({
+        version: 1,
+        kind: "attachment",
+        ...input,
+        download: true,
+        expiresAt: (yield* Clock.currentTimeMillis) + ASSET_TOKEN_TTL_MS,
+      }),
+    );
+    const signer = yield* AssetSigner.AssetSigner;
+    const signature = yield* signer.sign(encodedPayload);
+    return `${ASSET_ROUTE_PREFIX}/${encodedPayload}.${signature}/${encodeURIComponent(input.fileName)}`;
+  },
+);
+
 export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
   token: string,
   relativePath: string,

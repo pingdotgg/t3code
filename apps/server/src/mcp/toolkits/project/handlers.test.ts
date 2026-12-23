@@ -5,6 +5,7 @@ import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
   EventId,
+  GitRefName,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -28,6 +29,7 @@ import * as ThreadImportService from "../../../orchestration-v2/ThreadImportServ
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
+import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as DocumentText from "../../../provider/DocumentText.ts";
 import * as ProviderRegistryMock from "../../../provider/testUtils/providerRegistryMock.ts";
@@ -62,6 +64,7 @@ const clientLaunchHarness = (input: {
   readonly isScratchProject?: (projectId: ProjectId) => boolean;
   readonly onDeleteProject?: (projectId: ProjectId) => void;
   readonly importThread?: ThreadImportService.ThreadImportService["Service"]["importThread"];
+  readonly launchOnLeastBusy?: RemoteDelegation.RemoteDelegation["Service"]["launchOnLeastBusy"];
 }) => {
   const projectId = ProjectId.make("project:client-target");
   const modelSelection = {
@@ -158,6 +161,7 @@ const clientLaunchHarness = (input: {
       ThreadLaunch.ThreadLaunchService.of({
         ...real,
         checkWorktreeBase: input.checkWorktreeBase ?? (() => Effect.void),
+        isSingleRepository: () => Effect.succeed(true),
         launch: (launch) => {
           input.launched.push(launch);
           if (input.refusedByCeiling) {
@@ -238,6 +242,18 @@ const clientLaunchHarness = (input: {
           ),
         ).pipe(Layer.provide(layerSupport));
 
+  const layerWrappedDelegation = Layer.effect(
+    RemoteDelegation.RemoteDelegation,
+    Effect.map(RemoteDelegation.RemoteDelegation, (real) =>
+      RemoteDelegation.RemoteDelegation.of({
+        ...real,
+        ...(input.launchOnLeastBusy === undefined
+          ? {}
+          : { launchOnLeastBusy: input.launchOnLeastBusy }),
+      }),
+    ),
+  ).pipe(Layer.provide(layerSupport));
+
   const layerDependencies = Layer.mergeAll(
     layerSupport,
     ProviderRegistryMock.layer(input.providers ?? []),
@@ -246,6 +262,7 @@ const clientLaunchHarness = (input: {
     layerWrappedProjects,
     layerWrappedManagedFolders,
     layerWrappedImport,
+    layerWrappedDelegation,
     Layer.succeed(McpInvocationContext.McpInvocationContext, {
       environmentId,
       requestNamespace: "client:session-1",
@@ -1081,4 +1098,71 @@ it.effect("a project read reports the automatic pull that Settings applies", () 
       expect(result.at(-1)?.result).toMatchObject({ id: projectId, autoPull: true });
     }),
   ),
+);
+
+it.effect("an agent's thread goes where Auto puts it, unless only this machine will do", () =>
+  Effect.gen(function* () {
+    const box = EnvironmentId.make("box");
+    const fileSystem = yield* FileSystem.FileSystem;
+    const workspaceRoot = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-auto-launch-" });
+    const callerThread = liveThreadShell(ThreadId.make("thread:caller"));
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const placed: Array<string> = [];
+    const { projectId, built, call } = yield* clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched,
+      workspaceRoot,
+      callerThread,
+      launchOnLeastBusy: (_scope, launch) => {
+        placed.push(launch.message);
+        return Effect.succeed({
+          environmentId: box,
+          threadId: ThreadId.make("thread:there"),
+          projectId: launch.projectId,
+          modelSelection: launch.modelSelection,
+          runId: null,
+          status: null,
+        });
+      },
+    });
+    const git = yield* GitVcsDriver.GitVcsDriver.pipe(Effect.provideContext(built));
+    for (const args of [["init"], ["remote", "add", "origin", "git@github.com:me/app.git"]]) {
+      yield* git.execute({ operation: "test.setupRepo", cwd: workspaceRoot, args });
+    }
+    const fromRemote = {
+      type: "worktree",
+      baseRef: GitRefName.make("origin/main"),
+      startFromOrigin: true,
+    } as const;
+    const launch = (message: string, params: object = {}) =>
+      call("t3_thread_launch", {
+        title: "Fix",
+        projectId,
+        message,
+        workspaceStrategy: fromRemote,
+        ...params,
+      }).pipe(Effect.map((results) => results.at(-1)?.result));
+
+    expect(yield* launch("independent")).toMatchObject({
+      environmentId: box,
+      threadId: "thread:there",
+    });
+    expect(launched).toEqual([]);
+
+    yield* launch("named here", { environmentId });
+    yield* launch("local base", {
+      workspaceStrategy: { ...fromRemote, startFromOrigin: false },
+    });
+    yield* launch("local commit", {
+      workspaceStrategy: { ...fromRemote, baseRef: GitRefName.make("HEAD~1") },
+    });
+    yield* launch("project checkout", { workspaceStrategy: { type: "root" } });
+    expect(launched.map((input) => input.initialMessage?.text)).toEqual([
+      "named here",
+      "local base",
+      "local commit",
+      "project checkout",
+    ]);
+    expect(placed).toEqual(["independent"]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

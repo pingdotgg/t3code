@@ -6,8 +6,6 @@ import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared
 import {
   isManagedSettingPath,
   isNullableProjectSettingsOverride,
-  MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
-  MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type EnvironmentId,
   type ProjectId,
@@ -57,14 +55,6 @@ const AUTO_SETTLE_SETTING_KEYS: ReadonlySet<string> = new Set([
   "autoResumeLimitedThreads",
   "snoozeLimitedThreads",
 ]);
-
-export function clampAutoSettleDays(value: number): number {
-  if (!Number.isFinite(value)) return MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS;
-  return Math.min(
-    MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
-    Math.max(MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS, Math.round(value)),
-  );
-}
 
 export function toggleSettingsEnvironment(
   selected: ReadonlySet<EnvironmentId> | null,

@@ -3706,6 +3706,62 @@ describe("storage cleanup reports and local file policies", () => {
       }),
     ),
   );
+  it.live("removes a linked review's copy once only the edits it came with are left", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, fs, repo, worktree, setPolicy, setThreads, command } =
+          yield* cleanupFixture();
+        yield* fs.writeFileString(`${worktree}/config.txt`, "tracked\n");
+        yield* command(worktree, ["add", "config.txt"]);
+        yield* command(worktree, ["commit", "--quiet", "-m", "config"]);
+        const branch = "t3code/delegated/0123456789abcdef";
+        yield* command(worktree, ["branch", "-m", branch]);
+        setThreads([shell({ branch, worktreePath: worktree })]);
+        yield* fs.writeFileString(`${worktree}/tracked.txt`, "copied edit\n");
+        yield* fs.writeFileString(`${worktree}/draft.txt`, "copied file\n");
+        yield* fs.remove(`${worktree}/config.txt`);
+        yield* fs.writeFileString(`${worktree}/.gitignore`, "config.txt\n");
+        yield* command(worktree, ["add", "-A"]);
+        const tree = (yield* command(worktree, ["write-tree"])).stdout.trim();
+        yield* command(worktree, ["reset", "--quiet"]);
+        const index = (yield* command(worktree, ["write-tree"])).stdout.trim();
+        const snapshot = (yield* command(worktree, [
+          "commit-tree",
+          tree,
+          "-p",
+          "HEAD",
+          "-m",
+          "copy",
+        ])).stdout.trim();
+        yield* command(repo, [
+          "config",
+          `branch.${branch}.t3-copied-edits`,
+          `${snapshot} ${index}`,
+        ]);
+
+        const expectKept = Effect.gen(function* () {
+          expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "kept" });
+          expect(yield* fs.readFileString(`${worktree}/tracked.txt`)).toBe("copied edit\n");
+        });
+        yield* fs.writeFileString(`${worktree}/draft.txt`, "changed since\n");
+        yield* expectKept;
+        // The same files on disk, with another version of one staged.
+        yield* command(worktree, ["add", "draft.txt"]);
+        yield* fs.writeFileString(`${worktree}/draft.txt`, "copied file\n");
+        yield* expectKept;
+
+        yield* command(worktree, ["reset", "--quiet"]);
+        yield* fs.writeFileString(`${worktree}/config.txt`, "ignored\n");
+        setPolicy("any-local-files");
+        yield* expectKept;
+        expect(yield* fs.readFileString(`${worktree}/config.txt`)).toBe("ignored\n");
+
+        setPolicy("uncommitted-changes");
+        expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "removed" });
+        expect(yield* fs.exists(worktree)).toBe(false);
+      }),
+    ),
+  );
   it.live("keeps staged edits in tracked-only mode", () =>
     runCleanupTest(
       Effect.gen(function* () {

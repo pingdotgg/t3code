@@ -1,5 +1,6 @@
-import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
+import { ORCHESTRATION_PROTOCOL_VERSION, WS_METHODS } from "@t3tools/contracts";
 import { describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
 
 import * as Story from "../testkit/story/Story.ts";
 
@@ -54,6 +55,72 @@ describe("Spec: Onboarding, Pairing, SSH, and Direct Pairing", () => {
       );
     },
   );
+
+  it.effect("connects to the environments a paired one links to, except those removed here", () => {
+    const box = (id: string) =>
+      Story.Host.define(`env-${id}`, { label: id, httpBaseUrl: `https://${id}.example.test` });
+    const older = box("older");
+    const paired = box("paired");
+    const fullAccess = box("linked-full");
+    const limited = box("linked-limited");
+    const addedLater = box("linked-later");
+    const connectOnly = box("connect-only");
+    const behindConnect = box("behind-connect");
+    const links = [
+      { host: fullAccess, access: "full-access" },
+      { host: limited, access: "auto" },
+    ] as const;
+
+    return Story.make({
+      name: "linked-environments-adoption",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [older, paired, fullAccess, limited, addedLater, connectOnly, behindConnect],
+    })(
+      // An RPC the server does not have comes back as a defect.
+      Story.Host.configure(older, "lacks peerLinks.names", (host) =>
+        host.setRpcHandler(WS_METHODS.peerLinksNames, ({ socket, request }) =>
+          Effect.sync(() => socket.sendExitDie(request.id, "Unknown request tag")),
+        ),
+      ),
+      Onboarding.linkEnvironments(paired, links),
+      Onboarding.linkEnvironments(connectOnly, [{ host: behindConnect, access: "full-access" }]),
+      Story.Relay.linkHost(connectOnly),
+      Story.Client.registerRelay(connectOnly),
+      Story.Client.awaitConnected(connectOnly, { minGeneration: 1 }),
+      Story.Client.pair(older),
+      Story.Client.awaitConnected(older, { minGeneration: 1 }),
+      Story.Client.pair(paired),
+      Story.Client.awaitConnected(paired, { minGeneration: 1 }),
+      Story.advance("1 minute"),
+      Story.Client.awaitConnected(fullAccess),
+      Onboarding.expectTokenExchangeRequest(fullAccess, {
+        subjectToken: "linked-code-env-linked-full",
+      }),
+
+      // The same if the paired one becomes Connect-only while a pairing is under way.
+      Story.do("save a pairing from a Connect-only environment", (state) =>
+        state.onboarding().registerPairing({
+          host: behindConnect.options.httpBaseUrl,
+          pairingCode: "late-code",
+          expectedEnvironmentId: behindConnect.environmentId,
+          linkedFrom: connectOnly.environmentId,
+        }),
+      ),
+      Connection.expectEntry(behindConnect, { present: false }),
+
+      // Neither a sign-out nor a restart brings a removed one back; a new link still works.
+      Story.Client.remove(fullAccess),
+      Story.Relay.signOut(),
+      Onboarding.linkEnvironments(paired, [...links, { host: addedLater, access: "full-access" }]),
+      Story.Client.restart(),
+      Story.Client.awaitConnected(paired, { minGeneration: 1 }),
+      Story.advance("1 minute"),
+      Story.Client.awaitConnected(addedLater),
+      Connection.expectEntry(fullAccess, { present: false }),
+      Connection.expectEntry(limited, { present: false }),
+      Connection.expectEntry(behindConnect, { present: false }),
+    );
+  });
 
   it.effect(
     "blocks pairing for protocol-incompatible, hijacked, or 401-rejected hosts while allowing self-updatable outdated hosts",
