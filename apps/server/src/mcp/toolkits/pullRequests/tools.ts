@@ -828,7 +828,7 @@ const UpdateNames = Schema.Array(TrimmedNonEmptyString).check(
 
 const CreatePullRequestTool = Tool.make("pull_request_create", {
   description:
-    "Push this branch (or `head` in another worktree), open or reuse its PR, and link it. Set `repositoryPath` for a tracked checkout.",
+    "Push, open or reuse and link a PR. Use `head` alone for another worktree. Set `repositoryPath` only for a different tracked repo.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     repositoryPath: Schema.optional(TrimmedNonEmptyString),

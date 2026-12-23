@@ -522,9 +522,9 @@ const make = Effect.gen(function* () {
   ) {
     const own = thread.worktreePath ?? project.workspaceRoot;
     const selected = repositoryPath === undefined ? undefined : path.resolve(own, repositoryPath);
-    if (selected === undefined || selected === path.resolve(own)) {
-      // A repository without a remote has no identity but still owns the default PR.
-      if (project.repositoryIdentity != null || (yield* hasGitEntry(own))) return own;
+    if (selected === undefined && project.repositoryIdentity != null) return own;
+    if ((selected === undefined || selected === path.resolve(own)) && (yield* hasGitEntry(own))) {
+      return own;
     }
     const { folders } = yield* workspaceFolders
       .forThread({ projectId: thread.projectId, worktreePath: thread.worktreePath })

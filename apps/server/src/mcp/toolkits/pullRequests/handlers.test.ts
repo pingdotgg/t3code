@@ -1570,7 +1570,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           },
           git: { createPullRequest: () => Effect.die("must not push") },
         });
-        for (const repositoryPath of ["other", "site"]) {
+        for (const repositoryPath of [".", "other", "site"]) {
           const error = yield* Effect.flip(
             harness.call("pull_request_create", { title: "Add tools", body: "", repositoryPath }),
           );

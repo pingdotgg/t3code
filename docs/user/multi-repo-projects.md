@@ -27,7 +27,7 @@ T3 Code automatically discovers every Git repository inside the project folderâ€
 
 - **Turn diffs**: Each turn groups changed files by repository. In the Diff pane (web/desktop), **Uncommitted**, **Changes**, and **Commits** read one repository at a time via the repository picker. See [Review turn changes](./source-control.md#review-turn-changes).
 - To commit, push, or open a PR on web and desktop, [turn on Git actions](./source-control.md#show-git-actions) and expand a repository. If the list is hidden, turn on **Repositories** too. On mobile, open **Git controls**. Use **Other repositoriesâ€¦** to include untouched repos. PRs link under their own repository.
-- Agents can pass `repositoryPath` to `pull_request_create` to select a checkout in the thread, even when the project folder is itself a Git repository. For example, `repositoryPath: "api"` with `head: "fix/retry"` looks up that branch in the thread's `api` repository.
+- For another worktree of the same repository, agents pass just the branch as `head` to `pull_request_create`. To select a different repository tracked by the thread, pass `repositoryPath` as an absolute path or one relative to the thread folder. For example, `repositoryPath: "api"` with `head: "fix/retry"` looks up that branch in `api` even when the project folder is itself a Git repository.
 
 ## Worktree threads
 
