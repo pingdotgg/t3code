@@ -1,9 +1,12 @@
 import { DesktopCopyFileInputSchema, DesktopCopyFileResultSchema } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Electron from "electron";
@@ -101,6 +104,26 @@ const download = Effect.fn("desktop.copyFile.download")(function* (url: string, 
   yield* bytes.pipe(Stream.run(fs.sink(target, { flag: "wx" })));
 }, Effect.scoped);
 
+/** Marks the file as downloaded, like a browser does, so the OS and Office can warn on opening it. */
+const markDownloaded = Effect.fn("desktop.copyFile.markDownloaded")(function* (file: string) {
+  const { platform } = yield* DesktopEnvironment.DesktopEnvironment;
+  if (platform === "win32") {
+    const fs = yield* FileSystem.FileSystem;
+    yield* fs.writeFileString(`${file}:Zone.Identifier`, "[ZoneTransfer]\r\nZoneId=3\r\n");
+  } else if (platform === "darwin") {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const seconds = Math.floor((yield* Clock.currentTimeMillis) / 1000);
+    const flags = `0081;${seconds.toString(16)};T3 Code;`;
+    yield* spawner.exitCode(
+      ChildProcess.make("/usr/bin/xattr", ["-w", "com.apple.quarantine", flags, file], {
+        stdin: "ignore",
+        stdout: "ignore",
+        stderr: "ignore",
+      }),
+    );
+  }
+});
+
 // The clipboard is shared, so only the most recent copy may write to it.
 let latestCopy: Deferred.Deferred<"superseded"> | null = null;
 
@@ -133,6 +156,14 @@ export const copyFile = makeIpcMethod({
         directory = created;
         const target = path.join(created, copiedFileName(input.name, platform));
         yield* download(input.url, target).pipe(
+          // Not every file system can hold the mark, and the copy is still what was asked for.
+          Effect.andThen(
+            markDownloaded(target).pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("Could not mark a copied file as downloaded.", error),
+              ),
+            ),
+          ),
           Effect.andThen(writeFileToClipboard(target)),
           Effect.onError(() =>
             fs.remove(created, { recursive: true, force: true }).pipe(Effect.ignore),

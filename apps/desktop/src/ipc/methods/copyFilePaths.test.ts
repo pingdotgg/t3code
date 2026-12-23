@@ -18,8 +18,17 @@ it("turns any remote name into one safe path segment", () => {
     `${"é".repeat(125)}.apk`,
   ]);
   expect(
-    names("win32", "..\\..\\x.exe", "a.txt:stream", "nul.txt", "nul ", "report. ", ".."),
-  ).toEqual([".._.._x.exe", "a.txt_stream", "_nul.txt", "_nul", "report", "file"]);
+    names(
+      "win32",
+      "..\\..\\x.exe",
+      "a.txt:stream",
+      "nul.txt",
+      "nul ",
+      "COM¹.txt",
+      "report. ",
+      "..",
+    ),
+  ).toEqual([".._.._x.exe", "a.txt_stream", "_nul.txt", "_nul", "_COM¹.txt", "report", "file"]);
 });
 
 it("vouches only for regular files outside T3's own state", async () => {

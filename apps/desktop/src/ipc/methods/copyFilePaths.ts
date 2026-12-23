@@ -18,7 +18,7 @@ export function copiedFileName(name: string, platform: NodeJS.Platform): string 
     // Windows drops trailing dots and spaces, and device names stay reserved with an extension.
     short = short
       .replace(/[. ]+$/, "")
-      .replace(/^(?=(?:con|prn|aux|nul|com\d|lpt\d) *(?:\.|$))/i, "_");
+      .replace(/^(?=(?:con|prn|aux|nul|(?:com|lpt)[\d¹²³]) *(?:\.|$))/i, "_");
   }
   return /^\.{0,2}$/.test(short) ? "file" : short;
 }
