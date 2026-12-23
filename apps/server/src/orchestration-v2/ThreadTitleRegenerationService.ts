@@ -1,3 +1,4 @@
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import {
@@ -14,6 +15,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import type * as DateTime from "effect/DateTime";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -24,10 +26,11 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import type { OrchestratorV2Error } from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import { forkInheritedRunOrdinals, ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
 import { formatThreadTitleContext } from "@t3tools/provider-core/server/threadTitleContext";
-export { formatThreadTitleContext } from "@t3tools/provider-core/server/threadTitleContext";
+import { timeoutResponse } from "@t3tools/provider-core/server/textGenerationOperations";
 
 export class ThreadTitleRegenerationService extends Context.Service<
   ThreadTitleRegenerationService,
@@ -54,21 +57,23 @@ type Outcome =
   | { readonly status: "failed"; readonly message: string };
 
 const MAX_FAILURE_MESSAGE_LENGTH = 300;
+// Bounds all initial-title attempts; runners otherwise wait minutes each, keeping the shimmer on.
+const INITIAL_TITLE_TIMEOUT = "45 seconds";
 const isTextGenerationError = Schema.is(TextGenerationError);
+const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotFoundError);
+// An auth, permission or quota refusal fails the same way on every attempt.
+const PROVIDER_REFUSAL = /\b(?:40[13]|forbidden|unauthori[sz]ed|quota|usage limit)\b/iu;
+
+const isRetryableFailure = (error: unknown) =>
+  !(isTextGenerationError(error) && PROVIDER_REFUSAL.test(error.detail));
 
 function failureMessage(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);
-  const lines = isTextGenerationError(error)
-    ? error.detail
-        .split("\n")
-        .map((line) => line.trim())
-        .filter((line) => line.length > 0)
-    : [];
-  const detail = lines.at(-1);
-  if (detail === undefined) return "Title generation failed.";
-  return detail.length > MAX_FAILURE_MESSAGE_LENGTH
-    ? `${detail.slice(0, MAX_FAILURE_MESSAGE_LENGTH - 1)}…`
-    : detail;
+  const output = isTextGenerationError(error) ? error.detail.trimEnd() : "";
+  if (output.length === 0) return "Title generation failed.";
+  const detail = output.slice(output.lastIndexOf("\n") + 1).trimStart();
+  if (detail.length <= MAX_FAILURE_MESSAGE_LENGTH) return detail;
+  return `${graphemePrefix(detail, MAX_FAILURE_MESSAGE_LENGTH - 1)}…`;
 }
 
 const make = Effect.gen(function* () {
@@ -103,16 +108,13 @@ const make = Effect.gen(function* () {
       .pipe(Effect.asVoid);
 
   const messagesThroughRun = Effect.fn("ThreadTitleRegenerationService.messagesThroughRun")(
-    function* (threadId: ThreadId, runId: RunId) {
+    function* (threadId: ThreadId, runId: RunId, forkCreatedAt: DateTime.Utc) {
       const source = yield* threads.getThreadRecords(threadId, ["messages", "runs"], {
         messageRoles: ["user", "assistant"],
       });
-      const ordinals = new Map(
-        source.runs
-          .filter((run) => run.status !== "rolled_back")
-          .map((run) => [run.id, run.ordinal]),
-      );
-      const forkOrdinal = ordinals.get(runId) ?? -1;
+      const ordinals = forkInheritedRunOrdinals(source.runs, forkCreatedAt);
+      const forkOrdinal = ordinals.get(runId);
+      if (forkOrdinal === undefined) return undefined;
       const messages = source.messages.filter((message) => {
         if (message.streaming) return false;
         if (message.runId === null) return source.thread.historyOrigin === "v1_import";
@@ -128,12 +130,20 @@ const make = Effect.gen(function* () {
   ) {
     let title: string | undefined;
     const history: Array<ReadonlyArray<OrchestrationV2ConversationMessage>> = [];
-    let forkedFrom = thread.forkedFrom;
-    while (forkedFrom?.type === "run") {
-      const source = yield* messagesThroughRun(forkedFrom.threadId, forkedFrom.runId);
+    const seen = new Set([thread.id]);
+    let current = thread;
+    while (
+      current.forkedFrom?.type === "run" &&
+      current.lineage.sideChat !== true &&
+      !seen.has(current.forkedFrom.threadId)
+    ) {
+      const { threadId, runId } = current.forkedFrom;
+      seen.add(threadId);
+      const source = yield* messagesThroughRun(threadId, runId, current.createdAt);
+      if (source === undefined) break;
       history.push(source.messages);
       title ??= source.thread.title;
-      forkedFrom = source.thread.forkedFrom;
+      current = source.thread;
     }
     const context = formatThreadTitleContext(history.reverse().flat());
     return title === undefined || context.message.length === 0
@@ -182,17 +192,25 @@ const make = Effect.gen(function* () {
           projection.messages.filter((message) => !message.streaming),
         );
       }
-      if (context.message.length === 0 && context.attachments.length === 0) {
+      // A deleted source should not cost the fork its title.
+      const inherited = yield* forkSource(projection.thread).pipe(
+        Effect.catchTags({
+          OrchestratorProjectionError: (error) =>
+            isProjectionStoreThreadNotFoundError(error.cause)
+              ? Effect.undefined
+              : Effect.fail(error),
+        }),
+      );
+      if (
+        context.message.length === 0 &&
+        context.attachments.length === 0 &&
+        inherited === undefined
+      ) {
         return {
           status: "failed" as const,
           message: "This thread has no messages to title yet.",
         };
       }
-
-      // A deleted source should not cost the fork its title.
-      const inherited = yield* forkSource(projection.thread).pipe(
-        Effect.orElseSucceed(() => undefined),
-      );
       const settings = resolveProjectSettings(
         yield* serverSettings.getSettings,
         projection.thread.projectId,
@@ -222,6 +240,11 @@ const make = Effect.gen(function* () {
       Effect.retry({
         times: input.kind.type === "initial" ? 2 : 0,
         schedule: Schedule.exponential("2 seconds"),
+        while: isRetryableFailure,
+      }),
+      timeoutResponse({
+        operation: "generateThreadTitle",
+        responseTimeout: input.kind.type === "initial" ? INITIAL_TITLE_TIMEOUT : undefined,
       }),
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)

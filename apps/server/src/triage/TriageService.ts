@@ -6,9 +6,11 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Semaphore from "effect/Semaphore";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
@@ -34,6 +36,8 @@ export class TriageService extends Context.Service<
     readonly prepare: (
       input: ServerPrepareTriageInput,
     ) => Effect.Effect<ServerPrepareTriageResult, ServerPrepareTriageError>;
+    /** Waits for the background removal of earlier builds' clones. */
+    readonly drain: Effect.Effect<void>;
   }
 >()("t3/triage/TriageService") {}
 
@@ -142,6 +146,59 @@ const make = Effect.gen(function* () {
   // Commits with a clone running, so sessions started meanwhile share it.
   const cloning = new Set<string>();
 
+  // The playbook's prune rule (agents reuse our clone, so never reach it): keep
+  // anything uncommitted, or committed under any ref, reflog or worktree but not
+  // pushed; our clones have no remote refs, hence excluding the folder's commit.
+  // Linked worktrees share this .git. The flag beats status.showUntrackedFiles=no.
+  const isCleanClone = (directory: string, commit: string) =>
+    Effect.all([
+      runGit(
+        "checkStaleSourceStatus",
+        directory,
+        ["status", "--porcelain", "--untracked-files=normal"],
+        10_000,
+      ),
+      runGit(
+        "checkStaleSourceCommits",
+        directory,
+        ["rev-list", "--all", "--reflog", "--not", "--remotes", commit, "--"],
+        10_000,
+      ),
+      runGit("checkStaleSourceWorktrees", directory, ["worktree", "list", "--porcelain"], 10_000),
+    ]).pipe(
+      Effect.map(
+        ([status, commits, worktrees]) =>
+          status.stdout.trim() === "" &&
+          commits.stdout.trim() === "" &&
+          worktrees.stdout.split("\n").filter((line) => line.startsWith("worktree ")).length <= 1,
+      ),
+      Effect.orElseSucceed(() => false),
+    );
+
+  // The commit the newest session was handed. A prune still running when main
+  // moves must not remove the clone a later session uses, so choosing a commit
+  // and taking a clone out of the cache hold `selecting`.
+  let keep: string | undefined;
+  let prune: Fiber.Fiber<void> | undefined;
+  const selecting = yield* Semaphore.make(1);
+  const pruneSourceCache = Effect.fn("TriageService.pruneSourceCache")(function* () {
+    for (const entry of yield* fs.readDirectory(sourceDir)) {
+      if (entry === keep || !/^[0-9a-f]{7,40}$/.test(entry)) continue;
+      const directory = path.join(sourceDir, entry);
+      if (!(yield* fs.exists(path.join(directory, ".git")))) continue;
+      if (!(yield* isCleanClone(directory, entry))) continue;
+      // A rename, so the slow delete runs after the lock is released.
+      const removed = yield* Effect.gen(function* () {
+        if (entry === keep) return undefined;
+        yield* fs.makeDirectory(stagingDir, { recursive: true });
+        const trash = yield* fs.makeTempDirectory({ directory: stagingDir, prefix: "prune-" });
+        yield* fs.rename(directory, path.join(trash, entry));
+        return trash;
+      }).pipe(selecting.withPermits(1));
+      if (removed !== undefined) yield* fs.remove(removed, { recursive: true });
+    }
+  });
+
   // The playbook's own layout: one folder per commit under the source cache, so
   // the agent finds and reuses this clone instead of making another. The folder
   // appears only once the clone is complete.
@@ -154,6 +211,21 @@ const make = Effect.gen(function* () {
         serverVersion,
         reason: "the repository listed neither the release tag nor main.",
       } satisfies TriageSourceClone;
+    }
+    return yield* selectSource(source).pipe(selecting.withPermits(1));
+  });
+
+  const selectSource = Effect.fn("TriageService.selectSource")(function* (source: {
+    readonly ref: string;
+    readonly commit: string;
+  }) {
+    keep = source.commit;
+    // Checking and deleting each old clone takes seconds; the session need not wait.
+    if (prune === undefined || prune.pollUnsafe() !== undefined) {
+      prune = yield* pruneSourceCache().pipe(
+        Effect.ignoreCause({ log: true }),
+        Effect.forkIn(serviceScope),
+      );
     }
     const directory = path.join(sourceDir, source.commit);
     if (yield* fs.exists(directory)) {
@@ -211,7 +283,9 @@ const make = Effect.gen(function* () {
     },
   );
 
-  return TriageService.of({ prepare });
+  const drain = Effect.suspend(() => (prune === undefined ? Effect.void : Fiber.join(prune)));
+
+  return TriageService.of({ prepare, drain });
 });
 
 export const layer = Layer.effect(TriageService, make);

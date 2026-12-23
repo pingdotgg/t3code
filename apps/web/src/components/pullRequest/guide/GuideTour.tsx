@@ -1,9 +1,16 @@
 import type { EnvironmentId, PullRequestRef, PullRequestReviewGuide } from "@t3tools/contracts";
+import { T, Var } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
+import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings";
 import { createPullRequestDiffFileContentsLoader } from "~/lib/diffFileContents";
 import { isEditableFocused } from "~/lib/editableFocus";
+import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
+import { isInSideChatPane } from "~/lib/sideChatPane";
+import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { pullRequestEnvironment } from "~/state/pullRequests";
+import { primaryServerKeybindingsAtom } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
@@ -27,6 +34,7 @@ export function GuideTour({
   guide,
   banner,
   active,
+  getShortcutContext,
   commenting,
   onAsk,
   onFinish,
@@ -37,11 +45,13 @@ export function GuideTour({
   guide: PullRequestReviewGuide;
   banner: ReactNode;
   active: boolean;
+  getShortcutContext: () => ShortcutMatchContext;
   commenting: ExcerptCommenting | null;
   onAsk: ((stop: number, question: string) => void) | null;
   onFinish: (() => void) | null;
   onOpenFile: (path: string) => void;
 }) {
+  const view = useOwnerWindow();
   const key = guideProgressKey(guideRunKey(environmentId, reference), guide.headSha);
   const tour = useGuideProgress(key);
   const update = (change: (current: GuideProgress) => Partial<GuideProgress>) =>
@@ -70,9 +80,10 @@ export function GuideTour({
   const scrollRef = useRef<HTMLDivElement>(null);
   const railRef = useRef<HTMLElement>(null);
   const goTo = (next: number) => {
-    const focused = document.activeElement;
+    const focused = view.document.activeElement;
     if (scrollRef.current?.contains(focused) && !railRef.current?.contains(focused)) {
-      scrollRef.current.focus({ preventScroll: true });
+      // Keeps focus off the unmounting stop; it is not navigation, so no workspace ring.
+      scrollRef.current.focus({ preventScroll: true, focusVisible: false });
     }
     update((current) => ({
       position: next,
@@ -84,11 +95,23 @@ export function GuideTour({
   const step = (delta: 1 | -1) => goTo(stepTourPosition(position, delta, stopCount));
 
   const stepFromKey = useEffectEvent((event: KeyboardEvent) => {
-    if (event.defaultPrevented || event.isComposing || isCommandPaletteOpen()) return;
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+    if (isCommandPaletteOpen(view)) return;
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-    const key = event.key.toLowerCase();
+    // A configured shortcut on this key keeps it: only the typed letter counts then.
+    const bound =
+      resolveShortcutCommand(event, appAtomRegistry.get(primaryServerKeybindingsAtom), {
+        readContext: getShortcutContext,
+      }) !== null;
+    const key = bound ? event.key.toLowerCase() : surfaceShortcutKey(event);
     if (key !== "j" && key !== "k") return;
-    if (isEditableFocused(event.target)) return;
+    if (isEditableFocused(event.target) || isInSideChatPane(event.target)) return;
+    const floatingLayer = isElementOfAnyWindow(event.target)
+      ? event.target.closest(
+          '[role="dialog"], [role="alertdialog"], [aria-modal="true"], [role="menu"], [role="combobox"], [data-slot$="popup"]',
+        )
+      : null;
+    if (floatingLayer !== null && !floatingLayer.contains(scrollRef.current)) return;
     event.preventDefault();
     step(key === "j" ? 1 : -1);
   });
@@ -96,14 +119,15 @@ export function GuideTour({
   useEffect(() => {
     if (!active) return;
     const onKeyDown = (event: KeyboardEvent) => stepFromKey(event);
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [active]);
+    view.document.addEventListener("keydown", onKeyDown);
+    return () => view.document.removeEventListener("keydown", onKeyDown);
+  }, [active, view]);
 
   return (
     <div
       ref={scrollRef}
       tabIndex={-1}
+      data-workspace-focus-default
       aria-keyshortcuts="J K"
       className="@container/guide h-full overflow-y-auto scrollbar-gutter-both outline-none"
     >
@@ -115,11 +139,15 @@ export function GuideTour({
           {banner}
           {diff.error !== null ? (
             <p className="text-xs text-muted-foreground">
-              The diff could not be loaded, so excerpts are missing: {diff.error}
+              <T>
+                The diff could not be loaded, so excerpts are missing: <Var>{diff.error}</Var>
+              </T>
             </p>
           ) : null}
           {stop === null ? (
-            <p className="text-sm text-muted-foreground">This change has no files to tour.</p>
+            <p className="text-sm text-muted-foreground">
+              <T>This change has no files to tour.</T>
+            </p>
           ) : (
             <GuideStop
               key={position}

@@ -67,11 +67,6 @@ describe("createGitDiffFileContentsLoader", () => {
 
   it.each([
     {
-      name: "end before the patch's hunk",
-      oldLines: originalLines.slice(0, 30),
-      newLines: changedLines.slice(0, 30),
-    },
-    {
       name: "have unchanged tails that no longer match between sides",
       oldLines: originalLines,
       newLines: [...changedLines, "line 41 appended"],
@@ -80,6 +75,11 @@ describe("createGitDiffFileContentsLoader", () => {
       name: "changed hunk lines without moving them",
       oldLines: originalLines,
       newLines: changedLines.map((line, index) => (index === 30 ? "edited since" : line)),
+    },
+    {
+      name: "only differ in a non-breaking space",
+      oldLines: originalLines,
+      newLines: changedLines.map((line, index) => (index === 30 ? "line\u00a031" : line)),
     },
   ])("rejects contents that $name", async ({ oldLines, newLines }) => {
     const loader = loaderReturning(toContents(oldLines), toContents(newLines));

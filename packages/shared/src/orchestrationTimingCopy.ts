@@ -1,0 +1,42 @@
+import { mSource, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
+
+const tenthFormats = new Map<string | undefined, Intl.NumberFormat>();
+
+/** `locale` is the app's formatting locale; `undefined` follows the host's, like `Intl`. */
+export function formatLiveDuration(
+  elapsedMs: number,
+  resolve: M = mSource,
+  locale: string | undefined,
+): string {
+  if (elapsedMs >= 10_000) return formatDuration(elapsedMs, resolve);
+  const tenths = Number.isFinite(elapsedMs) ? Math.max(0, Math.floor(elapsedMs / 100)) : 0;
+  let format = tenthFormats.get(locale);
+  if (!format) {
+    format = new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    tenthFormats.set(locale, format);
+  }
+  return resolve(msg`${{ seconds: format.format(tenths / 10) }}s`);
+}
+
+/** @public */
+export function formatDuration(durationMs: number, resolve: M = mSource): string {
+  if (!Number.isFinite(durationMs) || durationMs < 0) return resolve(msg`${{ ms: 0 }}ms`);
+  if (durationMs < 1_000) {
+    return resolve(msg`${{ ms: Math.max(1, Math.round(durationMs)) }}ms`);
+  }
+  if (durationMs < 10_000) {
+    return resolve(msg`${{ seconds: Math.round(durationMs / 100) / 10 }}s`);
+  }
+  const totalSeconds = Math.round(durationMs / 1_000);
+  // Choose the unit after rounding so 59.5 seconds never renders as "60s".
+  if (totalSeconds < 60) return resolve(msg`${{ seconds: totalSeconds }}s`);
+  const hours = Math.floor(totalSeconds / 3_600);
+  const minutes = Math.floor((totalSeconds % 3_600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours === 0) return resolve(msg`${{ minutes }}m ${{ seconds }}s`);
+  if (minutes > 0) {
+    return resolve(msg`${{ hours }}h ${{ minutes }}m ${{ seconds }}s`);
+  }
+  return seconds > 0 ? resolve(msg`${{ hours }}h ${{ seconds }}s`) : resolve(msg`${{ hours }}h`);
+}

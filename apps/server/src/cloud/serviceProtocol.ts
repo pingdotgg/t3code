@@ -23,6 +23,9 @@ export const SERVICE_STOP_MARKER_FILE = ".service-stopping";
 export const SERVICE_RESTART_PENDING_FILE = ".restart-pending";
 /** Held by a Windows launcher while it runs: Task Scheduler tracks only the task's console host. */
 export const SERVICE_LAUNCHER_LOCK_FILE = "service-launcher.lock";
+/** Held by a launcher while it has, or is about to start, a server: an SSH launch waits for that
+    server instead of starting its own. Released while the launcher idles. */
+export const SERVICE_SERVING_LOCK_FILE = "service-serving.lock";
 
 const unquoteSystemdValue = (raw: string) =>
   (raw.startsWith('"') && raw.endsWith('"')
@@ -39,6 +42,16 @@ const unquoteWindowsArgument = (raw: string) =>
 /** Whether Task Scheduler's copy of a task is disabled as a whole, not one of its triggers. */
 export const serviceTaskIsDisabled = (taskXml: string): boolean =>
   /<Settings>[\s\S]*?<\/Settings>/.exec(taskXml)?.[0].includes("<Enabled>false</Enabled>") === true;
+
+/** schtasks reads undeclared XML in the ANSI code page, but UTF-16LE with a BOM as written. */
+export const encodeServiceTask = (taskXml: string): Uint8Array =>
+  Buffer.from(`\uFEFF${taskXml}`, "utf16le");
+
+/** A unit file's text: UTF-16LE task files have a BOM, other units (and older tasks) are UTF-8. */
+export const decodeServiceUnit = (bytes: Uint8Array): string =>
+  bytes[0] === 0xff && bytes[1] === 0xfe
+    ? Buffer.from(bytes.buffer, bytes.byteOffset + 2, bytes.byteLength - 2).toString("utf16le")
+    : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("utf8");
 
 /** A task as Task Scheduler should hold it while its service must stay stopped. */
 export const disabledServiceTask = (taskXml: string): string =>
@@ -117,6 +130,9 @@ export interface ServiceLauncherContext {
   readonly protocol: SupportedLauncherProtocol;
   readonly childVersion: string;
   readonly update?: ServiceUpdateRecord;
+  /** The launcher restarts its trial deadline on `migrating`. Absent means unknown: the first
+      nightlies that do so, from 0.1.18-nightly.20261219.6465 on, do not say it. */
+  readonly waitsForMigrations?: boolean;
 }
 
 export type ServiceLauncherChildMessage =
@@ -127,6 +143,11 @@ export type ServiceLauncherChildMessage =
     }
   | {
       readonly type: "prepared";
+      readonly updateId: string;
+    }
+  | {
+      /** The trial is still running migrations. Launchers that predate it ignore it. */
+      readonly type: "migrating";
       readonly updateId: string;
     };
 
@@ -230,7 +251,7 @@ export function compareExactServiceVersions(left: string, right: string): number
   return 0;
 }
 
-export function decodeServiceState(value: unknown): ServiceState | undefined {
+function decodeServiceState(value: unknown): ServiceState | undefined {
   if (!isRecord(value)) return undefined;
   const update = value.update === undefined ? undefined : decodeServiceUpdate(value.update);
   if (
@@ -281,10 +302,18 @@ export function parseLegacyServiceState(value: string) {
   }
 }
 
-export function serviceStateHasPendingUpdate(value: string): boolean {
+export function serviceStateHasPendingUpdate(
+  value: string,
+  protocol?: SupportedLauncherProtocol,
+): boolean {
   try {
     const parsed: unknown = JSON.parse(value);
-    return isRecord(parsed) && isRecord(parsed.update) && parsed.update.status === "pending";
+    return (
+      isRecord(parsed) &&
+      (protocol === undefined || parsed.protocol === protocol) &&
+      isRecord(parsed.update) &&
+      parsed.update.status === "pending"
+    );
   } catch {
     return false;
   }
@@ -333,6 +362,7 @@ export function decodeServiceLauncherContext(value: string): ServiceLauncherCont
     protocol: parsed.protocol,
     childVersion: parsed.childVersion,
     ...(update === undefined ? {} : { update }),
+    ...(parsed.waitsForMigrations === true ? { waitsForMigrations: true } : {}),
   };
 }
 
@@ -347,7 +377,8 @@ export function decodeServiceLauncherChildMessage(
   ) {
     return { type: value.type, targetVersion: value.targetVersion, dbPath: value.dbPath };
   }
-  return value.type === "prepared" && typeof value.updateId === "string"
+  return (value.type === "prepared" || value.type === "migrating") &&
+    typeof value.updateId === "string"
     ? { type: value.type, updateId: value.updateId }
     : undefined;
 }

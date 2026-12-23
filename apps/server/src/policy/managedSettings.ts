@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
+import * as SchemaAST from "effect/SchemaAST";
 
 import { mapSettingsSecrets } from "../settingsSecrets.ts";
 
@@ -20,12 +21,18 @@ const decodeSettingsExit = Schema.decodeUnknownExit(ServerSettings);
 const PROJECT_OVERRIDE_KEYS: ReadonlySet<string> = new Set(
   Object.keys(ProjectSettingsOverrides.fields),
 );
-/** Per-project stores; admins lock the top-level key and the lock reaches every project. */
+/**
+ * Per-project stores; admins lock the top-level key and the lock reaches every project. The
+ * telemetry level is each user's choice: a policy can turn telemetry off with `telemetry: false`
+ * and can never raise it.
+ */
 const UNMANAGEABLE_KEYS: ReadonlySet<string> = new Set([
   "projectSettingsOverrides",
   "projectAgentBrowserAccessOverrides",
   "projectAutoPullOverrides",
   "projectScriptOverrides",
+  "telemetryTier",
+  "telemetryTierUpdatedAt",
 ]);
 
 /**
@@ -120,6 +127,24 @@ const matchesLock = (value: unknown, lock: unknown): boolean =>
       )
     : jsonEqual(value, lock);
 
+/**
+ * Whether `readBack` holds everything `written` does. It can hold more: the decoder fills the
+ * fields an object leaves out, such as one a later version added.
+ */
+const survivesRoundTrip = (written: unknown, readBack: unknown): boolean => {
+  if (Array.isArray(written) && Array.isArray(readBack)) {
+    return (
+      written.length === readBack.length &&
+      written.every((item, index) => survivesRoundTrip(item, readBack[index]))
+    );
+  }
+  return isRecord(written) && isRecord(readBack)
+    ? Object.entries(written).every(
+        ([key, child]) => child === undefined || survivesRoundTrip(child, readBack[key]),
+      )
+    : jsonEqual(written, readBack);
+};
+
 /** Whether `value` holds a key `existing` does not, at any depth. */
 const addsKeys = (existing: unknown, value: unknown): boolean =>
   isRecord(existing) &&
@@ -190,6 +215,8 @@ interface Entry {
 }
 
 interface Lock extends Entry {
+  /** The policy's value with the fields the decoder filled in, as a full write stores it. */
+  readonly value: unknown;
   /** The decoded form, which is what patches carry. */
   readonly decodedValue: unknown;
 }
@@ -241,6 +268,39 @@ const clampDefaultRuntimeModes = (
     },
   };
 };
+
+/**
+ * Every path a policy can manage, with its built-in default. Fields come from the schema, since
+ * optional ones have no default to find; keys from the default cover records.
+ */
+export function listManageableSettings() {
+  const builtIn = encodeSettings(DEFAULT_SERVER_SETTINGS);
+  const leaves = (
+    path: string,
+    value: unknown,
+    ast: SchemaAST.AST | undefined,
+  ): ReadonlyArray<readonly [string, unknown]> => {
+    const fields = new Map(
+      ast !== undefined && SchemaAST.isObjects(ast)
+        ? ast.propertySignatures.map(({ name, type }) => [String(name), type])
+        : [],
+    );
+    const children = isRecord(value) ? value : {};
+    const keys = new Set([...fields.keys(), ...Object.keys(children)]);
+    return keys.size > 0
+      ? [...keys].flatMap((key) => leaves(`${path}.${key}`, children[key], fields.get(key)))
+      : [[path, value]];
+  };
+  return Object.entries(ServerSettings.fields)
+    .filter(
+      ([key]) =>
+        !UNMANAGEABLE_KEYS.has(key) &&
+        !ENVIRONMENT_OVERRIDDEN_KEYS.has(key) &&
+        !DERIVED_FROM.has(key),
+    )
+    .flatMap(([key, field]) => leaves(key, getPath(builtIn, [key]), field.ast))
+    .toSorted(([left], [right]) => left.localeCompare(right));
+}
 
 /** Build the overlay for a policy's settings, or describe the first entry this build cannot apply. */
 export function makeManagedSettings(
@@ -300,7 +360,9 @@ export function makeManagedSettings(
   }
 
   // Apply every entry to the built-in defaults at once, and read each value back: a typo in a
-  // nested key or a value of the wrong type does not survive the round trip.
+  // nested key or a value of the wrong type does not survive the round trip. A field the policy
+  // leaves out of an object is not a failure, or each field a new version adds would stop the
+  // server for every policy written before it.
   const builtIn = encodeSettings(DEFAULT_SERVER_SETTINGS);
   const all = [...defaults, ...locks];
   // A user's stored null would leave a nested lock building a partial object, so lock the whole
@@ -329,7 +391,9 @@ export function makeManagedSettings(
     return { _tag: "Invalid", reason: "a managed setting has a value of the wrong type" };
   }
   const roundTrip = encodeSettings(decoded.value);
-  const lost = all.find((entry) => !jsonEqual(getPath(roundTrip, entry.segments), entry.value));
+  const lost = all.find(
+    (entry) => !survivesRoundTrip(entry.value, getPath(roundTrip, entry.segments)),
+  );
   if (lost !== undefined) {
     return {
       _tag: "Invalid",
@@ -379,6 +443,7 @@ export function makeManagedSettings(
   );
   const lockEntries: ReadonlyArray<Lock> = locks.map((entry) => ({
     ...entry,
+    value: getPath(roundTrip, entry.segments),
     decodedValue: getPath(decoded.value, entry.segments),
   }));
   const lockedPaths = locks.map((entry) => entry.path);

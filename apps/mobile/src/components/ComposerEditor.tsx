@@ -1,18 +1,33 @@
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { providerSkillHasFile } from "@t3tools/client-runtime/providerSkills";
+import {
+  pastedSecretReferenceFiles,
+  secretRequestPrivacyNote,
+} from "@t3tools/client-runtime/secret-request";
 import * as Dialog from "./ui/Dialog";
 import { ComposerContextId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { useMessages, T, useGT, plural, part } from "gt-react-native";
 import { useEffect, useState } from "react";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { resolveComposerChipRange } from "@t3tools/shared/composerInlineTokens";
+import {
+  collectAssistantCitations,
+  serializeAssistantCitation,
+  withAssistantCitationComment,
+} from "@t3tools/shared/assistantCitations";
+import { AssistantCitationSheet } from "./AssistantCitationSheet";
 import { ComposerEditor as NativeComposerEditor } from "../native/T3ComposerEditor";
 import type { ComposerEditorProps as NativeComposerEditorProps } from "../native/T3ComposerEditor";
 import {
   appendComposerDraftAttachments,
   composerContextImportsAtom,
   createComposerDraftContextHistory,
+  cutComposerDraftImageIds,
   getComposerDraftAfterSelection,
   getComposerDraftSnapshot,
   insertComposerDraftContext,
@@ -26,20 +41,24 @@ import {
 import { importComposerContextClipboard } from "../lib/composerContextClipboard";
 import { startComposerDraftOperation } from "../state/composerDraftOperations";
 import { appAtomRegistry } from "../state/atom-registry";
+import { queuedEditAttachmentIds } from "../state/queued-run-edit";
 import { enrichedModelDetails, enrichedModelReference } from "../lib/enrichedLinkPresentation";
 import { useModelMentions } from "../state/model-mentions";
 import { mobilePreferencesAtom } from "../state/preferences";
-import { useOpenLinkedThread } from "../features/threads/useOpenLinkedThread";
+import { useOpenThreadLink } from "../features/threads/useOpenThreadLink";
 import { useLinkedEnvironments } from "../state/peerLinks";
 import { ComposerContextSheet } from "./ComposerContextSheet";
 import { AppText as Text } from "./ui/AppText";
 import {
+  assistantCitationDraftWithinLimit,
   composerDocumentAttachment,
   composerMentionPath,
   type ComposerDocumentAttachment,
 } from "../lib/composerContext";
 
 export type ComposerEditorProps = NativeComposerEditorProps & {
+  readonly acceptPendingContextPaste?: boolean;
+  readonly onContextPasteStart?: () => (success: boolean) => void;
   readonly draftKey?: string | null;
   readonly hidden?: boolean;
   readonly environmentId?: EnvironmentId;
@@ -50,6 +69,8 @@ export type ComposerEditorProps = NativeComposerEditorProps & {
 };
 
 export function ComposerEditor({
+  acceptPendingContextPaste,
+  onContextPasteStart,
   draftKey,
   hidden,
   environmentId,
@@ -59,6 +80,8 @@ export function ComposerEditor({
   onInertChipPress,
   ...props
 }: ComposerEditorProps) {
+  const m = useMessages();
+  const gt = useGT();
   const draft = useComposerDraft(draftKey ?? null);
   const readResetGeneration = useComposerDraftResetGeneration(draftKey ?? null);
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
@@ -76,12 +99,17 @@ export function ComposerEditor({
     props.onChangeText(text);
     if (draftKey) {
       setComposerDraftContext(draftKey, restored.context);
-      appendComposerDraftAttachments(draftKey, restored.attachments, { allowOverflow: true });
+      appendComposerDraftAttachments(draftKey, restored.attachments, { restore: true });
     }
   };
-  const [selected, setSelected] = useState<{ source: string; start: number; end: number } | null>(
-    null,
-  );
+  const [opened, setOpened] = useState<{
+    source: string;
+    start: number;
+    end: number;
+    original: string;
+    generation: number;
+  } | null>(null);
+  const selected = opened && opened.generation === readResetGeneration() ? opened : null;
   const linkedEnvironments = useLinkedEnvironments(environmentId ?? null);
   const models = useModelMentions(environmentId ?? draft.project?.environmentId, props.value);
   const contextImports = useAtomValue(composerContextImportsAtom);
@@ -92,16 +120,18 @@ export function ComposerEditor({
     if (
       !draftKey ||
       appAtomRegistry.get(composerContextImportsAtom)[draftKey] ||
-      props.readOnly ||
+      (props.readOnly && !acceptPendingContextPaste) ||
       props.editable === false
     )
       return;
     const insertion = { text: clipboard.value, ...clipboard.selection };
     const operation = startComposerDraftOperation(draftKey);
     const { signal } = operation;
+    const finishPaste = onContextPasteStart?.();
     setComposerContextImporting(draftKey, true);
     const settled = await settlePromise(async () => {
       const retained = getComposerDraftAfterSelection(draftKey, insertion);
+      const cutImageIds = cutComposerDraftImageIds(retained, environmentId);
       const result = await importComposerContextClipboard(
         clipboard,
         retained.attachments.length,
@@ -109,41 +139,62 @@ export function ComposerEditor({
         retained.context?.records.length ?? 0,
         environmentId,
         linkedEnvironments,
+        new Set([...queuedEditAttachmentIds(draftKey), ...cutImageIds.keys()]),
       );
-      if (signal.aborted) return;
+      if (signal.aborted) return false;
       if (!result) {
         insertComposerDraftText(draftKey, clipboard.text, insertion);
-        return;
+        return true;
       }
-      if (!insertComposerDraftContext(draftKey, result, insertion)) {
+      const records = result.context.records.map((record) => {
+        const reused = "attachmentId" in record ? cutImageIds.get(record.attachmentId) : undefined;
+        return reused ? { ...record, attachmentId: reused } : record;
+      });
+      if (
+        !insertComposerDraftContext(
+          draftKey,
+          { ...result, context: { ...result.context, records } },
+          insertion,
+        )
+      ) {
         Dialog.alert(
-          "Could not paste context",
-          "Remove some attachments or context items from the draft, then paste again.",
+          gt`Could not paste context`,
+          gt`Remove some attachments or context items from the draft, then paste again.`,
         );
-        return;
+        return false;
       }
       const warnings: string[] = [];
       if (result.failures.length > 0)
         warnings.push(
-          "Some attachments could not be copied. Reconnect to the source environment and copy them again.",
+          gt`Some attachments could not be copied. Reconnect to the source environment and copy them again.`,
         );
       if (result.skippedThreads.length > 0)
         warnings.push(
-          `${result.skippedThreads.map((title) => `"${title}"`).join(", ")} ${result.skippedThreads.length === 1 ? "is" : "are"} on another machine.`,
+          gt`${plural(
+            { count: result.skippedThreads.length },
+            {
+              one: part`${{ titles: result.skippedThreads.map((title) => `"${title}"`).join(", ") }} is on another machine.`,
+              other: part`${{ titles: result.skippedThreads.map((title) => `"${title}"`).join(", ") }} are on another machine.`,
+            },
+          )}`,
         );
       if (warnings.length > 0)
         Dialog.alert(
-          "Some context is unavailable",
-          [...warnings, "Those references are marked unavailable."].join("\n\n"),
+          gt`Some context is unavailable`,
+          [...warnings, gt`Those references are marked unavailable.`].join("\n\n"),
         );
+      return warnings.length === 0;
     });
     operation.finish();
     setComposerContextImporting(draftKey, false);
+    finishPaste?.(!signal.aborted && AsyncResult.isSuccess(settled) && settled.value);
     if (AsyncResult.isFailure(settled) && !signal.aborted) {
       const error = squashAtomCommandFailure(settled);
       Dialog.alert(
-        "Could not paste context",
-        error instanceof Error ? error.message : "Try copying again.",
+        gt`Could not paste context`,
+        error instanceof Error
+          ? (errorDisplayMessage(error, m) ?? error.message)
+          : gt`Try copying again.`,
       );
     }
   };
@@ -165,17 +216,70 @@ export function ComposerEditor({
           }),
         })
       : "";
-  const openLinkedThread = useOpenLinkedThread();
+  const openThreadLink = useOpenThreadLink(environmentId ?? null);
   const selectedReference = selected
     ? collectComposerContextReferences(selected.source)[0]
+    : undefined;
+  const selectedCitation = selected
+    ? collectAssistantCitations(selected.source)[0]?.citation
     : undefined;
   const selectedSkillName = selected?.source.match(/^\p{Sc}(.+)$/u)?.[1];
   const selectedSkill = selectedSkillName
     ? props.skills?.find((skill) => skill.name === selectedSkillName)
     : undefined;
+  const selectedSkillPath =
+    selectedSkill?.path && providerSkillHasFile({ path: selectedSkill.path })
+      ? selectedSkill.path
+      : undefined;
   const record = draft.context?.records.find(
     (entry) => entry.contextId === selectedReference?.contextId,
   );
+  const liveRange = () => {
+    if (!selected || selected.generation !== readResetGeneration()) return null;
+    const current = draftKey ? getComposerDraftSnapshot(draftKey).text : props.value;
+    return resolveComposerChipRange(selected.original, current, selected);
+  };
+  const removeSelected =
+    props.readOnly || props.editable === false
+      ? undefined
+      : () => {
+          const range = liveRange();
+          if (range) {
+            changeText(range.current.slice(0, range.start) + range.current.slice(range.end));
+            props.onSelectionChange?.({ start: range.start, end: range.start });
+          }
+          setOpened(null);
+        };
+  const draftWithComment = (comment: string) => {
+    const range = liveRange();
+    if (!range || !selectedCitation) return null;
+    const next = serializeAssistantCitation(
+      withAssistantCitationComment(selectedCitation, comment),
+    );
+    const hasTrailingSpace = range.current[range.end] === " ";
+    return {
+      text: range.current.slice(0, range.start) + next + range.current.slice(range.end),
+      cursor: range.start + next.length + (hasTrailingSpace ? 1 : 0),
+    };
+  };
+  const commentSelectedCitation =
+    props.readOnly || props.editable === false || !selectedCitation
+      ? undefined
+      : (comment: string) => {
+          const updated = draftWithComment(comment);
+          if (!updated) return;
+          const { text, cursor } = updated;
+          if (!assistantCitationDraftWithinLimit(text)) {
+            Dialog.alert(
+              gt`Could not update quote`,
+              gt`This comment would make the message too long to send. Shorten the comment or draft.`,
+            );
+            return;
+          }
+          if (draftKey)
+            rememberComposerDraftSelection(draftKey, text, { start: cursor, end: cursor });
+          changeText(text);
+        };
   return (
     <>
       {/* Reset revision history with the recreated iOS view without aborting context imports. */}
@@ -201,6 +305,11 @@ export function ComposerEditor({
             onOpenMention(path);
             return;
           }
+          const [secret] = pastedSecretReferenceFiles(selection.source);
+          if (secret) {
+            Dialog.alert(secret.name, secretRequestPrivacyNote({ delivery: "file" }, m));
+            return;
+          }
           const model = enrichedModelReference(selection.source, models);
           if (model) {
             Dialog.alert(model.label, enrichedModelDetails(model));
@@ -211,7 +320,7 @@ export function ComposerEditor({
             onOpenAttachment(document);
             return;
           }
-          setSelected(selection);
+          setOpened({ ...selection, original: props.value, generation: readResetGeneration() });
         }}
         onSelectionChange={(selection) => {
           if (draftKey)
@@ -224,12 +333,33 @@ export function ComposerEditor({
         }}
       />
       {importing ? (
-        <Text className="py-2 text-xs text-foreground-muted">Copying context…</Text>
+        <Text className="py-2 text-xs text-foreground-muted">
+          <T>Copying context…</T>
+        </Text>
+      ) : null}
+      {selectedCitation ? (
+        <AssistantCitationSheet
+          citation={selectedCitation}
+          onClose={() => setOpened(null)}
+          onRemove={removeSelected}
+          onCommentChange={commentSelectedCitation}
+          canChangeComment={
+            commentSelectedCitation
+              ? (comment) => {
+                  const updated = draftWithComment(comment);
+                  return !updated || assistantCitationDraftWithinLimit(updated.text);
+                }
+              : undefined
+          }
+        />
       ) : null}
       {selected && (selectedReference || selectedSkill) ? (
         <ComposerContextSheet
           label={
-            selectedReference?.label ?? selectedSkill?.displayName ?? selectedSkill?.name ?? "Skill"
+            selectedReference?.label ??
+            selectedSkill?.displayName ??
+            selectedSkill?.name ??
+            gt({ context: "agent skill" })`Skill`
           }
           record={
             record ??
@@ -244,39 +374,24 @@ export function ComposerEditor({
               : undefined)
           }
           {...(selectedSkill?.description ? { skillDescription: selectedSkill.description } : {})}
-          {...(selectedSkill?.path && onOpenMention
+          {...(selectedSkillPath && onOpenMention
             ? {
                 onOpenSkill: () => {
-                  setSelected(null);
-                  onOpenMention(selectedSkill.path!);
+                  setOpened(null);
+                  onOpenMention(selectedSkillPath);
                 },
               }
             : {})}
           onOpenThread={(thread) => {
-            setSelected(null);
-            openLinkedThread({
-              environmentId: String(thread.environmentId),
-              threadId: String(thread.threadId),
-            });
+            setOpened(null);
+            openThreadLink(thread);
           }}
           environmentId={environmentId ?? draft.project?.environmentId}
           projectId={draft.project?.projectId}
           records={draft.context?.records}
           attachments={draft.attachments}
-          onClose={() => setSelected(null)}
-          onRemove={
-            props.readOnly || props.editable === false
-              ? undefined
-              : () => {
-                  if (props.value.slice(selected.start, selected.end) === selected.source) {
-                    changeText(
-                      props.value.slice(0, selected.start) + props.value.slice(selected.end),
-                    );
-                    props.onSelectionChange?.({ start: selected.start, end: selected.start });
-                  }
-                  setSelected(null);
-                }
-          }
+          onClose={() => setOpened(null)}
+          onRemove={removeSelected}
         />
       ) : null}
     </>

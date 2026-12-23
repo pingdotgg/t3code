@@ -1,9 +1,10 @@
 import { removeAgentCredits } from "@t3tools/source-control-core/server/mergeMessage";
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { SourceControlProviderKind, VcsProcessExitError } from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Schema from "effect/Schema";
 import type {
   PullRequestActor,
   PullRequestCapabilities,
@@ -47,6 +48,7 @@ const CAPABILITIES: PullRequestCapabilities = {
   reviewers: { request: true, listCandidates: true, searchCandidates: true },
   labels: true,
   edit: { changeRequest: true, comment: true, maintainerEdits: true },
+  withheldFileDiff: true,
 };
 
 const UNAVAILABLE_REQUIREMENT = {
@@ -70,7 +72,7 @@ const MERGE_ACTIONS: ReadonlySet<string> = new Set([
 ]);
 
 /** Authors may close/reopen/change draft state regardless of role; REST omits authorship. */
-export function gitLabViewerPermissions(input: {
+function gitLabViewerPermissions(input: {
   readonly viewerCanMerge: boolean;
   readonly viewerCanEditMaintainerEdits?: boolean | undefined;
   readonly viewerCanDeleteBranch?: boolean;
@@ -104,6 +106,8 @@ const READ_CACHE_CAPACITY = 256;
 /** A host's GitLab version only changes on upgrade. */
 const GRAPHQL_LIST_SUPPORT_TTL = Duration.hours(1);
 
+const isVcsProcessExitError = Schema.is(VcsProcessExitError);
+
 function gitLabProviderFailure(
   error: GitLabPullRequestCli.GitLabPullRequestCliError,
 ): PullRequestProviderFailure {
@@ -111,6 +115,13 @@ function gitLabProviderFailure(
   if (error._tag === "GitLabCliAuthenticationError") return { reason: "unauthenticated" };
   if (error._tag === "GitLabCliRateLimitError") return { reason: "rate-limited" };
   if (error._tag === "GitLabMergeRequestNotFoundError") return { reason: "not-found" };
+  if (
+    error._tag === "GitLabCliCommandError" &&
+    isVcsProcessExitError(error.cause) &&
+    error.cause.failureKind === "not-found"
+  ) {
+    return { reason: "not-found" };
+  }
   return { reason: "failed" };
 }
 
@@ -183,6 +194,34 @@ export const make = Effect.gen(function* () {
     readonly number: number;
   }) => Cache.get(mergeRequestDetails, detailKey(input));
 
+  const forgetChangeRequestReads = (scope?: {
+    readonly repository: string;
+    readonly number?: number;
+    readonly host?: string;
+  }) =>
+    Cache.keys(mergeRequestDetails).pipe(
+      Effect.flatMap((keys) =>
+        Effect.forEach(
+          Array.from(keys).filter((key) => {
+            if (scope === undefined) return true;
+            const [, repository, number, host] = JSON.parse(key) as [
+              string,
+              string,
+              number,
+              string,
+            ];
+            return (
+              repository.toLowerCase() === scope.repository.toLowerCase() &&
+              (scope.number === undefined || number === scope.number) &&
+              (scope.host === undefined || host.toLowerCase() === scope.host.toLowerCase())
+            );
+          }),
+          (key) => Cache.invalidate(mergeRequestDetails, key),
+          { discard: true },
+        ),
+      ),
+    );
+
   // Dropped on both sides, as the service does with its own reads: a read that starts while the
   // write is in flight must not outlive it.
   const writing =
@@ -199,7 +238,7 @@ export const make = Effect.gen(function* () {
       write: (input: I) => Effect.Effect<A, E>,
     ) =>
     (input: I): Effect.Effect<A, E> => {
-      const invalidate = Cache.invalidate(mergeRequestDetails, detailKey(input));
+      const invalidate = forgetChangeRequestReads(input);
       return invalidate.pipe(Effect.andThen(write(input)), Effect.ensuring(invalidate));
     };
 
@@ -325,6 +364,17 @@ export const make = Effect.gen(function* () {
         Effect.mapError(fail("getChangeRequestChecks")),
       ),
 
+    getCheckLogs: (input) => cli.readCheckLogs(input).pipe(Effect.mapError(fail("getCheckLogs"))),
+
+    rerunChecks: (input) => {
+      const invalidate = forgetChangeRequestReads({ repository: input.repository });
+      return invalidate.pipe(
+        Effect.andThen(cli.rerunChecks(input)),
+        Effect.ensuring(invalidate),
+        Effect.mapError(fail("rerunChecks")),
+      );
+    },
+
     // Merge settings only affect the detail panel's actions.
     getChangeRequestPreview: (input) =>
       cli
@@ -380,6 +430,11 @@ export const make = Effect.gen(function* () {
         })),
       ),
 
+    getChangeRequestWatchFingerprint: (input) =>
+      cli
+        .getMergeRequestWatchFingerprint(input)
+        .pipe(Effect.mapError(fail("getChangeRequestWatchFingerprint"))),
+
     getChangeRequestActivity: (input) =>
       Effect.all(
         [
@@ -396,12 +451,15 @@ export const make = Effect.gen(function* () {
             reactionsByNoteId: new Map<string, ReadonlyArray<PullRequestReaction>>(),
             editedAtByNoteId: new Map<string, string>(),
             botLogins: new Set<string>(),
+            approvers: new Map<string, PullRequestActor>(),
+            approvalHeadSha: null,
           }),
           // Fresh, not the cached detail: refs from before a push would mark every thread outdated.
           recoverRead(
             cli.getMergeRequestDetail({ ...input, downstreamChecks: false }).pipe(
               Effect.map((mergeRequest) => ({
                 url: mergeRequest.url,
+                headSha: mergeRequest.headSha ?? mergeRequest.diffRefs?.headSha,
                 diffRefs: mergeRequest.diffRefs,
               })),
             ),
@@ -414,6 +472,21 @@ export const make = Effect.gen(function* () {
         Effect.map(
           ([notes, commits, discussions, awards, detail]): ProviderChangeRequestActivity => {
             const noteUrl = (id: string) => (detail === null ? null : `${detail.url}#note_${id}`);
+            // GitLab returns commits newest first and decodeCommitsJson reverses them.
+            const sameHead =
+              awards.approvalHeadSha !== null &&
+              awards.approvalHeadSha === commits.at(-1)?.oid &&
+              (detail?.headSha === undefined || detail.headSha === awards.approvalHeadSha);
+            // Notes arrive oldest first. Only the last verdict can match a current approver,
+            // and a truncated history may be missing that verdict.
+            const latestByApprover = new Map<string, string>();
+            if (sameHead && !notes.truncated) {
+              for (const note of notes.comments) {
+                if (note.kind !== "review" || !note.author) continue;
+                const login = note.author.login.toLowerCase();
+                if (awards.approvers.has(login)) latestByApprover.set(login, note.id);
+              }
+            }
             const findingIds = new Set(discussions.overviewFindingIds);
             const edited = (id: string) => {
               const editedAt = awards.editedAtByNoteId.get(id);
@@ -433,8 +506,18 @@ export const make = Effect.gen(function* () {
             });
             return {
               reactions: awards.reactions,
+              ...(sameHead && notes.truncated && awards.approvers.size > 0
+                ? { currentApprovers: [...awards.approvers.values()] }
+                : {}),
               comments: notes.comments.map((comment) => ({
                 ...comment,
+                ...(comment.reviewState === "APPROVED"
+                  ? {
+                      approvalConfirmed:
+                        comment.author !== null &&
+                        latestByApprover.get(comment.author.login.toLowerCase()) === comment.id,
+                    }
+                  : {}),
                 ...(findingIds.has(comment.id) ? { kind: "review-comment" as const } : {}),
                 ...edited(comment.id),
                 author: withBotFlag(comment.author),
@@ -471,27 +554,12 @@ export const make = Effect.gen(function* () {
     // Straight from the host, never the shared read: this is what a write is refused or let
     // through on, and access granted or withdrawn within the minute must count.
     getViewerPermissions: (input) =>
-      cli
-        .getMergeRequestDetail({ ...input, downstreamChecks: false })
-        .pipe(Effect.mapError(fail("getViewerPermissions")), Effect.map(gitLabViewerPermissions)),
-
-    forgetChangeRequestReads: (scope) =>
-      Cache.keys(mergeRequestDetails).pipe(
-        Effect.flatMap((keys) =>
-          Effect.forEach(
-            Array.from(keys).filter((key) => {
-              if (scope === undefined) return true;
-              const [, repository, number] = JSON.parse(key) as [string, string, number];
-              return (
-                repository.toLowerCase() === scope.repository.toLowerCase() &&
-                (scope.number === undefined || number === scope.number)
-              );
-            }),
-            (key) => Cache.invalidate(mergeRequestDetails, key),
-            { discard: true },
-          ),
-        ),
+      cli.getMergeRequestDetail({ ...input, downstreamChecks: false }).pipe(
+        Effect.mapError(fail("getViewerPermissions")),
+        Effect.map((detail) => ({ ...gitLabViewerPermissions(detail), headSha: detail.headSha })),
       ),
+
+    forgetChangeRequestReads,
 
     getDiff: (input) => cli.getMergeRequestDiff(input).pipe(Effect.mapError(fail("getDiff"))),
 
@@ -593,6 +661,9 @@ export const make = Effect.gen(function* () {
           action: input.action,
           ...(input.mergeMethod === undefined ? {} : { mergeMethod: input.mergeMethod }),
           ...(input.removeAgentCreditsOnMerge === true ? { removeAgentCreditsOnMerge: true } : {}),
+          ...(input.expectedHeadSha === undefined
+            ? {}
+            : { expectedHeadSha: input.expectedHeadSha }),
         })
         .pipe(Effect.mapError(fail("runAction"))),
     ),

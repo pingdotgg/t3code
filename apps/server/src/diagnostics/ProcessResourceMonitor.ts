@@ -41,6 +41,7 @@ export const make = Effect.fn("makeProcessResourceMonitor")(function* () {
             pid: entry.identity.pid,
             ppid: entry.ppid,
             command: entry.command || entry.name || "unknown",
+            name: entry.command || entry.name || "unknown",
             depth: entry.depth,
             isServerRoot: entry.category === "server",
             firstSeenAt: entry.firstSeenAt,
@@ -78,6 +79,7 @@ export const make = Effect.fn("makeProcessResourceMonitor")(function* () {
               message,
             })),
           ),
+          ...(history.incremental === true ? { incremental: true } : {}),
         };
       }),
     );
