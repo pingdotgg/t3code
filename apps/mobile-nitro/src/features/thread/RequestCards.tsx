@@ -56,13 +56,13 @@ const NO_LONGER_AVAILABLE = msg(
 
 export function Card(props: {
   readonly children: React.ReactNode;
-  /** Gives up height when its parent has a limit; its own scroller takes the loss. */
-  readonly shrinks?: boolean;
+  /** A limit for a card with a scroller of its own, which takes the loss. */
+  readonly maxHeight?: number;
 }) {
   const theme = useTheme();
   return (
     <View
-      layout={{ gap: 10, padding: 16, borderWidth: 1, ...(props.shrinks ? { flexShrink: 1 } : {}) }}
+      layout={{ gap: 10, padding: 16, borderWidth: 1, maxHeight: props.maxHeight }}
       style={{ background: theme.cardAlt, cornerRadius: 20, borderColor: theme.border }}
     >
       {props.children}
@@ -184,9 +184,9 @@ export function PendingApprovalCard(props: {
   readonly approval: ThreadPendingApproval;
   readonly canOperate: boolean;
   /**
-   * For a card whose height its parent limits: the request scrolls inside the card, and the
-   * warning and the answers stay below it, with decline and approve side by side and the other
-   * answers in a menu.
+   * For a card in a height-limited list: the card has a height limit of its own, the request and
+   * the warning scroll inside it, and the answers stay below them, with decline and approve side
+   * by side and the other answers in a menu.
    */
   readonly pinsAnswers?: boolean;
 }) {
@@ -284,6 +284,11 @@ export function PendingApprovalCard(props: {
           {m(NO_LONGER_AVAILABLE)}
         </Text>
       )}
+      {warning ? (
+        <Text fontSize={12} lineHeight={18} color={theme.warningForeground}>
+          {warning}
+        </Text>
+      ) : null}
     </>
   );
   const answerButton = (option: ProviderApprovalOption) => (
@@ -304,7 +309,7 @@ export function PendingApprovalCard(props: {
   );
   const menuOptions = shownOptions.filter((option) => !isPrimaryApprovalOption(option));
   return (
-    <Card shrinks={props.pinsAnswers}>
+    <Card maxHeight={props.pinsAnswers ? 200 : undefined}>
       {props.pinsAnswers ? (
         <ScrollView
           contentInsetAdjustmentBehavior="never"
@@ -316,11 +321,6 @@ export function PendingApprovalCard(props: {
       ) : (
         request
       )}
-      {warning ? (
-        <Text fontSize={12} lineHeight={18} color={theme.warningForeground}>
-          {warning}
-        </Text>
-      ) : null}
       {props.pinsAnswers ? (
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           {shownOptions.filter(isPrimaryApprovalOption).map((option) => (
@@ -336,7 +336,7 @@ export function PendingApprovalCard(props: {
               items={menuOptions.map((option) => ({
                 id: option.decision,
                 title: option.label,
-                // The warning goes with its answer, which is chosen here and not from a button.
+                // The warning may be scrolled out of view above; the answer it is about repeats it.
                 ...(option.warning ? { subtitle: option.warning } : {}),
               }))}
               onSelect={(id) => {

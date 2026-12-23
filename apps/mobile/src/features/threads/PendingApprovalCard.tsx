@@ -37,9 +37,9 @@ export interface PendingApprovalCardProps {
     decision: ProviderApprovalDecision,
   ) => Promise<unknown>;
   /**
-   * For a card whose height its parent limits: the request scrolls inside the card, and the
-   * warning and the answers stay below it, with decline and approve side by side and the other
-   * answers in a menu.
+   * For a card in a height-limited list: the card has a height limit of its own, the request and
+   * the warning scroll inside it, and the answers stay below them, with decline and approve side
+   * by side and the other answers in a menu.
    */
   readonly pinsAnswers?: boolean;
 }
@@ -152,6 +152,9 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           </T>
         </Text>
       ) : null}
+      {warning ? (
+        <Text className="font-sans text-xs leading-normal text-warning-foreground">{warning}</Text>
+      ) : null}
     </>
   );
   const answerButton = (option: ProviderApprovalOption) => (
@@ -192,7 +195,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
     <View
       className={cn(
         "gap-2.5 rounded-[20px] border border-border bg-card-alt p-4",
-        props.pinsAnswers && "shrink",
+        props.pinsAnswers && "max-h-[200px]",
       )}
     >
       {props.pinsAnswers ? (
@@ -208,9 +211,6 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       ) : (
         request
       )}
-      {warning ? (
-        <Text className="font-sans text-xs leading-normal text-warning-foreground">{warning}</Text>
-      ) : null}
       {props.pinsAnswers ? (
         <View className="flex-row items-center gap-2">
           {shownOptions.filter(isPrimaryApprovalOption).map((option) => (
@@ -228,7 +228,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
               actions={menuOptions.map((option) => ({
                 id: option.decision,
                 title: option.label,
-                // The warning goes with its answer, which is chosen here and not from a button.
+                // The warning may be scrolled out of view above; the answer it is about repeats it.
                 ...(option.warning ? { subtitle: option.warning } : {}),
               }))}
               onPressAction={({ nativeEvent }) => {
