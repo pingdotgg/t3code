@@ -409,6 +409,7 @@ interface MutableAnnotationGroup {
   readonly line: number;
   readonly threads: PullRequestReviewThread[];
   readonly pending: PendingReviewComment[];
+  draft: boolean;
 }
 
 interface DraftAnchor {
@@ -447,167 +448,6 @@ function PullRequestDraftCommentAnnotation({
 export interface PullRequestAgentSelectionInput {
   readonly comment: ReviewCommentContext;
   readonly request: string;
-}
-
-function annotationAnchorResolver(fileDiff: FileDiffMetadata, split: boolean) {
-  // Stacked view draws a context row once, so its old side shares the new side's annotation.
-  const contextNewLines = new Map<number, number>();
-  return (side: PullRequestDiffSide, line: number) => {
-    if (side === "left" && !split && contextNewLines.size === 0) {
-      for (const row of fileDiffRows(fileDiff)) {
-        if (row.oldLine !== null && row.newLine !== null) {
-          contextNewLines.set(row.oldLine, row.newLine);
-        }
-      }
-    }
-    const contextLine = side === "left" ? contextNewLines.get(line) : undefined;
-    return contextLine === undefined
-      ? { side, line }
-      : { side: "right" as const, line: contextLine };
-  };
-}
-
-interface SubmittedAnnotations {
-  readonly annotations: ReviewAnnotation[];
-  readonly annotationsVersion: number;
-}
-
-const submittedAnnotationsCache = new WeakMap<
-  FileDiffMetadata,
-  { readonly inputs: ReadonlyArray<unknown>; readonly result: SubmittedAnnotations }
->();
-
-// Hashing every comment of a large review on each render delays opening a draft, so a file keeps
-// its annotations until its own threads, pending comments or preview change.
-function submittedAnnotations(
-  fileDiff: FileDiffMetadata,
-  {
-    split,
-    threads,
-    pending,
-    imageUrl,
-    withheldStatus,
-  }: {
-    readonly split: boolean;
-    readonly threads: ReadonlyArray<PullRequestReviewThread>;
-    readonly pending: ReadonlyArray<PendingReviewComment>;
-    readonly imageUrl: string | null;
-    readonly withheldStatus: WithheldFileStatus | null;
-  },
-): SubmittedAnnotations {
-  const inputs = [split, imageUrl, withheldStatus, ...threads, ...pending];
-  const cached = submittedAnnotationsCache.get(fileDiff);
-  if (
-    cached?.inputs.length === inputs.length &&
-    cached.inputs.every((input, index) => input === inputs[index])
-  ) {
-    return cached.result;
-  }
-  const path = resolveFileDiffPath(fileDiff);
-  const resolveAnchor = annotationAnchorResolver(fileDiff, split);
-  const groups = new Map<string, MutableAnnotationGroup>();
-  const groupAt = (anchorSide: PullRequestDiffSide, anchorLine: number) => {
-    const { side, line } = resolveAnchor(anchorSide, anchorLine);
-    const key = `${side}:${line}`;
-    const existing = groups.get(key);
-    if (existing) return existing;
-    const created: MutableAnnotationGroup = { side, line, threads: [], pending: [] };
-    groups.set(key, created);
-    return created;
-  };
-  for (const thread of threads) {
-    if (thread.line !== null) groupAt(thread.side, thread.line).threads.push(thread);
-  }
-  for (const comment of pending) {
-    const anchor = getReviewPositionAnchor(comment.position);
-    groupAt(anchor.side, anchor.line).pending.push(comment);
-  }
-
-  const annotations: ReviewAnnotation[] = [...groups.values()].map((group) => ({
-    side: toViewerSide(group.side),
-    lineNumber: group.line,
-    metadata: { threads: group.threads, pending: group.pending, draft: false },
-  }));
-  if (imageUrl !== null) {
-    annotations.push({
-      side: "additions",
-      lineNumber: 0,
-      metadata: { threads: [], pending: [], draft: false, image: { url: imageUrl, path } },
-    });
-  } else if (withheldStatus !== null) {
-    annotations.push({
-      side: "additions",
-      lineNumber: 0,
-      metadata: {
-        threads: [],
-        pending: [],
-        draft: false,
-        withheld: { path, status: withheldStatus },
-      },
-    });
-  }
-  const result = {
-    annotations,
-    // The viewer redraws annotations only when their version changes.
-    annotationsVersion: fnv1a32(
-      annotations
-        .map(
-          ({ side, lineNumber, metadata }) =>
-            `${side}:${lineNumber}:${metadata.image?.url ?? ""}:${metadata.withheld?.status ?? ""}:${metadata.pending
-              .map((comment) => `${comment.id}:${comment.body}`)
-              .join(",")}:${metadata.threads
-              .map(
-                (thread) =>
-                  `${thread.id}:${thread.isResolved ? "r" : ""}:${
-                    thread.isOutdated ? "o" : ""
-                  }:${thread.commentCount ?? ""}:${thread.nextCommentsCursor ?? ""}:${thread.comments
-                    .map(
-                      (comment) =>
-                        `${comment.id}:${comment.author?.login ?? ""}:${comment.createdAt}:${comment.body}:${(
-                          comment.reactions ?? []
-                        )
-                          .map((r) => `${r.content}:${r.count}:${r.viewerHasReacted ? "v" : ""}`)
-                          .join(",")}`,
-                    )
-                    .join(";")}`,
-              )
-              .join(",")}`,
-        )
-        .join("|"),
-    ),
-  };
-  submittedAnnotationsCache.set(fileDiff, { inputs, result });
-  return result;
-}
-
-// The annotations are shared with renders that have no draft, so this copies what it changes.
-function withDraftAnnotation<
-  File extends {
-    readonly fileDiff: FileDiffMetadata;
-    readonly annotations: ReviewAnnotation[];
-    readonly annotationsVersion: number;
-  },
->(file: File, position: PullRequestReviewPosition, split: boolean): File {
-  const { side, line: lineNumber } = getReviewPositionAnchor(position);
-  const anchor = annotationAnchorResolver(file.fileDiff, split)(side, lineNumber);
-  const viewerSide = toViewerSide(anchor.side);
-  const index = file.annotations.findIndex(
-    (annotation) => annotation.side === viewerSide && annotation.lineNumber === anchor.line,
-  );
-  const existing = file.annotations[index];
-  const drafted: ReviewAnnotation = {
-    side: viewerSide,
-    lineNumber: anchor.line,
-    metadata: { threads: [], pending: [], ...existing?.metadata, draft: true },
-  };
-  return {
-    ...file,
-    annotations:
-      existing === undefined
-        ? [...file.annotations, drafted]
-        : file.annotations.with(index, drafted),
-    annotationsVersion: fnv1a32(`${viewerSide}:${anchor.line}:d:${file.annotationsVersion}`),
-  };
 }
 
 // A fold belongs to the file even when filtering or a refresh replaces its viewer item.
@@ -1036,6 +876,7 @@ function PullRequestCodeTab({
       slice.omittedFileStats.map((file) => [file.path, file] as const),
     ),
   );
+  const fileTreeEntries = diffFileTreeEntries(files);
   const threadsByPath = reviewThreadsByPath(detail.reviewThreads);
   // File membership does not guarantee a rendered hunk for the thread.
   const placedThreadIds = (() => {
@@ -1066,33 +907,112 @@ function PullRequestCodeTab({
       ? rawFileUrl({ repositoryUrl, sha: imageRevision, path })
       : null;
 
-  const submittedAnnotatedFiles = files.map((fileDiff) => {
+  const annotatedFiles = files.map((fileDiff) => {
+    const fileKey = buildFileDiffRenderKey(fileDiff);
     const path = resolveFileDiffPath(fileDiff);
+    const groups = new Map<string, MutableAnnotationGroup>();
+    // Stacked view draws a context row once, so its old side shares the new side's annotation.
+    const contextNewLines = new Map<number, number>();
+    const groupAt = (anchorSide: PullRequestDiffSide, anchorLine: number) => {
+      if (anchorSide === "left" && diffLayout !== "split" && contextNewLines.size === 0) {
+        for (const row of fileDiffRows(fileDiff)) {
+          if (row.oldLine !== null && row.newLine !== null) {
+            contextNewLines.set(row.oldLine, row.newLine);
+          }
+        }
+      }
+      const contextLine = anchorSide === "left" ? contextNewLines.get(anchorLine) : undefined;
+      const side = contextLine === undefined ? anchorSide : "right";
+      const line = contextLine ?? anchorLine;
+      const key = `${side}:${line}`;
+      const existing = groups.get(key);
+      if (existing) return existing;
+      const created: MutableAnnotationGroup = {
+        side,
+        line,
+        threads: [],
+        pending: [],
+        draft: false,
+      };
+      groups.set(key, created);
+      return created;
+    };
+
+    for (const thread of threadsByPath.get(path) ?? []) {
+      if (thread.line === null || !placedThreadIds.has(thread.id)) continue;
+      groupAt(thread.side, thread.line).threads.push(thread);
+    }
+    if (commit === null) {
+      for (const comment of pendingComments) {
+        if (comment.path !== path) continue;
+        const anchor = getReviewPositionAnchor(comment.position);
+        groupAt(anchor.side, anchor.line).pending.push(comment);
+      }
+    }
+    if (draft !== null && draftFileKey === fileKey) {
+      const anchor = getReviewPositionAnchor(draft.position);
+      groupAt(anchor.side, anchor.line).draft = true;
+    }
+
+    const annotations: ReviewAnnotation[] = [...groups.values()].map((group) => ({
+      side: toViewerSide(group.side),
+      lineNumber: group.line,
+      metadata: { threads: group.threads, pending: group.pending, draft: group.draft },
+    }));
+    const imageUrl = imagePreviewUrl(fileDiff, path);
+    if (imageUrl !== null) {
+      annotations.push({
+        side: "additions",
+        lineNumber: 0,
+        metadata: { threads: [], pending: [], draft: false, image: { url: imageUrl, path } },
+      });
+    } else if (fileDiff.hunks.length === 0 && omittedFileStats.has(path)) {
+      annotations.push({
+        side: "additions",
+        lineNumber: 0,
+        metadata: {
+          threads: [],
+          pending: [],
+          draft: false,
+          withheld: { path, status: withheldStatuses.get(path) ?? "idle" },
+        },
+      });
+    }
     return {
-      fileKey: buildFileDiffRenderKey(fileDiff),
+      fileKey,
       foldKey: buildFileDiffFoldKey(fileDiff),
       path,
       fileDiff,
-      ...submittedAnnotations(fileDiff, {
-        split: diffLayout === "split",
-        threads: (threadsByPath.get(path) ?? []).filter((thread) => placedThreadIds.has(thread.id)),
-        pending: commit === null ? pendingComments.filter((comment) => comment.path === path) : [],
-        imageUrl: imagePreviewUrl(fileDiff, path),
-        withheldStatus:
-          fileDiff.hunks.length === 0 && omittedFileStats.has(path)
-            ? (withheldStatuses.get(path) ?? "idle")
-            : null,
-      }),
+      annotations,
+      // The viewer redraws annotations only when their version changes.
+      annotationsVersion: fnv1a32(
+        annotations
+          .map(
+            ({ side, lineNumber, metadata }) =>
+              `${side}:${lineNumber}:${metadata.image?.url ?? ""}:${metadata.withheld?.status ?? ""}:${metadata.draft ? "d" : ""}:${metadata.pending
+                .map((comment) => `${comment.id}:${comment.body}`)
+                .join(",")}:${metadata.threads
+                .map(
+                  (thread) =>
+                    `${thread.id}:${thread.isResolved ? "r" : ""}:${
+                      thread.isOutdated ? "o" : ""
+                    }:${thread.commentCount ?? ""}:${thread.nextCommentsCursor ?? ""}:${thread.comments
+                      .map(
+                        (comment) =>
+                          `${comment.id}:${comment.author?.login ?? ""}:${comment.createdAt}:${comment.body}:${(
+                            comment.reactions ?? []
+                          )
+                            .map((r) => `${r.content}:${r.count}:${r.viewerHasReacted ? "v" : ""}`)
+                            .join(",")}`,
+                      )
+                      .join(";")}`,
+                )
+                .join(",")}`,
+          )
+          .join("|"),
+      ),
     };
   });
-  const annotatedFiles =
-    draft === null || draftFileKey === null
-      ? submittedAnnotatedFiles
-      : submittedAnnotatedFiles.map((file) =>
-          file.fileKey === draftFileKey
-            ? withDraftAnnotation(file, draft.position, diffLayout === "split")
-            : file,
-        );
 
   const withheldFilesReadable = loadedSlices[0]?.source.withheldFilesReadable === true;
   const withheldContent =
@@ -2270,7 +2190,7 @@ function PullRequestCodeTab({
                   other: "Pull request",
                 },
               )} #${{ number: detail.number }} files`}
-              entries={diffFileTreeEntries(files)}
+              entries={fileTreeEntries}
               expansionKey={scopeKey}
               onSelectFile={revealFile}
               footer={

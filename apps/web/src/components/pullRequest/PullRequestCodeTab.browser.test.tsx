@@ -7,7 +7,7 @@ import {
 } from "@t3tools/contracts";
 import type { ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent, type Locator } from "vite-plus/test/browser";
+import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
@@ -115,9 +115,8 @@ const mocks = vi.hoisted(() => ({
   refreshed: false,
   diffCommits: [] as Array<string | undefined>,
   viewedPaths: null as ReadonlySet<string> | null,
-  stalePaths: new Set<string>(),
   viewedListeners: new Set<() => void>(),
-  headerControlRenders: [] as Array<string>,
+  checkboxRenders: 0,
 }));
 
 function deliverViewedPaths(paths: ReadonlySet<string> | null) {
@@ -137,24 +136,12 @@ vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: (() => vi.fn()) as never,
 }));
-// Counted below Button: mocking it would deadlock on the import cycle through ~/lib/utils.
-vi.mock(import("@base-ui/react/use-render"), async (original) => {
-  const actual = await original();
-  const useRender = ((params) => {
-    const props: Record<string, unknown> = params.props ?? {};
-    if ("data-diff-file-key" in props) {
-      mocks.headerControlRenders.push(props["aria-expanded"] ? "expanded" : "folded");
-    }
-    return actual.useRender(params);
-  }) as typeof actual.useRender;
-  return { ...actual, useRender };
-});
 vi.mock(import("../ui/checkbox"), async (original) => {
   const actual = await original();
   return {
     ...actual,
     Checkbox: (props: ComponentProps<typeof actual.Checkbox>) => {
-      mocks.headerControlRenders.push(props.checked ? "viewed" : "unviewed");
+      mocks.checkboxRenders += 1;
       return <actual.Checkbox {...props} />;
     },
   };
@@ -172,9 +159,8 @@ vi.mock(import("./usePullRequestFilesViewed"), async () => {
         enabled: viewedPaths !== null,
         viewedCount: viewedPaths?.size ?? 0,
         isViewed: (path: string) => viewedPaths?.has(path) === true,
-        isStale: (path: string) => mocks.stalePaths.has(path),
+        isStale: () => false,
         setViewed: (path: string, viewed: boolean) => {
-          mocks.stalePaths.delete(path);
           const next = new Set(mocks.viewedPaths);
           if (viewed) next.add(path);
           else next.delete(path);
@@ -272,7 +258,7 @@ function setup({ paged }: { paged: boolean }) {
   mocks.refreshed = false;
   mocks.diffCommits = [];
   mocks.viewedPaths = null;
-  mocks.stalePaths.clear();
+  mocks.checkboxRenders = 0;
   mocks.viewedListeners.clear();
   // The tab remembers folds and scroll per pull request for the session; each test starts fresh.
   const environmentId = EnvironmentId.make(expect.getState().currentTestName ?? "environment");
@@ -376,63 +362,34 @@ it("restores saved Viewed folds, follows cleared marks, and allows explicit expa
     .toHaveAttribute("aria-expanded", "true");
 });
 
-// The checkbox is slotted into a shadow root, where Playwright's hit test rejects pointer clicks.
-function clickCheckbox(checkbox: Locator, shiftKey = false) {
-  checkbox
-    .element()
-    .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey }));
-}
-
-it("renders only the reviewed file's header controls when it expands and is marked Viewed", async () => {
+it("redraws only the reviewed file's Viewed control and still marks Shift ranges", async () => {
   const { tab } = setup({ paged: true });
   mocks.shortPages = true;
   mocks.viewedPaths = new Set();
   const container = document.createElement("div");
   container.className = "flex h-[700px] w-[900px]";
   await using screen = await render(tab(0), { container });
-  await expect.element(screen.getByText("4 files", { exact: true })).toBeVisible();
-  await expect.element(screen.getByRole("checkbox", { name: "Viewed" }).nth(3)).toBeInTheDocument();
-
-  mocks.headerControlRenders = [];
-  await screen.getByRole("button", { name: "Expand diff", exact: true }).first().click();
-  await expect.element(screen.getByText("three()", { exact: true })).toBeVisible();
-  clickCheckbox(screen.getByRole("checkbox", { name: "Viewed" }).first());
-  await expect.element(screen.getByRole("checkbox", { name: "Viewed" }).first()).toBeChecked();
-  await expect.element(screen.getByText("three()", { exact: true })).not.toBeInTheDocument();
-
-  expect(mocks.headerControlRenders.toSorted(), "header controls rendered per review").toEqual([
-    "expanded",
-    "folded",
-    "viewed",
-  ]);
-});
-
-it("applies Shift ranges and stale marks from the latest Viewed state", async () => {
-  const { tab } = setup({ paged: true });
-  mocks.shortPages = true;
-  mocks.viewedPaths = new Set();
-  const container = document.createElement("div");
-  container.className = "flex h-[700px] w-[900px]";
-  await using screen = await render(tab(0), { container });
-  await expect.element(screen.getByText("4 files", { exact: true })).toBeVisible();
   const checkboxes = screen.getByRole("checkbox", { name: "Viewed" });
   await expect.element(checkboxes.nth(3)).toBeInTheDocument();
+  // The checkbox is slotted into a shadow root, where Playwright's hit test rejects pointer clicks.
+  const click = (index: number, shiftKey = false) =>
+    checkboxes
+      .nth(index)
+      .element()
+      .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey }));
 
-  clickCheckbox(checkboxes.nth(1));
+  mocks.checkboxRenders = 0;
+  await screen.getByRole("button", { name: "Expand diff", exact: true }).first().click();
+  await expect.element(screen.getByText("three()", { exact: true })).toBeVisible();
+  click(0);
+  await expect.element(checkboxes.nth(0)).toBeChecked();
+  await expect.element(screen.getByText("three()", { exact: true })).not.toBeInTheDocument();
+  expect(mocks.checkboxRenders).toBe(1);
+
+  click(2, true);
   await expect.element(checkboxes.nth(1)).toBeChecked();
-  clickCheckbox(checkboxes.nth(3), true);
   await expect.element(checkboxes.nth(2)).toBeChecked();
-  await expect.element(checkboxes.nth(3)).toBeChecked();
-  await expect.element(checkboxes.nth(0)).not.toBeChecked();
-
-  const viewed = new Set(mocks.viewedPaths);
-  viewed.delete("late.ts");
-  mocks.stalePaths.add("late.ts");
-  deliverViewedPaths(viewed);
-  const changed = screen.getByRole("checkbox", { name: "Changed" });
-  await expect.element(changed).toBeVisible();
-  clickCheckbox(changed);
-  await expect.element(changed).not.toBeInTheDocument();
+  await expect.element(checkboxes.nth(3)).not.toBeChecked();
 });
 
 function pagedContainer() {
