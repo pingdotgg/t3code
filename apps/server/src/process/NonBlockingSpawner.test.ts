@@ -280,24 +280,19 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
         const defaultAccess = NonBlockingSpawner.AccessProbe.defaultValue();
         let blockedFirstA = false;
 
-        const probeLayer = Layer.fresh(NonBlockingSpawner.layer).pipe(
-          Layer.provideMerge(NodeServices.layer),
-          Layer.provide(
-            Layer.succeed(NonBlockingSpawner.AccessProbe, async (target, mode) => {
-              const targetPath = target.toString();
-              probed.push(targetPath);
-              if (targetPath === hungA && !blockedFirstA) {
-                blockedFirstA = true;
-                startedA.resolve();
-                await releaseA.promise;
-              } else if (targetPath === hungBScript) {
-                startedB.resolve();
-                await releaseB.promise;
-              }
-              return defaultAccess(target, mode);
-            }),
-          ),
-        );
+        const probe: typeof defaultAccess = async (target, mode) => {
+          const targetPath = target.toString();
+          probed.push(targetPath);
+          if (targetPath === hungA && !blockedFirstA) {
+            blockedFirstA = true;
+            startedA.resolve();
+            await releaseA.promise;
+          } else if (targetPath === hungBScript) {
+            startedB.resolve();
+            await releaseB.promise;
+          }
+          return defaultAccess(target, mode);
+        };
 
         const runTrue = (cwd: string) =>
           ChildProcessSpawner.ChildProcessSpawner.use((spawner) =>
@@ -366,7 +361,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
               releaseB.resolve();
             }),
           ),
-          Effect.provide(probeLayer),
+          Effect.provideService(NonBlockingSpawner.AccessProbe, probe),
+          Effect.provide(wrapped),
         );
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
