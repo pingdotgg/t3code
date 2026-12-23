@@ -214,7 +214,7 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   isolation: Schema.optional(
     Schema.Literals(["shared", "worktree"]).annotate({
       description:
-        "'shared' (default): parent checkout. 'worktree': prepared checkout of parent commit, no uncommitted edits. It may run on another machine: paste outside files, use relative paths. An absolute path keeps it here.",
+        "'shared' (default): parent checkout. 'worktree': prepared checkout of the parent commit, no uncommitted edits. Avoid absolute paths in `task` and paste outside files: a less busy machine can then take it.",
     }),
   ),
   mode: Schema.optional(
