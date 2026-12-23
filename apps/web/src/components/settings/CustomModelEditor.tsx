@@ -1,7 +1,8 @@
 import { PlusIcon, XIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
 import { useState, type SetStateAction } from "react";
-import type { ProviderDriverKind, ServerProviderModel } from "@t3tools/contracts";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 import type { CustomModelDefinition } from "@t3tools/shared/model";
 
 import { cn } from "../../lib/utils";
@@ -165,7 +166,6 @@ export function CustomModelEditor({
         placeholder={gt({ context: "noun, display name" })`Label`}
         className="min-w-0 flex-1"
         aria-label={gt`Choice label`}
-        dir="auto"
       />
       <label className="flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground">
         <Switch
@@ -246,7 +246,6 @@ export function CustomModelEditor({
           placeholder={gt({ context: "noun, display name" })`Label`}
           className="min-w-0 flex-1"
           aria-label={gt`Option label`}
-          dir="auto"
         />
         <Select
           value={descriptor.type}
@@ -323,7 +322,6 @@ export function CustomModelEditor({
         </label>
         <Input
           id={domId("name")}
-          dir="auto"
           size="sm"
           autoFocus
           value={draft.name}

@@ -1,9 +1,12 @@
+import type { MessageId } from "@t3tools/contracts/baseSchemas";
 import {
   latestProviderTurnForAttempt,
-  type MessageId,
+  withMessageSenderNote,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 
 export function delegatedCompletionText(taskIds: ReadonlyArray<string>): string {
@@ -12,13 +15,78 @@ export function delegatedCompletionText(taskIds: ReadonlyArray<string>): string 
     : `Delegated tasks finished. Call task_status once per taskId in ${JSON.stringify(taskIds)}`;
 }
 
-export function withDelegatedTaskReferences(
-  message: OrchestrationV2ConversationMessage,
+type PromptMessage =
+  | OrchestrationV2ConversationMessage
+  | Extract<OrchestrationV2TurnItem, { type: "user_message" }>;
+
+function threadMessageReference(message: PromptMessage): string {
+  const read = {
+    threadId: message.threadId,
+    itemId:
+      "messageId" in message
+        ? message.id
+        : IdAllocator.derive.userTurnItem({ messageId: message.id }),
+    maxCharsPerItem: 20_000,
+  };
+  return `Read the message with t3_thread_read ${JSON.stringify(read)}`;
+}
+
+/**
+ * Another thread's message, unless it opens this thread: that one is the thread's task. Commands
+ * and skill mentions get no sender note and must reach the provider as sent.
+ */
+function isThreadMessage(message: PromptMessage, opensThread: boolean) {
+  return (
+    !opensThread &&
+    // t3_thread_read returns the stored text without attached composer records.
+    !message.context?.records.length &&
+    message.createdBy === "agent" &&
+    (message.senderThreadId !== undefined || message.linkedSender !== undefined) &&
+    withMessageSenderNote(message, message.text) !== message.text
+  );
+}
+
+export function withMessageReferences<Message extends PromptMessage>(
+  message: Message,
   session: ProviderAdapterSessionRuntime,
-): OrchestrationV2ConversationMessage {
-  return session.prefersDelegatedTaskReferences && message.delegatedCompletion !== undefined
-    ? { ...message, text: delegatedCompletionText(message.delegatedCompletion.taskIds) }
-    : message;
+  opensThread: boolean,
+): Message {
+  if (session.prefersMessageReferences !== true) return message;
+  if ("delegatedCompletion" in message && message.delegatedCompletion !== undefined) {
+    return { ...message, text: delegatedCompletionText(message.delegatedCompletion.taskIds) };
+  }
+  if (!isThreadMessage(message, opensThread)) return message;
+  const text = threadMessageReference(message);
+  return text.length < message.text.length ? { ...message, text } : message;
+}
+
+export function isLaunchCompletion(
+  message: Pick<OrchestrationV2ConversationMessage, "creationSource" | "notification">,
+) {
+  return (
+    message.creationSource === "server" &&
+    message.notification?.source.kind === "system" &&
+    message.notification.source.launchedThreadId !== undefined
+  );
+}
+
+export function isLaunchNoticeItem(item: OrchestrationV2TurnItem) {
+  return (
+    item.type === "notification" &&
+    item.source.kind === "system" &&
+    item.source.launchedThreadId !== undefined
+  );
+}
+
+export function isUnreadSteer(item: OrchestrationV2TurnItem) {
+  if (item.type === "notification") {
+    return isLaunchNoticeItem(item) && item.status === "pending";
+  }
+  return (
+    item.type === "user_message" &&
+    item.status === "pending" &&
+    (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
+  );
 }
 
 export function isBufferedProviderNotification(

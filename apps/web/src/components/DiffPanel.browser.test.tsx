@@ -1,25 +1,27 @@
 import { RegistryContext } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { AssetResource } from "@t3tools/contracts/assets";
 import {
   CheckpointRef,
-  DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
   ProjectId,
   RunId,
   ThreadId,
   TurnItemId,
-  type AssetResource,
-  type ClientSettings,
-  type OrchestrationGetTurnDiffResult,
-  type ReviewBranchCommitsResult,
-  type ReviewDiffPreviewResult,
-  type ReviewDiffPreviewSource,
-  type ScopedThreadRef,
-  type VcsListRefsResult,
-  type VcsStatusResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationGetTurnDiffResult } from "@t3tools/contracts/checkpointDiff";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { VcsListRefsResult, VcsStatusResult } from "@t3tools/contracts/git";
+import type {
+  ReviewBranchCommitsResult,
+  ReviewDiffPreviewResult,
+  ReviewDiffPreviewSource,
+} from "@t3tools/contracts/review";
+import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -84,6 +86,7 @@ vi.mock("~/state/entities", () => ({
   useThreadCheckpointSummaries: () => state.checkpoints,
   useQuietThreadVisibleTurnItems: () => [],
   useQuietThreadProjection: () => null,
+  useEnvironmentSupportsReviewFileGroups: () => true,
 }));
 vi.mock("~/state/filesystem", () => ({
   useFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),
@@ -875,4 +878,59 @@ it("preserves unsaved annotation drafts across hide and reopen without reading w
     useDiffPanelStore.getState().selectGitScope(context.threadRef, "unstaged");
   });
   await expect.element(draftBox).not.toBeInTheDocument();
+});
+
+it("hides Latest turn in the diff scope menu until a turn completes", async () => {
+  using context = setup("origin/orphan");
+  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <DiffPanel
+        threadRef={context.threadRef}
+        composerDraftTarget={context.threadRef}
+        workspaceMutationId={null}
+        visible
+      />
+    </RegistryContext.Provider>,
+  );
+
+  const scopeButton = screen.getByRole("button", { name: "Diff scope: Changes" });
+  await userEvent.click(scopeButton);
+  await expect
+    .element(page.getByRole("menuitemradio", { name: "Changes", exact: true }))
+    .toBeVisible();
+  await expect
+    .element(page.getByRole("menuitemradio", { name: "Latest turn", exact: true }))
+    .not.toBeInTheDocument();
+
+  await userEvent.keyboard("{Escape}");
+  state.checkpoints = [
+    {
+      runId: RunId.make("run-1"),
+      checkpointTurnCount: 1,
+      checkpointRef: CheckpointRef.make("refs/t3/root-1"),
+      status: "ready",
+      files: [],
+      assistantMessageId: null,
+      completedAt: "2026-01-01T00:00:00Z",
+    },
+  ];
+  await screen.rerender(
+    <RegistryContext.Provider value={context.registry}>
+      <DiffPanel
+        threadRef={context.threadRef}
+        composerDraftTarget={context.threadRef}
+        workspaceMutationId={null}
+        visible
+      />
+    </RegistryContext.Provider>,
+  );
+
+  await userEvent.click(scopeButton);
+  const latestTurnItem = page.getByRole("menuitemradio", { name: "Latest turn", exact: true });
+  await expect.element(latestTurnItem).toBeVisible();
+  await userEvent.click(latestTurnItem);
+  await expect
+    .element(screen.getByRole("button", { name: "Diff scope: Latest turn" }))
+    .toBeVisible();
 });

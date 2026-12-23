@@ -8,7 +8,7 @@ import * as NodeURL from "node:url";
 import type {
   OrchestrationV2NativeChildStep,
   OrchestrationV2NativeChildWork,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import type {
   AcpPromptBackgroundActivity,
   AcpSubagentTranscriptEntry,
@@ -358,6 +358,7 @@ const TranscriptLine = Schema.Struct({
   tool_calls: Schema.optional(
     Schema.Array(Schema.Struct({ name: Schema.String, args: Schema.optional(Schema.Unknown) })),
   ),
+  truncated_fields: Schema.optional(Schema.Array(Schema.String)),
 });
 type TranscriptStep = typeof TranscriptLine.Type;
 const decodeTranscriptLine = Schema.decodeUnknownOption(Schema.fromJsonString(TranscriptLine));
@@ -716,6 +717,35 @@ function transcriptToolCallToAcpState(input: {
   };
 }
 
+const TRUNCATION_MARKER = /<truncated \d+ bytes>/;
+const CUT_PROBE_LENGTH = 64;
+// A byte cut can split a multibyte character, so the probes stay clear of the cut edge.
+const CUT_EDGE_SLACK = 4;
+
+/**
+ * Whether a step whose long content the runtime cut in the middle is the envelope around
+ * `launchPrompt`: the text on both sides of the cut marker must come from the prompt.
+ */
+function isCutLaunchEnvelope(step: TranscriptStep, launchPrompt: string): boolean {
+  const content = step.content;
+  if (content === undefined || step.truncated_fields?.includes("content") !== true) return false;
+  const marker = TRUNCATION_MARKER.exec(content);
+  if (marker === null) return false;
+  const head = content.slice(0, marker.index).trimEnd().slice(0, -CUT_EDGE_SLACK);
+  const tail = content
+    .slice(marker.index + marker[0].length)
+    .trimStart()
+    .slice(CUT_EDGE_SLACK);
+  const headProbe = head.slice(-CUT_PROBE_LENGTH);
+  const tailProbe = tail.slice(0, CUT_PROBE_LENGTH);
+  return (
+    headProbe.length === CUT_PROBE_LENGTH &&
+    tailProbe.length === CUT_PROBE_LENGTH &&
+    launchPrompt.includes(headProbe) &&
+    launchPrompt.includes(tailProbe)
+  );
+}
+
 /**
  * Index of the last step of the runtime's opening system messages that end with the launch prompt
  * the view already shows, or -1. A swarm worker's prompt arrives after a board-wake notice, and the
@@ -733,7 +763,8 @@ function openingEnvelopeEnd(steps: ReadonlyArray<TranscriptStep>, launchPrompt: 
     if (step.type === "CHECKPOINT") continue;
     if (step.type !== "SYSTEM_MESSAGE") return -1;
     const content = step.content ?? "";
-    if (parts.every((part) => content.includes(part))) return index;
+    if (parts.every((part) => content.includes(part)) || isCutLaunchEnvelope(step, launchPrompt))
+      return index;
   }
   return -1;
 }
@@ -928,7 +959,7 @@ function transcriptSteps(
         step.step_index === 0 &&
         step.type === "SYSTEM_MESSAGE" &&
         launchPrompt !== "" &&
-        step.content?.includes(launchPrompt) === true
+        (step.content?.includes(launchPrompt) === true || isCutLaunchEnvelope(step, launchPrompt))
           ? []
           : [
               {

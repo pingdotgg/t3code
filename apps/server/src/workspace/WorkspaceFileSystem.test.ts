@@ -1,7 +1,10 @@
+import * as NodeModule from "node:module";
 import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, describe, expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -11,6 +14,7 @@ import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "./WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
+import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
@@ -97,6 +101,54 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
             null,
           ]);
         }),
+    );
+
+    it.effect("classifies extensionless shell scripts with CRLF shebangs", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const fixtures = {
+          lf: "#!/bin/dash\nexit 0\n",
+          crlf: "#!/bin/dash\r\nexit 0\r\n",
+          other: "#!/usr/bin/run-dash\r\nexit 0\r\n",
+        };
+        for (const [name, contents] of Object.entries(fixtures)) {
+          yield* writeTextFile(cwd, name, contents);
+        }
+        const result = yield* service.getMetadata({
+          paths: Object.keys(fixtures).map((name) => path.join(cwd, name)),
+        });
+        expect(result.entries).toEqual([
+          { kind: "file", byteLength: 19, mimeType: "text/x-shellscript" },
+          { kind: "file", byteLength: 21, mimeType: "text/x-shellscript" },
+          { kind: "file", byteLength: 29 },
+        ]);
+      }),
+    );
+
+    it.effect("classifies extensionless scripts with versioned Ruby shebangs", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const fixtures = {
+          direct: "#!/usr/bin/ruby3.3\nputs 1\n",
+          env: "#!/usr/bin/env ruby3.2\nputs 1\n",
+          other: "#!/usr/bin/env rubyist\nputs 1\n",
+        };
+        for (const [name, contents] of Object.entries(fixtures)) {
+          yield* writeTextFile(cwd, name, contents);
+        }
+        const result = yield* service.getMetadata({
+          paths: Object.keys(fixtures).map((name) => path.join(cwd, name)),
+        });
+        expect(result.entries).toEqual([
+          { kind: "file", byteLength: fixtures.direct.length, mimeType: "text/x-ruby" },
+          { kind: "file", byteLength: fixtures.env.length, mimeType: "text/x-ruby" },
+          { kind: "file", byteLength: fixtures.other.length },
+        ]);
+      }),
     );
 
     // A file chip for `file://attacker.test/s/a.ts` in an agent's message sent
@@ -474,6 +526,130 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           expect(written.relativePath).toBe(relativePath);
         }
         expect(refreshCalls).toBe(0);
+      }),
+    );
+
+    it.effect("replaces only the text that a save was made from", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const file = path.join(cwd, "notes.md");
+        const save = (contents: string, madeFrom: string, relativePath = "notes.md") =>
+          workspaceFileSystem.writeFile({
+            cwd,
+            relativePath,
+            contents,
+            ifRevisions: [fileContentRevision(madeFrom)],
+          });
+
+        yield* writeTextFile(cwd, "notes.md", "\uFEFFone\n");
+        const read = yield* workspaceFileSystem.readFile({ cwd, relativePath: "notes.md" });
+        yield* save("two\n", read.contents);
+        expect(yield* fileSystem.readFileString(file)).toBe("two\n");
+
+        yield* writeTextFile(cwd, "notes.md", "from an agent\n");
+        const changed = yield* Effect.flip(save("three\n", "two\n"));
+        expect(changed._tag).toBe("WorkspaceFileChangedError");
+        expect(yield* fileSystem.readFileString(file)).toBe("from an agent\n");
+
+        // Somebody else, or a save whose answer got lost, already wrote this text.
+        yield* save("from an agent\n", "two\n");
+
+        // Two clients save at once, both from the text on disk.
+        const saves = yield* Effect.forEach(
+          ["a\n", "b\n"],
+          (contents) => Effect.exit(save(contents, "from an agent\n")),
+          { concurrency: "unbounded" },
+        );
+        expect(saves.filter(Exit.isSuccess)).toHaveLength(1);
+        expect(yield* fileSystem.readFileString(file)).toBe(
+          Exit.isSuccess(saves[0]!) ? "a\n" : "b\n",
+        );
+
+        // The same through two hard links, which are one file under two paths.
+        yield* writeTextFile(cwd, "notes.md", "shared\n");
+        yield* fileSystem.link(file, path.join(cwd, "linked.md"));
+        const linkedSaves = yield* Effect.all(
+          [Effect.exit(save("a\n", "shared\n")), Effect.exit(save("b\n", "shared\n", "linked.md"))],
+          { concurrency: "unbounded" },
+        );
+        expect(linkedSaves.filter(Exit.isSuccess)).toHaveLength(1);
+        expect(yield* fileSystem.readFileString(file)).toBe(
+          Exit.isSuccess(linkedSaves[0]) ? "a\n" : "b\n",
+        );
+
+        // The editor opens at most 1 MiB, but a file can grow over that while somebody types.
+        const large = "x".repeat(1024 * 1024 + 1);
+        yield* writeTextFile(cwd, "notes.md", large);
+        yield* save(`${large}y`, large);
+        expect(yield* fileSystem.readFileString(file)).toBe(`${large}y`);
+
+        // A deleted file reads as empty, which is not the same as an empty file.
+        yield* fileSystem.remove(file);
+        const deleted = yield* Effect.flip(save("three\n", ""));
+        expect(deleted._tag).toBe("WorkspaceFileChangedError");
+        expect(yield* fileSystem.exists(file)).toBe(false);
+      }),
+    );
+
+    it.effect("lets a client leave while the disk hangs, and keeps the next save waiting", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        yield* writeTextFile(cwd, "notes.md", "one\n");
+        yield* writeTextFile(cwd, "other.md", "one\n");
+        const save = (relativePath: string, contents: string) =>
+          workspaceFileSystem.writeFile({
+            cwd,
+            relativePath,
+            contents,
+            ifRevisions: [fileContentRevision("one\n")],
+          });
+
+        // The service writes through node:fs/promises, whose ESM exports follow this object.
+        const fsPromises: {
+          writeFile: (target: string, contents: string, ...rest: Array<never>) => Promise<void>;
+        } = NodeModule.createRequire(import.meta.url)("node:fs/promises");
+        const { writeFile } = fsPromises;
+        const writes: string[] = [];
+        const started = Promise.withResolvers<void>();
+        const disk = Promise.withResolvers<void>();
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            fsPromises.writeFile = async (target, contents, ...rest) => {
+              writes.push(contents);
+              if (contents === "first\n") {
+                started.resolve();
+                await disk.promise;
+              }
+              await writeFile(target, contents, ...rest);
+            };
+            NodeModule.syncBuiltinESMExports();
+          }),
+          () =>
+            Effect.sync(() => {
+              disk.resolve();
+              fsPromises.writeFile = writeFile;
+              NodeModule.syncBuiltinESMExports();
+            }),
+        );
+
+        const first = yield* Effect.forkChild(save("notes.md", "first\n"));
+        yield* Effect.promise(() => started.promise);
+        yield* Fiber.interrupt(first);
+        const next = yield* Effect.forkChild(Effect.flip(save("notes.md", "next\n")));
+        // Two whole saves of another file take longer than the way to the disk that `next` has.
+        yield* save("other.md", "two\n");
+        yield* save("other.md", "two\n");
+        expect(writes).toEqual(["first\n", "two\n", "two\n"]);
+
+        disk.resolve();
+        expect((yield* Fiber.join(next))._tag).toBe("WorkspaceFileChangedError");
+        expect(yield* fileSystem.readFileString(path.join(cwd, "notes.md"))).toBe("first\n");
       }),
     );
 
