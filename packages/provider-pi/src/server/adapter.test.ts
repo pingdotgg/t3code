@@ -5285,6 +5285,91 @@ describe("PiAdapterV2", () => {
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect("publishes a streamed block's running node once and each message before its item", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      const seen: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+      const awaitEvent = (predicate: Parameters<typeof takeEvent>[0]) =>
+        takeEvent((event) => {
+          seen.push(event);
+          return predicate(event);
+        });
+      yield* startTurn(runtime, providerThread);
+      yield* fake.takeRequest("prompt");
+      const update = (type: string, contentIndex: number, extra: Record<string, string>) => ({
+        type: "message_update",
+        assistantMessageEvent: { type, contentIndex, ...extra },
+      });
+      // The status shows that Pi's chunk was read before the clock passes the flush.
+      const flushAfter = Effect.fn("PiTest.flushAfter")(function* (
+        key: string,
+        record: Record<string, unknown>,
+      ) {
+        yield* fake.emit(record);
+        yield* fake.emit({
+          type: "extension_ui_request",
+          method: "setStatus",
+          statusKey: key,
+          statusText: "done",
+        });
+        yield* awaitEvent(
+          (e) =>
+            e.type === "provider_session.updated" &&
+            (e.providerSession.extensionStatuses ?? []).some((status) => status.key === key),
+        );
+        yield* TestClock.adjust(Duration.millis(60));
+      });
+      yield* fake.emit({ type: "response", command: "prompt", success: true });
+      yield* fake.emit({ type: "agent_start" });
+      yield* fake.emit({ type: "message_start", message: { role: "assistant" } });
+      yield* flushAfter("a", update("thinking_delta", 0, { delta: "Let me " }));
+      yield* flushAfter("b", update("thinking_delta", 0, { delta: "think" }));
+      yield* fake.emit(update("thinking_end", 0, { thinking: "Let me think" }));
+      yield* flushAfter("c", update("text_delta", 1, { delta: "Hel" }));
+      yield* flushAfter("d", update("text_delta", 1, { delta: "lo" }));
+      yield* fake.emit(update("text_end", 1, { content: "Hello" }));
+      yield* fake.emit({ type: "message_end", message: { role: "assistant" } });
+      yield* fake.emit({ type: "agent_settled" });
+      yield* awaitEvent((e) => e.type === "turn.terminal");
+
+      assert.deepEqual(
+        seen.flatMap((e) => {
+          if (e.type === "message.updated") return [`message: ${e.message.text}`];
+          if (e.type === "node.updated") {
+            return e.node.kind === "reasoning" || e.node.kind === "assistant_message"
+              ? [`${e.node.kind} node ${e.node.status}`]
+              : [];
+          }
+          return e.type === "turn_item.updated" &&
+            (e.turnItem.type === "reasoning" || e.turnItem.type === "assistant_message")
+            ? [`${e.turnItem.type} item: ${e.turnItem.text}`]
+            : [];
+        }),
+        [
+          "reasoning node running",
+          "reasoning item: Let me ",
+          "reasoning item: Let me think",
+          "reasoning node completed",
+          "reasoning item: Let me think",
+          "assistant_message node running",
+          "message: Hel",
+          "assistant_message item: Hel",
+          "message: Hello",
+          "assistant_message item: Hello",
+          "assistant_message node completed",
+          "message: Hello",
+          "assistant_message item: Hello",
+        ],
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("does not reconcile a replacement session tree as a native rewind", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;
