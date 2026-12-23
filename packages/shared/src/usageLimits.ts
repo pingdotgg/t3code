@@ -14,7 +14,6 @@ import {
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
   type UsageLimitSourceAccount,
-  UsageLimitSourceId,
   type UsageLimitSourceSnapshot,
   type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
@@ -1088,11 +1087,8 @@ export function withUsageLimitsCommands(
 }
 
 export interface PooledUsageLimitSource extends UsageLimitSourceSnapshot {
-  /** Set on a hub another environment reads; only that environment can redeem its credits. */
-  readonly owner?: {
-    readonly environmentId: EnvironmentId;
-    readonly sourceId: UsageLimitSourceId;
-  };
+  /** Set on a hub only another environment reads, which is where its credits are redeemed. */
+  readonly ownerId?: EnvironmentId;
 }
 
 /** An environment's own sources, then the readable hubs only other environments read. */
@@ -1100,45 +1096,58 @@ export function poolUsageLimitSources(
   environmentId: EnvironmentId,
   own: UsageLimitSourceSnapshots,
   byEnvironment: ReadonlyMap<EnvironmentId, UsageLimitSourceSnapshots>,
+  isConnected: (environmentId: EnvironmentId) => boolean,
 ): ReadonlyArray<PooledUsageLimitSource> {
-  const seen = new Set(
-    own.flatMap((source) => (unreadableHub(source) ? [] : [hubIdentity(environmentId, source)])),
-  );
-  const pooled: PooledUsageLimitSource[] = [...own];
+  const fresher = (next: UsageLimitSourceSnapshot, previous: UsageLimitSourceSnapshot) =>
+    Date.parse(next.checkedAt) > Date.parse(previous.checkedAt);
+  const others = new Map<string, PooledUsageLimitSource & { readonly ownerId: EnvironmentId }>();
   for (const [ownerId, sources] of byEnvironment) {
     if (ownerId === environmentId) continue;
     for (const source of sources) {
+      if (source.accounts.length === 0) continue;
       const identity = hubIdentity(ownerId, source);
-      if (source.accounts.length === 0 || seen.has(identity)) continue;
-      seen.add(identity);
+      const previous = others.get(identity);
+      if (previous) {
+        const connected = isConnected(ownerId);
+        const wins =
+          connected === isConnected(previous.ownerId) ? fresher(source, previous) : connected;
+        if (!wins) continue;
+      }
       const { origin, ...hub } = source;
-      pooled.push({
+      others.set(identity, {
         ...hub,
-        // Source ids repeat across environments, which name them after the hub's address.
-        id: UsageLimitSourceId.make(`${ownerId}:${source.id}`),
         // Another machine's loopback address is not the hub an instance here is sent to.
         ...(origin !== undefined && identity === source.endpoint ? { origin } : {}),
-        owner: { environmentId: ownerId, sourceId: source.id },
+        ownerId,
       });
     }
   }
-  return pooled.length === own.length ? own : pooled;
+  if (others.size === 0) return own;
+  // A hub this environment reads too keeps its own redemption target, with the freshest reading.
+  const shared = new Set<string>();
+  const pooled = own.map((source): PooledUsageLimitSource => {
+    const identity = hubIdentity(environmentId, source);
+    const other = unreadableHub(source) ? undefined : others.get(identity);
+    if (!other) return source;
+    shared.add(identity);
+    if (!fresher(other, source)) return source;
+    const { ownerId: _ownerId, ...reading } = other;
+    return { ...reading, id: source.id, label: source.label };
+  });
+  // Connected first: of two hubs with the same account, the one listed first redeems its credit.
+  const foreign = [...others]
+    .flatMap(([key, source]) => (shared.has(key) ? [] : [source]))
+    .sort((a, b) => Number(isConnected(b.ownerId)) - Number(isConnected(a.ownerId)));
+  return [...pooled, ...foreign];
 }
 
-/** Where a credit from `collectProviderUsageLimits` over pooled sources is redeemed. */
-export function resetCreditTarget(
-  environmentId: EnvironmentId,
-  sources: ReadonlyArray<PooledUsageLimitSource>,
-  input: ProviderConsumeResetCreditInput,
-): {
-  readonly environmentId: EnvironmentId;
-  readonly input: ProviderConsumeResetCreditInput;
-} {
-  const owner =
-    "sourceId" in input ? sources.find((source) => source.id === input.sourceId)?.owner : undefined;
-  return owner
-    ? { environmentId: owner.environmentId, input: { ...input, sourceId: owner.sourceId } }
-    : { environmentId, input };
+export interface ProviderUsageLimitsReport extends Omit<UsageLimitsReport, "accounts"> {
+  readonly accounts: ReadonlyArray<
+    UsageLimitsReport["accounts"][number] & {
+      /** Where `resetCreditInput` is redeemed when that is not the thread's environment. */
+      readonly resetCreditEnvironmentId?: EnvironmentId;
+    }
+  >;
 }
 
 /** The hubs an instance sends its requests through: those whose address is its endpoint. */
@@ -1182,7 +1191,7 @@ export function collectProviderUsageLimits(
   sources: ReadonlyArray<PooledUsageLimitSource>,
   now: number,
   model: string | null = null,
-): UsageLimitsReport | null {
+): ProviderUsageLimitsReport | null {
   const selected = providers.find((provider) => provider.instanceId === instanceId);
   if (!selected) return null;
   // Only an instance sent to a hub is known to reach the accounts that hub routes its model to.
@@ -1246,26 +1255,30 @@ export function collectProviderUsageLimits(
       return key && limits.windows.length && !limits.unavailable ? [key] : [];
     }),
   );
-  const accounts: Array<UsageLimitsReport["accounts"][number]> = [];
+  const accounts: Array<ProviderUsageLimitsReport["accounts"][number]> = [];
   const notices: string[] = [];
   for (const {
     usage: { provider, limits },
     credits,
   } of native) {
     const key = resolveKey(nativeReport(provider));
-    // Only a hub this instance reaches may redeem a credit for its thread.
+    // Only a hub this instance reaches may redeem a credit for its thread. One on another
+    // environment may be offline or off limits, so it is used only when nothing here has a credit.
     const hubCredits = shownHubs
       .flatMap((source) => source.accounts.map((account) => ({ source, account })))
       .filter(
-        ({ account }) =>
+        ({ source, account }) =>
+          !(source.ownerId && credits) &&
           key !== null &&
           resolveKey(account) === key &&
           account.usageLimits.resetCredits &&
           !limitsNotice(account.usageLimits),
       )
-      .sort(
-        (a, b) =>
-          Date.parse(b.account.usageLimits.checkedAt) - Date.parse(a.account.usageLimits.checkedAt),
+      .sort((a, b) =>
+        a.source.ownerId || b.source.ownerId
+          ? Number(Boolean(a.source.ownerId)) - Number(Boolean(b.source.ownerId))
+          : Date.parse(b.account.usageLimits.checkedAt) -
+            Date.parse(a.account.usageLimits.checkedAt),
       )[0];
     const hubCreditId = hubCredits?.account.usageLimits.resetCredits?.nextCreditId;
     const showHubCredits =
@@ -1291,33 +1304,54 @@ export function collectProviderUsageLimits(
               creditId: hubCreditId,
             }
           : { instanceId: credits?.provider.instanceId ?? provider.instanceId },
+      ...(hubCreditId && hubCredits.source.ownerId
+        ? { resetCreditEnvironmentId: hubCredits.source.ownerId }
+        : {}),
       ...(provider.displayName ? { displayName: provider.displayName } : {}),
       ...(provider.accentColor ? { accentColor: provider.accentColor } : {}),
       ...(provider.auth.email ? { email: provider.auth.email } : {}),
       limits: shownCredits ? { ...orderedLimits, resetCredits: shownCredits } : orderedLimits,
     });
   }
-  const readKeys = new Set(nativeAccountKeys);
+  const hubRows = new Map<string, number>();
   for (const source of shownHubs) {
     const matching = source.accounts.filter(routes);
     for (const account of matching) {
       const key = resolveKey(account);
-      if (key && (source.owner ? readKeys : nativeAccountKeys).has(key)) continue;
-      if (key && limitsNotice(account.usageLimits) === null) readKeys.add(key);
+      if (key && nativeAccountKeys.has(key)) continue;
+      const { resetCredits } = account.usageLimits;
+      const redemption = resetCredits?.nextCreditId
+        ? {
+            resetCreditInput: {
+              sourceId: source.id,
+              accountId: account.id,
+              creditId: resetCredits.nextCreditId,
+            },
+            ...(source.ownerId ? { resetCreditEnvironmentId: source.ownerId } : {}),
+          }
+        : null;
+      const readable = limitsNotice(account.usageLimits) === null;
+      const shownIndex = key && source.ownerId ? hubRows.get(key) : undefined;
+      if (shownIndex !== undefined) {
+        const shown = accounts[shownIndex]!;
+        // The hub listed first may not report the credits this one does.
+        if (readable && redemption && resetCredits && !shown.limits.resetCredits) {
+          accounts[shownIndex] = {
+            ...shown,
+            ...redemption,
+            limits: { ...shown.limits, resetCredits },
+          };
+        }
+        continue;
+      }
+      if (key && readable) hubRows.set(key, accounts.length);
       accounts.push({
-        id: `${source.id}:${account.id}`,
+        // Ids are free-form, so an owned hub needs a separator no local id holds.
+        id: `${source.ownerId ? `${source.ownerId}\0` : ""}${source.id}:${account.id}`,
         driver: account.driver,
         label: `${source.label} · ${hubAccountName(account)}`,
         sourceLabel: "CLI Proxy",
-        ...(account.usageLimits.resetCredits?.nextCreditId
-          ? {
-              resetCreditInput: {
-                sourceId: source.id,
-                accountId: account.id,
-                creditId: account.usageLimits.resetCredits.nextCreditId,
-              },
-            }
-          : {}),
+        ...redemption,
         ...(account.plan ? { plan: account.plan } : {}),
         ...(account.email ? { email: account.email } : {}),
         limits: withOrderedWindows(account.driver, account.usageLimits),

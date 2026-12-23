@@ -413,18 +413,22 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
-  const usageLimitSources = useAtomValue(
-    environmentPresentations.pooledUsageLimitSourcesAtom(props.environmentId),
+  const usageLimitSourcesAtom = environmentPresentations.pooledUsageLimitSourcesAtom(
+    props.environmentId,
+  );
+  // Selected here so a hub reading does not render the composer.
+  const providerOffersUsageLimits = useAtomValue(
+    usageLimitSourcesAtom,
+    (sources) =>
+      selectedProviderStatus !== null &&
+      hasProviderUsageLimits(
+        selectedProviderStatus.driver,
+        props.serverConfig?.providers ?? [],
+        sources,
+      ),
   );
   // Updating a queued message saves `/usage-limits` as its text.
-  const usageLimitsOffered =
-    queuedEdit === null &&
-    selectedProviderStatus !== null &&
-    hasProviderUsageLimits(
-      selectedProviderStatus.driver,
-      props.serverConfig?.providers ?? [],
-      usageLimitSources,
-    );
+  const usageLimitsOffered = queuedEdit === null && providerOffersUsageLimits;
   const handlesFork = queuedEdit === null && !props.redirectsApproval;
   const draftRunsLocally = composerRunsDraftLocally({
     text: draftMessage,
@@ -453,7 +457,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     const report = collectProviderUsageLimits(
       currentModelSelection.instanceId,
       props.serverConfig?.providers ?? [],
-      usageLimitSources,
+      appAtomRegistry.get(usageLimitSourcesAtom),
       Date.now(),
       currentModelSelection.model,
     );
@@ -465,7 +469,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       );
     }
     return report !== null;
-  }, [currentModelSelection, props.serverConfig, usageLimitSources, onShowUsageLimits, gt]);
+  }, [currentModelSelection, props.serverConfig, usageLimitSourcesAtom, onShowUsageLimits, gt]);
 
   const mentionableEnvironments = useMentionableEnvironments();
   // Mentions name any model for the agent, so they aren't limited to models this thread can switch to.

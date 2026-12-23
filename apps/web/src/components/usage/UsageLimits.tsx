@@ -279,21 +279,30 @@ const OUTCOME_TEXT: Record<ProviderConsumeResetCreditOutcome, string> = {
 };
 
 export function useResetCredit(environmentId: EnvironmentId) {
-  const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const consume = useAtomCommand(serverEnvironment.consumeResetCredit, { reportFailure: false });
   const m = useMessages();
-  // Kept after close so the dialog's text survives its exit animation.
-  const [choice, setChoice] = useState<ResetCreditChoice | null>(null);
+  // Kept after close so the dialog's text survives its exit animation. It holds its environment
+  // because a live reading can move this row to another one while the dialog is open.
+  const [choice, setChoice] = useState<
+    (ResetCreditChoice & { readonly environmentId: EnvironmentId }) | null
+  >(null);
   const [confirming, setConfirming] = useState(false);
+  const canManageProviders = useEnvironmentScope(
+    confirming && choice ? choice.environmentId : environmentId,
+    AuthProvidersManageScope,
+  );
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
 
   const redeem = async () => {
     setConfirming(false);
-    if (!choice || !readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
+    if (!choice || !readEnvironmentScope(choice.environmentId, AuthProvidersManageScope)) return;
     setBusy(true);
     setStatus(null);
-    const result = await consume({ environmentId, input: choice.input });
+    const result = await consume({
+      environmentId: choice.environmentId,
+      input: choice.input,
+    });
     setBusy(false);
     if (result._tag === "Success") {
       setStatus(result.value.warning ?? m(OUTCOME_TEXT[result.value.outcome]));
@@ -304,7 +313,7 @@ export function useResetCredit(environmentId: EnvironmentId) {
 
   const confirm = (next: ResetCreditChoice) => {
     if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
-    setChoice(next);
+    setChoice({ ...next, environmentId });
     setConfirming(true);
   };
 

@@ -1,6 +1,6 @@
-import type { EnvironmentId, UsageLimitsReport } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
-import { type PooledUsageLimitSource, resetCreditTarget } from "@t3tools/shared/usageLimits";
+import type { ProviderUsageLimitsReport } from "@t3tools/shared/usageLimits";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { mSource, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { GaugeIcon } from "lucide-react";
@@ -15,7 +15,7 @@ import { LimitWindows, ResetCredits } from "../usage/UsageLimits";
 import { ComposerBanner } from "./ComposerBanner";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 
-function accountLabel(account: UsageLimitsReport["accounts"][number]): string {
+function accountLabel(account: ProviderUsageLimitsReport["accounts"][number]): string {
   if (!account.instanceId) return account.label;
   const driver = providerClients.get(account.driver)?.label ?? String(account.driver);
   const instance =
@@ -26,7 +26,11 @@ function accountLabel(account: UsageLimitsReport["accounts"][number]): string {
     : driver;
 }
 
-function AccountSummary({ account }: { readonly account: UsageLimitsReport["accounts"][number] }) {
+function AccountSummary({
+  account,
+}: {
+  readonly account: ProviderUsageLimitsReport["accounts"][number];
+}) {
   const gt = useGT();
   const label = accountLabel(account);
   return (
@@ -50,9 +54,8 @@ function AccountSummary({ account }: { readonly account: UsageLimitsReport["acco
 
 export function usageLimitsBannerItem(
   id: string,
-  report: UsageLimitsReport,
+  report: ProviderUsageLimitsReport,
   environmentId: EnvironmentId,
-  sources: ReadonlyArray<PooledUsageLimitSource>,
   onDismiss: () => void,
   resolve: MessageResolver = mSource,
 ): ComposerBannerStackItem {
@@ -79,9 +82,7 @@ export function usageLimitsBannerItem(
     description: summary,
     dismissLabel: resolve(msg("Dismiss usage limits")),
     onDismiss,
-    children: (
-      <UsageLimitsBannerBody report={report} environmentId={environmentId} sources={sources} />
-    ),
+    children: <UsageLimitsBannerBody report={report} environmentId={environmentId} />,
   };
 }
 
@@ -136,11 +137,9 @@ export function modelFallbackBannerItem(
 function UsageLimitsBannerBody({
   report,
   environmentId,
-  sources,
 }: {
-  readonly report: UsageLimitsReport;
+  readonly report: ProviderUsageLimitsReport;
   readonly environmentId: EnvironmentId;
-  readonly sources: ReadonlyArray<PooledUsageLimitSource>;
 }) {
   const messages = useMessages();
   const now = Date.parse(report.createdAt);
@@ -183,7 +182,8 @@ function UsageLimitsBannerBody({
               ) : null}
               {resetCreditInput && account.limits.resetCredits ? (
                 <ResetCredits
-                  {...resetCreditTarget(environmentId, sources, resetCreditInput)}
+                  environmentId={account.resetCreditEnvironmentId ?? environmentId}
+                  input={resetCreditInput}
                   credits={account.limits.resetCredits}
                   now={now}
                 />

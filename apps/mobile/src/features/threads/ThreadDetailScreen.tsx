@@ -149,7 +149,10 @@ import {
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
 import { useDeviceType, useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { collectProviderUsageLimits } from "@t3tools/shared/usageLimits";
+import {
+  collectProviderUsageLimits,
+  type PooledUsageLimitSource,
+} from "@t3tools/shared/usageLimits";
 import type { ComposerEditorHandle } from "../../components/ComposerEditor";
 import type { StatusTone } from "../../components/StatusPill";
 import {
@@ -463,6 +466,7 @@ const threadVisitTracker = createThreadVisitTracker({
 const COMPOSER_HEIGHT_SETTLE_MS = 220;
 // Android's default long-press timeout, when a TextView starts its selection.
 const ANDROID_LONG_PRESS_MS = 400;
+const NO_USAGE_LIMIT_SOURCES_ATOM = Atom.make<ReadonlyArray<PooledUsageLimitSource>>([]);
 const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
   Atom.withLabel("mobile-thread-run-stop:empty"),
 );
@@ -1233,7 +1237,9 @@ function ThreadDetailBody(
     setUsageLimitsPanel(null);
   }
   const usageLimitSources = useAtomValue(
-    environmentPresentations.pooledUsageLimitSourcesAtom(props.environmentId),
+    usageLimitsPanel === null
+      ? NO_USAGE_LIMIT_SOURCES_ATOM
+      : environmentPresentations.pooledUsageLimitSourcesAtom(props.environmentId),
   );
   const usageLimitsReport =
     usageLimitsPanel !== null && usageLimitsPanel.key === usageLimitsKey
@@ -2146,7 +2152,6 @@ function ThreadDetailBody(
                         <ComposerUsageLimits
                           report={usageLimitsReport}
                           environmentId={props.environmentId}
-                          sources={usageLimitSources}
                           maxHeight={usageLimitsMaxHeight}
                           onClose={dismissUsageLimits}
                         />

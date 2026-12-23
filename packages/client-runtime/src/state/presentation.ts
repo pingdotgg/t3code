@@ -270,6 +270,7 @@ export function createEnvironmentPresentationAtoms<E>(input: {
         environmentId,
         get(ownUsageLimitSourcesAtom(environmentId)),
         get(enabledUsageLimitSourcesAtom),
+        (id) => get(connectionPhaseAtom(id)) === "connected",
       ),
     ).pipe(Atom.withLabel(`environment-pooled-usage-limit-sources:${environmentId}`)),
   );

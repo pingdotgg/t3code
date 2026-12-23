@@ -22,7 +22,6 @@ import {
   paceRemainingPercent,
   usageLimitDisplayPercent,
   poolUsageLimitSources,
-  resetCreditTarget,
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
@@ -1189,26 +1188,28 @@ describe("/usage-limits", () => {
       creditId: "oss-credit",
     });
 
-    // Two machines name the hub at their own loopback address alike, so each credit must be spent
-    // on the machine that listed it.
+    // A credit is spent for good, so hub names that repeat or look alike across machines must not
+    // change which machine redeems it.
     const here = EnvironmentId.make("here");
     const there = EnvironmentId.make("there");
-    const pooled = poolUsageLimitSources(
-      here,
-      hubs,
-      new Map([
-        [here, hubs],
-        [there, hubs],
-      ]),
-    );
-    const input = { sourceId: "hub", accountId: "oss", creditId: "oss-credit" };
+    const own = [...hubs, { ...hubs[0]!, id: UsageLimitSourceId.make("there:hub") }];
+    const pooled = poolUsageLimitSources(here, own, new Map([[there, hubs]]), () => true);
+    const accounts = collectProviderUsageLimits(
+      selected.instanceId,
+      [selected],
+      pooled,
+      now,
+    )!.accounts.filter((account) => account.id.endsWith(":oss"));
+    expect(new Set(accounts.map((account) => account.id)).size).toBe(3);
     expect(
-      collectProviderUsageLimits(selected.instanceId, [selected], pooled, now)
-        ?.accounts.filter((account) => account.id.endsWith(":oss"))
-        .map((account) => resetCreditTarget(here, pooled, account.resetCreditInput!)),
+      accounts.map(({ resetCreditEnvironmentId, resetCreditInput }) => [
+        resetCreditEnvironmentId,
+        resetCreditInput,
+      ]),
     ).toEqual([
-      { environmentId: here, input },
-      { environmentId: there, input },
+      [undefined, { sourceId: "hub", accountId: "oss", creditId: "oss-credit" }],
+      [undefined, { sourceId: "there:hub", accountId: "oss", creditId: "oss-credit" }],
+      [there, { sourceId: "hub", accountId: "oss", creditId: "oss-credit" }],
     ]);
   });
 

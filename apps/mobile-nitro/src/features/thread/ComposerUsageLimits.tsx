@@ -1,19 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import type {
-  EnvironmentId,
-  ServerProviderUsageWindow,
-  ThreadId,
-  UsageLimitsReport,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ServerProviderUsageWindow, ThreadId } from "@t3tools/contracts";
 import {
   collectProviderUsageLimits,
   paceOf,
   paceRemainingPercent,
-  type PooledUsageLimitSource,
+  type ProviderUsageLimitsReport,
   remainingPercent,
-  resetCreditTarget,
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
@@ -41,7 +35,7 @@ const PACE_LABEL = {
   under: msg("under pace"),
 } as const;
 
-type Account = UsageLimitsReport["accounts"][number];
+type Account = ProviderUsageLimitsReport["accounts"][number];
 
 /**
  * apps/mobile's ComposerUsageLimits: the composer's `/usage` card with the limits of the accounts
@@ -115,7 +109,6 @@ export function ComposerUsageLimits(props: {
               key={account.id}
               account={account}
               environmentId={props.threadRef.environmentId}
-              sources={sources}
               now={now}
               trailing={index === 0 ? close : null}
             />
@@ -140,7 +133,6 @@ export function ComposerUsageLimits(props: {
 function AccountLimits(props: {
   readonly account: Account;
   readonly environmentId: EnvironmentId;
-  readonly sources: ReadonlyArray<PooledUsageLimitSource>;
   readonly now: number;
   readonly trailing: ReactNode;
 }) {
@@ -196,7 +188,8 @@ function AccountLimits(props: {
       ) : null}
       {resetCreditInput && account.limits.resetCredits ? (
         <ResetCredits
-          {...resetCreditTarget(props.environmentId, props.sources, resetCreditInput)}
+          environmentId={props.account.resetCreditEnvironmentId ?? props.environmentId}
+          input={resetCreditInput}
           credits={account.limits.resetCredits}
           now={now}
         />

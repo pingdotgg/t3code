@@ -97,18 +97,22 @@ export function ResetCredits(props: {
     (result) => sessionHasScope(result, AuthProvidersManageScope),
   );
   const [busy, setBusy] = useState(false);
-  const [confirming, setConfirming] = useState<string | null>(null);
+  // A live reading can change the credit or its environment, so what was shown is what is sent.
+  const [confirming, setConfirming] = useState<{
+    readonly environmentId: EnvironmentId;
+    readonly choice: ResetCreditChoice;
+  } | null>(null);
   const [status, setStatus] = useState<string | null>(null);
 
-  const redeem = async (choice: ResetCreditChoice) => {
-    if (!readEnvironmentScope(props.environmentId, AuthProvidersManageScope)) return;
+  const redeem = async ({ environmentId, choice }: NonNullable<typeof confirming>) => {
+    if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
     setConfirming(null);
     setBusy(true);
     setStatus(null);
     const result = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.consumeResetCredit,
-      { environmentId: props.environmentId, input: choice.input },
+      { environmentId, input: choice.input },
       { reportFailure: false },
     );
     setBusy(false);
@@ -127,7 +131,7 @@ export function ResetCredits(props: {
             <Text fontSize={12} color={theme.tertiary} numberOfLines={0} layout={{ flexShrink: 1 }}>
               {choice.summary}
             </Text>
-            {choice.availableCount > 0 && confirming !== choice.key ? (
+            {choice.availableCount > 0 && confirming?.choice.key !== choice.key ? (
               <PillButton
                 label={
                   busy
@@ -135,21 +139,21 @@ export function ResetCredits(props: {
                     : choice.actionLabel
                 }
                 disabled={busy || !canManage}
-                onPress={() => setConfirming(choice.key)}
+                onPress={() => setConfirming({ environmentId: props.environmentId, choice })}
               />
             ) : null}
           </View>
-          {confirming === choice.key ? (
+          {confirming?.choice.key === choice.key ? (
             <View layout={{ gap: 8 }}>
               <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
                 {m(msg("Use a reset credit?"))}
               </Text>
               <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
-                {choice.confirmDescription}
+                {confirming.choice.confirmDescription}
               </Text>
               <View layout={{ flexDirection: "row", gap: 8 }}>
                 <PillButton label={m(msg("Cancel"))} onPress={() => setConfirming(null)} />
-                <PillButton label={m(msg("Use credit"))} onPress={() => void redeem(choice)} />
+                <PillButton label={m(msg("Use credit"))} onPress={() => void redeem(confirming)} />
               </View>
             </View>
           ) : null}
