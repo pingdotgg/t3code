@@ -1,5 +1,13 @@
+import * as Schema from "effect/Schema";
 import { downloadAttachmentForPreview } from "./attachmentDownload";
 import { getMessages, msg } from "gt-react-native";
+
+export class PdfResponseMismatchError extends Schema.TaggedError<PdfResponseMismatchError>()(
+  "PdfResponseMismatchError",
+  { message: Schema.String },
+) {}
+
+export const isPdfResponseMismatch = Schema.is(PdfResponseMismatchError);
 
 export function isPdfPreviewUri(uri: string): boolean {
   try {
@@ -41,11 +49,11 @@ export async function preparePdfPreview(uri: string, signal: AbortSignal) {
     try {
       const header = await handle.readBytes(5);
       if (String.fromCharCode(...header) !== "%PDF-") {
-        throw new Error(
-          (await getMessages())(
+        throw new PdfResponseMismatchError({
+          message: (await getMessages())(
             msg("The server did not return a PDF. Check the connection and try again."),
           ),
-        );
+        });
       }
     } finally {
       handle.close();

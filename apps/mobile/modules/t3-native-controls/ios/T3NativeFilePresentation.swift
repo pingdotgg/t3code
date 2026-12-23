@@ -248,6 +248,15 @@ final class T3NativeFilePresentation: NSObject, QLPreviewControllerDataSource,
       } else if originalExtension.lowercased() == "svg" || mimeType == "image/svg+xml" {
         // ImageIO cannot read SVG, and served images such as QR codes often have no extension.
         type = .svg
+      } else if ["text/html", "application/xhtml+xml"].contains(mimeType?.lowercased() ?? ""),
+        UTType(filenameExtension: originalExtension)?.conforms(to: .html) != true {
+        // A link named like a file can serve a page about it (a forge's file view); JS opens the
+        // link in the browser instead of handing the page to Quick Look under the file's extension.
+        throw NSError(
+          domain: "T3NativePresentation",
+          code: 4,
+          userInfo: [NSLocalizedDescriptionKey: "The link served a web page instead of the file."]
+        )
       }
       let fileExtension: String
       if let type {

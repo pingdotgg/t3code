@@ -11,6 +11,8 @@ interface FilePreviewMetadata {
   readonly sourceIdentifier?: string;
   readonly srcFragment?: string;
   readonly actionsSource?: MediaActionsSource;
+  /** A web link named like a file; a page served in its place opens in the browser instead. */
+  readonly webLink?: boolean;
 }
 
 export type FilePreviewItem = FilePreviewMetadata &

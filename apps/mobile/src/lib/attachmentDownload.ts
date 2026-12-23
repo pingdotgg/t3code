@@ -1,5 +1,6 @@
 import type { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
-import type { Directory } from "expo-file-system";
+import * as Schema from "effect/Schema";
+import type { Directory, File as ExpoFile } from "expo-file-system";
 import type { SharingOptions } from "expo-sharing";
 import { type M, getMessages, msg } from "gt-react-native";
 
@@ -192,10 +193,39 @@ export function nativeViewerErrorMessage(cause: unknown, m: M): string {
     : m(msg("The file could not be opened. Check the connection and try again."));
 }
 
+/** A web link served a page in place of the file it names. */
+export class WebPageResponseError extends Schema.TaggedError<WebPageResponseError>()(
+  "WebPageResponseError",
+  {},
+) {}
+
+const isWebPageResponseError = Schema.is(WebPageResponseError);
+
+/** iOS reports the same case from its native viewer, which reads the response's Content-Type. */
+export function isWebPageResponse(cause: unknown): boolean {
+  return (
+    isWebPageResponseError(cause) ||
+    (cause instanceof Error && /served a web page/i.test(cause.message))
+  );
+}
+
+async function startsWithMarkup(file: ExpoFile) {
+  const { FileMode } = await import("expo-file-system");
+  const handle = file.open(FileMode.ReadOnly);
+  try {
+    const head = String.fromCharCode(...(await handle.readBytes(Math.min(file.size, 512))));
+    // Like WHATWG MIME sniffing: skip a BOM and leading whitespace, then look for a tag.
+    return /^(?:\xEF\xBB\xBF)?[\t\n\f\r ]*</.test(head);
+  } finally {
+    handle.close();
+  }
+}
+
 export async function openAttachmentInViewer(input: {
   readonly uri: string;
   readonly attachment: AttachmentFileMetadata;
   readonly signal: AbortSignal;
+  readonly webLink?: boolean;
 }): Promise<void> {
   const { File } = await import("expo-file-system");
   const { requireNativeModule } = await import("expo");
@@ -206,6 +236,7 @@ export async function openAttachmentInViewer(input: {
       await new File(input.uri).copy(cached.file);
     } else {
       await File.downloadFileAsync(input.uri, cached.file, { signal: input.signal });
+      if (input.webLink && (await startsWithMarkup(cached.file))) throw new WebPageResponseError();
     }
     if (input.signal.aborted) return;
     const endHandoff = beginForegroundHandoff();
