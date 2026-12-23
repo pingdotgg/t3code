@@ -27,14 +27,6 @@ const EXECUTION_TURN_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
   "compaction",
 ]);
 
-const TERMINAL_RUN_STATUSES = new Set<OrchestrationV2Run["status"]>([
-  "cancelled",
-  "completed",
-  "failed",
-  "interrupted",
-  "rolled_back",
-]);
-
 // waiting is completed work awaiting checkpoints; exclude rolled_back entirely because provider threads are not run-tied.
 const SETTLED_FOR_BACKGROUND_WAIT_RUN_STATUSES = new Set<OrchestrationV2Run["status"]>([
   "cancelled",
@@ -43,8 +35,6 @@ const SETTLED_FOR_BACKGROUND_WAIT_RUN_STATUSES = new Set<OrchestrationV2Run["sta
   "interrupted",
   "waiting",
 ]);
-
-void TERMINAL_RUN_STATUSES;
 
 export type PendingBackgroundWorkTask = OrchestrationV2PendingBackgroundTask;
 
@@ -188,15 +178,6 @@ function subagentChildKey(item: PendingBackgroundWorkTurnItem): string | null {
   return remote === undefined ? null : `${remote.environmentId}:${remote.threadId}`;
 }
 
-function isLatestRunSettledForBackgroundWait(
-  latestRun: PendingBackgroundWorkRun | null | undefined,
-): boolean {
-  if (latestRun === undefined || latestRun === null) {
-    return false;
-  }
-  return SETTLED_FOR_BACKGROUND_WAIT_RUN_STATUSES.has(latestRun.status);
-}
-
 function isPersistentDynamicToolInput(input: unknown): boolean {
   if (input === null || typeof input !== "object" || Array.isArray(input)) {
     return false;
@@ -310,7 +291,7 @@ export function derivePendingBackgroundWork(input: {
   if (input.latestRun == null || input.latestRun.status === "rolled_back") {
     return pullRequestWatchTasks(input.pullRequests);
   }
-  if (!isLatestRunSettledForBackgroundWait(input.latestRun)) {
+  if (!SETTLED_FOR_BACKGROUND_WAIT_RUN_STATUSES.has(input.latestRun.status)) {
     return [];
   }
 

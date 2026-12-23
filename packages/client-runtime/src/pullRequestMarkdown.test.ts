@@ -54,6 +54,14 @@ describe("pull request body segmentation", () => {
       },
       { id: "markdown:2", kind: "markdown", text: "After", sourceOffset: 89 },
     ]);
+    expect(split("https://github.com/owner/repo/assets/45952064/1a1842fb")).toEqual([
+      {
+        id: "attachment:0",
+        kind: "attachment",
+        url: "https://github.com/owner/repo/assets/45952064/1a1842fb",
+        media: "unknown",
+      },
+    ]);
   });
 
   it("places each prose run at its offset in the body, including inside a media table", () => {
@@ -314,6 +322,14 @@ describe("pull request body segmentation", () => {
       const body = `${paragraphs}${eol}${eol}Prose <!--${eol}${old}${eol}-->`;
       const media = split(body).filter((segment) => segment.kind === "attachment");
       expect(media, JSON.stringify(eol)).toEqual([]);
+    }
+    const item = `- a\n  <div>x</div>\n- Example <!--\n${old}\n-->\n`;
+    // The lookup keeps an item's HTML open to the blank line. Ending it with the item would spend
+    // the parse budget on short pieces, or leave the comment in a piece too long to parse.
+    expect(split(`${item.repeat(33)}\n${"x".repeat(15_000)}`)).toHaveLength(1);
+    for (const html of ["<div>x</div>", "<div>"]) {
+      const fence = `~~~text\n\n${"x".repeat(17_000)}\n~~~`;
+      expect(split(`- a\n  ${html}\n- Example <!--\n${old}\n-->\n${fence}`), html).toHaveLength(1);
     }
   });
 

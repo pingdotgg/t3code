@@ -137,6 +137,7 @@ import {
   type WorkGroupViewState,
   type TimelineRow,
 } from "./timelineRowContext";
+import { threadLinkOrigins } from "./MarkdownThreadLink";
 import { McpServerIconsProvider } from "./McpServerIconsContext";
 import { TimelineRowTimestamp, ActivityShimmerOverlay } from "./TimelineRowParts";
 import {
@@ -860,6 +861,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
             void readAloudController
               .start(id, markdown, readAloudSettings, from ?? undefined, from !== null, undefined, {
                 windowsDrivePaths,
+                appOrigins: threadLinkOrigins(activeThreadEnvironmentId),
               })
               .then(() => toastReadAloudError(id, gt`Could not read aloud`));
           },
