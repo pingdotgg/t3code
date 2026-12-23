@@ -128,7 +128,7 @@ function SignedOutGate({
   // Pending sessions count as signed in, as in Connect setup, so they never see this again.
   const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
   // A failed Clerk load leaves nothing to sign in with; local setup goes on, and stays on if a
-  // late Clerk script loads after all.
+  // Clerk script that missed its deadline loads after all.
   const loadFailed = useClerkLoadFailed();
   const [movedOn, setMovedOn] = useState(false);
   if (loadFailed && !movedOn) setMovedOn(true);

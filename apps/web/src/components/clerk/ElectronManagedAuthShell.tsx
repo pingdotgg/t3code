@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 
 import { ManagedRelayAuthProvider } from "../../cloud/managedAuth";
 import { clerkAppearance } from "./clerkAppearance";
-import { startClerkLoadDeadline } from "./clerkLoadFailure";
+import { startClerkScriptDeadline } from "./clerkLoadFailure";
 import { preloadClerkScript } from "./preloadClerkScript";
 
 /** Load only lazily inside desktop; clerk-js is statically bundled and would otherwise enter every
@@ -17,7 +17,7 @@ export default function ElectronManagedAuthShell({
   readonly publishableKey: string;
   readonly children: ReactNode;
 }) {
-  startClerkLoadDeadline();
+  startClerkScriptDeadline(() => window.__internal_ClerkUICtor !== undefined);
   preloadClerkScript(clerkUIScriptUrl({ publishableKey }));
   return (
     <ClerkProvider appearance={clerkAppearance} publishableKey={publishableKey} passkeys={passkeys}>
