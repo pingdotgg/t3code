@@ -413,13 +413,17 @@ function newProviderTargets(
           ),
         ),
       },
-      landed: (attempt?.outcome.failed ?? []).flatMap(({ environment: { environmentId } }) => {
-        const now = environments.find((entry) => entry.environmentId === environmentId);
-        const { instanceId, instance } = attempt!.draft;
-        return holdsSentProvider(now?.config?.settings.providerInstances[instanceId], instance)
-          ? [environmentId]
-          : [];
-      }),
+      landed: (attempt?.outcome.failed ?? []).flatMap(
+        ({ environment: { environmentId }, refused }) => {
+          // Nothing was sent there, so what it holds is another account, whose secret may differ.
+          if (refused === true && !choice.doubted.has(environmentId)) return [];
+          const now = environments.find((entry) => entry.environmentId === environmentId);
+          const { instanceId, instance } = attempt!.draft;
+          return holdsSentProvider(now?.config?.settings.providerInstances[instanceId], instance)
+            ? [environmentId]
+            : [];
+        },
+      ),
       ready: isReady,
       lock,
       lists: () => true,

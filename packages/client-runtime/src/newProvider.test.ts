@@ -259,5 +259,18 @@ describe("new provider", () => {
     expect(view(form, environment("mac", saved), environment("mini", saved)).targets).toMatchObject(
       { chosen: [], complete: true, landed: true },
     );
+
+    // A refused write sent nothing, so what is there belongs to another account.
+    const refused = settleFormSave(
+      { ...form.choice, doubted: new Set() },
+      sent,
+      new Set([mac.environmentId]),
+      { saved: [], failed: [{ environment: mini, reason: () => "taken", refused: true }] },
+      sameSentProvider,
+    );
+    expect(
+      view({ ...form, choice: refused }, environment("mac", saved), environment("mini", saved))
+        .targets.complete,
+    ).toBe(false);
   });
 });

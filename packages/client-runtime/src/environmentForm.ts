@@ -72,7 +72,14 @@ export function settleFormSave<Environment extends MatrixEnvironment, Draft>(
     ...choice,
     saved,
     saving: new Set(),
-    doubted: new Set([...choice.doubted, ...failed].filter((id) => !saved.has(id))),
+    doubted: new Set(
+      [
+        ...choice.doubted,
+        ...outcome.failed.flatMap(({ environment, refused }) =>
+          refused === true ? [] : [environment.environmentId],
+        ),
+      ].filter((id) => !saved.has(id)),
+    ),
     attempt: {
       draft,
       outcome: { saved: outcome.saved, failed: [...outcome.failed, ...earlier] },
