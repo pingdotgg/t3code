@@ -1649,6 +1649,22 @@ describe("SSH launch during desktop update", () => {
       }),
   );
 
+  // Adopting the server and refusing it with the reason both pass; waiting for it cannot help.
+  it.effect("does not wait for a server that already answers but runs as another account", () =>
+    Effect.gen(function* () {
+      const result = runLauncher(yield* captureLauncher, {
+        initialPort: 4888,
+        readyAt: 0,
+        recordedServer: { uid: 4_242_424, ruid: 4_242_424 },
+        serviceServing: true,
+        allowFailure: true,
+      });
+      assert.notInclude(result.stderr, "did not become ready");
+      assert.equal(result.now, 0);
+      assert.isFalse(result.events.some((event) => event.startsWith("start ")));
+    }),
+  );
+
   it.effect("keeps a recorded external port while the runtime record names it", () =>
     Effect.gen(function* () {
       const result = runLauncher(yield* captureLauncher, {
