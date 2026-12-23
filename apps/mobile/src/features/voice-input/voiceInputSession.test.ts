@@ -22,6 +22,7 @@ import {
   createVoiceInputTarget,
   VoiceInputSession,
   type VoiceInputSessionDependencies,
+  type VoiceInputTarget,
   type VoiceRecordingSample,
 } from "./voiceInputSession";
 
@@ -29,7 +30,7 @@ function createSession(
   overrides?: Partial<
     Pick<
       VoiceInputSessionDependencies,
-      "canStart" | "configureRecording" | "releaseRecording" | "sampleRecording"
+      "canStart" | "configureRecording" | "deleteRecording" | "releaseRecording" | "sampleRecording"
     >
   >,
 ) {
@@ -133,10 +134,14 @@ describe("global voice input", () => {
         createVoiceInputTarget("second", () => "other prompt", vi.fn(), { start: 12, end: 12 }),
       );
       await session.controller.stop();
-      expect(commit).toHaveBeenCalledWith(expected, {
-        start: cursor,
-        end: cursor,
-      });
+      expect(commit).toHaveBeenCalledWith(
+        expected,
+        {
+          start: cursor,
+          end: cursor,
+        },
+        expect.any(Function),
+      );
     },
   );
 
@@ -188,6 +193,77 @@ describe("global voice input", () => {
     },
   );
 
+  it.each([false, true])("keeps edits made during dictation (draft reset: %s)", async (reset) => {
+    const { session } = createSession();
+    let text = "";
+    let generation = 0;
+    const commit = vi.fn<VoiceInputTarget["commitDraft"]>();
+    await session.start({
+      ...createVoiceInputTarget(
+        "first",
+        () => text,
+        commit,
+        () => ({
+          start: text.length,
+          end: text.length,
+        }),
+      ),
+      readResetGeneration: () => generation,
+    });
+    text = "typed";
+    if (reset) generation++;
+    await session.controller.stop();
+    if (reset) expect(commit).not.toHaveBeenCalled();
+    else {
+      expect(commit).toHaveBeenCalledWith(
+        "typed spoken text",
+        { start: 17, end: 17 },
+        expect.any(Function),
+      );
+      const rebase = commit.mock.calls[0]![2]!;
+      expect(
+        rebase({ ownerKey: "first", text: "typed!", selection: { start: 1, end: 6 } }),
+      ).toEqual({
+        kind: "commit",
+        text: "typed! spoken text",
+        selection: { start: 1, end: 6 },
+      });
+    }
+  });
+
+  it("reconciles a native edit from the reopened draft until native acknowledges the transcript", async () => {
+    const { session } = createSession();
+    let text = "";
+    session.setOwnerFocused("first", true);
+    await session.start({
+      ...createVoiceInputTarget(
+        "first",
+        () => text,
+        (next) => {
+          text = next;
+        },
+        { start: 0, end: 0 },
+      ),
+      readResetGeneration: () => 4,
+    });
+    session.setOwnerFocused("first", false);
+    session.setOwnerFocused("first", true);
+    const editor = session.dictationEditFor("first");
+    text = "typed";
+    await session.controller.stop();
+    expect(text).toBe("typed spoken text");
+    const id = editor.idFor(text);
+    expect(id).toBeDefined();
+    const edit = { value: "typed!", selection: { start: 6, end: 6 }, dictationId: 0 };
+    expect(session.dictationEditFor("other").rebase(edit)).toBeUndefined();
+    const merged = editor.rebase(edit);
+    expect(merged?.value).toBe("typed! spoken text");
+    text = merged!.value;
+    expect(editor.idFor(text)).toBe(id);
+    expect(editor.rebase({ ...edit, value: text + "!", dictationId: id! })).toBeUndefined();
+    expect(editor.idFor(text)).toBeUndefined();
+  });
+
   it("abandons a prepared recorder when dictation was disabled during startup", async () => {
     let enabled = true;
     const releaseRecording = vi.fn(async () => {});
@@ -215,16 +291,14 @@ describe("global voice input", () => {
   });
 
   it.each([false, true])(
-    "can stop while disabled but only records again after re-enabling dictation (raw audio %s)",
+    "can stop while disabled but only retries after re-enabling dictation (raw audio %s)",
     async (rawAudio) => {
       let enabled = true;
       const { session, recorder, prepare } = createSession({ canStart: () => enabled });
-      prepare.mockResolvedValueOnce({
-        locale: "en-US",
-        transcribe: async () => {
-          throw new Error("Transcription failed");
-        },
-      });
+      const transcribe = vi
+        .fn<PreparedVoiceTranscription["transcribe"]>()
+        .mockRejectedValue(new Error("Transcription failed"));
+      prepare.mockResolvedValueOnce({ locale: "en-US", transcribe });
       const target = {
         ...createVoiceInputTarget("first", () => "", vi.fn(), { start: 0, end: 0 }),
         recordingHandler: rawAudio
@@ -242,15 +316,19 @@ describe("global voice input", () => {
       await session.retry();
       await session.start(target);
       expect(recorder.record).toHaveBeenCalledOnce();
+      expect(transcribe).toHaveBeenCalledTimes(rawAudio ? 0 : 1);
       expect(session.getSnapshot().state.phase).toBe("error");
 
       enabled = true;
       await session.retry();
+      expect(recorder.record).toHaveBeenCalledOnce();
       if (rawAudio) {
-        expect(recorder.record).toHaveBeenCalledOnce();
+        // A failed raw recording is never kept: the next start records again.
         await session.start(target);
+        expect(recorder.record).toHaveBeenCalledTimes(2);
+      } else {
+        expect(transcribe).toHaveBeenCalledTimes(2);
       }
-      expect(recorder.record).toHaveBeenCalledTimes(2);
       session.cancel("first");
     },
   );
@@ -267,7 +345,11 @@ describe("global voice input", () => {
       error: null,
       url: recorder.uri,
     });
-    expect(commit).toHaveBeenCalledWith("first spoken text", { start: 17, end: 17 });
+    expect(commit).toHaveBeenCalledWith(
+      "first spoken text",
+      { start: 17, end: 17 },
+      expect.any(Function),
+    );
     expect(session.controller.currentState.phase).toBe("idle");
   });
 
@@ -402,5 +484,26 @@ describe("global voice input", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("keeps a dictation whose transcription failed and retries the same audio", async () => {
+    const deleteRecording = vi.fn();
+    const { session, recorder, prepare } = createSession({ deleteRecording });
+    const transcribe = vi
+      .fn<PreparedVoiceTranscription["transcribe"]>()
+      .mockRejectedValueOnce(new Error("Voice transcription failed."))
+      .mockResolvedValue("spoken text");
+    // The environment transcriber's start resolves null: the whole file is sent after Stop.
+    prepare.mockResolvedValue({ locale: "en-US", start: async () => null, transcribe });
+    const commit = vi.fn();
+    await session.start(createVoiceInputTarget("draft", () => "", commit, { start: 0, end: 0 }));
+    await session.controller.stop();
+    expect(session.controller.currentState.phase).toBe("error");
+    expect(deleteRecording).not.toHaveBeenCalled();
+
+    await session.retry();
+    expect(recorder.record).toHaveBeenCalledOnce();
+    expect(transcribe).toHaveBeenCalledTimes(2);
+    expect(commit).toHaveBeenCalledOnce();
   });
 });

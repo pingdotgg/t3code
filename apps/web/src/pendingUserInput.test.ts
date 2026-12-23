@@ -1,6 +1,6 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { formatInlineContextReference } from "./lib/composerContextReferences";
+import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 
 import {
@@ -20,7 +20,7 @@ describe("projectPendingUserInputAnswer", () => {
     "Reference work",
   );
 
-  // regression: #28022, #36293 review comment and preview annotation chips in an answer reached the agent as bare links
+  // regression: #28022, #36293, #63149 review comment, preview annotation and terminal chips in an answer reached the agent as bare links
   it("sends thread draft chips with their full content", () => {
     const reviewComment = {
       id: "file-comment-1",
@@ -46,9 +46,20 @@ describe("projectPendingUserInputAnswer", () => {
       screenshot: null,
       createdAt: "2026-01-01T00:00:00.000Z",
     };
+    const terminalContext = {
+      id: "terminal-1",
+      threadId: ThreadId.make("reference-thread"),
+      createdAt: "2026-01-01T00:00:00.000Z",
+      terminalId: "term-1",
+      terminalLabel: "Terminal 1",
+      lineStart: 5,
+      lineEnd: 6,
+      text: "npm test failed\nAssertionError: expected false to be true",
+    };
     const records = answerContextRecords(undefined, {
       reviewComments: [reviewComment],
       previewAnnotations: [annotation],
+      terminalContexts: [terminalContext],
     });
     const answer = `See my notes: ${records
       .map((record) =>
@@ -63,6 +74,9 @@ describe("projectPendingUserInputAnswer", () => {
     expect(projected).toContain("Rename this to line two updated");
     expect(projected).toContain("+line two changed");
     expect(projected).toContain(`comment: ${annotation.comment}`);
+    expect(projected).toContain(
+      "5 | npm test failed\n6 | AssertionError: expected false to be true",
+    );
   });
 
   // regression: #18789 answers to pending questions lost exact text and option values
