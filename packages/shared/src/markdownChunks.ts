@@ -76,6 +76,8 @@ const HTML_FLOW_MAX_CHARS = 8 * 1024;
 const HTML_PARSE_BUDGET_CHARS = 16 * 1024;
 // Charge for parser startup even when a block is only a few characters long.
 const MIN_FLOW_PARSE_COST = 512;
+// Covers a dozen quoted examples; the first parse in a session costs up to ~30 ms per KB.
+const QUOTED_CODE_PARSE_BUDGET_CHARS = 2 * 1024;
 const SETEXT_EQUALS = /^ {0,3}=+[ \t]*\r?$/;
 // A plain line in this position cannot be a table, link definition, or block opener.
 const PLAIN_PROSE = /^ {0,3}[\p{L}\p{N}][^|\r]*\r?$/u;
@@ -2056,6 +2058,7 @@ function splitMarkdownBlocks(
     capturedFootnoteKeys.size > 0
   ) {
     let end = 0;
+    let quotedCodeBudget = QUOTED_CODE_PARSE_BUDGET_CHARS;
     for (const start of quotedFenceFlows) {
       // An indented first line can belong to a list opened above the block.
       if (start < end || /^[ \t]/.test(sourceLines[start]!)) continue;
@@ -2066,8 +2069,8 @@ function splitMarkdownBlocks(
         lineStarts[end - 1]! + sourceLines[end - 1]!.length,
       );
       // Past the budget the code's references still count.
-      if (!block.includes("[^") || block.length > parseBudget) continue;
-      parseBudget -= Math.max(block.length, MIN_FLOW_PARSE_COST);
+      if (!block.includes("[^") || block.length > quotedCodeBudget) continue;
+      quotedCodeBudget -= block.length;
       markContainedBlocks(block, start, isBodyLine, math);
     }
     let anyRef = false;
