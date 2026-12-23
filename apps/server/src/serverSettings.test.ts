@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
   type ManagedPolicyDocument,
   ModelSelection,
   ProjectId,
@@ -18,6 +19,7 @@ import {
 } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
 import { assert, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -33,6 +35,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import { sourceControlHostSecretName } from "./sourceControl/sourceControlHostSecrets.ts";
 import * as ServerConfig from "./config.ts";
+import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
@@ -56,6 +59,7 @@ const decodeServerSettingsPatch = Schema.decodeUnknownEffect(ServerSettingsPatch
 const layerServerSettings = (policy?: ManagedPolicyDocument) =>
   ServerSettingsModule.layer.pipe(
     Layer.provide(ServerSecretStore.layer),
+    Layer.provide(ServerEnvironment.layerIdentity),
     Layer.provide(ManagedPolicy.layerTest(policy)),
     Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
     Layer.provideMerge(
@@ -70,6 +74,7 @@ const layerServerSettings = (policy?: ManagedPolicyDocument) =>
 const layerServerSettingsWithSecrets = () =>
   ServerSettingsModule.layer.pipe(
     Layer.provideMerge(ServerSecretStore.layer),
+    Layer.provide(ServerEnvironment.layerIdentity),
     Layer.provide(ManagedPolicy.layerTest()),
     Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
     Layer.provideMerge(
@@ -616,6 +621,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     ).pipe(Layer.provide(ServerSecretStore.layer));
     const layerSettings = ServerSettingsModule.layer.pipe(
       Layer.provide(layerSecret),
+      Layer.provide(ServerEnvironment.layerIdentity),
       Layer.provide(ManagedPolicy.layerTest()),
       Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
       Layer.provideMerge(
@@ -713,7 +719,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       }).pipe(
         Effect.provide(
           Layer.fresh(ServerSettingsModule.layer).pipe(
-            Layer.provide(Layer.merge(ServerSecretStore.layer, ManagedPolicy.layerTest())),
+            Layer.provide(
+              Layer.mergeAll(
+                ServerSecretStore.layer,
+                ServerEnvironment.layerIdentity,
+                ManagedPolicy.layerTest(),
+              ),
+            ),
           ),
         ),
       );
@@ -2403,7 +2415,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         ServerSettingsModule.ServerSettingsService.pipe(
           Effect.flatMap(use),
           Effect.provide(
-            ServerSettingsModule.layer.pipe(Layer.provide(ManagedPolicy.layerTest(document))),
+            ServerSettingsModule.layer.pipe(
+              Layer.provide(ServerEnvironment.layerIdentity),
+              Layer.provide(ManagedPolicy.layerTest(document)),
+            ),
           ),
         );
       const claudeId = ProviderInstanceId.make("claudeAgent");
@@ -2646,4 +2661,155 @@ it.effect("publishes edits made before the restored settings watch is registered
       assert.equal(Option.getOrThrow(published).responseStreamingMode, "paragraph");
     }).pipe(Effect.provide(settingsLayer));
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
+  "ServerSettingsService settings sync",
+  (it) => {
+    it.effect(
+      "keeps policy defaults local, honors managed opt-out, and rejects mixed merge patches",
+      () =>
+        Effect.gen(function* () {
+          const service = yield* ServerSettingsModule.ServerSettingsService;
+          const config = yield* ServerConfig.ServerConfig;
+          const fs = yield* FileSystem.FileSystem;
+          yield* fs.writeFileString(
+            config.settingsPath,
+            JSON.stringify({ syncSettingsEnabled: true }),
+          );
+          const current = yield* service.getSettings;
+          assert.isFalse(current.syncSettingsEnabled);
+          assert.deepEqual(current.syncedSettings, {});
+          const merged = yield* service.updateSettings({
+            mergeSyncedSettings: {
+              threadGroupsEnabled: {
+                value: true,
+                stamp: { ms: 1, counter: 0, envId: EnvironmentId.make("peer") },
+              },
+            },
+          });
+          assert.isFalse(merged.threadGroupsEnabled);
+          const mixed = yield* Effect.exit(
+            service.updateSettings({ mergeSyncedSettings: {}, syncSettingsEnabled: true }),
+          );
+          assert.equal(mixed._tag, "Failure");
+          const mutation = yield* Effect.exit(
+            service.updateProviderInstance(
+              { operation: "remove", instanceId: ProviderInstanceId.make("test") },
+              { mergeSyncedSettings: {} },
+            ),
+          );
+          assert.equal(mutation._tag, "Failure");
+        }).pipe(
+          Effect.provide(
+            layerServerSettings({
+              schemaVersion: 1,
+              organization: "Example Corp",
+              settings: {
+                promptSuggestionsEnabled: { value: false, locked: false },
+                syncSettingsEnabled: { value: false, locked: true },
+              },
+            }),
+          ),
+        ),
+    );
+
+    it.effect(
+      "persists stamps across restarts, stamps hand-edits, respects policy locks, keeps local overrides, and honors pause/resume",
+      () => {
+        const policy: ManagedPolicyDocument = {
+          schemaVersion: 1,
+          organization: "Example Corp",
+          settings: { promptSuggestionsEnabled: { value: false, locked: true } },
+        };
+        const shared = ServerSecretStore.layer.pipe(
+          Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
+          Layer.provideMerge(
+            Layer.fresh(ServerConfig.layerTest(process.cwd(), { prefix: "t3code-settings-sync-" })),
+          ),
+        );
+        const makeService = ServerSettingsModule.layer.pipe(
+          Layer.provide(ServerEnvironment.layerIdentity),
+          Layer.provide(ManagedPolicy.layerTest(policy)),
+        );
+        return Effect.gen(function* () {
+          const config = yield* ServerConfig.ServerConfig;
+          const fs = yield* FileSystem.FileSystem;
+          const peerEnv = EnvironmentId.make("peer-env");
+
+          const first = yield* Effect.gen(function* () {
+            const service = yield* ServerSettingsModule.ServerSettingsService;
+            yield* TestClock.setTime(10_000);
+            yield* service.updateSettings({ syncSettingsEnabled: true, threadGroupsEnabled: true });
+            yield* TestClock.setTime(20_000);
+            yield* service.updateSettings({ threadGroupsEnabled: false });
+            const local = yield* service.updateSettings({ threadGroupsEnabled: true }, undefined, {
+              local: true,
+            });
+            assert.equal(local.syncedSettings.threadGroupsEnabled?.value, false);
+            assert.isTrue(local.threadGroupsEnabled);
+            assert.include(local.settingsSyncLocal.overrides, "threadGroupsEnabled");
+            yield* service.updateSettings({
+              settingsSyncLocalOverrides: { threadGroupsEnabled: false },
+            });
+            const merged = yield* service.updateSettings({
+              mergeSyncedSettings: {
+                promptSuggestionsEnabled: {
+                  value: true,
+                  stamp: { ms: 50_000, counter: 0, envId: peerEnv },
+                },
+              },
+            });
+            assert.equal(merged.promptSuggestionsEnabled, false);
+            return yield* service.getSettings;
+          }).pipe(Effect.provide(makeService));
+          assert.equal(first.syncedSettings.threadGroupsEnabled?.stamp.ms, 20_000);
+
+          const onDisk = JSON.parse(yield* fs.readFileString(config.settingsPath)) as Record<
+            string,
+            unknown
+          >;
+          onDisk.threadGroupsEnabled = true;
+          onDisk.snoozeLimitedThreads = true;
+          const edited = JSON.stringify(onDisk, null, 2);
+          yield* fs.writeFileString(config.settingsPath, edited);
+          const editedAt = DateTime.toDateUtc(DateTime.makeUnsafe(55_000));
+          yield* fs.utimes(config.settingsPath, editedAt, editedAt);
+
+          const reloaded = yield* Effect.gen(function* () {
+            const service = yield* ServerSettingsModule.ServerSettingsService;
+            yield* TestClock.setTime(70_000);
+            const afterBoot = yield* service.getSettings;
+            assert.equal(afterBoot.syncedSettings.threadGroupsEnabled?.value, true);
+            assert.equal(afterBoot.syncedSettings.snoozeLimitedThreads?.stamp.ms, 0);
+            assert.equal(yield* fs.readFileString(config.settingsPath), edited);
+            const newer = yield* service.updateSettings({
+              mergeSyncedSettings: {
+                threadGroupsEnabled: {
+                  value: false,
+                  stamp: { ms: 60_000, counter: 0, envId: peerEnv },
+                },
+              },
+            });
+            assert.isFalse(newer.threadGroupsEnabled);
+            assert.equal(afterBoot.syncedSettings.threadGroupsEnabled?.stamp.ms, 55_000);
+            yield* service.updateSettings({ syncSettingsEnabled: false });
+            yield* service.updateSettings({ hideTaggedThreads: true });
+            const resumed = yield* service.updateSettings({ syncSettingsEnabled: true });
+            assert.include(resumed.settingsSyncLocal.overrides, "hideTaggedThreads");
+            yield* service.updateSettings({ syncSettingsEnabled: false });
+            return yield* service.updateSettings({
+              mergeSyncedSettings: {
+                defaultAutoPull: {
+                  value: true,
+                  stamp: { ms: 80_000, counter: 0, envId: peerEnv },
+                },
+              },
+            });
+          }).pipe(Effect.provide(makeService));
+          assert.equal(reloaded.defaultAutoPull, false);
+        }).pipe(Effect.provide(shared));
+      },
+    );
+  },
 );

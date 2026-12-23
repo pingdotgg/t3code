@@ -24,8 +24,9 @@ but its renderer follows the same boundary.
 
 Client preferences live in the current client; environment defaults and project overrides live on
 their owning server. An unavailable settings target must never fall back to another environment.
-**All environments** is an explicit bulk edit of currently connected servers, not a durable global
-default or sync promise.
+**All environments** applies one bulk edit to the currently connected servers. Ongoing preference
+sync is a separate opt-in on each environment. A client carries changes only between participating
+servers where its current session can write settings. Machine overrides take precedence.
 
 ## Durable intent and side effects
 

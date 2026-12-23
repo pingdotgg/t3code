@@ -2663,6 +2663,39 @@ export function MaintenanceSettingsPanel() {
   return (
     <SettingsPageContainer>
       <SettingsSection id="updates" title={gt`Updates`}>
+        {hasServerTargets &&
+        connectedEnvironments.every(
+          ({ serverConfig }) => serverConfig?.environment.capabilities.settingsSync === true,
+        ) ? (
+          <SettingsRow
+            serverScoped
+            settingKeys={["syncSettingsEnabled"]}
+            {...setting("sync-settings-across-environments")}
+            description={gt`Sync user preferences such as snooze presets, Labs toggles, and thread behavior across your connected environments. Turn off to keep this machine isolated from fleet sync.`}
+            resetAction={
+              settings.syncSettingsEnabled !== DEFAULT_UNIFIED_SETTINGS.syncSettingsEnabled ? (
+                <SettingResetButton
+                  ariaLabel={gt`Reset settings sync to default`}
+                  onClick={() =>
+                    updateSettings({
+                      syncSettingsEnabled: DEFAULT_UNIFIED_SETTINGS.syncSettingsEnabled,
+                    })
+                  }
+                />
+              ) : null
+            }
+            control={
+              <ScopedSwitch
+                settingKeys={["syncSettingsEnabled"]}
+                checked={settings.syncSettingsEnabled}
+                onCheckedChange={(checked) =>
+                  updateSettings({ syncSettingsEnabled: Boolean(checked) })
+                }
+                aria-label={gt`Sync settings across environments`}
+              />
+            }
+          />
+        ) : null}
         <SettingsRow
           serverScoped
           settingKeys={["enableProviderUpdateChecks"]}

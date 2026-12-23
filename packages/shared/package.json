@@ -68,6 +68,7 @@
     "./favicon": "./src/favicon.ts",
     "./Struct": "./src/Struct.ts",
     "./serverSettings": "./src/serverSettings.ts",
+    "./settingsSync": "./src/settingsSync.ts",
     "./agentTools": "./src/agentTools.ts",
     "./backgroundActivitySettings": "./src/backgroundActivitySettings.ts",
     "./scriptNumber": "./src/scriptNumber.ts",

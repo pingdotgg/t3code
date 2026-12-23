@@ -1,3 +1,4 @@
+import { SETTINGS_SYNC_TITLE } from "@t3tools/client-runtime/state/shared-settings";
 import { useAtomValue } from "@effect/atom-react";
 import { msg, type Msg } from "gt-i18n";
 import { useMemo, useState } from "react";
@@ -510,6 +511,7 @@ function settingsSections(input: {
           terms: [
             msg({ context: "settings search keyword" })`updates`,
             msg({ context: "settings search keyword" })`provider updates`,
+            SETTINGS_SYNC_TITLE,
             msg({ context: "settings search keyword" })`restart`,
             msg({ context: "settings search keyword" })`manage environments`,
             ...(input.hasAgentFeedback

@@ -4,6 +4,9 @@ import {
   type ClientSettingsPatch,
   type EnvironmentId,
   globalIdleCompaction,
+  isManagedSettingPath,
+  isSyncedServerSettingKey,
+  type ManagedPolicySummary,
   idleCompactionPatch,
   isNullableProjectSettingsOverride,
   readsIdleCompactionModes,
@@ -25,6 +28,7 @@ import {
   type ProjectSettingSource,
 } from "@t3tools/shared/projectSettings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import { scopeSettingsPatch } from "@t3tools/client-runtime/state/shared-settings";
 import * as Equal from "effect/Equal";
 import * as Cause from "effect/Cause";
 import { Atom } from "effect/reactivity";
@@ -41,11 +45,18 @@ interface ScopedSettingsEnvironment {
   readonly connection: { readonly phase: EnvironmentConnectionPhase };
   readonly serverConfig: {
     readonly settings: ServerSettings;
-    readonly environment?: { readonly serverVersion: string };
+    readonly managedPolicy?: ManagedPolicySummary | undefined;
+    readonly environment?: {
+      readonly serverVersion: string;
+      readonly capabilities?: { readonly settingsSync?: boolean };
+    };
   } | null;
 }
 
-const SERVER_KEYS = new Set<string>(Object.keys(ServerSettings.fields));
+const SERVER_KEYS = new Set<string>([
+  ...Object.keys(ServerSettings.fields),
+  "settingsSyncLocalOverrides",
+]);
 const CLIENT_KEYS = new Set<string>(Object.keys(ClientSettingsSchema.fields));
 const PROJECT_SCOPED_KEYS = new Set<string>(PROJECT_SCOPED_SERVER_SETTING_KEYS);
 
@@ -111,20 +122,19 @@ export function applyPendingScopedWrites<T extends ScopedSettingsEnvironment>(
   return environments.map((environment) => {
     const config = environment.serverConfig;
     if (config === null) return environment;
-    const settings = writes.reduce(
-      (current, write) =>
-        write.environmentId === environment.environmentId &&
-        pendingWriteApplies(write, config.settings)
-          ? applyServerSettingsPatch(
-              current,
-              write
-                .plan?.([{ ...environment, serverConfig: { ...config, settings: current } }])
-                .serverWrites.find((next) => next.environmentId === write.environmentId)?.patch ??
-                write.patch,
-            )
-          : current,
-      config.settings,
-    );
+    const settings = writes.reduce((current, write) => {
+      if (
+        write.environmentId !== environment.environmentId ||
+        !pendingWriteApplies(write, config.settings)
+      )
+        return current;
+      const patch = write.plan
+        ? write
+            .plan([{ ...environment, serverConfig: { ...config, settings: current } }])
+            .serverWrites.find((next) => next.environmentId === write.environmentId)?.patch
+        : write.patch;
+      return patch ? applyServerSettingsPatch(current, patch) : current;
+    }, config.settings);
     if (settings === config.settings) return environment;
     // Legacy servers read `compactIdleThreads`, so project the mode back onto it.
     const { idleCompaction: _mode, ...legacy } = settings;
@@ -315,7 +325,10 @@ export function planScopedSettingsPatch(
   scope: ResolvedSettingsScope,
   environments: readonly ScopedSettingsEnvironment[],
   patch: ScopedSettingsPatch,
-  options?: { readonly deviceOnly?: boolean },
+  options?: {
+    readonly deviceOnly?: boolean;
+    readonly singleEnvironment?: boolean;
+  },
   m: M = mSource,
 ) {
   const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
@@ -394,6 +407,25 @@ export function planScopedSettingsPatch(
           ? connectedEnvironments.flatMap((environment) => {
               const previous = environment.serverConfig?.settings;
               if (!previous) return [];
+              const supported =
+                environment.serverConfig?.environment?.capabilities?.settingsSync === true;
+              if (serverPatch.syncSettingsEnabled !== undefined && !supported) return [];
+              if (
+                serverPatch.settingsSyncLocalOverrides &&
+                (!supported ||
+                  !previous.syncSettingsEnabled ||
+                  Object.keys(serverPatch.settingsSyncLocalOverrides).some((key) =>
+                    isManagedSettingPath(environment.serverConfig?.managedPolicy, key),
+                  ))
+              )
+                return [];
+              const envPatch = scopeSettingsPatch(
+                serverPatch,
+                scope.kind === "environment" || options?.singleEnvironment === true
+                  ? "selected"
+                  : "all",
+                supported,
+              );
               return [
                 {
                   environmentId: environment.environmentId,
@@ -403,25 +435,23 @@ export function planScopedSettingsPatch(
                   patch: forDestination(
                     previous,
                     previous.worktreeCleanup != null &&
-                      serverPatch.storageCleanup &&
-                      Object.keys(serverPatch.storageCleanup).some((key) =>
-                        key.startsWith("worktree"),
-                      )
+                      envPatch.storageCleanup &&
+                      Object.keys(envPatch.storageCleanup).some((key) => key.startsWith("worktree"))
                       ? {
-                          ...serverPatch,
+                          ...envPatch,
                           worktreeCleanup: {
                             mode: "custom",
                             rules: {
                               ...resolveWorktreeCleanup(previous, null),
                               ...Object.fromEntries(
-                                Object.entries(serverPatch.storageCleanup).filter(([key]) =>
+                                Object.entries(envPatch.storageCleanup).filter(([key]) =>
                                   key.startsWith("worktree"),
                                 ),
                               ),
                             },
                           },
                         }
-                      : serverPatch,
+                      : envPatch,
                   ),
                 },
               ];
@@ -615,6 +645,14 @@ function writeWasDropped(value: unknown, before: unknown, saved: unknown): boole
 function droppedSettingKeys(write: ScopedServerWrite, saved: ServerSettings | undefined) {
   if (saved === undefined) return [];
   return Object.entries(write.patch).flatMap(([key, value]) => {
+    if (key === "settingsSyncLocalOverrides" || key === "mergeSyncedSettings") return [];
+    if (
+      saved.syncSettingsEnabled &&
+      isSyncedServerSettingKey(key) &&
+      saved.settingsSyncLocal.overrides.includes(key)
+    ) {
+      return [];
+    }
     if (key === "backgroundActivity" && write.patch.backgroundActivity !== undefined) {
       // Servers normalize this object, so compare effective values rather than the raw patch.
       const before = resolveServerBackgroundActivitySettings(write.previous);
@@ -681,7 +719,7 @@ const OWN_ECHO_LIMIT = 8;
  * previous save's response, unless an independently changed copy has arrived.
  */
 export function createScopedSettingsWriter(
-  readSettings: (environmentId: EnvironmentId) => ServerSettings | null,
+  readEnvironment: (environmentId: EnvironmentId) => ScopedSettingsEnvironment | null,
 ) {
   const queues = new Map<EnvironmentId, Promise<unknown>>();
   const responses = new Map<
@@ -697,13 +735,15 @@ export function createScopedSettingsWriter(
     plan: (environments: readonly ScopedSettingsEnvironment[]) => ScopedSettingsPlan,
     persistServer: ScopedSettingsPersistServer,
     persistClient: (patch: ClientSettingsPatch) => void,
+    onSkip?: (environmentId: EnvironmentId) => void,
   ) =>
     persistScopedSettingsPlan(
       plan(environments),
       (planned) => {
         const { environmentId } = planned;
         const save = (queues.get(environmentId) ?? Promise.resolve()).then(async () => {
-          const copy = readSettings(environmentId);
+          const latest = readEnvironment(environmentId);
+          const copy = latest?.serverConfig?.settings ?? null;
           const response = responses.get(environmentId);
           // A copy equal to one of our earlier responses is a delayed echo, older than the latest.
           // Echoes arrive in order, so a seen echo and the responses before it cannot arrive again.
@@ -718,12 +758,18 @@ export function createScopedSettingsWriter(
           const continues =
             copy !== null && response !== undefined && (response.copy === copy || echoed !== null);
           const settings = continues ? response.settings : copy;
-          const replanned =
-            settings === null ? null : plan(withSettings(environments, environmentId, settings));
           const write =
-            replanned?.serverWrites.find((next) => next.environmentId === environmentId) ?? planned;
+            latest?.serverConfig && settings
+              ? plan([
+                  { ...latest, serverConfig: { ...latest.serverConfig, settings } },
+                ]).serverWrites.find((next) => next.environmentId === environmentId)
+              : undefined;
+          if (!write) {
+            onSkip?.(environmentId);
+            return { write: planned, result: { _tag: "Failure" as const } };
+          }
           const result = await persistServer({ environmentId, input: { patch: write.patch } });
-          const savedCopy = readSettings(environmentId);
+          const savedCopy = readEnvironment(environmentId)?.serverConfig?.settings ?? null;
           if (result._tag === "Success" && result.value !== undefined && savedCopy !== null) {
             // A changed copy may be a newer remote push or the delayed echo of our previous save.
             const history = [...(continues ? (echoed ?? response.saved) : []), result.value];
@@ -748,18 +794,6 @@ export function createScopedSettingsWriter(
       },
       persistClient,
     );
-}
-
-function withSettings(
-  environments: readonly ScopedSettingsEnvironment[],
-  environmentId: EnvironmentId,
-  settings: ServerSettings,
-) {
-  return environments.map((environment) =>
-    environment.environmentId === environmentId && environment.serverConfig
-      ? { ...environment, serverConfig: { ...environment.serverConfig, settings } }
-      : environment,
-  );
 }
 
 async function persistScopedSettingsPlan(

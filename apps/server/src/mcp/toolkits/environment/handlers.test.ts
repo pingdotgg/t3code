@@ -16,10 +16,12 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import type * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
+import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
 import * as EventSink from "../../../orchestration-v2/EventSink.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
@@ -105,6 +107,7 @@ const layerEnvironment = (
   overrides: {
     readonly consumeSecret?: SecretRequests.SecretRequests["Service"]["consume"];
     readonly settings?: Partial<ServerSettings>;
+    readonly settingsSync?: boolean;
   } = {},
 ) => {
   const layerBase = McpToolkitSupport.makeMcpTestBaseLayer({
@@ -115,14 +118,24 @@ const layerEnvironment = (
       label: "Test",
       platform: { os: "linux", arch: "x64" },
       serverVersion: "0.0.0",
-      capabilities: { repositoryIdentity: false },
+      capabilities: { repositoryIdentity: false, settingsSync: overrides.settingsSync === true },
     },
     ...(overrides.settings === undefined ? {} : { settings: overrides.settings }),
   });
   const layerSupport = seedState.pipe(Layer.provideMerge(layerBase));
+  const layerPreferences = overrides.settingsSync
+    ? Settings.layer.pipe(
+        Layer.provide(
+          Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+            getEnvironmentId: Effect.succeed(environmentId),
+          }),
+        ),
+        Layer.provideMerge(layerSupport),
+      )
+    : layerSupport;
   const layerSecrets =
     overrides.consumeSecret === undefined
-      ? layerSupport
+      ? layerPreferences
       : Layer.effect(
           SecretRequests.SecretRequests,
           Effect.map(SecretRequests.SecretRequests, (real) =>
@@ -131,7 +144,7 @@ const layerEnvironment = (
               consume: overrides.consumeSecret!,
             }),
           ),
-        ).pipe(Layer.provideMerge(layerSupport));
+        ).pipe(Layer.provideMerge(layerPreferences));
   const layerSignIn = Layer.merge(
     layerSecrets,
     Layer.fresh(McpSignIn.layer).pipe(
@@ -165,6 +178,51 @@ const layerEnvironment = (
     ),
   );
 };
+
+it.effect("rejoins only the requested preference and keeps ordinary agent edits on this host", () =>
+  Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const settings = yield* Settings.ServerSettingsService;
+    const update = (input: Readonly<Record<string, Schema.Json>>) =>
+      toolkit.handle("t3_environment_preferences_update", input).pipe(
+        Stream.unwrap,
+        Stream.runCollect,
+        Effect.map((rows) => rows.at(-1)?.result),
+      );
+    expect(yield* update({ syncSettingsEnabled: true })).toMatchObject({
+      settingsSync: { enabled: true, localOverrides: [] },
+    });
+    yield* settings.updateSettings({
+      defaultThreadEnvMode: "local",
+      newWorktreesStartFromOrigin: true,
+    });
+    expect(
+      yield* update({ defaultThreadEnvMode: "worktree", newWorktreesStartFromOrigin: false }),
+    ).toMatchObject({
+      settingsSync: {
+        enabled: true,
+        localOverrides: ["defaultThreadEnvMode", "newWorktreesStartFromOrigin"],
+      },
+    });
+    expect(
+      yield* update({
+        newWorktreesStartFromOrigin: false,
+        rejoinKeys: ["newWorktreesStartFromOrigin"],
+      }),
+    ).toMatchObject({ code: "invalid_request" });
+    expect(
+      yield* update({
+        defaultThreadEnvMode: "worktree",
+        rejoinKeys: ["newWorktreesStartFromOrigin"],
+      }),
+    ).toMatchObject({
+      defaultThreadEnvMode: "worktree",
+      newWorktreesStartFromOrigin: true,
+      settingsSync: { enabled: true, localOverrides: ["defaultThreadEnvMode"] },
+    });
+    expect((yield* settings.getSettings).syncedSettings.defaultThreadEnvMode?.value).toBe("local");
+  }).pipe(Effect.provide(layerEnvironment({ settingsSync: true }))),
+);
 
 it.effect("t3_mcp_server_update saves a secretRef as a secret and never shows it back", () => {
   const ref = SecretRef.make("secret-ref:linear");

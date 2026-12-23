@@ -1,3 +1,4 @@
+import { SettingsSyncEntries } from "./settingsSync.ts";
 import { ReadAloudPreference } from "./readAloud.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
@@ -1669,6 +1670,15 @@ export const ServerSettings = Schema.Struct({
    * groups and refuses agent edits; threads keep their group.
    */
   threadGroupsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Sync user preferences with other connected T3 environments. Off keeps this machine isolated. */
+  syncSettingsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Replicated LWW map of shared preference defaults; omitted when empty. */
+  syncedSettings: SettingsSyncEntries.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  /** Machine-local sync state (enrollment history and keys kept different on this host). */
+  settingsSyncLocal: Schema.Struct({
+    participated: Schema.optionalKey(Schema.Literal(true)),
+    overrides: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  }).pipe(Schema.withDecodingDefault(Effect.succeed({ overrides: [] }))),
   /** Beta: durable workflows from the workflows folder of the T3 home. Off runs none of them. */
   workflowsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Skipped top-level runs kept per workflow; older ones are deleted. */
@@ -2258,6 +2268,7 @@ export const resolveIdleCompaction = (
 
 export const ServerSettingsOperation = Schema.Literals([
   "normalize",
+  "mixed-settings-merge",
   "check-exists",
   "create-provider-instance",
   "read-file",
@@ -2295,6 +2306,9 @@ export class ServerSettingsError extends Schema.TaggedError<ServerSettingsError>
   },
 ) {
   override get message(): string {
+    if (this.operation === "mixed-settings-merge") {
+      return "Send synced settings separately from other changes.";
+    }
     if (this.operation === "write-managed-setting") {
       return `${this.managedSetting ?? "This setting"} is managed by ${this.managedBy ?? "your organization"} and cannot be changed.`;
     }
@@ -2452,6 +2466,7 @@ export const ServerSettingsPatch = Schema.Struct({
   hideTaggedThreads: Schema.optionalKey(Schema.Boolean),
   guestSharingEnabled: Schema.optionalKey(Schema.Boolean),
   threadGroupsEnabled: Schema.optionalKey(Schema.Boolean),
+  syncSettingsEnabled: Schema.optionalKey(Schema.Boolean),
   workflowsEnabled: Schema.optionalKey(Schema.Boolean),
   workflowSkippedRunsKept: Schema.optionalKey(WorkflowSkippedRunsKept),
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
@@ -2556,6 +2571,10 @@ export const ServerSettingsPatch = Schema.Struct({
     Schema.Struct({ projectId: ProjectId, name: McpServerName }),
   ),
   disabledSkills: Schema.optionalKey(DisabledSkills),
+  /** Marks synced keys as kept local on this host (true) or following fleet defaults (false). */
+  settingsSyncLocalOverrides: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
+  /** Incoming LWW entries to merge into this environment's `syncedSettings` and effective values. */
+  mergeSyncedSettings: Schema.optionalKey(SettingsSyncEntries),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 

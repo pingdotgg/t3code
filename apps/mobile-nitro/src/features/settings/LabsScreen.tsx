@@ -1,3 +1,4 @@
+import { scopeSettingsPatch } from "@t3tools/client-runtime/state/shared-settings";
 import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
@@ -270,7 +271,16 @@ function MachineBetaRow(props: {
         : {})}
       value={environment.config.settings[setting] === true}
       disabled={managed || !writable}
-      onChange={(value) => updateSettings(environment.environmentId, { [setting]: value })}
+      onChange={(value) =>
+        updateSettings(
+          environment.environmentId,
+          scopeSettingsPatch(
+            { [setting]: value },
+            "selected",
+            environment.config.environment.capabilities.settingsSync === true,
+          ),
+        )
+      }
     />
   );
 }

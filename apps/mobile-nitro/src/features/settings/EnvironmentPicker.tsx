@@ -7,6 +7,7 @@ import { buildProjectGroups } from "@t3tools/client-runtime/state/project-groupi
 import {
   isSettingsConfigPending,
   isSettingsScopeConfigPending,
+  toggleSettingsEnvironment,
 } from "@t3tools/client-runtime/state/shared-settings";
 import { hasToolsSettings } from "@t3tools/client-runtime/tools-settings";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -23,7 +24,6 @@ import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import type { NavigationFilter } from "../../ui/NavigationBar.tsx";
-import { toggleSettingsEnvironment } from "./scopedServerSettings.ts";
 
 export interface SettingsTarget {
   readonly environmentId: EnvironmentId;
@@ -192,6 +192,7 @@ export function useSettingsEnvironmentMenu(): {
   // A selection whose environments are all gone keeps the menu so the user can pick a remaining one.
   if (
     availableTargets.length >= 2 ||
+    availableTargets[0]?.serverConfig.environment.capabilities.settingsSync === true ||
     (availableTargets.length > 0 && selectedTargets.length === 0)
   ) {
     items.push({

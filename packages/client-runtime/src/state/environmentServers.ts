@@ -10,6 +10,7 @@ import {
   type ServerLifecycleWelcomePayload,
   type ServerSelfUpdateOutcome,
   type ServerProviderWorkspaceSnapshot,
+  type SettingsSyncEntries,
   TrimmedNonEmptyString,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -34,7 +35,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { resolveProviderSkillSourceKind } from "../providerSkills.ts";
-import { subscribe, subscribeDynamicWithSession } from "../rpc/client.ts";
+import { subscribeDynamicWithSession } from "../rpc/client.ts";
 import { type RpcSession, ServerConfigSubscription } from "../rpc/session.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
 import * as EnvironmentSessions from "./environmentSessions.ts";
@@ -153,6 +154,7 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
     subscription: ServerConfigSubscriptionOptions,
     // Merged into the state, so the cache keeps the lists for the next launch and for offline.
     machineCatalogs: Stream.Stream<ReadonlyArray<FetchedMachineCatalog>> = Stream.empty,
+    publishSync?: (entries: SettingsSyncEntries | undefined) => Effect.Effect<void>,
   ) {
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     const cache = yield* Persistence.EnvironmentCacheStore;
@@ -261,30 +263,36 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
       typeof subscription.environmentThemes === "function"
         ? subscription.environmentThemes(supervisor.target)
         : subscription.environmentThemes === true;
-    const configUpdates = subscribe(WS_METHODS.subscribeServerConfig, {
-      ...(subscription.omitKeybindings === true ? { omitKeybindings: true } : {}),
-      ...(keybindingsOverridesOnly
-        ? {
-            keybindingsOverridesOnly: true,
-            keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
-          }
-        : {}),
-      ...(subscription.sparseSettings === true
-        ? {
-            sparseSettings: true,
-            settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
-          }
-        : {}),
-      ...(environmentThemes ? { environmentThemes: true } : {}),
-      ...(subscription.usageLimitSources === true ? { usageLimitSources: true } : {}),
-      ...(subscription.hostPressure === true ? { hostPressure: true } : {}),
-      ...(subscription.usageLimitsCommand === true ? { usageLimitsCommand: true } : {}),
-      ...(subscription.providerCatalogsOnDemand === true ? { providerCatalogsOnDemand: true } : {}),
-      ...(subscription.providerCatalogDigests === true ? { providerCatalogDigests: true } : {}),
-      ...(subscription.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
-      ...(subscription.modelCapabilityProfiles === true ? { modelCapabilityProfiles: true } : {}),
-    }).pipe(
-      Stream.map((event): Update => (current) => {
+    let snapshotSession: RpcSession | undefined;
+    const configUpdates = subscribeDynamicWithSession(WS_METHODS.subscribeServerConfig, () =>
+      Effect.succeed({
+        ...(subscription.omitKeybindings === true ? { omitKeybindings: true } : {}),
+        ...(keybindingsOverridesOnly
+          ? {
+              keybindingsOverridesOnly: true,
+              keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
+            }
+          : {}),
+        ...(subscription.sparseSettings === true
+          ? {
+              sparseSettings: true,
+              settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
+            }
+          : {}),
+        ...(environmentThemes ? { environmentThemes: true } : {}),
+        ...(subscription.usageLimitSources === true ? { usageLimitSources: true } : {}),
+        ...(subscription.hostPressure === true ? { hostPressure: true } : {}),
+        ...(subscription.usageLimitsCommand === true ? { usageLimitsCommand: true } : {}),
+        ...(subscription.providerCatalogsOnDemand === true
+          ? { providerCatalogsOnDemand: true }
+          : {}),
+        ...(subscription.providerCatalogDigests === true ? { providerCatalogDigests: true } : {}),
+        ...(subscription.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
+        ...(subscription.modelCapabilityProfiles === true ? { modelCapabilityProfiles: true } : {}),
+      }),
+    ).pipe(
+      Stream.map(([session, event]): Update => (current) => {
+        if (event.type === "snapshot") snapshotSession = session;
         const next = applyServerConfigProjection(current, event);
         return fetchedCatalogs.length === 0
           ? next
@@ -302,12 +310,32 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
       }),
     );
 
-    // One loop for both sources, so a fetched catalog never overwrites a newer config event.
-    yield* Stream.merge(configUpdates, catalogUpdates).pipe(
+    // Cached projections survive disconnects. Only a snapshot from this session can join sync.
+    const sessions = SubscriptionRef.changes(supervisor.session).pipe(
+      Stream.map((): Update => (current) => current),
+    );
+    let published: SettingsSyncEntries | undefined;
+    yield* Stream.merge(Stream.merge(configUpdates, catalogUpdates), sessions).pipe(
       Stream.runForEach((update) =>
         Effect.gen(function* () {
           const current = yield* SubscriptionRef.get(state);
           const next = update(current);
+          if (publishSync) {
+            const session = Option.getOrUndefined(yield* SubscriptionRef.get(supervisor.session));
+            if (session !== snapshotSession) snapshotSession = undefined;
+            const config = Option.getOrUndefined(next)?.config;
+            const entries =
+              session !== undefined &&
+              session === snapshotSession &&
+              config?.environment.capabilities.settingsSync === true &&
+              config.settings.syncSettingsEnabled
+                ? config.settings.syncedSettings
+                : undefined;
+            if (entries !== published) {
+              published = entries;
+              yield* publishSync(entries);
+            }
+          }
           if (Option.isNone(next) || next.value === Option.getOrUndefined(current)) {
             return;
           }
@@ -672,6 +700,10 @@ export class EnvironmentServers extends Context.Service<
     ) => Stream.Stream<ReadonlyArray<RetainedSkillMentions>>;
     /** Monotonic token bumped on explicit environment removal to reject late refresh replies. */
     readonly registrationToken: (environmentId: EnvironmentId) => Effect.Effect<number>;
+    /** Live replicated settings maps for connected, sync-enabled environments. */
+    readonly liveSyncedSettings: SubscriptionRef.SubscriptionRef<
+      ReadonlyMap<EnvironmentId, SettingsSyncEntries>
+    >;
     /** Keeps the machine lists, workspace snapshot and skill names a cwd refresh loaded. */
     readonly recordProviderRefresh: (
       environmentId: EnvironmentId,
@@ -689,6 +721,25 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
   const subscription = explicitSubscription ?? (yield* ServerConfigSubscription);
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const sessions = yield* EnvironmentSessions.EnvironmentSessions;
+  const liveSyncedSettings = yield* SubscriptionRef.make<
+    ReadonlyMap<EnvironmentId, SettingsSyncEntries>
+  >(new Map());
+  const updateLiveSyncedSettings = (
+    environmentId: EnvironmentId,
+    entries: SettingsSyncEntries | undefined,
+  ) =>
+    SubscriptionRef.update(liveSyncedSettings, (current) => {
+      if (entries === undefined) {
+        if (!current.has(environmentId)) return current;
+        const next = new Map(current);
+        next.delete(environmentId);
+        return next;
+      }
+      if (current.get(environmentId) === entries) return current;
+      const next = new Map(current);
+      next.set(environmentId, entries);
+      return next;
+    });
   const registrationTokens = new Map<EnvironmentId, number>();
   interface FetchedLists {
     readonly machineCatalogs: SubscriptionRef.SubscriptionRef<ReadonlyArray<FetchedMachineCatalog>>;
@@ -746,6 +797,7 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
   yield* removedEnvironmentIds(registry).pipe(
     Stream.runForEach((environmentId) =>
       Effect.gen(function* () {
+        yield* updateLiveSyncedSettings(environmentId, undefined);
         registrationTokens.set(environmentId, (registrationTokens.get(environmentId) ?? 0) + 1);
         const lists = activeFetched.get(environmentId);
         if (lists !== undefined) {
@@ -766,12 +818,14 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
     lookup: Effect.fn("EnvironmentServers.syncConfig")(function* (environmentId: EnvironmentId) {
       const lists = yield* acquireFetched(environmentId);
       const projection = yield* SubscriptionRef.make(Option.none<ServerConfigProjection>());
+      yield* Effect.addFinalizer(() => updateLiveSyncedSettings(environmentId, undefined));
       yield* followStreamInEnvironment(
         environmentId,
         Stream.unwrap(
           makeEnvironmentServerConfigState(
             subscription,
             SubscriptionRef.changes(lists.machineCatalogs),
+            (entries) => updateLiveSyncedSettings(environmentId, entries),
           ).pipe(Effect.map(SubscriptionRef.changes)),
         ),
         { onRemoved: Stream.make(Option.none<ServerConfigProjection>()) },
@@ -894,6 +948,7 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
         ),
       ),
     registrationToken,
+    liveSyncedSettings,
     recordProviderRefresh,
   });
 });

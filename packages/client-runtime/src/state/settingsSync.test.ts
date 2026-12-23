@@ -1,0 +1,245 @@
+import {
+  AuthSettingsWriteScope,
+  clientRpcRequiredScopes,
+  DEFAULT_SERVER_SETTINGS,
+  type AuthSessionState,
+  EnvironmentId,
+  ServerSettingsError,
+  WS_METHODS,
+  type ServerSettingsPatch,
+  type ServerConfig,
+  type SettingsSyncEntries,
+} from "@t3tools/contracts";
+import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import { TestClock } from "effect/testing";
+
+import { EnvironmentRegistry } from "../connection/registry.ts";
+import { EnvironmentSupervisor } from "../connection/supervisor.ts";
+import { EnvironmentCacheStore } from "../platform/persistence.ts";
+import type { RpcSession } from "../rpc/session.ts";
+import * as EnvironmentServers from "./environmentServers.ts";
+import * as EnvironmentSessions from "./environmentSessions.ts";
+import * as SettingsSync from "./settingsSync.ts";
+
+const envA = EnvironmentId.make("env-a");
+const envB = EnvironmentId.make("env-b");
+const envReadOnly = EnvironmentId.make("env-guest");
+
+describe("SettingsSync client carrier", () => {
+  it("requires settings write access for both the eligibility probe and merge", () => {
+    for (const input of [undefined, { patch: { mergeSyncedSettings: {} } }]) {
+      expect(clientRpcRequiredScopes(WS_METHODS.serverUpdateSettings, input)).toEqual([
+        AuthSettingsWriteScope,
+      ]);
+    }
+  });
+
+  it.effect("withdraws a disconnected host until a capable session opts in", () =>
+    Effect.gen(function* () {
+      const published = yield* Queue.unbounded<SettingsSyncEntries | undefined>();
+      const session = yield* SubscriptionRef.make(Option.none<RpcSession>());
+      const snapshot = (capable: boolean, enabled: boolean): ServerConfig =>
+        ({
+          providers: [],
+          environment: { capabilities: capable ? { settingsSync: true } : {} },
+          settings: { ...DEFAULT_SERVER_SETTINGS, syncSettingsEnabled: enabled },
+        }) as unknown as ServerConfig;
+      const supervisor = {
+        target: { environmentId: envA },
+        session,
+      } as unknown as EnvironmentSupervisor["Service"];
+      const cache = {
+        loadServerConfig: () => Effect.succeedSome(snapshot(true, true)),
+        saveServerConfig: () => Effect.void,
+      } as unknown as EnvironmentCacheStore["Service"];
+      const state = yield* EnvironmentServers.makeEnvironmentServerConfigState(
+        {},
+        Stream.empty,
+        (entries) => Queue.offer(published, entries).pipe(Effect.asVoid),
+      ).pipe(
+        Effect.provideService(EnvironmentSupervisor, supervisor),
+        Effect.provideService(EnvironmentCacheStore, cache),
+      );
+      const connect = (config: ServerConfig) =>
+        SubscriptionRef.set(
+          session,
+          Option.some({
+            subscribeServerConfig: () =>
+              Stream.make({ version: 1, type: "snapshot", config }).pipe(
+                Stream.concat(Stream.never),
+              ),
+          } as unknown as RpcSession),
+        );
+      yield* connect(snapshot(true, true));
+      expect(yield* Queue.take(published)).toEqual({});
+      yield* SubscriptionRef.set(session, Option.none());
+      expect(yield* Queue.take(published)).toBeUndefined();
+      for (const config of [snapshot(false, true), snapshot(true, false)]) {
+        yield* connect(config);
+        yield* SubscriptionRef.changes(state).pipe(
+          Stream.filter(
+            (next) =>
+              Option.isSome(next) &&
+              next.value.source === "live" &&
+              next.value.config.environment.capabilities.settingsSync ===
+                config.environment.capabilities.settingsSync &&
+              next.value.config.settings.syncSettingsEnabled ===
+                config.settings.syncSettingsEnabled,
+          ),
+          Stream.runHead,
+        );
+        expect(yield* Queue.size(published)).toBe(0);
+      }
+      yield* connect(snapshot(true, true));
+      expect(yield* Queue.take(published)).toEqual({});
+    }),
+  );
+
+  it.effect(
+    "pushes merged entries only to stale writable environments, skips read-only ones, and recovers from authorization timeout and consecutive write failures",
+    () =>
+      Effect.gen(function* () {
+        const entryA: SettingsSyncEntries = {
+          threadGroupsEnabled: { value: true, stamp: { ms: 2000, counter: 0, envId: envA } },
+        };
+        const entryReadOnly: SettingsSyncEntries = {
+          promptSuggestionsEnabled: {
+            value: false,
+            stamp: { ms: 9000, counter: 0, envId: envReadOnly },
+          },
+        };
+        const pushes = new Map<EnvironmentId, ServerSettingsPatch[]>();
+        let failures = 2;
+        let authFailed = false;
+        const firstAttempt = yield* Deferred.make<void>();
+        const bSucceeded = yield* Deferred.make<void>();
+
+        const makeSupervisor = (environmentId: EnvironmentId) =>
+          Effect.gen(function* () {
+            const client = {
+              [WS_METHODS.serverUpdateSettings]: ({
+                patch,
+              }: {
+                readonly patch: ServerSettingsPatch;
+              }) =>
+                Effect.gen(function* () {
+                  pushes.set(environmentId, [...(pushes.get(environmentId) ?? []), patch]);
+                  if (environmentId === envB && failures > 0) {
+                    failures--;
+                    return yield* new ServerSettingsError({
+                      settingsPath: "settings.json",
+                      operation: "write-file",
+                      cause: "transient",
+                    });
+                  }
+                  if (environmentId === envB) yield* Deferred.succeed(bSucceeded, undefined);
+                  return DEFAULT_SERVER_SETTINGS;
+                }),
+            } as unknown as RpcSession["client"];
+            const session = yield* SubscriptionRef.make(Option.some({ client }));
+            return EnvironmentSupervisor.of({
+              target: { environmentId, label: environmentId },
+              session,
+            } as unknown as EnvironmentSupervisor["Service"]);
+          });
+
+        const supervisors = new Map<EnvironmentId, EnvironmentSupervisor["Service"]>([
+          [envA, yield* makeSupervisor(envA)],
+          [envB, yield* makeSupervisor(envB)],
+          [envReadOnly, yield* makeSupervisor(envReadOnly)],
+        ]);
+        const liveSyncedSettings = yield* SubscriptionRef.make<
+          ReadonlyMap<EnvironmentId, SettingsSyncEntries>
+        >(
+          new Map([
+            [
+              envA,
+              {
+                ...entryA,
+                storageCleanup: {
+                  value: { ...DEFAULT_SERVER_SETTINGS.storageCleanup, worktreeOnDelete: true },
+                  stamp: { ms: 3000, counter: 0, envId: envA },
+                },
+                "item:mcpServers:local": {
+                  value: { enabled: true },
+                  stamp: { ms: 555, counter: 0, envId: envA },
+                },
+              },
+            ],
+            [envB, {}],
+            [envReadOnly, entryReadOnly],
+          ]),
+        );
+
+        const layer = SettingsSync.layer.pipe(
+          Layer.provide(
+            Layer.succeed(
+              EnvironmentRegistry,
+              EnvironmentRegistry.of({
+                run: (id, effect) =>
+                  Effect.provideService(effect, EnvironmentSupervisor, supervisors.get(id)!),
+              } as Pick<EnvironmentRegistry["Service"], "run"> as EnvironmentRegistry["Service"]),
+            ),
+          ),
+          Layer.provide(
+            Layer.succeed(
+              EnvironmentServers.EnvironmentServers,
+              EnvironmentServers.EnvironmentServers.of({
+                liveSyncedSettings,
+              } as Pick<
+                EnvironmentServers.EnvironmentServers["Service"],
+                "liveSyncedSettings"
+              > as EnvironmentServers.EnvironmentServers["Service"]),
+            ),
+          ),
+          Layer.provide(
+            Layer.succeed(
+              EnvironmentSessions.EnvironmentSessions,
+              EnvironmentSessions.EnvironmentSessions.of({
+                grants: (id) =>
+                  Effect.sync(() => {
+                    if (id === envB && !authFailed) {
+                      authFailed = true;
+                      Deferred.doneUnsafe(firstAttempt, Effect.void);
+                      return Option.none<AuthSessionState>();
+                    }
+                    return Option.some<AuthSessionState>({
+                      authenticated: true,
+                      auth: {
+                        policy: "remote-reachable",
+                        bootstrapMethods: [],
+                        sessionMethods: [],
+                        sessionCookieName: "t3_session",
+                      },
+                      scopes: [AuthSettingsWriteScope],
+                      permissions: id === envReadOnly ? [] : [AuthSettingsWriteScope],
+                    });
+                  }),
+                authorize: () => Effect.void,
+              } as Pick<
+                EnvironmentSessions.EnvironmentSessions["Service"],
+                "authorize" | "grants"
+              > as EnvironmentSessions.EnvironmentSessions["Service"]),
+            ),
+          ),
+        );
+
+        yield* Effect.gen(function* () {
+          yield* Deferred.await(firstAttempt);
+          yield* TestClock.adjust("15 seconds");
+          expect(yield* Deferred.isDone(bSucceeded)).toBe(true);
+          expect(pushes.get(envA)).toBeUndefined();
+          expect(pushes.get(envReadOnly)).toBeUndefined();
+          expect(pushes.get(envB)).toHaveLength(3);
+          expect(pushes.get(envB)?.[2]).toEqual({ mergeSyncedSettings: entryA });
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+});

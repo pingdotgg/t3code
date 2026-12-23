@@ -1,4 +1,8 @@
 import {
+  planMobileScopedSettingsPatch,
+  planMobileScopedSettingsClear,
+} from "@t3tools/client-runtime/state/shared-settings";
+import {
   DEFAULT_SERVER_SETTINGS,
   type EnvironmentId,
   type ProjectId,
@@ -9,8 +13,6 @@ import { describe, expect, it } from "vite-plus/test";
 import type { SettingsTarget } from "./settings-environment-filter";
 import {
   managedSettingReason,
-  planMobileScopedSettingsClear,
-  planMobileScopedSettingsPatch,
   resolveMobileSettingsTargets,
   uniformMobileSetting,
 } from "./settings-scoped-server";
@@ -33,7 +35,7 @@ describe("mobile usage-limit settings across environments", () => {
       );
 
       expect(uniformMobileSetting(targets, key)).toBeNull();
-      const writes = planMobileScopedSettingsPatch(targets, false, { [key]: true });
+      const writes = planMobileScopedSettingsPatch(targets, "all", { [key]: true });
       expect(writes).toEqual([
         { environmentId: firstId, patch: { [key]: true } },
         { environmentId: secondId, patch: { [key]: true } },
@@ -86,7 +88,7 @@ describe("mobile project settings scope", () => {
       ],
     );
 
-    const writes = planMobileScopedSettingsPatch(targets, true, {
+    const writes = planMobileScopedSettingsPatch(targets, "project", {
       responseStreamingMode: "turn",
     });
     expect(writes).toEqual([
@@ -126,7 +128,7 @@ describe("mobile project settings scope", () => {
       },
     ]);
     expect(
-      planMobileScopedSettingsPatch(targets, true, { enableProviderUpdateChecks: false }),
+      planMobileScopedSettingsPatch(targets, "project", { enableProviderUpdateChecks: false }),
     ).toEqual([]);
   });
 });

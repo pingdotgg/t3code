@@ -105,7 +105,21 @@ function useResolvedSettingsScope(rawSearch: SettingsScopeSearch, singleEnvironm
     targets.find((candidate) => candidate.environmentId === selected.environment?.environmentId) ??
     targets[0] ??
     null;
-  return { scope, groups, search, ...selected, targets, target };
+  return {
+    scope,
+    groups,
+    search,
+    hasSyncPeers:
+      availableEnvironments.filter(
+        (env) =>
+          env.connection.phase === "connected" &&
+          env.serverConfig?.environment.capabilities.settingsSync === true &&
+          env.serverConfig.settings.syncSettingsEnabled,
+      ).length > 1,
+    ...selected,
+    targets,
+    target,
+  };
 }
 
 const SettingsScopeContext = createContext<

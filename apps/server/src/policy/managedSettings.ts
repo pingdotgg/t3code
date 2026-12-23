@@ -22,15 +22,17 @@ const PROJECT_OVERRIDE_KEYS: ReadonlySet<string> = new Set(
   Object.keys(ProjectSettingsOverrides.fields),
 );
 /**
- * Per-project stores; admins lock the top-level key and the lock reaches every project. The
- * telemetry level is each user's choice: a policy can turn telemetry off with `telemetry: false`
- * and can never raise it.
+ * Project overrides inherit top-level locks. The server owns sync metadata.
+ * Users choose their telemetry level. Policy can turn it off with `telemetry: false`
+ * but can never raise it.
  */
 const UNMANAGEABLE_KEYS: ReadonlySet<string> = new Set([
   "projectSettingsOverrides",
   "projectAgentBrowserAccessOverrides",
   "projectAutoPullOverrides",
   "projectScriptOverrides",
+  "syncedSettings",
+  "settingsSyncLocal",
   "telemetryTier",
   "telemetryTierUpdatedAt",
 ]);

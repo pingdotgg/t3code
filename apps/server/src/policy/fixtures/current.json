@@ -125,6 +125,7 @@
       },
       "locked": true
     },
+    "syncSettingsEnabled": { "value": true, "locked": true },
     "textGenerationModelSelection": {
       "value": {
         "instanceId": "codex",
