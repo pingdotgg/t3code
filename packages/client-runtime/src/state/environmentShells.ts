@@ -265,11 +265,13 @@ function reconcileGroupOrigins(
     for (const row of next.threads) {
       if (!paged(row)) continue;
       const old = remaining.get(row.id);
+      if (!old || old.group?.id !== row.group?.id) return null;
+      // With compact members the full row supplies its own updated ordering context.
+      // Older snapshots only identify which groups have gaps.
       if (
-        !old ||
-        old.group?.id !== row.group?.id ||
-        old.settledOverride !== row.settledOverride ||
-        old.unsettledAt?.epochMilliseconds !== row.unsettledAt?.epochMilliseconds
+        !compact &&
+        (old.settledOverride !== row.settledOverride ||
+          old.unsettledAt?.epochMilliseconds !== row.unsettledAt?.epochMilliseconds)
       )
         return null;
       remaining.delete(row.id);
