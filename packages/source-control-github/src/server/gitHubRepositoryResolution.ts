@@ -21,7 +21,7 @@ export function parseFetchRemotes(
     .map((match) => ({ name: match[1]!, url: match[2]! }));
 }
 
-/** gh priority: marked default, upstream/github/origin, sole remote. Null if ambiguous. */
+/** gh priority among `host` remotes: marked default, upstream/github/origin, sole. Null if ambiguous. */
 export function selectGitHubBaseRepository(input: {
   readonly remotes: string;
   readonly resolved: string;
@@ -35,7 +35,7 @@ export function selectGitHubBaseRepository(input: {
       normalizedHost && isSshRemoteUrl(remote.url)
         ? (apiHostForSshAlias(normalizedHost) ?? normalizedHost)
         : normalizedHost;
-    if (remoteHost !== host || !owner || !name || rest.length > 0) return null;
+    if (remoteHost !== host || !owner || !name || rest.length > 0) continue;
     repositories.set(remote.name, { owner, name });
   }
   const marks = input.resolved
