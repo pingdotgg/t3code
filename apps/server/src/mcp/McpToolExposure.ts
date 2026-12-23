@@ -43,6 +43,8 @@ export class McpToolExposure extends Context.Service<
       query: string,
       options?: { readonly mode?: McpToolExposureMode | undefined },
     ) => Effect.Effect<ReadonlyArray<ListedTool>>;
+    /** How many tools match the query, including those `search` leaves out to stay within its caps. */
+    readonly countMatches: (query: string, mode?: McpToolExposureMode) => number;
     readonly isListed: (
       providerSessionId: string,
       tool: string,
@@ -65,6 +67,9 @@ const score = (
   }
   return total;
 };
+
+const startsWithTerm = (tool: Pick<SearchableTool, "name">, terms: ReadonlyArray<string>) =>
+  terms.some((term) => tool.name.toLowerCase().startsWith(term));
 
 const utf8Bytes = (value: unknown): number => {
   try {
@@ -89,30 +94,37 @@ export const make = (
       loaded.delete(oldest);
     }
   };
+  const rank = (query: string, mode: McpToolExposureMode | undefined) => {
+    const terms = query
+      .toLowerCase()
+      .split(/[^a-z0-9_]+/u)
+      .filter(Boolean);
+    if (
+      mode === "deferred-proxy" &&
+      terms.some((term) => term === "remind" || term === "reminder" || term === "reminders")
+    ) {
+      terms.push("schedule_task");
+    }
+    return tools()
+      .filter(
+        (tool) =>
+          tool.name !== TOOL_SEARCH &&
+          tool.name !== TOOL_CALL &&
+          (tool.isEnabled === undefined || tool.isEnabled()),
+      )
+      .map((tool) => ({
+        tool,
+        score: score(tool, terms),
+        prefixed: startsWithTerm(tool, terms),
+      }))
+      .filter((match) => match.score > 0)
+      .sort((a, b) => b.score - a.score || Number(b.prefixed) - Number(a.prefixed))
+      .map((match) => match.tool);
+  };
   return McpToolExposure.of({
+    countMatches: (query, mode) => rank(query, mode).length,
     search: Effect.fn("McpToolExposure.search")(function* (providerSessionId, query, options) {
-      const terms = query
-        .toLowerCase()
-        .split(/[^a-z0-9_]+/u)
-        .filter(Boolean);
-      if (
-        options?.mode === "deferred-proxy" &&
-        terms.some((term) => term === "remind" || term === "reminder" || term === "reminders")
-      ) {
-        terms.push("schedule_task");
-      }
-      const found = tools()
-        .filter(
-          (tool) =>
-            tool.name !== TOOL_SEARCH &&
-            tool.name !== TOOL_CALL &&
-            (tool.isEnabled === undefined || tool.isEnabled()),
-        )
-        .map((tool) => ({ tool, score: score(tool, terms) }))
-        .filter((match) => match.score > 0)
-        .sort((a, b) => b.score - a.score)
-        .slice(0, MAX_RESULTS)
-        .map((match) => match.tool);
+      const found = rank(query, options?.mode).slice(0, MAX_RESULTS);
       if (options?.mode === "deferred-proxy") {
         const results: Array<ListedTool> = [];
         for (const tool of found) {

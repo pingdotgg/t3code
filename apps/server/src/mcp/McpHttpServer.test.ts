@@ -1853,6 +1853,7 @@ it.effect("tool_search for pull_request finds the tools that create and merge on
     expect(found.map((tool) => tool.name)).toEqual(
       expect.arrayContaining(["pull_request_create", "pull_request_merge"]),
     );
+    expect(exposure.countMatches("pull_request", "deferred-proxy")).toBe(registered.length);
   }),
 );
 
