@@ -207,13 +207,64 @@ describe("limitRecoveryCommand arming", () => {
     assert.equal(arm?.type, "thread.metadata.update");
   });
 
+  it("keeps delegated threads to a user's own recovery, including its refused-continuation retries", () => {
+    const thread = { ...failedThread(6 * HOUR_MS, -HOUR_MS), delegated: true as const };
+    const recovery = {
+      runId: thread.latestRunId!,
+      resetAt: thread.usageLimitResetAt!,
+      autoResume: true,
+    };
+    assert.isNull(limitRecoveryCommand(thread, true, nowMs, true));
+    // Automatic resumes, including ones saved before `explicit` existed, are retired before reset.
+    for (const automatic of [
+      { ...recovery, explicit: false },
+      { ...recovery, requestId: CommandId.make("limit-arm:legacy") },
+    ]) {
+      const retire = limitRecoveryCommand({ ...thread, limitRecovery: automatic }, true, nowMs);
+      assert.equal(retire?.type, "message.dispatch");
+    }
+    // A user's choice, flagged or saved by an older server with the client's id, waits for reset.
+    const legacyChoice = { ...recovery, requestId: CommandId.make("8c5f0a3e-user-choice") };
+    for (const choice of [{ ...recovery, explicit: true }, legacyChoice]) {
+      assert.isNull(limitRecoveryCommand({ ...thread, limitRecovery: choice }, false, nowMs));
+      const atReset = { ...thread, limitRecovery: choice };
+      const resume = limitRecoveryCommand(atReset, false, nowMs + 2 * HOUR_MS);
+      assert.equal(resume?.type, "message.dispatch");
+    }
+    const refused = {
+      ...thread,
+      latestRunId: RunId.make("run:refused"),
+      refusedContinuationOfRunId: thread.latestRunId!,
+    };
+    assert.isNull(limitRecoveryCommand({ ...refused, limitRecovery: recovery }, true, nowMs));
+    const rearm = limitRecoveryCommand({ ...refused, limitRecovery: legacyChoice }, false, nowMs);
+    assert(rearm?.type === "thread.metadata.update");
+    assert.deepInclude(rearm.limitRecovery, { autoResume: true, explicit: true });
+  });
+
   it.effect.each([
-    { cancel: "after its limit", cancelStatus: "failed", resumed: false },
-    { cancel: "as its limit lands", cancelStatus: "cancel_requested", resumed: false },
-    { cancel: "never", cancelStatus: null, resumed: true },
+    { cancel: "after its limit", explicitArm: true, cancelStatus: "failed", resumed: false },
+    {
+      cancel: "as its limit lands",
+      explicitArm: false,
+      cancelStatus: "cancel_requested",
+      resumed: false,
+    },
+    {
+      cancel: "never (auto-resume setting only)",
+      explicitArm: false,
+      cancelStatus: null,
+      resumed: false,
+    },
+    {
+      cancel: "never (explicit per-thread resume)",
+      explicitArm: true,
+      cancelStatus: null,
+      resumed: true,
+    },
   ] as const)(
     "a delegated child whose task is cancelled $cancel resumes at the reset: $resumed",
-    ({ cancel, cancelStatus, resumed }) =>
+    ({ cancel, explicitArm, cancelStatus, resumed }) =>
       Effect.gen(function* () {
         const driver = ProviderDriverKind.make("claudeAgent");
         const instanceId = ProviderInstanceId.make("claudeAgent");
@@ -361,6 +412,7 @@ describe("limitRecoveryCommand arming", () => {
             return result.status;
           });
           const now = yield* DateTime.now;
+          const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 1 }));
           const childFailed = yield* watch(
             (event) =>
               event.type === "run.updated" &&
@@ -387,7 +439,7 @@ describe("limitRecoveryCommand arming", () => {
                   message: "Claude usage limit reached.",
                   code: null,
                   retryable: null,
-                  resetAt: DateTime.formatIso(DateTime.add(now, { minutes: 1 })),
+                  resetAt,
                 },
                 threadDisposition: "reusable",
               },
@@ -405,8 +457,25 @@ describe("limitRecoveryCommand arming", () => {
           yield* Fiber.join(childFailed);
           yield* worker.drain();
           yield* sweep;
+          // Global autoResumeLimitedThreads must never auto-arm a delegated child.
+          assert.isUndefined(
+            (yield* orchestrator.getThreadProjection(childThreadId)).thread.limitRecovery,
+          );
+          if (explicitArm) {
+            yield* orchestrator.dispatch({
+              type: "thread.metadata.update",
+              commandId: CommandId.make("user-explicit-resume"),
+              threadId: childThreadId,
+              limitRecovery: {
+                runId: child.turn.runId,
+                resetAt,
+                autoResume: true,
+                snooze: false,
+              },
+            });
+          }
           if (cancel === "after its limit") cancelled = yield* cancelTask;
-          if (cancel === "never") {
+          if (resumed) {
             const sibling = { ...delegation, commandId: CommandId.make("waiting-sibling") };
             yield* orchestrator.dispatch(sibling);
             const siblings = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents;
@@ -435,7 +504,7 @@ describe("limitRecoveryCommand arming", () => {
             assert.lengthOf(turns, 2);
           }
           assert.equal(cancelled, cancelStatus);
-          if (cancel !== "never") yield* TestClock.adjust("1 minute");
+          if (!resumed) yield* TestClock.adjust("1 minute");
           yield* sweep;
           const childAfter = yield* orchestrator.getThreadProjection(childThreadId);
           assert.deepEqual(

@@ -1,5 +1,6 @@
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import {
+  isDelegatedAppThread,
   isIntermediateCheckpointBaseline,
   isOrchestrationV2WorkActive,
   findProviderHandoffAtRewindBoundary,
@@ -270,6 +271,8 @@ export type ProjectionLimitRecoveryCandidate = Pick<
 > & {
   /** Set when the latest run is a continuation the provider refused with no later reset. */
   readonly refusedContinuationOfRunId?: RunId;
+  /** Set for subagents and linked-environment delegated tasks. */
+  readonly delegated?: true;
 };
 
 type LimitRecoveryRow = ProjectionLimitRecoveryCandidate & { readonly latestRunModel: string };
@@ -7328,6 +7331,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ), 0)`;
     };
 
+    const delegatedThread = sql`(
+      json_extract(t.payload_json, '$.lineage.relationshipToParent') IS 'subagent'
+      OR json_extract(t.payload_json, '$.delegatedFrom') IS NOT NULL
+    )`;
+    const explicitRecovery = sql`json_extract(t.payload_json, '$.limitRecovery.explicit')`;
+
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
         const rows = yield* sql<{
@@ -7417,9 +7426,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   json_extract(t.payload_json, '$.limitRecovery.resetAt') IS json_extract(item.payload_json, '$.failure.resetAt')
                   OR NOT ${laterReset}
                 )
-                AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
+                AND (
+                  json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
+                  -- An older server's snooze on a delegated thread, retired below.
+                  OR (
+                    ${delegatedThread}
+                    AND ${explicitRecovery} IS NULL
+                    AND json_extract(t.payload_json, '$.limitRecovery.snooze') = 1
+                  )
+                )
                 AND (
                   ${booleanInt(options.includePendingResumes === true)}
+                  -- limitRecoveryCommand retires an automatic recovery on a delegated thread at once.
+                  OR (${delegatedThread} AND ${explicitRecovery} IS NOT 1)
                   OR (
                     julianday(json_extract(t.payload_json, '$.limitRecovery.resetAt')) <= julianday(${DateTime.formatIso(options.now)})
                     AND (
@@ -7438,25 +7457,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   )
                 )
                 AND (
-                  ${booleanInt(options.autoResume)}
-                  OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
+                  -- Automatic recovery applies to main threads only.
+                  (
+                    NOT ${delegatedThread}
+                    AND (
+                      ${booleanInt(options.autoResume)}
+                      OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
+                    )
+                  )
                   -- A per-thread resume of the run a refused continuation retries carries over.
                   OR (
                     ${refusedContinuation}
                     AND json_extract(t.payload_json, '$.limitRecovery.runId') IS json_extract(r.payload_json, '$.usageLimitContinuationOfRunId')
                     AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
                   )
-                )
-                -- A subagent of a settled, archived or deleted parent is abandoned work.
-                AND NOT EXISTS (
-                  SELECT 1 FROM orchestration_v2_projection_threads parent
-                  WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-                    AND parent.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
-                    AND (
-                      json_extract(parent.payload_json, '$.settledOverride') = 'settled'
-                      OR json_extract(parent.payload_json, '$.archivedAt') IS NOT NULL
-                      OR parent.deleted_at IS NOT NULL
-                    )
                 )
               )
             )
@@ -7506,6 +7520,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             pendingRuntimeRequest: null,
             limitRecovery: thread.limitRecovery ?? null,
             snoozedUntil: thread.snoozedUntil ?? null,
+            ...(isDelegatedAppThread(thread) ? { delegated: true } : {}),
           });
         }
         return candidates;

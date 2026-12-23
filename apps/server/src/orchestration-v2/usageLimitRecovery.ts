@@ -1,8 +1,41 @@
-import { CommandId, MessageId, type OrchestrationV2Command } from "@t3tools/contracts";
+import {
+  CommandId,
+  MessageId,
+  type OrchestrationV2Command,
+  type OrchestrationV2LimitRecovery,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import type * as ProjectionStore from "./ProjectionStore.ts";
 
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
+
+/** Whether a user chose this recovery, the only kind that applies to delegated threads. */
+export function userChoseLimitRecovery(
+  recovery: OrchestrationV2LimitRecovery | null | undefined,
+): boolean {
+  if (!recovery) return false;
+  if (recovery.explicit !== undefined) return recovery.explicit;
+  // Rows from before `explicit`: server commands start with `limit-` or `command:`, while
+  // clients and MCP send ids of their own.
+  const requestId = recovery.requestId;
+  return (
+    requestId !== undefined && !requestId.startsWith("limit-") && !requestId.startsWith("command:")
+  );
+}
+
+/**
+ * An automatic recovery left on a delegated thread, which dispatch retires. This server records
+ * a snooze on a delegated thread only when a user chose it, so only older rows count here.
+ */
+export function retiresOnDelegatedThread(
+  recovery: OrchestrationV2LimitRecovery | null | undefined,
+): boolean {
+  return (
+    !!recovery &&
+    !userChoseLimitRecovery(recovery) &&
+    (recovery.autoResume || (recovery.snooze === true && recovery.explicit === undefined))
+  );
+}
 
 export function limitRecoveryCommand(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
@@ -35,9 +68,11 @@ export function limitRecoveryCommand(
   if (recovery?.runId !== thread.latestRunId || recovery.resetAt !== thread.usageLimitResetAt) {
     if (nowMs - resetMs > MAX_OVERDUE_ARM_MS) return null;
     // A per-thread resume of the run a refused continuation retries still applies.
-    const resumes =
-      autoResume ||
-      (recovery?.autoResume === true && recovery.runId === thread.refusedContinuationOfRunId);
+    const carriesOver =
+      recovery?.autoResume === true && recovery.runId === thread.refusedContinuationOfRunId;
+    // Automatic recovery is for main threads; delegated work keeps only a user's own choice.
+    if (thread.delegated && !(carriesOver && userChoseLimitRecovery(recovery))) return null;
+    const resumes = autoResume || carriesOver;
     if (!resumes && (!snooze || resetMs <= nowMs)) return null;
     return {
       type: "thread.metadata.update",
@@ -47,14 +82,18 @@ export function limitRecoveryCommand(
         runId: thread.latestRunId,
         resetAt: thread.usageLimitResetAt,
         autoResume: resumes,
-        snooze: snooze && resetMs > nowMs,
+        snooze: !thread.delegated && snooze && resetMs > nowMs,
+        explicit: carriesOver && userChoseLimitRecovery(recovery),
       },
     };
   }
+  // An automatic recovery left on a delegated thread is sent at once for dispatch to retire it.
+  const retires = thread.delegated === true && retiresOnDelegatedThread(recovery);
   if (
-    !recovery.autoResume ||
-    resetMs > nowMs ||
-    (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs)
+    !retires &&
+    (!recovery.autoResume ||
+      resetMs > nowMs ||
+      (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs))
   )
     return null;
   const deliveryIdentity = `${identity}:${recovery.requestId ?? "legacy"}`;
