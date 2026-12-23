@@ -890,8 +890,9 @@ function indexDollarMathClosers(text: string, singleLine: boolean): ReadonlyMap<
 
 const QUOTE_BOUNDARY = /\n {0,3}>/;
 const IMAGE_REF_LABEL = /\[((?:[^\\[\]]|\\[^\r\n]|\\(?=[\r\n])){1,999})\]/y;
-// Consumes escapes first, so `\[` never starts a label scan.
-const REFERENCE_LABEL = new RegExp(`\\\\[^\\r\\n]|${IMAGE_REF_LABEL.source}`, "g");
+// Consumes escapes first, so `\[` never starts a label scan. Has no length limit, as the `>`s of a
+// label that wraps inside a quote do not count toward the label's own.
+const REFERENCE_LABEL = /\\.|\[((?:\\.|[^\\[\]])+)\]/gs;
 
 /** Finds matching footnote references in body prose, skipping escapes, code spans, inline math, raw HTML (tags, comments, processing instructions, CDATA, declarations), link destinations, image alt text, and URI autolinks. */
 function extractFootnoteRefs(
@@ -2092,38 +2093,50 @@ const looseLabel = (label: string) => footnoteLabelKey(label.replace(/[\s\\>]+/g
 
 /** Gives each piece the first definitions, plus later ones its text names, up to the size limit. */
 function chunkDefinitions(definitions: ReadonlyMap<string, string>) {
-  const shared: string[] = [];
-  const sharedIdentifiers = new Set<string>();
+  const shared = new Set<string>();
   let sharedChars = 0;
-  const later = new Map<string, string>();
+  const later = new Map<string, string[]>();
   for (const [identifier, definition] of definitions) {
     if (sharedChars + definition.length < SHARED_DEFINITIONS_MAX_CHARS) {
-      shared.push(definition);
-      sharedIdentifiers.add(identifier);
+      shared.add(identifier);
       sharedChars += definition.length + 1;
     } else {
       const label = looseLabel(identifier);
       const same = later.get(label);
-      later.set(label, same === undefined ? definition : `${same}\n${definition}`);
+      if (same) same.push(identifier);
+      else later.set(label, [identifier]);
     }
   }
-  const prefix = shared.join("\n");
+  const textOf = (identifiers: Iterable<string>) =>
+    Array.from(identifiers, (identifier) => definitions.get(identifier)).join("\n");
+  const sharedText = textOf(shared);
   return (text: string) => {
-    if (later.size === 0) return { text: prefix, has: (id: string) => sharedIdentifiers.has(id) };
-    const named = new Set<string>();
+    const added = new Set<string>();
     let room = LARGE_MARKDOWN_CHUNK_MAX_CHARS - text.length;
-    for (const [, label] of text.matchAll(REFERENCE_LABEL)) {
-      const definition = label && later.get(looseLabel(label));
-      if (!definition || named.has(definition) || definition.length >= room) continue;
-      named.add(definition);
-      room -= definition.length + 1;
+    const labels =
+      later.size === 0 || room <= 0
+        ? []
+        : Array.from(text.matchAll(REFERENCE_LABEL), ([, label]) => label).filter(
+            (label) => label !== undefined,
+          );
+    const looseLabels = new Set(labels.map(looseLabel));
+    const similar = new Set(Array.from(looseLabels, (label) => later.get(label) ?? []).flat());
+    // Exact matches go first, so labels that only look alike cannot take their room.
+    const exact = labels
+      .map((label) => footnoteLabelKey(label).toLowerCase())
+      .filter((identifier) => similar.has(identifier));
+    for (const identifier of [...exact, ...similar]) {
+      const { length } = definitions.get(identifier)!;
+      if (added.has(identifier) || length >= room) continue;
+      added.add(identifier);
+      room -= length + 1;
     }
+    const addedText = textOf([...similar].filter((identifier) => added.has(identifier)));
     return {
-      text: named.size === 0 ? prefix : `${prefix}\n${[...named].join("\n")}`,
+      // A template keeps one copy of the shared text in memory; joining would copy it per piece.
+      text: addedText ? `${sharedText}\n${addedText}` : sharedText,
       /** Whether this piece got the definition, as one that did not fit leaves its images as text. */
-      has: (id: string) =>
-        sharedIdentifiers.has(id) ||
-        (definitions.has(id) && named.has(later.get(looseLabel(id)) ?? "")),
+      has: (identifier: string) => shared.has(identifier) || added.has(identifier),
     };
   };
 }
@@ -2152,7 +2165,7 @@ export interface PreparedMarkdownChunk {
 }
 
 /**
- * Prepares one chunk of a split Markdown document with shared link definitions and, when the
+ * Prepares one chunk of a split Markdown document with its link definitions and, when the
  * chunk references document footnotes, stub definitions plus prior references so footnote numbers
  * and backref IDs match the whole document.
  */
