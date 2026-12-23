@@ -158,7 +158,6 @@ const make = Effect.gen(function* () {
     "ThreadTitleRegenerationService.execute",
   )(function* (input) {
     const spokenTitle = spokenTitles.get(input.threadId);
-    spokenTitles.delete(input.threadId);
     const outcome: Outcome | { readonly status: "stale" } = yield* Effect.gen(function* () {
       const projection = yield* threads.getThreadRecords(
         input.threadId,
@@ -272,10 +271,9 @@ const make = Effect.gen(function* () {
       ),
     );
 
-    if (outcome.status === "stale") {
-      return;
-    }
-    yield* complete({ ...input, outcome });
+    if (outcome.status !== "stale") yield* complete({ ...input, outcome });
+    // Only after the save: a failed one runs this request again and still needs the title.
+    if (input.kind.type === "regenerate") spokenTitles.delete(input.threadId);
   });
 
   return ThreadTitleRegenerationService.of({ execute });

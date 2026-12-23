@@ -16,9 +16,11 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -528,11 +530,19 @@ describe("ThreadTitleRegenerationService", () => {
         const requestId = yield* armRegeneration({ command: `${command}:2`, threadId });
         yield* Deferred.succeed(replied, undefined);
         yield* Fiber.join(initial);
-        yield* titleRegeneration.execute({
+        const retitle = titleRegeneration.execute({
           threadId,
           requestId,
           kind: { type: "regenerate", afterVoice: true },
         });
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`
+          CREATE TRIGGER fail_title_save BEFORE INSERT ON orchestration_events
+          BEGIN SELECT RAISE(ABORT, 'disk full'); END
+        `;
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(retitle)));
+        yield* sql`DROP TRIGGER fail_title_save`;
+        yield* retitle;
         const { thread } = yield* threads.getThreadProjection(threadId);
         assert.equal(thread.title, "Fix discount codes");
         assert.isNotOk(thread.titleRegeneration);
