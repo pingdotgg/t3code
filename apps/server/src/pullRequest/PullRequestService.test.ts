@@ -220,12 +220,6 @@ it.effect("reads comments again once a pull request is seen to have moved", () =
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
           getChangeRequest: () =>
             Effect.sync(() => ({ ...hostedChangeRequest("Description"), updatedAt })),
-          listChangeRequests: () =>
-            Effect.sync(() => ({
-              items: [changeRequest(1, updatedAt)],
-              truncated: false,
-              continues: false,
-            })),
           getChangeRequestActivity: () =>
             Effect.sync(() => {
               activityReads += 1;
@@ -265,20 +259,13 @@ it.effect("reads comments again once a pull request is seen to have moved", () =
     yield* service.activity(ref);
     assert.strictEqual(activityReads, 2);
 
-    // The list can show the change while the detail is still cached.
-    commentCount = 2;
-    updatedAt = "2026-07-02T00:02:00Z";
-    yield* service.list({ state: "open" });
-    assert.notStrictEqual((yield* service.detail(ref)).updatedAt, updatedAt);
-    assert.strictEqual((yield* service.activity(ref)).commentCount, 2);
-
     // Comments read together with the detail that shows the change are not read twice.
     yield* TestClock.adjust("61 seconds");
-    updatedAt = "2026-07-02T00:03:00Z";
+    updatedAt = "2026-07-02T00:02:00Z";
     yield* service.activity(ref);
     yield* service.detail(ref);
     yield* service.activity(ref);
-    assert.strictEqual(activityReads, 4);
+    assert.strictEqual(activityReads, 3);
   }),
 );
 

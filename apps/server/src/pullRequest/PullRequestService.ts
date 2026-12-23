@@ -2181,7 +2181,7 @@ const make = Effect.gen(function* () {
       .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
     // Hover cards on listed rows read from here. A pinned account or a mid-read refresh is another
     // scope; half the cache stays free for previews read directly.
-    if ((yield* routingCredential) === null) {
+    if ((yield* routingCredential) === null && epochCounter === epochAtStart) {
       const seeds = entries
         .slice(0, DETAIL_CACHE_CAPACITY / 2)
         .map((entry) => {
@@ -2195,19 +2195,12 @@ const make = Effect.gen(function* () {
             )?.credentialScope ?? "";
           return [
             refCacheKey(scope === "" ? entry : { ...entry, [credentialNamespace]: scope }),
-            entry,
+            previewFields(entry),
           ] as const;
         })
         .toReversed();
-      for (const [key, entry] of seeds) {
-        // An open panel takes its `updatedAt` from the row too, and re-reads comments for it.
-        const held = lastGoodSummary.peek(key);
-        if (held !== undefined && entry.updatedAt > held.updatedAt) {
-          yield* dropCommentsReadBefore(key, entry.observedAt);
-        }
-        if (epochCounter === epochAtStart && !(yield* Cache.has(previewCache, key))) {
-          yield* Cache.set(previewCache, key, previewFields(entry));
-        }
+      for (const [key, value] of seeds) {
+        if (!(yield* Cache.has(previewCache, key))) yield* Cache.set(previewCache, key, value);
       }
     }
 
