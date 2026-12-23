@@ -1,18 +1,14 @@
 import { applyThreadPullRequestLinkUpdate } from "../threadPullRequests.ts";
+import type { MessageId, PlanId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
   applyOrchestrationV2ThreadVisit,
   isQueuedProviderThreadPlaceholder,
-} from "@t3tools/contracts";
-import type {
-  MessageId,
-  OrchestrationV2DomainEvent,
-  OrchestrationV2Run,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2ThreadTextDelta,
-  OrchestrationV2TurnItem,
-  PlanId,
-  TurnItemId,
-} from "@t3tools/contracts";
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadTextDelta,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import type * as DateTime from "effect/DateTime";
 import {
   restoreSubagentBodies,
