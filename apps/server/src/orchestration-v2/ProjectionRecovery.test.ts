@@ -38,6 +38,7 @@ import * as Statement from "effect/sql/Statement";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as EffectWorker from "./EffectWorker.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
@@ -1644,3 +1645,116 @@ it.effect("a delegated result found during startup recovery leaves the parent a 
     }).pipe(Effect.provide(makeStartupWakeLayer(sql, { activated, woken })));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
+
+it.effect("a parent resumes its cut turn before it gets a delegated result after a restart", () => {
+  const activated = Deferred.makeUnsafe<void>();
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const parentThreadId = ThreadId.make("cut-parent");
+    yield* startThread(parentThreadId);
+    const childThreadId = yield* delegate(parentThreadId);
+    const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+    const cut = parent.runs[0]!;
+    const child = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
+    const now = yield* DateTime.now;
+    const providerSessionId = ProviderSessionId.make("cut-parent-session");
+    const turn = (run: OrchestrationV2Run, status: "running" | "completed") => {
+      const times = { status, startedAt: now, completedAt: status === "completed" ? now : null };
+      const common = { threadId: run.threadId, runId: run.id, occurredAt: now };
+      return [
+        {
+          ...common,
+          id: EventId.make(`${run.threadId}:run`),
+          type: "run.updated",
+          payload: { ...run, ...times },
+        },
+        {
+          ...common,
+          id: EventId.make(`${run.threadId}:turn`),
+          type: "provider-turn.updated",
+          payload: {
+            id: ProviderTurnId.make(`${run.threadId}:turn`),
+            providerThreadId: run.providerThreadId!,
+            nodeId: run.rootNodeId!,
+            runAttemptId: run.activeAttemptId,
+            nativeTurnRef: null,
+            ordinal: 1,
+            ...times,
+          },
+        },
+      ] satisfies OrchestrationV2DomainEvent[];
+    };
+    // What the lost process leaves: a parent mid-turn, and a finished child it has not heard from.
+    yield* (yield* EventSink.EventSinkV2).write({
+      events: [
+        {
+          id: EventId.make("cut-parent:session"),
+          type: "provider-session.attached",
+          threadId: parentThreadId,
+          occurredAt: now,
+          payload: {
+            id: providerSessionId,
+            driver,
+            providerInstanceId,
+            status: "ready",
+            cwd: "/repo",
+            model: modelSelection.model,
+            capabilities: CodexProviderCapabilities,
+            createdAt: now,
+            updatedAt: now,
+            lastError: null,
+          },
+        },
+        {
+          id: EventId.make("cut-parent:provider-thread"),
+          type: "provider-thread.updated",
+          threadId: parentThreadId,
+          occurredAt: now,
+          payload: {
+            ...parent.providerThreads.find((thread) => thread.id === cut.providerThreadId)!,
+            providerSessionId,
+            status: "active",
+            nativeThreadRef: { driver, nativeId: "native", strength: "strong" },
+          },
+        },
+        ...turn(cut, "running"),
+        ...turn(child, "completed"),
+      ],
+    });
+
+    // Startup as the server runs it: recover, settle delegated tasks, then activate.
+    yield* (yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService).recover;
+    yield* orchestrator.recoverDelegatedTasks;
+    yield* Deferred.succeed(activated, undefined);
+    yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).runOnce();
+    yield* orchestrator.streamDomainEventsFrom(0).pipe(
+      Stream.filter(
+        (event) =>
+          event.type === "message.updated" &&
+          event.threadId === parentThreadId &&
+          event.payload.delegatedCompletion !== undefined,
+      ),
+      Stream.take(1),
+      Stream.runDrain,
+    );
+
+    const { runs } = yield* orchestrator.getThreadProjection(parentThreadId);
+    assert.deepEqual(
+      runs.map((run) => [run.status, run.restartContinuationOfRunId]),
+      [
+        ["cancelled", undefined],
+        ["starting", cut.id],
+        ["queued", undefined],
+      ],
+      "the cut turn's continuation runs, with the result queued behind it",
+    );
+  }).pipe(
+    Effect.provide(
+      ProviderReplayHarness.layerWithRegistry(
+        { name: "restart-resume-order" },
+        ProviderAdapterRegistry.layerFromAdapters([adapter]),
+        { runEffectWorker: false, continueThreadsAfterServerUpdate: true },
+      ).pipe(Layer.provide(Layer.succeed(ServerActivation, Deferred.await(activated)))),
+    ),
+  );
+});
