@@ -43,6 +43,8 @@ export function installFileEditorDismissal({
     if (event.isComposing || event.keyCode === 229) return;
     event.preventDefault();
     dismissFileEditorInteraction({ root, editor, onDismiss });
+    // The blur leaves focus on the page, where the file dialog hears no keys.
+    root.closest<HTMLElement>('[data-slot="dialog-popup"]')?.focus({ preventScroll: true });
   };
 
   document.addEventListener("pointerdown", handlePointerDown, true);

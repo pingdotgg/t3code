@@ -1,8 +1,13 @@
+export const FILE_PREVIEW_DIALOG_ID = "file-preview-dialog";
+
 function isConnectedHtmlElement(node: Element | null): node is HTMLElement {
   return node !== null && node.nodeType === 1 && node.isConnected;
 }
 
 export function isPreviewFocused(doc: Document = document): boolean {
+  // The file dialog is modal: keys pressed in a menu over it are not for the chat behind it either.
+  // Looked up by id because this runs on key presses, where a selector would walk the whole thread.
+  if (doc.getElementById(FILE_PREVIEW_DIALOG_ID)) return true;
   const activeElement = doc.activeElement;
   if (!isConnectedHtmlElement(activeElement)) return false;
   if (activeElement.tagName.toLowerCase() === "webview") return true;
