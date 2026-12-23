@@ -38,7 +38,7 @@ vi.mock("~/state/entities", async (original) => ({
     new Map([[environmentId, { environment: { capabilities: { issues: true } } }]]),
 }));
 vi.mock("~/state/server", async (original) => {
-  const { Atom } = await import("effect/reactivity");
+  const Atom = await import("effect/reactivity/Atom");
   return {
     ...(await original<typeof import("~/state/server")>()),
     environmentServerConfigsAtom: Atom.make(

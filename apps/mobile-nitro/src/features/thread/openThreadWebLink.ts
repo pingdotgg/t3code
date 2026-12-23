@@ -1,7 +1,7 @@
 import { pullRequestCandidateForIssueLink } from "@t3tools/client-runtime/change-request-links";
 import { isStandaloneIssueLink, resolveIssueLinkTarget } from "@t3tools/client-runtime/issue-links";
 import { executeAtomQuery, isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 
 import { t3Platform } from "../../platform/native.ts";
