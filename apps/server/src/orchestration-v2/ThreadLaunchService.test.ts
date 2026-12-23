@@ -6,6 +6,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  TextGenerationError,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -829,6 +830,37 @@ it.live("a chosen thread or task title names the branch without asking a model",
       assert.equal(yield* delegate("untitled"), "generated-branch-1");
     }).pipe(Effect.provide(makeLaunchFixture({ workspaceRoot: repo }).layer)),
   ),
+);
+
+it.live("a name that times out once the checkout exists comes from the request", () =>
+  withGitRepo("launch-branch-fallback-", ({ repo, git }) => {
+    const fixture = makeLaunchFixture({
+      workspaceRoot: repo,
+      generateBranchName: (input) =>
+        input.responseNeeded!.pipe(
+          Effect.andThen(
+            Effect.fail(
+              new TextGenerationError({ operation: "generateBranchName", detail: "Timed out." }),
+            ),
+          ),
+        ),
+    });
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "command:launch:branch-fallback",
+          message: "Fix the parser\n\nIt drops the last line.",
+          workspace: { type: "worktree", baseRef: "main" },
+        }),
+      );
+      const settled = yield* preparationSettled(launched.threadId);
+      assert.equal(settled.runs[0]?.status, "starting");
+      assert.equal(settled.thread.branch, "t3/fix-the-parser");
+      assert.include(yield* git.listLocalBranchNames(repo), "t3/fix-the-parser");
+      assert.isFalse(settled.turnItems.some((item) => item.type === "system_notice"));
+    }).pipe(Effect.provide(fixture.layer));
+  }),
 );
 
 it.live("a custom generated branch name that is taken gets a free suffix", () =>

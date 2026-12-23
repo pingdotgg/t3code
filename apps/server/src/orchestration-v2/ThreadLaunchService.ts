@@ -36,6 +36,7 @@ import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -740,6 +741,7 @@ const make = Effect.gen(function* () {
     const projectCommandsNow = projectCommandsFor(input, threadId);
     yield* Effect.gen(function* () {
       const initialMessage = input.initialMessage;
+      const checkoutReady = yield* Deferred.make<void>();
       const generateBranchNameFor = Effect.fn("ThreadLaunchService.generateBranchNameFor")(
         function* (cwd: string, message: ThreadLaunchInitialMessage) {
           const settings = resolveProjectSettings(
@@ -774,20 +776,38 @@ const make = Effect.gen(function* () {
                   yield* providerRegistry.getProviders,
                   input.projectId,
                 );
-          return yield* textGeneration.generateBranchName({
-            naming: {
-              mode: settings.branchNamingMode,
-              prefix: settings.branchNamePrefix,
-              instructions: settings.branchNameInstructions,
-            },
-            cwd,
-            message: message.text,
-            attachments: message.attachments,
-            ...(message.context ? { context: message.context } : {}),
-            modelSelection,
-            projectId: input.projectId,
-            responseTimeout: BRANCH_NAME_TIMEOUT,
-          });
+          const naming = {
+            mode: settings.branchNamingMode,
+            prefix: settings.branchNamePrefix,
+            instructions: settings.branchNameInstructions,
+          };
+          return yield* textGeneration
+            .generateBranchName({
+              naming,
+              cwd,
+              message: message.text,
+              attachments: message.attachments,
+              ...(message.context ? { context: message.context } : {}),
+              modelSelection,
+              projectId: input.projectId,
+              responseTimeout: BRANCH_NAME_TIMEOUT,
+              responseNeeded: Deferred.await(checkoutReady),
+            })
+            .pipe(
+              Effect.catch((error) => {
+                // A plain slug cannot follow custom naming instructions.
+                const name =
+                  naming.mode === "custom"
+                    ? null
+                    : branchNameFromTitle(message.text.trim().split("\n", 1)[0]!);
+                return name === null
+                  ? Effect.fail(error)
+                  : Effect.logWarning("Branch name generation failed; naming it from the request", {
+                      threadId,
+                      cause: error,
+                    }).pipe(Effect.as({ branch: formatGeneratedBranchName(name, naming) }));
+              }),
+            );
         },
       );
 
@@ -1105,6 +1125,7 @@ const make = Effect.gen(function* () {
       ) {
         const oldBranch = branch;
         const worktreeCwd = worktreePath;
+        yield* Deferred.succeed(checkoutReady, undefined);
         const generatedName =
           branchName === null
             ? generateBranchNameFor(worktreeCwd, initialMessage)

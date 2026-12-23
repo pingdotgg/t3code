@@ -372,7 +372,11 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
       ...buildBranchNamePrompt(input),
       modelSelection: input.modelSelection,
     }).pipe(
-      timeoutResponse({ operation: "generateBranchName", responseTimeout: input.responseTimeout }),
+      timeoutResponse({
+        operation: "generateBranchName",
+        responseTimeout: input.responseTimeout,
+        responseNeeded: input.responseNeeded,
+      }),
     );
     return { branch: sanitizeBranchFragment(generated.branch) };
   });
