@@ -71,8 +71,15 @@ const MOCK_DIRS = new Set([
 
 const TEST_NAME =
   /(\.(test|spec|e2e|eval|stories)\.[^.]+$|\.(test|spec)-d\.[cm]?[jt]sx?$|\.(cy|story)\.[cm]?[jt]sx?$|_(tests?|spec)\.[^.]+$|^test_.+\.py$|^tests\.(py|rs)$|\.tftest\.(hcl|json)$|^conftest\.py$|^(vitest|jest)\.setup\.[^.]+$|\.bats$)/i;
-// Case-sensitive: `FooTest.java` is a test class, `Latest.java` is not.
-const CLASS_TEST_NAME = /(Tests?|Spec)\.(java|kt|kts|scala|groovy|cs|php|swift|m)$/;
+// Case-sensitive: `FooTest.java` is a test class, `Latest.java` is not. `NativeFooSpec.mm` is a
+// module interface, so only `Test` counts there.
+const CLASS_TEST_NAME = /((Tests?|Spec)\.(java|kt|kts|scala|groovy|cs|php|swift|m)|Tests?\.mm)$/;
+const CPP_FILE = /\.(cc|cpp|cxx|mm|h|hpp)$/i;
+const CPP_UNITTEST_NAME = /_unittests?\.[^.]+$/i;
+// `SVGTests.cpp` can be product code, so a C++ class name counts only inside a folder such as
+// `ut_host` or `UnitTests_Control`.
+const CPP_CLASS_TEST_NAME = /Tests?\.(cc|cpp|cxx)$/;
+const CPP_CLASS_TEST_DIR = /^(ut|ft|unittests|localtests)_/;
 const STANDALONE_JS_TEST = /^(test|spec)\.([cm]?[jt]s|[jt]sx)$/i;
 const TEST_DIRS = new Set([
   "__tests__",
@@ -105,6 +112,15 @@ export function isTestChangedFile(path: string): boolean {
   return kind === "tests" || kind === "mocks";
 }
 
+function isCppTest(name: string, lowerCaseDirs: ReadonlyArray<string>): boolean {
+  if (!CPP_FILE.test(name)) return false;
+  return (
+    CPP_UNITTEST_NAME.test(name) ||
+    lowerCaseDirs.includes("unittests") ||
+    (CPP_CLASS_TEST_NAME.test(name) && lowerCaseDirs.some((dir) => CPP_CLASS_TEST_DIR.test(dir)))
+  );
+}
+
 // Paths come from Git, where `/` is the only separator and `\` is a legal filename character.
 export function classifyChangedFile(path: string): ChangedFileKind {
   const segments = path.split("/");
@@ -118,7 +134,8 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     TEST_NAME.test(name) ||
     CLASS_TEST_NAME.test(name) ||
     STANDALONE_JS_TEST.test(name) ||
-    inDir(TEST_DIRS)
+    inDir(TEST_DIRS) ||
+    isCppTest(name, dirs)
   )
     return "tests";
   if (

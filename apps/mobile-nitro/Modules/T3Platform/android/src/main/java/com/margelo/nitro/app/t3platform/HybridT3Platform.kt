@@ -67,6 +67,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -171,6 +172,11 @@ class HybridT3Platform : HybridT3PlatformSpec() {
 
   override fun writeCacheFile(path: String, contents: String): Promise<Unit> =
     writeCacheData(path) { it.writeText(contents, Charsets.UTF_8) }
+
+  override fun writeCompressedCacheFile(path: String, contents: String): Promise<Unit> =
+    writeCacheData(path) { file ->
+      GZIPOutputStream(file.outputStream()).use { it.write(contents.toByteArray()) }
+    }
 
   override fun writeCacheFileBytes(path: String, contents: ArrayBuffer): Promise<Unit> {
     val bytes = contents.toByteArray()
