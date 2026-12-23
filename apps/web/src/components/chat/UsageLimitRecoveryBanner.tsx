@@ -4,6 +4,7 @@ import type { MessageResolver } from "~/i18n/messages";
 import {
   type OrchestrationV2LimitRecovery,
   type OrchestrationV2LimitRecoveryUpdate,
+  PLACEMENT_MINIMUM_FAILURE_CODE,
   type RunId,
 } from "@t3tools/contracts";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
@@ -122,7 +123,10 @@ function usageLimitRecoveryBannerItem(
       variant: "warning",
       group: "environment",
       icon: <GaugeIcon />,
-      title: resolve(msg("Usage limit reached")),
+      title:
+        errorCode === PLACEMENT_MINIMUM_FAILURE_CODE
+          ? resolve(msg("Account minimum reached"))
+          : resolve(msg("Usage limit reached")),
       description: resetDescription,
       actions: recoveryActions,
     };

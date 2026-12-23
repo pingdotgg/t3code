@@ -7,6 +7,7 @@ import {
   defaultInstanceIdForDriver,
   globalIdleCompaction,
   type IdleCompactionMode,
+  isPlacementPick,
   isProviderAvailable,
   isProviderCheckoutInvestigationCapable,
   resolveProjectProviderInstanceEnabled,
@@ -47,10 +48,19 @@ const decodeServerObservabilitySettingsJson = Schema.decodeUnknownOption(
   ServerObservabilitySettingsJson,
 );
 
+/** A pick of a placement profile, which runs on one of the profile's accounts when text is generated. */
+export function isPlacementProfilePick(
+  settings: Pick<ServerSettings, "placementProfiles">,
+  selection: ModelSelection,
+): boolean {
+  return isPlacementPick(selection) && Object.hasOwn(settings.placementProfiles, selection.model);
+}
+
 export function isModelSelectionProviderEnabled(
   settings: ServerSettings,
   selection: ModelSelection,
 ): boolean {
+  if (isPlacementPick(selection)) return isPlacementProfilePick(settings, selection);
   return resolveTextGenerationSelectionEnabled(settings, null, selection.instanceId);
 }
 
@@ -134,8 +144,10 @@ export function resolveSourceControlWriterModelSelection(
 ): ModelSelection {
   const selection = settings.sourceControlWriterModelSelection;
   return selection &&
-    resolveTextGenerationSelectionEnabled(settings, projectId, selection.instanceId) &&
-    isTextGenerationTargetUsable(settings, providers, selection.instanceId)
+    (isPlacementPick(selection)
+      ? isPlacementProfilePick(settings, selection)
+      : resolveTextGenerationSelectionEnabled(settings, projectId, selection.instanceId) &&
+        isTextGenerationTargetUsable(settings, providers, selection.instanceId))
     ? selection
     : settings.textGenerationModelSelection;
 }
@@ -160,9 +172,11 @@ export function resolveReviewGuideModelSelection(
   const selection = settings.reviewGuideModelSelection;
   // Text generators and non-investigating agents cannot investigate a checkout read-only.
   return selection &&
-    textGeneratorForSelection(settings, selection.instanceId) === undefined &&
-    resolveProjectProviderInstanceEnabled(settings, projectId, selection.instanceId) &&
-    isReviewGuideTargetUsable(settings, providers, selection.instanceId)
+    (isPlacementPick(selection)
+      ? isPlacementProfilePick(settings, selection)
+      : textGeneratorForSelection(settings, selection.instanceId) === undefined &&
+        resolveProjectProviderInstanceEnabled(settings, projectId, selection.instanceId) &&
+        isReviewGuideTargetUsable(settings, providers, selection.instanceId))
     ? selection
     : resolveSourceControlWriterModelSelection(settings, providers, projectId);
 }
@@ -174,8 +188,10 @@ export function resolveSpeechPostProcessingModelSelection(
 ): ModelSelection {
   const selection = settings.speechPostProcessingModelSelection;
   return selection &&
-    isModelSelectionProviderEnabled(settings, selection) &&
-    isTextGenerationTargetUsable(settings, providers, selection.instanceId)
+    (isPlacementPick(selection)
+      ? isPlacementProfilePick(settings, selection)
+      : isModelSelectionProviderEnabled(settings, selection) &&
+        isTextGenerationTargetUsable(settings, providers, selection.instanceId))
     ? selection
     : settings.textGenerationModelSelection;
 }
@@ -435,6 +451,7 @@ export function applyServerSettingsPatch(
     worktreeCleanup: worktreeCleanupPatch,
     // Merged per entry below; its `null` removals must not reach deepMerge.
     usageLimitSources: usageLimitSourcesPatch,
+    placementRules: placementRulesPatch,
     textGenerators: textGeneratorsPatch,
     secretProviders: secretProvidersPatch,
     sourceControlHosts: sourceControlHostsPatch,
@@ -446,6 +463,11 @@ export function applyServerSettingsPatch(
     revokeCodexMcpToolApprovals,
     setAgentMcpServerOff,
     setMcpServerEager,
+    // Sent whole, so a machine the user put back to its default weight drops out.
+    autoPlacement,
+    // Clients send the complete profile inventory and policy, including removed ones.
+    placementProfiles,
+    placementPolicy,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
@@ -566,6 +588,12 @@ export function applyServerSettingsPatch(
     eagerMcpServers: setMcpServerEager
       ? setMembership(next.eagerMcpServers, setMcpServerEager.name, setMcpServerEager.eager)
       : next.eagerMcpServers,
+    // Several apps copy theirs here, and writes can arrive out of order.
+    ...(autoPlacement === undefined || autoPlacement.changedAt < current.autoPlacement.changedAt
+      ? {}
+      : { autoPlacement }),
+    ...(placementProfiles === undefined ? {} : { placementProfiles }),
+    ...(placementPolicy === undefined ? {} : { placementPolicy }),
     favorites,
     providerModelPreferences: nextModelPreferences,
     ...(worktreeCleanupPatch === undefined
@@ -685,6 +713,9 @@ export function applyServerSettingsPatch(
             usageLimitSourcesPatch,
           ),
         }
+      : {}),
+    ...(placementRulesPatch !== undefined
+      ? { placementRules: mergeSettingsEntries(current.placementRules, placementRulesPatch) }
       : {}),
     ...(textGeneratorsPatch !== undefined
       ? {

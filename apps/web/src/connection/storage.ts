@@ -9,6 +9,7 @@ import {
   registerConnectionInCatalog,
   removeCatalogValue,
   forgetRemovedConnectionsInCatalog,
+  knownEnvironmentIds,
   removeConnectionFromCatalog,
   setConnectionEnabledInCatalog,
   setConnectionPinnedInCatalog,
@@ -854,6 +855,10 @@ export const layer = Layer.effectContext(
         Effect.map((document) => document.removedEnvironmentIds ?? []),
         Effect.mapError((cause) => persistenceError("list-targets", cause)),
       ),
+      listKnown: catalog.readStored.pipe(
+        Effect.map(knownEnvironmentIds),
+        Effect.mapError((cause) => persistenceError("list-targets", cause)),
+      ),
       listPinned: catalog.read.pipe(
         Effect.map((document) => document.pinnedEnvironmentIds),
         Effect.mapError((cause) => persistenceError("list-pinned-targets", cause)),
@@ -865,13 +870,18 @@ export const layer = Layer.effectContext(
     });
     const registrationStore = Persistence.ConnectionRegistrationStore.of({
       register: Effect.fn("Persistence.ConnectionRegistrationStore.register")(
-        function (registration, routes, sshTunnelClaim) {
+        function (registration, routes, sshTunnelClaim, adoption) {
+          let saved = true;
           return catalog
-            .update(
-              (document) => registerConnectionInCatalog(document, registration, routes),
-              sshTunnelClaim,
-            )
-            .pipe(Effect.mapError((cause) => persistenceError("register-connection", cause)));
+            .update((document) => {
+              const next = registerConnectionInCatalog(document, registration, routes, adoption);
+              saved = next !== document;
+              return next;
+            }, sshTunnelClaim)
+            .pipe(
+              Effect.map(() => saved),
+              Effect.mapError((cause) => persistenceError("register-connection", cause)),
+            );
         },
       ),
       setRoutes: Effect.fn("Persistence.ConnectionRegistrationStore.setRoutes")(
