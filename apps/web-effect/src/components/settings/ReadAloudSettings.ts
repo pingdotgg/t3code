@@ -11,6 +11,7 @@ import {
   SpeechSynthesisModelInstall,
   WORD_TIMING_MODEL_ID,
 } from "@t3tools/contracts";
+import { foldSearchText } from "@t3tools/shared/path";
 import {
   isSpeechModelBusyError,
   speechModelDownloadErrorDetail,
@@ -552,7 +553,7 @@ const ReadAloudLocalModels = Html.component({
       const languages = orderSpeechLanguages(spoken, preferredSpeechLanguages(), locale);
       const visibleLanguages = searchSpeechLanguages(languages, model.languageSearch, locale);
       const needle = model.languageSearch.trim() !== "";
-      const query = model.search.trim().toLocaleLowerCase();
+      const query = foldSearchText(model.search.trim());
       const order = (entry: LocalModel) =>
         entry.id === selectedModel
           ? 0
@@ -566,8 +567,7 @@ const ReadAloudLocalModels = Html.component({
           (entry) =>
             selected.every((code) => entry.languages?.includes(code) ?? true) &&
             (!model.downloadedOnly || entry.install?.state === "installed") &&
-            (!query ||
-              `${entry.name} ${entry.description ?? ""}`.toLocaleLowerCase().includes(query)),
+            (!query || foldSearchText(`${entry.name} ${entry.description ?? ""}`).includes(query)),
         )
         .toSorted((left, right) =>
           model.sort === "size"
