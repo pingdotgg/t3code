@@ -2015,7 +2015,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     prefilterWholeWord: boolean,
   ): Effect.fn.Return<Option.Option<ProjectSearchContentsResult>> {
     // Git would search a filter word (`src/ foo`, `foo *.ts`) as text, so filtered queries wait for
-    // fff. A lone word is never a filter.
+    // fff. A lone word only filters in regex mode.
     const words = input.query.trim().split(/\s+/);
     if (words.length > 1 && words.some(isGrepFilterWord)) return Option.none();
     // Sized once per search: the regex runs below read the same files.
@@ -2825,6 +2825,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       if (retryPage && fallbackError !== undefined) {
         regexFallbackError = stripInternalRegexFlags(fallbackError);
         ({ searchQuery, regexMode } = buildContentSearchQuery({ ...input, useRegex: false }));
+        wordQuery = undefined;
         continue;
       }
 

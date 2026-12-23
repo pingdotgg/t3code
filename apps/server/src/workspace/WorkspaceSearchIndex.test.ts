@@ -651,7 +651,7 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
       path.join(cwd, "other.txt"),
       "!élan\nhello\nfunción {a,b}\na/école\na /école\n",
     );
-    const loneWords = ["!lone", "src/*", "*.md", "type:rust", "{lone,x}.md", "!x\\\\new"];
+    const loneWords = ["!lone", "src/*", "*.md", "type:rust", "{lone,x}.md", "!x\\new"];
     const loneFiles = ["lone.md", "other.md", "src/lone.rs"];
     for (const file of loneFiles) {
       yield* fileSystem.writeFileString(path.join(cwd, file), loneWords.join("\n"));
