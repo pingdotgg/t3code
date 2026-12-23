@@ -6991,6 +6991,97 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  it.effect("continues when Claude aborts for a steer that waited behind a held result", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const attemptId = RunAttemptId.make("attempt-steer-behind-held-result");
+      const input = makeClaudeTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId,
+        text: "Run the slow build.",
+        attachments: [],
+      });
+      yield* harness.runtime.startTurn(input);
+      for (const id of ["message-first", "message-second"]) {
+        yield* harness.runtime.steerTurn({
+          threadId: harness.threadId,
+          runId: input.runId,
+          providerThread: harness.providerThread,
+          providerTurnId: idAllocator.derive.providerTurn({
+            driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+            nativeTurnId: `turn:${attemptId}`,
+          }),
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make(id),
+            text: `Steer ${id}`,
+            attachments: [],
+          },
+        });
+      }
+      const started = (index: number, uuid: string) =>
+        claudeSdkFrame({
+          type: "command_lifecycle",
+          command_uuid: harness.promptUuid(index),
+          state: "started",
+          uuid,
+          session_id: WAKE_NATIVE_SESSION,
+        });
+      const resultFor = (index: number, uuid: string, result: string, terminalReason?: string) =>
+        claudeSdkFrame({
+          ...makeResultFrame({ uuid, result }),
+          user_message_uuid: harness.promptUuid(index),
+          ...(terminalReason === undefined ? {} : { terminal_reason: terminalReason }),
+        });
+      for (const frame of [
+        resultFor(0, "00000000-0000-4000-8000-000000002511", "Built."),
+        started(1, "00000000-0000-4000-8000-000000002512"),
+        resultFor(1, "00000000-0000-4000-8000-000000002513", "", "aborted_streaming"),
+        started(2, "00000000-0000-4000-8000-000000002514"),
+        makeAssistantTextFrame({
+          uuid: "00000000-0000-4000-8000-000000002515",
+          text: "Second steer reply.",
+        }),
+        resultFor(2, "00000000-0000-4000-8000-000000002516", "Second steer reply."),
+      ]) {
+        yield* harness.offerAndWait(frame);
+      }
+      yield* harness.awaitTerminal(1);
+      assert.equal(harness.terminalEvents()[0]?.status, "completed");
+      assert.isTrue(
+        harness.events.some(
+          (event) =>
+            event.type === "message.updated" && event.message.text === "Second steer reply.",
+        ),
+      );
+      assert.deepEqual(
+        harness.events.flatMap((event) =>
+          event.type === "steer.updated" ? [[event.messageId, event.status]] : [],
+        ),
+        [
+          ["message-first", "pending"],
+          ["message-second", "pending"],
+          ["message-first", "completed"],
+          ["message-second", "completed"],
+        ],
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("keeps both result-only replies of a steered turn", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarness;
@@ -9177,7 +9268,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           },
         })
         .pipe(Effect.result);
-      assert.equal(steer._tag, "Failure");
+      assert.equal(
+        steer._tag === "Failure" ? steer.failure._tag : null,
+        "ProviderAdapterSteerDeclinedError",
+      );
       assert.lengthOf(harness.offeredMessages, 1);
     }).pipe(
       Effect.provide(
