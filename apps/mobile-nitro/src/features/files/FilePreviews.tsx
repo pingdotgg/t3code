@@ -566,8 +566,9 @@ function useViewerImage(environmentId: EnvironmentId, resource: AssetResource) {
       if (!controller.signal.aborted) setConfirmed((viewed) => viewed ?? stored);
     }).then((image) => {
       if (controller.signal.aborted) return;
-      const next = image && rememberViewedImage(image);
-      setConfirmed((viewed) => (next === undefined ? (viewed ?? null) : next));
+      if (image !== undefined) return setConfirmed(image && rememberViewedImage(image));
+      // Without an answer only an image confirmed before stays: a stored file may be out of date.
+      setConfirmed((viewed) => (viewed && viewedImages.get(viewed.url) === viewed ? viewed : null));
     });
     return () => controller.abort();
   }, [environmentId, resource, hasUrl]);
