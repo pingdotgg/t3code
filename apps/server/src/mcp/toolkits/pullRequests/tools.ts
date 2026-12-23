@@ -89,9 +89,15 @@ export class PullRequestThreadRequiredError extends Schema.TaggedError<PullReque
   "PullRequestThreadRequiredError",
   {
     acceptsThreadId: Schema.optional(Schema.Boolean),
+    linked: Schema.optional(Schema.Boolean),
   },
 ) {
   override get message(): string {
+    if (this.linked === true) {
+      return this.acceptsThreadId === false
+        ? "This tool acts on the calling thread, so it cannot run in a linked environment."
+        : "Pass threadId explicitly for calls to a linked environment.";
+    }
     return this.acceptsThreadId === false
       ? "This tool requires a T3 thread: this MCP client is not running inside one."
       : "Pass threadId: this MCP client is not running inside a T3 thread.";
