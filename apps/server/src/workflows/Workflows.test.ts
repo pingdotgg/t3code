@@ -2115,6 +2115,46 @@ it.effect("a cancelled run's cleanup cut off by restarts runs again each time an
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("cancelling a run paused at its failed onEnd still gives the cleanup every try", () =>
+  Effect.gen(function* () {
+    // Down for the body's own tries and the cancel's first, then back.
+    let tries = 0;
+    const outage = workflow(
+      "outage",
+      {
+        version: 1,
+        payload: Schema.Struct({}),
+        onEnd: () =>
+          Effect.suspend(() => (++tries <= 5 ? Effect.fail("cleanup service down") : Effect.void)),
+      },
+      () => Effect.void,
+    );
+    const { boot } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("outage", {}, { idempotencyKey: "outage" });
+        yield* workflows.waitFor(runId, status("paused"));
+        const cleanup = Effect.map(workflows.get(runId), (run) =>
+          run.steps.find((step) => step.name === "onEnd"),
+        );
+        yield* workflows.cancel(runId, "not needed");
+        // The body's tries are not the cancel's, so the next one rests and keeps its version.
+        const first = yield* cleanup;
+        assert.deepStrictEqual([first?.status, first?.attempts], ["failed", 1]);
+        assert.deepInclude(yield* workflows.unfinished, { workflow: "outage", version: 1 });
+        const cleaned = yield* workflows.watch.pipe(
+          Stream.mapEffect(() => cleanup),
+          Stream.filter((step) => step?.status === "completed"),
+          Stream.runHead,
+        );
+        assert.equal(Option.getOrThrow(cleaned)?.attempts, 2);
+      }),
+      [outage],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("an invoked run reports how it ended, and cancelling the parent cancels it", () =>
   Effect.gen(function* () {
     const { boot } = yield* harness();
@@ -2973,6 +3013,25 @@ it.effect("a daily schedule written another way after a restart keeps its next t
       key,
       `trigger:standup/daily:9:00:all:${dayAfter}`,
     ]);
+    // Saved an hour's zone to the east, a time moves to 09:00 here instead of starting early.
+    const [upcoming] = yield* saved;
+    const early = DateTime.formatIso(
+      DateTime.subtract(DateTime.makeUnsafe(upcoming!.next_at), { hours: 1 }),
+    );
+    yield* db((sql) => sql`UPDATE workflow_triggers SET next_at = ${early}`);
+    yield* TestClock.setTime(Date.parse(early) + 60_000);
+    assert.lengthOf(yield* boot(swept, standup("09:00")), 2);
+    assert.deepStrictEqual(yield* saved, [upcoming!]);
+    // If its run had started before a crash, 09:00 here is that same run, not a second one.
+    const earlyKey = `trigger:standup/daily:9:00:all:${early}`;
+    yield* db(
+      (sql) => sql`UPDATE workflow_runs SET idempotency_key = ${earlyKey}
+        WHERE idempotency_key = ${key}`,
+    );
+    yield* db((sql) => sql`UPDATE workflow_triggers SET next_at = ${early}`);
+    assert.lengthOf(yield* boot(swept, standup("09:00")), 2);
+    yield* TestClock.setTime(Date.parse(upcoming!.next_at) + 60_000);
+    assert.lengthOf(yield* boot(swept, standup("09:00")), 2);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
@@ -4278,6 +4337,32 @@ it.effect("the cleanup sweep reads no cancelled run whose version has no onEnd",
           "each sweep loads the input of a cancelled run it can never clean up",
         );
       }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+// Workflow files are not typechecked, and a body reached the server's own forge with BigInts on.
+const forgeInBody = workflow(
+  "forgeInBody",
+  { version: 1, payload: Schema.Struct({}), returns: Schema.Number },
+  () =>
+    (issues.list({ project: "project-1" }) as unknown as Effect.Effect<ReadonlyArray<Issue>>).pipe(
+      Effect.map((found) => found.length),
+    ),
+);
+
+it.effect("a forge call in a workflow body reads the server's tables as plain numbers", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("forgeInBody", {}, { idempotencyKey: "body" });
+        const ended = yield* workflows.waitFor(runId, status("completed", "paused"));
+        assert.equal(ended.detail, null);
+        assert.equal(ended.status, "completed");
+      }),
+      [forgeInBody],
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

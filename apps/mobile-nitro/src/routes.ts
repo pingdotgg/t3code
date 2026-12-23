@@ -350,6 +350,10 @@ export type SettingsRoutes = {
     readonly accountId?: string;
   };
   ScheduledTasks: undefined;
+  Tools: undefined;
+  /** The MCP server form, on the draft `startMcpServerEditor` made. */
+  McpServer: undefined;
+  McpServerVariable: { readonly variableId: number };
   HomeWidgets: undefined;
   ScheduledTask: {
     readonly environmentId: EnvironmentId;

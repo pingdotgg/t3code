@@ -92,6 +92,7 @@ import type { MessageResolver } from "~/i18n/messages";
 import { revealInFileExplorerLabel } from "./fileExplorerLabel";
 import { Badge } from "~/components/ui/badge";
 import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
+import { toggleDesktopTabDevTools } from "~/browser/desktopTabLifetime";
 import {
   alternatePreviewRuntime,
   useDesktopLoadsLoopback,
@@ -114,7 +115,10 @@ import {
 } from "~/browser/browserRecording";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { useComposerHandleContext } from "~/composerHandleContext";
-import { fileAttachmentTooLargeMessage } from "@t3tools/client-runtime/state/attachments";
+import {
+  fileAttachmentTooLargeMessage,
+  uploadTooLargeMessage,
+} from "@t3tools/client-runtime/state/attachments";
 import { observeResize } from "~/lib/observeResize";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
@@ -551,7 +555,7 @@ export function PreviewView({
         clearCache: () => void adjustServerTab({ clear: "cache" }),
         ...(nativeServerTab && previewBridge
           ? {
-              openDevTools: desktopCall(previewBridge.openDevTools),
+              openDevTools: desktopCall((id) => toggleDesktopTabDevTools(threadRef, id)),
               toggleNativePictureInPicture: () => handleNativePictureInPicture(),
               ...(canFindInPage ? { find: handleFind } : {}),
             }
@@ -575,7 +579,7 @@ export function PreviewView({
             void previewBridge
               ?.clearCache(threadRef.environmentId, activeProfileId)
               .catch(() => undefined),
-          openDevTools: desktopCall(previewBridge.openDevTools),
+          openDevTools: desktopCall((id) => toggleDesktopTabDevTools(threadRef, id)),
           toggleNativePictureInPicture: () => handleNativePictureInPicture(),
           ...(canFindInPage ? { find: handleFind } : {}),
         }
@@ -626,9 +630,15 @@ export function PreviewView({
       if (await byPath) return null;
       // Any other agent gets an upload of the recorder's bytes, where the route takes the size.
       if (artifact.blob === undefined || artifact.sizeBytes > maxBytes) {
-        return "error" in limit
-          ? limit.error
-          : fileAttachmentTooLargeMessage(name, artifact.blob ? maxBytes : readableBytes, messages);
+        if ("error" in limit) return limit.error;
+        return artifact.blob
+          ? uploadTooLargeMessage(
+              { name, sizeBytes: artifact.sizeBytes },
+              maxBytes,
+              limit.indirectRoute,
+              messages,
+            )
+          : fileAttachmentTooLargeMessage(name, readableBytes, messages);
       }
       if (composerRef?.current?.getAttachmentTargetKey() !== draftKey) return wrongChat;
       file = new File([artifact.blob], name, { type: artifact.mimeType });

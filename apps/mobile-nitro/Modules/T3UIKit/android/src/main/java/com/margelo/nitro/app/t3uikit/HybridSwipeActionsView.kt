@@ -173,6 +173,11 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     updateAccessibilityActions()
   }
 
+  // A new swipe asks again so time-based entries (snooze times) are current; its drag reuses them.
+  private fun refreshLazyActions() {
+    if (actionProvider != null && offsetPx == 0f && !dragging) actionsLoaded = false
+  }
+
   private fun ensureActionsLoaded() {
     if (actionsLoaded && resolvedActions.isNotEmpty()) return
     val provider = actionProvider ?: return
@@ -455,6 +460,7 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     if (!swipeEnabled) return false
     when (event.actionMasked) {
       MotionEvent.ACTION_DOWN -> {
+        refreshLazyActions()
         downX = event.x
         downY = event.y
         dragging = false
@@ -488,6 +494,7 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     velocityTracker?.addMovement(event)
     when (event.actionMasked) {
       MotionEvent.ACTION_DOWN -> {
+        refreshLazyActions()
         downX = event.x
         downY = event.y
         dragging = false
