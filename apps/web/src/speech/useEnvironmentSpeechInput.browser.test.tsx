@@ -4,6 +4,7 @@ import { page } from "vite-plus/test/browser";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
 import {
   DEFAULT_CLIENT_SETTINGS,
   DEFAULT_SERVER_SETTINGS,
@@ -836,6 +837,34 @@ it("keeps a raw recording for its draft when nothing can transcribe it after a m
     await act(() => mocks.voice.start());
     await vi.waitFor(() => expect(mocks.committed).toHaveBeenCalledOnce());
     expect(mocks.microphoneRequests).toEqual(["apple-speech"]);
+    expect(mocks.voice.state.phase).toBe("idle");
+  } finally {
+    localStorage.removeItem(key);
+  }
+});
+
+it("keeps a raw recording for its draft when its fallback transcription cannot be prepared", async () => {
+  setup({ destination: "env-a" });
+  // The browser adapter reports a missing model or a failed status request from `transcribe`.
+  mocks.transcripts = [
+    new VoiceTranscriptionError({ code: "preparation-failed", message: "Model missing" }),
+  ];
+  const key = "t3code:voice-raw-audio:v1";
+  localStorage.setItem(key, "true");
+  try {
+    await using screen = await render(<Probe acceptsAudio />);
+    await act(() => mocks.voice.start());
+    expect(mocks.voice.state.phase).toBe("recording");
+    await screen.rerender(<Probe />);
+    using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array(160).buffer));
+    await act(() => mocks.voice.stop());
+    await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("error"));
+    expect(mocks.transcribeCalls).toEqual(["env-a"]);
+    expect(mocks.committed).not.toHaveBeenCalled();
+    await screen.rerender(<Probe acceptsAudio />);
+    await act(() => mocks.voice.start());
+    await vi.waitFor(() => expect(mocks.committed).toHaveBeenCalledOnce());
+    expect(mocks.microphoneRequests).toEqual(["env-a"]);
     expect(mocks.voice.state.phase).toBe("idle");
   } finally {
     localStorage.removeItem(key);

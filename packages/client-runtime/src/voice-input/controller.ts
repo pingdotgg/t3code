@@ -674,10 +674,12 @@ export class VoiceInputController {
         this.recordingHandler = null;
       }
       const draft = this.capturedDraft;
+      // A raw clip that falls back to transcription is kept on any failure, so the next start on
+      // its draft attaches it again (back on an audio model) or transcribes it.
+      let keep: (() => void) | null = null;
       if (!transcription && recordingUri && draft && this.transcriptionAbortController) {
         const signal = this.transcriptionAbortController.signal;
-        // Keep the clip so the next start on this draft attaches or transcribes it.
-        const keep = () => {
+        keep = () => {
           this.retryRecording = {
             uri: recordingUri,
             ownerKey: draft.ownerKey,
@@ -727,7 +729,8 @@ export class VoiceInputController {
           ));
       } catch (error) {
         if (this.isCurrent(operationToken)) {
-          if (
+          if (keep) keep();
+          else if (
             this.dependencies.retryFailedRecording &&
             errorCode(error) !== "preparation-failed" &&
             !this.liveTranscription &&
@@ -792,6 +795,7 @@ export class VoiceInputController {
         transcription.locale,
       );
       if (result.kind === "stale") {
+        keep?.();
         this.setError(
           msg("The draft changed while voice input was running. The transcript was not added."),
           "retry",
@@ -800,6 +804,7 @@ export class VoiceInputController {
         return;
       }
       if (result.kind === "empty") {
+        keep?.();
         this.setError(msg("No speech was detected."), "retry", "no-speech");
         return;
       }
