@@ -38,14 +38,14 @@ jobs:
             !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
 
-      # Tests and vite configs import scripts/lib without declaring it. evals
-      # imports most of the workspace that way, so it gets the full install.
+      # evals imports most of the workspace without declaring it, so it gets the
+      # full install.
       - name: Setup Vite+ and install
         uses: ./.github/actions/setup-ci-deps
         with:
           install-args: >-
             ${{ !contains(fromJSON('["", ".", "evals"]'), inputs.package)
-            && format('--filter={{./{0}}}... --filter=@t3tools/scripts... --filter=@t3tools/monorepo', inputs.package)
+            && format('--filter={{./{0}}}... --filter=@t3tools/shared... --filter=@t3tools/monorepo', inputs.package)
             || '' }}
 
       - name: Ensure Electron runtime is installed
