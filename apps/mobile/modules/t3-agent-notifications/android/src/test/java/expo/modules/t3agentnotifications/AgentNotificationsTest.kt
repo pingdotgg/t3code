@@ -801,6 +801,74 @@ class AgentNotificationsCompletionTest : AgentNotificationsFixture() {
     assertEquals(1, manager.activeNotifications.count { it.tag == "t3-agent-activity" })
   }
 
+  private fun cardText() = manager.activeNotifications.single { it.tag == "t3-agent-activity" }
+    .notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString()
+
+  private fun finishedBesideRunning(alertId: String) = update(alertId, true) + mapOf(
+    "activity_path" to "/threads/environment/running",
+    "activity_line_0" to "Working\tBuild feature\tTest project",
+    "activity_line_1" to "Working\tFix login\tTest project",
+    "activity_line_2" to "Done\tTest thread\tTest project",
+    "activity_phase" to "running",
+    "activity_active_count" to "2",
+  )
+
+  @Test
+  fun alertedThreadLeavesTheCardWhileOthersRun() {
+    val finish = finishedBesideRunning("finish")
+    val quiet = finish.filterKeys { !it.startsWith("alert_") }
+    AgentNotifications.receive(context, finish)
+    assertEquals(2, manager.activeNotifications.size)
+    assertEquals("Working Build feature\nWorking Fix login", cardText())
+    // Later card updates repeat the Done row for up to 15 minutes.
+    AgentNotifications.receive(context, quiet)
+    assertEquals("Working Build feature\nWorking Fix login", cardText())
+
+    // The thread runs again and finishes without an alert, so its row is the only notice.
+    AgentNotifications.receive(
+      context,
+      quiet + ("activity_line_2" to "Working\tTest thread\tTest project")
+    )
+    AgentNotifications.receive(context, quiet)
+    assertTrue(cardText().endsWith("Done Test thread"))
+  }
+
+  @Test
+  fun unalertedOrAmbiguousDoneRowsStayOnTheCard() {
+    val finish = finishedBesideRunning("finish")
+    AgentNotifications.receive(context, finish.filterKeys { !it.startsWith("alert_") })
+    assertTrue(cardText().endsWith("Done Test thread"))
+    AgentNotifications.receive(
+      context,
+      finish + ("activity_line_3" to "Done\tTest thread\tTest project")
+    )
+    assertTrue(cardText().endsWith("Done Test thread\nDone Test thread"))
+  }
+
+  @Test
+  @Config(sdk = [26, 33, 36])
+  fun blockedAlertChannelKeepsDoneRowsBesideRunningThreads() {
+    manager.getNotificationChannel("agent-alerts").importance = NotificationManager.IMPORTANCE_NONE
+    AgentNotifications.receive(context, finishedBesideRunning("finish"))
+    assertTrue(cardText().endsWith("Done Test thread"))
+  }
+
+  @Test
+  fun finishedCardGoesOnceEveryThreadHasItsOwnAlert() {
+    AgentNotifications.receive(context, finishedBesideRunning("first"))
+    val last = finished("last", System.currentTimeMillis() + 900000) + mapOf(
+      "activity_line_1" to "Done\tBuild feature\tTest project",
+      "alert_group" to "environment/running",
+      "alert_title" to "Build feature",
+      "alert_path" to "/threads/environment/running",
+    )
+    AgentNotifications.receive(context, last + ("activity_line_2" to "Done\tMuted\tTest project"))
+    assertTrue(cardText().endsWith("Done Build feature\nDone Muted"))
+    AgentNotifications.receive(context, last.filterKeys { !it.startsWith("alert_") })
+    assertTrue(manager.activeNotifications.none { it.tag == "t3-agent-activity" })
+    assertEquals(2, manager.activeNotifications.size)
+  }
+
   @Test
   fun reorderedActivityDoesNotEraseNewerCardOrDropAnIndependentAlert() {
     val now = System.currentTimeMillis()

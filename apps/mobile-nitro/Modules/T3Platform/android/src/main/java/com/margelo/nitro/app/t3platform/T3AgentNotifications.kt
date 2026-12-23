@@ -260,6 +260,7 @@ object T3AgentNotifications {
     val terminal = singleTerminal(data)
     val covered = terminal?.takeIf { alerted && data["alert_path"] == data["activity_path"] }
     if (covered != null) coverTerminal(prefs, covered, updatedAt)
+    val shown = withoutAlertedRows(prefs, data, alerted)
     if (updatedAt < prefs.getLong("lastUpdate", 0)) {
       if (isCovered(prefs, prefs.getString("lastTerminal", null))) cancelActivity(context)
       return
@@ -277,13 +278,49 @@ object T3AgentNotifications {
       return
     }
     if (active && !wasActive) prefs.edit().putBoolean("dismissed", false).apply()
-    if (prefs.getBoolean("dismissed", false) || isCovered(prefs, terminal)) {
+    if (prefs.getBoolean("dismissed", false) || isCovered(prefs, terminal, data, shown)) {
       cancelActivity(context)
     } else {
       val scheme = prefs.getString("scheme", "t3nitro") ?: "t3nitro"
-      showActivity(context, scheme, data, active, remainingMs)
+      showActivity(context, scheme, shown, active, remainingMs)
     }
   }
+
+  /**
+   * Leaves out Done rows whose own alert was posted, so a finish is not shown twice.
+   * Rows carry no thread id, so rows that look the same are all kept.
+   */
+  private fun withoutAlertedRows(
+    prefs: SharedPreferences,
+    data: Map<String, String>,
+    alerted: Boolean,
+  ): Map<String, String> {
+    val lines = (0..4).mapNotNull { index ->
+      data["activity_line_$index"]?.let { "activity_line_$index" to it }
+    }.toMap()
+    val counts = lines.values.groupingBy { it }.eachCount()
+    val unfinished = lines.values.filterNot { it.startsWith("Done\t") }
+      .map { it.substringAfter('\t') }.toSet()
+    // A thread that runs again needs a new alert before its next Done row can be left out.
+    val remembered = prefs.getString("alertedRows", null)?.lines().orEmpty()
+      .filterNot { it.substringAfter('\t') in unfinished }
+    // Grouped alerts have no alert_group and do not name each thread's project.
+    val current = lines.values.firstOrNull { line ->
+      val parts = line.split('\t', limit = 3)
+      alerted && lines.size > 1 && data["alert_group"]?.isNotBlank() == true &&
+        parts.size == 3 && parts[0] == "Done" && counts[line] == 1 &&
+        parts[1] == singleLine(data["alert_title"]) &&
+        "Done: ${parts[2]}" == singleLine(data["alert_body"])
+    }
+    val rows = (remembered - listOfNotNull(current).toSet() + listOfNotNull(current)).takeLast(64)
+    prefs.edit().putString("alertedRows", rows.joinToString("\n")).apply()
+    val hidden = lines.filterValues { it in rows && counts[it] == 1 }.keys
+    // With nothing running, the card's link and phase belong to its first row, so a
+    // finished card keeps every row until all of them have been alerted.
+    return if (data["active"] == "true" || hidden.size == lines.size) data - hidden else data
+  }
+
+  private fun singleLine(text: String?) = text.orEmpty().replace(Regex("\\s+"), " ").trim()
 
   private fun singleTerminal(data: Map<String, String>): String? {
     val phase = data["activity_phase"]
@@ -296,6 +333,15 @@ object T3AgentNotifications {
 
   private fun isCovered(prefs: SharedPreferences, terminal: String?) =
     terminal != null && terminal == prefs.getString("coveredTerminal", null)
+
+  /** Also covers a card whose every row was left out. */
+  private fun isCovered(
+    prefs: SharedPreferences,
+    terminal: String?,
+    data: Map<String, String>,
+    shown: Map<String, String>,
+  ) = isCovered(prefs, terminal) ||
+    ("activity_line_0" in data && shown.keys.none { it.startsWith("activity_line_") })
 
   private fun coverTerminal(prefs: SharedPreferences, terminal: String?, updatedAt: Long) {
     if (
