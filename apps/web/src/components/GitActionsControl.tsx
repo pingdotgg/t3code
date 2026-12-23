@@ -2339,6 +2339,8 @@ export default function ThreadGitActionsControl({
   return (
     <GitActionsControl
       {...view}
+      // With no worktree yet, `gitCwd` is the project's checkout, whose changes the thread won't get.
+      showChanges={(view.showChanges ?? true) && !isSelectingWorktreeBase}
       target={gitCwd === null ? null : { key: gitCwd, cwd: gitCwd, name }}
       threadRef={activeThreadRef}
       owner={{
