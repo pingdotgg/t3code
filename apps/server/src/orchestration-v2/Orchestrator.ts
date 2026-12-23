@@ -20056,6 +20056,49 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
+  // Unlike settle, thread.archive accepts a busy thread and cancels its work, and an archived thread
+  // refuses the follow-ups still on their way. An agent's archive of its own thread waits for both.
+  const selfArchiveIsHeld = Effect.fn("Orchestrator.selfArchiveIsHeld")(
+    function* (threadId: ThreadId, expectedLatestRunId: RunId) {
+      const { runs, turnItems } = yield* projectionStore.getThreadRecords(
+        threadId,
+        ["runs", "turnItems"],
+        {
+          runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
+          includeLatestRun: true,
+          turnItemRunIds: [expectedLatestRunId],
+          turnItemTypes: ["user_message", "notification"],
+          turnItemStatuses: ["pending"],
+        },
+      );
+      if (
+        runs.some(
+          (run) => isActiveRun(run) || run.status === "queued" || run.id !== expectedLatestRunId,
+        ) ||
+        // The ended run's reaction still has to requeue these.
+        turnItems.some(isUnreadSteer)
+      )
+        return true;
+      const deliveries = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+        delegatedDeliveriesOnly: true,
+      });
+      if (
+        deliveries.runs.some(
+          ({ delegatedCompletion }) =>
+            delegatedCompletion?.disposition === "open" &&
+            (delegatedCompletion.delivery?.taskIds.length ?? 0) > 0,
+        )
+      )
+        return true;
+      const shell = yield* projectionStore.getThreadShell(threadId);
+      return backgroundWorkHoldsCompletion(
+        (shell?.pendingBackgroundTasks ?? []).filter((task) => !isPullRequestWatchTask(task)),
+      );
+    },
+    (effect, threadId) =>
+      effect.pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
+  );
+
   // The caller holds the thread's own lock; this takes the locks of the threads the command cascades to.
   const dispatchCascade = (
     command: Extract<
@@ -21023,34 +21066,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             return "applied" as const;
           }
           if (thread.archivedAt !== null) return "superseded" as const;
-          // Unlike settle, thread.archive accepts a busy thread and cancels its work, so hold here for
-          // unfinished runs, queued follow-ups and the background work settling waits on.
-          const { runs } = yield* projectionStore
-            .getThreadRecords(input.threadId, ["runs"], {
-              runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
-              includeLatestRun: true,
-            })
-            .pipe(
-              Effect.mapError(
-                (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
-              ),
-            );
-          const shell = yield* projectionStore
-            .getThreadShell(input.threadId)
-            .pipe(
-              Effect.mapError(
-                (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
-              ),
-            );
-          if (
-            runs.some(
-              (run) =>
-                isActiveRun(run) || run.status === "queued" || run.id !== input.expectedLatestRunId,
-            ) ||
-            backgroundWorkHoldsCompletion(
-              (shell?.pendingBackgroundTasks ?? []).filter((task) => !isPullRequestWatchTask(task)),
-            )
-          ) {
+          if (yield* selfArchiveIsHeld(input.threadId, input.expectedLatestRunId)) {
             return yield* new OrchestratorDispatchError({
               commandId: input.commandId,
               commandType: "thread.archive",

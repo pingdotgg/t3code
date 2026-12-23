@@ -1813,13 +1813,20 @@ const make = Effect.gen(function* () {
     });
     yield* Stream.fromEffect(tryAction).pipe(
       Stream.concat(
-        orchestrator
-          .streamStoredEventsFrom({
-            threadId: input.threadId,
-            afterSequence,
-            eventType: "run.updated",
-          })
-          .pipe(Stream.mapEffect(() => tryAction)),
+        Stream.mergeAll(
+          // Background work can end without another run, and nothing else archives the thread later.
+          (input.action === "archive"
+            ? (["run.updated", "provider-thread.updated"] as const)
+            : (["run.updated"] as const)
+          ).map((eventType) =>
+            orchestrator.streamStoredEventsFrom({
+              threadId: input.threadId,
+              afterSequence,
+              eventType,
+            }),
+          ),
+          { concurrency: "unbounded" },
+        ).pipe(Stream.mapEffect(() => tryAction)),
       ),
       Stream.filter((done) => done),
       Stream.runHead,

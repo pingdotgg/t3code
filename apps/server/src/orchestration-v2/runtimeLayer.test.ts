@@ -3938,104 +3938,138 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }),
   );
 
-  it.effect.each(["queued follow-up", "background work"] as const)(
-    "holds an agent's archive of its own thread for a %s",
-    (work) =>
-      Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const eventSink = yield* EventSink.EventSinkV2;
-        const key = `runtime-layer-archive-holds-${work.replace(" ", "-")}`;
-        const threadId = ThreadId.make(key);
-        yield* orchestrator.dispatch({
-          type: "thread.create",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make(`${key}-create`),
-          threadId,
-          projectId: ProjectId.make(`${key}-project`),
-          title: "Archive holds",
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: "/tmp/runtime-layer-archive-holds",
-        });
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make(`${key}-message`),
-          threadId,
-          messageId: MessageId.make(`${key}-message`),
-          text: "Archive this thread.",
-          attachments: [],
-          modelSelection,
-          dispatchMode: { type: "start_immediately" },
-        });
-        const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
-        const requestedAt = yield* DateTime.now;
-        const requestedSequence = yield* orchestrator.getThreadEventSequence(threadId);
-        const writeState = (step: string, busy: boolean) =>
-          eventSink.write({
-            events: [
-              {
-                id: EventId.make(`${key}-item-${step}`),
-                type: "turn-item.updated",
+  it.effect.each([
+    "queued follow-up",
+    "unread message",
+    "undelivered subagent result",
+    "background work",
+  ] as const)("holds an agent's archive of its own thread for a %s", (work) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const key = `runtime-layer-archive-holds-${work.replaceAll(" ", "-")}`;
+      const threadId = ThreadId.make(key);
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${key}-create`),
+        threadId,
+        projectId: ProjectId.make(`${key}-project`),
+        title: "Archive holds",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: "/tmp/runtime-layer-archive-holds",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${key}-message`),
+        threadId,
+        messageId: MessageId.make(`${key}-message`),
+        text: "Archive this thread.",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      const requestedAt = yield* DateTime.now;
+      const requestedSequence = yield* orchestrator.getThreadEventSequence(threadId);
+      const writeState = (step: string, busy: boolean) =>
+        eventSink.write({
+          events: [
+            {
+              id: EventId.make(`${key}-item-${step}`),
+              type: "turn-item.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: requestedAt,
+              payload: {
+                ...(work === "unread message"
+                  ? {
+                      type: "user_message" as const,
+                      createdBy: "user" as const,
+                      creationSource: "web" as const,
+                      messageId: MessageId.make(`${key}-steer`),
+                      inputIntent: "steer" as const,
+                      text: "One more thing.",
+                      attachments: [],
+                      status: busy ? ("pending" as const) : ("completed" as const),
+                    }
+                  : {
+                      type: "dynamic_tool" as const,
+                      toolName: "Workflow",
+                      input: {},
+                      status:
+                        busy && work === "background work"
+                          ? ("running" as const)
+                          : ("completed" as const),
+                    }),
+                id: TurnItemId.make(`${key}-item`),
                 threadId,
                 runId: run.id,
-                occurredAt: requestedAt,
-                payload: {
-                  id: TurnItemId.make(`${key}-item`),
-                  type: "dynamic_tool",
-                  threadId,
-                  runId: run.id,
-                  nodeId: run.rootNodeId,
-                  providerThreadId: run.providerThreadId,
-                  providerTurnId: null,
-                  nativeItemRef: null,
-                  parentItemId: null,
-                  ordinal: 2,
-                  status: busy && work === "background work" ? "running" : "completed",
-                  title: null,
-                  toolName: "Workflow",
-                  input: {},
-                  startedAt: requestedAt,
-                  completedAt: null,
-                  updatedAt: requestedAt,
-                },
+                nodeId: run.rootNodeId,
+                providerThreadId: run.providerThreadId,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 2,
+                title: null,
+                startedAt: requestedAt,
+                completedAt: null,
+                updatedAt: requestedAt,
               },
-              {
-                id: EventId.make(`${key}-run-${step}`),
-                type: "run.updated",
-                threadId,
-                runId: run.id,
-                occurredAt: requestedAt,
-                payload: {
-                  ...run,
-                  status: busy && work === "queued follow-up" ? "queued" : "completed",
-                  completedAt: requestedAt,
-                },
+            },
+            {
+              id: EventId.make(`${key}-run-${step}`),
+              type: "run.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: requestedAt,
+              payload: {
+                ...run,
+                status: busy && work === "queued follow-up" ? "queued" : "completed",
+                ...(work === "undelivered subagent result"
+                  ? {
+                      delegatedCompletion: {
+                        disposition: "open" as const,
+                        nextGeneration: 2,
+                        delivery: busy
+                          ? {
+                              generation: 1,
+                              messageId: MessageId.make(`${key}-wake`),
+                              taskIds: [NodeId.make(`${key}-task`)],
+                            }
+                          : null,
+                      },
+                    }
+                  : {}),
+                completedAt: requestedAt,
               },
-            ],
-          });
-        const archive = (step: string) =>
-          orchestrator.closeThreadIfUnchanged({
-            action: "archive",
-            commandId: CommandId.make(`${key}-archive-${step}`),
-            threadId,
-            expectedLatestRunId: run.id,
-            requestedAt,
-            requestedSequence,
-          });
+            },
+          ],
+        });
+      const archive = (step: string) =>
+        orchestrator.closeThreadIfUnchanged({
+          action: "archive",
+          commandId: CommandId.make(`${key}-archive-${step}`),
+          threadId,
+          expectedLatestRunId: run.id,
+          requestedAt,
+          requestedSequence,
+        });
 
-        yield* writeState("busy", true);
-        assert.instanceOf(
-          yield* archive("busy").pipe(Effect.flip),
-          Orchestrator.OrchestratorDispatchError,
-        );
-        yield* writeState("done", false);
-        assert.equal(yield* archive("done"), "applied");
-      }),
+      yield* writeState("busy", true);
+      assert.instanceOf(
+        yield* archive("busy").pipe(Effect.flip),
+        Orchestrator.OrchestratorDispatchError,
+      );
+      yield* writeState("done", false);
+      assert.equal(yield* archive("done"), "applied");
+    }),
   );
 
   it.effect.each([
