@@ -446,12 +446,13 @@ export function markdownWithHtml(markdown: string): string {
       const end = child.position?.end.offset;
       const linkLabel = inLink || (anchors?.open ?? 0) > 0;
       if (child.type === "text") {
-        if (start === undefined || end === undefined) continue;
-        const authored = source.slice(start, end);
-        const text = siblingScriptNumber(children, index) ?? authored;
-        const label = linkLabel ? escapeLinkLabel(text) : text;
-        const content = anchors?.open ? labelOutput(label, anchors) : label;
-        if (content !== authored) edits.push({ start, end, content });
+        const scripted = siblingScriptNumber(children, index);
+        if ((linkLabel || scripted !== null) && start !== undefined && end !== undefined) {
+          const text = scripted ?? source.slice(start, end);
+          const label = linkLabel ? escapeLinkLabel(text) : text;
+          const content = anchors?.open ? labelOutput(label, anchors) : label;
+          if (content !== source.slice(start, end)) edits.push({ start, end, content });
+        }
         continue;
       }
       if (child.type !== "html") {

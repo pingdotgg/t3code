@@ -1022,19 +1022,25 @@ const HTML_IMAGE = /<img\b/i;
 function wholePreparedMarkdown(
   text: string,
   nativeAutolinks: boolean,
-  windowsDrivePaths?: boolean,
+  windowsDrivePaths: boolean | undefined,
+  literalTags: boolean,
 ) {
-  const markdown = markdownWithScriptNumbers(markdownWithHtmlImages(text));
+  const images = markdownWithHtmlImages(text);
+  const markdown = literalTags ? images : markdownWithScriptNumbers(images);
   return markdownWithMultilineFileLinks(
     nativeAutolinks ? markdownWithNativeAutolinks(markdown) : markdown,
     windowsDrivePaths,
   );
 }
 
-function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: boolean) {
+function streamedPreparedMarkdown(
+  nativeAutolinks: boolean,
+  windowsDrivePaths: boolean | undefined,
+  literalTags: boolean,
+) {
   const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
   const prepared = (block: string) => {
-    const markdown = markdownWithScriptNumbers(block);
+    const markdown = literalTags ? block : markdownWithScriptNumbers(block);
     return multilineFileLinks(nativeAutolinks ? wrapNativeAutolinks(markdown) : markdown, fileLink);
   };
   const fold = createMarkdownBlockFold(
@@ -1061,7 +1067,7 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
       HTML_IMAGE.test(blocks.tail) ||
       (blocks.finished.opensTag && mayShareUnfinishedHtmlTag.later(blocks.tail))
     ) {
-      return wholePreparedMarkdown(text, nativeAutolinks, windowsDrivePaths);
+      return wholePreparedMarkdown(text, nativeAutolinks, windowsDrivePaths, literalTags);
     }
     return blocks.finished.markdown + prepared(blocks.tail).markdown;
   });
@@ -1070,20 +1076,20 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
 const preparedByOptions = new Map<string, (text: string) => string>();
 
 /**
- * The Markdown the native view is given: HTML images as Markdown images, `<sup>` and `<sub>`
- * numbers as script digits, multiline file paths as links, and bare URLs as `<url>` where the
- * renderer parses with md4c (`nativeAutolinks`). A reply's finished blocks are prepared once, so
- * while it streams each update prepares only the block still being written.
+ * The Markdown the native view is given. `nativeAutolinks` is for a renderer that parses with md4c;
+ * `literalTags` keeps `<sup>` and `<sub>` as typed, as web does in user messages. A reply's finished
+ * blocks are prepared once, so a streamed update prepares only the block still being written.
  */
 export function preparedMarkdown(
   text: string,
   nativeAutolinks: boolean,
   windowsDrivePaths?: boolean,
+  literalTags = false,
 ): string {
-  const key = `${nativeAutolinks}:${windowsDrivePaths !== false}`;
+  const key = `${nativeAutolinks}:${windowsDrivePaths !== false}:${literalTags}`;
   let prepare = preparedByOptions.get(key);
   if (prepare === undefined) {
-    prepare = streamedPreparedMarkdown(nativeAutolinks, windowsDrivePaths);
+    prepare = streamedPreparedMarkdown(nativeAutolinks, windowsDrivePaths, literalTags);
     preparedByOptions.set(key, prepare);
   }
   return prepare(text);

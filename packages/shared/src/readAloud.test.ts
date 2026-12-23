@@ -509,6 +509,18 @@ it("reads from a tapped word, else from the block of the line tapped", () => {
   expect(readAloudTapAtShown(markdown, "\uFFFC", 0)).toBeNull();
 });
 
+it("reads from a word shown with script digits", () => {
+  const markdown = "Holds 10<sup>6</sup> entries of H<sub>2</sub>O. Then more.";
+  const shown = "Holds 10⁶ entries of H₂O. Then more.";
+  for (const [word, source] of [
+    ["10⁶", "10<sup>"],
+    ["H₂O", "H<sub>"],
+  ] as const)
+    expect(readAloudSourceAtShown(markdown, shown, shown.indexOf(word))).toBe(
+      markdown.indexOf(source),
+    );
+});
+
 it("maps a place in the text a renderer shows to the block reading starts from", () => {
   const markdown = [
     "# Plan",

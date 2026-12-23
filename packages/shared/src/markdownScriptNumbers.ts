@@ -1,10 +1,6 @@
 import type { Nodes } from "mdast";
-import remarkGfm from "remark-gfm";
-import remarkParse from "remark-parse";
-import { unified } from "unified";
+import { visitMarkdownCode } from "./markdownLinks.ts";
 import { scriptNumber } from "./scriptNumber.ts";
-
-const parser = unified().use(remarkParse).use(remarkGfm);
 
 /** `text` in script digits when the tags around it are one `<sup>` or `<sub>` pair, or null. */
 export function scriptNumberInTags(open: string, text: string, close: string): string | null {
@@ -24,29 +20,25 @@ export function siblingScriptNumber(siblings: readonly Nodes[], index: number) {
     : null;
 }
 
+// One line's `<sup>` or `<sub>` pair around text that may be a number, or a backslash escape.
+const SCRIPT_PAIR = /\\.|<(su[bp])(?:\s[^<>\r\n]*)?>([\d+−\s-]+)<\/\1\s*>/giu;
+
 /**
  * Writes `10<sup>6</sup>` as `10⁶` for a renderer that shows inline HTML as text. Code keeps its
- * tags. Only text with a `<sup>` or `<sub>` is parsed.
+ * tags. A streaming reply runs this on every update, so it scans instead of parsing.
  */
 export function markdownWithScriptNumbers(markdown: string): string {
-  if (!/<su[bp][\s>]/i.test(markdown)) return markdown;
-  // remark-parse leaves one leading BOM out of its offsets.
-  const bom = markdown.startsWith("\uFEFF") ? "\uFEFF" : "";
-  const source = markdown.slice(bom.length);
-  const parts = [bom];
+  const scripted = (source: string) =>
+    source.replace(SCRIPT_PAIR, (match, tag?: string, text?: string) =>
+      tag && text ? (scriptNumber(tag, text) ?? match) : match,
+    );
+  // Most text has no pair, and only text with one needs its code found.
+  if (!/<\/su[bp]/i.test(markdown) || scripted(markdown) === markdown) return markdown;
+  let output = "";
   let cursor = 0;
-  const visit = (node: Nodes) => {
-    if (!("children" in node)) return;
-    const children: readonly Nodes[] = node.children;
-    children.forEach((child, index) => {
-      const scripted = siblingScriptNumber(children, index);
-      const start = children[index - 1]?.position?.start.offset;
-      const end = children[index + 1]?.position?.end.offset;
-      if (scripted === null || start === undefined || end === undefined) return visit(child);
-      parts.push(source.slice(cursor, start), scripted);
-      cursor = end;
-    });
-  };
-  visit(parser.parse(source));
-  return parts.join("") + source.slice(cursor);
+  visitMarkdownCode(markdown, (start, end) => {
+    output += scripted(markdown.slice(cursor, start)) + markdown.slice(start, end);
+    cursor = end;
+  });
+  return output + scripted(markdown.slice(cursor));
 }

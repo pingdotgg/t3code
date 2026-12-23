@@ -401,10 +401,10 @@ describe("a streaming reply", () => {
     },
   );
 
-  it("shows raised and lowered numbers as script digits outside code", () => {
-    expect(preparedMarkdown("10<sup>6</sup> of H<sub>2</sub>O, `10<sup>6</sup>`", false)).toBe(
-      "10⁶ of H₂O, `10<sup>6</sup>`",
-    );
+  it("shows raised and lowered numbers as script digits outside code and typed messages", () => {
+    const text = "10<sup>6</sup> of H<sub>2</sub>O, `10<sup>6</sup>`";
+    expect(preparedMarkdown(text, false)).toBe("10⁶ of H₂O, `10<sup>6</sup>`");
+    expect(preparedMarkdown(text, false, undefined, true)).toBe(text);
   });
 
   it("keeps the URLs of its finished blocks until the open block adds one", () => {

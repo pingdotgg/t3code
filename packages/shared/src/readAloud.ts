@@ -881,11 +881,17 @@ type ComparedWord = ReadAloudTextRange & { readonly key: string };
 const ALIGN_WINDOW = 8;
 const RESYNC_RUN = 3;
 
-/** Words of `text` compared by letters and digits only, so markup and punctuation do not count. */
+/**
+ * Words of `text` compared by letters and digits only, so markup and punctuation do not count.
+ * NFKC reads script digits as plain ones: a renderer may show `10<sup>6</sup>` as `10⁶`.
+ */
 function comparedWords(text: string): ComparedWord[] {
   const words: ComparedWord[] = [];
   for (const match of text.matchAll(WORD)) {
-    const key = match[0].toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+    const key = match[0]
+      .normalize("NFKC")
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]/gu, "");
     if (key) words.push({ key, start: match.index, end: match.index + match[0].length });
   }
   return words;

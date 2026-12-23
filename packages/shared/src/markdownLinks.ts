@@ -1213,6 +1213,17 @@ export function maskMultilineCodeSpans(text: string): string {
   return cursor === 0 ? text : masked + text.slice(cursor);
 }
 
+/** Visits code block lines and inline code spans, in document order. */
+export function visitMarkdownCode(text: string, visit: (start: number, end: number) => void) {
+  const ranges: Array<readonly [number, number]> = [];
+  visitMarkdownLines(text, (line, start, code) => {
+    if (code) ranges.push([start, start + line.length]);
+  });
+  if (text.includes("`"))
+    visitLinkTails(text, undefined, (start, end) => ranges.push([start, end]));
+  for (const [start, end] of ranges.sort((a, b) => a[0] - b[0])) visit(start, end);
+}
+
 export function extractMarkdownLinkHrefs(text: string): string[] {
   if (!text.includes("](")) return [];
   const hrefs: Array<{ href: string; offset: number }> = [];
