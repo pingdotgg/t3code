@@ -7,6 +7,7 @@ import {
 import {
   ANOTHER_ADDRESS,
   type LinkPairingInput,
+  linkDestination,
   linkPairing,
   staleLinkChoices,
   linkRequestFailureMessage,
@@ -41,13 +42,14 @@ import {
   useLinkThroughRoutes,
 } from "~/state/peerLinks";
 import { useEnvironments } from "~/state/environments";
-import { useEnvironmentQuery, useEnvironmentQueryData } from "~/state/query";
+import { useEnvironmentQuery } from "~/state/query";
 import {
   useEnvironmentScope,
   useEnvironmentScopeDenied,
   usePreparedConnection,
 } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 import { accessConfig } from "../auth/ConnectAgentSurface";
 import { ConnectionStatusDot } from "../ConnectionStatusDot";
 import { Button } from "../ui/button";
@@ -350,6 +352,10 @@ export function LinkEnvironmentDialog({
     reportFailure: false,
     reportDefect: false,
   });
+  const readLinks = useAtomQueryRunner(peerLinkEnvironment.list, {
+    reportFailure: false,
+    refresh: true,
+  });
   // Machines that would not give a code through a link, so the dialog asks for one instead.
   const [throughFailed, setThroughFailed] = useState<ReadonlySet<EnvironmentId>>(new Set());
   const [alsoLinkBack, setAlsoLinkBack] = useState(false);
@@ -366,17 +372,7 @@ export function LinkEnvironmentDialog({
   const mintDenied = useEnvironmentScopeDenied(targetId, AuthAccessWriteScope);
   // A picked machine that left the list has no address here either.
   const needsAddress = selected !== null && (machine === null || machine.urls.length === 0);
-  // Naming a machine lets the server move its link. A typed address may name it only for a
-  // new link, once the same list used by the machine picker confirms there is none to replace.
-  const links = useEnvironmentQueryData(
-    open && needsAddress && machine !== null
-      ? peerLinkEnvironment.list({ environmentId, input: {} })
-      : null,
-  );
-  const expected =
-    machine !== null && (!needsAddress || (links !== null && !machine.linked))
-      ? machine
-      : prefilledExpected;
+  const expected = machine ?? prefilledExpected;
   const targetKey = `${selected ?? ""}\n${needsAddress ? address.trim() : ""}`;
   const pairingCode = pasted.key === targetKey ? pasted.code : "";
   const failedHere = targetId !== null && mintFailed.has(targetId);
@@ -482,6 +478,31 @@ export function LinkEnvironmentDialog({
     failureToast(gt`Could not link the environment`, linkRequestFailureMessage(minted.failure, m));
     return null;
   };
+  // Naming a machine lets the server move its link, which a typed address must not do. Links made
+  // elsewhere are not pushed, so this asks again. Settles to whether linking may go on.
+  const typedAddressMayLink = async (target: NonNullable<typeof machine>, url: string) => {
+    const links = await readLinks({ environmentId, input: {} });
+    if (links._tag === "Failure") {
+      if (!isAtomCommandInterrupted(links)) {
+        linkFailureToast(
+          gt`Could not link the environment`,
+          squashAtomCommandFailure(links),
+          atomCommandFailureMessage(links, await getMessages()),
+        );
+      }
+      return false;
+    }
+    const current = links.value.links.find(
+      (candidate) =>
+        candidate.environmentId === target.environmentId && candidate.status !== "expired",
+    );
+    if (current === undefined || current.urls.includes(linkDestination(url))) return true;
+    failureToast(
+      gt`Could not link the environment`,
+      gt`${{ label: target.label }} is already linked at another address. If it moved, forget that link first.`,
+    );
+    return false;
+  };
   const submit = async () => {
     const [url, ...alternateUrls] =
       machine !== null && !needsAddress
@@ -492,6 +513,16 @@ export function LinkEnvironmentDialog({
     if (inFlight.current || !ready || url === undefined) return;
     inFlight.current = true;
     setBusy(true);
+    if (
+      machine !== null &&
+      needsAddress &&
+      through === null &&
+      !(await typedAddressMayLink(machine, url))
+    ) {
+      inFlight.current = false;
+      setBusy(false);
+      return;
+    }
     const throughInput =
       through === null
         ? null
