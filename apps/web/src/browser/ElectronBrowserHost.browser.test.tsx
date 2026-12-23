@@ -59,6 +59,7 @@ import {
 import { reconcilePreviewServerSessions, resetPreviewStateForTests } from "~/previewStateStore";
 import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 import { ElectronBrowserHost } from "./ElectronBrowserHost";
+import { useBrowserSurfaceStore } from "./browserSurfaceStore";
 
 const threadRef = scopeThreadRef(
   EnvironmentId.make("host-webview-order"),
@@ -160,5 +161,71 @@ describe("ElectronBrowserHost", () => {
     const after = webviews();
     expect(after).toHaveLength(2);
     expect(after.every((node, index) => node.isSameNode(before[index]!))).toBe(true);
+  });
+
+  it("focuses a visible webview on guest pointer-down unless an agent CDP press is in flight", async () => {
+    using _state = setup();
+    reconcilePreviewServerSessions(threadRef, {
+      sessions: [snapshot("tab_focus", "2026-01-01T00:00:01.000Z")],
+      serverEpoch: "server-a",
+      revision: 1,
+    });
+    await using screen = await renderHost();
+
+    const host = screen.container.querySelector("[data-electron-browser-host]")!;
+    const webview = host.querySelector<HTMLElement>("webview")!;
+    const runtimeTabId = webview.getAttribute("data-preview-tab")!;
+    Object.assign(webview, { getWebContentsId: () => 42 });
+
+    const focusSpy = vi.spyOn(webview, "focus");
+    const pointerDownSpy = vi.fn();
+    host.addEventListener("pointerdown", pointerDownSpy);
+
+    const dispatchGuestPointerDown = () => {
+      const event = new Event("ipc-message") as Event & { channel: string };
+      event.channel = "preview:pointer-down";
+      webview.dispatchEvent(event);
+    };
+
+    const owner = Symbol("test-owner");
+    const globalFocus = globalThis as typeof globalThis & {
+      __t3PreviewFocus?: { presses: number[] };
+    };
+
+    try {
+      // Hidden webviews must still dismiss host popups without taking focus.
+      expect(webview.getAttribute("aria-hidden")).toBe("true");
+      dispatchGuestPointerDown();
+      expect(pointerDownSpy).toHaveBeenCalledTimes(1);
+      expect(focusSpy).not.toHaveBeenCalled();
+
+      // Once visible, a guest click transfers embedder focus to the webview.
+      await act(async () => {
+        const store = useBrowserSurfaceStore.getState();
+        store.claim(runtimeTabId, owner, false);
+        store.present(runtimeTabId, owner, { x: 0, y: 0, width: 800, height: 600 }, true, 0, 30);
+      });
+      expect(webview.getAttribute("aria-hidden")).toBeNull();
+
+      dispatchGuestPointerDown();
+      expect(focusSpy).toHaveBeenCalledTimes(1);
+      expect(focusSpy).toHaveBeenLastCalledWith({ preventScroll: true });
+
+      // Agent CDP pointer presses on this guest must not steal host focus.
+      focusSpy.mockClear();
+      globalFocus.__t3PreviewFocus = { presses: [42] };
+      dispatchGuestPointerDown();
+      expect(focusSpy).not.toHaveBeenCalled();
+
+      // An unrelated guest's in-flight agent press should not block focusing this guest.
+      globalFocus.__t3PreviewFocus = { presses: [99] };
+      dispatchGuestPointerDown();
+      expect(focusSpy).toHaveBeenCalledTimes(1);
+      expect(focusSpy).toHaveBeenLastCalledWith({ preventScroll: true });
+    } finally {
+      delete globalFocus.__t3PreviewFocus;
+      useBrowserSurfaceStore.getState().release(runtimeTabId, owner);
+      host.removeEventListener("pointerdown", pointerDownSpy);
+    }
   });
 });

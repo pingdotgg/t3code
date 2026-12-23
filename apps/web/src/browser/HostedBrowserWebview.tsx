@@ -54,6 +54,31 @@ interface ElectronWebview extends HTMLElement {
   executeJavaScript: (code: string, userGesture?: boolean) => Promise<unknown>;
 }
 
+interface PreviewFocusState {
+  readonly presses?: ReadonlyArray<number>;
+}
+
+// Mirrors globalThis.__t3PreviewFocus in apps/desktop/src/preview/saveHostFocus.js.
+const isAgentPointerPressInFlight = (
+  webview: ElectronWebview,
+  registeredWebContentsId: number | null,
+): boolean => {
+  const focusState = (
+    globalThis as typeof globalThis & { readonly __t3PreviewFocus?: PreviewFocusState }
+  ).__t3PreviewFocus;
+  const presses = focusState?.presses;
+  if (!Array.isArray(presses) || presses.length === 0) return false;
+  let webContentsId = registeredWebContentsId;
+  if (webContentsId === null && typeof webview.getWebContentsId === "function") {
+    try {
+      webContentsId = webview.getWebContentsId();
+    } catch {
+      webContentsId = null;
+    }
+  }
+  return webContentsId === null || presses.includes(webContentsId);
+};
+
 declare global {
   interface HTMLElementTagNameMap {
     webview: ElectronWebview;
@@ -206,8 +231,18 @@ export function HostedBrowserWebview(props: {
     };
     const guestPointerDown = (event: Event) => {
       // Mirrors POINTER_DOWN_HOST_CHANNEL in apps/desktop/src/preview/GuestProtocol.ts.
-      if ((event as Event & { channel?: string }).channel === "preview:pointer-down") {
-        dismissHostPopups();
+      if ((event as Event & { channel?: string }).channel !== "preview:pointer-down") return;
+      dismissHostPopups();
+      // Chromium does not always move embedder DOM focus to the <webview> on a guest click
+      // (for example, after host focus was restored away from an already-focused guest field),
+      // leaving keyboard input routed to the previously focused host element. Focus the visible
+      // webview unless an agent CDP pointer press is in flight for this guest.
+      if (
+        webview.getAttribute("aria-hidden") !== "true" &&
+        document.activeElement !== webview &&
+        !isAgentPointerPressInFlight(webview, registeredWebContentsId)
+      ) {
+        webview.focus({ preventScroll: true });
       }
     };
     // The desktop clears a destroyed guest's id; nothing reattaches this element, so remount it.
