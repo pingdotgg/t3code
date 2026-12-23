@@ -2608,7 +2608,9 @@ export const PullRequestsView = Html.component({
                     .children(
                       h.div.class("flex flex-wrap items-center gap-2").children(
                         h.div
-                          .class("min-w-0 basis-full @lg/pr-list:basis-0 @lg/pr-list:flex-1")
+                          .class(
+                            "min-w-0 basis-full @lg/pr-list:min-w-48 @lg/pr-list:basis-0 @lg/pr-list:flex-1",
+                          )
                           .children(
                             SearchInput(h, {
                               label: m(msg("Search pull requests")),
@@ -2624,75 +2626,77 @@ export const PullRequestsView = Html.component({
                               height: "toolbar",
                             }),
                           ),
-                        ChoiceMenu(h, {
-                          key: "pr-sort",
-                          open: model.menu.open === "sort",
-                          label: m(msg("Sort pull requests")),
-                          triggerIcon: ArrowDownUp,
-                          triggerLabel: m(msg({ context: "verb, sort a list" })`Sort`),
-                          value: search.sort,
-                          options: SORT_OPTIONS.map((option) => ({
-                            value: option.value,
-                            label: m(option.label),
-                            icon: option.icon,
-                          })),
-                          onOpen: PullRequestsMessage.RequestedOpenMenu({ menu: "sort" }),
-                          onClose: PullRequestsMessage.RequestedCloseMenu(),
-                          onPick: (value) =>
-                            isListSort(value)
-                              ? PullRequestsMessage.PickedSort({ sort: value })
-                              : PullRequestsMessage.RequestedCloseMenu(),
-                          m,
-                        }),
-                        FiltersMenu(h, {
-                          key: "pr-filters",
-                          state: model.menu,
-                          count: filterCount,
-                          groups: filterGroups,
-                          onOpen: PullRequestsMessage.RequestedOpenMenu({ menu: "filters" }),
-                          onClose: PullRequestsMessage.RequestedCloseMenu(),
-                          onOpenSubmenu: (id) => PullRequestsMessage.OpenedFilterSubmenu({ id }),
-                          onCloseSubmenu: PullRequestsMessage.ClosedFilterSubmenu(),
-                          onPick: (group, value) =>
-                            PullRequestsMessage.PickedFilter({ group, value }),
-                          onQuery: (group, query) =>
-                            PullRequestsMessage.UpdatedOptionQuery({ group, query }),
-                          m,
-                        }),
-                        SavedViewsMenu(h, {
-                          key: "pr-views",
-                          state: model.menu,
-                          views: model.savedViews,
-                          selectedId: views.selected?.id ?? null,
-                          modified: views.modified,
-                          list: "pullRequest",
-                          onOpen: PullRequestsMessage.RequestedOpenMenu({ menu: "views" }),
-                          onClose: PullRequestsMessage.RequestedCloseMenu(),
-                          onPick: (id) => PullRequestsMessage.PickedSavedView({ id }),
-                          onStartNaming: PullRequestsMessage.PressedSaveView(),
-                          onUpdate: PullRequestsMessage.PressedUpdateView(),
-                          onRename: PullRequestsMessage.PressedRenameView(),
-                          onDelete: PullRequestsMessage.PressedDeleteView(),
-                          m,
-                        }),
-                        ChoiceMenu(h, {
-                          key: "pr-provider",
-                          open: model.menu.open === "host",
-                          label: m(msg("Filter by provider")),
-                          triggerIcon: Plug2,
-                          triggerLabel: m(msg({ context: "all providers" })`All`),
-                          iconOnly: search.host !== undefined,
-                          value: search.host ?? ALL,
-                          options: hostOptions,
-                          onOpen: PullRequestsMessage.RequestedOpenMenu({ menu: "host" }),
-                          onClose: PullRequestsMessage.RequestedCloseMenu(),
-                          onPick: (value) =>
-                            PullRequestsMessage.PickedFilter({ group: "host", value }),
-                          m,
-                        }),
-                        model.condensed
-                          ? null
-                          : Button(h, {
+                        // The controls wrap as one group, so the search keeps its width.
+                        h.div.class("flex flex-wrap items-center gap-2").children(
+                          ChoiceMenu(h, {
+                            key: "pr-sort",
+                            open: model.menu.open === "sort",
+                            label: m(msg("Sort pull requests")),
+                            triggerIcon: ArrowDownUp,
+                            triggerLabel: m(msg({ context: "verb, sort a list" })`Sort`),
+                            value: search.sort,
+                            options: SORT_OPTIONS.map((option) => ({
+                              value: option.value,
+                              label: m(option.label),
+                              icon: option.icon,
+                            })),
+                            onOpen: PullRequestsMessage.RequestedOpenMenu({ menu: "sort" }),
+                            onClose: PullRequestsMessage.RequestedCloseMenu(),
+                            onPick: (value) =>
+                              isListSort(value)
+                                ? PullRequestsMessage.PickedSort({ sort: value })
+                                : PullRequestsMessage.RequestedCloseMenu(),
+                            m,
+                          }),
+                          FiltersMenu(h, {
+                            key: "pr-filters",
+                            state: model.menu,
+                            count: filterCount,
+                            groups: filterGroups,
+                            onOpen: PullRequestsMessage.RequestedOpenMenu({ menu: "filters" }),
+                            onClose: PullRequestsMessage.RequestedCloseMenu(),
+                            onOpenSubmenu: (id) => PullRequestsMessage.OpenedFilterSubmenu({ id }),
+                            onCloseSubmenu: PullRequestsMessage.ClosedFilterSubmenu(),
+                            onPick: (group, value) =>
+                              PullRequestsMessage.PickedFilter({ group, value }),
+                            onQuery: (group, query) =>
+                              PullRequestsMessage.UpdatedOptionQuery({ group, query }),
+                            m,
+                          }),
+                          SavedViewsMenu(h, {
+                            key: "pr-views",
+                            state: model.menu,
+                            views: model.savedViews,
+                            selectedId: views.selected?.id ?? null,
+                            modified: views.modified,
+                            list: "pullRequest",
+                            onOpen: PullRequestsMessage.RequestedOpenMenu({ menu: "views" }),
+                            onClose: PullRequestsMessage.RequestedCloseMenu(),
+                            onPick: (id) => PullRequestsMessage.PickedSavedView({ id }),
+                            onStartNaming: PullRequestsMessage.PressedSaveView(),
+                            onUpdate: PullRequestsMessage.PressedUpdateView(),
+                            onRename: PullRequestsMessage.PressedRenameView(),
+                            onDelete: PullRequestsMessage.PressedDeleteView(),
+                            m,
+                          }),
+                          ChoiceMenu(h, {
+                            key: "pr-provider",
+                            open: model.menu.open === "host",
+                            label: m(msg("Filter by provider")),
+                            triggerIcon: Plug2,
+                            triggerLabel: m(msg({ context: "all providers" })`All`),
+                            iconOnly: search.host !== undefined,
+                            value: search.host ?? ALL,
+                            options: hostOptions,
+                            onOpen: PullRequestsMessage.RequestedOpenMenu({ menu: "host" }),
+                            onClose: PullRequestsMessage.RequestedCloseMenu(),
+                            onPick: (value) =>
+                              PullRequestsMessage.PickedFilter({ group: "host", value }),
+                            m,
+                          }),
+                          // Kept while condensed, hidden, so the controls never reflow.
+                          h.div.class("flex", model.condensed ? "invisible" : "").children(
+                            Button(h, {
                               variant: "outline",
                               size: "icon",
                               disabled: loading,
@@ -2700,6 +2704,8 @@ export const PullRequestsView = Html.component({
                             })
                               .attr("aria-label", m(msg("Refresh pull requests")))
                               .children(LucideIcon(h, RefreshCw, { size: 16 })),
+                          ),
+                        ),
                       ),
                       h.div
                         .attr("aria-hidden", "true")
