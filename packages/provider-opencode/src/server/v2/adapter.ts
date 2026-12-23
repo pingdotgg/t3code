@@ -989,6 +989,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const childOwners = new Map<string, ThreadState>();
     const announced = new Map<string, EventOf<"session.created">["data"]>();
     const strays = new Map<string, ThreadState>();
+    const leftoverChildren = new Set<string>();
     const busy = new Set<string>();
     const commandStarts = new Map<string, Deferred.Deferred<void>>();
     const pending = new Map<RuntimeRequestId, PendingRequest>();
@@ -2842,9 +2843,24 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       });
     });
 
+    const noteDecline = (
+      sessionId: string,
+      request: { readonly action: string; readonly resources: ReadonlyArray<string> },
+    ) =>
+      client.session
+        .synthetic({
+          sessionID: Session.ID.make(sessionId),
+          text: declinedNote(request.action, request.resources),
+          delivery: "steer",
+          resume: false,
+        })
+        .pipe(Effect.timeout(REQUEST_REPLY_TIMEOUT), Effect.ignore({ log: true }));
+
+    // Without a message OpenCode aborts the asking step; a message lets that session carry on.
     const stopStaleRequest = (
       sessionId: string,
       native: { readonly type: "permission" | "form"; readonly id: string },
+      carryOn = false,
     ): Effect.Effect<void> =>
       native.type === "permission"
         ? client.permission
@@ -2852,6 +2868,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               sessionID: Session.ID.make(sessionId),
               requestID: Permission.ID.make(native.id),
               decision: "reject",
+              ...(carryOn ? { message: DECLINED } : {}),
             })
             .pipe(
               Effect.catchTags(permissionGone),
@@ -2859,7 +2876,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               Effect.ignore({ log: true }),
             )
         : client.session.form
-            .cancel({ sessionID: sessionId, formID: Form.ID.make(native.id) })
+            .cancel({
+              sessionID: sessionId,
+              formID: Form.ID.make(native.id),
+              ...(carryOn ? { message: DISMISSED } : {}),
+            })
             .pipe(
               Effect.catchTags(formGone),
               Effect.timeout(REQUEST_REPLY_TIMEOUT),
@@ -2886,6 +2907,48 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         yield* stopStaleRequest(state.sessionId, { type: "form", id: form.id });
       }
     });
+
+    const declineForChild = Effect.fnUntraced(function* (request: Permission.Request) {
+      yield* noteDecline(request.sessionID, request);
+      yield* stopStaleRequest(request.sessionID, { type: "permission", id: request.id }, true);
+    });
+
+    // T3 no longer tracks children still running from before the load, so nobody can answer them.
+    const releaseLeftoverChildren = Effect.fnUntraced(
+      function* (state: ThreadState) {
+        const isDescendant = Effect.fnUntraced(function* (id: string) {
+          let current: string | undefined = id;
+          while (current !== undefined && current !== state.sessionId) {
+            const info: { readonly parentID?: string | undefined } = yield* client.session.get({
+              sessionID: Session.ID.make(current),
+            });
+            current = info.parentID;
+          }
+          return current !== undefined;
+        });
+        const release = Effect.fnUntraced(function* (child: string) {
+          if (!(yield* isDescendant(child).pipe(Effect.timeout(INVENTORY_TIMEOUT)))) return;
+          // Marked before listing, so a request made in between is answered from its event.
+          leftoverChildren.add(child);
+          const sessionID = Session.ID.make(child);
+          const [permissions, forms] = yield* Effect.all([
+            client.permission.list({ sessionID }),
+            client.session.form.list({ sessionID }),
+          ]).pipe(Effect.timeout(ACTIVE_CHECK_TIMEOUT));
+          for (const request of permissions) yield* declineForChild(request);
+          for (const form of forms) {
+            yield* stopStaleRequest(child, { type: "form", id: form.id }, true);
+          }
+        });
+        const active = yield* client.session.active().pipe(Effect.timeout(ACTIVE_CHECK_TIMEOUT));
+        yield* Effect.forEach(
+          Object.keys(active).filter((id) => ownerOf(id) === undefined),
+          (id) => release(id).pipe(Effect.ignore({ log: true })),
+          { concurrency: 4, discard: true },
+        );
+      },
+      Effect.ignore({ log: true }),
+    );
 
     const showRequest = Effect.fnUntraced(function* (
       sessionId: string,
@@ -3078,7 +3141,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         );
       }
       const state = ownerOf(asking);
-      if (state === undefined) return;
+      if (state === undefined) {
+        if (!leftoverChildren.has(asking)) return;
+        return yield* asked.type === "permission"
+          ? declineForChild(asked.request)
+          : stopStaleRequest(asking, { type: "form", id: asked.form.id }, true);
+      }
       const target = requestTurn(asking);
       if (target !== undefined && !target.turn.awaitingStart) {
         if (asked.type === "permission") return yield* onPermissionAsked(asked.request);
@@ -3768,6 +3836,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           strays.set(event.data.sessionID, strayCaller);
           return;
         }
+        if (leftoverChildren.has(event.data.parentID)) leftoverChildren.add(event.data.sessionID);
         const owner = ownerOf(event.data.parentID);
         if (owner !== undefined) {
           childOwners.set(event.data.sessionID, owner);
@@ -5608,7 +5677,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const cwd = threadInput.runtimePolicy?.cwd;
           const loaded = threads.has(sessionId);
           const state = register(providerThread, native, cwd ?? native.location.directory);
-          if (!loaded) yield* stopLeftoverRequests(state);
+          if (!loaded) {
+            yield* stopLeftoverRequests(state);
+            yield* releaseLeftoverChildren(state);
+          }
           if (!loaded && supportsNativeGoals()) {
             yield* readGoal(state).pipe(
               Effect.timeout(INVENTORY_TIMEOUT),
@@ -6134,14 +6206,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }
           const sessionID = Session.ID.make(entry.sessionId);
           if (native.type === "permission" && decision === "decline") {
-            yield* client.session
-              .synthetic({
-                sessionID,
-                text: declinedNote(native.action, native.resources),
-                delivery: "steer",
-                resume: false,
-              })
-              .pipe(Effect.timeout(REQUEST_REPLY_TIMEOUT), Effect.ignore({ log: true }));
+            yield* noteDecline(entry.sessionId, native);
           }
           const hasFormAnswer =
             answers !== undefined && decision !== "decline" && decision !== "cancel";
