@@ -1216,7 +1216,7 @@ function OpenCommandPaletteDialog(props: {
       threadSearchQuery.length > 0 && interactedSearchQuery === threadSearchQuery,
     scope: searchScope,
     projectRefs:
-      scopedProjects.length === 0
+      projectScopeKeys.length === 0
         ? null
         : scopedProjects.flatMap((group) => group.memberProjectRefs),
   });

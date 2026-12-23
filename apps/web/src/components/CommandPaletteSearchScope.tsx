@@ -109,8 +109,7 @@ function ProjectFilter(props: {
       value={
         props.selectedKeys.length > 1
           ? null
-          : (items.find((item) => item.value === (props.selectedKeys[0] ?? ALL_PROJECTS)) ??
-            items[0]!)
+          : (items.find((item) => item.value === (props.selectedKeys[0] ?? ALL_PROJECTS)) ?? null)
       }
       onItemHighlighted={(item) => {
         highlightedKeyRef.current = item?.value ?? null;
@@ -154,7 +153,9 @@ function ProjectFilter(props: {
         />
         <span dir="auto" className="min-w-0 max-w-32 truncate">
           {chosen.length === 0
-            ? gt`All projects`
+            ? props.selectedKeys.length === 0
+              ? gt`All projects`
+              : gt`Unavailable project`
             : chosen.length === 1
               ? chosen[0]!.displayName
               : gt`${plural({ count: chosen.length }, { one: part`${{ count: chosen.length }} project`, other: part`${{ count: chosen.length }} projects` })}`}

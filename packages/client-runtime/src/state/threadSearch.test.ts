@@ -13,6 +13,8 @@ import { describe, expect, it } from "vite-plus/test";
 import { searchThreadList } from "./threadList.ts";
 
 import {
+  DEFAULT_COMMAND_PALETTE_SEARCH_SCOPE,
+  scopePaletteThreads,
   createThreadSearchResultsAtomFamily,
   makeThreadOpenLedger,
   filterSearchableThreads,
@@ -27,6 +29,17 @@ import {
 
 const envA = EnvironmentId.make("env-a");
 const envB = EnvironmentId.make("env-b");
+
+it("keeps an empty project selection distinct from all projects locally and remotely", () => {
+  const rows = [{ environmentId: envA, projectId: ProjectId.make("other"), settledOverride: null }];
+  const all = scopePaletteThreads(rows, DEFAULT_COMMAND_PALETTE_SEARCH_SCOPE, null);
+  expect(all.threads).toEqual(rows);
+  expect(all.searchScope.projectIdsByEnvironment).toBeUndefined();
+
+  const unavailable = scopePaletteThreads(rows, DEFAULT_COMMAND_PALETTE_SEARCH_SCOPE, []);
+  expect(unavailable.threads).toEqual([]);
+  expect(unavailable.searchScope.projectIdsByEnvironment).toEqual({});
+});
 
 it("matches thread titles regardless of accents and case, like the server search", () => {
   expect(threadTitleMatchesQuery("Résumé draft", "resume")).toBe(true);
