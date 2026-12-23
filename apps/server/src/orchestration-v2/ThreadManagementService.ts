@@ -32,6 +32,7 @@ import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2CreationSource,
   type OrchestrationV2LinkedSender,
+  type OrchestrationV2PendingThreadHandoff,
   type OrchestrationV2ThreadReference,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadShellSnapshot,
@@ -94,6 +95,7 @@ import { contextBoundaryOrdinal } from "./contextBoundary.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
+import { stoppedRemoteWork } from "./remoteTaskWork.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 
@@ -236,6 +238,8 @@ export interface ThreadManagementWaitResult {
 }
 
 export interface ThreadManagementInterruptInput {
+  /** Auto stops the run for this move, recorded with the stop: refused if anything would be lost. */
+  readonly forMove?: OrchestrationV2PendingThreadHandoff;
   readonly projectId: ProjectId;
   readonly commandId: CommandId;
   readonly threadId: ThreadId;
@@ -523,6 +527,7 @@ export interface ThreadManagementServiceShape {
   ) => Effect.Effect<OrchestrationV2ThreadShellSnapshot, Orchestrator.OrchestratorV2Error>;
   readonly listActiveSubagentThreadIds: Orchestrator.OrchestratorV2["Service"]["listActiveSubagentThreadIds"];
   readonly countThreads: Orchestrator.OrchestratorV2["Service"]["countThreads"];
+  readonly countWorkingThreads: Orchestrator.OrchestratorV2["Service"]["countWorkingThreads"];
   readonly listActiveShellIndex: Orchestrator.OrchestratorV2["Service"]["listActiveShellIndex"];
   readonly listActiveThreadPage: Orchestrator.OrchestratorV2["Service"]["listActiveThreadPage"];
   readonly listOlderSettledThreads: Orchestrator.OrchestratorV2["Service"]["listOlderSettledThreads"];
@@ -1918,6 +1923,7 @@ const make = Effect.gen(function* () {
       runId: interruptibleRun.id,
       ...(input.reason === undefined ? {} : { reason: input.reason }),
       ...(input.stoppedBy === undefined ? {} : { stoppedBy: input.stoppedBy }),
+      ...(input.forMove === undefined ? {} : { forMove: input.forMove }),
     });
     return { type: "interrupt_requested", run: interruptibleRun, dispatch } as const;
   });
@@ -2356,9 +2362,10 @@ const make = Effect.gen(function* () {
                 taskId: task.id,
                 status: "interrupted",
                 result:
-                  input.reason === undefined
+                  (input.reason === undefined
                     ? "Stopped with its parent."
-                    : `Stopped with its parent: ${input.reason}`,
+                    : `Stopped with its parent: ${input.reason}`) +
+                  stoppedRemoteWork(task.remoteChild),
               }
             : {
                 type: "delegated_task.remote.stop",
@@ -2526,6 +2533,7 @@ const make = Effect.gen(function* () {
     getShellSnapshot: orchestrator.getShellSnapshot,
     listActiveSubagentThreadIds: orchestrator.listActiveSubagentThreadIds,
     countThreads: orchestrator.countThreads,
+    countWorkingThreads: orchestrator.countWorkingThreads,
     listActiveShellIndex: orchestrator.listActiveShellIndex,
     listActiveThreadPage: orchestrator.listActiveThreadPage,
     listOlderSettledThreads: orchestrator.listOlderSettledThreads,

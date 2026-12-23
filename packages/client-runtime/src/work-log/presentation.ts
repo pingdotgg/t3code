@@ -8,6 +8,7 @@ import {
   type ToolActivitySurface,
   type ToolActivityIcon,
   type OrchestrationV2TurnItem,
+  PLACEMENT_MINIMUM_FAILURE_CODE,
   type ThreadId,
 } from "@t3tools/contracts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
@@ -111,7 +112,9 @@ export function providerErrorPresentation(
     return {
       label:
         item.failure.class === "usage_limit"
-          ? resolve(msg("Usage limit reached"))
+          ? item.failure.code === PLACEMENT_MINIMUM_FAILURE_CODE
+            ? resolve(msg("Account minimum reached"))
+            : resolve(msg("Usage limit reached"))
           : item.title?.trim() || resolve(msg("Provider error")),
       detail: item.failure.message,
     };

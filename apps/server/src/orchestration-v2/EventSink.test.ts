@@ -1664,6 +1664,57 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
+  it.effect("rejects a command for a running turn that ended after it was planned", () =>
+    Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:only-while-running");
+      const runId = RunId.make("run:only-while-running");
+      const thread = makeThread(threadId, now);
+      yield* eventSink.write({
+        events: [
+          threadCreatedEvent("event:only-while-running:thread", thread),
+          runEvent(
+            "event:only-while-running:run",
+            "run.created",
+            makeRun(threadId, runId, now, { status: "running" }),
+          ),
+        ],
+      });
+      const rename = (step: string) =>
+        eventSink.commitCommand({
+          commandId: CommandId.make(`command:only-while-running:${step}`),
+          threadId,
+          commandType: "run.interrupt",
+          acceptedAt: now,
+          events: [
+            {
+              id: EventId.make(`event:only-while-running:${step}`),
+              type: "thread.metadata-updated",
+              threadId,
+              occurredAt: now,
+              payload: { ...thread, title: step },
+            },
+          ],
+          effects: [],
+          onlyWhileRunning: runId,
+        });
+      assert.isTrue((yield* rename("running")).committed);
+      yield* eventSink.write({
+        events: [
+          runEvent(
+            "event:only-while-running:ended",
+            "run.updated",
+            makeRun(threadId, runId, now, { status: "completed", completedAt: now }),
+          ),
+        ],
+      });
+      assert.equal((yield* rename("ended")).receipt.status, "rejected");
+      assert.equal((yield* projectionStore.getThread(threadId)).title, "running");
+    }),
+  );
+
   it.effect("guards post-terminal provider-thread writes by attempt and run ordinal", () =>
     Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;

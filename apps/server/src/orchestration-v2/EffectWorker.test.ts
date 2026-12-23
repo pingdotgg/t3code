@@ -197,6 +197,45 @@ it.effect(
     ),
 );
 
+it.effect("a gateway account's usage limit holds only that account's delegate starts", () =>
+  Effect.gen(function* () {
+    const launches = yield* DelegateLaunches.DelegateLaunches;
+    const instance = ProviderInstanceId.make("codex");
+    const exhausted = "codex-david/gpt-6.2-sol";
+    const now = yield* DateTime.now;
+    const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 2 }));
+    yield* launches.observe(
+      instance,
+      {
+        id: TurnItemId.make("limit"),
+        providerThreadId,
+        startedAt: now,
+        status: "failed",
+        updatedAt: now,
+        failure: {
+          class: "usage_limit",
+          code: "usageLimitExceeded",
+          message: "You've hit your usage limit.",
+          retryable: null,
+          resetAt,
+        },
+      },
+      { timedRetries: new Map(), model: exhausted },
+    );
+    const slot = { capacity: 4, release: Effect.void };
+    const admit = (attempt: string, model: string) =>
+      launches
+        .acquire(instance, threadId, RunAttemptId.make(attempt), slot, model)
+        .pipe(Effect.flatMap((admission) => admission.valid));
+    assert.isTrue(yield* Effect.scoped(admit("healthy", "make/gpt-6.2-sol")));
+    const held = yield* Effect.scoped(admit("held", exhausted)).pipe(Effect.flip);
+    assert.equal(held._tag, "DelegateLaunchHeld");
+    assert.equal(held._tag === "DelegateLaunchHeld" && held.resetAt, resetAt);
+  }).pipe(
+    Effect.provide(DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty))),
+  ),
+);
+
 const lockedIndexMessage =
   "Git's index is locked. Wait for other Git operations to finish, then try again.";
 const rollbackCheckpointId = CheckpointId.make("checkpoint:effect-worker-rollback");

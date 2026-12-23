@@ -659,8 +659,24 @@ export const layerExecutor: Layer.Layer<
                   }),
               ),
             );
-          // Archive and delete queue this one per-thread teardown, so it also releases the
-          // thread's device claims; the devices stay booted for other threads.
+          // Settle queues device.cleanup alone; archive and delete queue this whole teardown.
+          // A retry after the thread resumed must leave the devices it has open again.
+          case "device.cleanup":
+            return threads.getThreadShell(effect.threadId).pipe(
+              Effect.flatMap((thread) =>
+                thread !== null && thread.settledOverride !== "settled"
+                  ? Effect.void
+                  : resourceCleanup.cleanupDevices(effect.threadId),
+              ),
+              Effect.mapError(
+                (cause) =>
+                  new OrchestrationEffectExecutionError({
+                    effectId: effect.id,
+                    effectType: effect.request.type,
+                    cause,
+                  }),
+              ),
+            );
           case "terminal.cleanup":
             return Effect.partition(
               [

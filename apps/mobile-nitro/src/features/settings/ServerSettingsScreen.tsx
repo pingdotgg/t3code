@@ -43,17 +43,14 @@ import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
-import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { prompt } from "../../ui/uikit.ts";
-import { ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { ChoiceRow, Note, SettingsPage, StepperField, ToggleRow } from "./controls.tsx";
 import {
   type SettingsTarget,
   useSettingsEnvironmentMenu,
   useSettingsScopeFilter,
 } from "./EnvironmentPicker.tsx";
 import {
-  clampAutoSettleDays,
   managedSettingReason,
   planAutoSettleSettingsSync,
   planMobileScopedSettingsClear,
@@ -62,10 +59,12 @@ import {
   type ScopedMobileSettingsTarget,
   uniformMobileSetting,
 } from "./scopedServerSettings.ts";
+import { PlacementRulesSections } from "./PlacementRulesSections.tsx";
 import { SourceControlSections } from "./SourceControlScreens.tsx";
 
 export const SERVER_SETTINGS_TITLES: Record<ServerSettingsPage, string | Msg> = {
   threads: msg({ context: "settings page title" })`Threads`,
+  "profile-rules": msg("Profile rules"),
   "source-control": msg("Source control & issues"),
   worktrees: msg("Worktrees"),
   maintenance: msg("Maintenance"),
@@ -80,6 +79,7 @@ const PAGE_PROJECT_KEYS: Record<ServerSettingsPage, readonly ProjectScopedServer
     "sidebarAutoSettleOnMerge",
     "sidebarAutoSettleAfterDays",
   ],
+  "profile-rules": [],
   "source-control": ["defaultAutoPull", "removeAgentCreditsOnMerge"],
   worktrees: [
     "newWorktreesStartFromOrigin",
@@ -202,69 +202,23 @@ function AutoSettleDaysField(props: {
   readonly disabled: boolean;
   readonly onValueChange: (value: number) => void;
 }) {
-  const theme = useTheme();
   const m = useMessages();
-  const canDecrease = !props.disabled && props.value > MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS;
-  const canIncrease = !props.disabled && props.value < MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS;
-  const label = m(
-    msg`${plural(
-      { count: props.value },
-      {
-        one: part`${{ count: props.value }} day`,
-        other: part`${{ count: props.value }} days`,
-      },
-    )}`,
-  );
-  const enterDays = async () => {
-    if (props.disabled) return;
-    const raw = await prompt({
-      title: m(msg("Days before auto-settle")),
-      initialValue: String(props.value),
-      confirmText: m(msg("Save")),
-    });
-    if (raw === undefined) return;
-    const parsed = Number(raw.trim());
-    if (!Number.isFinite(parsed)) return;
-    const clamped = clampAutoSettleDays(parsed);
-    if (clamped !== props.value) props.onValueChange(clamped);
-  };
   return (
-    <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-      <Pressable
-        onPress={() => {
-          if (canDecrease) props.onValueChange(clampAutoSettleDays(props.value - 1));
-        }}
-        layout={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}
-        style={{ background: theme.subtle, cornerRadius: 16, opacity: canDecrease ? 1 : 0.4 }}
-      >
-        <Icon name="minus" size={14} color={theme.foreground} />
-      </Pressable>
-      <Pressable
-        onPress={() => void enterDays()}
-        layout={{
-          minWidth: 72,
-          height: 32,
-          paddingLeft: 10,
-          paddingRight: 10,
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-        style={{ background: theme.subtle, cornerRadius: 10, opacity: props.disabled ? 0.5 : 1 }}
-      >
-        <Text fontSize={15} fontWeight="medium" color={theme.foreground}>
-          {label}
-        </Text>
-      </Pressable>
-      <Pressable
-        onPress={() => {
-          if (canIncrease) props.onValueChange(clampAutoSettleDays(props.value + 1));
-        }}
-        layout={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}
-        style={{ background: theme.subtle, cornerRadius: 16, opacity: canIncrease ? 1 : 0.4 }}
-      >
-        <Icon name="plus" size={14} color={theme.foreground} />
-      </Pressable>
-    </View>
+    <StepperField
+      {...props}
+      label={m(
+        msg`${plural(
+          { count: props.value },
+          {
+            one: part`${{ count: props.value }} day`,
+            other: part`${{ count: props.value }} days`,
+          },
+        )}`,
+      )}
+      promptTitle={m(msg("Days before auto-settle"))}
+      min={MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS}
+      max={MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS}
+    />
   );
 }
 
@@ -692,7 +646,7 @@ export function ServerSettingsScreen() {
             )}
           </Note>
         ) : null}
-        {projectSelected ? (
+        {projectSelected && page !== "profile-rules" ? (
           <GroupedSection title={m(msg("Project"))}>
             <View
               layout={{
@@ -919,6 +873,18 @@ export function ServerSettingsScreen() {
               )}
             </GroupedSection>
           </>
+        ) : null}
+
+        {page === "profile-rules" ? (
+          projectSelected ? (
+            <Note>{m(msg("Environment-wide setting. Select All projects to change it."))}</Note>
+          ) : (
+            <PlacementRulesSections
+              targets={targets}
+              pending={pending}
+              onChange={(environmentId, patch) => executeWrites([{ environmentId, patch }])}
+            />
+          )
         ) : null}
 
         {page === "worktrees" ? (

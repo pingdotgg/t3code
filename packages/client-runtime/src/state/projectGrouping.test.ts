@@ -10,7 +10,7 @@ import { mSource, type M } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentProject } from "./models.ts";
-import { chooseLoadBalancedEnvironment } from "../load-balancing.ts";
+import { chooseLoadBalancedEnvironment } from "@t3tools/shared/loadBalancing";
 import { projectHasReadyProvider, resolveNewThreadProject } from "./newThreadProject.ts";
 import {
   buildProjectGroups,
@@ -42,6 +42,39 @@ describe("load balancing shared project machines", () => {
     ];
     expect(chooseLoadBalancedEnvironment(candidates, now)).toBe("preferred");
     expect(chooseLoadBalancedEnvironment(candidates.slice(0, 2), now)).toBe("idle");
+  });
+
+  it("spreads threads by capacity instead of always picking the biggest idle machine", () => {
+    const GB = 1e9;
+    const big = {
+      ...resources,
+      cpuUtilization: 0.02,
+      cpuCount: 12,
+      availableMemoryBytes: 10.8 * GB,
+      totalMemoryBytes: 12.5 * GB,
+    };
+    const small = {
+      ...resources,
+      cpuUtilization: 0,
+      cpuCount: 6,
+      availableMemoryBytes: 6.1 * GB,
+      totalMemoryBytes: 7.5 * GB,
+    };
+    const working = { big: 0, small: 0 };
+    const picks: string[] = [];
+    // Agent threads leave CPU and memory near idle while they wait on their model.
+    for (let i = 0; i < 6; i++) {
+      const picked = chooseLoadBalancedEnvironment(
+        [
+          { environmentId: "big", resources: big, weight: 50, workingThreads: working.big },
+          { environmentId: "small", resources: small, weight: 50, workingThreads: working.small },
+        ],
+        now,
+      ) as keyof typeof working;
+      working[picked] += 1;
+      picks.push(picked);
+    }
+    expect(picks).toEqual(["big", "small", "big", "big", "small", "big"]);
   });
 
   it("rejects stale, unknown, excluded and saturated machines", () => {

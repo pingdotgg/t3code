@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
-import { chooseLoadBalancedEnvironment } from "@t3tools/client-runtime/load-balancing";
+import { chooseLoadBalancedEnvironment } from "@t3tools/shared/loadBalancing";
 import * as Option from "effect/Option";
 import type { VcsListRefsInput, VcsRef } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -46,12 +46,23 @@ const resources = vi.hoisted(() => ({
     >(),
   refreshSelection: vi.fn<(ids: readonly EnvironmentId[]) => Promise<EnvironmentId | null>>(),
   links: new Map<EnvironmentId, ReadonlyMap<EnvironmentId, string>>(),
+  cloneProjectOverSsh:
+    vi.fn<
+      (
+        project: EnvironmentProject,
+        target: { readonly environmentId: EnvironmentId },
+        options?: { readonly onStarted?: (projectId: ProjectId) => void },
+      ) => Promise<ProjectId>
+    >(),
 }));
 // The machines each environment links to, as the composer's send guard reads them.
 vi.mock(import("../../state/peerLinks"), async (original) => ({
   ...(await original()),
   useLinkedEnvironments: (environmentId: EnvironmentId | null) =>
     (environmentId && resources.links.get(environmentId)) || new Map(),
+}));
+vi.mock("../../lib/addProjectToMachine", () => ({
+  cloneProjectOverSsh: resources.cloneProjectOverSsh,
 }));
 vi.mock("../../hooks/useLoadBalancedEnvironment", () => ({
   useLoadBalancedEnvironment: (
@@ -169,6 +180,7 @@ function holdProjectFile() {
 function setup() {
   resources.refreshSelection.mockReset();
   resources.listRefs.mockReset();
+  resources.cloneProjectOverSsh.mockReset();
   resources.getProjectFileQueryAtom.mockReset().mockReturnValue(projectFileAtom("{}"));
   resources.refs = [];
   resources.refsEnvironment = "machine-b";
@@ -213,6 +225,7 @@ function setup() {
       isPrimary: environmentId === a,
       machine: "desktop",
     })),
+    cloneTargets: [],
     environmentById: new Map(
       [a, b].map((id): [EnvironmentId, EnvironmentPresentation] => [
         id,
@@ -263,19 +276,39 @@ function withOfflineMachine(
   return { ...input, environmentById };
 }
 
-it("moves an automatic draft off the preferred machine when it goes offline", async () => {
-  const { a, b, draftId, input, store } = setup();
-  const preferred = { ...input, loadBalancingSettings: { loadBalancingWeights: { [a]: 100 } } };
-  await using screen = await render(<Harness input={preferred} />);
-  expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
-  await screen.rerender(<Harness input={withOfflineMachine(preferred, a)} />);
-  expect(store.getDraftSession(draftId)).toMatchObject({
-    environmentId: b,
-    environmentSelection: "auto",
-    loadBalancedEnvironmentId: b,
-  });
-  expect(store.getComposerDraft(draftId)?.prompt).toBe("Keep this prompt");
-});
+it.each([false, true])(
+  "moves an automatic draft off an offline machine (higher-ranked clone target: %s)",
+  async (hasCloneTarget) => {
+    const { a, b, draftId, input, store } = setup();
+    const c = EnvironmentId.make("machine-c");
+    const preferred = {
+      ...input,
+      loadBalancingSettings: { loadBalancingWeights: { [a]: 100, [c]: 75 } },
+    };
+    if (hasCloneTarget) {
+      preferred.cloneTargets = [{ environmentId: c, label: "Machine C", machine: "desktop" }];
+      preferred.environmentById = new Map(input.environmentById).set(c, {
+        ...input.environmentById.get(b)!,
+        environmentId: c,
+        label: "Machine C",
+      });
+      preferred.providersByEnvironment = new Map(input.providersByEnvironment).set(
+        c,
+        input.providersByEnvironment.get(b)!,
+      );
+    }
+    await using screen = await render(<Harness input={preferred} />);
+    expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
+    await screen.rerender(<Harness input={withOfflineMachine(preferred, a)} />);
+    expect(store.getDraftSession(draftId)).toMatchObject({
+      environmentId: b,
+      environmentSelection: "auto",
+      loadBalancedEnvironmentId: b,
+    });
+    expect(store.getComposerDraft(draftId)?.prompt).toBe("Keep this prompt");
+    expect(resources.cloneProjectOverSsh).not.toHaveBeenCalled();
+  },
+);
 
 interface HarnessProps {
   input: Parameters<typeof useDraftEnvironmentRouting>[0];
@@ -303,7 +336,7 @@ function RoutingProbe({ input, onPrepared }: HarnessProps) {
       <output>
         {selections?.map((selection) => selection.model).join(", ") ?? "single model"}
       </output>
-      {input.logicalProjectEnvironments.map(({ environmentId }) => (
+      {[...input.logicalProjectEnvironments, ...input.cloneTargets].map(({ environmentId }) => (
         <button
           key={environmentId}
           onClick={() => routing.onEnvironmentChangeStable(environmentId)}
@@ -430,6 +463,50 @@ it("refreshes a stored automatic choice before sending an unsent draft", async (
   });
   expect(store.getComposerDraft(draftId)?.prompt).toBe("Keep this prompt");
   expect(appAtomRegistry.get(destinationSelections)).toEqual(selections);
+});
+
+it("starts a project's thread on its only machine when no other can take it", async () => {
+  const { a, b, draftId, input, store } = setup();
+  store.setDraftThreadContext(draftId, {
+    environmentSelection: "auto",
+    loadBalancedEnvironmentId: null,
+  });
+  const stays: typeof input = {
+    ...input,
+    logicalProjectEnvironments: input.logicalProjectEnvironments.slice(0, 1),
+    cloneTargets: [{ environmentId: b, label: b, machine: "desktop" }],
+    loadBalancingSettings: { loadBalancingWeights: { [a]: 0, [b]: 0 } },
+  };
+  const prepared = vi.fn<NonNullable<HarnessProps["onPrepared"]>>();
+  await using screen = await render(
+    <Harness
+      input={{ ...stays, draftThread: store.getDraftSession(draftId) }}
+      onPrepared={prepared}
+    />,
+  );
+  expect(store.getDraftSession(draftId)?.loadBalancedEnvironmentId).toBe(a);
+  await screen.rerender(
+    <Harness
+      input={{ ...stays, draftThread: store.getDraftSession(draftId) }}
+      onPrepared={prepared}
+    />,
+  );
+  await screen.getByRole("button", { name: "Send" }).click();
+  await expect.poll(() => prepared.mock.calls).toEqual([[true]]);
+  expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
+  expect(resources.cloneProjectOverSsh).not.toHaveBeenCalled();
+});
+
+it("sends work that needs a Mac to a Mac", async () => {
+  const { a, draftId, input, store } = setup();
+  store.setPrompt(draftId, "Fix the iOS build");
+  const environmentById = new Map(input.environmentById).set(a, {
+    ...input.environmentById.get(a)!,
+    serverConfig: { environment: { platform: { os: "darwin" } } } as never,
+  });
+  await using screen = await render(<Harness input={{ ...input, environmentById }} />);
+  await screen.getByRole("button", { name: "Send" }).click();
+  await expect.poll(() => resources.refreshSelection.mock.calls).toEqual([[[a]]]);
 });
 
 it.each(["manual", "attachments", "promoted"] as const)(
@@ -567,6 +644,108 @@ it("keeps the selected models when the draft switches machine by hand", async ()
   await screen.getByRole("button", { name: `Switch to ${a}` }).click();
   await expect.element(screen.getByText(a)).toBeInTheDocument();
   await expect.element(screen.getByText("gpt-6.1-sol", { exact: true })).toBeInTheDocument();
+});
+
+it("clones the project onto a machine without it and moves the draft there", async () => {
+  const { a, draftId, input, store } = fanoutSetup();
+  const c = EnvironmentId.make("machine-c");
+  const cloned = ProjectId.make("cloned-project");
+  resources.cloneProjectOverSsh.mockImplementation(async (_project, _target, options) => {
+    options?.onStarted?.(cloned);
+    return cloned;
+  });
+  await using screen = await render(
+    <Harness
+      input={{
+        ...input,
+        automaticEnvironment: false,
+        draftThread: store.getDraftSession(draftId),
+        cloneTargets: [{ environmentId: c, label: "Machine C", machine: "desktop" }],
+      }}
+    />,
+  );
+  await screen.getByRole("button", { name: `Switch to ${c}` }).click();
+  await expect.element(screen.getByText(c)).toBeInTheDocument();
+  expect(resources.cloneProjectOverSsh).toHaveBeenCalledWith(
+    expect.objectContaining({ environmentId: a, id: input.draftThread!.projectId }),
+    expect.objectContaining({ environmentId: c }),
+    expect.anything(),
+  );
+  expect(store.getDraftSession(draftId)?.projectId).toBe(cloned);
+  expect(store.getComposerDraft(draftId)?.prompt).toBe("Keep this prompt");
+});
+
+it("sends once the clone has made its machine the project's first", async () => {
+  const { b, draftId, input, store } = fanoutSetup();
+  store.setDraftThreadContext(draftId, {
+    environmentSelection: "auto",
+    loadBalancedEnvironmentId: input.draftThread!.environmentId,
+  });
+  const cloned = ProjectId.make("cloned-project");
+  const [source, target] = input.logicalProjectEnvironments;
+  const draftThread = store.getDraftSession(draftId);
+  const prepared = vi.fn<NonNullable<HarnessProps["onPrepared"]>>();
+  await using screen = await render(
+    <Harness
+      input={{
+        ...input,
+        draftThread,
+        logicalProjectEnvironments: [{ ...source!, isPrimary: false }],
+        cloneTargets: [target!],
+      }}
+      onPrepared={prepared}
+    />,
+  );
+  resources.cloneProjectOverSsh.mockImplementation(async () => {
+    await screen.rerender(
+      <Harness
+        input={{
+          ...input,
+          draftThread,
+          logicalProjectEnvironments: [
+            { ...target!, projectId: cloned, isPrimary: true },
+            { ...source!, isPrimary: false },
+          ],
+        }}
+        onPrepared={prepared}
+      />,
+    );
+    return cloned;
+  });
+  await screen.getByRole("button", { name: "Send" }).click();
+  await expect.poll(() => prepared.mock.calls).toEqual([[true]]);
+  expect(store.getDraftSession(draftId)).toMatchObject({ environmentId: b, projectId: cloned });
+});
+
+it("does not clone onto a machine whose own checkout is not grouped with the project", async () => {
+  const { a, b, draftId, input, store } = fanoutSetup();
+  resources.projects = resources.projects.map((project) => ({
+    ...project,
+    repositoryIdentity: {
+      canonicalKey: "github.com/octocat/hello-world",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "git@github.com:octocat/Hello-World.git",
+      },
+    },
+  }));
+  store.setDraftThreadContext(draftId, {
+    environmentSelection: "auto",
+    loadBalancedEnvironmentId: a,
+  });
+  await using screen = await render(
+    <Harness
+      input={{
+        ...input,
+        draftThread: store.getDraftSession(draftId),
+        logicalProjectEnvironments: input.logicalProjectEnvironments.slice(0, 1),
+        cloneTargets: [{ environmentId: b, label: b, machine: "desktop" }],
+      }}
+    />,
+  );
+  await screen.getByRole("button", { name: "Send" }).click();
+  await expect.poll(() => resources.refreshSelection.mock.calls).toEqual([[[a]]]);
 });
 
 it.each([
