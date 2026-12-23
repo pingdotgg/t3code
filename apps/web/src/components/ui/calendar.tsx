@@ -1,4 +1,5 @@
-import { DayPicker } from "@daypicker/react";
+import { useGT } from "gt-react";
+import { DayPicker, type Labels } from "@daypicker/react";
 import { ChevronLeftIcon, ChevronRightIcon, ChevronsUpDownIcon } from "lucide-react";
 import type * as React from "react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -72,7 +73,24 @@ export function Calendar({
   timeZone,
   ...props
 }: React.ComponentProps<typeof DayPicker>): React.ReactElement {
-  const localized = localizedFormatters(useFormattingLocale(), timeZone);
+  const gt = useGT();
+  const locale = useFormattingLocale();
+  const localized = localizedFormatters(locale, timeZone);
+  const weekday = new Intl.DateTimeFormat(locale, { weekday: "long", timeZone });
+  const fullDate = new Intl.DateTimeFormat(locale, {
+    dateStyle: "full",
+    calendar: "gregory",
+    timeZone,
+  });
+  const labels: Partial<Labels> = {
+    labelGrid: localized.formatCaption,
+    labelWeekday: (day) => weekday.format(day),
+    labelDayButton: (day, modifiers) =>
+      [modifiers.today && gt`Today`, fullDate.format(day), modifiers.selected && gt`Selected`]
+        .filter(Boolean)
+        .join(", "),
+    ...userLabels,
+  };
   const defaultClassNames = {
     button_next: buttonClassNames,
     button_previous: buttonClassNames,
@@ -129,7 +147,7 @@ export function Calendar({
     components: mergedComponents,
     "data-slot": "calendar",
     formatters: { ...localized, ...userFormatters },
-    labels: { labelGrid: localized.formatCaption, ...userLabels },
+    labels,
     mode,
     showOutsideDays,
     timeZone,
