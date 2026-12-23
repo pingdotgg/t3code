@@ -110,12 +110,16 @@ const creditUsed = (was: ServerProviderResetCredits, now: ServerProviderResetCre
   now.availableCount < was.availableCount ||
   (now.options === undefined && now.nextCreditId !== was.nextCreditId);
 
+/** Whether usage dropped since and nothing is spent any more; another window's own reset is no refill. */
 const showsRefill = (before: PlacementReading | null, now: PlacementReading | null) =>
-  before?.windows.some((window) =>
-    now?.windows.some(
+  before !== null &&
+  now !== null &&
+  !now.windows.some((window) => isUsageSpent(window.usedPercent)) &&
+  before.windows.some((window) =>
+    now.windows.some(
       (current) => current.id === window.id && current.usedPercent + 0.5 < window.usedPercent,
     ),
-  ) === true;
+  );
 
 /** An account that ran out while a banked reset could bring it back. */
 interface PendingReset {
@@ -125,8 +129,10 @@ interface PendingReset {
   /** The latest reading before the refill. */
   before: PlacementReading | null;
   nextReadAt: number;
+  /** A credit was used, here or elsewhere, so this wait uses no other. */
   used: boolean;
-  confirmed: boolean;
+  /** When a reset used here applied, and when the spent windows would have reset. */
+  applied: { readonly at: number; readonly resets: ReadonlyArray<number> } | null;
 }
 
 /** The limit-recovery choice for this failed run's reset, if one was made. */
@@ -835,7 +841,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
           before: readingAt(nowMs),
           nextReadAt: nowMs,
           used: false,
-          confirmed: false,
+          applied: null,
         };
         pendingResets.set(account, known);
       }
@@ -854,65 +860,61 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
           pending.before = now ?? pending.before;
           return false;
         }
-        if (!pending.confirmed) {
-          recordPlacementRefill(book, selection, selections, { at, resets: [] });
-        }
+        recordPlacementRefill(book, selection, selections, {
+          ...(pending.applied ?? { at, resets: [] }),
+          shownAt: at,
+        });
         finish(at, true);
         return true;
       };
-      if (settled(nowMs)) continue;
-      if (nowMs >= pending.until) {
-        finish(nowMs, pending.used);
-        continue;
-      }
-      if (nowMs < pending.nextReadAt) continue;
-      pending.nextReadAt = nowMs + SWEEP_EVERY_MS;
-      yield* "sourceId" in pending.banked.input
-        ? usageSources.refresh
-        : registry.refreshUsageLimits(pending.banked.input.instanceId, { fresh: true });
-      providers = yield* registry.getProviders;
-      book.sources = yield* usageSources.current;
-      // The refresh takes a while, and the rule or the profiles may have changed meanwhile.
-      const current = yield* settingsService.getSettings;
-      if (
-        current.placementRules[account]?.useBankedResets !== true ||
-        !enabledSelections(current).some((other) => placementAccountKey(other) === account)
-      ) {
-        pendingResets.delete(account);
-        continue;
-      }
-      const readAt = yield* currentTime;
-      if (settled(readAt) || pending.used) continue;
-      const due = bankedReset(readAt);
-      if (
-        due === null ||
+      const readAndUse = Effect.gen(function* () {
+        pending.nextReadAt = nowMs + SWEEP_EVERY_MS;
+        yield* "sourceId" in pending.banked.input
+          ? usageSources.refresh
+          : registry.refreshUsageLimits(pending.banked.input.instanceId, { fresh: true });
+        providers = yield* registry.getProviders;
+        book.sources = yield* usageSources.current;
+        // The refresh takes a while, and the rule or the profiles may have changed meanwhile.
+        const current = yield* settingsService.getSettings;
+        if (
+          current.placementRules[account]?.useBankedResets !== true ||
+          !enabledSelections(current).some((other) => placementAccountKey(other) === account)
+        ) {
+          pendingResets.delete(account);
+          return;
+        }
+        const readAt = yield* currentTime;
+        if (settled(readAt) || pending.used) return;
+        const due = bankedReset(readAt);
         // A pool can name another of its accounts now, which this refresh may not have read.
-        !sameResetAccount(pending.banked.input, due.input) ||
-        !(due.checkedAt > pending.banked.checkedAt) ||
-        creditUsed(pending.banked.credits, due.credits)
-      ) {
-        continue;
-      }
-      pending.used = true;
-      const resets = (pending.before?.windows ?? []).flatMap((window) => {
-        const reset = Date.parse(window.resetsAt ?? "");
-        return isUsageSpent(window.usedPercent) && Number.isFinite(reset) ? [reset] : [];
+        if (due === null || !sameResetAccount(pending.banked.input, due.input)) return;
+        pending.used = creditUsed(pending.banked.credits, due.credits);
+        if (pending.used || !(due.checkedAt > pending.banked.checkedAt)) return;
+        pending.used = true;
+        const resets = (pending.before?.windows ?? []).flatMap((window) => {
+          const reset = Date.parse(window.resetsAt ?? "");
+          return isUsageSpent(window.usedPercent) && Number.isFinite(reset) ? [reset] : [];
+        });
+        const outcome = yield* redeem(due.input).pipe(
+          Effect.catchCause((cause) =>
+            Effect.as(Effect.logWarning("placement.banked-reset-failed", { account, cause }), null),
+          ),
+        );
+        if (outcome !== null) yield* Effect.logInfo("placement.banked-reset", { account, outcome });
+        providers = yield* registry.getProviders;
+        book.sources = yield* usageSources.current;
+        const at = yield* currentTime;
+        // Any other outcome can also mean that another machine was faster; the usage tells.
+        if (outcome === "reset" || outcome === "alreadyRedeemed") {
+          pending.applied = { at, resets };
+          recordPlacementRefill(book, selection, selections, { at, shownAt: at, resets });
+        }
+        settled(at);
       });
-      const outcome = yield* redeem(due.input).pipe(
-        Effect.catchCause((cause) =>
-          Effect.as(Effect.logWarning("placement.banked-reset-failed", { account, cause }), null),
-        ),
-      );
-      if (outcome !== null) yield* Effect.logInfo("placement.banked-reset", { account, outcome });
-      providers = yield* registry.getProviders;
-      book.sources = yield* usageSources.current;
-      const usedAt = yield* currentTime;
-      // Any other outcome can also mean that another machine was faster; the usage tells.
-      if (outcome === "reset" || outcome === "alreadyRedeemed") {
-        pending.confirmed = true;
-        recordPlacementRefill(book, selection, selections, { at: usedAt, resets });
-      }
-      settled(usedAt);
+      if (settled(nowMs)) continue;
+      const expired = nowMs >= pending.until;
+      if (expired || nowMs >= pending.nextReadAt) yield* readAndUse;
+      if (expired && pendingResets.get(account) === pending) finish(nowMs, pending.used);
     }
     return providers;
   });

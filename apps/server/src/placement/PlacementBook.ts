@@ -76,12 +76,12 @@ export interface PlacementBook {
   /** When a reading last ended a refusal early; the sweep must not record an older one again. */
   readonly limitReleasedAtByAccount: Map<string, number>;
   /**
-   * Accounts a banked reset refilled, by `placementAccountKey`: when, and the cooldown ends a peer
-   * that has not read it yet still reports.
+   * Accounts a banked reset refilled, by `placementAccountKey`: when, when the usage showed it, and
+   * the cooldown ends a peer that has not read it yet still reports.
    */
   readonly refilledAccounts: Map<
     string,
-    { readonly at: number; readonly staleEnds: ReadonlyArray<number> }
+    { readonly at: number; readonly shownAt: number; readonly staleEnds: ReadonlyArray<number> }
   >;
   /** Accounts this server's usage readings show spent, until their reset; replaced every sweep. */
   spentUntilByAccount: Map<string, number>;
@@ -324,19 +324,23 @@ export function recordPlacementRefill(
   book: PlacementBook,
   selection: ModelSelection,
   selections: Iterable<ModelSelection>,
-  refill: { readonly at: number; readonly resets: ReadonlyArray<number> },
+  refill: {
+    readonly at: number;
+    readonly shownAt: number;
+    readonly resets: ReadonlyArray<number>;
+  },
 ) {
   const account = placementAccountKey(selection);
   const staleEnds = [...refill.resets];
   for (const other of selections) {
     if (placementAccountKey(other) !== account) continue;
-    releasePlacementLimit(book, other, refill.at);
+    releasePlacementLimit(book, other, refill.shownAt);
     for (const peer of book.peerCooldownsBySource.values()) {
       const cooldown = peer.byAccount.get(placementCooldownKey(other));
       if (cooldown !== undefined) staleEnds.push(cooldown.until);
     }
   }
-  book.refilledAccounts.set(account, { at: refill.at, staleEnds });
+  book.refilledAccounts.set(account, { at: refill.at, shownAt: refill.shownAt, staleEnds });
 }
 
 /** A run already under way at a banked reset can still be refused by the limit it cleared. */
@@ -348,9 +352,12 @@ export function placementRefilledSince(
   selection: ModelSelection,
   run: { readonly requestedAt: number; readonly failedAt: number },
 ) {
-  const at = book.refilledAccounts.get(placementAccountKey(selection))?.at;
-  if (at === undefined) return false;
-  return run.failedAt <= at || (run.requestedAt < at && run.failedAt <= at + REFILL_LAG_MS);
+  const refill = book.refilledAccounts.get(placementAccountKey(selection));
+  if (refill === undefined) return false;
+  return (
+    run.failedAt <= refill.at ||
+    (run.requestedAt < refill.at && run.failedAt <= refill.shownAt + REFILL_LAG_MS)
+  );
 }
 
 /** Whether one of these selections holds a refusal here that a fresh usage reading could end. */
