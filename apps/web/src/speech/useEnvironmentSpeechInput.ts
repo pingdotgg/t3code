@@ -15,19 +15,19 @@ import type {
   EnvironmentPresentation as BaseEnvironmentPresentation,
   PreparedConnection,
 } from "@t3tools/client-runtime/connection";
-import { AuthOrchestrationOperateScope, CLOUD_SPEECH_LABELS } from "@t3tools/contracts";
-import type {
-  EnvironmentId,
-  EnvironmentSpeechModel,
-  EnvironmentSpeechStatus,
-  ProjectId,
-  SpeechBenchmarkTier,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import {
+  CLOUD_SPEECH_LABELS,
+  type EnvironmentSpeechModel,
+  type EnvironmentSpeechStatus,
+  type SpeechBenchmarkTier,
+} from "@t3tools/contracts/speech";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { chooseSetupSpeechModel, encodeSpeechWav } from "@t3tools/shared/speech";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { translatableMessage } from "@t3tools/client-runtime/errors";
 import { useMessages, msg, useGT } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";

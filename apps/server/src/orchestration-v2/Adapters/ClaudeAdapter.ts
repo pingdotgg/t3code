@@ -124,21 +124,27 @@ import {
   CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
   formatClaudeResumeCompactionQuestion,
 } from "@t3tools/shared/claudeCompaction";
+import { mcpServerVariableRecord, type ResolvedMcpServer } from "@t3tools/contracts/agentTools";
 import {
-  type AgentFeedbackMode,
+  TrimmedNonEmptyString,
+  type MessageId,
+  type ProviderThreadId,
+  type RunId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   type ChatAttachment,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-  ClaudeSettings,
-  TrimmedNonEmptyString,
+} from "@t3tools/contracts/chatAttachment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
   isCompactionCommandMessage,
   parseGoalCommand,
-  type MessageId,
-  mcpServerVariableRecord,
-  type ModelSelection,
+  OrchestrationV2ProviderGoal,
+  isDelegatedAppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderFailure,
-  OrchestrationV2ProviderGoal,
   type OrchestrationV2PlanArtifact,
   type OrchestrationV2PlanStep,
   type OrchestrationV2PendingBackgroundTask,
@@ -154,22 +160,23 @@ import {
   type OrchestrationV2WorkflowRunHandles,
   type OrchestrationV2TurnItem,
   type OrchestrationV2WebSearchResult,
-  type ProviderApprovalDecision,
-  type ProviderApprovalFullAccessOverride,
-  ProviderMcpSignInError,
-  type ProviderApprovalOption,
-  type ProviderApprovalPushHooks,
-  type ProviderInstanceId,
-  type ProviderRuntimeModeLimitReason,
-  type ProviderRequestKind,
-  type ProviderUserInputAnswers,
-  type ProviderThreadId,
-  type RunId,
-  type ResolvedMcpServer,
-  type ThreadId,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderMcpSignInError } from "@t3tools/contracts/provider";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  ProviderApprovalDecision,
+  ProviderApprovalFullAccessOverride,
+  ProviderApprovalOption,
+  ProviderApprovalPushHooks,
+  ProviderRequestKind,
+  ProviderUserInputAnswers,
+} from "@t3tools/contracts/providerPolicy";
+import type { ProviderRuntimeModeLimitReason } from "@t3tools/contracts/server";
+import {
+  type AgentFeedbackMode,
+  ClaudeSettings,
   resolveIdleCompaction,
-  isDelegatedAppThread,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure note filter.
@@ -5286,6 +5293,9 @@ function claudeToolUseBlocksFromAssistantMessage(
 
 type ClaudeToolPresentation = ReturnType<typeof mcpToolPresentation>;
 
+const claudeMcpPresentationName = (toolName: string) =>
+  toolName.replace(/^mcp__claude_ai_/u, "mcp__");
+
 function claudeToolPresentationsFromAssistantMessage(
   message: SDKMessage,
 ): ReadonlyMap<string, ClaudeToolPresentation> {
@@ -5295,7 +5305,7 @@ function claudeToolPresentationsFromAssistantMessage(
   const toolNames = new Map(
     claudeToolUseBlocksFromAssistantMessage(message).map((tool) => [
       tool.id,
-      tool.name.replace(/^mcp__claude_ai_/u, "mcp__"),
+      claudeMcpPresentationName(tool.name),
     ]),
   );
   for (const entry of meta) {
@@ -8914,6 +8924,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           readonly presentation: ClaudeToolPresentation | undefined;
           readonly toolNonExecutionKind?: string;
         }) => {
+          // Claude sends display metadata only with the finished message, after the row is showing.
+          const presentation =
+            input.presentation ??
+            mcpToolPresentation({ toolName: claudeMcpPresentationName(input.toolName) });
           const completedAt = input.status === "running" ? null : input.updatedAt;
           const nodeId = idAllocator.derive.nodeFromProviderItem({
             driver: CLAUDE_PROVIDER,
@@ -8980,7 +8994,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 ? formatReadToolLabel(readPath)
                 : (searchTitle ??
                   dynamicToolTitle(input.toolName, nativeToolInput) ??
-                  input.presentation?.title ??
+                  presentation.title ??
                   null),
             startedAt: input.startedAt,
             completedAt,
@@ -9072,12 +9086,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   : {
                       ...itemBase,
                       type: "dynamic_tool",
-                      ...(input.presentation?.toolIcon === undefined
+                      ...(presentation.toolIcon === undefined
                         ? {}
-                        : { toolIcon: input.presentation.toolIcon }),
-                      ...(input.presentation?.toolSource === undefined
+                        : { toolIcon: presentation.toolIcon }),
+                      ...(presentation.toolSource === undefined
                         ? {}
-                        : { toolSource: input.presentation.toolSource }),
+                        : { toolSource: presentation.toolSource }),
                       toolName: input.toolName,
                       ...(viewedImagePath === undefined ? {} : { viewedImagePath }),
                       input: claudeNativeToolInputValue(input.toolInput),
@@ -10895,11 +10909,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               nativeItemId: toolUse.id,
               toolName: toolUse.name,
               toolInput: claudeNativeToolInputFromUnknown(toolUse.input),
-              presentation:
-                presentations.get(toolUse.id) ??
-                mcpToolPresentation({
-                  toolName: toolUse.name.replace(/^mcp__claude_ai_/u, "mcp__"),
-                }),
+              presentation: presentations.get(toolUse.id),
               startedAt: at,
             });
           }
@@ -14446,11 +14456,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               toolName: toolUse.name,
               toolInput: nativeToolInput,
               parentToolUseId: parentToolUseIdFromSdkMessage(message),
-              presentation:
-                toolPresentations.get(toolUse.id) ??
-                mcpToolPresentation({
-                  toolName: toolUse.name.replace(/^mcp__claude_ai_/u, "mcp__"),
-                }),
+              presentation: toolPresentations.get(toolUse.id),
             });
             const heldPlan = heldProposedPlansByToolUseId.get(toolUse.id);
             if (heldPlan !== undefined) {

@@ -1,6 +1,6 @@
-import { EnvironmentHttpApi } from "@t3tools/contracts";
+import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import * as Effect from "effect/Effect";
-import { HttpClient } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import { remoteApiBaseUrl } from "./authHttp.ts";
 

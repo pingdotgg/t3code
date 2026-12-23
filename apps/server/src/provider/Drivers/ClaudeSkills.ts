@@ -1,5 +1,6 @@
 import type { Settings as ClaudeSdkSettings } from "@anthropic-ai/claude-agent-sdk";
-import type { ClaudeSettings, ServerProviderSkill } from "@t3tools/contracts";
+import type { ServerProviderSkill } from "@t3tools/contracts/server";
+import type { ClaudeSettings } from "@t3tools/contracts/settings";
 import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

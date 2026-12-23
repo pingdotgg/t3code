@@ -25,27 +25,31 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
-  ChatAttachmentId,
-  type ChatAttachment,
-  ChatFileAttachment,
-  ChatImageAttachment,
   CheckpointId,
-  ClaudeSettings,
   EnvironmentId,
   MessageId,
-  type ModelSelection,
   NodeId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2PendingBackgroundTask,
-  OrchestrationV2ProviderThread,
-  ProviderDriverKind,
   ProviderSessionId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
   ScheduledTaskId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import {
+  ChatAttachmentId,
+  ChatFileAttachment,
+  ChatImageAttachment,
+  type ChatAttachment,
+} from "@t3tools/contracts/chatAttachment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  type OrchestrationV2AppThread,
+  type OrchestrationV2PendingBackgroundTask,
+  OrchestrationV2ProviderThread,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { ClaudeSettings } from "@t3tools/contracts/settings";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -62,7 +66,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { formatClaudeResumeCompactionQuestion } from "@t3tools/shared/claudeCompaction";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { mcpAppFromToolItem, toolOutputImages } from "@t3tools/shared/toolOutput";
-import { Tool } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -5213,7 +5217,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
         items.map((i) => i.status),
         ["running", "running", "completed"],
       );
-      assert.isNull(items[0]?.title);
+      assert.equal(items[0]?.title, "get weather");
       for (const item of items.slice(1)) {
         assert.equal(item.title, "Check weather");
         assert.deepEqual(item.toolIcon, {

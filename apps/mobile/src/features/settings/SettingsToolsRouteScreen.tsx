@@ -34,14 +34,14 @@ import {
 import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
 import {
   type AgentMcpServer,
-  AuthSettingsWriteScope,
-  isManagedSettingPath,
-  mcpServerTransportSummary,
-  type McpGatewayServer,
   type McpServerConfig,
-  type ProjectId,
+  mcpServerTransportSummary,
   suggestMcpServerName,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentTools";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import type { McpGatewayServer } from "@t3tools/contracts/provider";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useRef, useState, type ReactNode } from "react";

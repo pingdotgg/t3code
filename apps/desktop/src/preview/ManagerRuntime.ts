@@ -1,29 +1,27 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- FileSystem.copyFile cannot request an exclusive copy.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeZlib from "node:zlib";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import {
   DesktopPreviewAnnotationVoiceEventSchema,
   DesktopPreviewRecordingInputSchema,
   DESKTOP_PREVIEW_RECORDING_CAPTURE_TRIGGER,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-} from "@t3tools/contracts";
-import type {
-  DesktopPreviewAnnotationTheme,
-  DesktopPreviewAnnotationVoiceConfig,
-  DesktopPreviewAnnotationVoiceState,
-  DesktopPreviewColorScheme,
-  DesktopPreviewFindResultEvent,
-  DesktopPreviewOpenLinkEvent,
-  DesktopPreviewPointerEvent,
-  PreviewAnnotationPayload,
-  PreviewAnnotationRect,
-  PreviewAnnotationSubmissionResult,
-  DesktopPreviewRecordingFrame,
-  DesktopPreviewRecordingInputEvent,
-  DesktopPreviewTabDefaults,
-  PreviewForwardedShortcut,
-  PreviewAutomationLoadError,
-} from "@t3tools/contracts";
+  type DesktopPreviewAnnotationTheme,
+  type DesktopPreviewAnnotationVoiceConfig,
+  type DesktopPreviewAnnotationVoiceState,
+  type DesktopPreviewColorScheme,
+  type DesktopPreviewFindResultEvent,
+  type DesktopPreviewOpenLinkEvent,
+  type DesktopPreviewPointerEvent,
+  type PreviewAnnotationPayload,
+  type PreviewAnnotationRect,
+  type PreviewAnnotationSubmissionResult,
+  type DesktopPreviewRecordingFrame,
+  type DesktopPreviewRecordingInputEvent,
+  type DesktopPreviewTabDefaults,
+} from "@t3tools/contracts/ipc";
+import type { PreviewForwardedShortcut } from "@t3tools/contracts/keybindings";
+import type { PreviewAutomationLoadError } from "@t3tools/contracts/previewAutomation";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { matchesKeybindingShortcut, resolveEventKeys } from "@t3tools/shared/keybindings";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";

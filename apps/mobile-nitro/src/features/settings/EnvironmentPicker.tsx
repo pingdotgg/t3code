@@ -8,8 +8,8 @@ import {
   isSettingsConfigPending,
   isSettingsScopeConfigPending,
 } from "@t3tools/client-runtime/state/shared-settings";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useMemo } from "react";
 

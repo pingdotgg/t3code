@@ -14,8 +14,8 @@ import type {
   DesktopPreviewScreenshotArtifact,
   DesktopPreviewTabDefaults,
   PreviewAnnotationSubmissionResult,
-  PreviewForwardedShortcut,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
+import type { PreviewForwardedShortcut } from "@t3tools/contracts/keybindings";
 import { app, type BrowserWindow, type Session, shell } from "electron";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
