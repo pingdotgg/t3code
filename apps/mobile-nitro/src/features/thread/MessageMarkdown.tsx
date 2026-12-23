@@ -70,7 +70,7 @@ import {
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useAssetImageLoader } from "../../ui/assetImages.ts";
-import { imageLoaderFor, svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
+import { imageLoaderFor, rasterizedSvgSize, svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { shareFile, shareUrl, showAlert } from "../../ui/uikit.ts";
 import { openLocalPreview } from "../browser/openLocalPreview.ts";
@@ -1473,7 +1473,10 @@ function DirectMessageImage(props: {
     const loader = props.svg ? svgImageLoaderFor(effectiveUrl) : imageLoaderFor(effectiveUrl);
     loader.loadImage().then(
       (loaded) => {
-        const dimensions = { width: loaded.width, height: loaded.height };
+        const dimensions = rasterizedSvgSize(effectiveUrl) ?? {
+          width: loaded.width,
+          height: loaded.height,
+        };
         rememberImageDimensions(cacheKey, dimensions);
         if (live) setMeasured({ key: cacheKey, dimensions });
       },

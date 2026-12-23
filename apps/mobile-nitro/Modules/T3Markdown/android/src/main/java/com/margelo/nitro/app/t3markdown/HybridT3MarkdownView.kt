@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -643,7 +644,9 @@ private constructor(
 
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+          return decodeSvg(bytes, Resources.getSystem().displayMetrics.density)
+        }
         var sample = 1
         val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
         while (maxDim / (sample * 2) >= 1024) sample *= 2
@@ -672,6 +675,11 @@ private constructor(
     // A line that is one whole tag, of any name (kind 7).
     private val HTML_TAG_LINE_RE = Regex("^ {0,3}(?:<[A-Za-z][A-Za-z0-9-]*(?:\\s+[^<>]*)?/?>|</[A-Za-z][A-Za-z0-9-]*\\s*>)\\s*$")
 
+    // A link's text, whose images (a linked badge) have brackets of their own. Possessive: it only ever
+    // ends at a bracket, so there is nothing to go back for.
+    private const val LINK_LABEL =
+      "(?:[^!\\]\\\\]++|!\\[[^\\[\\]]*+\\](?:\\([^()]*+\\)|\\[[^\\[\\]]*+\\])?+|!|\\\\.)++"
+
     private const val INLINE_PATTERN =
       // 1: a backslash escape
       "\\\\([!-/:-@\\[-`{-~])" +
@@ -680,7 +688,7 @@ private constructor(
         // 3: image alt, 4/5: its destination
         "|!\\[([^\\]]*)\\]\\((?:<([^>\\n]+)>|([^)\\s]+))(?:\\s+\"[^\"]*\")?\\)" +
         // 6: link label, 7/8: its destination
-        "|\\[((?:\\\\.|[^\\]\\\\])+)\\]\\((?:<([^>\\n]+)>|([^)\\s]+))(?:\\s+\"[^\"]*\")?\\)" +
+        "|\\[($LINK_LABEL)\\]\\((?:<([^>\\n]+)>|([^)\\s]+))(?:\\s+\"[^\"]*\")?\\)" +
         // 9/10: strong
         "|\\*\\*([^*]+)\\*\\*" +
         "|(?<![A-Za-z0-9_])__([^_]+)__(?![A-Za-z0-9_])" +
@@ -705,9 +713,9 @@ private constructor(
         // 18: image alt, 19: its reference (absent or empty: the alt)
         "|!\\[([^\\]]*)\\](?:\\[([^\\]]*)\\])?" +
         // 20: link label, 21: its reference (empty: the label)
-        "|\\[((?:\\\\.|[^\\]\\\\])+)\\]\\[([^\\]]*)\\]" +
+        "|\\[($LINK_LABEL)\\]\\[([^\\]]*)\\]" +
         // 22: a label that is its own reference
-        "|\\[((?:\\\\.|[^\\]\\\\])+)\\]",
+        "|\\[($LINK_LABEL)\\]",
     )
 
     private val ENTITIES = mapOf(
@@ -1688,6 +1696,11 @@ private constructor(
               EXCLUSIVE,
             )
           }
+          linkLabel != null && linkUrl != null && linkLabel.contains("![") -> {
+            appendInline(sb, linkLabel, context, allowBlockImage && match.value.length == input.trim().length)
+            val color = context.variantFor(linkUrl)?.color ?: style.linkColor
+            sb.setSpan(MarkdownLinkSpan(linkUrl, color, style.linkUnderline), start, sb.length, EXCLUSIVE)
+          }
           linkLabel != null && linkUrl != null -> {
             val label = if (linkLabel.contains('\\')) linkLabel.replace(ESCAPE_RE, "\$1") else linkLabel
             appendLink(sb, label, linkUrl, context)
@@ -2599,7 +2612,10 @@ internal class MarkdownTextView(context: Context) : View(context) {
     val img = spanned.getSpans(offset, offset, MarkdownImageSpan::class.java).firstOrNull()
       ?: if (offset > 0) spanned.getSpans(offset - 1, offset, MarkdownImageSpan::class.java).firstOrNull() else null
     if (img != null) {
-      activeImageUrl = img.url
+      // A linked image opens its link, as on iOS.
+      val at = spanned.getSpanStart(img)
+      activeLinkUrl = spanned.getSpans(at, at + 1, MarkdownLinkSpan::class.java).firstOrNull()?.url
+      if (activeLinkUrl == null) activeImageUrl = img.url
       return
     }
     activeLinkUrl = linkAt(layout, tx, ty)

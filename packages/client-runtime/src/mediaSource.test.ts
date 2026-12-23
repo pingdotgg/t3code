@@ -1,7 +1,7 @@
 import { ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveMediaSource } from "./mediaSource.ts";
+import { resolveMediaSource, svgIntrinsicSize } from "./mediaSource.ts";
 
 const threadId = ThreadId.make("thread-1");
 
@@ -83,5 +83,19 @@ describe("resolveMediaSource", () => {
         resource: { _tag: "media-file", threadId, path: "/repo/screens/logo.svg", hostOnly: true },
       });
     });
+  });
+});
+
+describe("svgIntrinsicSize", () => {
+  it.each([
+    ['<svg xmlns="http://www.w3.org/2000/svg" width="88" height="20" role="img">', [88, 20]],
+    [
+      "<?xml version='1.0'?><svg width='12.5px'\n height='7px'><rect width=\"1\"/></svg>",
+      [12.5, 7],
+    ],
+    ['<svg stroke-width="2" width="100%" height="20"/>', null],
+    ['<svg viewBox="0 0 24 24"><rect width="4" height="4"/></svg>', null],
+  ])("reads the root size of %s", (svg, size) => {
+    expect(svgIntrinsicSize(svg)).toEqual(size ? { width: size[0], height: size[1] } : undefined);
   });
 });

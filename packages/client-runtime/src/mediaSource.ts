@@ -110,3 +110,18 @@ export function resolveMediaSource(
     },
   };
 }
+
+const SVG_ROOT = /<svg(?=[\s>])[^<>]*>/i;
+
+/** The size an SVG's root gives itself in pixels; undefined when it has none, or a relative one. */
+export function svgIntrinsicSize(
+  svg: string,
+): { readonly width: number; readonly height: number } | undefined {
+  const root = SVG_ROOT.exec(svg)?.[0];
+  if (root === undefined) return undefined;
+  const side = (name: string) =>
+    Number(new RegExp(`\\s${name}=["']([\\d.]+)(?:px)?["']`).exec(root)?.[1]);
+  const width = side("width");
+  const height = side("height");
+  return width > 0 && height > 0 ? { width, height } : undefined;
+}

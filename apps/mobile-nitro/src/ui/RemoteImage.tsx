@@ -1,3 +1,4 @@
+import { svgIntrinsicSize } from "@t3tools/client-runtime/media-source";
 import { memo } from "react";
 import { Image } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
@@ -9,6 +10,8 @@ import { rasterizeSvg } from "./uikit.ts";
 // One loader per URL: rows that scroll back in reuse it, and native code caches its decode.
 const loaders = new Map<string, ImageLoader>();
 const svgLoaders = new Map<string, ImageLoader>();
+// Sizes of the images `imageLoaderFor` rasterized, whose pixels say nothing about the size to draw.
+const svgSizes = new Map<string, { readonly width: number; readonly height: number }>();
 const MAX_LOADERS = 300;
 const MAX_SVG_LOADERS = 100;
 // Enough for a full-width inline embed at 3x without blowing memory.
@@ -44,10 +47,18 @@ export async function downloadImage(url: string): Promise<ArrayBuffer> {
   return response.arrayBuffer();
 }
 
+export function rasterizedSvgSize(url: string) {
+  return svgSizes.get(url);
+}
+
 export function imageLoaderFor(url: string): ImageLoader {
   const cached = loaders.get(url);
   if (cached !== undefined) return cached;
-  if (loaders.size >= MAX_LOADERS) loaders.delete(loaders.keys().next().value!);
+  if (loaders.size >= MAX_LOADERS) {
+    const oldest = loaders.keys().next().value!;
+    loaders.delete(oldest);
+    svgSizes.delete(oldest);
+  }
   const loader = new ImageLoader(
     async () => {
       if (/^data:/i.test(url)) {
@@ -57,7 +68,16 @@ export function imageLoaderFor(url: string): ImageLoader {
         }
         return bytes;
       }
-      return downloadImage(url);
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`Image request failed with ${response.status}`);
+      // Badge services serve SVG from URLs without an extension.
+      if (!(response.headers.get("content-type") ?? "").includes("svg")) {
+        return response.arrayBuffer();
+      }
+      const svg = await response.text();
+      const size = svgIntrinsicSize(svg);
+      if (size !== undefined) svgSizes.set(url, size);
+      return rasterizeSvg(svg, SVG_PIXEL_SIZE);
     },
     { allowCaching: true },
   );
