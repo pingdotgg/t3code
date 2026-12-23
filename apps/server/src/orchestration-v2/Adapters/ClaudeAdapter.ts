@@ -5,12 +5,17 @@ import {
   mcpToolResultOutput,
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
+import { TERMINAL_OUTPUT_TAIL_CHARS } from "@t3tools/shared/terminalOutput";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
 import {
   canSuggestPrompt,
   offerablePromptSuggestion,
 } from "@t3tools/provider-core/server/promptSuggestion";
-import { claudeTaskOutputRoot, tailClaudeTaskOutput } from "./ClaudeTaskOutputTail.ts";
+import {
+  claudeTaskOutputRoot,
+  readClaudeOutputFileTail,
+  tailClaudeTaskOutput,
+} from "./ClaudeTaskOutputTail.ts";
 import {
   commandDescription,
   dynamicToolTitle,
@@ -4949,6 +4954,34 @@ function claudeFileChangeText(output: ClaudeNativeToolOutput): string {
           FILE_HEADERS_ONLY,
         );
 }
+
+const decodeClaudePersistedCommandResult = Schema.decodeUnknownOption(
+  Schema.Struct({ stdout: Schema.String, persistedOutputPath: Schema.String }),
+);
+
+/** Claude caps `stdout` at its first 30,000 characters and saves the whole output to a file.
+ * Rows keep the end, where errors and summaries are, bounded to what a command row displays. */
+const withPersistedClaudeCommandOutput = Effect.fn("ClaudeAdapter.persistedCommandOutput")(
+  function* (output: ClaudeNativeToolOutput) {
+    if (output.type !== "structured_tool_use_result") return output;
+    const result = Option.getOrUndefined(decodeClaudePersistedCommandResult(output.value));
+    if (result === undefined) return output;
+    const stdout = yield* readClaudeOutputFileTail(
+      result.persistedOutputPath,
+      TERMINAL_OUTPUT_TAIL_CHARS,
+    ).pipe(
+      Effect.map(({ text, truncated }) =>
+        truncated ? `[Earlier output truncated]\n\n${text}` : text,
+      ),
+      Effect.catch((cause) =>
+        Effect.logWarning("Failed to read Claude's saved command output.", { cause }).pipe(
+          Effect.as(`${result.stdout}\n\n[Later output truncated]`),
+        ),
+      ),
+    );
+    return { ...output, value: { ...Object(output.value), stdout } };
+  },
+);
 
 function claudeCommandOutputText(output: ClaudeNativeToolOutput): string {
   const value = claudeNativeToolOutputValue(output);
@@ -10774,6 +10807,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               input.context !== null &&
               (yield* Ref.get(interruptedTurns)).has(input.context.providerTurnId));
           yield* stopTaskOutputTail(toolCall.nativeItemId);
+          const output =
+            toolCall.classification.itemType === "command_execution"
+              ? yield* withPersistedClaudeCommandOutput(input.output).pipe(
+                  Effect.provideService(FileSystem.FileSystem, fileSystem),
+                )
+              : input.output;
           yield* emitToolCallArtifacts(
             buildToolCallArtifacts({
               context: input.context,
@@ -10786,7 +10825,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               rootNodeId: toolCall.rootNodeId,
               parentNodeId: toolCall.parentNodeId,
               ordinal: toolCall.ordinal,
-              output: input.output,
+              output,
               status:
                 toolNonExecutionKind === "cancelled" || toolNonExecutionKind === "interrupted"
                   ? toolNonExecutionKind

@@ -128,3 +128,23 @@ export const tailClaudeTaskOutput = Effect.fn("ClaudeTaskOutputTail.tail")(funct
     last = yield* pause;
   }
 });
+
+/** The last `maxBytes` of a finished output file. A cut starts on a line when one is in reach. */
+export const readClaudeOutputFileTail = Effect.fn("ClaudeTaskOutputTail.readFileTail")(function* (
+  filePath: string,
+  maxBytes: number,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const handle = yield* fileSystem.open(filePath, { flag: "r" });
+  const size = Number((yield* handle.stat).size);
+  const start = Math.max(0, size - maxBytes);
+  yield* handle.seek(BigInt(start), "start");
+  const bytes = Option.getOrElse(yield* handle.readAlloc(size - start), () => new Uint8Array());
+  let first = 0;
+  if (start > 0) {
+    const newline = bytes.indexOf(0x0a);
+    if (newline !== -1 && newline + 1 < bytes.byteLength) first = newline + 1;
+    else while (((bytes[first] ?? 0) & 0xc0) === 0x80) first += 1;
+  }
+  return { text: new TextDecoder().decode(bytes.subarray(first)), truncated: start > 0 };
+}, Effect.scoped);
