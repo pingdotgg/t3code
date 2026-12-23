@@ -133,4 +133,10 @@ describe("ImageLightbox drawing keys", () => {
     assert.deepStrictEqual(press("ז", { meta: true }, "KeyZ"), Msg.PressedUndo());
     assert.isUndefined(press("я", { meta: true, shift: true }, "KeyZ"));
   });
+
+  it("tool letters work on a non-Latin layout by their physical key, as apps/web (#63171)", () => {
+    // Russian types "у" on physical KeyE; Dvorak's "e" sits on KeyD and stays Erase.
+    assert.deepStrictEqual(press("у", {}, "KeyE"), Msg.PickedTool({ tool: "erase" }));
+    assert.deepStrictEqual(press("e", {}, "KeyD"), Msg.PickedTool({ tool: "erase" }));
+  });
 });

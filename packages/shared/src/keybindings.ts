@@ -759,3 +759,14 @@ export function upsertedKeybindingEntries<V>(
     truncated: retained.length > availableSlots,
   };
 }
+
+/**
+ * The Latin letter of a key's position, for a single-key shortcut pressed on a layout with no
+ * Latin letter on that key (Russian, Greek, Hebrew). Latin layouts (Dvorak, AZERTY), punctuation
+ * and dead keys keep what they type, so this is undefined for them.
+ */
+export function physicalShortcutLetter(key: string, code: string | undefined): string | undefined {
+  return /^[\p{L}\p{M}]+$/u.test(key) && !/\p{Script=Latin}/u.test(key)
+    ? code?.match(/^Key([A-Z])$/)?.[1]?.toLowerCase()
+    : undefined;
+}

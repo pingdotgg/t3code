@@ -16,7 +16,11 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { isMacPlatform, resolveEventKeys } from "@t3tools/shared/keybindings";
+import {
+  isMacPlatform,
+  physicalShortcutLetter,
+  resolveEventKeys,
+} from "@t3tools/shared/keybindings";
 import { msg } from "gt-i18n";
 import { ChevronLeft, ChevronRight, MessageSquarePlus, Pencil, X } from "lucide";
 
@@ -504,7 +508,7 @@ const drawingShortcut = HtmlKeyboard.shortcuts(DRAWING_SHORTCUTS);
 
 /**
  * A drawing key's message: a tool's letter, or Command/Ctrl+Z to undo with no other modifier,
- * whose physical key stands in on a non-Latin layout, as apps/web reads it.
+ * each with its physical key standing in on a non-Latin layout, as apps/web reads them.
  */
 export const drawingKeyOf = (press: Parameters<typeof drawingShortcut>[0]) => {
   const mod = MAC ? press.meta && !press.ctrl : press.ctrl && !press.meta;
@@ -524,7 +528,9 @@ export const drawingKeyOf = (press: Parameters<typeof drawingShortcut>[0]) => {
   ) {
     return Msg.PressedUndo();
   }
-  return drawingShortcut(press);
+  // apps/web's surfaceShortcutKey: a tool's letter on a non-Latin layout is its physical key.
+  const letter = press.altGraph ? undefined : physicalShortcutLetter(press.key, press.code);
+  return drawingShortcut(letter === undefined ? press : { ...press, key: letter });
 };
 const drawingKeys = HtmlSubscription.onDocument("keydown", drawingKeyOf, { preventDefault: true });
 

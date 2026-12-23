@@ -1,3 +1,5 @@
+import { physicalShortcutLetter } from "@t3tools/shared/keybindings";
+
 // apps/web's composerFocusRedirect: a printable key pressed with nothing editable or interactive
 // focused, and no popup open, goes into the prompt.
 
@@ -119,11 +121,7 @@ export interface TypedKey {
 /** apps/web's surfaceShortcutKey: non-Latin layouts fall back to the physical key. */
 const shortcutKey = (press: TypedKey): string => {
   const typed = press.key.toLowerCase();
-  const physical =
-    /^[\p{L}\p{M}]+$/u.test(typed) && !/\p{Script=Latin}/u.test(typed)
-      ? press.code.match(/^Key([A-Z])$/)?.[1]?.toLowerCase()
-      : undefined;
-  return physical ?? typed;
+  return physicalShortcutLetter(typed, press.code) ?? typed;
 };
 
 /**
