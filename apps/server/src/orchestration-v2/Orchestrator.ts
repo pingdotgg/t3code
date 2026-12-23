@@ -18739,7 +18739,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               !delegated &&
               thread.limitRecovery?.snooze === true &&
               thread.limitRecovery.runId === latest.id &&
-              (failure.resetAt == null || thread.limitRecovery.resetAt === failure.resetAt) &&
               thread.snoozedUntil != null &&
               DateTime.toEpochMillis(thread.snoozedUntil) > nowMs &&
               Date.parse(thread.limitRecovery.resetAt) > nowMs;

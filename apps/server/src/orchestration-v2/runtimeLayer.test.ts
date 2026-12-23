@@ -6254,6 +6254,9 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           threadId,
           limitRecovery: arm.limitRecovery,
         });
+        const armed = (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery;
+        assert.equal(armed?.runId, run.id);
+        assert.equal(armed?.autoResume, autoResume);
 
         const afterArm = yield* orchestrator
           .dispatch({
