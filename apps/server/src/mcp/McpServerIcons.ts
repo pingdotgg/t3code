@@ -3,24 +3,52 @@
  * server T3 is signed in to is asked for the icon it advertises (`serverInfo.icons`, over
  * `effect/ai`'s McpClient); otherwise, or failing that, the configured address's favicon.
  */
+import { readImageDimensions } from "@t3tools/shared/imageDimensions";
+import { extractPng } from "@t3tools/shared/png";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { McpClient, McpProtocol } from "effect/ai";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import * as McpClient from "effect/ai/McpClient";
+import * as McpProtocol from "effect/ai/McpProtocol";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { parse } from "tldts";
 
 import { parseCredentialDestination } from "./mcpUpstreamDestination.ts";
 
 /** Kept small: every icon travels with each listing. */
 const MAX_ICON_BYTES = 24 * 1024;
+const MAX_ICO_DOWNLOAD_BYTES = 1024 * 1024;
 const MAX_REDIRECTS = 2;
 const LOOKUP_TIMEOUT = "4 seconds";
 const FOUND_TTL_MS = 6 * 60 * 60_000;
 const MISSING_TTL_MS = 10 * 60_000;
+
+// An ICO can bundle large raw bitmaps alongside a small, independently usable PNG.
+function embeddedIconPng(bytes: Uint8Array) {
+  const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (bytes.length < 6 || data.getUint16(0, true) !== 0 || data.getUint16(2, true) !== 1) {
+    return undefined;
+  }
+  const count = data.getUint16(4, true);
+  const directoryEnd = 6 + count * 16;
+  if (count > 256 || directoryEnd > bytes.length) return undefined;
+  for (let entry = 6; entry < directoryEnd; entry += 16) {
+    const size = data.getUint32(entry + 8, true);
+    const offset = data.getUint32(entry + 12, true);
+    if (size > MAX_ICON_BYTES || offset < directoryEnd || offset + size > bytes.length) continue;
+    if (bytes[offset] !== 0x89) continue;
+    const png = extractPng(bytes.subarray(offset, offset + size));
+    if (png?.length !== size) continue;
+    const dimensions = readImageDimensions(png);
+    if (dimensions && dimensions.width <= 256 && dimensions.height <= 256) return png;
+  }
+  return undefined;
+}
 
 /** Reads at most `limit` bytes; undefined past it. */
 const readCapped = <E>(body: Stream.Stream<Uint8Array, E>, limit: number) =>
@@ -125,9 +153,18 @@ const make = Effect.gen(function* () {
         yield* discard;
         return undefined;
       }
-      const bytes = yield* readCapped(response.stream, MAX_ICON_BYTES);
+      const mime = untypedIco ? "image/x-icon" : type;
+      const ico =
+        mime === "image/x-icon" || mime === "image/vnd.microsoft.icon" || mime === "image/ico";
+      const bytes = yield* readCapped(
+        response.stream,
+        ico ? MAX_ICO_DOWNLOAD_BYTES : MAX_ICON_BYTES,
+      );
       if (bytes === undefined || bytes.byteLength === 0) return undefined;
-      const mime = type.startsWith("image/") ? type : "image/x-icon";
+      if (bytes.byteLength > MAX_ICON_BYTES) {
+        const png = embeddedIconPng(bytes);
+        return png === undefined ? undefined : `data:image/png;base64,${Base64.encode(png)}`;
+      }
       return `data:${mime};base64,${Base64.encode(bytes)}`;
     }
     return undefined;

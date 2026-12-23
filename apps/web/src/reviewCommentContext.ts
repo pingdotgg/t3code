@@ -1,5 +1,6 @@
 import type { FileDiffMetadata, SelectedLineRange, SelectionSide } from "@pierre/diffs";
-import { PullRequestContextMetadata, type PullRequestReviewPosition } from "@t3tools/contracts";
+import { PullRequestContextMetadata } from "@t3tools/contracts/composerContext";
+import type { PullRequestReviewPosition } from "@t3tools/contracts/pullRequest";
 import * as Schema from "effect/Schema";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import {
@@ -66,6 +67,19 @@ export function formatReviewCommentFence(language: string, contents: string): st
 
 export { inferReviewCommentFenceLanguage };
 
+/** Lines break where the editor breaks them: at `\n`, `\r\n` and a lone `\r`. */
+function fileLineRange(contents: string, startLine: number, endLine: number): string[] {
+  return contents.split(/\r\n|\r|\n/, Math.min(endLine, 0xffffffff)).slice(startLine - 1);
+}
+
+/** Whether the lines a file comment points at still hold the code it quotes. */
+export function fileReviewCommentMatches(comment: ReviewCommentContext, contents: string): boolean {
+  const lines = fileLineRange(contents, comment.startIndex + 1, comment.endIndex + 1);
+  return (
+    lines.length === comment.endIndex - comment.startIndex + 1 && lines.join("\n") === comment.diff
+  );
+}
+
 export function buildFileReviewComment(input: {
   id: string;
   filePath: string;
@@ -76,10 +90,7 @@ export function buildFileReviewComment(input: {
 }): ReviewCommentContext {
   const startLine = Math.max(1, Math.min(input.startLine, input.endLine));
   const endLine = Math.max(startLine, Math.max(input.startLine, input.endLine));
-  // Lines break where the editor breaks them: at `\n`, `\r\n` and a lone `\r`.
-  const selectedLines = input.contents
-    .split(/\r\n|\r|\n/, Math.min(endLine, 0xffffffff))
-    .slice(startLine - 1);
+  const selectedLines = fileLineRange(input.contents, startLine, endLine);
   const trimmedText = input.text.trim();
   const sectionId = `file:${input.filePath}`;
   return {

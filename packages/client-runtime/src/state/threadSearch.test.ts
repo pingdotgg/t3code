@@ -1,13 +1,13 @@
-import {
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  type OrchestrationSearchThreadsResult,
-  type OrchestrationV2SearchThreadsInput,
-  type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2SearchThreadsInput,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import type { OrchestrationSearchThreadsResult } from "@t3tools/contracts/threadSearch";
 import * as Cause from "effect/Cause";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "vite-plus/test";
 
 import { searchThreadList } from "./threadList.ts";
@@ -18,7 +18,9 @@ import {
   filterSearchableThreads,
   groupProjectIdsByEnvironment,
   makeThreadSearchKey,
+  leadFor,
   nextShownOrder,
+  type ShownOrder,
   threadSearchMatchKey,
   threadTitleMatchesQuery,
 } from "./threadSearch.ts";
@@ -161,16 +163,47 @@ describe("searchThreadList", () => {
     searchThread("thread-4", "Homework notes", "2026-10-22T00:00:00.000Z"),
   ];
   const now = Date.parse("2026-10-23T00:00:00.000Z");
-  const contentKeys = (...ids: ReadonlyArray<string>) =>
-    new Set(
-      ids.map((id) => threadSearchMatchKey({ environmentId: envA, threadId: ThreadId.make(id) })),
+  const messageMatches = (...ids: ReadonlyArray<string>) =>
+    new Map(
+      ids.map((id) => [
+        threadSearchMatchKey({ environmentId: envA, threadId: ThreadId.make(id) }),
+        {},
+      ]),
     );
 
   it("ranks word matches by recent use, then lists message matches once", () => {
-    expect(searchThreadList(threads, "work", contentKeys("thread-1", "thread-2"), now)).toEqual({
-      titleMatches: [threads[0], threads[2], threads[3]],
+    expect(searchThreadList(threads, "work", messageMatches("thread-1", "thread-2"), now)).toEqual({
+      results: [threads[0], threads[2], threads[3], threads[1]],
       contentMatches: [threads[1]],
     });
+  });
+
+  it("raises the leading match without dropping it or moving it down", () => {
+    const search = (query: string, projects: Record<string, string>, lead: string) =>
+      searchThreadList(
+        threads.filter((thread) => thread.id in projects),
+        query,
+        new Map([
+          [
+            threadSearchMatchKey({ environmentId: envA, threadId: ThreadId.make(lead) }),
+            { leads: true },
+          ],
+        ]),
+        now,
+        { projectTitleOf: (thread) => projects[thread.id] },
+      ).results.map((thread) => thread.id);
+
+    expect(search("redis", { "thread-1": "redis", "thread-2": "ops" }, "thread-2")).toEqual([
+      "thread-2",
+      "thread-1",
+    ]);
+    // Its own project name is a typo away and nothing else matches.
+    expect(search("redis", { "thread-2": "redist" }, "thread-2")).toEqual(["thread-2"]);
+    // Already above the only thread matched by name.
+    expect(search("providrs", { "thread-2": "ops", "thread-3": "providrs" }, "thread-2")).toEqual([
+      "thread-2",
+      "thread-3",
+    ]);
   });
 
   it("matches project titles and environment labels when provided", () => {
@@ -181,18 +214,18 @@ describe("searchThreadList", () => {
         environmentId: envB,
       },
     ];
-    const result = searchThreadList(multiEnvThreads, "beebox auth", new Set(), now, {
+    const result = searchThreadList(multiEnvThreads, "beebox auth", new Map(), now, {
       projectTitleOf: () => "t3code",
       environmentLabelOf: (thread) => (thread.environmentId === envB ? "BeeBox" : "MacBook"),
     });
-    expect(result.titleMatches.map((thread) => thread.id)).toEqual(["thread-remote"]);
+    expect(result.results.map((thread) => thread.id)).toEqual(["thread-remote"]);
   });
 
   it("keeps message matches visible when titleLimit trims overflow title matches", () => {
-    const result = searchThreadList(threads, "work", contentKeys("thread-4", "thread-2"), now, {
+    const result = searchThreadList(threads, "work", messageMatches("thread-4", "thread-2"), now, {
       titleLimit: 1,
     });
-    expect(result.titleMatches.map((thread) => thread.id)).toEqual(["thread-1"]);
+    expect(result.results.map((thread) => thread.id)).toEqual(["thread-1", "thread-4", "thread-2"]);
     expect(result.contentMatches.map((thread) => thread.id)).toEqual(["thread-4", "thread-2"]);
   });
 });
@@ -307,6 +340,24 @@ it("reranks freely while nextShownOrder is unlocked, then locks on settlement", 
   const locked = nextShownOrder(unlocked, "rust", ["c0", ...slow, ...fast], 10, { locked: true });
   expect(locked.keys.slice(0, 10)).toEqual(unlocked.keys.slice(0, 10));
   expect(locked.keys[10]).toBe("c0");
+});
+
+it("holds the leading match once locked, and never adds one above rows the user moved into", () => {
+  const canLead = (key: string) => key !== "weak";
+  const next = (previous: ShownOrder | null, query: string, ranked: string[], locked: boolean) =>
+    nextShownOrder(previous, query, ranked, 10, { locked, canLead });
+
+  const fast = next(null, "acme", ["weak", "a"], false);
+  expect(fast.lead).toBe("a");
+  expect(next(fast, "acme", ["b", "a"], false).lead).toBe("b");
+  expect(next(fast, "acme", ["b", "a"], true).lead).toBe("a");
+  const none = next(null, "acme", ["weak"], false);
+  expect(next(none, "acme", ["b", "weak"], true).lead).toBeNull();
+
+  // A longer query hides it at once, and results that arrive after the user moved bring none back.
+  expect(leadFor(fast, "acme ")).toBe("a");
+  expect(leadFor(fast, "acmel")).toBeNull();
+  expect(next(fast, "acmel", ["a"], true).lead).toBeNull();
 });
 
 it("marks untouched automated threads and settled/pinned flags in subjects", () => {

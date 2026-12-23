@@ -1,9 +1,6 @@
-import {
-  isProviderCheckoutInvestigationCapable,
-  type ProviderInstanceId,
-  textGeneratorForSelection,
-  type UnifiedSettings,
-} from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { isProviderCheckoutInvestigationCapable } from "@t3tools/contracts/server";
+import { textGeneratorForSelection, type UnifiedSettings } from "@t3tools/contracts/settings";
 import { useGT } from "gt-react";
 
 import { mergeEnvironmentSettings } from "../../hooks/useSettings";
