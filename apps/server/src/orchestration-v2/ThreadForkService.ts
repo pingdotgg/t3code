@@ -1,6 +1,5 @@
 import {
   ContextTransferId,
-  type ModelSelection,
   OrchestrationV2Actor,
   OrchestrationV2AppThread,
   OrchestrationV2ContextSourcePoint,
@@ -14,7 +13,6 @@ import {
   ThreadGroup,
   ThreadId,
 } from "@t3tools/contracts";
-import { inheritedModelSelection } from "@t3tools/shared/model";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -66,8 +64,6 @@ export interface ThreadForkServiceV2Shape {
     readonly sideChat?: boolean;
     /** The group the fork joins: its source's, or one made for both. Not for a side chat. */
     readonly group?: ThreadGroup;
-    /** The project's saved default model, the only one that keeps Ultracode on in a fork. */
-    readonly savedDefault?: ModelSelection | null;
     readonly createdBy: OrchestrationV2Actor;
     readonly creationSource: OrchestrationV2CreationSource;
     readonly createdAt: DateTime.Utc;
@@ -124,7 +120,6 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
       const contextThreadId = input.sideChat ? null : sideChatContextThreadId(sourceLineage);
       const targetThread: OrchestrationV2AppThread = {
         ...inherited,
-        modelSelection: inheritedModelSelection(inherited.modelSelection, input.savedDefault),
         ...(input.group === undefined ? {} : { group: input.group }),
         // PR context follows the conversation; watches and review ownership stay with the source.
         pullRequests: input.sourceProjection.thread.pullRequests?.map(

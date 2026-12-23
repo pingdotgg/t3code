@@ -53,9 +53,9 @@ export function resolveNewThreadModelSelectionOverride(input: {
 }): ModelSelection | null {
   return (
     input.projectDefaultSelection ??
-    (input.carrySourceDraftId === input.destinationDraftId || input.carrySelection === null
+    (input.carrySourceDraftId === input.destinationDraftId
       ? null
-      : inheritedModelSelection(input.carrySelection))
+      : input.carrySelection && inheritedModelSelection(input.carrySelection))
   );
 }
 

@@ -30,6 +30,7 @@ import * as Schema from "effect/Schema";
 import { useEffect, useState } from "react";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import * as Option from "effect/Option";
+import * as Record from "effect/Record";
 import { lazyScopedThreadKeySet, parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import type {
   EnvironmentShellState,
@@ -40,7 +41,11 @@ import {
   readSavedDrafts,
   UnreadableSavedDraft,
 } from "@t3tools/client-runtime/state/saved-drafts";
-import { draftModelPickMatchesThread, inheritedModelSelection } from "@t3tools/shared/model";
+import {
+  draftModelPickMatchesThread,
+  inheritedModelSelection,
+  withoutUltracode,
+} from "@t3tools/shared/model";
 
 import { writeFileAtomically } from "../lib/atomic-file";
 import { createComposerContextHistory, referencedComposerContext } from "../lib/composerContext";
@@ -957,10 +962,17 @@ export function decodePersistedComposerState(value: unknown): {
         .filter(([key]) => !isQueuedEditDraftKey(key)),
     ),
     unreadableDrafts: live.unreadableDrafts.filter(({ key }) => !isQueuedEditDraftKey(key)),
-    stickyModelSelection: Option.getOrNull(decodeModelSelection(parsed.stickyModelSelection)),
-    modelOptionMemory: Option.getOrElse(
-      decodeModelOptionMemory(parsed.modelOptionMemory),
-      (): ModelOptionMemoryState => ({}),
+    stickyModelSelection: Option.getOrNull(
+      Option.map(decodeModelSelection(parsed.stickyModelSelection), (selection) =>
+        inheritedModelSelection(selection),
+      ),
+    ),
+    modelOptionMemory: Record.map(
+      Option.getOrElse(
+        decodeModelOptionMemory(parsed.modelOptionMemory),
+        (): ModelOptionMemoryState => ({}),
+      ),
+      Record.map((options) => withoutUltracode(options)),
     ),
     cloudDrafts: {
       accountId: parsed.cloudAccountId ?? null,
@@ -1600,7 +1612,7 @@ function updateComposerDrafts(
 }
 
 export function setStickyComposerModelSelection(modelSelection: ModelSelection): void {
-  appAtomRegistry.set(stickyComposerModelSelectionAtom, modelSelection);
+  appAtomRegistry.set(stickyComposerModelSelectionAtom, inheritedModelSelection(modelSelection));
   schedulePersistComposerState();
 }
 
@@ -2542,5 +2554,5 @@ export function useStickyComposerModelSelection(): ModelSelection | null {
   useEffect(() => {
     ensureComposerDraftsLoaded();
   }, []);
-  return selection && inheritedModelSelection(selection);
+  return selection;
 }

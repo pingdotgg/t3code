@@ -77,11 +77,7 @@ import {
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@t3tools/contracts";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
-import {
-  getProviderOptionCurrentValue,
-  inheritedModelSelection,
-  withLegacyUltracodeEffort,
-} from "@t3tools/shared/model";
+import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { foldSearchText } from "@t3tools/shared/path";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
@@ -1631,24 +1627,6 @@ const make = Effect.gen(function* () {
       );
     return selection;
   });
-  /** What a thread started from this one takes: Ultracode only if the project's saved default has it. */
-  const selectionToInherit = Effect.fn("OrchestratorMcpService.selectionToInherit")(function* (
-    selection: ModelSelection,
-    projectId: ProjectId,
-  ) {
-    if (inheritedModelSelection(selection) === selection) return selection;
-    const settings = yield* serverSettings.getSettings.pipe(
-      Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
-    );
-    const project = yield* projects.getById(projectId).pipe(
-      Effect.map(Option.getOrUndefined),
-      Effect.orElseSucceed(() => undefined),
-    );
-    return inheritedModelSelection(
-      selection,
-      resolveProjectSettings(settings, projectId, project).settings.defaultModelSelection,
-    );
-  });
   const secretRequests = yield* SecretRequests.SecretRequests;
 
   const requireCapability = (scope: McpInvocationScope) =>
@@ -2076,9 +2054,9 @@ const make = Effect.gen(function* () {
       );
     }
 
-    const inheritedSelection = yield* selectionToInherit(
-      input.parent.thread.modelSelection,
-      input.parent.thread.projectId,
+    const inheritedSelection = yield* ServerSettings.selectionToInherit(
+      serverSettings,
+      input.parent.thread,
     );
     const requestedModel = input.target?.model;
     const antigravityTarget =
@@ -2801,9 +2779,10 @@ const make = Effect.gen(function* () {
       const modelSelection =
         parent === undefined
           ? yield* projectDefaultModelSelection(project)
-          : bindToCurrentThread
-            ? parent.thread.modelSelection
-            : yield* selectionToInherit(parent.thread.modelSelection, projectId);
+          : yield* ServerSettings.selectionToInherit(serverSettings, {
+              ...parent.thread,
+              projectId,
+            });
       const derivedTitle = promptTitle(input.prompt);
       const title =
         firstLineTitle(input.title) ?? (derivedTitle.length > 0 ? derivedTitle : "Scheduled task");
@@ -3275,8 +3254,7 @@ const make = Effect.gen(function* () {
         cwd,
       );
       const inherited =
-        parent &&
-        (yield* selectionToInherit(parent.thread.modelSelection, parent.thread.projectId));
+        parent && (yield* ServerSettings.selectionToInherit(serverSettings, parent.thread));
       const searchTerms = foldSearchText(input.search ?? "")
         .split(/\s+/)
         .filter(Boolean);
@@ -3362,15 +3340,11 @@ const make = Effect.gen(function* () {
         yield* requireCapability(callerScope);
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
         // The task's child runs as an ordinary thread there; this thread keeps the task.
-        const { taskId } = yield* remoteDelegation.delegate(
-          scope,
-          {
-            ...input,
-            ...(title === undefined ? {} : { title }),
-            target: { ...input.target, environmentId },
-          },
-          selectionToInherit,
-        );
+        const { taskId } = yield* remoteDelegation.delegate(scope, {
+          ...input,
+          ...(title === undefined ? {} : { title }),
+          target: { ...input.target, environmentId },
+        });
         return yield* input.mode === "wait"
           ? awaitTask(scope, taskId, taskId, input.timeoutMs)
           : readTask(scope, taskId, false, true);

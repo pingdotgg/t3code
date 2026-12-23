@@ -547,38 +547,31 @@ export function createModelSelection(
   return selections.length > 0 ? { ...base, options: selections } : base;
 }
 
-function turnsOnUltracode(selection: ModelSelection): boolean {
-  return (
-    (getRawSelectionValueById(selection.options, "ultracode") ??
-      getRawSelectionValueById(selection.options, "effort") === "ultracode") === true
-  );
+/** Ultracode is opted into per thread, so options kept for other threads leave it out. */
+export function withoutUltracode<
+  Options extends ReadonlyArray<ProviderOptionSelection> | undefined,
+>(options: Options): Options | Array<ProviderOptionSelection> {
+  const legacy = getRawSelectionValueById(options, "effort") === "ultracode";
+  if ((getRawSelectionValueById(options, "ultracode") ?? legacy) !== true) return options;
+  return (options ?? [])
+    .filter(({ id }) => id !== "ultracode")
+    .map((option) =>
+      legacy && option.id === "effort" ? { id: "effort", value: "xhigh" } : option,
+    );
 }
 
-// Ultracode is opted into per thread. A selection seeding another thread keeps it only when
-// `chosen`, such as the person's saved default, turns it on for the same model.
+/** What one thread's selection seeds another with: Ultracode only if `chosen` has it on for that model. */
 export function inheritedModelSelection(
   selection: ModelSelection,
   chosen?: ModelSelection | null,
 ): ModelSelection {
-  if (
-    !turnsOnUltracode(selection) ||
+  const options = withoutUltracode(selection.options);
+  return options === selection.options ||
     (chosen?.instanceId === selection.instanceId &&
       chosen.model === selection.model &&
-      turnsOnUltracode(chosen))
-  ) {
-    return selection;
-  }
-  return createModelSelection(
-    selection.instanceId,
-    selection.model,
-    selection.options
-      ?.filter(({ id }) => id !== "ultracode")
-      .map((option) =>
-        option.id === "effort" && option.value === "ultracode"
-          ? { id: "effort", value: "xhigh" }
-          : option,
-      ),
-  );
+      withoutUltracode(chosen.options) !== chosen.options)
+    ? selection
+    : createModelSelection(selection.instanceId, selection.model, options);
 }
 
 // A queued turn keeps its other explicit choices even if the catalog changed while offline.

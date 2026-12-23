@@ -1,5 +1,5 @@
-import type { ModelSelection, ProviderOptionSelection } from "@t3tools/contracts";
-import { inheritedModelSelection } from "@t3tools/shared/model";
+import type { ProviderOptionSelection } from "@t3tools/contracts";
+import { withoutUltracode } from "@t3tools/shared/model";
 import { appAtomRegistry } from "./atom-registry";
 import {
   modelOptionMemoryAtom,
@@ -36,8 +36,9 @@ function lookupModelOptionsInState(
 export function rememberModelOptions(
   instanceId: string,
   model: string,
-  options: ReadonlyArray<ProviderOptionSelection>,
+  picked: ReadonlyArray<ProviderOptionSelection>,
 ): void {
+  const options = withoutUltracode(picked);
   if (options.length === 0) {
     return;
   }
@@ -60,12 +61,18 @@ function rememberedModelOptions(
   );
 }
 
-export function withRememberedModelOptions(selection: ModelSelection): ModelSelection {
-  const saved = rememberedModelOptions(selection.instanceId, selection.model);
-  const remembered =
-    saved && (inheritedModelSelection({ ...selection, options: saved }, selection).options ?? []);
+export function withRememberedModelOptions<
+  T extends {
+    readonly instanceId: string;
+    readonly model: string;
+    readonly options?: ReadonlyArray<ProviderOptionSelection>;
+  },
+>(selection: T): T {
+  const remembered = rememberedModelOptions(selection.instanceId, selection.model);
   if (
     remembered === undefined ||
+    // Only a saved default brings Ultracode here, and it wins over the memory.
+    withoutUltracode(selection.options) !== selection.options ||
     JSON.stringify(remembered) === JSON.stringify(selection.options ?? [])
   ) {
     return selection;
