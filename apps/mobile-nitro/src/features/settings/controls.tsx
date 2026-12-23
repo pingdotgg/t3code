@@ -325,7 +325,7 @@ export function FieldRow(props: {
   readonly defaultValue: string;
   readonly multiline?: boolean;
   readonly disabled?: boolean;
-  /** For names, paths and addresses: undoes the keyboard's smart punctuation. */
+  /** For names, paths and addresses: the keyboard leaves the text as typed. */
   readonly verbatim?: boolean;
   /** Masks the text, with an eye to show it. */
   readonly secret?: boolean;
@@ -368,6 +368,7 @@ export function FieldRow(props: {
         defaultValue={props.defaultValue}
         placeholder={placeholder}
         multiline={multiline}
+        verbatim={props.verbatim}
         onTextChanged={(change) => props.onChange(change.text)}
         {...(disabled || props.verbatim === true
           ? {
