@@ -159,16 +159,30 @@ export function evaluatePullRequestWatch(
   let unread = false;
   const checks: PullRequestCheck[] = [];
   const commandHolds = new Set<string>();
+  const linkedHolds: Array<readonly [index: number, check: PullRequestCheck]> = [];
   for (const check of detail.checks) {
     if (check.placeholder === true) {
       unread = true;
     } else if (awaitsCommand(check)) {
+      if (workflowRunOf(check.url) !== null) linkedHolds.push([checks.length, check]);
       // It waits on a person like a run awaiting approval. A required one cannot pass before the
       // command, so the required checks pass without it.
       checks.push({ ...check, status: "action-required", required: false });
       commandHolds.add(approvalKey(check));
     } else {
       checks.push(check);
+    }
+  }
+  if (linkedHolds.length > 0) {
+    // The workflow run that posted a status can still start jobs, some of them required. Until it
+    // has finished, the status stays pending CI.
+    const running = new Set(
+      checks.filter((check) => check.status === "pending").map((check) => workflowRunOf(check.url)),
+    );
+    for (const [index, check] of linkedHolds) {
+      if (!running.has(workflowRunOf(check.url))) continue;
+      checks[index] = check;
+      commandHolds.delete(approvalKey(check));
     }
   }
   const failed = checks.filter(isFailedCheck);
@@ -244,27 +258,14 @@ export function evaluatePullRequestWatch(
   const apart = checks
     .filter((check) => required.length === 0 || (check.required !== true && isRunJob(check)))
     .map(approvalKey);
-  // A status once held for a command and now running is ordinary CI: only a required one gates.
-  // A workflow approved since then still gates, because its jobs may be required. Only a commit
-  // status has a description while pending, and it has no jobs.
-  const runsOptional = (name: string) =>
-    required.length > 0 &&
-    checks.some(
-      (check) =>
-        check.name === name &&
-        check.status === "pending" &&
-        check.required !== true &&
-        check.description !== null &&
-        workflowRunOf(check.url) === null,
-    );
+  // A told command hold that has started running is ordinary CI: `gate` waits for a required one,
+  // whatever its description says by then.
+  for (const key of headMoved ? [] : (watch.commandHolds ?? [])) {
+    if (awaitingApproval.includes(key)) commandHolds.add(key);
+  }
   const passedNow =
     gate.length > 0 &&
-    awaitingApproval.every(
-      (key) =>
-        apart.includes(key) ||
-        commandHolds.has(key) ||
-        (workflowRunOf(key) === null && runsOptional(key)),
-    ) &&
+    awaitingApproval.every((key) => apart.includes(key) || commandHolds.has(key)) &&
     gate.every((check) => check.status !== "pending" && !isFailedCheck(check));
   if (checks.length > 0 && !(unread && passedNow)) {
     const gateNames = gate.map((check) => check.name);
@@ -421,6 +422,7 @@ export function evaluatePullRequestWatch(
       passedChecks,
       owedChecks,
       awaitingApproval,
+      ...(commandHolds.size > 0 && { commandHolds: [...commandHolds] }),
       remarksThrough,
       remarkIds,
       conflicting,

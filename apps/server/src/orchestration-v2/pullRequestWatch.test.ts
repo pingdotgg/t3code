@@ -545,6 +545,15 @@ describe("evaluatePullRequestWatch", () => {
     const passed = evaluatePullRequestWatch(applying.next, green, noRemarks);
     assert.deepEqual(passed.changes, [{ kind: "checks-passed", count: 1, required: true }]);
     assert.isTrue(passed.next.checksPending);
+    // The running status need not say anything.
+    assert.deepEqual(
+      evaluatePullRequestWatch(
+        applying.next,
+        detail({ checks: [lint("success"), check("atlantis/apply", "pending")] }),
+        noRemarks,
+      ).changes,
+      passed.changes,
+    );
     assert.deepEqual(evaluatePullRequestWatch(passed.next, green, noRemarks).changes, []);
     assert.deepEqual(
       evaluatePullRequestWatch(
@@ -554,6 +563,49 @@ describe("evaluatePullRequestWatch", () => {
       ).changes,
       [{ kind: "checks-passed", count: 2, required: false }],
     );
+  });
+
+  it("keeps a held status pending while the workflow run that posted it is unfinished", () => {
+    const lint = (status: PullRequestCheck["status"]) => ({
+      ...check("lint", status),
+      required: true,
+    });
+    const apply: PullRequestCheck = {
+      ...check("apply", "pending"),
+      required: true,
+      description: "Comment /approve",
+      url: `${run(202)}/job/1`,
+    };
+    // Run 202 is queued without jobs, so the host lists it under the workflow's name.
+    const queued = { ...check("CI", "pending"), url: run(202) };
+    const started = evaluatePullRequestWatch(
+      watch(),
+      detail({ checks: [lint("pending"), apply, queued] }),
+      noRemarks,
+    );
+    const waiting = evaluatePullRequestWatch(
+      started.next,
+      detail({ checks: [lint("success"), apply, queued] }),
+      noRemarks,
+    );
+    assert.deepEqual([started.changes, waiting.changes], [[], []]);
+    assert.isTrue(waiting.next.checksPending);
+    const finished = evaluatePullRequestWatch(
+      waiting.next,
+      detail({
+        checks: [
+          lint("success"),
+          apply,
+          { ...check("build", "success"), url: `${run(202)}/job/2` },
+        ],
+      }),
+      noRemarks,
+    );
+    assert.deepEqual(
+      finished.changes.map((change) => change.kind),
+      ["checks-passed", "checks-awaiting-approval"],
+    );
+    assert.isFalse(finished.next.checksPending);
   });
 
   it.each([
