@@ -1146,7 +1146,6 @@ const make = Effect.gen(function* () {
         if (placed === null) return null;
         const { environmentId, projectId } = placed;
         const { modelSelection, ...request } = input;
-        const launchedBefore = placed.launching;
         placed.launching = true;
         return yield* forwarding
           .call(scope, ProjectToolkit.tools.t3_thread_launch, environmentId, {
@@ -1166,9 +1165,15 @@ const make = Effect.gen(function* () {
               placed.launching = false;
               return placed.release;
             }),
-            Effect.catchIf(
-              (error) => !launchedBefore && !mayHaveLaunched(error),
+            Effect.catch(
               Effect.fnUntraced(function* (error) {
+                // From the first request that may have arrived, the thread can be there.
+                if (known !== undefined || mayHaveLaunched(error)) {
+                  return yield* new OrchestratorMcpFailure({
+                    code: error.code,
+                    message: `${error.message} Auto picked environment ${environmentId} for this thread: pass that environmentId to look for it there.`,
+                  });
+                }
                 yield* Effect.logWarning(
                   "A thread starts here: the least busy machine did not take it",
                   { environmentId, reason: error.message },

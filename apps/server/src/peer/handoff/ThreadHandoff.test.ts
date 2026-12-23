@@ -3381,15 +3381,21 @@ it.effect("Auto starts an agent's thread on the idle box, once for a repeated re
         );
 
       expect(yield* launch(`Fix ${laptopRepo}/app.ts.`, "names-a-file-here")).toBeNull();
-      expect(yield* Effect.flip(launch("Fix the flake.", "fix"))).toMatchObject({
-        code: "orchestration_error",
-      });
+      expect((yield* Effect.flip(launch("Fix the flake.", "fix"))).message).toContain(
+        `environment ${box.environmentId}`,
+      );
       const started = yield* launch("Fix the flake.", "fix");
       expect(started).toMatchObject({ environmentId: box.environmentId, projectId: "project:box" });
       const { threads } = yield* b.orchestrator.getShellSnapshot();
       expect(threads.map(({ id, title }) => ({ id, title }))).toEqual([
         { id: started!.threadId, title: "Fix the flake" },
       ]);
+
+      // The agent lost that answer and asks again while the box is out of reach.
+      yield* a.links.unlink(box.environmentId);
+      expect((yield* Effect.flip(launch("Fix the flake.", "fix"))).message).toContain(
+        `environment ${box.environmentId}`,
+      );
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );

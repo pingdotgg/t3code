@@ -1103,12 +1103,15 @@ it.effect("a project read reports the automatic pull that Settings applies", () 
 it.effect("an agent's thread goes where Auto puts it, unless only this machine will do", () =>
   Effect.gen(function* () {
     const box = EnvironmentId.make("box");
+    const fileSystem = yield* FileSystem.FileSystem;
+    const workspaceRoot = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-auto-launch-" });
     const callerThread = liveThreadShell(ThreadId.make("thread:caller"));
     const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
     const placed: Array<string> = [];
-    const { projectId, call } = yield* clientLaunchHarness({
+    const { projectId, built, call } = yield* clientLaunchHarness({
       runtimeModeCeiling: "full-access",
       launched,
+      workspaceRoot,
       callerThread,
       launchOnLeastBusy: (_scope, launch) => {
         placed.push(launch.message);
@@ -1122,6 +1125,10 @@ it.effect("an agent's thread goes where Auto puts it, unless only this machine w
         });
       },
     });
+    const git = yield* GitVcsDriver.GitVcsDriver.pipe(Effect.provideContext(built));
+    for (const args of [["init"], ["remote", "add", "origin", "git@github.com:me/app.git"]]) {
+      yield* git.execute({ operation: "test.setupRepo", cwd: workspaceRoot, args });
+    }
     const fromRemote = {
       type: "worktree",
       baseRef: GitRefName.make("origin/main"),
@@ -1146,12 +1153,16 @@ it.effect("an agent's thread goes where Auto puts it, unless only this machine w
     yield* launch("local base", {
       workspaceStrategy: { ...fromRemote, startFromOrigin: false },
     });
+    yield* launch("local commit", {
+      workspaceStrategy: { ...fromRemote, baseRef: GitRefName.make("HEAD~1") },
+    });
     yield* launch("project checkout", { workspaceStrategy: { type: "root" } });
     expect(launched.map((input) => input.initialMessage?.text)).toEqual([
       "named here",
       "local base",
+      "local commit",
       "project checkout",
     ]);
     expect(placed).toEqual(["independent"]);
-  }).pipe(Effect.scoped),
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

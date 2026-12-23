@@ -753,10 +753,9 @@ const launchesThread = McpToolAccess.startsThreads(
         scope.thread !== undefined &&
         linkOrigin === undefined &&
         !(yield* McpToolAccess.NamesThisEnvironment) &&
-        // Only a base that every machine gets from the same remote is the same one there.
+        project !== undefined &&
         strategy?.type === "worktree" &&
         strategy.startFromOrigin === true &&
-        strategy.baseRef !== "HEAD" &&
         strategy.repositories === undefined &&
         input.message?.trim() &&
         attachments.length === 0 &&
@@ -766,19 +765,35 @@ const launchesThread = McpToolAccess.startsThreads(
           Effect.flatMap((launches) => launches.isSingleRepository(projectId)),
         ))
       ) {
-        const placed = yield* placing.value.launchOnLeastBusy(
-          { ...scope, thread: scope.thread },
-          {
-            ...input,
-            projectId,
-            message: input.message,
-            workspaceStrategy: strategy,
-            modelSelection,
-            placementProfile: placementProfileId ?? undefined,
-            runtimeMode: startedRuntimeMode,
-            interactionMode,
-          },
+        // Only a remote's branch is the same base on every machine.
+        const base = yield* GitVcsDriver.GitVcsDriver.pipe(
+          Effect.flatMap((git) =>
+            git.resolveWorktreeBaseRemote({
+              cwd: project.workspaceRoot,
+              refName: strategy.baseRef,
+            }),
+          ),
+          Effect.orElseSucceed(() => null),
         );
+        const placed =
+          base === null
+            ? null
+            : yield* placing.value.launchOnLeastBusy(
+                { ...scope, thread: scope.thread },
+                {
+                  ...input,
+                  projectId,
+                  message: input.message,
+                  workspaceStrategy: {
+                    ...strategy,
+                    baseRef: GitRefName.make(`${base.remoteName}/${base.branchName}`),
+                  },
+                  modelSelection,
+                  placementProfile: placementProfileId ?? undefined,
+                  runtimeMode: startedRuntimeMode,
+                  interactionMode,
+                },
+              );
         if (placed !== null) return yield* recordLaunchThere(input, placed.environmentId, placed);
       }
       const launchedFrom = McpInvocationContext.callerThread(scope);
