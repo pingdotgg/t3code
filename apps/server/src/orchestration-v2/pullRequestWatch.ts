@@ -59,6 +59,19 @@ const approvalKey = (check: PullRequestCheck) => {
   return isRunJob(check) ? `${run} ${check.name}` : `${run}/`;
 };
 
+// Hosts report a status a bot holds until someone comments a command as pending, like a running
+// build. Only its description tells them apart: it names the command, or is Atlantis' apply tally.
+const COMMAND_HOLD = /\b(?:comments?|run)[\s:"'`]+[@/][\w-]+(?![\w/-])|^\d+\/\d+ projects applied/i;
+// Queued or running CI names commands too (how to follow, retry or cancel it) and must stay pending.
+const STILL_WORKING =
+  /\b(?:queu\w+|scheduled|triggered|start(?:ed|ing)|running|building|testing|deploying|planning|applying|in progress|runners?|agents?|workers?)\b|\b(?:if|when|on|in case)\b.*\bfail|\b(?:to (?:retry|re-?run|re-?test|cancel|abort|stop|skip)|for (?:updates|status|details|logs|help))\b/i;
+const awaitsCommand = (check: PullRequestCheck) => {
+  if (check.status !== "pending" || check.description === null) return false;
+  // Some hosts put a whole summary there, whose later lines can hold usage tips.
+  const line = check.description.slice(0, 300).split("\n", 1)[0]!;
+  return COMMAND_HOLD.test(line) && !STILL_WORKING.test(line);
+};
+
 const runningReview = Schema.Struct({
   status: Schema.Literal("running"),
   has_any_findings: Schema.NullOr(Schema.Literal(false)),
@@ -135,8 +148,21 @@ export function evaluatePullRequestWatch(
   // below runs.
   let checksPending = headMoved ? false : (watch.checksPending ?? watch.checksAwaitedSince != null);
   // An unavailable approval read cannot establish success or that no checks exist.
-  const unread = detail.checks.some((check) => check.placeholder === true);
-  const checks = detail.checks.filter((check) => check.placeholder !== true);
+  let unread = false;
+  const checks: PullRequestCheck[] = [];
+  const commandHolds: string[] = [];
+  for (const check of detail.checks) {
+    if (check.placeholder === true) {
+      unread = true;
+    } else if (awaitsCommand(check)) {
+      // It waits on a person like a run awaiting approval. A required one cannot pass before the
+      // command, so the required checks pass without it.
+      checks.push({ ...check, status: "action-required", required: false });
+      commandHolds.push(approvalKey(check));
+    } else {
+      checks.push(check);
+    }
+  }
   const failed = checks.filter(isFailedCheck);
   const held = checks.filter((check) => check.status === "action-required");
   const unfinished = checks.filter((check) => check.status === "pending" || held.includes(check));
@@ -212,7 +238,7 @@ export function evaluatePullRequestWatch(
     .map(approvalKey);
   const passedNow =
     gate.length > 0 &&
-    awaitingApproval.every((key) => apart.includes(key)) &&
+    awaitingApproval.every((key) => apart.includes(key) || commandHolds.includes(key)) &&
     gate.every((check) => check.status !== "pending" && !isFailedCheck(check));
   if (checks.length > 0 && !(unread && passedNow)) {
     const gateNames = gate.map((check) => check.name);
