@@ -31,6 +31,7 @@ import {
   type PromptEditorEvent,
 } from "../src/components/composer/promptEditor/PromptEditor.ts";
 import { PreviewComposerInbox } from "../src/components/preview/PreviewComposerInbox.ts";
+import { terminalContextRecord } from "../src/components/terminal/terminalContext.ts";
 import { THREAD_DRAG_TYPE } from "../src/components/sidebar/SidebarRows.ts";
 import * as ComposerApi from "../src/services/ComposerApi.ts";
 import { Toast } from "../src/ui/index.ts";
@@ -699,6 +700,41 @@ it.effect(
       yield* play.click(HtmlLocator.role("button", { name: "Submit" }));
       assert.deepStrictEqual(answerFiles(play), ["one.png"]);
     }).pipe(Effect.provide(laptopHolding({ one: ONE_PIXEL_PNG }))),
+);
+
+it.effect(
+  "a terminal chip pasted into an answer reaches the agent with its text, as apps/web (#63149)",
+  () =>
+    Effect.gen(function* () {
+      const record = terminalContextRecord({
+        id: "terminal-1",
+        terminalId: "term-1",
+        terminalLabel: "Terminal 1",
+        lineStart: 5,
+        lineEnd: 6,
+        text: "npm test failed\nAssertionError: expected false to be true",
+      });
+      const play = yield* HtmlPlay.make(HostedComposer, askedProps);
+      yield* play.mounted(MountPromptEditor, {
+        _tag: "PastedContext",
+        text: `See ${formatComposerContextReference(record)}`,
+        context: {
+          version: 1,
+          source: { environmentId: PRIMARY_ENVIRONMENT_ID },
+          records: [record],
+        },
+        selection: { start: 0, end: 0 },
+      });
+      yield* play.keydown(HtmlLocator.label("Message"), "Enter", { code: "Enter" });
+      yield* play.mounted(MountPromptEditor, submitRequested(1, yield* editorValue));
+      yield* play.click(option("unit"));
+      yield* play.click(HtmlLocator.role("button", { name: "Submit" }));
+      const [answered] = answeredQuestions(play);
+      assert.include(
+        String(answered?.answers.db),
+        "5 | npm test failed\n6 | AssertionError: expected false to be true",
+      );
+    }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect(

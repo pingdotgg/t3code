@@ -10,6 +10,7 @@ import {
   type ComposerContextRecord,
   type PreviewAnnotationContextRecord,
   type ReviewCommentContextRecord,
+  type TerminalContextRecord,
   type ThreadContextRecord,
 } from "@t3tools/contracts";
 import {
@@ -203,7 +204,7 @@ export function withdrawDisplacedAnswer(
 
 /**
  * apps/web's projectPendingUserInputAnswer: answers carry text, so a thread chip goes as a link
- * to the thread, and a diff comment or preview annotation chip with its own text.
+ * to the thread, and a diff comment, preview annotation or terminal chip with its own text.
  */
 export function projectQuestionAnswers(
   answers: QuestionAnswers,
@@ -217,10 +218,12 @@ export function projectQuestionAnswers(
         ): record is
           | ThreadContextRecord
           | ReviewCommentContextRecord
-          | PreviewAnnotationContextRecord =>
+          | PreviewAnnotationContextRecord
+          | TerminalContextRecord =>
           record.kind === "thread" ||
           record.kind === "review-comment" ||
-          record.kind === "preview-annotation",
+          record.kind === "preview-annotation" ||
+          record.kind === "terminal",
       )
       .map((record) => [record.contextId, record] as const),
   );
