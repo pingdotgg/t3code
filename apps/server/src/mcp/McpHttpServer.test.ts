@@ -601,32 +601,16 @@ it.effect("decodes a JSON-stringified delegate target as the same object", () =>
 });
 
 it.effect.each([
-  {
-    name: "misspelled model",
-    target: { providerInstanceId: "antigravity", modelName: "claude-opus-5-5" },
-    unknownKey: "modelName",
-  },
-  {
-    name: "garbled model",
-    target: { providerInstanceId: "antigravity", "model усилия": "x" },
-    unknownKey: "model усилия",
-  },
-  {
-    name: "misspelled provider",
-    target: { providerInstance: "antigravity", model: "gemini-4-neon" },
-    unknownKey: "providerInstance",
-  },
-  {
-    name: "JSON text",
-    target: JSON.stringify({ providerInstanceId: "antigravity", modelName: "claude-opus-5-5" }),
-    unknownKey: "modelName",
-  },
-])("rejects unknown delegate target keys: $name", ({ target, unknownKey }) => {
+  { name: "object", encode: (target: unknown) => target },
+  { name: "JSON text", encode: (target: unknown) => JSON.stringify(target) },
+])("rejects unknown delegate target keys: $name", ({ encode }) => {
   const calls: Array<unknown> = [];
   return Effect.gen(function* () {
+    const target = encode({ providerInstanceId: "antigravity", modelName: "claude-opus-5-5" });
     const error = yield* Effect.flip(callTool("delegate_task", { task: "Inspect", target }));
     expect(error).toBeInstanceOf(McpSchema.InvalidParams);
-    expect(error.message).toContain(`Unknown argument "${unknownKey}"`);
+    expect(error.message).toContain('Unknown argument "target.modelName"');
+    expect(error.message).toContain("target.model,");
     expect(calls).toEqual([]);
   }).pipe(Effect.provide(layerRecordingTools(calls)));
 });

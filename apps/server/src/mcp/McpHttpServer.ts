@@ -716,51 +716,39 @@ const unknownArgumentsMessage = (unknown: ReadonlyArray<string>, acceptedText: s
   return `Unknown argument${unknown.length === 1 ? "" : "s"} ${named.join(", ")}${more}. Accepted arguments: ${acceptedText}.`;
 };
 
+const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+
 /**
- * Rejects top-level arguments the advertised schema does not list, naming them. Nested objects stay lenient:
- * the advertised schema merges tagged unions, so strict decoding would reject keys agents were shown.
+ * Rejects top-level arguments the advertised schema does not list, naming them, and the same inside
+ * `delegate_task`'s `target`, where a dropped key runs the task on another model. Other nested objects stay
+ * lenient: the advertised schema merges tagged unions, so strict decoding would reject keys agents were shown.
  */
 const advertisedArgumentsOnly = (tool: Tool.Any) => {
   const { properties } = advertisedJsonSchema(tool);
   const accepted = new Set(Predicate.isObject(properties) ? Object.keys(properties) : []);
   const acceptedText = [...accepted].join(", ") || "none";
-  const targetSchema = Predicate.isObject(properties) ? properties.target : undefined;
-  const targetProperties =
+  const targetSchema =
+    tool.name === "delegate_task" && Predicate.isObject(properties) ? properties.target : undefined;
+  const acceptedTarget =
     Predicate.isObject(targetSchema) && Predicate.isObject(targetSchema.properties)
-      ? targetSchema.properties
+      ? new Set(Object.keys(targetSchema.properties).map((key) => `target.${key}`))
       : undefined;
-  const acceptedTarget = targetProperties
-    ? new Set(Object.keys(targetProperties))
-    : undefined;
-  const acceptedTargetText = acceptedTarget
-    ? [...acceptedTarget].join(", ") || "none"
-    : undefined;
   return Schema.Record(Schema.String, Schema.Unknown).check(
     Schema.makeFilter((input) => {
       const unknown = Object.keys(input).filter((key) => !accepted.has(key));
       if (unknown.length > 0) return unknownArgumentsMessage(unknown, acceptedText);
-      if (
-        acceptedTarget &&
-        acceptedTargetText &&
-        "target" in input &&
-        input.target !== undefined
-      ) {
-        let target: unknown = input.target;
-        if (typeof target === "string") {
-          try {
-            target = JSON.parse(target);
-          } catch {
-            return undefined;
-          }
-        }
-        if (Predicate.isObject(target) && !Array.isArray(target)) {
-          const unknownTarget = Object.keys(target).filter((key) => !acceptedTarget.has(key));
-          if (unknownTarget.length > 0) {
-            return unknownArgumentsMessage(unknownTarget, acceptedTargetText);
-          }
-        }
-      }
-      return undefined;
+      if (acceptedTarget === undefined) return undefined;
+      const target =
+        typeof input.target === "string"
+          ? Option.getOrUndefined(decodeJsonText(input.target))
+          : input.target;
+      if (!Predicate.isObject(target)) return undefined;
+      const unknownTarget = Object.keys(target)
+        .map((key) => `target.${key}`)
+        .filter((key) => !acceptedTarget.has(key));
+      return unknownTarget.length === 0
+        ? undefined
+        : unknownArgumentsMessage(unknownTarget, [...acceptedTarget].join(", "));
     }),
   );
 };
