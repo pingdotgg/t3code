@@ -345,13 +345,27 @@ describe("server browser element refs", () => {
     const absent = await failure(".definitely-no-such-t3-target");
     expect(absent.tag).toBe("PreviewAutomationTimeoutError");
     expect(absent.message).toBe(
-      'The click may have happened and removed its target or navigated; check the page before retrying. No element matches ".definitely-no-such-t3-target" after the timeout; take a fresh snapshot and use its locator.',
+      "Click dispatch is unknown. Check the page before retrying. No elements matched after the timeout. Take a fresh snapshot and use its locator. Playwright was waiting for the locator to match.",
     );
     expect(absent.cause).toMatchObject({ name: "TimeoutError" });
     const hidden = await failure("button");
     expect(hidden.tag).toBe("PreviewAutomationTimeoutError");
     expect(hidden.message).toBe(
-      'The click may have happened; check the page before retrying. "button" still matches an element after the timeout. Playwright last saw: element is not visible.',
+      "Click dispatch is unknown. Check the page before retrying. After the timeout, 1 element matched. Playwright last saw: element is not visible.",
+    );
+  });
+
+  it("says why a hover timed out, without repeating page markup", async () => {
+    await page.setContent(
+      `<button style="position:absolute;left:0;top:0">private label</button>
+       <div id="cover" style="position:absolute;inset:0"></div>`,
+    );
+    const failure = await ServerBrowserPage.hover(page, {
+      selector: "button",
+      timeoutMs: 500,
+    }).then(() => expect.unreachable(), ServerBrowserPage.toOperationError);
+    expect(failure.message).toBe(
+      "After the timeout, 1 element matched. Playwright last saw: another element intercepts pointer events.",
     );
   });
 
