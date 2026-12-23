@@ -15,6 +15,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { useClientSettings } from "~/hooks/useSettings";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { FileSurfaceFailure, FileSurfaceLoading, FileSurfaceNotice } from "./fileSurfaceChrome";
 import {
   LARGE_TEXT_MAX_BYTES,
@@ -87,6 +88,8 @@ export default function LargeTextViewer(props: {
   readonly sizeBytes?: number;
   readonly isLocalFile?: boolean;
   readonly onRetry?: () => void;
+  readonly onLoad?: () => void;
+  readonly onDownloadError?: () => void;
   readonly copyContents?: RefObject<(() => Promise<string>) | null>;
   readonly delimiter: "," | "\t" | null;
   readonly revealLine?: number | null;
@@ -95,10 +98,13 @@ export default function LargeTextViewer(props: {
   readonly wordWrap?: boolean;
 }) {
   const gt = useGT();
+  const view = useOwnerWindow();
   const locale = useFormattingLocale();
   const countFormat = new Intl.NumberFormat(locale);
   const messages = useMessages();
   const readMessages = useEffectEvent(() => messages);
+  const handleLoad = useEffectEvent(() => props.onLoad?.());
+  const handleDownloadError = useEffectEvent(() => props.onDownloadError?.());
   const [initial] = useState(() => {
     const cached = props.src === undefined ? undefined : recentFirstScreens.get(props.src);
     return cached ? firstScreenState(cached.text, props.delimiter, cached.complete) : null;
@@ -156,10 +162,18 @@ export default function LargeTextViewer(props: {
           copyPending.current?.reject(new Error(previewFailureText(result, readMessages())));
           copyPending.current = null;
           if (result.operation !== "copy") setError(result);
+          if (
+            result.operation === "open" &&
+            (result.code === undefined ||
+              result.code === "document-unavailable" ||
+              result.code === "text-download-incomplete")
+          )
+            handleDownloadError();
         } else if (result.type === "meta") {
           indexed = true;
           if (result.complete && !workerReady.current) {
             workerReady.current = true;
+            handleLoad();
             if (copyPending.current?.waitingForIndex) engine.postMessage({ type: "copy" }, []);
           }
           if (prefetched) {
@@ -327,12 +341,12 @@ export default function LargeTextViewer(props: {
     session.writing = true;
     try {
       const text = readContents(true);
-      if (navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
+      if (view.navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
         // Start the write within the copy gesture while the worker reads the full file.
         const data = text.then((value) => new Blob([value], { type: "text/plain" }));
         void data.catch(() => undefined);
         try {
-          await navigator.clipboard.write([new ClipboardItem({ "text/plain": data })]);
+          await view.navigator.clipboard.write([new ClipboardItem({ "text/plain": data })]);
           session.writing = false;
           return;
         } catch {
