@@ -2372,6 +2372,21 @@ it.effect("starts snippets a few words before the match so one line shows it", (
   }),
 );
 
+it.effect("drops inline HTML from snippets but keeps text that only looks like it", () =>
+  Effect.sync(() => {
+    for (const [text, shown] of [
+      ["needle <kbd>Ctrl</kbd>+<b>C</b>", "needle Ctrl+C"],
+      ["needle one<br>two", "needle one two"],
+      ["needle 10<sup>9</sup> bytes", "needle 10⁹ bytes"],
+      ["needle <!-- hidden --> shown", "needle shown"],
+      ["needle Array<Table> and Vec<b>", "needle Array<Table> and Vec<b>"],
+      ["needle `<b>literal</b>`", "needle <b>literal</b>"],
+    ] as const) {
+      assert.equal(ThreadSearch.buildSearchSnippet(text, 0), shown, text);
+    }
+  }),
+);
+
 it.effect("searches on the reader worker while the writer is busy", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;

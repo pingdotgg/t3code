@@ -574,6 +574,10 @@
       "types": "./src/markdownChunks.ts",
       "import": "./src/markdownChunks.ts"
     },
+    "./scriptNumber": {
+      "types": "./src/scriptNumber.ts",
+      "import": "./src/scriptNumber.ts"
+    },
     "./markdownHast": {
       "types": "./src/markdownHast.ts",
       "import": "./src/markdownHast.ts"
