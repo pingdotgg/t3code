@@ -22,6 +22,16 @@ describe("fileBreadcrumbs", () => {
   });
 });
 
+describe("literal tilde project folders", () => {
+  it("keeps breadcrumb labels plain and project navigation workspace-relative", () => {
+    expect(fileBreadcrumbs("project", "./~/notes.txt")).toEqual([
+      { label: "project", path: "", kind: "project" },
+      { label: "~", path: "~", kind: "directory" },
+      { label: "notes.txt", path: "./~/notes.txt", kind: "file" },
+    ]);
+  });
+});
+
 describe("fileBreadcrumbChildren", () => {
   const entries = [
     { path: "README.md", kind: "file" as const },

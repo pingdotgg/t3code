@@ -90,3 +90,34 @@ it.effect("reads the default-branch template whatever branch the pull request ta
     }),
   ),
 );
+
+it.effect.each([
+  [
+    "falls back to a non-empty .txt template in the same directory",
+    [
+      [".azuredevops/pull_request_template.md", "   \n\t\n"],
+      [".azuredevops/pull_request_template.txt", "Fallback text template"],
+    ],
+    Option.some("Fallback text template"),
+  ],
+  [
+    "falls back to a lower-priority directory when higher-priority templates are empty",
+    [
+      [".azuredevops/pull_request_template.md", "   \n"],
+      ["docs/pull_request_template.md", "Docs template"],
+    ],
+    Option.some("Docs template"),
+  ],
+] as const)("%s", ([, files, expected]) =>
+  withRepository(({ git, write, commit, readTemplate }) =>
+    Effect.gen(function* () {
+      for (const [path, contents] of files) {
+        yield* write(path, contents);
+      }
+      yield* commit;
+      yield* publishMain(git);
+
+      assert.deepStrictEqual(yield* readTemplate(), expected);
+    }),
+  ),
+);
