@@ -114,6 +114,9 @@ export declare class T3Platform extends HybridObject {
   /** The bytes of the cache file at `path`. Off the main thread. */
   readCacheFileBytes(path: string): Promise<ArrayBuffer>;
 
+  /** The file URL of the cache file at `path`, or `undefined` when it is missing or empty. */
+  cacheFileUrl(path: string): Promise<string | undefined>;
+
   /** Copy a cached file for preview and return its file URL. Remove the copy on dismissal. */
   copyCacheFile(path: string, destination: string): Promise<string>;
 

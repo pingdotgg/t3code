@@ -95,6 +95,19 @@ export function useImageAssetUrlState(
   return useShownAssetUrl(environmentId, resource).state;
 }
 
+/** The asset as last signed, without asking the server. */
+export function signedAsset(environmentId: EnvironmentId, resource: AssetResource) {
+  const connection = appAtomRegistry.get(
+    environmentSession.preparedConnectionValueAtom(environmentId),
+  );
+  if (connection._tag === "None") return null;
+  const state = assetUrlStateFromResult(
+    appAtomRegistry.get(assetEnvironment.createUrl({ environmentId, input: { resource } })),
+    connection.value.httpBaseUrl,
+  );
+  return state._tag === "Success" ? state : null;
+}
+
 /**
  * `useAssetUrlState` outside React: `onChange` gets each state until the returned stop runs, so a
  * URL refused while offline arrives once the host reconnects.
@@ -153,11 +166,11 @@ export function useNewSession(environmentId: EnvironmentId, onSession: () => voi
   useAtomSubscribe(sessionGeneration, onSession);
 }
 
-/** Mints `resource`'s URL again, as apps/mobile's refreshAssetUrl; null when it cannot. */
-export async function refreshAssetUrl(
+/** Mints `resource`'s URL again; null when it cannot. */
+export async function refreshAssetUrlSuccess(
   environmentId: EnvironmentId,
   resource: AssetResource,
-): Promise<string | null> {
+) {
   const connectionAtom = environmentSession.preparedConnectionValueAtom(environmentId);
   if (appAtomRegistry.get(connectionAtom)._tag === "None") return null;
   const atom = assetEnvironment.createUrl({ environmentId, input: { resource } });
@@ -166,9 +179,13 @@ export async function refreshAssetUrl(
     refresh: true,
     reportFailure: false,
   });
-  if (result._tag === "Failure") return null;
-  const connection = appAtomRegistry.get(connectionAtom);
-  if (connection._tag === "None") return null;
-  const state = assetUrlStateFromResult(result, connection.value.httpBaseUrl);
-  return state._tag === "Success" ? state.url : null;
+  return result._tag === "Failure" ? null : signedAsset(environmentId, resource);
+}
+
+/** {@link refreshAssetUrlSuccess}'s URL, as apps/mobile's refreshAssetUrl. */
+export async function refreshAssetUrl(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+): Promise<string | null> {
+  return (await refreshAssetUrlSuccess(environmentId, resource))?.url ?? null;
 }

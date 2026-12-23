@@ -11,7 +11,8 @@ import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { platformFetch } from "../../platform/globals.ts";
 import { openUrl, randomUUID, t3Platform } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrl } from "../../state/assets.ts";
+import { signedAsset, useAssetUrl } from "../../state/assets.ts";
+import { storedImageFile } from "../../ui/assetImages.ts";
 import { Button } from "../../ui/Button.tsx";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { ImageGalleryView } from "../../ui/ImageGalleryView.tsx";
@@ -31,6 +32,7 @@ import {
   showToast,
 } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
+import { nearestFirst } from "./openImagePreview.ts";
 
 export type ImageGalleryItem = {
   readonly title: string;
@@ -486,7 +488,7 @@ function AssetImagePreview(props: {
   readonly resource: AssetResource;
 }) {
   return (
-    <ImagePreview title={props.title} url={useAssetUrl(props.environmentId, props.resource)} />
+    <ImagePreview title={props.title} {...useViewerImage(props.environmentId, props.resource)} />
   );
 }
 
@@ -527,10 +529,42 @@ export function MediaMenu(props: {
   );
 }
 
-function ImagePreview(params: { readonly title: string; readonly url: string | null }) {
+// By signed URL, as the gallery keeps its decoded pictures, so an image opened again shows at once.
+const viewedFiles = new Map<string, string>();
+const MAX_VIEWED_FILES = 256;
+
+/** `source` is what the viewer draws: the stored file, or `url`. Null until that is known. */
+function useViewerImage(environmentId: EnvironmentId, resource: AssetResource) {
+  const url = useAssetUrl(environmentId, resource);
+  const [file, setFile] = useState<string | null | undefined>(() =>
+    url === null ? undefined : viewedFiles.get(url),
+  );
+  useEffect(() => {
+    let current = true;
+    void storedImageFile(environmentId, resource).then((stored) => {
+      const confirmed = signedAsset(environmentId, resource);
+      if (stored && confirmed !== null) {
+        if (viewedFiles.size >= MAX_VIEWED_FILES)
+          viewedFiles.delete(viewedFiles.keys().next().value!);
+        viewedFiles.set(confirmed.url, stored);
+      }
+      if (current) setFile((viewed) => (stored === undefined ? (viewed ?? null) : stored));
+    });
+    return () => {
+      current = false;
+    };
+  }, [environmentId, resource]);
+  return { url, source: url === null || file === undefined ? null : (file ?? url) };
+}
+
+function ImagePreview(params: {
+  readonly title: string;
+  readonly url: string | null;
+  readonly source?: string | null;
+}) {
   const theme = useTheme();
   const m = useMessages();
-  const { url } = params;
+  const { url, source = url } = params;
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
@@ -543,7 +577,7 @@ function ImagePreview(params: { readonly title: string; readonly url: string | n
           }),
         }}
       />
-      <FittedImage url={url} />
+      <FittedImage url={source} />
     </View>
   );
 }
@@ -552,13 +586,13 @@ function ResolvedGalleryItemUrl(props: {
   readonly environmentId: EnvironmentId;
   readonly index: number;
   readonly resource: AssetResource;
-  readonly onResolved: (index: number, url: string | null) => void;
+  readonly onResolved: (index: number, url: string | null, source: string | null) => void;
 }) {
-  const signed = useAssetUrl(props.environmentId, props.resource);
+  const { url, source } = useViewerImage(props.environmentId, props.resource);
   const { index, onResolved } = props;
   useEffect(() => {
-    onResolved(index, signed);
-  }, [index, onResolved, signed]);
+    onResolved(index, url, source);
+  }, [index, onResolved, url, source]);
   return null;
 }
 
@@ -573,25 +607,28 @@ function GalleryPreview(props: {
   const bottomInset = useBottomInset();
   const clampedInitial = Math.max(0, Math.min(props.items.length - 1, props.initialIndex));
   const [page, setPage] = useState(clampedInitial);
-  const [resolvedUrls, setResolvedUrls] = useState<Array<string | null>>(() =>
-    props.items.map((item) => ("url" in item ? item.url : null)),
+  const [resolved, setResolved] = useState(() =>
+    props.items.map((item) => {
+      const url = "url" in item ? item.url : null;
+      return { url, source: url };
+    }),
   );
-  const handleResolved = useCallback((index: number, url: string | null) => {
-    setResolvedUrls((prev) => {
-      if (prev[index] === url) return prev;
+  const handleResolved = useCallback((index: number, url: string | null, source: string | null) => {
+    setResolved((prev) => {
+      if (prev[index]?.url === url && prev[index].source === source) return prev;
       const next = [...prev];
-      next[index] = url;
+      next[index] = { url, source };
       return next;
     });
   }, []);
 
   const currentItem = props.items[page] ?? props.items[0];
-  const currentUrl = resolvedUrls[page] ?? null;
+  const currentUrl = resolved[page]?.url ?? null;
   const subtitle = props.items.length > 1 ? `${page + 1} / ${props.items.length}` : undefined;
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-      {props.items.map((item, index) =>
+      {nearestFirst(props.items, clampedInitial).map(([index, item]) =>
         "resource" in item ? (
           <ResolvedGalleryItemUrl
             key={`${item.title}:${JSON.stringify(item.resource)}`}
@@ -631,7 +668,7 @@ function GalleryPreview(props: {
         }}
       >
         <ImageGalleryView
-          urls={resolvedUrls.map((url) => url ?? "")}
+          urls={resolved.map(({ source }) => source ?? "")}
           initialIndex={clampedInitial}
           onPageChange={setPage}
           layout={{ flex: 1 }}

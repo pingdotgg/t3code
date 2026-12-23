@@ -8,7 +8,9 @@ import { imageStore } from "../connection/cache.ts";
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
 import { isImage } from "../connection/imageStore.ts";
 import { useInspectorPane } from "../navigation/splitView.ts";
+import { refreshAssetUrlSuccess, signedAsset } from "../state/assets.ts";
 import { environmentCatalog } from "../state/environmentCatalog.ts";
+import { environmentPresentations } from "../state/environments.ts";
 import { appAtomRegistry } from "../state/registry.ts";
 import { downloadImage, imageLoaderFor } from "./RemoteImage.tsx";
 
@@ -135,4 +137,25 @@ export function useAssetImageLoader(
   useLayoutEffect(() => (image === null ? undefined : holdImage(image)), [image]);
   if (asset === null) return null;
   return image === null ? imageLoaderFor(asset.url) : image.loader;
+}
+
+/**
+ * The file of an image that is already on the phone, or null when it has to be downloaded. The URL
+ * it was shown from can be half an hour old, so the server first confirms that the file may be read
+ * and names its revision. Undefined when it cannot answer, as a download may still work then.
+ */
+export async function storedImageFile(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+): Promise<string | null | undefined> {
+  const phase = appAtomRegistry.get(environmentPresentations.connectionPhaseAtom(environmentId));
+  if (phase !== "connected") return undefined;
+  const find = async (asset: { readonly fileRevision?: string }) => {
+    const key = assetImageCacheKey(environmentId, resource, asset.fileRevision);
+    return key === undefined ? null : imageStore.fileUrl(environmentId, key);
+  };
+  const shown = signedAsset(environmentId, resource);
+  if (shown === null || (await find(shown)) === null) return null;
+  const current = await refreshAssetUrlSuccess(environmentId, resource);
+  return current === null ? undefined : find(current);
 }

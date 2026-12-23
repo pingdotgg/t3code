@@ -4,11 +4,16 @@ import type { View } from "nitro-ui-renderer/hybrids";
 
 import type { DetailRoutes } from "../../routes.ts";
 import { watchAssetUrlState } from "../../state/assets.ts";
+import { storedImageFile } from "../../ui/assetImages.ts";
 import { presentImageViewer, updateImageViewer } from "../../ui/uikit.ts";
 
 type ImagePreviewParams = DetailRoutes["ImagePreview"];
 
 let presentation = 0;
+
+/** An environment signs only a few URLs at a time, so the image being looked at goes first. */
+export const nearestFirst = <T>(items: ReadonlyArray<T>, index: number) =>
+  [...items.entries()].sort(([a], [b]) => Math.abs(a - index) - Math.abs(b - index));
 
 /**
  * Opens images full screen. iOS presents apps/mobile's native gallery, which grows out of
@@ -49,17 +54,21 @@ export function openImagePreview(
     },
   );
   // Subscribed after presenting, so no update reaches the viewer this one replaces. Watching the
-  // shared URL, not refreshing it, keeps the tapped thumbnails drawn; the native page takes the
-  // first URL, and a newly minted one after its download fails.
-  items.forEach((item, index) => {
-    if (!("resource" in item)) return;
-    stops.push(
-      watchAssetUrlState(params.environmentId, item.resource, (state) => {
-        if (presentation !== token || state._tag === "Loading") return;
-        // A cached URL can outlive its signature; the refresh after mount brings a live one.
-        if (state._tag === "Success" && state.expiresAt <= Date.now()) return;
-        updateImageViewer(index, state._tag === "Success" ? state.url : "");
-      }),
-    );
-  });
+  // shared URL, not refreshing it, keeps thumbnails without a stored file drawn; the native page
+  // takes the first URL, and a later one after that fails.
+  for (const [index, item] of nearestFirst(items, selectedIndex)) {
+    if (!("resource" in item)) continue;
+    void storedImageFile(params.environmentId, item.resource).then((file) => {
+      if (presentation !== token) return;
+      if (file) updateImageViewer(index, file);
+      stops.push(
+        watchAssetUrlState(params.environmentId, item.resource, (state) => {
+          if (presentation !== token || state._tag === "Loading") return;
+          // A cached URL can outlive its signature; the refresh after mount brings a live one.
+          if (state._tag === "Success" && state.expiresAt <= Date.now()) return;
+          updateImageViewer(index, state._tag === "Success" ? state.url : "");
+        }),
+      );
+    });
+  }
 }

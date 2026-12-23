@@ -98,6 +98,7 @@ describe("createImageStore", () => {
             (size, [file, bytes]) => (file.startsWith(`${path}/`) ? size + bytes.byteLength : size),
             0,
           ),
+        fileUrl: async (path) => (files.has(path) ? `file:///${path}` : undefined),
         fileName: (key) => `${key}.image`,
       });
       const clear = () => store.clearEnvironment(environmentId);
