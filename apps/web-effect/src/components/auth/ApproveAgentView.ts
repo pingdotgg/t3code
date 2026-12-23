@@ -1,6 +1,7 @@
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html, HtmlSubscription } from "effect/ui/html";
 import { RemoteEnvironmentAuthorization } from "@t3tools/client-runtime/authorization";
+import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { managedRuntimeModeCeilingMessage } from "@t3tools/client-runtime/contract-labels";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import {
@@ -40,6 +41,7 @@ import {
   resolveMcpAccess,
 } from "./ConnectAgentView.ts";
 import { StandalonePage, StandalonePageHeader } from "./standalonePage.ts";
+import { interleave, part as slot } from "../workflows/workflowUi.ts";
 
 // Port of apps/web/src/components/auth/ApproveAgentSurface.tsx (/approve-agent, hosted app only):
 // the owner signs in to T3 Connect and approves an agent sign-in with that session, so no
@@ -49,11 +51,16 @@ const ARM_DELAY = "700 millis";
 const UNREACHABLE = msg("Could not reach this environment. Try again.");
 const UNSAFE_REDIRECT = msg("The environment returned an address this page will not open.");
 const isUnavailable = Schema.is(ConnectMcpApprovalUnavailableError);
+const isConnectionTransientError = Schema.is(ConnectionTransientError);
 const decodeAuthorization = Schema.decodeUnknownOption(AuthMcpAuthorizationRequest);
 
 const Loaded = Schema.Union([
   Schema.TaggedStruct("Loading", {}),
-  Schema.TaggedStruct("Invalid", { message: Schema.String }),
+  Schema.TaggedStruct("Invalid", {
+    message: Schema.String,
+    /** Set while the environment waits for its owner to approve this device. */
+    deviceCode: Schema.optional(Schema.String),
+  }),
   Schema.TaggedStruct("Ready", { details: AuthMcpApprovalDetails }),
 ]);
 
@@ -101,7 +108,7 @@ export const ApproveAgentMessage = UiSchema.TaggedEnum({
   PressedSignIn: {},
   PressedUseAnotherAccount: {},
   SucceededLoadApproval: { details: AuthMcpApprovalDetails, environment: ApproveEnvironment },
-  FailedLoadApproval: { message: Schema.String },
+  FailedLoadApproval: { message: Schema.String, deviceCode: Schema.optional(Schema.String) },
   CompletedArm: { token: Schema.Number },
   RequestedRearm: {},
   SelectedAccess: { access: AuthMcpClientAccess },
@@ -114,7 +121,7 @@ type ApproveAgentMessage = typeof ApproveAgentMessage.Type;
 type Answer =
   | { readonly kind: "ok"; readonly details: AuthMcpApprovalDetails | null }
   | { readonly kind: "redirect"; readonly url: string }
-  | { readonly kind: "error"; readonly message: string };
+  | { readonly kind: "error"; readonly message: string; readonly deviceCode?: string };
 
 /** One approval call with this account's T3 Connect session; services are read when present. */
 const makeSend = Effect.gen(function* () {
@@ -144,10 +151,16 @@ const makeSend = Effect.gen(function* () {
     ).pipe(
       Effect.match({
         onFailure: (error) => ({
-          answer: {
-            kind: "error",
-            message: isUnavailable(error) ? (error.i18nMessage[0] ?? UNREACHABLE) : UNREACHABLE,
-          } as Answer,
+          answer: (isConnectionTransientError(error) && error.verificationCode !== undefined
+            ? {
+                kind: "error",
+                message: error.i18nMessage?.[0] ?? error.detail,
+                deviceCode: error.verificationCode,
+              }
+            : {
+                kind: "error",
+                message: isUnavailable(error) ? (error.i18nMessage[0] ?? UNREACHABLE) : UNREACHABLE,
+              }) as Answer,
           environment: null,
         }),
         onSuccess: ({ answer, environmentUrl, environmentLabel }) => ({
@@ -200,9 +213,16 @@ export class LoadConnectApproval extends Command.Service<LoadConnectApproval>()(
             }
             return answer.kind === "ok" && answer.details !== null && environment !== null
               ? ApproveAgentMessage.SucceededLoadApproval({ details: answer.details, environment })
-              : ApproveAgentMessage.FailedLoadApproval({
-                  message: answer.kind === "error" ? answer.message : UNREACHABLE,
-                });
+              : ApproveAgentMessage.FailedLoadApproval(
+                  answer.kind === "error"
+                    ? {
+                        message: answer.message,
+                        ...(answer.deviceCode === undefined
+                          ? {}
+                          : { deviceCode: answer.deviceCode }),
+                      }
+                    : { message: UNREACHABLE },
+                );
           }),
     ),
   );
@@ -340,8 +360,11 @@ export const ApproveAgentView = Html.component({
           armToken: token,
         }).run(ArmConnectApprove.make({ token }));
       },
-      FailedLoadApproval: ($, { message }) =>
-        $.evolve({ loaded: { _tag: "Invalid", message }, pending: null }),
+      FailedLoadApproval: ($, { message, deviceCode }) =>
+        $.evolve({
+          loaded: { _tag: "Invalid", message, ...(deviceCode === undefined ? {} : { deviceCode }) },
+          pending: null,
+        }),
       CompletedArm: ($, { token }) =>
         token === $.model.armToken ? $.evolve({ armed: true }) : $.model,
       RequestedRearm: ($) => {
@@ -472,12 +495,24 @@ export const ApproveAgentView = Html.component({
         return StandalonePage(h, [
           StandalonePageHeader(h, {
             context,
-            title: m(msg("This sign-in cannot continue")),
+            title:
+              loaded.deviceCode === undefined
+                ? m(msg("This sign-in cannot continue"))
+                : m(msg("Waiting for approval")),
             description: m(loaded.message),
           }),
-          h.p
-            .class("mt-4 text-sm text-muted-foreground")
-            .children(m(msg("Close this page and start the sign-in again from your agent."))),
+          h.p.class("mt-4 text-sm text-muted-foreground").children(
+            loaded.deviceCode === undefined
+              ? m(msg("Close this page and start the sign-in again from your agent."))
+              : interleave(
+                  m(
+                    msg`On a device already connected to this environment, open Settings → Sharing & access and approve the code. Or run ${{ command: slot("command") }} on the environment's machine. Then reload this page.`,
+                  ),
+                  {
+                    command: h.code.children(`t3 auth connect-device approve ${loaded.deviceCode}`),
+                  },
+                ),
+          ),
           footer,
         ]);
       }

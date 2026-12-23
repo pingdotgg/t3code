@@ -4,6 +4,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import type { DesktopBridge } from "@t3tools/contracts";
 import { desktopBridge } from "../../lib/desktop.ts";
 import completionUrl from "./assets/notification-completion.mp3";
 import inputUrl from "./assets/notification-input.mp3";
@@ -32,7 +33,8 @@ export function threadNotificationTag(environmentId: string, threadId: string): 
   return hash.toString(16).padStart(16, "0");
 }
 
-export function makeSystemNotifications() {
+/** `bridge` is the desktop's, which shows the badge on the dock or taskbar; none in a browser. */
+export function makeSystemNotifications(bridge: DesktopBridge | undefined = desktopBridge) {
   let originalFavicon: HTMLLinkElement | undefined;
   let badgeFavicon: HTMLLinkElement | undefined;
 
@@ -58,10 +60,9 @@ export function makeSystemNotifications() {
    * shows it on the dock or taskbar instead, where only Windows needs the drawn image.
    */
   function setNotificationBadge(count: number) {
-    if (desktopBridge !== undefined) {
-      const image =
-        count > 0 && desktopBridge.getClientPlatform() === "win32" ? badgeImage(count) : null;
-      void desktopBridge.setNotificationBadge({ count, image }).catch(() => undefined);
+    if (bridge !== undefined) {
+      const image = count > 0 && bridge.getClientPlatform() === "win32" ? badgeImage(count) : null;
+      void bridge.setNotificationBadge({ count, image }).catch(() => undefined);
       return;
     }
     if (count > 0) {
@@ -86,22 +87,56 @@ export function makeSystemNotifications() {
   }
 
   const pending = new Map<string, Notification>();
+  /** The shown notifications the badge still counts; on macOS focus clears it, not them. */
+  const badged = new Set<string>();
+  const macDesktop = bridge?.getClientPlatform() === "darwin";
   let notificationSequence = 0;
 
-  /** Closes every shown notification and clears the badge, as returning to the window does. */
-  function clearPendingNotifications() {
-    for (const notification of pending.values()) notification.close();
-    pending.clear();
+  function forgetNotification(tag: string, notification: Notification) {
+    if (pending.get(tag) !== notification) return;
+    pending.delete(tag);
+    if (badged.delete(tag)) setNotificationBadge(badged.size);
+  }
+
+  function clearBadge() {
+    badged.clear();
     setNotificationBadge(0);
   }
 
-  /** Closes a thread's notification once that thread is open. */
-  function closeThreadNotification(tag: string) {
+  /** Closes every shown notification and clears the badge. */
+  function clearPendingNotifications() {
+    for (const notification of pending.values()) notification.close();
+    pending.clear();
+    clearBadge();
+  }
+
+  /**
+   * Returning to the window reads what the notifications said. macOS can focus T3 before
+   * Notification Center finishes delivery, and withdrawing one then leaves an empty banner with no
+   * click target, so there only the badge clears and the user opens or dismisses them.
+   */
+  function clearOnFocus() {
+    if (macDesktop) clearBadge();
+    else clearPendingNotifications();
+  }
+
+  /**
+   * Closes a thread's notification: once that thread is open, or once another client read it
+   * (`read`). On macOS an open thread keeps one focus left on screen, and refocusing the open
+   * thread, which also marks it read, keeps it too.
+   */
+  function closeThreadNotification(
+    tag: string,
+    reason: { readonly _tag: "opened" } | { readonly _tag: "read"; readonly shownHere: boolean },
+  ) {
     const notification = pending.get(tag);
     if (notification === undefined) return;
+    if (macDesktop) {
+      if (reason._tag === "opened" && badged.has(tag)) return;
+      if (reason._tag === "read" && reason.shownHere) return;
+    }
     notification.close();
-    pending.delete(tag);
-    setNotificationBadge(pending.size);
+    forgetNotification(tag, notification);
   }
 
   /** Whether the page is out of view, where a toast would go unseen. */
@@ -131,27 +166,27 @@ export function makeSystemNotifications() {
     try {
       const notification = new Notification(input.title, {
         body: input.body,
-        // Windows closes a toast that reuses a tag as soon as it shows, so its click never fires;
-        // the previous one is closed below instead.
-        tag: windows ? `${input.tag}-${(notificationSequence += 1)}` : input.tag,
+        // Windows closes a toast that reuses a tag as soon as it shows, so its click never fires,
+        // and on macOS closing the previous banner must not withdraw its replacement with the
+        // same native ID; the previous one is closed below instead.
+        tag: windows || macDesktop ? `${input.tag}-${(notificationSequence += 1)}` : input.tag,
         silent: true,
         requireInteraction: input.sticky && windows,
       });
       pending.get(input.tag)?.close();
       pending.set(input.tag, notification);
-      setNotificationBadge(pending.size);
+      badged.add(input.tag);
+      setNotificationBadge(badged.size);
       notification.addEventListener("click", () => {
         notification.close();
+        forgetNotification(input.tag, notification);
         window.focus();
         // Renderer focus cannot raise an Electron window; the desktop spends the click's activation.
-        void desktopBridge?.revealWindow().catch(() => undefined);
+        void bridge?.revealWindow().catch(() => undefined);
         input.onClick();
       });
       notification.addEventListener("close", () => {
-        if (pending.get(input.tag) === notification) {
-          pending.delete(input.tag);
-          setNotificationBadge(pending.size);
-        }
+        forgetNotification(input.tag, notification);
         input.onClose();
       });
       return true;
@@ -217,7 +252,9 @@ export function makeSystemNotifications() {
 
   return {
     clearPending: Effect.sync(clearPendingNotifications),
-    closeThread: (tag: string) => Effect.sync(() => closeThreadNotification(tag)),
+    clearOnFocus: Effect.sync(clearOnFocus),
+    closeThread: (tag: string, reason: Parameters<typeof closeThreadNotification>[1]) =>
+      Effect.sync(() => closeThreadNotification(tag, reason)),
     /** Whether the page is out of view, where a toast would go unseen. */
     inBackground: Effect.sync(pageInBackground),
     /** Shows a notification; its callbacks run on click and close. False when none showed. */
@@ -235,6 +272,9 @@ export class SystemNotifications extends Context.Service<
 >()("@t3tools/web-effect/components/app/systemNotifications") {
   static readonly layer = Layer.effect(
     SystemNotifications,
-    Effect.acquireRelease(Effect.sync(makeSystemNotifications), (service) => service.clearPending),
+    Effect.acquireRelease(
+      Effect.sync(() => makeSystemNotifications()),
+      (service) => service.clearPending,
+    ),
   );
 }

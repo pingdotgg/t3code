@@ -17,6 +17,8 @@ export const CommandOutput = Schema.Struct({
   /** Terminal text holding only SGR escapes. */
   text: Schema.String,
   truncated: Schema.Boolean,
+  /** The provider kept only a preview: where it saved the rest, or null when unknown. */
+  savedOutputPath: Schema.optional(Schema.NullOr(Schema.String)),
   /** False once the command settled and `text` is final. */
   running: Schema.Boolean,
 });

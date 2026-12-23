@@ -1339,6 +1339,9 @@ function settingsAvailabilityOf(configs: PaletteResults["configs"]): SettingsAva
     fastWorktreeCheckout: loaded.some(
       (config) => config.environment.capabilities.fastWorktreeCheckout === true,
     ),
+    deleteOldToolCalls: loaded.some(
+      (config) => config.environment.capabilities.deleteOldToolCalls === true,
+    ),
     textGenerators: loaded.some(
       (config) => config.managedPolicy?.limits?.providers?.allowedDrivers === undefined,
     ),

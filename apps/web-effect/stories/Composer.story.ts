@@ -829,6 +829,25 @@ it.effect(
     ),
 );
 
+it.effect("a provider still on its first check offers no Welcome setup, as apps/web (#63541)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.expect(HtmlLocator.label("Message")).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Set up Codex" })).toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      // What a provider reports until its check finishes, as after saving its settings.
+      playComposerWithCodex({
+        installed: false,
+        status: "warning",
+        auth: { status: "unknown" },
+        message: "Codex provider status has not been checked in this session yet.",
+        setup: { canInstall: true, canAuthenticate: true },
+      }),
+    ),
+  ),
+);
+
 it.effect(
   "a pull request panel's ask joins the draft after what is typed, citing its comment, as apps/web",
   () =>

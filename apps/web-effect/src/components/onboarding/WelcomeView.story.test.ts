@@ -143,7 +143,7 @@ it("keeps the project choices until setup finishes, as apps/web", () => {
     for (const pending of s.current.pending) s.keepPending(pending.command);
   };
   settle();
-  s.send(WelcomeMessage.ReadResumeHash({ hash: "" }));
+  s.send(WelcomeMessage.ReadResumeHash({ hash: "", canGoBack: false }));
   settle();
   const key = (path: string) => JSON.stringify([LOCAL_ENVIRONMENT_ID, path]);
   // A visit cut short picked "/work/a" from a list that had "/work/a" and "/work/b".

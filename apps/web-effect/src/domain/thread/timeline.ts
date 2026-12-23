@@ -239,6 +239,8 @@ export const WorkEntry = Schema.Struct({
   label: Schema.String,
   detail: Schema.String,
   command: Schema.String,
+  /** A command the provider kept only a preview of: where it saved the rest, or null. */
+  savedOutputPath: Schema.optional(Schema.NullOr(Schema.String)),
   status: Schema.String,
   failed: Schema.Boolean,
   action: Schema.String,
@@ -1741,7 +1743,11 @@ function workEntryFor(
         createdThread: { threadId: item.targetThreadId, title: item.title?.trim() || null },
       };
     case "command_execution":
-      return { ...base, output: item.output ?? "" };
+      return {
+        ...base,
+        output: item.output ?? "",
+        ...(item.savedOutputPath === undefined ? {} : { savedOutputPath: item.savedOutputPath }),
+      };
     case "dynamic_tool":
       return {
         ...base,

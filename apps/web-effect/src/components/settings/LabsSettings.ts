@@ -20,8 +20,18 @@ import { settingTitle } from "./CoreSettingsSearch.ts";
 import { InheritanceBadge } from "./DataSettingInheritance.ts";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
 import { isElectron } from "../../lib/desktop.ts";
-import { Button, Input, LucideIcon, Settings, Switch } from "../../ui/index.ts";
-import { FlaskConical } from "lucide";
+import {
+  Alert,
+  AlertDescription,
+  AlertLayout,
+  AlertTitle,
+  Button,
+  Input,
+  LucideIcon,
+  Settings,
+  Switch,
+} from "../../ui/index.ts";
+import { TriangleAlert, X } from "lucide";
 
 // Port of apps/web/src/components/settings/LabsSettingsPanel.tsx. /settings/beta redirects here.
 
@@ -40,6 +50,7 @@ type BooleanServerKey =
   | "mcpGatewayEnabled"
   | "simlockDeviceHostsEnabled"
   | "fastWorktreeCheckout"
+  | "deleteOldToolCalls"
   | "backgroundCompactionEnabled";
 
 function ServerSwitch(
@@ -58,69 +69,33 @@ function ServerSwitch(
   });
 }
 
-/** apps/web's LabsWarning: shown once per device, over the settings, before any can be changed. */
-function LabsWarning(h: CoreFormH, m: CoreFormContext["m"]) {
-  return h.div
-    .class(
-      "absolute inset-0 flex items-center-safe justify-center overflow-y-auto scrollbar-gutter-both bg-background/40 px-4 py-10",
-    )
-    .children(
-      h.section
-        .attr("role", "dialog")
-        .attr("aria-labelledby", "labs-warning-title")
-        .attr("aria-describedby", "labs-warning-description")
-        .class("dialog-glass w-full max-w-md rounded-2xl border p-6")
-        .children(
-          LucideIcon(h, FlaskConical, { size: 24 }).attr("class", "text-muted-foreground"),
-          h.h2
-            .attr("id", "labs-warning-title")
-            .class("mt-4 text-lg leading-tight font-semibold")
-            .children(m(msg("Labs features are not stable"))),
-          h.div
-            .attr("id", "labs-warning-description")
-            .class("mt-2 space-y-2 text-sm text-muted-foreground")
-            .children(
-              h.p.children(
-                m(
-                  msg(
-                    "Everything in Labs is still being built. Features here can change, break, or go away in any update, and some act on your threads and machines.",
-                  ),
-                ),
-              ),
-              h.p.children(
-                m(
-                  msg(
-                    "Turn on only what you want to try. You can turn any of them off here later.",
-                  ),
-                ),
-              ),
-            ),
-          h.div.class("mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end").children(
-            Button(h, {
-              variant: "outline",
-              onPress: CoreFormMessage.PressedOpenSection({ section: "general" }),
-            }).children(m(msg("Go back"))),
-            Button(h, { onPress: setClient({ labsWarningAccepted: true }) })
-              .attr("autofocus", "")
-              .children(m(msg("I understand"))),
-          ),
+/** apps/web's LabsNotice: a warning over the settings until this device dismisses it. */
+function LabsNotice(h: CoreFormH, m: CoreFormContext["m"]) {
+  return Alert(h, { variant: "warning", size: "lg" }).children(
+    AlertLayout(h, {
+      alignment: "first-line",
+      icon: LucideIcon(h, TriangleAlert),
+      content: [
+        AlertTitle(h).children(m(msg("These are EXPERIMENTAL features."))),
+        AlertDescription(h).children(
+          m(msg("Things here can break, change and disappear at any point")),
         ),
-    );
+      ],
+      action: Button(h, {
+        variant: "ghost-muted",
+        size: "icon-xs",
+        onPress: setClient({ labsWarningAccepted: true }),
+      })
+        .attr("aria-label", m(msg("Dismiss")))
+        .children(LucideIcon(h, X)),
+    }),
+  );
 }
 
 function LabsSettingsView(h: CoreFormH, context: CoreFormContext) {
-  if (context.client.labsWarningAccepted) return LabsSettingsContent(h, context);
   return [
-    h.div
-      .class("relative flex min-h-0 flex-1 flex-col")
-      .children(
-        h.div
-          .attr("inert", "")
-          .attr("aria-hidden", "true")
-          .class("flex min-h-0 flex-1 flex-col opacity-40 blur-xs")
-          .children(LabsSettingsContent(h, context)),
-        LabsWarning(h, context.m),
-      ),
+    context.client.labsWarningAccepted ? null : LabsNotice(h, context.m),
+    ...LabsSettingsContent(h, context),
   ];
 }
 
@@ -404,6 +379,25 @@ function LabsSettingsContent(
                 server,
                 "fastWorktreeCheckout",
                 m(msg("Fast worktree checkout")),
+                model.savingServer,
+              ),
+            })
+          : null,
+        server?.deleteOldToolCalls
+          ? Settings.Row(h, {
+              id: "delete-old-tool-calls",
+              title: settingTitle("delete-old-tool-calls", m),
+              badge: layers("deleteOldToolCalls"),
+              description: m(
+                msg(
+                  "Permanently delete tool calls and reasoning after a subagent is idle for 2 days or another thread for 30 days, and long tool input and output from before a compaction after 2 days. Messages and answers stay. Runs only when the database is over 1 GiB.",
+                ),
+              ),
+              control: ServerSwitch(
+                h,
+                server,
+                "deleteOldToolCalls",
+                m(msg("Delete old tool calls")),
                 model.savingServer,
               ),
             })

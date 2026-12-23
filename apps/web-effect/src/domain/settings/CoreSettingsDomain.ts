@@ -21,6 +21,7 @@ export const CoreServerState = Schema.Struct({
   availableEditors: Schema.Array(EditorId),
   agentFeedback: Schema.Boolean,
   fastWorktreeCheckout: Schema.Boolean,
+  deleteOldToolCalls: Schema.Boolean,
   voiceTranscription: Schema.Boolean,
   cloudVoiceTranscription: Schema.Boolean,
   /** The server enables secret providers (its `secretProviders` feature flag). */

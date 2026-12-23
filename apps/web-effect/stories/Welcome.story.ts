@@ -110,6 +110,25 @@ it.effect("the importer Settings opened goes back to Settings with Back, as apps
   }).pipe(Effect.provide(welcomeApp("/welcome#projects:local", [readyClaude]))),
 );
 
+it.effect("agent setup opened from another page goes back there with Back (#63541)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+    yield* router.navigate("/welcome#agents:local");
+    yield* play.click(HtmlLocator.role("button", { name: "Back" }));
+    assert.strictEqual(router.location().url, "/settings/general");
+  }).pipe(Effect.provide(welcomeApp("/settings/general", [missingClaude]))),
+);
+
+it.effect("agent setup a browser sign-in returned to offers no Back (#63541)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    // The entry before this first one is the sign-in site.
+    yield* play.expect(HtmlLocator.role("button", { name: "Set up Claude" })).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Back" })).toBeAbsent();
+  }).pipe(Effect.provide(welcomeApp("/welcome#agents:local", [missingClaude]))),
+);
+
 it.effect("an import link for another computer leaves welcome instead of using this one", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));

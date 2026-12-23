@@ -414,6 +414,14 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     requires: ["fastWorktreeCheckoutOnly"],
   },
   {
+    id: "delete-old-tool-calls",
+    title: msg("Delete old tool calls"),
+    to: "labs",
+    scope: "environment-defaults",
+    searchTerms: [msg("beta database size disk storage cleanup retention tool output reasoning")],
+    requires: ["deleteOldToolCallsOnly"],
+  },
+  {
     id: "voice-transcription-destination",
     title: msg("Transcribe with"),
     to: "voice",

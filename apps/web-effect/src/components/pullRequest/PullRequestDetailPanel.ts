@@ -1533,11 +1533,12 @@ export const PullRequestDetailPanel = Html.component({
         (value !== "artifacts" || artifactsUrl !== null);
       const tab = tabAvailable(model.tab) ? model.tab : "summary";
       const checks = checksSummary(detail.checks, m);
-      // apps/web's approvalCount: current approvals, only with every verdict in hand.
+      // apps/web's approvalCount: current approvals, with every verdict in hand or the host's own
+      // list of current approvers.
       const approvalCount =
-        activity === null || activity.commentsTruncated
+        activity === null || (activity.commentsTruncated && activity.currentApprovers === undefined)
           ? 0
-          : [...latestReviewOutcomes(activity.comments, activity.commits).values()].filter(
+          : [...latestReviewOutcomes(activity).values()].filter(
               (entry) => entry.outcome === "approved" && !entry.stale,
             ).length;
 

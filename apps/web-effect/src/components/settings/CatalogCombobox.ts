@@ -1,4 +1,5 @@
 import type { Html } from "effect/ui/html";
+import { foldSearchText } from "@t3tools/shared/path";
 import { PICKER_HIGHLIGHTED_FORCED_COLORS } from "../../ui/internal.ts";
 import type { M } from "gt-i18n";
 
@@ -27,12 +28,13 @@ export const catalogCombobox = <Msg>(
 ) => {
   const picked = options.items.find((entry) => entry.id === options.value);
   const text = options.open ? options.query : (picked?.name ?? "");
-  const needle = text.trim();
+  // The collator compares in the system language, where Turkish keeps I and i apart.
+  const needle = foldSearchText(text.trim());
   const listed = options.items.filter(
     (entry) =>
       entry.name === picked?.name ||
-      comboboxContains(entry.name, needle) ||
-      comboboxContains(entry.id, needle),
+      comboboxContains(foldSearchText(entry.name), needle) ||
+      comboboxContains(foldSearchText(entry.id), needle),
   );
   const toItem = (entry: { readonly id: string; readonly name: string }) => ({
     value: entry.id,

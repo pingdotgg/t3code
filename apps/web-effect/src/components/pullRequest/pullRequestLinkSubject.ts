@@ -39,6 +39,8 @@ export type PullRequestLinkSubject =
       readonly author: PullRequestActor | null;
       readonly createdAt: string;
       readonly reviewState: string | null;
+      /** False for an approval the host no longer counts (GitLab's). */
+      readonly approvalConfirmed: boolean | undefined;
       readonly excerpt: string | null;
       /** Read from the body without its code, as the comment itself is laid out. */
       readonly direction: TextDirection | undefined;
@@ -163,6 +165,7 @@ export function pullRequestLinkSubject(
     author: found.author,
     createdAt: found.createdAt,
     reviewState: comment?.reviewState ?? null,
+    approvalConfirmed: comment?.approvalConfirmed,
     ...markdownExcerpt(
       found.body,
       sourceControlClients.parseChangeRequestUrl(url)?.definition.githubEmoji ?? false,

@@ -352,10 +352,12 @@ export function AppView(
       props: {
         appPath: heldLink.appPath,
         canContinue,
-        openInAppRemembered: model.promptLinkOpener === "app",
+        opener: model.promptLinkOpener,
       },
       onEmit: (event) =>
-        AppMessage.ChosePromptLinkOpener({ choice: event.choice, remember: event.remember }),
+        event._tag === "ChangedOpener"
+          ? AppMessage.ChangedPromptLinkOpener({ opener: event.opener })
+          : AppMessage.ContinuedPromptLinkHere(),
     });
   }
 
@@ -1196,7 +1198,7 @@ export function AppView(
               threads: rows.threads,
               archivedThreads: rows.archivedThreads,
               projectSortOrder: model.projectSortOrder,
-              boringSidebar: model.labsAccepted ? model.folderSidebar : null,
+              boringSidebar: model.folderSidebar,
               olderSettled: model.olderSettled,
               olderSettledCuts: model.olderSettledCuts,
               theme: model.theme,

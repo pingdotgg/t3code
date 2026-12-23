@@ -257,6 +257,7 @@ import { WorkingTimer } from "./WorkingTimer.ts";
 import { collapsedPlanPreview, planExportMarkdown, planFileName } from "./proposedPlan.ts";
 import { WorktreeSetupCard } from "./WorktreeSetupCard.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
+import { CommandOutputNotice } from "./commandOutputNotice.ts";
 import { copyWithContext } from "../../services/SidebarApi.ts";
 import { GetEntryDetail } from "../../queries/GetEntryDetail.ts";
 import { LiveScheduledTaskTitles } from "../../queries/LiveScheduledTaskTitles.ts";
@@ -2612,8 +2613,13 @@ function renderEntryDetail(h: H, m: M, entry: WorkEntry, props: TimelineRowProps
                   .class("text-destructive")
                   .children(m(msg`Couldn't load output: ${{ error: fetched.error }}`))
               : fetched.state === "gone"
-                ? h.div.class("text-destructive").children(m(msg("Output is no longer available.")))
+                ? h.div
+                    .class("italic text-muted-foreground")
+                    .children(m(msg("Output is no longer available.")))
                 : h.div.class("italic text-muted-foreground").children(m(msg("No output."))),
+        entry.savedOutputPath === undefined
+          ? null
+          : CommandOutputNotice(h, m, entry.savedOutputPath),
       );
   }
   if (entry.itemType === "file_change") {
@@ -2674,7 +2680,10 @@ function renderEntryDetail(h: H, m: M, entry: WorkEntry, props: TimelineRowProps
   const text = [entry.command ? `$ ${entry.command}` : "", entry.output || entry.detail]
     .filter((part) => part.length > 0)
     .join("\n\n");
-  return h.pre.class(DETAIL_PRE).children(text || m(msg("No output.")));
+  const output = h.pre.class(DETAIL_PRE).children(text || m(msg("No output.")));
+  return entry.savedOutputPath === undefined
+    ? output
+    : h.div.class("text-xs").children(output, CommandOutputNotice(h, m, entry.savedOutputPath));
 }
 
 function renderEntry(

@@ -2079,7 +2079,10 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
                         })
                           .attr("type", "text")
                           .attr("maxlength", "50")
-                          .attr("placeholder", "sorry")
+                          .attr(
+                            "placeholder",
+                            m(msg({ context: "example voice correction cue" })`sorry`),
+                          )
                           .attr("aria-label", m(msg("Correction cue")))
                           .attr("dir", "auto")
                           .on("change", ({ value }) =>

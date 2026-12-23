@@ -15,6 +15,8 @@ import { SidebarMessage } from "./sidebarSchema.ts";
 export interface WatchedIssueLink {
   readonly environmentId: EnvironmentId;
   readonly link: ThreadIssueLink;
+  /** The link's thread, whose badge only needs its links up to the first open one. */
+  readonly thread?: string;
 }
 
 export const issueLinkKey = ({ environmentId, link }: WatchedIssueLink) =>
@@ -27,22 +29,31 @@ export function linksToWatch(
   return threads.flatMap((thread) =>
     thread.settled === true
       ? []
-      : (thread.issues ?? []).map((link) => ({ environmentId: thread.environmentId, link })),
+      : (thread.issues ?? []).map((link) => ({
+          environmentId: thread.environmentId,
+          link,
+          thread: thread.id,
+        })),
   );
 }
 
 type IssueStateEntries = ReadonlyArray<readonly [string, IssueState]>;
 
+// apps/web's SIDEBAR_PENDING_DETAILS: how many of a thread's issue details one badge reads at once.
+const BADGE_DETAIL_WINDOW = 4;
+
 /**
  * Each linked issue's state by `issueLinkKey`, as apps/web reads it. With `summaries` (the
  * server's `gitLabIssueSummaries`), a GitLab project's links share one read that skips their
- * discussions; any other issue reads its detail. One that can't be read is left out.
+ * discussions; any other issue reads its detail. One that can't be read is left out. With
+ * `badges` (links by thread), a thread's details stop after the window with its first open issue.
  */
 export const readLinkedIssueStates = (
   api: SourceControlApi.SourceControlApi["Service"],
   environmentId: EnvironmentId,
   links: ReadonlyArray<ThreadIssueLink>,
   summaries: boolean,
+  badges?: ReadonlyArray<ReadonlyArray<ThreadIssueLink>>,
 ): Effect.Effect<IssueStateEntries> => {
   const viaSummary = (link: ThreadIssueLink) => summaries && link.tracker === "gitlab";
   const batches = Object.values(
@@ -88,17 +99,43 @@ export const readLinkedIssueStates = (
         ]),
         Effect.orElseSucceed((): IssueStateEntries => []),
       );
-  return Effect.all(
-    [
-      Effect.forEach(batches, readBatch, { concurrency: 2 }),
-      Effect.forEach(
-        links.filter((link) => !viaSummary(link)),
-        readDetail,
-        { concurrency: 4 },
-      ),
-    ],
-    { concurrency: 2 },
-  ).pipe(Effect.map(([fromSummaries, fromDetails]) => [...fromSummaries, ...fromDetails].flat()));
+  const readDetails =
+    badges === undefined
+      ? Effect.forEach(
+          links.filter((link) => !viaSummary(link)),
+          readDetail,
+          { concurrency: 4 },
+        )
+      : Effect.gen(function* () {
+          const reads = new Map<string, Effect.Effect<IssueStateEntries>>();
+          const readOnce = Effect.fnUntraced(function* (link: ThreadIssueLink) {
+            const key = issueLinkKey({ environmentId, link });
+            let read = reads.get(key);
+            if (read === undefined) {
+              read = yield* Effect.cached(readDetail(link));
+              reads.set(key, read);
+            }
+            return yield* read;
+          });
+          const scanBadge = Effect.fnUntraced(function* (badge: ReadonlyArray<ThreadIssueLink>) {
+            const found: Array<IssueStateEntries> = [];
+            for (const window of Arr.chunksOf(
+              badge.filter((link) => !viaSummary(link)),
+              BADGE_DETAIL_WINDOW,
+            )) {
+              const entries = yield* Effect.forEach(window, readOnce, { concurrency: "unbounded" });
+              found.push(...entries);
+              if (entries.some((entry) => entry.some(([, state]) => state.category === "open"))) {
+                break;
+              }
+            }
+            return found.flat();
+          });
+          return yield* Effect.forEach(badges, scanBadge, { concurrency: 4 });
+        });
+  return Effect.all([Effect.forEach(batches, readBatch, { concurrency: 2 }), readDetails], {
+    concurrency: 2,
+  }).pipe(Effect.map(([fromSummaries, fromDetails]) => [...fromSummaries, ...fromDetails].flat()));
 };
 
 /** Each linked issue's live state, read per environment; see `readLinkedIssueStates`. */
@@ -119,6 +156,9 @@ export const linkedIssueStates = (
               environmentId,
               group.map((watched) => watched.link),
               summaryEnvironments.has(environmentId),
+              Object.values(Arr.groupBy(group, (watched) => watched.thread ?? "")).map((links) =>
+                links.map((watched) => watched.link),
+              ),
             );
           },
           { concurrency: 4 },

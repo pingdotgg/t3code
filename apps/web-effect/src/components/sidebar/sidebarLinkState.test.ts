@@ -4,6 +4,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
+import { memoryIssueDetail } from "../../../testkit/fixtures/SourceControl.ts";
 import { PlayServers, sourceControlPlayApp } from "../../../testkit/PlayApp.ts";
 
 import { issueLinkKey, readLinkedIssueStates } from "./sidebarIssueStates.ts";
@@ -82,6 +83,54 @@ describe("sidebar link state", () => {
           (yield* PlayServers).primary.misses.splice(0),
           ["1", "7", "8", "1"].map((key) => `local: issue ${key}, which the tracker does not hold`),
         );
+      }).pipe(Effect.provide(sourceControlPlayApp())),
+  );
+
+  it.effect(
+    "a thread's badge reads its issue details a window at a time, up to its first open issue, as apps/web (#63453)",
+    () =>
+      Effect.gen(function* () {
+        const reads: Array<string> = [];
+        const open = { category: "open" as const, name: "Open" };
+        const closed = { category: "closed" as const, name: "Closed" };
+        const api = yield* Effect.map(SourceControlApi.SourceControlApi, (memory) =>
+          SourceControlApi.SourceControlApi.of({
+            ...memory,
+            issueDetail: (ref) =>
+              Effect.sync(() => {
+                reads.push(ref.key);
+                const { url } = link(ref.key);
+                return memoryIssueDetail(
+                  {
+                    tracker: ref.tracker,
+                    host: "github.com",
+                    scope: "acme/api",
+                    key: ref.key,
+                    displayKey: `#${ref.key}`,
+                    title: `Issue ${ref.key}`,
+                    url,
+                    projectId: ProjectId.make("proj-1"),
+                    projectTitle: "api",
+                    author: null,
+                    state: ref.key === "3" ? open : closed,
+                    createdAt: "2026-12-03T00:00:00.000Z",
+                    updatedAt: "2026-12-03T00:00:00.000Z",
+                    closedAt: null,
+                    commentCount: 0,
+                    labels: [],
+                    assignees: [],
+                  },
+                  [],
+                );
+              }),
+          }),
+        );
+        const busy = ["1", "2", "3", "4", "5", "6", "7"].map(link);
+        const other = [link("1"), link("8")];
+        yield* readLinkedIssueStates(api, environmentId, [...busy, ...other], false, [busy, other]);
+        // The busy thread's first window holds its open issue, so 5–7 are never read; the
+        // other thread reuses issue 1's read.
+        assert.sameMembers(reads, ["1", "2", "3", "4", "8"]);
       }).pipe(Effect.provide(sourceControlPlayApp())),
   );
 });

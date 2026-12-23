@@ -698,23 +698,9 @@ export function lineInPatch(patch: string, side: "left" | "right", line: number)
 const shownFiles = (model: View) =>
   model.hideTestFiles ? model.files.filter((file) => !isTestChangedFile(file.path)) : model.files;
 
-/** apps/web's review order: what a file imports before it, sources before tests, tree-shaped. */
-function reviewOrder(files: ReadonlyArray<PullRequestFile>): ReadonlyArray<PullRequestFile> {
-  const lines = (file: PullRequestFile, sign: string) =>
-    file.patch
-      .split("\n")
-      .flatMap((line) =>
-        line.startsWith(sign) && !line.startsWith(`${sign}${sign}${sign} `) ? [line.slice(1)] : [],
-      );
-  return orderDiffFilesForReview(
-    files.map((file) => ({
-      file,
-      additionLines: lines(file, "+"),
-      deletionLines: lines(file, "-"),
-    })),
-    (entry) => entry.file.path,
-  ).map((entry) => entry.file);
-}
+/** apps/web's review order, by path: sources, then tests, then generated files, tree-shaped. */
+const reviewOrder = (files: ReadonlyArray<PullRequestFile>) =>
+  orderDiffFilesForReview(files, (file) => file.path);
 
 const loadDiff = (
   props: PullRequestCodeTabProps,

@@ -101,7 +101,12 @@ export const APPROVE_ARM_KEY = "approve-review";
  */
 function viewerReviewOf(loaded: PullRequestLoaded): "approve" | "approved" | null {
   const { detail, activity } = loaded;
-  if (activity === null || activity.commentsTruncated) return null;
+  if (
+    activity === null ||
+    (activity.commentsTruncated && activity.currentApprovers === undefined)
+  ) {
+    return null;
+  }
   if (sourceControlClients.find(detail.provider)?.omitsReviewVerdicts === true) return null;
   if (detail.state !== "open" || detail.isDraft) return null;
   if (
@@ -113,7 +118,7 @@ function viewerReviewOf(loaded: PullRequestLoaded): "approve" | "approved" | nul
   // Logins are case-insensitive on every host we support.
   const viewer = detail.viewer?.toLowerCase();
   if (viewer === undefined || detail.author?.login.toLowerCase() === viewer) return null;
-  const own = latestReviewOutcomes(activity.comments, activity.commits).get(viewer);
+  const own = latestReviewOutcomes(activity).get(viewer);
   return own?.outcome === "approved" && !own.stale ? "approved" : "approve";
 }
 

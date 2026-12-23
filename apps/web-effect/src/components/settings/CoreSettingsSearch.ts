@@ -109,6 +109,7 @@ export type SettingsRequirement =
   | "managedTunnelOnly"
   | "peerLinksOnly"
   | "fastWorktreeCheckoutOnly"
+  | "deleteOldToolCallsOnly"
   | "agentFeedbackOnly"
   | "textGeneratorsOnly"
   | "secretProvidersOnly"
@@ -135,6 +136,7 @@ export interface SettingsAvailability {
   readonly desktop?: boolean | undefined;
   readonly agentFeedback: boolean;
   readonly fastWorktreeCheckout: boolean;
+  readonly deleteOldToolCalls: boolean;
   readonly textGenerators: boolean;
   readonly secretProviders: boolean;
   /** The Labs MCP gateway is on, which shows Settings → Tools. */
@@ -145,6 +147,7 @@ export const NO_ENVIRONMENT_AVAILABILITY: SettingsAvailability = {
   hasEnvironment: false,
   agentFeedback: false,
   fastWorktreeCheckout: false,
+  deleteOldToolCalls: false,
   textGenerators: false,
   secretProviders: false,
   mcpGateway: false,
@@ -167,6 +170,8 @@ function requirementHolds(requirement: SettingsRequirement, availability: Settin
       return availability.agentFeedback;
     case "fastWorktreeCheckoutOnly":
       return availability.fastWorktreeCheckout;
+    case "deleteOldToolCallsOnly":
+      return availability.deleteOldToolCalls;
     case "textGeneratorsOnly":
       return availability.textGenerators;
     case "secretProvidersOnly":

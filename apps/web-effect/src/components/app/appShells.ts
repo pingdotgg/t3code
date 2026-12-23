@@ -66,7 +66,6 @@ export interface AppSettings {
   /** The Labs folder sidebar, whose New always opens the picker. */
   readonly folderSidebar: boolean;
   /** The Labs warning was accepted, so the palette may toggle the folder sidebar. */
-  readonly labsAccepted: boolean;
   /** Labs thread pop-out windows, on in a desktop app, where the windows can open. */
   readonly threadPopoutsEnabled: boolean;
   /** Labs Broadcast mode: on until the settings load, so nothing shows before they say. */
@@ -81,7 +80,6 @@ const DEFAULT_SETTINGS: AppSettings = {
   notificationsOnlyWhenNeeded: false,
   screenReaderWindowTitle: false,
   folderSidebar: false,
-  labsAccepted: false,
   threadPopoutsEnabled: false,
   broadcastMode: true,
 };
@@ -105,7 +103,6 @@ export function settingsOf(result: AsyncResult.AsyncResult<ClientSettings, unkno
     notificationsOnlyWhenNeeded: settings.notificationsOnlyWhenNeeded,
     screenReaderWindowTitle: settings.screenReaderWindowTitle,
     folderSidebar: settings.boringSidebarEnabled,
-    labsAccepted: settings.labsWarningAccepted,
     threadPopoutsEnabled: isElectron && settings.threadPopoutWindowsEnabled,
     broadcastMode: settings.broadcastMode,
   };

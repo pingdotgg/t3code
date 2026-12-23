@@ -110,6 +110,34 @@ it.effect(
     }).pipe(Effect.provide(voiceApp)),
 );
 
+it.effect("linking a model file that matches no supported model says why (#63646)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.click(destination);
+    yield* play.click(Locator.inside(popup, Locator.text("Local", { exact: true })));
+    yield* play.click(HtmlLocator.role("button", { name: "Advanced" }));
+    const path = HtmlLocator.label("Path to a model file or folder already on this environment");
+    yield* play.type(path, "/models/unknown.bin");
+    yield* play.submit(path);
+    yield* play.expect(Locator.text("Could not use a model from that path")).toExist();
+    yield* play
+      .expect(
+        Locator.text(
+          "No file at that path matches a supported model variant that is not installed yet.",
+        ),
+      )
+      .toExist();
+    assert.lengthOf((yield* PlayServers).primary.voice.links, 1);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        makePlayApp({ url: "/settings/voice", primary: { voice: { modelLinking: true } } }),
+        TestGlobalEvents.layer,
+      ),
+    ),
+  ),
+);
+
 it.effect(
   "voice keeps this device's preferences read-only while a project is picked, but Refresh microphones still works (#59872, #61950)",
   () =>

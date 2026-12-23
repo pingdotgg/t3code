@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 
 import { welcomeAgentState } from "./welcomeLogic.ts";
+import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 
 const INSTALL_RUNNING = new Set<ProviderInstallState["phase"]>([
   "downloading",
@@ -221,6 +222,7 @@ export const openSetupAgent = <Id>(queue: ReadonlyArray<Id>, needsWork: (id: Id)
  * can set up. Null for every other state, which keeps its usual banner.
  */
 export function welcomeSetupFor(status: ServerProvider): "install" | "signIn" | null {
+  if (isProviderCheckPending(status)) return null;
   if (!status.installed) return status.setup?.canInstall === true ? "install" : null;
   return status.auth.status === "unauthenticated" && status.setup?.canAuthenticate === true
     ? "signIn"

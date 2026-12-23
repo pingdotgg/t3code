@@ -66,6 +66,7 @@ export function coreServerStateFromConfig(config: ServerConfigValue): CoreServer
     availableEditors: [...config.availableEditors],
     agentFeedback: capabilities.agentFeedback === true,
     fastWorktreeCheckout: capabilities.fastWorktreeCheckout === true,
+    deleteOldToolCalls: capabilities.deleteOldToolCalls === true,
     voiceTranscription: capabilities.voiceTranscription === true,
     cloudVoiceTranscription: capabilities.cloudVoiceTranscription === true,
     secretProviders: config.featureFlags?.secretProviders === true,
