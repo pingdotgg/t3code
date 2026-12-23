@@ -149,17 +149,20 @@ const make = Effect.gen(function* () {
       Effect.forkScoped,
     );
     while (true) {
-      yield* upstream.room.await;
+      if (held.outbox.waitingBytes(id) >= WINDOW_BYTES) {
+        if (held.line === undefined) {
+          const reason = "too far behind";
+          return send(held, HeldFrameKind.Close, id, encodeJson({ code: 1013, reason }));
+        }
+        upstream.room.closeUnsafe();
+        // Opens when the client confirms or leaves, so check again which it was.
+        yield* upstream.room.await;
+        continue;
+      }
       for (const message of yield* reader.pull) {
         const kind = typeof message === "string" ? HeldFrameKind.Text : HeldFrameKind.Binary;
         send(held, kind, id, message);
       }
-      if (held.outbox.waitingBytes(id) < WINDOW_BYTES) continue;
-      if (held.line === undefined) {
-        const reason = "too far behind";
-        return send(held, HeldFrameKind.Close, id, encodeJson({ code: 1013, reason }));
-      }
-      upstream.room.closeUnsafe();
     }
   });
 
