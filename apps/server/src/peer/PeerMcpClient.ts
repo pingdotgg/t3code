@@ -77,9 +77,6 @@ const decodeFailure = Schema.decodeUnknownOption(
 
 const NOTHING_SENT =
   "The call did not run there. Retry once in a moment; if it fails again, tell the user instead of retrying.";
-/** Also what listing shows while the peer answers again, so it reads without the retry advice. */
-const SESSION_NOT_STARTED =
-  "The linked environment answered a reachability check, then did not start a session. It may be waking up or restarting.";
 const OUTCOME_UNKNOWN =
   "The call may still have run there. Retry a read once. Do not repeat a send or launch unless reading there shows it did not arrive; if you cannot tell, tell the user the outcome is unknown.";
 
@@ -98,7 +95,7 @@ export const transportFailure = {
   /** The peer answered the reachability check, then no session started. */
   sessionNotStarted: new OrchestratorMcpFailure({
     code: "orchestration_error",
-    message: `${SESSION_NOT_STARTED} ${NOTHING_SENT}`,
+    message: `${PeerLinks.SESSION_NOT_STARTED} ${NOTHING_SENT}`,
   }),
   /** The tool request left and no reply came back. */
   replyLost: new OrchestratorMcpFailure({
@@ -390,10 +387,7 @@ const make = Effect.gen(function* () {
           // "did not answer" would only outlast the peer waking up. A session that
           // did not start is listed only while the peer answers its reachability check.
           error._tag === "PeerSessionNotStarted"
-            ? links.recordOutcome(input.environmentId, {
-                error: SESSION_NOT_STARTED,
-                transient: true,
-              })
+            ? links.recordSessionNotStarted(input.environmentId)
             : error._tag === "HttpClientError" ||
                 error._tag === "PeerGatewayError" ||
                 (error._tag === "PeerLinkError" && error.reason === "unreachable")

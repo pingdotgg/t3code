@@ -29,6 +29,11 @@ export type PeerLinkStatus = typeof PeerLinkStatus.Type;
 export const PeerLinkSummary = Schema.Struct({
   ...PeerLink.fields,
   status: PeerLinkStatus,
+  /**
+   * `lastError` is only that the peer answered but its last MCP session did not start. Pairing
+   * does not use that session, so it still works through the link.
+   */
+  sessionNotStarted: Schema.optionalKey(Schema.Boolean),
 });
 export type PeerLinkSummary = typeof PeerLinkSummary.Type;
 

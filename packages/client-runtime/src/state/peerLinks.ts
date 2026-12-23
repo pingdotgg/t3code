@@ -375,6 +375,14 @@ export function peerLinkHealth(link: PeerLinkSummary, now: DateTime.Utc): PeerLi
   return { kind: "reachable", expiresInDays: days <= EXPIRY_WARNING_DAYS ? days : null };
 }
 
+/** Whether a pairing code can be had over the link: a full-access one whose peer answers. */
+export function peerLinkCanPair(link: PeerLinkSummary, health: PeerLinkHealth): boolean {
+  return (
+    link.access === "full-access" &&
+    (health.kind === "reachable" || (health.kind === "failing" && link.sessionNotStarted === true))
+  );
+}
+
 /** A linked machine, and the environment that can get a pairing code from it. */
 export interface LinkThroughRoute {
   readonly viaEnvironmentId: EnvironmentId;
@@ -402,9 +410,8 @@ export function linkThroughRoutes(input: {
     for (const link of host.links) {
       if (
         link.environmentId === input.sourceEnvironmentId ||
-        link.access !== "full-access" ||
         routes.has(link.environmentId) ||
-        peerLinkHealth(link, input.now).kind !== "reachable"
+        !peerLinkCanPair(link, peerLinkHealth(link, input.now))
       ) {
         continue;
       }

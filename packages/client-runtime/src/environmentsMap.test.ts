@@ -326,10 +326,17 @@ describe("fleetLinkOffer", () => {
       ["a lower link", environment("nucbox", [link("vm")])],
       ["an expired link", environment("nucbox", [{ ...full, status: "expired" }])],
       ["a link that does not answer", environment("nucbox", [{ ...full, status: "unreachable" }])],
+      ["a refused link", environment("nucbox", [{ ...full, lastError: "Revoked there." }])],
       ["no access management", environment("nucbox", [full], { canWriteAccess: false })],
     ] as const) {
       expect(through([environment("mbp"), nucbox]), why).toMatchObject(["pairing-code", {}]);
     }
+    // Pairing does not go through the MCP session that did not start.
+    const stalled = { ...full, lastError: "No session started.", sessionNotStarted: true };
+    expect(through([environment("mbp"), environment("nucbox", [stalled])])).toMatchObject([
+      "through-link",
+      {},
+    ]);
     // Its own link is not a way to a new one.
     expect(through([environment("mbp", [full])])).toMatchObject(["pairing-code", {}]);
     // A link it has gets its code through the other machine, and stays at its own address.

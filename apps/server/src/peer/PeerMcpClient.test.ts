@@ -76,6 +76,7 @@ const layerFixedPeerLink = (
           capabilities: box.capabilities,
         }),
       recordOutcome: () => Effect.void,
+      recordSessionNotStarted: () => Effect.void,
       recordExpiry: () => Effect.void,
       ...overrides,
     }),
@@ -373,14 +374,13 @@ it.effect.each([
   Effect.gen(function* () {
     const outcomes: Array<string | null> = [];
     const probe = yield* probeThrough(answering(failure.answers), {
-      recordOutcome: (_environmentId, outcome) =>
-        Effect.sync(() => outcome.transient !== true && outcomes.push(outcome.error)),
+      recordOutcome: (_environmentId, outcome) => Effect.sync(() => outcomes.push(outcome.error)),
     });
     const failed = yield* Effect.flip(probe);
     // Still the code RemoteDelegation follows again, unlike a revoked or expired link.
     expect(failed.code).toBe("orchestration_error");
     for (const said of failure.says) expect(failed.message).toMatch(said);
-    // A lost transport says nothing lasting about the link, so nothing is stored for it.
+    // A lost transport says nothing lasting about the link, so no lasting error is stored.
     expect(outcomes).toEqual([]);
   }),
 );

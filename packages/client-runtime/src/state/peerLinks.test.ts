@@ -181,6 +181,8 @@ describe("linkThroughRoutes", () => {
             link("source"),
             link("supervised", { access: "approval-required" }),
             link("down", { status: "unreachable" }),
+            link("revoked", { lastError: "The link was revoked there." }),
+            link("stalled", { lastError: "No session started.", sessionNotStarted: true }),
             link("lapsed", { expiresAt: now }),
           ],
         },
@@ -194,6 +196,13 @@ describe("linkThroughRoutes", () => {
         environmentId: id("open"),
         label: "open",
         urls: ["https://open.example"],
+      },
+      // Its MCP session did not start, but pairing does not go through that session.
+      {
+        viaEnvironmentId: id("via"),
+        environmentId: id("stalled"),
+        label: "stalled",
+        urls: ["https://stalled.example"],
       },
     ]);
   });

@@ -1,6 +1,6 @@
 import type { ConnectionRouteKind, EnvironmentConnectionPhase } from "./connection/index.ts";
 import { linkBackOffer } from "./linkBatch.ts";
-import { peerLinkHealth, type PeerLinkHealth } from "./state/peerLinks.ts";
+import { peerLinkCanPair, peerLinkHealth, type PeerLinkHealth } from "./state/peerLinks.ts";
 import {
   AuthMcpClientAccess,
   type EnvironmentId,
@@ -673,8 +673,7 @@ export function fleetLinkOffer(
         edge.kind === "link" &&
         edge.to === target.id &&
         edge.from !== source.id &&
-        edge.link.access === "full-access" &&
-        edge.health.kind === "reachable" &&
+        peerLinkCanPair(edge.link, edge.health) &&
         graph.nodes.some(
           (node) =>
             node.id === edge.from &&

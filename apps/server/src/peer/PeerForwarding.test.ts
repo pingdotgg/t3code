@@ -604,7 +604,20 @@ const makeLaptop = Effect.gen(function* () {
       }),
       Effect.provideService(McpSchema.McpServerClient, mcpClient),
     );
-  return { links: Context.get(linking, PeerLinks.PeerLinks), call, callAsClient };
+  /** What `t3 environment list` shows: links of its own over this environment's stored state. */
+  const listFromCli = layerLinkingEnvironment(
+    laptop,
+    Layer.succeed(
+      ServerSecretStore.ServerSecretStore,
+      Context.get(linking, ServerSecretStore.ServerSecretStore),
+    ),
+    Layer.succeed(SqlClient.SqlClient, Context.get(linking, SqlClient.SqlClient)),
+  ).pipe(
+    Layer.build,
+    Effect.flatMap((context) => Context.get(context, PeerLinks.PeerLinks).list),
+    Effect.scoped,
+  );
+  return { links: Context.get(linking, PeerLinks.PeerLinks), call, callAsClient, listFromCli };
 });
 
 const setupLinked = (access: AuthMcpClientAccess = "auto") =>
@@ -666,6 +679,14 @@ it.effect("a reachable link still shows that its MCP session just failed to star
         ],
       });
 
+      expect(yield* a.listFromCli).toMatchObject([
+        {
+          status: "reachable",
+          lastError: PeerLinks.SESSION_NOT_STARTED,
+          sessionNotStarted: true,
+        },
+      ]);
+
       // A session that starts again clears the warning.
       expect(
         failureOf(
@@ -678,6 +699,7 @@ it.effect("a reachable link still shows that its MCP session just failed to star
       expect((yield* list).structuredContent).toMatchObject({
         links: [{ status: "reachable", lastError: null }],
       });
+      expect(yield* a.listFromCli).toMatchObject([{ status: "reachable", lastError: null }]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
