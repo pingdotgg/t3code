@@ -5,7 +5,13 @@ import {
 import { textDirection } from "@t3tools/shared/textDirection";
 import { StickyModelOptions, withStickyOptions } from "./composer/stickyModelOptions.ts";
 import { persistDraftContext, readDraftContext } from "./composer/draftContext.ts";
-import { PendingQuestionDrafts, withQuestionDraft } from "./composer/questionDrafts.ts";
+import {
+  PendingQuestionDrafts,
+  ReturnedQuestionAnswers,
+  type ReturnedQuestion,
+  withQuestionDraft,
+} from "./composer/questionDrafts.ts";
+import { appendUnsentAnswers } from "@t3tools/client-runtime/state/thread-requests";
 import {
   shortcutValuesKey,
   ThreadShortcutContext,
@@ -964,12 +970,19 @@ export class LoadComposerState extends Command.Service<LoadComposerState>()(
           if (draftKey !== null && drops.length > 0) {
             registry.set(PendingFileDrops.family(draftKey), []);
           }
+          // Questions that closed unsent while the composer was away; their answers come back now.
+          const returned =
+            draftKey === null ? [] : registry.get(ReturnedQuestionAnswers.family(draftKey));
+          if (draftKey !== null && returned.length > 0) {
+            registry.set(ReturnedQuestionAnswers.family(draftKey), []);
+          }
           return ComposerMessage.CompletedLoadComposerState({
             draft: Option.getOrNull(draft),
             stash: [...stash],
             ...(held.length === 0 ? {} : { held }),
             ...(away.length === 0 ? {} : { heldFailures: [...away] }),
             ...(drops.length === 0 ? {} : { drops: [...drops] }),
+            ...(returned.length === 0 ? {} : { returned: [...returned] }),
           });
         });
     }),
@@ -4811,6 +4824,13 @@ const ComposerDef = Html.component({
       onChange: (files) =>
         files.length > 0 ? ComposerMessage.ReceivedPendingFileDrops() : undefined,
     },
+    // apps/web's unsent answers: questions on this thread that closed without being answered.
+    returnedQuestions: {
+      owner: ReturnedQuestionAnswers,
+      select: (_model, props) => storageKeyOf(props) ?? "",
+      onChange: (returned) =>
+        returned.length > 0 ? ComposerMessage.ReceivedReturnedQuestions() : undefined,
+    },
     // The draft's uploads, which the page's queue runs; "" holds a keyless draft's.
     uploads: {
       owner: AttachmentUploads.DraftUploads,
@@ -7494,6 +7514,96 @@ const noteSetAsideUpload = (
     : $.model;
 
 /**
+ * Question files into the thread's draft with `text`, as apps/web's moveDraftAttachments: a copy
+ * of an image the draft holds, or one past `room`, is released.
+ */
+const questionFilesIntoDraft = (
+  $: ComposerStep,
+  files: ReadonlyArray<QuestionAttachment>,
+  text: string,
+  room = files.length,
+) => {
+  const keys = new Set(Object.values($.model.imageKeys));
+  const copies = files.filter((entry, index) => {
+    if (index >= room) return true;
+    if (entry.status !== "ready" || entry.dedupKey === undefined) return false;
+    if (keys.has(entry.dedupKey)) return true;
+    keys.add(entry.dedupKey);
+    return false;
+  });
+  const moved = files.filter((entry) => !copies.includes(entry));
+  const landed = moved.flatMap((entry) =>
+    entry.status === "ready" && entry.uploaded !== null ? [entry.uploaded] : [],
+  );
+  const attachments = [...$.model.attachments, ...landed];
+  const imageKeys = { ...$.model.imageKeys };
+  const imageBytes = { ...$.model.imageBytes };
+  for (const entry of moved) {
+    if (entry.uploaded !== null && entry.dedupKey !== undefined) {
+      imageKeys[entry.uploaded.id] = entry.dedupKey;
+    }
+    if (entry.uploaded !== null && entry.dataUrl !== undefined) {
+      imageBytes[entry.uploaded.id] = entry.dataUrl;
+    }
+  }
+  const previews = { ...$.model.previews };
+  for (const entry of moved) {
+    if (entry.uploaded !== null && entry.previewUrl !== null) {
+      previews[entry.uploaded.id] = entry.previewUrl;
+    }
+  }
+  const pending = [
+    ...$.model.pending,
+    ...moved.filter((entry) => entry.status !== "ready").map(draftPendingOf),
+  ];
+  const step = writeDraft($, text, null, {
+    stored: {
+      attachments,
+      previews,
+      imageBytes,
+      files: draftFiles({ reattach: $.model.reattach, pending }, text),
+    },
+  })
+    .evolve({
+      attachments,
+      previews,
+      imageKeys,
+      imageBytes,
+      pending,
+      uploading: $.model.uploading + moved.filter((entry) => entry.status === "uploading").length,
+      // apps/web: an image still preparing would join a send held for the draft's own uploads.
+      ...(moved.some((entry) => entry.status !== "ready") && { sendAfterUpload: false }),
+      questionAttachments: (list) => list.filter((entry) => !files.includes(entry)),
+    })
+    .run(
+      ...revokeQuestionPreviews(copies),
+      ...copies.map((entry) =>
+        ReleaseUpload.make({
+          id: entry.id,
+          environmentId: $.props.environmentId,
+          uploaded: false,
+        }),
+      ),
+    );
+  return { step, moved };
+};
+
+/**
+ * apps/web's returnUnsentAnswersToThreadDraft: questions that closed unsent give their typed
+ * answers to the thread's draft, each its own paragraph, with every file given to them that fits.
+ */
+const takeReturnedQuestions = ($: ComposerStep, returned: ReadonlyArray<ReturnedQuestion>) => {
+  const requestIds = new Set<string>(returned.map((entry) => entry.requestId));
+  const files = $.model.questionAttachments.filter((entry) => requestIds.has(entry.requestId));
+  const answers = returned.flatMap((entry) => entry.answers);
+  const text = answers.length === 0 ? $.model.draft : appendUnsentAnswers($.model.draft, answers);
+  if (files.length === 0 && text === $.model.draft) return $;
+  const room =
+    PROVIDER_SEND_TURN_MAX_ATTACHMENTS - $.model.attachments.length - $.model.pending.length;
+  return questionFilesIntoDraft($, files, text, Math.max(0, room)).step;
+};
+
+/**
  * apps/web: picking an option replaces typed text, which goes back to the thread's draft with the
  * files given to it; left on the question, they would be sent with the option. One the draft has
  * no room for is released.
@@ -7513,83 +7623,23 @@ const pickQuestionOption = (
       entry.requestId === progress.pending.requestId && entry.questionId === progress.question.id,
   );
   const setAside = () => {
-    // apps/web's moveDraftAttachments: a copy of an image the draft holds is released, and undo
-    // can't bring it back.
-    const keys = new Set(Object.values($.model.imageKeys));
-    const copies = files.filter((entry) => {
-      if (entry.status !== "ready" || entry.dedupKey === undefined) return false;
-      if (keys.has(entry.dedupKey)) return true;
-      keys.add(entry.dedupKey);
-      return false;
-    });
-    const moved = files.filter((entry) => !copies.includes(entry));
-    const landed = moved.flatMap((entry) =>
-      entry.status === "ready" && entry.uploaded !== null ? [entry.uploaded] : [],
-    );
-    const attachments = [...$.model.attachments, ...landed];
-    const imageKeys = { ...$.model.imageKeys };
-    const imageBytes = { ...$.model.imageBytes };
-    for (const entry of moved) {
-      if (entry.uploaded !== null && entry.dedupKey !== undefined) {
-        imageKeys[entry.uploaded.id] = entry.dedupKey;
-      }
-      if (entry.uploaded !== null && entry.dataUrl !== undefined) {
-        imageBytes[entry.uploaded.id] = entry.dataUrl;
-      }
-    }
-    const previews = { ...$.model.previews };
-    for (const entry of moved) {
-      if (entry.uploaded !== null && entry.previewUrl !== null) {
-        previews[entry.uploaded.id] = entry.previewUrl;
-      }
-    }
-    const pending = [
-      ...$.model.pending,
-      ...moved.filter((entry) => entry.status !== "ready").map(draftPendingOf),
-    ];
     const text = textDisplaced ? carryDisplacedAnswer($.model.draft, displaced) : $.model.draft;
-    const step = writeDraft($, text, null, {
-      stored: {
-        attachments,
-        previews,
-        imageBytes,
-        files: draftFiles({ reattach: $.model.reattach, pending }, text),
-      },
-    })
-      .evolve({
-        ...picked,
-        attachments,
-        previews,
-        imageKeys,
-        imageBytes,
-        pending,
-        uploading: $.model.uploading + moved.filter((entry) => entry.status === "uploading").length,
-        // apps/web: an image still preparing would join a send held for the draft's own uploads.
-        ...(moved.some((entry) => entry.status !== "ready") && { sendAfterUpload: false }),
-        questionAttachments: (list) => list.filter((entry) => !files.includes(entry)),
-        questionImports: endQuestionImports(questionTargetOf(progress)),
-        ...(textDisplaced && {
-          setAsideAnswers: [
-            ...$.model.setAsideAnswers,
-            {
-              requestId: progress.pending.requestId,
-              questionId: progress.question.id,
-              text: displaced,
-              attachments: moved,
-            },
-          ],
-        }),
-      })
-      .run(
-        ...revokeQuestionPreviews(copies),
-        ...copies.map((entry) =>
-          ReleaseUpload.make({
-            id: entry.id,
-            environmentId: $.props.environmentId,
-            uploaded: false,
-          }),
-        ),
-      );
+    const { step: movedStep, moved } = questionFilesIntoDraft($, files, text);
+    const step = movedStep.evolve({
+      ...picked,
+      questionImports: endQuestionImports(questionTargetOf(progress)),
+      ...(textDisplaced && {
+        setAsideAnswers: [
+          ...$.model.setAsideAnswers,
+          {
+            requestId: progress.pending.requestId,
+            questionId: progress.question.id,
+            text: displaced,
+            attachments: moved,
+          },
+        ],
+      }),
+    });
     if (!textDisplaced) return step;
     const toast: Toast.ToastInput = {
       id: "composer-question-set-aside",
@@ -9187,6 +9237,14 @@ export const ComposerNoDeps = ComposerDef.make({
         ? $.model
         : takePendingFileDrops($, files).run(PendingFileDrops.set(key, []));
     },
+    ReceivedReturnedQuestions: ($) => {
+      const key = storageKeyOf($.props);
+      const returned = $.reads.returnedQuestions;
+      // A composer still loading its draft takes them once it has loaded.
+      if (key === null || returned.length === 0) return $.model;
+      if ($.model.shownQuestion === null && $.model.heldQuestion === null) return $.model;
+      return takeReturnedQuestions($, returned).run(ReturnedQuestionAnswers.set(key, []));
+    },
     ReceivedAttachRequest: ($, { seq, files }) =>
       $.combine(
         ($) => $.emit(ComposerEvents.HandledRequest({ seq })),
@@ -9329,7 +9387,7 @@ export const ComposerNoDeps = ComposerDef.make({
       // Typing in the prompt returns focus from any open panel.
       return writeDraft($, value, cursor, { typed: true }).evolve({ panel: "none" });
     },
-    CompletedLoadComposerState: ($, { draft, stash, held, heldFailures, drops }) =>
+    CompletedLoadComposerState: ($, { draft, stash, held, heldFailures, drops, returned }) =>
       $.combine(
         ($) =>
           $.evolve({
@@ -9354,6 +9412,7 @@ export const ComposerNoDeps = ComposerDef.make({
         // A held send that failed while this draft was away comes back now.
         ($) => takeBackHeldSends($, heldFailures ?? []),
         ($) => (drops === undefined ? $.model : takePendingFileDrops($, drops)),
+        ($) => (returned === undefined ? $.model : takeReturnedQuestions($, returned)),
       ),
     MovedCaret: ($, { cursor }) => moveCaret($, cursor),
     EditedPrompt: ($, { value, cursor, textChanged, selectionEnd }) => {

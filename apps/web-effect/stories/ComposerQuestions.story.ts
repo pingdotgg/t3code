@@ -1,5 +1,5 @@
-import { ComposerContextId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
-import { Component } from "effect/ui";
+import { ComposerContextId, NodeId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import { Component, Router } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
@@ -19,7 +19,9 @@ import {
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { currentPlatform } from "../src/lib/keybindings.ts";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { AppNoDeps } from "../src/components/App.ts";
 import { Composer, ComposerEvents } from "../src/components/Composer.ts";
+import { AppRoute } from "../src/routes.ts";
 import type { PendingQuestion } from "../src/model.ts";
 import { VoiceOwnerIndicator } from "../src/components/composer/VoiceOwnerIndicator.ts";
 import {
@@ -41,6 +43,8 @@ import * as SettingsCoreApi from "../src/services/SettingsCoreApi.ts";
 import { I18n } from "../src/i18n/I18n.ts";
 import { PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
 import { thread } from "../testkit/FakeServer.ts";
+import * as Timeline from "../testkit/fixtures/Timeline.ts";
+import { threadApp } from "../testkit/ThreadHost.ts";
 
 import {
   COPIED_SHOT,
@@ -873,4 +877,83 @@ it.effect("a question no longer discards a voice note being recorded, as apps/we
     assert.match(yield* threadDraftText, /^\[Voice\]\(t3-context:/);
     assert.strictEqual(yield* editorValue, "");
   }).pipe(Effect.provide(playComposerHearingAudio)),
+);
+
+// apps/web's returnUnsentAnswersToThreadDraft, through the app: thread-1 waits on a question.
+const OPEN_QUESTION = {
+  id: RuntimeRequestId.make("req-open"),
+  nodeId: NodeId.make("node-question"),
+  providerTurnId: null,
+  nativeRequestRef: null,
+  kind: "user_input" as const,
+  status: "pending" as const,
+  responseCapability: { type: "message" as const },
+  createdAt: Timeline.at(1),
+  resolvedAt: null,
+};
+
+const appAsking = threadApp({
+  url: "/local/thread-1",
+  primary: {
+    shell: { threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Asking thread" })] },
+    threads: {
+      timelines: {
+        "thread-1": {
+          projection: {
+            runtimeRequests: [OPEN_QUESTION],
+            visibleTurnItems: [
+              Timeline.item("thread-1", 1, {
+                id: "question-card",
+                type: "user_input_request",
+                status: "running",
+                completedAt: null,
+                requestId: OPEN_QUESTION.id,
+                questions: [
+                  {
+                    id: "db",
+                    header: "Database",
+                    question: "Which database?",
+                    options: [{ label: "SQLite", description: "Local" }],
+                    allowCustomAnswer: true,
+                  },
+                ],
+              }),
+            ],
+          },
+        },
+      },
+    },
+  },
+});
+
+it.effect("a dismissed question's typed answer goes back to the thread's draft [#63567]", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Which database?")).toExist();
+    yield* play.mounted(MountPromptEditor, edited("Use MySQL"));
+    yield* play.click(HtmlLocator.role("button", { name: "Dismiss question without answering" }));
+    yield* play.expect(Locator.text("Which database?")).toBeAbsent();
+    assert.strictEqual(yield* editorValue, "Use MySQL");
+    assert.strictEqual(yield* threadDraftText, "Use MySQL");
+  }).pipe(Effect.provide(appAsking)),
+);
+
+it.effect("a question the provider lets expire gives its typed answer to the thread's draft", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Which database?")).toExist();
+    yield* play.mounted(MountPromptEditor, edited("Use MySQL"));
+    const server = (yield* PlayServers).primary;
+    server.threads.emit("thread-1", [
+      {
+        type: "runtime-request.updated",
+        threadId: ThreadId.make("thread-1"),
+        occurredAt: Timeline.at(30),
+        payload: { ...OPEN_QUESTION, status: "expired", resolvedAt: Timeline.at(30) },
+      },
+    ]);
+    yield* play.expect(Locator.text("Which database?")).toBeAbsent();
+    assert.strictEqual(yield* editorValue, "Use MySQL");
+    assert.strictEqual(yield* threadDraftText, "Use MySQL");
+  }).pipe(Effect.provide(appAsking)),
 );

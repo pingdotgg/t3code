@@ -1,6 +1,10 @@
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import { onThreadRequestsResolved } from "@t3tools/client-runtime/state/thread-requests";
-import type { RuntimeRequestId } from "@t3tools/contracts";
+import {
+  onThreadRequestsResolved,
+  unsentCustomAnswers,
+  userInputDraftKey,
+} from "@t3tools/client-runtime/state/thread-requests";
+import { RuntimeRequestId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -25,19 +29,57 @@ type StoredQuestions = Readonly<Record<string, StoredQuestion>>;
 
 const NONE: StoredQuestions = {};
 
+/** Questions that closed unsent: their typed answers, for the thread's draft, in order. */
+export const ReturnedQuestion = Schema.Struct({
+  requestId: RuntimeRequestId,
+  answers: Schema.Array(Schema.String),
+});
+export type ReturnedQuestion = typeof ReturnedQuestion.Type;
+
+const returnedAtom = Atom.family((_draftKey: string) =>
+  Atom.make<ReadonlyArray<ReturnedQuestion>>([]).pipe(Atom.keepAlive),
+);
+
+/**
+ * apps/web's returnUnsentAnswersToThreadDraft, by the composer draft's key: a question closed by
+ * Stop, a provider timeout or a dismissal never sent its answers, so the thread's composer takes
+ * them into its draft, with the files given to them, now or once it is there.
+ */
+export const ReturnedQuestionAnswers = UiAtom.family(returnedAtom, {
+  name: "ReturnedQuestionAnswers",
+  schema: Schema.Array(ReturnedQuestion),
+});
+
 // Resolution can come from anywhere, another device or the turn ending, with the thread closed.
 const questionsAtom = Atom.family((draftKey: string) =>
   Atom.writable(
     (get): StoredQuestions => {
       get.addFinalizer(
-        onThreadRequestsResolved(({ environmentId, threadId, pendingRequestIds }) => {
-          if (threadKey({ environmentId, threadId }) !== draftKey) return;
-          const current = Option.getOrElse(get.self<StoredQuestions>(), () => NONE);
-          const kept = Object.entries(current).filter(([requestId]) =>
-            pendingRequestIds.some((pending) => pending === requestId),
-          );
-          if (kept.length !== Object.keys(current).length) get.setSelf(Object.fromEntries(kept));
-        }),
+        onThreadRequestsResolved(
+          ({ environmentId, threadId, pendingRequestIds, unansweredRequestIds }) => {
+            if (threadKey({ environmentId, threadId }) !== draftKey) return;
+            const current = Option.getOrElse(get.self<StoredQuestions>(), () => NONE);
+            const returned = unansweredRequestIds.flatMap((requestId): ReturnedQuestion[] => {
+              const entry = current[requestId];
+              if (entry === undefined) return [];
+              const key = userInputDraftKey(environmentId, threadId, requestId);
+              const answers = unsentCustomAnswers(
+                { [key]: entry.draft?.answers ?? {} },
+                environmentId,
+                threadId,
+                [requestId],
+              );
+              return [{ requestId, answers }];
+            });
+            if (returned.length > 0) {
+              get.registry.update(returnedAtom(draftKey), (list) => [...list, ...returned]);
+            }
+            const kept = Object.entries(current).filter(([requestId]) =>
+              pendingRequestIds.some((pending) => pending === requestId),
+            );
+            if (kept.length !== Object.keys(current).length) get.setSelf(Object.fromEntries(kept));
+          },
+        ),
       );
       return NONE;
     },
