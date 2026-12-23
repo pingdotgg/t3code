@@ -6,7 +6,9 @@ import {
   ProjectId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import * as DateTime from "effect/DateTime";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import {
   appendAcceptedThreadMessages,
@@ -98,6 +100,52 @@ describe("pending timeline messages", () => {
     expect(failed[1]).toBe(appended[1]);
     expect(failed[2]).not.toBe(appended[2]);
     expect(failed[2]?.failedRun).toBe(true);
+  });
+
+  it("keeps the assistant footer on the answer when an async message follows it", () => {
+    const group = createThreadFeedGrouping();
+    const [prompt] = appendPendingThreadMessages([], [], [pending("prompt")]);
+    if (prompt?.type !== "message") throw new Error("Expected a prompt");
+    const now = DateTime.makeUnsafe(prompt.createdAt);
+    const reply = (id: string, delivery?: "async") => ({
+      ...prompt,
+      id,
+      message: {
+        ...prompt.message,
+        role: "assistant" as const,
+        id: MessageId.make(id),
+        runId: RunId.make("run"),
+        projectedItem: {
+          position: 0,
+          visibility: "local" as const,
+          sourceThreadId: ThreadId.make("thread"),
+          sourceItemId: TurnItemId.make(id),
+          item: {
+            id: TurnItemId.make(id),
+            type: "assistant_message" as const,
+            threadId: ThreadId.make("thread"),
+            runId: RunId.make("run"),
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            messageId: MessageId.make(id),
+            status: "completed" as const,
+            title: null,
+            text: id,
+            streaming: false,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            ...(delivery ? { delivery } : {}),
+          },
+        },
+      },
+    });
+    const rows = group([prompt, reply("answer"), reply("note", "async")], {});
+    expect(rows.map((row) => row.terminalAssistant)).toEqual([false, true, false]);
   });
 
   it("marks the synthetic creation prompt pending without duplicating it", () => {
