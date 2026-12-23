@@ -1,12 +1,11 @@
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   ISSUE_CANDIDATES_QUERY_MAX_LENGTH,
-  type EnvironmentId,
   type IssueInvolvement,
   type IssueListState,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
 import { FolderGit2Icon, LayersIcon, ListFilterIcon, TagIcon, UserIcon } from "lucide-react";
 import { T, useGT, plural, part } from "gt-react";
 import { useState, type ReactNode } from "react";
@@ -108,7 +107,10 @@ export function IssueFiltersMenu(props: {
                   ? gt`All projects`
                   : gt`${plural(
                       { hidden: props.hiddenProjects.size },
-                      { other: part`${{ hidden: props.hiddenProjects.size }} hidden` },
+                      {
+                        one: part`${{ hidden: props.hiddenProjects.size }} hidden`,
+                        other: part`${{ hidden: props.hiddenProjects.size }} hidden`,
+                      },
                     )}`}
               </span>
             </MenuSubTrigger>
