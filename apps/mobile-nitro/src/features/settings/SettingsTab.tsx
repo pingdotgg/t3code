@@ -23,7 +23,8 @@ import {
   LicenseDetailScreen,
   LicensesScreen,
 } from "./AboutScreens.tsx";
-import { AccessScreen } from "./AccessScreen.tsx";
+import { AccessClientScreen } from "./AccessClientScreen.tsx";
+import { AccessEnvironmentScreen, AccessScreen } from "./AccessScreen.tsx";
 import { AddEnvironmentScreen } from "./AddEnvironmentScreen.tsx";
 import { AppearanceScreen } from "./AppearanceScreen.tsx";
 import { ArchiveScreen } from "./ArchiveScreen.tsx";
@@ -39,6 +40,7 @@ import { ChatScreen, GeneralScreen, KeyboardScreen, LanguageScreen } from "./Pre
 import { ProjectScreen, ProjectsScreen } from "./ProjectsScreen.tsx";
 import { ClaudeAccountScreen } from "./ClaudeAccounts.tsx";
 import { ProviderSecretScreen, ProviderVariableScreen } from "./ProviderSecretScreens.tsx";
+import { ProviderEnvironmentsScreen } from "./ProviderEnvironmentsScreen.tsx";
 import { ProviderScreen } from "./ProviderScreen.tsx";
 import { ProvidersScreen } from "./ProvidersScreen.tsx";
 import { ScheduledTaskBranchScreen, ScheduledTaskThreadScreen } from "./ScheduledTaskPickers.tsx";
@@ -49,6 +51,7 @@ import { SettingsScreen } from "./SettingsScreen.tsx";
 import { IssueTrackerScreen, SourceControlProviderScreen } from "./SourceControlScreens.tsx";
 import { ThreadRowsScreen } from "./ThreadRowsScreen.tsx";
 import { TOOLS_TITLE, ToolsScreen } from "./ToolsScreen.tsx";
+import { ToolsServerScreen } from "./ToolsServerScreen.tsx";
 import {
   CloudVoiceScreen,
   VoiceAdvancedScreen,
@@ -73,7 +76,6 @@ function standardSettings<P extends object>(Component: ComponentType<P>): Compon
 }
 
 const StandardEnvironmentScreen = standardSettings(EnvironmentScreen);
-const StandardAccessScreen = standardSettings(AccessScreen);
 const StandardNotificationsScreen = standardSettings(NotificationsScreen);
 const StandardGeneralScreen = standardSettings(GeneralScreen);
 const StandardLanguageScreen = standardSettings(LanguageScreen);
@@ -127,8 +129,18 @@ export function SettingsTab() {
       />
       <SettingsStack.Screen
         name="Access"
-        component={StandardAccessScreen}
+        component={AccessScreen}
         options={{ title: m(msg("Sharing & access")) }}
+      />
+      <SettingsStack.Screen
+        name="AccessEnvironment"
+        component={AccessEnvironmentScreen}
+        options={{ title: m(msg("Sharing & access")) }}
+      />
+      <SettingsStack.Screen
+        name="AccessClient"
+        component={AccessClientScreen}
+        options={{ title: m(msg("Client")) }}
       />
       <SettingsStack.Screen
         name="PairingLink"
@@ -217,6 +229,11 @@ export function SettingsTab() {
         options={{ title: m(msg("Providers")) }}
       />
       <SettingsStack.Screen
+        name="ProviderEnvironments"
+        component={ProviderEnvironmentsScreen}
+        options={{ title: m(msg("Account")) }}
+      />
+      <SettingsStack.Screen
         name="Provider"
         component={ProviderScreen}
         options={{
@@ -271,6 +288,11 @@ export function SettingsTab() {
         component={ToolsScreen}
         getId={() => "Tools"}
         options={{ title: m(TOOLS_TITLE) }}
+      />
+      <SettingsStack.Screen
+        name="ToolsServer"
+        component={ToolsServerScreen}
+        options={{ title: m(msg("MCP server")) }}
       />
       <SettingsStack.Screen
         name="McpServer"
