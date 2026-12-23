@@ -13554,5 +13554,12 @@
   "c92bbabf1eecd3d7": "Prośby o dołączenie do T3 Connect",
   "af82430ae1f4707a": "Wyświetl powiadomienie, gdy maszyna poprosi o dołączenie. Zamknięcie powiadomienia lub odrzucenie prośby wycisza nowe powiadomienia na 24 godziny.",
   "01a419e11bbdf6df": "Dodaj maszynę",
-  "db97f5806fa2df30": "Zgłoszona nazwa"
+  "db97f5806fa2df30": "Zgłoszona nazwa",
+  "7e575efdbedef7d7": "Używaj systemowego paska tytułu",
+  "7c6aadb714440c1f": "Używa ramki okna i przycisków pulpitu zamiast tych z T3 Code. Włącz, jeśli menedżer okien dodaje własny pasek tytułu.",
+  "1d6958d44256a220": "Wyłączyć systemowy pasek tytułu?",
+  "841b98648941d776": "Włączyć systemowy pasek tytułu?",
+  "7eee6fe31c92483b": "T3 Code uruchomi się ponownie, aby zastosować tę zmianę. Wszyscy agenci i terminale działające na tym komputerze zostaną zatrzymani.",
+  "4c0fe26a3113568e": "Uruchom ponownie teraz",
+  "68731b52a6f89257": "ramka okna dekoracje natywny pasek tytułu przyciski kde kwin gnome linux"
 }
