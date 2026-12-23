@@ -170,30 +170,24 @@ const bindingSize = (value: unknown): number => {
 
 const hasLargeBinding = (params: ReadonlyArray<unknown>): boolean => {
   try {
-    const length = params.length;
-    if (length === 0) return false;
     let size = 0;
-    for (let i = 0; i < length; i++) {
-      const param = params[i];
-      if (typeof param === "string") {
-        size += param.length;
-        if (size > LARGE_BINDING_SIZE) return true;
-      } else if ((typeof param === "object" && param !== null) || typeof param === "function") {
-        if (isBlob(param)) {
-          size += param.byteLength;
-          if (size > LARGE_BINDING_SIZE) return true;
-        } else {
-          // Named parameters may be callable objects; read data properties only to avoid invoking getters twice.
-          for (const property of Object.values(Object.getOwnPropertyDescriptors(param))) {
-            if (!property.enumerable) continue;
-            if (!("value" in property)) return true;
-            size += bindingSize(property.value);
-            if (size > LARGE_BINDING_SIZE) return true;
-          }
+    for (const param of params) {
+      if (
+        (typeof param === "object" || typeof param === "function") &&
+        param !== null &&
+        !isBlob(param)
+      ) {
+        // Named parameters may be callable objects; read data properties only to avoid invoking getters twice.
+        for (const property of Object.values(Object.getOwnPropertyDescriptors(param))) {
+          if (!property.enumerable) continue;
+          if (!("value" in property)) return true;
+          size += bindingSize(property.value);
         }
+      } else {
+        size += bindingSize(param);
       }
     }
-    return false;
+    return size > LARGE_BINDING_SIZE;
   } catch {
     return true;
   }
@@ -206,13 +200,6 @@ const NOT_WAL = "ERR_SQLITE_NOT_WAL";
 // Only drain small batches: zero and overflowing counts can vacuum the entire free list.
 const incrementalVacuum = /^\s*PRAGMA\s+incremental_vacuum\s*\(\s*[1-9]\d{0,3}\s*\)/i;
 
-const PREPARE_CACHE_SIZE = 1000;
-const CANCEL_POOL_SIZE = 64;
-const FLAG_SAFE_INTEGERS = 1;
-const FLAG_VALUES = 2;
-const FLAG_RAW = 4;
-const EMPTY_SAVEPOINTS: ReadonlyArray<string> = [];
-
 // Inline worker source also runs in bundles and single-executable builds without module files.
 const workerSource = `
 const { parentPort, workerData } = require("node:worker_threads");
@@ -223,21 +210,14 @@ const describe = (error) => ({
   errcode: error && error.errcode,
   errstr: error && error.errstr,
 });
-const isReadOnly = workerData.readOnly;
-const ack = workerData.ack;
-const cancel = workerData.cancel;
-const incrementalVacuumRe = ${incrementalVacuum};
 let db;
 try {
   // A read-only open cannot be undone by SQL, unlike PRAGMA query_only.
   const next = new DatabaseSync(workerData.filename, {
-    readOnly: isReadOnly,
+    readOnly: workerData.readOnly,
     allowExtension: workerData.allowExtension,
   });
-  next.exec(
-    "PRAGMA busy_timeout = 5000; PRAGMA temp_store = MEMORY; " +
-    (isReadOnly ? "PRAGMA cache_size = -8192;" : "PRAGMA cache_size = -16384;"),
-  );
+  next.exec("PRAGMA busy_timeout = 5000;");
   // Reads the header, so a file that is not a database fails here rather than on first use.
   const mode = String(next.prepare("PRAGMA journal_mode").get().journal_mode).toLowerCase();
   // Without WAL a reader's shared lock blocks the writer's commits, so refuse.
@@ -249,41 +229,15 @@ try {
 } catch (error) {
   parentPort.postMessage({ type: "unavailable", ...describe(error) });
 }
-// Parent assigns fixed slot IDs in lockstep LRU order so hot queries avoid cloning SQL strings.
-const stmtSql = new Array(workerData.prepareCacheSize);
-const stmtEntry = new Array(workerData.prepareCacheSize);
-const prepareEntry = (stmtId, sql) => {
-  if (stmtId < 0) {
-    const statement = db.prepare(sql);
-    return {
-      statement,
-      hasRows: statement.columns().length > 0 || incrementalVacuumRe.test(sql),
-      readBigInts: false,
-      returnArrays: false,
-    };
-  }
-  if (sql !== undefined) {
-    stmtSql[stmtId] = sql;
-    stmtEntry[stmtId] = undefined;
-  }
-  let entry = stmtEntry[stmtId];
-  if (entry !== undefined) return entry;
-  const source = stmtSql[stmtId];
-  const statement = db.prepare(source);
-  entry = {
-    statement,
-    hasRows: statement.columns().length > 0 || incrementalVacuumRe.test(source),
-    readBigInts: false,
-    returnArrays: false,
-  };
-  stmtEntry[stmtId] = entry;
+const statements = new Map();
+const prepare = (sql, cached) => {
+  if (!cached) return { statement: db.prepare(sql) };
+  const entry = statements.get(sql) ?? { statement: db.prepare(sql) };
+  statements.delete(sql);
+  if (statements.size >= workerData.prepareCacheSize) statements.delete(statements.keys().next().value);
+  statements.set(sql, entry);
   return entry;
 };
-const isCanceled = (cancelSlot, cancelBuf) =>
-  isReadOnly &&
-  (cancelSlot >= 0
-    ? Atomics.load(cancel, cancelSlot) !== 0
-    : cancelBuf !== undefined && Atomics.load(cancelBuf, 0) !== 0);
 parentPort.on("message", (request) => {
   if (request.type === "close") {
     // Closing lets SQLite checkpoint and remove the WAL, which terminating would skip.
@@ -293,16 +247,11 @@ parentPort.on("message", (request) => {
     parentPort.close();
     return;
   }
-  const { id, flags, savepoints, batch, cancelSlot, cancelBuf } = request;
-  const safeIntegers = (flags & ${FLAG_SAFE_INTEGERS}) !== 0;
-  const values = (flags & ${FLAG_VALUES}) !== 0;
-  const raw = (flags & ${FLAG_RAW}) !== 0;
-  let activeStmtId = -1;
-  let batchIndex = -1;
+  const { id, values, raw, safeIntegers, received, savepoints, batch } = request;
+  let sql = request.sql;
   let operation = "open";
   let iterator;
   let atomic = false;
-  let pendingBatch = false;
   try {
     if (db === undefined) throw new Error("database connection is unavailable");
     operation = "execute";
@@ -310,69 +259,46 @@ parentPort.on("message", (request) => {
       db.exec("BEGIN IMMEDIATE");
       atomic = true;
     }
-    for (let i = 0; i < savepoints.length; i++) db.exec(savepoints[i]);
+    for (const savepoint of savepoints) db.exec(savepoint);
+    const canceled = () => workerData.readOnly && Atomics.load(received, 1);
     let rows = [];
     let bytes = 0;
-    const isBatch = batch !== undefined;
-    const queryCount = isBatch ? batch.length : 1;
-    const counts = isBatch ? new Array(queryCount) : undefined;
-    for (batchIndex = 0; batchIndex < queryCount; batchIndex++) {
-      const query = isBatch ? batch[batchIndex] : request;
-      const stmtId = query.stmtId;
-      activeStmtId = stmtId;
+    let pendingBatch = false;
+    const counts = batch ? [] : undefined;
+    for (const query of batch ?? [request]) {
+      sql = query.sql;
       operation = "prepare";
-      const entry = prepareEntry(stmtId, query.sql);
-      const statement = entry.statement;
-      const params = query.params;
+      const entry = prepare(sql, query.cached);
+      const { statement } = entry;
       operation = "execute";
+      entry.hasRows ??= statement.columns().length > 0 || ${incrementalVacuum}.test(sql);
       if (!entry.hasRows) {
         // A discarded result is read as BigInt: see the same line in the in-process client.
-        const wantBigInts = !raw || safeIntegers;
-        if (entry.readBigInts !== wantBigInts) {
-          statement.setReadBigInts(wantBigInts);
-          entry.readBigInts = wantBigInts;
-        }
-        const result = params.length === 0 ? statement.run() : statement.run(...params);
+        statement.setReadBigInts(!raw || safeIntegers);
+        const result = statement.run(...query.params);
         if (raw) rows = result;
-        if (counts !== undefined) counts[batchIndex] = 0;
+        counts?.push(0);
         continue;
       }
       // A sort or aggregate can scan the entire table before yielding its first row.
-      if (isReadOnly && isCanceled(cancelSlot, cancelBuf)) {
-        if (counts !== undefined) counts[batchIndex] = 0;
-        break;
-      }
-      if (entry.readBigInts !== safeIntegers) {
-        statement.setReadBigInts(safeIntegers);
-        entry.readBigInts = safeIntegers;
-      }
-      // Node 23.11 returns objects and has no array mode. Atomic batches use objects.
-      if (entry.returnArrays !== values && (values || statement.setReturnArrays)) {
-        statement.setReturnArrays(values);
-        entry.returnArrays = values;
-      }
+      if (canceled()) break;
+      statement.setReadBigInts(safeIntegers);
       let count = 0;
-      iterator = params.length === 0 ? statement.iterate() : statement.iterate(...params);
+      // Node 23.11 returns objects and has no array mode. Atomic batches use objects.
+      if (values || statement.setReturnArrays) statement.setReturnArrays(values ?? false);
+      iterator = statement.iterate(...query.params);
       for (const row of iterator) {
         let rowBytes = 0;
-        if (values) {
-          for (let k = 0; k < row.length; k++) {
-            const value = row[k];
-            rowBytes += typeof value === "string" ? value.length * 2
-              : typeof value === "object" && value !== null && ArrayBuffer.isView(value) ? value.byteLength : 8;
-          }
-        } else {
-          for (const key in row) {
-            const value = row[key];
-            rowBytes += typeof value === "string" ? value.length * 2
-              : typeof value === "object" && value !== null && ArrayBuffer.isView(value) ? value.byteLength : 8;
-          }
+        for (const key in row) {
+          const value = row[key];
+          rowBytes += typeof value === "string" ? value.length * 2
+            : ArrayBuffer.isView(value) ? value.byteLength : 8;
         }
         if (rows.length > 0 && (rows.length >= 16384 || bytes + rowBytes > 8 * 1024 * 1024)) {
           // Build the next batch during receipt, but allow only one unacknowledged message.
-          if (pendingBatch) Atomics.wait(ack, 0, 0);
-          if (isReadOnly && isCanceled(cancelSlot, cancelBuf)) break;
-          Atomics.store(ack, 0, 0);
+          if (pendingBatch) Atomics.wait(received, 0, 0);
+          if (canceled()) break;
+          Atomics.store(received, 0, 0);
           parentPort.postMessage({ id, rows, more: true });
           rows = [];
           bytes = 0;
@@ -382,22 +308,20 @@ parentPort.on("message", (request) => {
         count++;
         bytes += rowBytes;
       }
-      iterator = undefined;
-      if (counts !== undefined) counts[batchIndex] = count;
+      counts?.push(count);
     }
-    if (pendingBatch) Atomics.wait(ack, 0, 0);
+    if (pendingBatch) Atomics.wait(received, 0, 0);
     if (atomic) {
       db.exec("COMMIT");
       atomic = false;
     }
-    if (counts !== undefined) parentPort.postMessage({ id, rows, counts });
-    else parentPort.postMessage({ id, rows: isReadOnly && isCanceled(cancelSlot, cancelBuf) ? [] : rows });
+    if (counts) parentPort.postMessage({ id, rows, counts });
+    else parentPort.postMessage({ id, rows: canceled() ? [] : rows });
   } catch (error) {
     // A step that throws leaves its statement active; an active write blocks every later COMMIT.
     try {
       iterator?.return();
     } catch {}
-    if (pendingBatch) Atomics.wait(ack, 0, 0);
     if (atomic && db.isTransaction !== false) {
       // Never lend a connection with a failed rollback to another writer.
       try {
@@ -412,21 +336,7 @@ parentPort.on("message", (request) => {
       }
     }
     // A failed iterator can report its previous SQLite error when the statement is reused.
-    if (activeStmtId >= 0) {
-      stmtEntry[activeStmtId] = undefined;
-    } else if (batch === undefined && request.stmtId >= 0 && request.sql !== undefined) {
-      stmtSql[request.stmtId] = request.sql;
-      stmtEntry[request.stmtId] = undefined;
-    }
-    if (batch !== undefined) {
-      for (let j = batchIndex + 1; j < batch.length; j++) {
-        const q = batch[j];
-        if (q.stmtId >= 0 && q.sql !== undefined) {
-          stmtSql[q.stmtId] = q.sql;
-          stmtEntry[q.stmtId] = undefined;
-        }
-      }
-    }
+    statements.delete(sql);
     parentPort.postMessage({ id, error: { operation, ...describe(error) } });
   }
 });
@@ -468,16 +378,14 @@ export const withAtomicBatches = Effect.fn("SqliteClient.withAtomicBatches")(fun
 });
 
 interface WorkerStatement {
-  readonly stmtId: number;
-  readonly sql?: string;
-  readonly params: ReadonlyArray<unknown>;
-}
-
-interface WorkerBatchInput {
   readonly sql: string;
   readonly params: ReadonlyArray<unknown>;
   readonly cached: boolean;
 }
+
+type WorkerRequest =
+  | (WorkerStatement & { readonly values: boolean; readonly raw: boolean })
+  | { readonly batch: ReadonlyArray<WorkerStatement>; readonly atomic?: boolean };
 
 interface WorkerFailure {
   readonly message: string;
@@ -543,11 +451,7 @@ const quietRollback = (
     : effect;
 
 // Read-transaction cleanup succeeds after worker exit because it can no longer change anything.
-const endsTransactionSql = (sql: string, readOnly: boolean): boolean => {
-  const c = sql.charCodeAt(0);
-  if (c > 32 && c < 128 && c !== 82 && c !== 114 && c !== 67 && c !== 99) return false;
-  return readOnly ? /^\s*ROLLBACK\b|^\s*COMMIT\b/i.test(sql) : /^\s*ROLLBACK\b/i.test(sql);
-};
+const endsReadTransaction = (sql: string) => /^\s*ROLLBACK\b|^\s*COMMIT\b/i.test(sql);
 
 // WAL readers run concurrently; one worker serialized every read behind the slowest transaction.
 const READER_POOL_SIZE = 4;
@@ -569,7 +473,6 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         readonly worker: NodeWorkerThreads.Worker;
         readonly connection: Connection;
         readonly started: Promise<WorkerStartup>;
-        ready: boolean;
       }
     | undefined;
   let nextRequestId = 0;
@@ -579,13 +482,6 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
   let writerStopped: string | undefined;
 
   const start = () => {
-    const ack = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
-    const cancel = readOnly
-      ? new Int32Array(new SharedArrayBuffer(CANCEL_POOL_SIZE * Int32Array.BYTES_PER_ELEMENT))
-      : undefined;
-    const freeCancelSlots: number[] = [];
-    let nextCancelSlot = 0;
-
     const worker = new NodeWorkerThreads.Worker(workerSource, {
       eval: true,
       workerData: {
@@ -593,78 +489,31 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         readOnly,
         requireWal: options.role === "reader",
         allowExtension: false,
-        prepareCacheSize: PREPARE_CACHE_SIZE,
-        ack,
-        cancel,
+        prepareCacheSize: 200,
       },
     });
-    const slotBySql = new Map<string, number>();
-    const freeSlots: number[] = [];
-    let nextSlot = 0;
-    let lastSql: string | undefined;
-    let lastSlot = -1;
-    let posting = false;
-
     let announce: (startup: WorkerStartup) => void = () => {};
     const started = new Promise<WorkerStartup>((resolve) => {
       announce = resolve;
     });
     let stoppedMessage: string | undefined;
-    interface PendingRequest {
-      readonly endsTransaction: boolean;
-      readonly cancelSlot: number;
-      readonly cancelBuf: Int32Array | undefined;
-      settled: boolean;
-      canceled: boolean;
-      rows: Array<unknown> | undefined;
-      readonly resume: (effect: Effect.Effect<ReadonlyArray<any>, SqlError>) => void;
-    }
-    const pending = new Map<number, PendingRequest>();
-
-    const finishPending = (entry: PendingRequest, reply: WorkerReply) => {
-      entry.settled = true;
-      if (entry.cancelSlot >= 0) {
-        if (entry.canceled) Atomics.store(cancel!, entry.cancelSlot, 0);
-        freeCancelSlots.push(entry.cancelSlot);
+    const pending = new Map<
+      number,
+      {
+        readonly endsTransaction: boolean;
+        readonly received: Int32Array;
+        readonly rows: Array<unknown>;
+        readonly resume: (reply: WorkerReply) => void;
       }
-      if ("error" in reply) {
-        entry.resume(Effect.fail(failedWith(reply.error, reply.error.operation)));
-        return;
-      }
-      let rows: ReadonlyArray<any>;
-      if (entry.rows === undefined) {
-        rows = reply.rows;
-      } else {
-        for (let i = 0; i < reply.rows.length; i++) entry.rows.push(reply.rows[i]);
-        rows = entry.rows;
-      }
-      if (reply.counts === undefined) {
-        entry.resume(Effect.succeed(rows));
-        return;
-      }
-      const counts = reply.counts;
-      const grouped = new Array<ReadonlyArray<unknown>>(counts.length);
-      let offset = 0;
-      for (let i = 0; i < counts.length; i++) {
-        const count = counts[i]!;
-        grouped[i] = count === 0 ? [] : rows.slice(offset, offset + count);
-        offset += count;
-      }
-      entry.resume(Effect.succeed(grouped));
-    };
-
+    >();
     const stop = (message: string) => {
       stoppedMessage = message;
       if (options.role === "writer") writerStopped = message;
       announce({ type: "unavailable", message });
-      if (current?.worker === worker) {
-        current.ready = false;
-        current = undefined;
-      }
-      for (const [id, entry] of pending) {
-        finishPending(
-          entry,
-          entry.endsTransaction
+      if (current?.worker === worker) current = undefined;
+      for (const [id, request] of pending) {
+        request.resume(
+          request.endsTransaction
             ? { id, rows: [] }
             : { id, error: { operation: "execute", message } },
         );
@@ -673,43 +522,37 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
     };
     worker.on("message", (reply: WorkerReply | WorkerStartup) => {
       if ("type" in reply) {
-        if (reply.type === "ready" && stoppedMessage === undefined && current?.worker === worker) {
-          current.ready = true;
-        }
         announce(reply);
         if (pending.size === 0) worker.unref();
         return;
       }
-      const entry = pending.get(reply.id);
-      if (entry === undefined) return;
+      const request = pending.get(reply.id);
+      if (request === undefined) return;
       if ("rows" in reply && reply.more) {
-        if (entry.rows === undefined) {
-          entry.rows = reply.rows.slice();
-        } else {
-          for (let i = 0; i < reply.rows.length; i++) entry.rows.push(reply.rows[i]);
-        }
-        Atomics.store(ack, 0, 1);
-        Atomics.notify(ack, 0);
+        for (const row of reply.rows) request.rows.push(row);
+        Atomics.store(request.received, 0, 1);
+        Atomics.notify(request.received, 0);
         return;
       }
       pending.delete(reply.id);
       if (pending.size === 0) worker.unref();
       options.onReply?.();
-      finishPending(entry, reply);
+      if ("rows" in reply && request.rows.length > 0) {
+        for (const row of reply.rows) request.rows.push(row);
+        request.resume({ ...reply, rows: request.rows });
+      } else {
+        request.resume(reply);
+      }
     });
     worker.on("error", (cause) => stop(`${label} failed: ${cause.message}`));
     worker.on("exit", (code) => stop(`${label} exited with code ${code}`));
 
-    const requestSingle = (
-      sql: string,
-      params: ReadonlyArray<unknown>,
-      allowCache: boolean,
-      values: boolean,
-      raw: boolean,
-    ) =>
+    const request = (input: WorkerRequest) =>
       Effect.withFiber<ReadonlyArray<any>, SqlError>((fiber) => {
         // A COMMIT that never reached a writer must fail; only its ROLLBACK is moot.
-        const endsTransaction = endsTransactionSql(sql, readOnly);
+        const endsTransaction =
+          "sql" in input &&
+          (readOnly ? endsReadTransaction(input.sql) : /^\s*ROLLBACK\b/i.test(input.sql));
         if (stoppedMessage !== undefined) {
           return endsTransaction
             ? Effect.succeed([])
@@ -718,111 +561,51 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         const safeIntegers = Boolean(Context.get(fiber.context, Client.SafeIntegers));
         const reply = Effect.callback<ReadonlyArray<any>, SqlError>((resume) => {
           const id = nextRequestId++;
-          let cancelSlot = -1;
-          let cancelBuf: Int32Array | undefined;
-          if (cancel !== undefined) {
-            if (freeCancelSlots.length > 0) {
-              cancelSlot = freeCancelSlots.pop()!;
-            } else if (nextCancelSlot < CANCEL_POOL_SIZE) {
-              cancelSlot = nextCancelSlot++;
-            } else {
-              cancelBuf = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
-            }
-          }
-          const entry: PendingRequest = {
+          // A late batch acknowledgment in slot 0 must not clear the cancellation flag in slot 1.
+          const received = new Int32Array(new SharedArrayBuffer(2 * Int32Array.BYTES_PER_ELEMENT));
+          pending.set(id, {
             endsTransaction,
-            cancelSlot,
-            cancelBuf,
-            settled: false,
-            canceled: false,
-            rows: undefined,
-            resume,
-          };
-          pending.set(id, entry);
+            received,
+            rows: [],
+            resume: (reply) => {
+              if ("error" in reply)
+                return resume(Effect.fail(failedWith(reply.error, reply.error.operation)));
+              if (!reply.counts) return resume(Effect.succeed(reply.rows));
+              let offset = 0;
+              return resume(
+                Effect.succeed(
+                  reply.counts.map((count) => {
+                    const rows = reply.rows.slice(offset, offset + count);
+                    offset += count;
+                    return rows;
+                  }),
+                ),
+              );
+            },
+          });
           if (pending.size === 1) worker.ref();
-          const reentrant = posting;
-          let stmtId = -1;
-          let sendSql: string | undefined;
-          let commitSql: string | undefined;
-          let commitEvicted: string | undefined;
-          let commitAlloc: 0 | 1 | 2 = 0;
-          if (!reentrant && allowCache && !hasLargeBinding(params)) {
-            if (sql === lastSql) {
-              stmtId = lastSlot;
-            } else {
-              const existing = slotBySql.get(sql);
-              if (existing !== undefined) {
-                slotBySql.delete(sql);
-                slotBySql.set(sql, existing);
-                lastSql = sql;
-                lastSlot = existing;
-                stmtId = existing;
-              } else {
-                if (freeSlots.length > 0) {
-                  stmtId = freeSlots[freeSlots.length - 1]!;
-                  commitAlloc = 1;
-                } else if (nextSlot < PREPARE_CACHE_SIZE) {
-                  stmtId = nextSlot;
-                  commitAlloc = 2;
-                } else {
-                  const oldest = slotBySql.entries().next().value!;
-                  commitEvicted = oldest[0];
-                  stmtId = oldest[1];
-                }
-                sendSql = sql;
-                commitSql = sql;
-              }
-            }
-          } else {
-            sendSql = sql;
-          }
-          const flags =
-            (safeIntegers ? FLAG_SAFE_INTEGERS : 0) |
-            (values ? FLAG_VALUES : 0) |
-            (raw ? FLAG_RAW : 0);
-          const savepoints =
-            pendingSavepoints.length === 0 ? EMPTY_SAVEPOINTS : pendingSavepoints.slice();
-          const message =
-            sendSql === undefined
-              ? cancelBuf === undefined
-                ? { id, stmtId, params, flags, savepoints, cancelSlot }
-                : { id, stmtId, params, flags, savepoints, cancelSlot, cancelBuf }
-              : cancelBuf === undefined
-                ? { id, stmtId, sql: sendSql, params, flags, savepoints, cancelSlot }
-                : { id, stmtId, sql: sendSql, params, flags, savepoints, cancelSlot, cancelBuf };
-          if (!reentrant) posting = true;
+          const cached = "sql" in input && input.cached && !hasLargeBinding(input.params);
+          const message = {
+            id,
+            safeIntegers,
+            ...input,
+            cached,
+            received,
+            savepoints: [...pendingSavepoints],
+          };
           try {
-            worker.postMessage(message, undefined);
+            // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
+            worker.postMessage(message);
           } catch (error) {
             pending.delete(id);
-            entry.settled = true;
-            if (cancelSlot >= 0) freeCancelSlots.push(cancelSlot);
             if (pending.size === 0) worker.unref();
             throw error;
-          } finally {
-            if (!reentrant) posting = false;
-          }
-          if (commitSql !== undefined) {
-            if (commitAlloc === 1) {
-              freeSlots.pop();
-            } else if (commitAlloc === 2) {
-              nextSlot++;
-            } else if (commitEvicted !== undefined) {
-              slotBySql.delete(commitEvicted);
-            }
-            slotBySql.set(commitSql, stmtId);
-            lastSql = commitSql;
-            lastSlot = stmtId;
           }
           // An unsent savepoint must stay queued, or its rollback would target an older sibling's.
           pendingSavepoints.length = 0;
           if (options.role === "writer") return;
           return Effect.sync(() => {
-            if (!entry.settled) {
-              entry.canceled = true;
-              if (entry.cancelSlot >= 0) Atomics.store(cancel!, entry.cancelSlot, 1);
-              else if (entry.cancelBuf !== undefined) Atomics.store(entry.cancelBuf, 0, 1);
-            }
+            Atomics.store(received, 1, 1);
           });
         });
         // A posted write runs to the end, as it did on the event loop; the caller and its lock
@@ -830,107 +613,9 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         return options.role === "writer" ? Effect.uninterruptible(reply) : reply;
       });
 
-    const requestBatch = (statements: ReadonlyArray<WorkerBatchInput>, atomic: boolean) =>
-      Effect.withFiber<ReadonlyArray<any>, SqlError>((fiber) => {
-        if (stoppedMessage !== undefined) {
-          return Effect.fail(failedWith({ message: stoppedMessage }, "execute"));
-        }
-        const safeIntegers = Boolean(Context.get(fiber.context, Client.SafeIntegers));
-        const reply = Effect.callback<ReadonlyArray<any>, SqlError>((resume) => {
-          const id = nextRequestId++;
-          const entry: PendingRequest = {
-            endsTransaction: false,
-            cancelSlot: -1,
-            cancelBuf: undefined,
-            settled: false,
-            canceled: false,
-            rows: undefined,
-            resume,
-          };
-          pending.set(id, entry);
-          if (pending.size === 1) worker.ref();
-          const reentrant = posting;
-          const batch = new Array<WorkerStatement>(statements.length);
-          let undo:
-            | Array<{
-                readonly sql: string;
-                readonly slot: number;
-                readonly evicted: string | undefined;
-              }>
-            | undefined;
-          for (let i = 0; i < statements.length; i++) {
-            const item = statements[i]!;
-            if (reentrant || !item.cached) {
-              batch[i] = { stmtId: -1, sql: item.sql, params: item.params };
-              continue;
-            }
-            if (item.sql === lastSql) {
-              batch[i] = { stmtId: lastSlot, params: item.params };
-              continue;
-            }
-            const existing = slotBySql.get(item.sql);
-            if (existing !== undefined) {
-              slotBySql.delete(item.sql);
-              slotBySql.set(item.sql, existing);
-              lastSql = item.sql;
-              lastSlot = existing;
-              batch[i] = { stmtId: existing, params: item.params };
-              continue;
-            }
-            let stmtId: number;
-            let evicted: string | undefined;
-            if (freeSlots.length > 0) {
-              stmtId = freeSlots.pop()!;
-            } else if (nextSlot < PREPARE_CACHE_SIZE) {
-              stmtId = nextSlot++;
-            } else {
-              const oldest = slotBySql.entries().next().value!;
-              evicted = oldest[0];
-              stmtId = oldest[1];
-              slotBySql.delete(evicted);
-            }
-            slotBySql.set(item.sql, stmtId);
-            lastSql = item.sql;
-            lastSlot = stmtId;
-            (undo ??= []).push({ sql: item.sql, slot: stmtId, evicted });
-            batch[i] = { stmtId, sql: item.sql, params: item.params };
-          }
-          const flags = safeIntegers ? FLAG_SAFE_INTEGERS : 0;
-          const savepoints =
-            pendingSavepoints.length === 0 ? EMPTY_SAVEPOINTS : pendingSavepoints.slice();
-          if (!reentrant) posting = true;
-          try {
-            worker.postMessage({ id, batch, atomic, flags, savepoints, cancelSlot: -1 }, undefined);
-          } catch (error) {
-            pending.delete(id);
-            entry.settled = true;
-            if (undo !== undefined) {
-              for (let i = undo.length - 1; i >= 0; i--) {
-                const change = undo[i]!;
-                slotBySql.delete(change.sql);
-                if (change.evicted !== undefined) {
-                  slotBySql.set(change.evicted, change.slot);
-                } else {
-                  freeSlots.push(change.slot);
-                }
-              }
-              lastSql = undefined;
-              lastSlot = -1;
-            }
-            if (pending.size === 0) worker.unref();
-            throw error;
-          } finally {
-            if (!reentrant) posting = false;
-          }
-          // An unsent savepoint must stay queued, or its rollback would target an older sibling's.
-          pendingSavepoints.length = 0;
-        });
-        return Effect.uninterruptible(reply);
-      });
-
     const connection = identity<Connection>({
       execute(sql, params, rowTransform) {
-        const effect = requestSingle(sql, params, true, false, false);
+        const effect = request({ sql, params, cached: true, values: false, raw: false });
         return rowTransform ? Effect.map(effect, rowTransform) : effect;
       },
       ...(options.role === "writer" && {
@@ -942,9 +627,9 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
               params,
               cached: !hasLargeBinding(params),
             }));
-            return yield* requestBatch(batch, true);
+            return yield* request({ batch, atomic: true });
           }
-          let batch: WorkerBatchInput[] = [];
+          let batch: WorkerStatement[] = [];
           const groups = [batch];
           let hasLarge = false;
           for (const [sql, params] of statements) {
@@ -957,46 +642,46 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
             batch.push({ sql, params, cached: !large });
             hasLarge ||= large;
           }
-          if (groups.length === 1) return yield* requestBatch(batch, false);
-          const results = yield* Effect.forEach(groups, (group) => requestBatch(group, false));
+          if (groups.length === 1) return yield* request({ batch });
+          const results = yield* Effect.forEach(groups, (group) => request({ batch: group }));
           return results.flat();
         }),
       }),
       executeRaw(sql, params) {
-        return requestSingle(sql, params, true, false, true);
+        return request({ sql, params, cached: true, values: false, raw: true });
       },
       executeValues(sql, params) {
-        return requestSingle(sql, params, true, true, false);
+        return request({ sql, params, cached: true, values: true, raw: false });
       },
       executeValuesUnprepared(sql, params) {
-        return requestSingle(sql, params ?? [], false, true, false);
+        return request({ sql, params: params ?? [], cached: false, values: true, raw: false });
       },
       executeUnprepared(sql, params, rowTransform) {
         // Read snapshots need deferred BEGIN; readonly connections reject IMMEDIATE and EXCLUSIVE.
         const statement = readOnly && /^\s*BEGIN\b/i.test(sql) ? "BEGIN" : sql;
         const effect = Effect.suspend(() => {
-          if (
-            !readOnly &&
-            statement.startsWith("SAVEPOINT effect_sql_") &&
-            /^SAVEPOINT effect_sql_\d+$/.test(statement)
-          ) {
+          if (!readOnly && /^SAVEPOINT effect_sql_\d+$/.test(statement)) {
             pendingSavepoints.push(statement);
             return Effect.succeed([]);
           }
-          if (statement.startsWith("ROLLBACK TO SAVEPOINT ")) {
-            const rollback = /^ROLLBACK TO SAVEPOINT (effect_sql_\d+)$/.exec(statement);
-            if (rollback !== null) {
-              const pendingIndex = pendingSavepoints.lastIndexOf(`SAVEPOINT ${rollback[1]}`);
-              if (pendingIndex !== -1) {
-                pendingSavepoints.splice(pendingIndex);
-                return Effect.succeed([]);
-              }
+          const rollback = /^ROLLBACK TO SAVEPOINT (effect_sql_\d+)$/.exec(statement);
+          if (rollback !== null) {
+            const pending = pendingSavepoints.lastIndexOf(`SAVEPOINT ${rollback[1]}`);
+            if (pending !== -1) {
+              pendingSavepoints.splice(pending);
+              return Effect.succeed([]);
             }
           }
           if (statement === "COMMIT" || statement === "ROLLBACK") pendingSavepoints.length = 0;
           return quietRollback(
             statement,
-            requestSingle(statement, params ?? [], false, false, false),
+            request({
+              sql: statement,
+              params: params ?? [],
+              cached: false,
+              values: false,
+              raw: false,
+            }),
           );
         });
         return rowTransform ? Effect.map(effect, rowTransform) : effect;
@@ -1005,7 +690,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         return Stream.die(new UnsupportedNodeSqliteOperationError());
       },
     });
-    current = { worker, connection, started, ready: false };
+    current = { worker, connection, started };
     return current;
   };
 
@@ -1026,10 +711,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
   );
 
   const retire = (worker: NodeWorkerThreads.Worker) => {
-    if (current?.worker === worker) {
-      current.ready = false;
-      current = undefined;
-    }
+    if (current?.worker === worker) current = undefined;
     void worker.terminate();
   };
 
@@ -1043,8 +725,6 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
     } catch (cause) {
       return Effect.fail(failed(cause, workerFailureMessages.open, "open"));
     }
-    // Avoid Promise/timeout fiber setup on every query once the worker has signaled ready.
-    if (entry.ready) return Effect.succeed(entry.connection);
     const started = Effect.promise(() => entry.started);
     return Effect.flatMap(
       Effect.withFiber((fiber) => {
@@ -1305,20 +985,15 @@ const make = Effect.fn("makeWithDatabase")(function* (
           }),
       }).pipe(Effect.orDie),
     );
-    const statementStateCache = new WeakMap<
-      NodeSqlite.StatementSync,
-      { readonly hasRows: boolean; readBigInts: boolean }
-    >();
-    const statementState = (statement: NodeSqlite.StatementSync) => {
-      let state = statementStateCache.get(statement);
-      if (state === undefined) {
-        state = {
-          hasRows: statement.columns().length > 0 || incrementalVacuum.test(statement.sourceSQL),
-          readBigInts: false,
-        };
-        statementStateCache.set(statement, state);
+    const statementReaderCache = new WeakMap<NodeSqlite.StatementSync, boolean>();
+    const hasRows = (statement: NodeSqlite.StatementSync): boolean => {
+      const cached = statementReaderCache.get(statement);
+      if (cached !== undefined) {
+        return cached;
       }
-      return state;
+      const value = statement.columns().length > 0 || incrementalVacuum.test(statement.sourceSQL);
+      statementReaderCache.set(statement, value);
+      return value;
     };
 
     const prepare = (sql: string) =>
@@ -1331,7 +1006,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
       });
 
     const prepareCache = yield* Cache.makeWith(prepare, {
-      capacity: PREPARE_CACHE_SIZE,
+      capacity: 200,
       // A transient prepare failure must not outlive the lock or missing schema.
       timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.minutes(10) : Duration.zero),
     });
@@ -1348,28 +1023,17 @@ const make = Effect.fn("makeWithDatabase")(function* (
         let arrays = false;
         let result: Exit.Exit<ReadonlyArray<unknown>, SqlError>;
         try {
-          const state = statementState(statement);
-          const safeIntegers = Boolean(Context.get(fiber.context, Client.SafeIntegers));
-          if (state.hasRows) {
-            if (state.readBigInts !== safeIntegers) {
-              statement.setReadBigInts(safeIntegers);
-              state.readBigInts = safeIntegers;
-            }
+          statement.setReadBigInts(Boolean(Context.get(fiber.context, Client.SafeIntegers)));
+          if (hasRows(statement)) {
             arrays = mode === "values";
             if (arrays) statement.setReturnArrays(true);
-            result = Exit.succeed(
-              params.length === 0 ? statement.all() : statement.all(...(params as any)),
-            );
+            result = Exit.succeed(statement.all(...(params as any)));
           } else {
             // `run` reports the connection's last insert rowid even for BEGIN. One above 2^53
             // throws on conversion after the statement already took effect, so a discarded
             // result is read as BigInt.
-            const wantBigInts = mode !== "raw" || safeIntegers;
-            if (state.readBigInts !== wantBigInts) {
-              statement.setReadBigInts(wantBigInts);
-              state.readBigInts = wantBigInts;
-            }
-            const value = params.length === 0 ? statement.run() : statement.run(...(params as any));
+            if (mode !== "raw") statement.setReadBigInts(true);
+            const value = statement.run(...(params as any));
             result = Exit.succeed(
               mode === "raw" ? (value as unknown as ReadonlyArray<unknown>) : [],
             );
