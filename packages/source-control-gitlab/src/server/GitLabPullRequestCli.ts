@@ -974,7 +974,7 @@ function diffCursorPage(cursor: string): number | null {
 
 /** The merge request `!12` names. GitLab's text search cannot match a number. */
 function referencedIid(search: string | undefined): string | undefined {
-  return /^!(\d+)$/.exec(search?.trim() ?? "")?.[1];
+  return /^!([1-9]\d*)$/.exec(search?.trim() ?? "")?.[1];
 }
 
 function searchParams(search: string | undefined): ReadonlyArray<readonly [string, string]> {
