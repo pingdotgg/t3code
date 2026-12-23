@@ -86,21 +86,36 @@ export const draftAttachmentsAtom = Atom.family((key: string) =>
   Atom.map(draftsAtom, (drafts) => drafts[key]?.attachments ?? EMPTY),
 );
 // A canceled edit and its replacement can use the same key while native copies are still running.
-const pendingImportsAtom = Atom.family((_key: string) => Atom.make<ReadonlyArray<symbol>>([]));
+// `preparing` counts picks shown as placeholders, so clearing an import clears its placeholders.
+type PendingImport = { readonly id: symbol; readonly preparing: number };
+const pendingImportsAtom = Atom.family((_key: string) =>
+  Atom.make<ReadonlyArray<PendingImport>>([]),
+);
 
 // A picker can dismiss before its files have been copied into the draft.
 function trackImport<Input extends { readonly key: string }, Result>(
-  run: (input: Input, isCurrent: () => boolean) => Promise<Result>,
+  run: (
+    input: Input,
+    isCurrent: () => boolean,
+    setPreparing: (count: number) => void,
+  ) => Promise<Result>,
 ) {
   return async (input: Input) => {
     const pending = pendingImportsAtom(input.key);
     const release = appAtomRegistry.mount(pending);
     const id = Symbol();
-    appAtomRegistry.update(pending, (ids) => [...ids, id]);
+    appAtomRegistry.update(pending, (imports) => [...imports, { id, preparing: 0 }]);
     try {
-      return await run(input, () => appAtomRegistry.get(pending).includes(id));
+      return await run(
+        input,
+        () => appAtomRegistry.get(pending).some((entry) => entry.id === id),
+        (preparing) =>
+          appAtomRegistry.update(pending, (imports) =>
+            imports.map((entry) => (entry.id === id ? { id, preparing } : entry)),
+          ),
+      );
     } finally {
-      appAtomRegistry.update(pending, (ids) => ids.filter((other) => other !== id));
+      appAtomRegistry.update(pending, (imports) => imports.filter((entry) => entry.id !== id));
       release();
     }
   };
@@ -132,6 +147,11 @@ const uploadKey = (environmentId: EnvironmentId, attachmentId: string) =>
 
 export function useDraftAttachments(key: string): ReadonlyArray<DraftAttachment> {
   return useAtomValue(draftAttachmentsAtom(key));
+}
+
+/** Photos chosen in the picker that are still being copied into the draft `key`. */
+export function usePreparingAttachmentCount(key: string): number {
+  return useAtomValue(pendingImportsAtom(key)).reduce((sum, entry) => sum + entry.preparing, 0);
 }
 
 export function useAttachmentUploadStatus(
@@ -849,6 +869,7 @@ async function importPickedAttachments(
     readonly readExistingCount: () => number;
   },
   isCurrent: () => boolean,
+  setPreparing: (count: number) => void,
 ): Promise<void> {
   const { key, environmentId, source } = input;
   const title =
@@ -874,13 +895,14 @@ async function importPickedAttachments(
     source === "files" ? draftSlots : remaining,
     clampFileAttachmentUploadBytes(maxUploadBytes ?? 0),
   );
+  const onSelected = (count: number) => setPreparing(Math.min(count, remaining));
   let result: Awaited<ReturnType<T3UIKit["pickMedia"]>>;
   try {
     result =
       source === "media"
-        ? await picker.pickMedia(options)
+        ? await picker.pickMedia(options, onSelected)
         : source === "camera"
-          ? await picker.takePhoto(options)
+          ? await picker.takePhoto(options, onSelected)
           : await picker.pickDocuments(options);
   } catch (error) {
     if (!isCurrent()) return;
@@ -892,6 +914,9 @@ async function importPickedAttachments(
         : mNow(msg("Could not open the file picker.")),
     );
     return;
+  } finally {
+    // Settles in the same tick the draft gains the attachments, so no frame shows both.
+    setPreparing(0);
   }
   if (!isCurrent()) return discardAttachmentFiles(result.attachments);
   const current = readDraftAttachments(key);
