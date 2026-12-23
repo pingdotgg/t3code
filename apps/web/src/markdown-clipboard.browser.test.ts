@@ -251,6 +251,25 @@ describe("copying a selection with a diagram at its edge", () => {
   });
 });
 
+describe("copying context chips", () => {
+  it("keeps an attachment's name in the rich text copy", () => {
+    const root = document.createElement("div");
+    root.className = "chat-markdown";
+    root.innerHTML =
+      '<p>Check <button type="button" data-slot="context-chip"><svg></svg><span data-slot="context-chip-label">build.log</span></button> please</p>';
+    document.body.append(root);
+    const selection = window.getSelection()!;
+    selection.selectAllChildren(root);
+    const pasted = new DOMParser().parseFromString(
+      chatMarkdownClipboardPayload(selection)?.html ?? "",
+      "text/html",
+    );
+    expect(pasted.body.textContent).toBe("Check build.log please");
+    expect(pasted.querySelector("button, svg")).toBeNull();
+    root.remove();
+  });
+});
+
 describe("copying rendered Markdown details", () => {
   it("keeps literal tags in a summary as text", () => {
     const container = document.createElement("div");
