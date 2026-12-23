@@ -66,6 +66,8 @@ const CLAUDE_HOST_SESSION_VARIABLES = [
   "CLAUDE_AGENT_SDK_VERSION",
 ];
 
+export const CLAUDE_T3_ENTRYPOINT = "t3-code";
+
 /**
  * Base env for the Claude processes T3 Code runs, before `makeClaudeEnvironment`.
  * Claude Code reads its entrypoint from the process env, not its settings `env`, so T3 Code applies that override itself.
@@ -77,7 +79,7 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
 ) {
   const baseEnvironment: NodeJS.ProcessEnv = {
     ...hostEnvironment,
-    CLAUDE_CODE_ENTRYPOINT: "t3-code",
+    CLAUDE_CODE_ENTRYPOINT: CLAUDE_T3_ENTRYPOINT,
     // Undocumented. Without it Claude Code does not declare MCP Apps support to MCP servers, and
     // servers that check for it leave out their app-only tools.
     CLAUDE_CODE_MCP_APPS_HOST: "1",

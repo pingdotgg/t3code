@@ -383,6 +383,64 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
+    it.effect("leaves out the sessions T3 Code's own threads ran", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+        yield* TestClock.setTime(nowMs);
+        const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+        const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+        const workspace = yield* makeTempDir("t3code-workspace-");
+        // Claude writes entrypoint right before cwd, here after a message that may be large.
+        // Older transcripts carry no entrypoint.
+        const session = (sessionId: string, entrypoint: string | null, request: string) => {
+          const origin = entrypoint === null ? {} : { entrypoint };
+          return `${JSON.stringify({
+            type: "user",
+            message: { role: "user", content: request },
+            ...origin,
+            cwd: workspace,
+            sessionId,
+          })}\n${JSON.stringify({
+            type: "assistant",
+            message: { role: "assistant", content: [{ type: "text", text: "Done" }] },
+            ...origin,
+            cwd: workspace,
+            sessionId,
+          })}\n`;
+        };
+        // Past the native-parse record size, so the streaming reader decides these.
+        const longRequest = "x".repeat(8 * 1024);
+        for (const [index, [sessionId, entrypoint, request]] of (
+          [
+            ["own", "cli", "Fix the project"],
+            ["own-long", "cli", longRequest],
+            ["older", null, "Fix the project"],
+            ["t3-short", "t3-code", "Sweep the hero section"],
+            ["t3-long", "t3-code", longRequest],
+          ] as const
+        ).entries()) {
+          yield* writeTranscript({
+            filePath: path.join(claudeHomePath, "projects", "-slug", `${sessionId}.jsonl`),
+            contents: session(sessionId, entrypoint, request),
+            mtimeMs: nowMs - (index + 1) * 60 * 60 * 1000,
+          });
+        }
+
+        const input = { claudeHomePath, codexHomePath };
+        const { candidates } = yield* runScan(input);
+        expect(candidates.map(({ path, threadCount }) => ({ path, threadCount }))).toEqual([
+          { path: workspace, threadCount: 3 },
+        ]);
+        const threads = yield* runRecentThreads({ ...input, workspaceRoot: workspace });
+        expect(threads.map((thread) => thread.providerSessionId)).toEqual([
+          "own",
+          "own-long",
+          "older",
+        ]);
+      }),
+    );
+
     it.effect("merges the same cwd seen by both agents and flags imported projects", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
