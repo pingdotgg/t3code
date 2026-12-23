@@ -2759,6 +2759,47 @@ const emptySnapshotState = (): SnapshotMessageState => ({
   loadingIndex: 0,
 });
 
+// What T3 or the display text can put right after the user's own words in a sent prompt.
+const AFTER_USER_TEXT = /^(?:\s*$|\r?\n\r?\n|\s*<\/user_request>|\s*<runtime_info>|\[ACP )/;
+
+/** Whether a prompt asks for `request`, allowing for the context and instructions T3 adds to it. */
+const promptCarriesRequest = (prompt: string, request: string): boolean => {
+  const contextEnd = prompt.lastIndexOf("\n\nUser message:\n");
+  const starts = [
+    0,
+    ...(contextEnd === -1 ? [] : [contextEnd + "\n\nUser message:\n".length]),
+    ...(startsWithT3PromptInstructions(prompt) && prompt.includes("<user_request>")
+      ? [prompt.indexOf("<user_request>") + "<user_request>".length]
+      : []),
+  ];
+  return starts.some((start) => {
+    const text = prompt.slice(start).trimStart();
+    return text.startsWith(request) && AFTER_USER_TEXT.test(text.slice(request.length));
+  });
+};
+
+/**
+ * Whether loaded history holds the last of `userTexts`. The same words may have been sent before,
+ * so it must appear more often than the earlier messages explain.
+ */
+const loadedHistoryHoldsLast = (
+  history: SnapshotMessageState,
+  userTexts: ReadonlyArray<string>,
+): boolean => {
+  const request = userTexts.at(-1)?.trim() ?? "";
+  if (request === "") return false;
+  const loaded = history.order.filter((key) => {
+    const message = history.messages.get(key);
+    if (message?.role !== "user") return false;
+    const uncut = history.uncutUserText.get(key);
+    return uncut === undefined
+      ? promptCarriesRequest(message.text, boundedContentText(request))
+      : promptCarriesRequest(uncut.text, request);
+  });
+  const earlier = userTexts.slice(0, -1).filter((text) => promptCarriesRequest(text, request));
+  return loaded.length > earlier.length;
+};
+
 /** How long a Stop waits for the agent to confirm before the user is offered Force stop. */
 const ACP_STOP_CONFIRM_TIMEOUT_MS = 10_000;
 const TOOL_UPDATE_PERSIST_EVERY = 10;
@@ -14662,13 +14703,22 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   }),
               ),
             ),
-          // A turn this process never saw was answered unless a restart cut it off.
-          nativeTurnKept: ({ providerThread, nativeTurnId, cutByRestart }) =>
-            Effect.succeed(
-              promptAnswered.get(
-                promptAnsweredKey(providerThread.nativeThreadRef?.nativeId ?? "", nativeTurnId),
-              ) ?? cutByRestart !== true,
-            ),
+          // For a turn a restart cut off, only the history `session/load` replayed can tell;
+          // `session/resume` replays none. Any other turn this process never saw was answered.
+          nativeTurnKept: Effect.fnUntraced(function* ({
+            providerThread,
+            nativeTurnId,
+            cutByRestart,
+          }) {
+            const sessionId = providerThread.nativeThreadRef?.nativeId ?? "";
+            const answered = promptAnswered.get(promptAnsweredKey(sessionId, nativeTurnId));
+            if (answered !== undefined) return answered;
+            if (cutByRestart === undefined) return true;
+            return (
+              (yield* Ref.get(activeSessionId)) === sessionId &&
+              loadedHistoryHoldsLast(yield* Ref.get(snapshot), cutByRestart.userTexts)
+            );
+          }),
           readThreadSnapshot: Effect.fn("AcpAdapter.readThreadSnapshot")(
             function* (snapshotInput) {
               return yield* runtimeTransitionPermit.withPermit(

@@ -137,14 +137,16 @@ it.effect(
 
       // A reopened session never saw the turn: an ordinary send keeps it, a restart continuation does not.
       const reopened = yield* openAdapter({});
-      const keptAfterReopen = (cutByRestart?: true) =>
+      const keptAfterReopen = (cutByRestart?: { readonly userTexts: ReadonlyArray<string> }) =>
         reopened.session.nativeTurnKept!({
           providerThread,
           nativeTurnId: nativeTurnId!,
           ...(cutByRestart === undefined ? {} : { cutByRestart }),
         });
       assert.isTrue(yield* keptAfterReopen());
-      assert.isFalse(yield* keptAfterReopen(true));
+      assert.isFalse(
+        yield* keptAfterReopen({ userTexts: ["STOP ME: a request the agent saves."] }),
+      );
     }).pipe(
       Effect.scoped,
       Effect.provide(acpRegistryLayer.pipe(Layer.provideMerge(AdapterHarness.testLayer()))),

@@ -901,8 +901,11 @@ export interface ProviderAdapterSessionRuntime {
   readonly nativeTurnKept?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly nativeTurnId: string;
-    /** The turn belongs to the run this restart continuation picks up. */
-    readonly cutByRestart?: true;
+    /**
+     * Set when the turn belongs to the run this restart continuation picks up. `userTexts` are the
+     * thread's user messages, oldest first, ending with the one that started the turn.
+     */
+    readonly cutByRestart?: { readonly userTexts: ReadonlyArray<string> };
   }) => Effect.Effect<boolean, ProviderAdapterError>;
   /** Excludes turn-scoped options from native thread load matching. */
   readonly normalizeThreadLoadModelSelection?: (selection: ModelSelection) => ModelSelection;
