@@ -1,4 +1,3 @@
-import type * as DateTime from "effect/DateTime";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import { msg } from "gt-react";
@@ -91,14 +90,8 @@ const EMPTY_CHECKPOINT_SUMMARIES_ATOM = Atom.make<ReadonlyArray<ThreadCheckpoint
 const EMPTY_ASSISTANT_MESSAGE_TEXT_ATOM = Atom.make<string | null>(null).pipe(
   Atom.withLabel("web-assistant-message-text:empty"),
 );
-const EMPTY_LAST_VISITED_AT_ATOM = Atom.make<DateTime.Utc | null>(null).pipe(
-  Atom.withLabel("web-thread-last-visited:empty"),
-);
 const EMPTY_THREAD_ERROR_ATOM = Atom.make<ThreadSyncError | null>(null).pipe(
   Atom.withLabel("web-thread-error:empty"),
-);
-const EMPTY_UPDATED_AT_ATOM = Atom.make<DateTime.Utc | null>(null).pipe(
-  Atom.withLabel("web-thread-updated-at:empty"),
 );
 const EMPTY_THREAD_HISTORY_ATOM = Atom.make<ThreadHistoryMeta>(EMPTY_THREAD_HISTORY_META).pipe(
   Atom.withLabel("web-thread-history:empty"),
@@ -324,17 +317,10 @@ export function useQuietThreadProjection(
   );
 }
 
-/** The detail's live visit mark, which the thread structure leaves out. */
-export function useThreadLastVisitedAt(ref: ScopedThreadRef | null): DateTime.Utc | null {
+/** The thread's row built from its detail, for a direct link whose detail loads before the row. */
+export function useDetailThreadShell(ref: ScopedThreadRef | null): EnvironmentThreadShell | null {
   return useAtomValue(
-    ref === null ? EMPTY_LAST_VISITED_AT_ATOM : environmentThreadDetails.lastVisitedAtAtom(ref),
-  );
-}
-
-/** The detail's live `updatedAt`, which the thread structure leaves out. */
-export function useThreadUpdatedAt(ref: ScopedThreadRef | null): DateTime.Utc | null {
-  return useAtomValue(
-    ref === null ? EMPTY_UPDATED_AT_ATOM : environmentThreadDetails.updatedAtAtom(ref),
+    ref === null ? EMPTY_THREAD_SHELL_ATOM : environmentThreadDetails.webDetailShellAtom(ref),
   );
 }
 

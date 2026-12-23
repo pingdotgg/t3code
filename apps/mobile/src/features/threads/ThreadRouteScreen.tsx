@@ -87,7 +87,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import {
-  useSelectedQuietThreadStructure,
+  useSelectedThreadControls,
   useSelectedThreadDetailError,
   useSelectedThreadDetailHistory,
   useSelectedThreadDetailStatus,
@@ -127,7 +127,6 @@ import {
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
 import { threadEnvironment, unconfirmedEnvironmentAtom } from "../../state/threads";
 import { threadErrorText, type ThreadSyncError } from "@t3tools/client-runtime/state/threads";
-import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { useProjects, useSideChats } from "../../state/entities";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
 import {
@@ -752,7 +751,7 @@ function ThreadRouteContent(
     selectedThread?.environmentId ?? null,
     AuthTerminalOperateScope,
   );
-  const selectedThreadDetail = useSelectedQuietThreadStructure()?.projection ?? null;
+  const selectedThreadDetail = useSelectedThreadControls();
   const detailHistory = useSelectedThreadDetailHistory();
   const { selectedThreadCwd, selectedThreadWorktreePath } = useSelectedThreadWorktree();
   const startSideChat = useStartSideChat();
@@ -803,10 +802,7 @@ function ThreadRouteContent(
     label: "load earlier thread history",
     reportFailure: false,
   });
-  const hasDeferredTurnWork =
-    selectedThreadDetail?.visibleTurnItems.some(
-      (row) => row.item.deferredWork?.deferredTurn === true,
-    ) === true;
+  const hasDeferredTurnWork = selectedThreadDetail?.hasDeferredTurnWork === true;
   const historyControls = (() => {
     const history = detailHistory;
     if (!selectedThread) {
@@ -1315,10 +1311,7 @@ function ThreadRouteContent(
       (selectedThreadCreation?.message.creation?.workspaceMode === "worktree" &&
         selectedThreadCreation.outcome == null),
     hasWorktree: selectedThread?.worktreePath != null,
-    retryablePreparation:
-      selectedThreadDetail !== null &&
-      workspacePreparationRetryRunIds(selectedThreadDetail.runs, selectedThreadDetail.turnItems)
-        .size > 0,
+    retryablePreparation: selectedThreadDetail?.canRetryWorkspacePreparation === true,
     runs: selectedThreadDetail?.runs ?? [],
     userMessages: [
       ...(selectedThreadDetail?.messages ?? []).flatMap((message) =>

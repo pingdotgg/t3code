@@ -1,10 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
+import type { ThreadControls } from "@t3tools/client-runtime/state/threads";
 import { resolveQuickAction } from "@t3tools/client-runtime/state/vcs";
 import {
   linkedPullRequestMenuIcon,
@@ -169,7 +169,7 @@ export function quickActionIcon(kind: string, action: string | undefined): strin
  */
 export function useThreadGitMenu(input: {
   readonly threadRef: ScopedThreadRef;
-  readonly projection: ThreadStructure | null;
+  readonly controls: ThreadControls | null;
   readonly navigation: StackNavigationProp<DetailRoutes>;
   readonly onOpenReview?: () => void;
   readonly onOpenGitOverview?: () => void;
@@ -182,7 +182,7 @@ export function useThreadGitMenu(input: {
     readonly hasOverflow: boolean;
   };
 } {
-  const { threadRef, projection, navigation } = input;
+  const { threadRef, controls, navigation } = input;
   const m = useMessages();
   const git = useThreadGit(threadRef);
   const { status, target, shell } = git;
@@ -234,8 +234,8 @@ export function useThreadGitMenu(input: {
       );
   };
 
-  const mergeBackTarget = resolveMergeBackTargetThreadId(projection);
-  const mergeBackRun = projection === null ? null : resolveLatestMergeBackRun(projection);
+  const mergeBackTarget = resolveMergeBackTargetThreadId(controls);
+  const mergeBackRun = controls === null ? null : resolveLatestMergeBackRun(controls);
   const mergingBack = useRef(false);
   const mergeBack = async () => {
     if (mergingBack.current || mergeBackTarget === null || mergeBackRun === null) return;

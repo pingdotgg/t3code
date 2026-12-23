@@ -2,6 +2,7 @@ import {
   AuthOrchestrationOperateScope,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  EventId,
   MessageId,
   ProjectId,
   ProviderDriverKind,
@@ -12,19 +13,23 @@ import {
   TurnItemId,
   type ModelSelection,
   type OrchestrationMessageContext,
+  type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
   type RuntimeMode,
   type ServerConfig,
 } from "@t3tools/contracts";
 import {
+  v2MessageRow,
   v2Now,
   v2Projection,
 } from "../../../../packages/client-runtime/src/state/orchestrationV2TestFixtures";
+import { applyOrchestrationV2ProjectionEvent } from "@t3tools/client-runtime/state/orchestration-v2-projection";
 import type { DraftComposerImageAttachment } from "../lib/composerImages";
 import type { QueuedRunEdit } from "./queued-run-edit";
 import type { PendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import { sendApprovalFeedback } from "@t3tools/client-runtime/state/thread-requests";
-import { DateTime } from "effect";
+import { DateTime, Option } from "effect";
 import { AsyncResult, type Atom } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -39,7 +44,8 @@ const state = vi.hoisted(() => ({
     runtimeMode: undefined as RuntimeMode | undefined,
   },
   serverConfig: null as ServerConfig | null,
-  projection: null as OrchestrationV2ThreadProjection | null,
+  showsDetail: false,
+  readAtoms: new Set<Atom.Atom<unknown>>(),
   pendingRequests: { approvals: [], userInputs: [] } as PendingThreadRequests,
   enqueue: vi.fn(async () => undefined),
   queuedEdit: null as QueuedRunEdit | null,
@@ -154,7 +160,12 @@ vi.mock("./preferences", async () => {
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
 vi.mock("@effect/atom-react", async () => {
   const { appAtomRegistry } = await import("./atom-registry");
-  return { useAtomValue: <A>(atom: Atom.Atom<A>) => appAtomRegistry.get(atom) };
+  return {
+    useAtomValue: <A>(atom: Atom.Atom<A>) => {
+      state.readAtoms.add(atom);
+      return appAtomRegistry.get(atom);
+    },
+  };
 });
 vi.mock("./entities", () => ({ useEnvironmentServerConfig: () => null }));
 vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
@@ -167,25 +178,31 @@ vi.mock("./use-thread-selection", () => ({
   useThreadSelection: () => ({
     selectedThread: state.thread,
     selectedThreadCreation: null,
+    selectedThreadDetailRef: state.showsDetail
+      ? { environmentId: state.thread.environmentId, threadId: state.thread.id }
+      : null,
     selectedEnvironmentRuntime: {
       connectionState: state.connectionState,
       serverConfig: state.serverConfig,
     },
   }),
 }));
-vi.mock("./use-thread-detail", () => ({
-  useSelectedThreadProjection: () =>
-    state.projection === null ? null : { projection: state.projection },
-  useSelectedQuietThreadStructure: () =>
-    state.projection === null ? null : { projection: state.projection },
-  useSelectedQuietVisibleTurnItems: () => [],
+vi.mock("./use-thread-detail", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./use-thread-detail")>()),
   useSelectedThreadPendingRequests: () => state.pendingRequests,
 }));
 vi.mock("./use-atom-command", () => ({ useAtomCommand: <A>(command: A) => command }));
 vi.mock("./threads", async () => {
   const { Atom } = await import("effect/reactivity");
+  const { createEnvironmentThreadDetailAtoms, EMPTY_ENVIRONMENT_THREAD_STATE } =
+    await import("@t3tools/client-runtime/state/threads");
+  const threadStateAtom = Atom.make(AsyncResult.success(EMPTY_ENVIRONMENT_THREAD_STATE)).pipe(
+    Atom.keepAlive,
+  );
   return {
+    threadStateAtom,
     environmentThreadDetails: {
+      ...createEnvironmentThreadDetailAtoms(() => threadStateAtom),
       queueWorkflowAtom: () => Atom.make(null),
       checkpointSummariesAtom: () => Atom.make([]),
       sequenceAtom: () => Atom.make(0),
@@ -259,6 +276,8 @@ vi.mock("./use-remote-environment-registry", () => ({ setPendingConnectionError:
 import { Alert } from "react-native";
 import { useThreadComposerState } from "./use-thread-composer-state";
 import { useSelectedThreadRequests } from "./use-selected-thread-requests";
+import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/threads";
+import * as threads from "./threads";
 import { appAtomRegistry } from "./atom-registry";
 import {
   questionAttachmentDraftKey,
@@ -266,6 +285,22 @@ import {
 } from "./question-attachments";
 import { appendComposerDraftText, composerDraftsAtom } from "./use-composer-drafts";
 import { makeThreadRequestsResolvedAnnouncer } from "@t3tools/client-runtime/state/thread-requests";
+
+const { threadStateAtom } = threads as unknown as {
+  readonly threadStateAtom: Atom.Writable<
+    AsyncResult.AsyncResult<typeof EMPTY_ENVIRONMENT_THREAD_STATE>
+  >;
+};
+function showProjection(projection: OrchestrationV2ThreadProjection | null) {
+  state.showsDetail = projection !== null;
+  appAtomRegistry.set(
+    threadStateAtom,
+    AsyncResult.success({
+      ...EMPTY_ENVIRONMENT_THREAD_STATE,
+      data: Option.fromNullishOr(projection),
+    }),
+  );
+}
 
 const NO_SIDE_CHATS = { startSideChat: async () => false };
 
@@ -285,7 +320,7 @@ beforeEach(() => {
   state.compactModel = null;
   state.compactDueAt = "";
   state.thread.latestRun = null;
-  state.projection = null;
+  showProjection(null);
   state.serverConfig = {
     providers: [{ instanceId: "codex", driver: "codex", enabled: true }],
     environment: { capabilities: {} },
@@ -344,7 +379,7 @@ describe("mobile task permissions", () => {
 
   it("compacts a stale thread before sending unless kept or a fresh session is armed", async () => {
     state.grantedEnvironments.add("secondary");
-    state.projection = {
+    showProjection({
       thread: {
         ...state.thread,
         activeProviderThreadId: null,
@@ -367,7 +402,7 @@ describe("mobile task permissions", () => {
       contextTransfers: [],
       visibleTurnItems: [],
       updatedAt: DateTime.makeUnsafe(0),
-    } as unknown as OrchestrationV2ThreadProjection;
+    } as unknown as OrchestrationV2ThreadProjection);
     state.compactModel = "gpt-5.4";
     // The notice's minute clock (the epoch here) trails a deadline the send's exact time has passed.
     state.compactDueAt = "2026-01-01T00:00:00.000Z";
@@ -865,7 +900,7 @@ describe("mobile handoff preview and submission", () => {
     } as unknown as ServerConfig;
     state.draft.modelSelection = selection;
     const source = v2Projection.thread.modelSelection;
-    state.projection = {
+    showProjection({
       ...v2Projection,
       runs: [
         {
@@ -914,7 +949,7 @@ describe("mobile handoff preview and submission", () => {
           },
         },
       ],
-    };
+    });
 
     const disabled = useThreadComposerState(NO_SIDE_CHATS);
     expect(disabled.pendingHandoff).toBeNull();
@@ -946,5 +981,88 @@ describe("mobile handoff preview and submission", () => {
       }),
     );
     expect(state.clearDraft).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("mobile composer during a running turn", () => {
+  const runId = RunId.make("run");
+  const run: OrchestrationV2Run = {
+    id: runId,
+    threadId: v2Projection.thread.id,
+    ordinal: 1,
+    providerInstanceId: v2Projection.thread.providerInstanceId,
+    modelSelection: v2Projection.thread.modelSelection,
+    providerThreadId: null,
+    userMessageId: MessageId.make("Fix the tests"),
+    rootNodeId: null,
+    activeAttemptId: null,
+    status: "running",
+    requestedAt: v2Now,
+    startedAt: v2Now,
+    completedAt: null,
+    checkpointId: null,
+    contextHandoffId: null,
+  };
+  const prompt = v2MessageRow("Fix the tests", 0);
+  const command: OrchestrationV2TurnItem = {
+    id: TurnItemId.make("command"),
+    threadId: v2Projection.thread.id,
+    runId,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    type: "command_execution",
+    input: "pnpm test",
+    status: "running",
+    title: null,
+    startedAt: v2Now,
+    completedAt: null,
+    updatedAt: v2Now,
+  };
+
+  it("does not re-render the composer for a tool call's status", () => {
+    let projection: OrchestrationV2ThreadProjection = {
+      ...v2Projection,
+      runs: [run],
+      turnItems: [prompt.item],
+      visibleTurnItems: [prompt],
+    };
+    showProjection(projection);
+    state.readAtoms.clear();
+    expect(useThreadComposerState(NO_SIDE_CHATS).activeThreadBusy).toBe(true);
+    let updates = 0;
+    const unsubscribes = [...state.readAtoms].map((atom) =>
+      appAtomRegistry.subscribe(atom, () => updates++),
+    );
+    const apply = (event: Parameters<typeof applyOrchestrationV2ProjectionEvent>[1]) => {
+      projection = applyOrchestrationV2ProjectionEvent(projection, event)!;
+      showProjection(projection);
+    };
+    const event = { threadId: projection.thread.id, occurredAt: v2Now };
+    for (const id of ["first", "second"]) {
+      for (const status of ["running", "completed"] as const) {
+        apply({
+          ...event,
+          id: EventId.make(`${id}-${status}`),
+          type: "turn-item.updated",
+          payload: { ...command, id: TurnItemId.make(id), status },
+        });
+      }
+    }
+    expect(projection.visibleTurnItems).toHaveLength(3);
+    expect(updates, "redundant composer updates for tool calls").toBe(0);
+
+    apply({
+      ...event,
+      id: EventId.make("run-completed"),
+      type: "run.updated",
+      payload: { ...run, status: "completed", completedAt: v2Now },
+    });
+    expect(updates).toBeGreaterThan(0);
+    expect(useThreadComposerState(NO_SIDE_CHATS).activeThreadBusy).toBe(false);
+    for (const unsubscribe of unsubscribes) unsubscribe();
   });
 });

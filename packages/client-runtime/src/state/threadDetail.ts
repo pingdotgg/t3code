@@ -9,6 +9,8 @@ import { runAtomCommand } from "./runtime.ts";
 import type { createThreadEnvironmentAtoms } from "./threadCommands.ts";
 import { sameData, sameDataIgnoring } from "./sameData.ts";
 
+import { resolveHandoffSource } from "../handoff.ts";
+import { isBareCompactCommand } from "./composerDispatch.ts";
 import {
   canForkFromRun,
   canForkProjectedAssistantItem,
@@ -16,10 +18,21 @@ import {
   getUserQueuedThreadRuns,
   resolveActiveThreadRun,
   runStopRequested,
+  threadSteersDuringCompaction,
+  threadSupportsProviderHandoff,
   type ThreadQueueWorkflowState,
 } from "./threadWorkflows.ts";
 import { deriveThreadTurnSubagents, type ThreadTurnSubagents } from "./threadSubagents.ts";
 import {
+  deriveLatestThreadRun,
+  deriveProviderExtensionStatuses,
+  deriveProviderSubagentStatus,
+  deriveResumableRunId,
+  deriveRunCompaction,
+  deriveRunlessWorkStartedAt,
+  deriveThreadActivity,
+  deriveThreadRuntime,
+  deriveThreadStructureRuntime,
   deriveUsageLimitNoticeRows,
   presentRunStop,
   withoutUsageLimitNoticeRows,
@@ -30,14 +43,19 @@ import {
   deriveThreadCheckpointSummaries,
   type ThreadCheckpointSummary,
 } from "./threadCheckpoints.ts";
-import type {
-  EnvironmentThread,
-  EnvironmentThreadStructure,
-  ThreadStructure,
-  ThreadStructureThread,
-  ThreadStructureTurnItem,
-  ThreadStructureVisibleTurnItem,
+import {
+  presentThreadShell,
+  threadRuntimeIsActive,
+  type EnvironmentThread,
+  type EnvironmentThreadShell,
+  type EnvironmentThreadStructure,
+  type ThreadStructure,
+  type ThreadStructureThread,
+  type ThreadStructureTurnItem,
+  type ThreadStructureVisibleTurnItem,
 } from "./models.ts";
+import { sameQuietThread } from "./threadShell.ts";
+import { workspacePreparationRetryRunIds } from "./turnItemPresentation.ts";
 import { EMPTY_ENVIRONMENT_THREAD_STATE, type EnvironmentThreadState } from "./threadState.ts";
 import {
   createQuestionHistoryProjector,
@@ -145,6 +163,7 @@ function queueWorkflowStatesEqual(
     left.isHeld === right.isHeld &&
     left.canSendNow === right.canSendNow &&
     left.canPromoteToSteer === right.canPromoteToSteer &&
+    left.stopRequested === right.stopRequested &&
     left.promoteSkipsCompaction === right.promoteSkipsCompaction &&
     left.queuedRuns.length === right.queuedRuns.length &&
     left.queuedRuns.every(
@@ -186,7 +205,7 @@ export function isCompleteTurnItemRow(row: ThreadStructureVisibleTurnItem): row 
 }
 
 // The open thread is marked visited several times while a reply streams. Visit
-// state is read from the shell, or from lastVisitedAtAtom while the thread is
+// state is read from the shell, or from webDetailShellAtom while the thread is
 // not in the shell index yet, so a mark is not structure. Showing the thread
 // also records an open, which only ranks search and is read from the shell.
 function toThreadStructureThread(thread: AppThread): ThreadStructureThread {
@@ -570,6 +589,216 @@ export function makeQueueWorkflowSelector() {
   };
 }
 
+function deriveThreadControls(projection: ThreadStructure) {
+  const { thread, runs, runtimeRequests } = projection;
+  const runtime = deriveThreadStructureRuntime(projection);
+  const activeRunId = threadRuntimeIsActive(runtime) ? (runtime?.activeRunId ?? null) : null;
+  return {
+    thread,
+    runs,
+    runtimeRequests,
+    runtime,
+    activeRunId,
+    /** Resolve with `presentThreadActivityRun`, which names a starting provider. */
+    activity: deriveThreadActivity(projection),
+    resumableRunId: deriveResumableRunId(projection, runtime),
+    providerSubagentStatus: deriveProviderSubagentStatus(projection),
+    runlessWorkStartedAt: deriveRunlessWorkStartedAt(projection),
+  };
+}
+
+/**
+ * What a thread's header and composer read. It holds through a running turn's tool calls, so it
+ * leaves out the rows. Every open thread derives it on each structure change: a value that only
+ * one client reads belongs in an atom of its own.
+ */
+export type ThreadControls = ReturnType<typeof deriveThreadControls>;
+
+function deriveThreadComposerControls(controls: ThreadControls, projection: ThreadStructure) {
+  const { runs, messages, turnItems, visibleTurnItems } = projection;
+  return {
+    ...controls,
+    messages,
+    latestRun: deriveLatestThreadRun(projection),
+    extensionStatuses: deriveProviderExtensionStatuses(projection),
+    supportsProviderHandoff: threadSupportsProviderHandoff(projection),
+    /** Resolve against the composer's model with `resolveHandoffFrom`. */
+    handoffSource: resolveHandoffSource(projection),
+    compaction: deriveRunCompaction(visibleTurnItems, controls.activeRunId),
+    steersDuringCompaction: threadSteersDuringCompaction(projection),
+    canRetryWorkspacePreparation: workspacePreparationRetryRunIds(runs, turnItems).size > 0,
+    hasDeferredTurnWork: visibleTurnItems.some(
+      ({ item }) => item.deferredWork?.deferredTurn === true,
+    ),
+  };
+}
+
+/** As in the quiet thread, a streaming reply's message can hold older text. */
+export type ThreadComposerControls = ReturnType<typeof deriveThreadComposerControls>;
+
+/** Keeps `previous` while every field is equal. Arrays that grow with the thread compare by identity. */
+function holdControls<A extends ThreadControls>(previous: A | null, next: A): A {
+  if (previous === null) return next;
+  const held = { ...next };
+  let changed = false;
+  for (const key in next) {
+    if (previous[key] === next[key]) continue;
+    if (key !== "runs" && key !== "runtimeRequests" && key !== "messages") {
+      if (sameData(previous[key], next[key])) {
+        held[key] = previous[key];
+        continue;
+      }
+    }
+    changed = true;
+  }
+  return changed ? held : previous;
+}
+
+function makeThreadControlsSelector() {
+  let previousProjection: ThreadStructure | null = null;
+  let previous: ThreadControls | null = null;
+  return (projection: ThreadStructure | null): ThreadControls | null => {
+    if (projection !== previousProjection) {
+      previousProjection = projection;
+      previous =
+        projection === null ? null : holdControls(previous, deriveThreadControls(projection));
+    }
+    return previous;
+  };
+}
+
+function threadDetailToShell(
+  environmentId: ScopedThreadRef["environmentId"],
+  projection: ThreadStructure,
+): EnvironmentThreadShell {
+  const thread = projection.thread;
+  const latestRun = deriveLatestThreadRun(projection);
+  const runtime = deriveThreadStructureRuntime(projection);
+  const pendingRequest =
+    projection.runtimeRequests.find((request) => request.status === "pending") ?? null;
+  const latestRunRecord = projection.runs.at(-1);
+  return presentThreadShell(environmentId, {
+    id: thread.id,
+    projectId: thread.projectId,
+    title: thread.title,
+    providerInstanceId: thread.providerInstanceId,
+    modelSelection: thread.modelSelection,
+    runtimeMode: thread.runtimeMode,
+    interactionMode: thread.interactionMode,
+    branch: thread.branch,
+    worktreePath: thread.worktreePath,
+    linkedPullRequest: thread.linkedPullRequest ?? null,
+    pullRequests: thread.pullRequests,
+    branchPullRequest: thread.branchPullRequest ?? null,
+    activeProviderThreadId: thread.activeProviderThreadId,
+    lineage: thread.lineage,
+    forkedFrom: thread.forkedFrom,
+    createdBy: thread.createdBy,
+    creationSource: thread.creationSource,
+    latestRunId: latestRun?.runId ?? null,
+    activeRunId: runtime?.activeRunId ?? null,
+    status: runtime?.status ?? "idle",
+    pendingRuntimeRequest:
+      pendingRequest === null
+        ? null
+        : { id: pendingRequest.id, kind: pendingRequest.kind, createdAt: pendingRequest.createdAt },
+    latestVisibleMessage: null,
+    latestUserMessageAt:
+      projection.messages.findLast((message) => message.role === "user")?.createdAt ?? null,
+    hasActionableProposedPlan: false,
+    itemCount: projection.turnItems.length,
+    visibleItemCount: projection.visibleTurnItems.length,
+    createdAt: thread.createdAt,
+    updatedAt:
+      latestRunRecord?.completedAt ??
+      latestRunRecord?.startedAt ??
+      latestRunRecord?.requestedAt ??
+      thread.createdAt,
+    archivedAt: thread.archivedAt,
+    settledOverride: thread.settledOverride,
+    settledAt: thread.settledAt,
+    unsettledAt: thread.unsettledAt,
+    activeOrderKey: thread.activeOrderKey,
+    autoSettleDisabledAt: thread.autoSettleDisabledAt,
+    pinnedAt: thread.pinnedAt,
+    pinOrderKey: thread.pinOrderKey,
+    snoozedUntil: thread.snoozedUntil ?? null,
+    snoozedAt: thread.snoozedAt ?? null,
+    deletedAt: thread.deletedAt,
+  });
+}
+
+/**
+ * The web's thread shell from its loaded detail, for direct links that hydrate the detail first.
+ * `updatedAt` and `lastVisitedAt` are passed live: the thread structure leaves them out.
+ */
+function presentThreadShellFromProjection(
+  environmentId: ScopedThreadRef["environmentId"],
+  projection: ThreadStructure,
+  live: {
+    readonly updatedAt: OrchestrationV2ThreadProjection["updatedAt"];
+    readonly lastVisitedAt: OrchestrationV2ThreadProjection["thread"]["lastVisitedAt"];
+  },
+): EnvironmentThreadShell {
+  const { updatedAt, lastVisitedAt } = live;
+  const latestRun = deriveLatestThreadRun(projection);
+  const runtime = deriveThreadRuntime({ ...projection, updatedAt });
+  const pendingRuntimeRequest =
+    projection.runtimeRequests.findLast((request) => request.status === "pending") ?? null;
+  return {
+    ...presentThreadShell(environmentId, {
+      ...projection.thread,
+      lastVisitedAt,
+      latestRunId: latestRun?.runId ?? null,
+      activeRunId: runtime?.activeRunId ?? null,
+      status: runtime?.status ?? "idle",
+      pendingRuntimeRequest,
+      latestVisibleMessage: null,
+      latestUserMessageAt:
+        projection.messages.findLast((message) => message.role === "user")?.updatedAt ?? null,
+      hasActionableProposedPlan: projection.plans.some(
+        (plan) => plan.kind === "proposed_plan" && plan.status === "active",
+      ),
+      providerInstanceHistory: [
+        ...new Set(
+          projection.providerThreads
+            .filter(
+              (thread) =>
+                thread.appThreadId === projection.thread.id && thread.ownerNodeId === null,
+            )
+            .map((thread) => thread.providerInstanceId),
+        ),
+      ],
+      goal:
+        projection.providerThreads.find(
+          (thread) => thread.id === projection.thread.activeProviderThreadId,
+        )?.goal ?? null,
+      itemCount: projection.turnItems.length,
+      visibleItemCount: projection.visibleTurnItems.length,
+      updatedAt,
+    }),
+    latestRun,
+    runtime,
+  };
+}
+
+const LIVE_RUNTIME_KEYS: ReadonlySet<string> = new Set(["updatedAt"]);
+
+/** Keeps `previous` through a run's timestamps and item counts, as the quiet shell does. */
+function holdDetailShell(
+  previous: EnvironmentThreadShell | null,
+  next: EnvironmentThreadShell | null,
+): EnvironmentThreadShell | null {
+  if (previous === null || next === null) return next;
+  return sameQuietThread(previous.source, next.source, threadRuntimeIsActive(next.runtime)) &&
+    sameData(previous.latestRun, next.latestRun) &&
+    (previous.runtime === null || next.runtime === null
+      ? previous.runtime === next.runtime
+      : sameDataIgnoring(previous.runtime, next.runtime, LIVE_RUNTIME_KEYS))
+    ? previous
+    : next;
+}
+
 /** @public */
 export function makeRunStopSelector() {
   let previous: Pick<ThreadStructure, "runs" | "turnItems"> | null = null;
@@ -933,6 +1162,55 @@ export function createEnvironmentThreadDetailAtoms<E>(
         Atom.withLabel(`${label}:${key}`),
       );
     });
+  const controlsAtomFamily = structureFamily(
+    "environment-thread-controls",
+    makeThreadControlsSelector,
+  );
+  const composerControlsAtomFamily = Atom.family((key: string) => {
+    let previous: ThreadComposerControls | null = null;
+    return Atom.make((get) => {
+      const controls = get(controlsAtomFamily(key));
+      const projection = get(quietThreadAtomFamily(key))?.projection ?? null;
+      if (controls === null || projection === null) return (previous = null);
+      const next = deriveThreadComposerControls(controls, projection);
+      return (previous = holdControls(
+        previous,
+        previous !== null &&
+          sameProjectionArray(previous.messages, next.messages, sameMessageStructure)
+          ? { ...next, messages: previous.messages }
+          : next,
+      ));
+    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-composer-controls:${key}`));
+  });
+  const detailShellAtomFamily = Atom.family((key: string) => {
+    let previous: EnvironmentThreadShell | null = null;
+    return Atom.make((get) => {
+      const thread = get(quietThreadAtomFamily(key));
+      return (previous = holdDetailShell(
+        previous,
+        thread === null ? null : threadDetailToShell(thread.environmentId, thread.projection),
+      ));
+    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-detail-shell:${key}`));
+  });
+  // Whether the conversation holds anything for `/compact` to summarize besides `/compact` itself.
+  const hasCompactableUserMessageAtomFamily = Atom.family((key: string) =>
+    Atom.make((get) =>
+      get(quietVisibleTurnItemsAtomFamily(key)).some(
+        ({ item }) => item.type === "user_message" && !isBareCompactCommand(item),
+      ),
+    ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-compactable:${key}`)),
+  );
+  const messageLoadedAtomFamily = Atom.family((key: string) => {
+    const separator = key.lastIndexOf("\u0000");
+    const messageId = key.slice(separator + 1);
+    return Atom.make((get) =>
+      get(quietVisibleTurnItemsAtomFamily(key.slice(0, separator))).some(({ item }) =>
+        item.type === "user_message" || item.type === "assistant_message"
+          ? item.messageId === messageId
+          : item.type === "proposed_plan" && item.id === messageId,
+      ),
+    ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-message-loaded:${key}`));
+  });
   const runStopAtomFamily = structureFamily("environment-thread-run-stop", makeRunStopSelector);
   const queuedCountAtomFamily = stateFamily(
     "environment-thread-queue-count",
@@ -965,6 +1243,22 @@ export function createEnvironmentThreadDetailAtoms<E>(
       (get) => Option.getOrNull(get(threadStateValueAtomFamily(key)).data)?.updatedAt ?? null,
     ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-updated-at:${key}`)),
   );
+  const webDetailShellAtomFamily = Atom.family((key: string) => {
+    let previous: EnvironmentThreadShell | null = null;
+    return Atom.make((get) => {
+      const thread = get(quietThreadAtomFamily(key));
+      const updatedAt = get(updatedAtAtomFamily(key));
+      return (previous = holdDetailShell(
+        previous,
+        thread === null || updatedAt === null
+          ? null
+          : presentThreadShellFromProjection(thread.environmentId, thread.projection, {
+              updatedAt,
+              lastVisitedAt: get(lastVisitedAtAtomFamily(key)),
+            }),
+      ));
+    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-web-detail-shell:${key}`));
+  });
   const worktreePathAtomFamily = Atom.family((key: string) =>
     Atom.make(
       (get) =>
@@ -1021,11 +1315,21 @@ export function createEnvironmentThreadDetailAtoms<E>(
     worktreePathAtom: (ref: ScopedThreadRef) => worktreePathAtomFamily(threadKey(ref)),
     workspaceMutationIdAtom: (ref: ScopedThreadRef) =>
       workspaceMutationIdAtomFamily(threadKey(ref)),
-    updatedAtAtom: (ref: ScopedThreadRef) => updatedAtAtomFamily(threadKey(ref)),
-    lastVisitedAtAtom: (ref: ScopedThreadRef) => lastVisitedAtAtomFamily(threadKey(ref)),
     pendingRequestsAtom: (ref: ScopedThreadRef) => pendingRequestsAtomFamily(threadKey(ref)),
     queueWorkflowAtom: (ref: ScopedThreadRef) => queueWorkflowAtomFamily(threadKey(ref)),
     queuedCountAtom: (ref: ScopedThreadRef) => queuedCountAtomFamily(threadKey(ref)),
+    controlsAtom: (ref: ScopedThreadRef) => controlsAtomFamily(threadKey(ref)),
+    /** `controlsAtom` and what only `apps/mobile`'s composer and thread route read. */
+    composerControlsAtom: (ref: ScopedThreadRef) => composerControlsAtomFamily(threadKey(ref)),
+    /** The row to show while the shell snapshot lacks the thread; quiet like quietThreadShellAtom. */
+    detailShellAtom: (ref: ScopedThreadRef) => detailShellAtomFamily(threadKey(ref)),
+    /** The web's `detailShellAtom`: it also carries the goal, plan state, provider history and visit. */
+    webDetailShellAtom: (ref: ScopedThreadRef) => webDetailShellAtomFamily(threadKey(ref)),
+    hasCompactableUserMessageAtom: (ref: ScopedThreadRef) =>
+      hasCompactableUserMessageAtomFamily(threadKey(ref)),
+    /** Whether the timeline holds the message, or the proposed plan, with this id. */
+    messageLoadedAtom: (ref: ScopedThreadRef, messageId: string) =>
+      messageLoadedAtomFamily(`${threadKey(ref)}\u0000${messageId}`),
     runStopAtom: (ref: ScopedThreadRef) => runStopAtomFamily(threadKey(ref)),
     subagentsSourceAtom: (ref: ScopedThreadRef) => subagentsSourceAtomFamily(threadKey(ref)),
     turnSubagentsAtom: (ref: ScopedThreadRef) => turnSubagentsAtomFamily(threadKey(ref)),

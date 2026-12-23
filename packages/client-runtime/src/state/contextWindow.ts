@@ -16,6 +16,7 @@ import {
 import * as DateTime from "effect/DateTime";
 
 import { resolvePendingHandoff } from "../handoff.ts";
+import { isBareCompactCommand } from "./composerDispatch.ts";
 import type { ThreadStructure, ThreadStructureTurnItem } from "./models.ts";
 
 // Fallback TTL: Claude's 1h cache plus slack.
@@ -348,9 +349,7 @@ export function compactBeforeSendTokens(input: {
     projection.runtimeRequests.some((request) => request.status === "pending") ||
     projection.runs.some((run) => run.status === "queued" && run.queueHeld === true) ||
     (!input.visibleTurnItems.some(
-      ({ item }) =>
-        item.type === "user_message" &&
-        (item.text.trim().toLowerCase() !== "/compact" || item.attachments.length > 0),
+      ({ item }) => item.type === "user_message" && !isBareCompactCommand(item),
     ) &&
       !projection.runs.some(
         (run) =>

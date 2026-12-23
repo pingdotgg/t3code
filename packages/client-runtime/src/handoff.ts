@@ -32,9 +32,18 @@ export function resolvePendingHandoff(
   // `/clear` armed a fresh session for the next message.
   freshSession = false,
 ): HandoffEndpoints | null {
+  return freshSession
+    ? null
+    : resolveHandoffFrom(resolveHandoffSource(projection), selection, providers);
+}
+
+/** The model whose conversation the next message continues, or null when nothing can be handed off. */
+export function resolveHandoffSource(
+  projection: Pick<ThreadStructure, "runs" | "visibleTurnItems"> | null | undefined,
+): ModelSelection | null {
   // A thread with an empty timeline has nothing to hand off. Any loaded row
   // counts: paging can leave a window of only tool rows.
-  if (freshSession || !projection?.visibleTurnItems.length) return null;
+  if (!projection?.visibleTurnItems.length) return null;
   // A fresh session starts without the earlier conversation, so nothing is handed off to it,
   // from `/clear` until its run starts. A fresh run cancelled before starting no longer counts,
   // and a scheduled task's fresh run is a side conversation that leaves the thread's in place.
@@ -54,12 +63,21 @@ export function resolvePendingHandoff(
   }
   // The handoff row is committed before the provider starts. Use its destination
   // during startup so the footer does not duplicate the committed handoff.
-  const from = projection.runs.findLast(
-    (run) =>
-      run.status !== "rolled_back" &&
-      (run.startedAt !== null || (run.status === "starting" && run.contextHandoffId !== null)),
-  )?.modelSelection;
-  if (from === undefined || selection == null) return null;
+  return (
+    projection.runs.findLast(
+      (run) =>
+        run.status !== "rolled_back" &&
+        (run.startedAt !== null || (run.status === "starting" && run.contextHandoffId !== null)),
+    )?.modelSelection ?? null
+  );
+}
+
+export function resolveHandoffFrom(
+  from: ModelSelection | null,
+  selection: ModelSelection | null | undefined,
+  providers: ReadonlyArray<ServerProvider>,
+): HandoffEndpoints | null {
+  if (from === null || selection == null) return null;
   const source = providers.find((provider) => provider.instanceId === from.instanceId);
   const target = providers.find((provider) => provider.instanceId === selection.instanceId);
   const needsHandoff =

@@ -8,6 +8,7 @@ import type { EnvironmentThread } from "@t3tools/client-runtime/state/shell";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   type EnvironmentThreadState,
+  type ThreadComposerControls,
   type ThreadSyncError,
 } from "@t3tools/client-runtime/state/threads";
 import type { OrchestrationV2ThreadProjection, ScopedThreadRef } from "@t3tools/contracts";
@@ -23,6 +24,10 @@ const EMPTY_THREAD_PROJECTION_ATOM = Atom.make<EnvironmentThread | null>(null).p
 const EMPTY_THREAD_STRUCTURE_ATOM = Atom.make<EnvironmentThreadStructure | null>(null).pipe(
   Atom.withLabel("mobile-thread-structure:empty"),
 );
+const EMPTY_THREAD_CONTROLS_ATOM = Atom.make<ThreadComposerControls | null>(null).pipe(
+  Atom.withLabel("mobile-thread-controls:empty"),
+);
+const FALSE_ATOM = Atom.make(false).pipe(Atom.withLabel("mobile-thread-detail:false"));
 const EMPTY_VISIBLE_TURN_ITEMS_ATOM = Atom.make<
   OrchestrationV2ThreadProjection["visibleTurnItems"]
 >(Object.freeze([])).pipe(Atom.withLabel("mobile-thread-visible-turn-items:empty"));
@@ -75,9 +80,31 @@ export function useQuietThreadStructure(
   );
 }
 
-export function useSelectedQuietThreadStructure(): EnvironmentThreadStructure | null {
+/** What the header and composer read. It holds through a running turn's tool calls. */
+export function useSelectedThreadControls(): ThreadComposerControls | null {
   const { selectedThreadDetailRef } = useThreadSelection();
-  return useQuietThreadStructure(selectedThreadDetailRef);
+  return useAtomValue(
+    selectedThreadDetailRef === null
+      ? EMPTY_THREAD_CONTROLS_ATOM
+      : environmentThreadDetails.composerControlsAtom(selectedThreadDetailRef),
+  );
+}
+
+export function useHasCompactableUserMessage(ref: ScopedThreadRef | null): boolean {
+  return useAtomValue(
+    ref === null ? FALSE_ATOM : environmentThreadDetails.hasCompactableUserMessageAtom(ref),
+  );
+}
+
+export function useThreadMessageLoaded(
+  ref: ScopedThreadRef | null,
+  messageId: string | null,
+): boolean {
+  return useAtomValue(
+    ref === null || messageId === null
+      ? FALSE_ATOM
+      : environmentThreadDetails.messageLoadedAtom(ref, messageId),
+  );
 }
 
 export function useSelectedThreadProjection(): EnvironmentThread | null {
@@ -98,11 +125,6 @@ export function useQuietVisibleTurnItems(
       ? EMPTY_QUIET_VISIBLE_TURN_ITEMS_ATOM
       : environmentThreadDetails.quietVisibleTurnItemsAtom(ref),
   );
-}
-
-export function useSelectedQuietVisibleTurnItems(): ReadonlyArray<ThreadStructureVisibleTurnItem> {
-  const { selectedThreadDetailRef } = useThreadSelection();
-  return useQuietVisibleTurnItems(selectedThreadDetailRef);
 }
 
 /**

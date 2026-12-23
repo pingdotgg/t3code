@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { reviewTurnDiffText } from "@t3tools/client-runtime/state/thread-repositories";
 import { buildCheckpointDiffTargets } from "@t3tools/client-runtime/state/threads";
 import {
@@ -34,6 +33,7 @@ import { useOptionalAtomValue } from "../../state/optionalAtom.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { reviewEnvironment } from "../../state/review.ts";
+import { environmentThreadDetails } from "../../state/threads.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import {
   addReviewComment,
@@ -125,7 +125,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
     environmentId,
     threadId,
   }));
-  const { thread, cwd, projectName } = useThreadWorkspace(threadRef);
+  const { cwd, projectName } = useThreadWorkspace(threadRef);
   const access = useFilesystemReadAccess(environmentId);
   const gitCwd = access.canReadFiles ? cwd : null;
   const statusResult = useOptionalAtomValue(
@@ -148,12 +148,12 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
     return result._tag === "Initial" || result.waiting ? ("loading" as const) : null;
   };
 
+  const checkpointSummaries = useAtomValue(
+    environmentThreadDetails.checkpointSummariesAtom(threadRef),
+  );
   const checkpoints = useMemo(
-    () =>
-      getReadyReviewCheckpoints(
-        thread === null ? [] : deriveThreadCheckpointSummaries(thread.projection),
-      ),
-    [thread],
+    () => getReadyReviewCheckpoints(checkpointSummaries),
+    [checkpointSummaries],
   );
   // A file link's Open diff names a turn and a file in it; the selection starts on that turn.
   const target = inspector === undefined ? routeParams : null;

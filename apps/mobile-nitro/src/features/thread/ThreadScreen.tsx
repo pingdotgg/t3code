@@ -2,7 +2,6 @@ import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-statu
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
   resolveThreadWorkingStartedAt,
-  type ThreadStructure,
   threadRuntimeCanArchive,
 } from "@t3tools/client-runtime/state/models";
 import {
@@ -25,12 +24,9 @@ import {
   SYNCING_SHOW_DELAY_MS,
 } from "@t3tools/client-runtime/state/shell";
 import {
-  deriveProviderSubagentStatus,
-  deriveRunlessWorkStartedAt,
-  deriveThreadActivityRun,
   deriveThreadRuntime,
-  deriveThreadStructureRuntime,
   formatModelSelectionEffort,
+  presentThreadActivityRun,
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
@@ -458,8 +454,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const [threadRef] = useState<ScopedThreadRef>(() => ({ environmentId, threadId }));
   useAtomMount(threadStreamHaptics(threadRef));
 
-  const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
-  const syncingMessages = useSyncingMessages(threadRef, thread !== null);
+  const controls = useAtomValue(environmentThreadDetails.controlsAtom(threadRef));
+  const syncingMessages = useSyncingMessages(threadRef, controls !== null);
   const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
   const titleMenu = useThreadTitleMenu(environmentId, inspectorPreview ? null : shell);
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
@@ -500,7 +496,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     );
   };
 
-  const projectId = shell?.projectId ?? thread?.projection.thread.projectId ?? null;
+  const projectId = shell?.projectId ?? controls?.thread.projectId ?? null;
   const project = useAtomValue(projectAtomOrNone(environmentId, projectId));
   const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
   const m = useMessages();
@@ -542,8 +538,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     void savePreferences({ lastThreadProject: { environmentId, projectId } });
   }, [environmentId, projectId]);
 
-  const projection = thread?.projection ?? null;
-  const promptSuggestion = usePromptSuggestion(environmentId, shell, projection?.runs ?? []);
+  const promptSuggestion = usePromptSuggestion(environmentId, shell, controls?.runs ?? []);
   const isProviderSubagent = shell !== null && isProviderNativeSubagentThread(shell.source);
   const handoffClosesComposer = shell !== null && threadHandoffClosesComposer(shell.handoff);
   const canMoveThreads = useCanMoveThreads(environmentId);
@@ -633,7 +628,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   const gitMenu = useThreadGitMenu({
     threadRef,
-    projection,
+    controls,
     navigation,
     ...(canUseInspector
       ? {
@@ -670,10 +665,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   // A thread bound for a worktree opens there or not at all, never in the project's own checkout.
   const requiresWorktreePath = useMemo(
     () =>
-      projection === null ||
-      projection.runs.findLast((run) => run.workspacePreparation !== undefined)
-        ?.workspacePreparation?.type === "worktree",
-    [projection],
+      controls === null ||
+      controls.runs.findLast((run) => run.workspacePreparation !== undefined)?.workspacePreparation
+        ?.type === "worktree",
+    [controls],
   );
   const editorCwd = requiresWorktreePath ? (worktreePath ?? shell?.worktreePath ?? null) : cwd;
   const openInDevin = async () => {
@@ -1142,27 +1137,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       : []),
   ];
 
-  const { latestRun, runlessWorkStartedAt, activeWorkStartedAt, providerSubagentStatus } =
-    useMemo(() => {
-      if (projection === null) {
-        return {
-          latestRun: null,
-          runlessWorkStartedAt: null,
-          activeWorkStartedAt: null,
-          providerSubagentStatus: null,
-        };
-      }
-      const latestRun = deriveThreadActivityRun(projection, providers ?? undefined);
-      const runtime = deriveThreadStructureRuntime(projection);
-      const runlessWorkStartedAt = deriveRunlessWorkStartedAt(projection);
-      return {
-        latestRun,
-        runlessWorkStartedAt,
-        activeWorkStartedAt:
-          resolveThreadWorkingStartedAt({ latestRun, runtime }) ?? runlessWorkStartedAt,
-        providerSubagentStatus: deriveProviderSubagentStatus(projection),
-      };
-    }, [projection, providers]);
+  const activity = controls?.activity ?? null;
+  const latestRun = useMemo(
+    () => presentThreadActivityRun(activity, providers ?? undefined),
+    [activity, providers],
+  );
+  const runlessWorkStartedAt = controls?.runlessWorkStartedAt ?? null;
+  const activeWorkStartedAt =
+    resolveThreadWorkingStartedAt({ latestRun, runtime: controls?.runtime ?? null }) ??
+    runlessWorkStartedAt;
 
   const providerSubagentProvider =
     isProviderSubagent && shell
@@ -1374,7 +1357,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         />
         <ThreadTimelinePane
           threadRef={threadRef}
-          projection={projection}
           guestShare={guestShare}
           shellPreparing={shell?.runtime?.status === "preparing"}
           hasWorktree={shell?.worktreePath != null}
@@ -1418,7 +1400,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                 shell.modelSelection,
                 providerSubagentProvider?.models,
               )}
-              status={providerSubagentStatus}
+              status={controls?.providerSubagentStatus ?? null}
               inspect={
                 providerSubagentProvider?.driver === "antigravity"
                   ? { environmentId, threadId }
@@ -1470,7 +1452,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
 interface ThreadTimelinePaneProps {
   readonly threadRef: ScopedThreadRef;
-  readonly projection: ThreadStructure | null;
   readonly guestShare: ReturnType<typeof useThreadGuestShare>;
   readonly shellPreparing: boolean;
   readonly hasWorktree: boolean;
@@ -1495,7 +1476,6 @@ interface ThreadTimelinePaneProps {
 const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelinePaneProps) {
   const {
     threadRef,
-    projection,
     guestShare,
     shellPreparing,
     hasWorktree,
@@ -1517,6 +1497,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const embedWidth = useTimelineEmbedWidth();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
 
+  const projection =
+    useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef))?.projection ?? null;
   const items = useAtomValue(
     environmentThreadDetails.isolatedTimelineVisibleTurnItemsAtom(threadRef),
   );

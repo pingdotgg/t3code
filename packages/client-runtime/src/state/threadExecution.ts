@@ -56,6 +56,7 @@ import {
   type ThreadStructureRuntime,
   type ThreadStructureTurnItem,
 } from "./models.ts";
+import { isBareCompactCommand } from "./composerDispatch.ts";
 import { commandDisplayText } from "../work-log/commandLabel.ts";
 import { formatSubagentDisplayTitle } from "./subagentDisplay.ts";
 import { mSource, msg, plural, part, type Msg } from "gt-i18n";
@@ -198,19 +199,32 @@ function startupPhaseFor(
     : undefined;
 }
 
-function providerStarting(
-  run: OrchestrationV2ThreadProjection["runs"][number],
-  session: OrchestrationV2ProviderSession | undefined,
-  phase: string | undefined,
-  providers: ProviderDrivers | undefined,
-) {
-  const provider = providers?.find((candidate) => candidate.instanceId === run.providerInstanceId);
-  return presentProviderStarting({
-    instanceId: run.providerInstanceId,
-    driver: session?.driver ?? provider?.driver,
-    displayName: provider?.displayName,
-    phase,
-  });
+/** A run and, while its provider launches, what names that provider once the client's catalog is known. */
+export interface ThreadActivity {
+  readonly run: ThreadRunSummary;
+  readonly starting: {
+    readonly instanceId: ProviderInstanceId;
+    readonly driver: ProviderDriverKind | undefined;
+    readonly phase: string | undefined;
+  } | null;
+}
+
+export function presentThreadActivityRun(
+  activity: ThreadActivity | null,
+  providers?: ProviderDrivers,
+): ThreadRunSummary | null {
+  if (activity === null || activity.starting === null) return activity?.run ?? null;
+  const { instanceId, driver, phase } = activity.starting;
+  const provider = providers?.find((candidate) => candidate.instanceId === instanceId);
+  return {
+    ...activity.run,
+    ...presentProviderStarting({
+      instanceId,
+      driver: driver ?? provider?.driver,
+      displayName: provider?.displayName,
+      phase,
+    }),
+  };
 }
 
 // A phase only describes a run that has not answered yet.
@@ -223,8 +237,7 @@ function runHasProviderOutput(projection: ThreadStructure, runId: RunId) {
 function summarizeThreadRun(
   projection: ThreadStructure,
   run: OrchestrationV2ThreadProjection["runs"][number],
-  providers?: ProviderDrivers,
-): ThreadRunSummary {
+): ThreadActivity {
   const turnStatus = ACTIVITY_RUN_STATUSES.has(run.status)
     ? latestProviderTurnForAttempt(projection.providerTurns, run.activeAttemptId)?.status
     : undefined;
@@ -232,7 +245,17 @@ function summarizeThreadRun(
     (candidate) => candidate.providerInstanceId === run.providerInstanceId,
   );
   const phase = startupPhaseFor(projection, session);
-  return {
+  // A run counts as running before its provider opens, which can take minutes. A live
+  // session reaches its turn at once unless it reports a slow step, and some providers
+  // keep reporting that step after their turn opens, until the first output.
+  const isStarting =
+    turnStatus === undefined
+      ? PROVIDER_STARTING_RUN_STATUSES.has(run.status) &&
+        (phase !== undefined || sessionNeedsLaunch(session))
+      : (turnStatus === "pending" || turnStatus === "running") &&
+        phase !== undefined &&
+        !runHasProviderOutput(projection, run.id);
+  const summary = {
     runId: run.id,
     status: run.status,
     requestedAt: DateTime.formatIso(run.requestedAt),
@@ -242,20 +265,16 @@ function summarizeThreadRun(
       projection.messages.findLast(
         (message) => message.runId === run.id && message.role === "assistant",
       )?.id ?? null,
-    // A run counts as running before its provider opens, which can take minutes. A live
-    // session reaches its turn at once unless it reports a slow step, and some providers
-    // keep reporting that step after their turn opens, until the first output.
-    ...(turnStatus === undefined
-      ? PROVIDER_STARTING_RUN_STATUSES.has(run.status) &&
-        (phase !== undefined || sessionNeedsLaunch(session))
-        ? providerStarting(run, session, phase, providers)
-        : {}
-      : turnStatus === "pending" || turnStatus === "running"
-        ? phase === undefined || runHasProviderOutput(projection, run.id)
-          ? {}
-          : providerStarting(run, session, phase, providers)
-        : { turnEnded: true }),
+    ...(turnStatus === undefined || turnStatus === "pending" || turnStatus === "running"
+      ? {}
+      : { turnEnded: true }),
     ...(run.sourcePlanRef === undefined ? {} : { sourcePlanRef: run.sourcePlanRef }),
+  };
+  return {
+    run: summary,
+    starting: isStarting
+      ? { instanceId: run.providerInstanceId, driver: session?.driver, phase }
+      : null,
   };
 }
 
@@ -280,17 +299,21 @@ function presentedLatestRun(
 
 export function deriveLatestThreadRun(projection: ThreadStructure): ThreadRunSummary | null {
   const run = presentedLatestRun(projection);
-  return run === null ? null : summarizeThreadRun(projection, run);
+  return run === null ? null : presentThreadActivityRun(summarizeThreadRun(projection, run));
 }
 
 export function deriveThreadActivityRun(
   projection: ThreadStructure,
   providers?: ProviderDrivers,
 ): ThreadRunSummary | null {
+  return presentThreadActivityRun(deriveThreadActivity(projection), providers);
+}
+
+export function deriveThreadActivity(projection: ThreadStructure): ThreadActivity | null {
   const run =
     latestMatchingRun(projection, (candidate) => ACTIVITY_RUN_STATUSES.has(candidate.status)) ??
     presentedLatestRun(projection);
-  return run === null ? null : summarizeThreadRun(projection, run, providers);
+  return run === null ? null : summarizeThreadRun(projection, run);
 }
 
 /**
@@ -321,6 +344,30 @@ export function deriveProviderSubagentStatus(
     startedAt: node.startedAt === null ? null : DateTime.formatIso(node.startedAt),
     completedAt: node.completedAt === null ? null : DateTime.formatIso(node.completedAt),
   };
+}
+
+const SETTLED_COMPACTION_STATUSES = new Set(["completed", "failed", "interrupted", "cancelled"]);
+
+/** Whether the run is an unfinished `/compact`, and whether any compaction is under way in it. */
+export function deriveRunCompaction(
+  visibleTurnItems: ThreadStructure["visibleTurnItems"],
+  runId: RunId | null,
+): { readonly commandActive: boolean; readonly running: boolean } {
+  let command = false;
+  let settled = false;
+  let running = false;
+  if (runId !== null) {
+    for (const { item } of visibleTurnItems) {
+      if (item.runId !== runId) continue;
+      if (item.type === "user_message") {
+        command ||= isBareCompactCommand(item);
+      } else if (item.type === "compaction") {
+        running ||= item.status === "running";
+        settled ||= SETTLED_COMPACTION_STATUSES.has(item.status);
+      }
+    }
+  }
+  return { commandActive: command && !settled, running };
 }
 
 export function deriveReportedModelSelection(projection: ThreadStructure): ModelSelection | null {
