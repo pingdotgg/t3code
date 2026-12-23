@@ -614,6 +614,8 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       const inside = folder("web", "app", "packages", "web");
       const repository = folder("api", "api");
       const missing = folder("gone", "gone");
+      const broken = folder("broken", "broken");
+      const replaced = folder("replaced", "replaced");
       const linked = folder("shared", "app", "linked");
       const shared = path.join(tmp, "shared");
       const worktree = path.join(tmp, "tree");
@@ -638,6 +640,8 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         yield* fileSystem.makeDirectory(directory, { recursive: true });
       }
       yield* fileSystem.symlink(shared, linked.path);
+      yield* fileSystem.symlink(missing.path, broken.path);
+      yield* fileSystem.writeFileString(replaced.path, "no longer a directory");
       yield* fileSystem.makeDirectory(path.join(tmp, "elsewhere", "x", ".git"), {
         recursive: true,
       });
@@ -651,6 +655,8 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
             { ...inside, state: "plain" },
             { ...repository, state: "git" },
             { ...missing, state: "missing" },
+            { ...broken, state: "missing" },
+            { ...replaced, state: "missing" },
             { ...linked, state: "plain" },
           ],
         });
@@ -699,8 +705,17 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         );
       }).pipe(
         Effect.provide(
-          layerFor({ workspaceRoot, trackedFolders: [inside, repository, missing, linked] }),
+          layerFor({
+            workspaceRoot,
+            trackedFolders: [inside, repository, missing, broken, replaced, linked],
+          }),
         ),
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fileSystem,
+          // Windows can report that a junction exists after its target disappears.
+          exists: (target) =>
+            target === broken.path ? Effect.succeed(true) : fileSystem.exists(target),
+        }),
       );
     }),
   );
