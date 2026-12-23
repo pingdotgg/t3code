@@ -196,7 +196,6 @@ describe("add surface launcher", () => {
 describe("preview file tab context menu", () => {
   it("offers Keep open on preview file tabs only, and copies the path of an original-project file in a worktree", async () => {
     showContextMenu.mockReset();
-    using writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
     const roots = { workspaceRoot: "/worktrees/feature", projectRoot: "/repo" };
     const previewFile: RightPanelSurface = {
       id: "file:src/preview.ts",
@@ -226,6 +225,7 @@ describe("preview file tab context menu", () => {
       </RightPanelTabs>,
     );
 
+    using writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
     showContextMenu.mockResolvedValueOnce("keep-open");
     await act(async () => {
       screen
