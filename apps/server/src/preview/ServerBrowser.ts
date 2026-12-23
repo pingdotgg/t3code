@@ -13,6 +13,7 @@ import {
   INCOGNITO_BROWSER_PROFILE_ID,
   isBuiltInBrowserProfileId,
   resolveBrowserProfiles,
+  type PreviewBrowserProfiles,
   type PreviewReportProfilesInput,
   type PreviewReportStatusInput,
   PREVIEW_AUTOMATION_SERVER_OPERATIONS,
@@ -75,6 +76,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type { CDPSession, Download, FileChooser, Frame, Page } from "playwright-core";
 
@@ -355,6 +357,9 @@ export class ServerBrowser extends Context.Service<
     readonly clearProfile: (profileId: string) => Effect.Effect<void, PreviewClearProfileError>;
 
     readonly profileReporter: Effect.Effect<ProfileReporter, never, Scope.Scope>;
+
+    /** The catalog agents open profiles from, so a client can show profiles it did not report. */
+    readonly profiles: Stream.Stream<PreviewBrowserProfiles>;
   }
 >()("t3/preview/ServerBrowser") {}
 
@@ -2243,6 +2248,14 @@ const make = Effect.gen(function* () {
     });
   };
 
+  const catalogProfiles = (): PreviewBrowserProfiles => ({
+    profiles: (reportedProfiles?.profiles ?? []).filter(
+      (profile) => !isBuiltInBrowserProfileId(profile.id),
+    ),
+  });
+  const profilesRef = yield* SubscriptionRef.make(catalogProfiles());
+  const publishProfiles = Effect.suspend(() => SubscriptionRef.set(profilesRef, catalogProfiles()));
+
   const saveReportedProfiles = Effect.fn("ServerBrowser.saveReportedProfiles")(function* () {
     if (catalogToSave === null) return;
     const contents = encodeSavedProfiles({
@@ -2269,7 +2282,7 @@ const make = Effect.gen(function* () {
       Effect.sync(() => {
         reportsByClient.delete(client);
         rebuildReportedProfiles();
-      }),
+      }).pipe(Effect.andThen(publishProfiles)),
   ).pipe(
     Effect.map(
       (client): ProfileReporter =>
@@ -2282,6 +2295,7 @@ const make = Effect.gen(function* () {
             rebuildReportedProfiles();
             catalogToSave = reportedProfiles;
           }).pipe(
+            Effect.andThen(publishProfiles),
             Effect.andThen(saveReportedProfiles),
             // A disconnect, even while an earlier save holds the lock, must not drop this
             // report's save or leave the saved-content cache stale.
@@ -4241,6 +4255,7 @@ const make = Effect.gen(function* () {
     attachViewer,
     clearProfile,
     profileReporter,
+    profiles: SubscriptionRef.changes(profilesRef),
     openDownload,
     answerFileChooser,
   });

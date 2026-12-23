@@ -3,6 +3,7 @@ import {
   resolveBrowserProfiles,
   type BrowserProfile,
   type DesktopPreviewTabDefaults,
+  type EnvironmentId,
   type PreviewAppearancePreference,
   type PreviewViewportSetting,
   type PreviewZoomFactor,
@@ -13,6 +14,10 @@ import {
   getClientSettings,
   useClientSettings,
 } from "~/hooks/useSettings";
+
+import { useEnvironmentSupportsBrowserProfileCatalog } from "~/state/entities";
+import { previewEnvironment } from "~/state/preview";
+import { useEnvironmentQuery } from "~/state/query";
 
 import { resolveResponsiveBrowserViewportSize } from "./browserViewportLayout";
 
@@ -60,6 +65,28 @@ export async function resolveBrowserDefaults(): Promise<BrowserDefaults> {
 
 export function useBrowserDefaults(): BrowserDefaults {
   return useClientSettings(toBrowserDefaults);
+}
+
+const NO_CATALOG_PROFILES: ReadonlyArray<BrowserProfile> = [];
+
+/**
+ * This client's profiles, then the ones only other clients reported to the environment. An
+ * agent or another device can open a tab in one of those, and its data lives on the server.
+ */
+export function useEnvironmentBrowserProfiles(
+  environmentId: EnvironmentId | null,
+): ReadonlyArray<BrowserProfile> {
+  const ownProfiles = useClientSettings((settings) => settings.browserProfiles);
+  const servesCatalog = useEnvironmentSupportsBrowserProfileCatalog(environmentId);
+  const catalog = useEnvironmentQuery(
+    environmentId !== null && servesCatalog
+      ? previewEnvironment.browserProfiles({ environmentId, input: {} })
+      : null,
+  );
+  return resolveBrowserProfiles([
+    ...ownProfiles,
+    ...(catalog.data?.profiles ?? NO_CATALOG_PROFILES),
+  ]);
 }
 
 export function browserDefaultTabState(defaults: BrowserDefaults): DesktopPreviewTabDefaults {

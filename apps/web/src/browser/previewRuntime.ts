@@ -43,6 +43,30 @@ export function previewRuntimeFor(environmentId: EnvironmentId): PreviewRuntime 
   return "server";
 }
 
+/** `previewRuntimeFor` for render code, which has to follow the environment as it changes. */
+const previewRuntimeAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get): PreviewRuntime | undefined => {
+    const config = get(environmentServerConfigsAtom).get(environmentId);
+    if (config?.environment.capabilities.serverBrowser !== true) return undefined;
+    if (
+      isPreviewSupportedInRuntime() &&
+      environmentId !== get(primaryEnvironmentIdAtom) &&
+      get(desktopLoadsLoopbackAtom(environmentId))
+    ) {
+      return undefined;
+    }
+    return "server";
+  }).pipe(Atom.withLabel(`preview:runtime:${environmentId}`)),
+);
+
+const NO_PREVIEW_RUNTIME_ATOM = Atom.make<PreviewRuntime | undefined>(undefined);
+
+export function usePreviewRuntime(environmentId: EnvironmentId | null): PreviewRuntime | undefined {
+  return useAtomValue(
+    environmentId === null ? NO_PREVIEW_RUNTIME_ATOM : previewRuntimeAtom(environmentId),
+  );
+}
+
 export function alternatePreviewRuntime(
   environmentId: EnvironmentId,
   primaryEnvironmentId: EnvironmentId | null,
