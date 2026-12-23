@@ -1,8 +1,11 @@
+import { pullRequestReviewerEntries } from "@t3tools/client-runtime/pull-request-reviewers";
+import {
+  allowedPullRequestMergeMethods,
+  type PullRequestActionSubject,
+} from "@t3tools/client-runtime/pull-request-actions";
 import type {
-  PullRequestAction,
   PullRequestActivity,
   PullRequestCheck,
-  PullRequestComment,
   PullRequestDetail,
   PullRequestListEntry,
   PullRequestMergeMethod,
@@ -183,45 +186,12 @@ export function pullRequestChecksSummary(
   } as const;
 }
 
-// GitHub and Forgejo send uppercase review states; Bitbucket and GitCafe send lowercase.
-export const normalizedReviewState = (state: string | null) =>
-  state?.toUpperCase().replaceAll("-", "_");
-
-export type ReviewEntry = PullRequestComment & { readonly outdated: boolean };
-
-/**
- * apps/mobile's pullRequestReviewSummary: each reviewer's latest verdict (an approval older than
- * the newest commit is outdated), then reviewers who only commented.
- */
 export function pullRequestReviewSummary(
   pr: Pick<PullRequestDetail, "reviewers">,
-  activity: Pick<PullRequestActivity, "comments" | "commits"> | null,
+  activity: Pick<PullRequestActivity, "comments" | "commits" | "currentApprovers"> | null,
   resolve: MessageResolver,
 ) {
-  const latest = new Map<string, PullRequestComment>();
-  const comments = new Map<string, PullRequestComment>();
-  for (const review of activity?.comments ?? []) {
-    const state = normalizedReviewState(review.reviewState);
-    if (review.kind !== "review" || !state) continue;
-    if (state !== "COMMENTED" && !["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(state))
-      continue;
-    const into = state === "COMMENTED" ? comments : latest;
-    const key = review.author?.login ?? review.id;
-    const previous = into.get(key);
-    if (!previous || Date.parse(review.createdAt) >= Date.parse(previous.createdAt))
-      into.set(key, { ...review, reviewState: state });
-  }
-  const newestCommit = Math.max(
-    0,
-    ...(activity?.commits.map((commit) => Date.parse(commit.committedDate)) ?? []),
-  );
-  const reviews: ReadonlyArray<ReviewEntry> = [
-    ...[...latest.values()].filter((review) => review.reviewState !== "DISMISSED"),
-    ...[...comments.entries()].filter(([key]) => !latest.has(key)).map(([, review]) => review),
-  ].map((review) => ({
-    ...review,
-    outdated: review.reviewState === "APPROVED" && Date.parse(review.createdAt) < newestCommit,
-  }));
+  const reviews = pullRequestReviewerEntries(activity);
   const requested = reviews.filter((review) => review.reviewState === "CHANGES_REQUESTED");
   const approved = reviews.filter(
     (review) => review.reviewState === "APPROVED" && !review.outdated,
@@ -291,21 +261,6 @@ export function pullRequestBranchSummary(
     : resolve(msg("Not reported"));
 }
 
-type ActionDetail = Pick<
-  PullRequestDetail,
-  "state" | "isDraft" | "mergeability" | "autoMergeEnabled" | "workflowApprovalsRequired"
-> & {
-  readonly capabilities: Pick<
-    PullRequestDetail["capabilities"],
-    "actions" | "mergeMethods" | "updateMethods" | "deleteBranch"
-  >;
-  readonly viewerPermissions: Pick<
-    PullRequestDetail["viewerPermissions"],
-    "actions" | "updateMethods"
-  >;
-  readonly mergeCapabilities: PullRequestDetail["mergeCapabilities"];
-};
-
 /** `msg()` strings; resolve them where they render. */
 export const MERGE_METHOD_LABELS = {
   squash: msg("Squash and merge"),
@@ -314,18 +269,14 @@ export const MERGE_METHOD_LABELS = {
   "fast-forward": msg("Fast-forward merge"),
 } as const satisfies Record<PullRequestMergeMethod, string>;
 
-export function allowedMergeMethods(pr: ActionDetail) {
-  return pr.capabilities.mergeMethods.filter((method) => pr.mergeCapabilities[method]);
-}
-
 /** The chosen method, project default, saved preference, squash, or first allowed method. */
 export function resolveMergeMethod(
-  pr: ActionDetail,
+  pr: PullRequestActionSubject,
   selected: PullRequestMergeMethod | null,
   projectDefault?: PullRequestMergeMethod | null,
   savedPreference?: PullRequestMergeMethod | null,
 ) {
-  const methods = allowedMergeMethods(pr);
+  const methods = allowedPullRequestMergeMethods(pr);
   return (
     [selected, projectDefault, savedPreference, "squash" as const].find(
       (method) => method != null && methods.includes(method),
@@ -333,43 +284,9 @@ export function resolveMergeMethod(
   );
 }
 
-export const allowedUpdateMethods = (pr: ActionDetail) =>
-  (pr.capabilities.updateMethods ?? []).filter((method) =>
-    pr.viewerPermissions.updateMethods?.includes(method),
-  );
-
-/** Mirrors `apps/mobile`'s `canPerformPullRequestAction`. */
-export function canPerformPullRequestAction(pr: ActionDetail, action: PullRequestAction) {
-  if (!pr.capabilities.actions.includes(action) || !pr.viewerPermissions.actions.includes(action))
-    return false;
-  if (action === "reopen") return pr.state === "closed";
-  if (action === "revert") return pr.state === "merged";
-  if (action === "delete-branch")
-    return pr.state !== "open" && pr.capabilities.deleteBranch === true;
-  if (pr.state !== "open") return false;
-  switch (action) {
-    case "update-branch":
-      return allowedUpdateMethods(pr).length > 0;
-    case "approve-workflows":
-      return (pr.workflowApprovalsRequired ?? 0) > 0;
-    case "ready":
-      return pr.isDraft;
-    case "draft":
-      return !pr.isDraft;
-    case "merge":
-      return !pr.isDraft && pr.mergeability !== "conflicting" && allowedMergeMethods(pr).length > 0;
-    case "enable-auto-merge":
-      return !pr.isDraft && pr.autoMergeEnabled === false && allowedMergeMethods(pr).length > 0;
-    case "disable-auto-merge":
-      return pr.autoMergeEnabled === true;
-    default:
-      return true;
-  }
-}
-
 /** The first thing keeping the pull request from merging, or null when it can. */
 export function mergeUnavailableReason(
-  pr: ActionDetail,
+  pr: PullRequestActionSubject,
   canWrite: boolean,
   /** `changeRequestTermKind` of the host's noun. */
   kind: "pr" | "mr" | "cr",
@@ -393,7 +310,7 @@ export function mergeUnavailableReason(
   if (pr.isDraft) return resolve(msg("Mark this draft ready for review before merging."));
   if (pr.mergeability === "conflicting")
     return resolve(msg("Resolve the branch conflicts before merging."));
-  if (!allowedMergeMethods(pr).length)
+  if (!allowedPullRequestMergeMethods(pr).length)
     return resolve(msg("This repository has no available merge methods."));
   return null;
 }

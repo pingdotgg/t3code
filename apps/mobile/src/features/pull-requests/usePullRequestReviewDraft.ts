@@ -3,13 +3,12 @@ import { getMessages, msg } from "gt-react-native";
 import { useEffect } from "react";
 import { AppState } from "react-native";
 import * as Atom from "effect/reactivity/Atom";
-import * as Schema from "effect/Schema";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { writeFileAtomically } from "../../lib/atomic-file";
 import { SerializedAsyncQueue } from "../../lib/serialized-async-queue";
 import {
+  decodeReviewDrafts,
   EMPTY_REVIEW_DRAFT,
-  ReviewDraftDocument,
   pullRequestReviewKey,
   type ReviewDraft,
 } from "@t3tools/client-runtime/pull-request-review-drafts";
@@ -20,7 +19,6 @@ const state = Atom.make<{
   ready: boolean;
   error: string | null;
 }>({ drafts: {}, ready: false, error: null }).pipe(Atom.keepAlive);
-const decodeDocument = Schema.decodeUnknownSync(ReviewDraftDocument);
 const queue = new SerializedAsyncQueue();
 let loading: Promise<void> | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -36,7 +34,7 @@ function load() {
   loading = (async () => {
     try {
       const file = await draftFile();
-      const drafts = file.exists ? decodeDocument(JSON.parse(await file.text())).drafts : {};
+      const drafts = decodeReviewDrafts(file.exists ? await file.text() : undefined);
       savedDrafts = drafts;
       appAtomRegistry.set(state, { drafts, ready: true, error: null });
     } catch {

@@ -1,5 +1,6 @@
 import { resolveSidebarRowLayout, type SidebarRowLayout } from "../threadRowLayout.ts";
 import type { ProjectIconColor, ThreadGroup } from "@t3tools/contracts";
+import { foldSearchText } from "@t3tools/shared/path";
 import {
   legacyThreadPullRequestKey,
   resolveThreadCurrentPullRequestLink,
@@ -64,6 +65,40 @@ export function placePinnedGroups<T extends Grouped>(pinned: T[], active: T[]) {
     (thread.group && pinnedGroups.has(thread.group.id) ? pinned : stay).push(thread);
   }
   active.push(...stay);
+}
+
+type Pinnable = Grouped & {
+  readonly archivedAt: string | null;
+  readonly pinnedAt?: string | null | undefined;
+};
+
+const NO_PIN_TARGETS: readonly never[] = [];
+
+/** Pinning promotes snoozed and settled threads, so those group headings do not offer it. */
+export function threadGroupPinnable(section: ThreadListSection) {
+  return section !== "snoozed" && section !== "settled";
+}
+
+/** Every unarchived pinned thread, by group. */
+export function pinnedThreadsByGroup<T extends Pinnable>(threads: readonly T[]) {
+  return threadGroups(
+    threads.filter((thread) => thread.archivedAt === null && thread.pinnedAt != null),
+  );
+}
+
+/**
+ * What a group heading's Pin group acts on: the threads under it. Under Pinned it unpins, and also
+ * reaches pinned members the list hides (other projects, snoozed, settled), since any of them would
+ * bring the group back to Pinned.
+ */
+export function threadGroupPinTargets<T extends Pinnable>(
+  heading: { readonly section: ThreadListSection; readonly groupId: string },
+  members: readonly T[],
+  pinnedByGroup: ReadonlyMap<string, readonly T[]>,
+): readonly T[] {
+  return heading.section === "pinned"
+    ? (pinnedByGroup.get(heading.groupId) ?? NO_PIN_TARGETS)
+    : members;
 }
 
 type GroupMember = Pick<
@@ -302,4 +337,28 @@ export function threadGroupName(raw: string) {
     .replace(/\p{Surrogate}$/u, "")
     .trim();
   return name.length > 0 ? name : null;
+}
+
+/** Groups with their names prepared for `threadGroupSearch`, so typing does not fold them again. */
+export function searchableThreadGroups(groups: readonly ThreadGroup[]) {
+  return groups.map((group) => {
+    const lowercaseName = group.name.toLowerCase();
+    const foldedName = foldSearchText(group.name);
+    // Null when folding changes nothing, so most names need only one search.
+    return { group, lowercaseName, foldedName: foldedName === lowercaseName ? null : foldedName };
+  });
+}
+
+/** Whether a group's name contains `query`, as typed or without Latin accents, ignoring case. */
+export function threadGroupSearch(query: string) {
+  const lowercaseQuery = query.toLowerCase();
+  const foldedQuery = foldSearchText(query);
+  return ({
+    lowercaseName,
+    foldedName,
+  }: ReturnType<typeof searchableThreadGroups>[number]): boolean =>
+    foldedName === null
+      ? lowercaseName.includes(foldedQuery)
+      : // Folding composes か + U+3099 into が, which alone would hide it from か.
+        lowercaseName.includes(lowercaseQuery) || foldedName.includes(foldedQuery);
 }
