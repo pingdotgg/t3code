@@ -6,16 +6,16 @@ import {
   TrimmedString,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { sourceControlClients } from "./sourceControlClients.ts";
 
-import { providerClients } from "./providerDriverMeta";
+import { providerClients } from "./providerClients.ts";
 import {
   deriveProviderSettingsFields,
   nextProviderConfigWithFieldValue,
   reconcileRowsDraft,
   seedRowsDraft,
   toCommandArgumentRows,
-} from "./ProviderSettingsForm";
+} from "./providerSettingsForm.ts";
 
 describe("ProviderSettingsForm helpers", () => {
   it("links the Bitbucket API token description to token creation with the required scopes", () => {

@@ -161,6 +161,9 @@ const SETTINGS_SEARCH_TERMS = {
     msg("sign in", { $context: "settings search keyword" }),
     msg("login", { $context: "settings search keyword" }),
     msg("auth", { $context: "settings search keyword" }),
+    msg("environment variables", { $context: "settings search keyword" }),
+    msg("API key", { $context: "settings search keyword" }),
+    msg("binary path", { $context: "settings search keyword" }),
   ],
   SettingsEnvironmentSourceControl: [
     msg("Source control providers"),

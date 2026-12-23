@@ -178,7 +178,7 @@ export function ProviderSubscriptionUsage({
         : gt("Check usage");
 
   return (
-    <View className="gap-2.5 px-4 pb-3">
+    <View className="gap-2.5 px-4 py-3">
       <View className="flex-row flex-wrap items-center justify-between gap-2">
         <View className="min-w-0 shrink gap-0.5">
           <Text textRole="footnote" className="font-t3-medium text-foreground">
@@ -270,45 +270,6 @@ export function ProviderSubscriptionUsage({
           ) : null}
         </View>
       ) : null}
-    </View>
-  );
-}
-
-export function StandardCodexAccount({
-  environment,
-  provider,
-}: {
-  readonly environment: SettingsTarget;
-  readonly provider: ServerProvider;
-}) {
-  const gt = useGT();
-  const name = provider.displayName ?? "Codex";
-  const status = !provider.enabled
-    ? gt("Turned off")
-    : !provider.installed
-      ? gt("Not installed")
-      : provider.auth.status === "authenticated"
-        ? gt("Signed in")
-        : provider.auth.status === "unauthenticated"
-          ? gt("Not signed in")
-          : null;
-  return (
-    <View className="border-t border-border-subtle">
-      <View className="min-h-16 justify-center gap-0.5 px-4 py-3">
-        <Text textRole="body" className="text-foreground" numberOfLines={1}>
-          {name}
-        </Text>
-        {status ? (
-          <Text textRole="footnote" className="text-foreground-muted" numberOfLines={1}>
-            {status}
-          </Text>
-        ) : null}
-      </View>
-      <ProviderSubscriptionUsage
-        key={`${environment.environmentId}:${provider.instanceId}`}
-        environmentId={environment.environmentId}
-        provider={provider}
-      />
     </View>
   );
 }

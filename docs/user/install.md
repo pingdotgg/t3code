@@ -89,7 +89,7 @@ If the app crashes during launch, open **Settings → Diagnostics** on the next 
 
 ## Providers
 
-Open **Settings → Providers** in the web or desktop app, select the environment, and enable the provider you want. Installation, login, and configuration belong to that environment's machine, even when you connect from a phone or another computer.
+Open **Settings → Providers**, select the environment, and enable the provider you want. Installation, login, and configuration belong to that environment's machine, even when you connect from a phone or another computer. On mobile, tap a provider to turn it on, sign in, or change its settings and environment variables; add and install providers on web or desktop.
 
 | Provider            | Install and authenticate                                                                                                                                  |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
