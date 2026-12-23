@@ -234,7 +234,7 @@ export function CommandPaletteSearchScopeBar(props: {
         onScopeChange={props.onScopeChange}
       />
       <div className="flex min-w-0 items-center gap-2">
-        {props.projectGroups.length > 1 ? (
+        {props.projectGroups.length > 1 || props.projectKeys.length > 0 ? (
           <ProjectFilter
             groups={props.projectGroups}
             selectedKeys={props.projectKeys}
