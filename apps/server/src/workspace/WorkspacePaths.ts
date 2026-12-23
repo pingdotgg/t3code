@@ -109,9 +109,9 @@ export class WorkspacePaths extends Context.Service<
 >()("t3/workspace/WorkspacePaths") {}
 
 const PROJECT_FILE_TIMEOUT_MS = 10_000;
-// A started file call cannot be cancelled: on a folder macOS blocks it holds one of libuv's 4
-// threads until the OS answers. So one runs at a time and keeps the permit until it returns,
-// also after its caller gave up; once it is overdue the rest fail at once instead of queueing.
+// A started file call can't be cancelled: in a folder macOS blocks it holds one of libuv's 4 threads.
+// So one runs at a time and keeps the permit until it returns, also after its caller gave up. The
+// limit counts from when a call gets the permit: slow calls queue, all fail while one is overdue.
 // WorkspaceFolders limits its scans apart from this, because turns wait for those.
 const projectFilePermit = Semaphore.makeUnsafe(1);
 let projectFileCallStartedAt: number | undefined;
@@ -123,8 +123,14 @@ export const projectFileProbe = Effect.fnUntraced(function* <A, E, R>(
     module: "FileSystem",
     method: "projectFileProbe",
   });
-  const now = yield* Clock.currentTimeMillis;
-  if (now - (projectFileCallStartedAt ?? now) >= PROJECT_FILE_TIMEOUT_MS) return yield* timedOut;
+  const overdue = Effect.gen(function* () {
+    while (true) {
+      const now = yield* Clock.currentTimeMillis;
+      const remaining = (projectFileCallStartedAt ?? now) + PROJECT_FILE_TIMEOUT_MS - now;
+      if (remaining <= 0) return yield* timedOut;
+      yield* Effect.sleep(remaining);
+    }
+  });
   const held = Effect.gen(function* () {
     projectFileCallStartedAt = yield* Clock.currentTimeMillis;
     return yield* call;
@@ -137,13 +143,10 @@ export const projectFileProbe = Effect.fnUntraced(function* <A, E, R>(
     Effect.uninterruptible,
     projectFilePermit.withPermit,
   );
-  return yield* Effect.acquireUseRelease(Effect.forkDetach(held), Fiber.join, (fiber) =>
-    Effect.sync(() => fiber.interruptUnsafe()),
-  ).pipe(
-    Effect.timeoutOrElse({
-      duration: PROJECT_FILE_TIMEOUT_MS,
-      orElse: () => Effect.fail(timedOut),
-    }),
+  return yield* Effect.acquireUseRelease(
+    Effect.forkDetach(held),
+    (fiber) => Effect.raceFirst(Fiber.join(fiber), overdue),
+    (fiber) => Effect.sync(() => fiber.interruptUnsafe()),
   );
 });
 
