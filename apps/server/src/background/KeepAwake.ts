@@ -382,12 +382,17 @@ export const workingThreads = Effect.gen(function* () {
           WHERE thread_id = part.thread_id AND status = 'pending'
             AND kind NOT IN ('dynamic_tool_call', 'auth_refresh')
             -- An agent goes on after a question that is answered with a message.
-            AND json_extract(payload_json, '$.responseCapability.type') IS NOT 'message'
+            AND CASE WHEN json_valid(payload_json)
+                THEN json_extract(payload_json, '$.responseCapability.type') END IS NOT 'message'
         ) OR EXISTS (
-          SELECT 1 FROM orchestration_v2_projection_turn_items
+          -- A run that ended can leave its secret request open.
+          SELECT 1 FROM orchestration_v2_projection_turn_items AS secret
             INDEXED BY orchestration_v2_projection_turn_items_active_run_idx
-          WHERE thread_id = part.thread_id AND status IN ('pending', 'running', 'waiting')
-            AND type = 'secret_request' AND status = 'waiting'
+          JOIN orchestration_v2_projection_runs AS run ON run.run_id = secret.run_id
+          WHERE secret.thread_id = part.thread_id
+            AND secret.status IN ('pending', 'running', 'waiting')
+            AND secret.type = 'secret_request' AND secret.status = 'waiting'
+            AND run.status IN ('preparing', 'starting', 'running', 'waiting')
         )
       )
     )

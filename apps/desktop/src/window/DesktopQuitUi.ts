@@ -253,13 +253,20 @@ export const make = Effect.gen(function* () {
           if (!dialog.isDestroyed()) dialog.setContentSize(DIALOG_SIZE.width, size.height);
         });
         dialog.once("closed", () => answer("cancel"));
-        dialog.once("ready-to-show", () => {
-          if (dialog.isDestroyed()) return;
+        let opened = false;
+        const open = () => {
+          if (opened || dialog.isDestroyed()) return;
+          opened = true;
           if (!onOpen()) return answer("stop");
           // A held quit may have concealed the windows before an agent started.
           for (const window of Electron.BrowserWindow.getAllWindows()) window.setOpacity(1);
           runFork(electronWindow.reveal(dialog));
-        });
+        };
+        dialog.once("ready-to-show", open);
+        // Every other quit request is ignored until the dialog opens, and Linux may never report a
+        // hidden window as ready.
+        if (platform === "linux") dialog.webContents.once("did-finish-load", open);
+        dialog.webContents.once("render-process-gone", () => answer("cancel"));
         void dialog
           .loadURL(
             `data:text/html;charset=utf-8,${encodeURIComponent(dialogHtml(agents, platform, canHide))}`,
