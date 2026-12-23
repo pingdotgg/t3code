@@ -943,6 +943,90 @@ it.effect(
     }).pipe(Effect.provide(makeLayer())),
 );
 
+it.effect("a running delegated task that cannot take Stop yet does not hold up its sibling", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const parent = makeThread(ThreadId.make("thread:held-parent"), now);
+    const held = makeThread(ThreadId.make("thread:held-older"), now);
+    const free = makeThread(ThreadId.make("thread:held-newer"), now);
+    yield* sink.write({
+      events: [
+        ...[parent, held, free].map((thread) => threadCreatedEvent(thread.id, thread)),
+        ...[held, free].map((child, index) => {
+          const id = NodeId.make(`task:${child.id}`);
+          const startedAt = DateTime.add(now, { seconds: index });
+          return {
+            id: EventId.make(`task:${child.id}`),
+            type: "subagent.updated" as const,
+            threadId: parent.id,
+            nodeId: id,
+            driver,
+            occurredAt: startedAt,
+            payload: {
+              id,
+              threadId: parent.id,
+              runId: null,
+              parentNodeId: NodeId.make("node:held-parent"),
+              origin: "app_owned" as const,
+              createdBy: "agent" as const,
+              driver,
+              providerInstanceId: codexInstanceId,
+              providerThreadId: null,
+              childThreadId: child.id,
+              nativeTaskRef: null,
+              prompt: "Do the task",
+              title: null,
+              model: null,
+              status: "running" as const,
+              result: null,
+              startedAt,
+              completedAt: null,
+              updatedAt: startedAt,
+            },
+          };
+        }),
+      ],
+    });
+    // Stands in for the older child's command lock being held by other work.
+    const release = yield* Deferred.make<void>();
+    const freeStopped = yield* Deferred.make<void>();
+    const layerThreads = Layer.fresh(ThreadManagementService.layer).pipe(
+      Layer.provide(
+        Layer.succeed(Orchestrator.OrchestratorV2, {
+          ...orchestrator,
+          dispatch: (command) => {
+            if (command.type !== "thread.stop") return orchestrator.dispatch(command);
+            if (command.threadId === held.id) {
+              return Deferred.await(release).pipe(Effect.andThen(orchestrator.dispatch(command)));
+            }
+            return orchestrator
+              .dispatch(command)
+              .pipe(Effect.tap(() => Deferred.succeed(freeStopped, undefined)));
+          },
+        }),
+      ),
+    );
+    const stopping = yield* ThreadManagementService.ThreadManagementService.pipe(
+      Effect.flatMap((threads) =>
+        threads.stopDelegatedTasks({
+          threadId: parent.id,
+          commandId: CommandId.make("command:held-parent"),
+        }),
+      ),
+      Effect.provide(layerThreads),
+      Effect.forkChild,
+    );
+
+    yield* Deferred.await(freeStopped);
+    // The held child is still outstanding, so whatever waits behind this stop keeps waiting.
+    expect(stopping.pollUnsafe()).toBeUndefined();
+    yield* Deferred.succeed(release, undefined);
+    yield* Fiber.join(stopping);
+  }).pipe(Effect.provide(makeLayer())),
+);
+
 it.effect("a later Stop skips a failed delegated task that an earlier Stop reached", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
