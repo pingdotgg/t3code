@@ -101,7 +101,7 @@ const seedThread = Effect.fn("seedSignInThread")(function* (options: {
   readonly id: ThreadId;
   readonly providerThreadId?: ProviderThreadId;
   readonly providerSessionId?: ProviderSessionId;
-  readonly runningRun?: boolean;
+  readonly activeRun?: "starting" | "running";
 }) {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   yield* projections.apply({
@@ -158,7 +158,7 @@ const seedThread = Effect.fn("seedSignInThread")(function* (options: {
       },
     });
   }
-  if (options.runningRun) {
+  if (options.activeRun !== undefined) {
     const runId = RunId.make(`run:${options.id}`);
     const rootNodeId = NodeId.make(`node:${options.id}`);
     const attemptId = RunAttemptId.make(`attempt:${options.id}`);
@@ -178,9 +178,9 @@ const seedThread = Effect.fn("seedSignInThread")(function* (options: {
         userMessageId: MessageId.make(`msg:${options.id}`),
         rootNodeId,
         activeAttemptId: attemptId,
-        status: "running",
+        status: options.activeRun,
         requestedAt: now,
-        startedAt: now,
+        startedAt: options.activeRun === "running" ? now : null,
         completedAt: null,
         checkpointId: null,
         contextHandoffId: null,
@@ -355,7 +355,7 @@ const withHarness = <A, E>(
       id: threadId,
       providerThreadId,
       providerSessionId,
-      runningRun: options.turnStarting === true,
+      ...(options.turnStarting ? { activeRun: "starting" as const } : {}),
     });
     yield* providerSessions.open({
       threadId,
@@ -368,7 +368,7 @@ const withHarness = <A, E>(
       },
     });
     if (options.othersWorking) {
-      yield* seedThread({ id: otherThreadId, runningRun: true });
+      yield* seedThread({ id: otherThreadId, activeRun: "running" });
       yield* providerSessions.open({
         threadId: otherThreadId,
         providerSessionId,
@@ -672,7 +672,7 @@ const withToolsHarness = <A, E, R = never>(
   const layerAll = Layer.mergeAll(layerCore, layerSessions, layerSignIn);
   return Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
-    yield* seedThread({ id: threadId, providerThreadId, runningRun: true });
+    yield* seedThread({ id: threadId, providerThreadId, activeRun: "running" });
     const service = yield* McpSignIn.McpSignIn;
     const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
     const readNotices = projections

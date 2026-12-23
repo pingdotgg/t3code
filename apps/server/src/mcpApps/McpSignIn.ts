@@ -256,7 +256,8 @@ const make = Effect.gen(function* () {
           },
         );
         return (
-          // A turn still starting on the session has not marked it busy yet.
+          // A turn still starting on the session has not marked it busy yet. One that opens the
+          // session after this read replaces its live entry, so the release checks again.
           records.runs.length > 0 ||
           records.runtimeRequests.some(
             (request) =>
