@@ -683,12 +683,6 @@ export const make = Effect.gen(function* () {
     ifRevisions: ReadonlyArray<string>,
   ) {
     const realTargetPath = target.realTargetPath;
-    if (yield* isServerInternalPath(realTargetPath)) {
-      return yield* new WorkspacePaths.WorkspacePathOutsideRootError({
-        workspaceRoot: input.cwd,
-        relativePath: input.relativePath,
-      });
-    }
     const fileContext = {
       workspaceRoot: input.cwd,
       relativePath: input.relativePath,
@@ -736,13 +730,13 @@ export const make = Effect.gen(function* () {
         if (finished) await handle.close();
         return handle;
       }).pipe(
-        Effect.catchIf(
-          ({ cause }) => {
-            const code = (cause as NodeJS.ErrnoException).code;
-            return code === "ENOENT" || code === "ENOTDIR";
-          },
-          () => Effect.fail(new WorkspaceFileChangedError(fileContext)),
-        ),
+        Effect.mapError((error) => {
+          const code = (error.cause as NodeJS.ErrnoException).code;
+          if (code === "ENOENT" || code === "ENOTDIR") {
+            return new WorkspaceFileChangedError(fileContext);
+          }
+          return code === "EISDIR" ? new WorkspacePathNotFileError(fileContext) : error;
+        }),
       );
       const stat = yield* attempt("stat", () => opened.stat({ bigint: true }));
       if (!stat.isFile()) return yield* new WorkspacePathNotFileError(fileContext);
@@ -809,11 +803,17 @@ export const make = Effect.gen(function* () {
     input: ProjectWriteFileInput,
     target: { readonly relativePath: string; readonly realTargetPath: string },
   ) {
+    const realTargetPath = target.realTargetPath;
+    if (yield* isServerInternalPath(realTargetPath)) {
+      return yield* new WorkspacePaths.WorkspacePathOutsideRootError({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+      });
+    }
     if (input.ifRevisions !== undefined) {
       return yield* writeIfUnchanged(input, target, input.ifRevisions);
     }
 
-    const realTargetPath = target.realTargetPath;
     const replacesFile = yield* fileSystem
       .exists(realTargetPath)
       .pipe(Effect.orElseSucceed(() => false));
