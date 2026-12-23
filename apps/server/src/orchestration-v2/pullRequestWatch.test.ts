@@ -860,7 +860,8 @@ describe("evaluatePullRequestWatch", () => {
     { description: "Vault audit required — a reviewer must comment /vault-audit", held: true },
     { description: "1/2 projects applied.", held: true },
     { description: "CI triggered by /ci comment", held: false },
-    { description: "Running pnpm run @acme/web:build", held: false },
+    { description: "Running pnpm run @acme:build", held: false },
+    { description: "Running build — comment /retry if it fails", held: false },
     { description: "Review in progress\n\nTip: comment @reviewer help", held: false },
   ])("tells a held status from a running build: $description", ({ description, held }) => {
     const status = { ...check("deploy", "pending"), description, url: null };

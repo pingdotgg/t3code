@@ -435,7 +435,7 @@ const sameRepositoryChecks = [
     name: "terragrunt-apply",
     status: "pending" as const,
     description: "Stacks changed — run @terragrunt-bot apply-and-merge to unblock merge",
-    url: "https://github.com/acme/web/actions/runs/202",
+    url: "https://github.com/acme/web/actions/runs/202/job/1",
   },
 ];
 

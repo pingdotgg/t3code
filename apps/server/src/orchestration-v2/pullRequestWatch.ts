@@ -54,8 +54,10 @@ const approvalKey = (check: PullRequestCheck) => workflowRunOf(check.url) ?? che
 
 // A status a bot holds until someone comments a command reads as pending, like a running build.
 // Only its description tells them apart: it names the command, or counts what Atlantis applied.
-// Some hosts put a check run's whole summary there, and its later lines can hold usage tips.
-const HELD_STATUS = /\b(?:comments?|run)[\s:"'`]+[@/][\w-]+(?![\w/-])|^\d+\/\d+ projects applied/i;
+// One that opens with work under way can still name a retry command. Some hosts put a check run's
+// whole summary there, and its later lines can hold usage tips.
+const HELD_STATUS =
+  /^(?!\W*(?:running|building|testing|deploying|planning|applying|in progress)\b).*?\b(?:comments?|run)[\s:"'`]+[@/][\w-]+(?![\w/-])|^\d+\/\d+ projects applied/i;
 const isHeldStatus = (check: PullRequestCheck) =>
   check.status === "pending" && HELD_STATUS.test(check.description?.split("\n", 1)[0] ?? "");
 // A told hold is kept in `passedChecks` under a name that replaces the check's own, so its passing
