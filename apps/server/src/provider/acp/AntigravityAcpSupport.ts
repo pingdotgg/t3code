@@ -6,7 +6,6 @@ import {
   type ProviderSendTurnInput,
   type RuntimeMode,
 } from "@t3tools/contracts";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -143,7 +142,7 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
 ): Effect.fn.Return<
   AcpSessionRuntime.AcpSessionRuntime["Service"],
   EffectAcpErrors.AcpError,
-  SecureRandom.SecureRandom | Scope.Scope
+  Scope.Scope
 > {
   const profileMcpNames = new Set(input.profileMcpNames);
   const withoutProfileMcp = <Options extends AcpSessionRuntime.AcpSessionActivationOptions>(
@@ -447,6 +446,8 @@ const TEXT_FILE_EXTENSIONS = new Set([
 ]);
 const ANTIGRAVITY_MAX_TEXT_ATTACHMENT_BYTES = 1024 * 1024;
 const MAX_TOTAL_ATTACHMENT_BYTES = PROVIDER_SEND_TURN_MAX_FILE_BYTES;
+// agy rejects a prompt whose decoded image and audio data exceeds 30 MiB (-32602).
+const ANTIGRAVITY_MAX_INLINE_MEDIA_BYTES = 30 * 1024 * 1024;
 
 export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(function* (input: {
   readonly input: ProviderSendTurnInput["input"];
@@ -466,6 +467,7 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
   const text = input.input?.trim();
   if (text) blocks.push({ type: "text", text });
   let totalBytes = 0;
+  let inlineMediaBytes = 0;
 
   for (const attachment of input.attachments ?? []) {
     const isPastedText =
@@ -524,6 +526,14 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
     ) {
       continue;
     }
+    // The prompt text already lists the path, so media past agy's budget stays path-only.
+    if (
+      (image || audio) &&
+      size <= limit &&
+      inlineMediaBytes + size > ANTIGRAVITY_MAX_INLINE_MEDIA_BYTES
+    ) {
+      continue;
+    }
     totalBytes += size;
     if (size > limit || totalBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
       return yield* EffectAcpErrors.AcpRequestError.invalidParams(
@@ -550,7 +560,12 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
       ),
     );
     totalBytes += bytes.length - size;
-    if (bytes.length > limit || totalBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
+    if (image || audio) inlineMediaBytes += bytes.length;
+    if (
+      bytes.length > limit ||
+      totalBytes > MAX_TOTAL_ATTACHMENT_BYTES ||
+      inlineMediaBytes > ANTIGRAVITY_MAX_INLINE_MEDIA_BYTES
+    ) {
       return yield* EffectAcpErrors.AcpRequestError.invalidParams(
         `Attachment '${attachment.name}' changed while being read and is too large.`,
       );

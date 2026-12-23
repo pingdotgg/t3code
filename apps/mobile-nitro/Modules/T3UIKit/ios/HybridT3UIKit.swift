@@ -485,7 +485,12 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     }
   }
 
-  func androidBottomChromeLine() throws -> Double { 0 }
+  func bottomBarLine() throws -> Double? {
+    MainActor.assumeIsolated {
+      guard let root = ComposeTab.rootView() else { return nil }
+      return BottomChrome.railLine(in: root).map(Double.init)
+    }
+  }
 
   func isListScrolling() throws -> Bool {
     MainActor.assumeIsolated { ListScrollActivity.phase != nil }
@@ -929,6 +934,13 @@ final class ComposeTab: UIView, UITabBarDelegate {
     UIDevice.current.userInterfaceIdiom != .pad && hasHinge
   }
 
+  static func rootView() -> UIView? {
+    current?.controller?.view
+      ?? UIApplication.shared.connectedScenes
+        .compactMap { ($0 as? UIWindowScene)?.keyWindow?.rootViewController?.view }
+        .first
+  }
+
   static func rootTraitCollection() -> UITraitCollection? {
     current?.controller?.traitCollection
       ?? current?.window?.rootViewController?.traitCollection
@@ -1112,6 +1124,17 @@ final class ComposeTab: UIView, UITabBarDelegate {
     let changed = pushed != next
     pushed = next
     current?.applyPlacement(animated: changed)
+  }
+
+  /// The top of the visible floating tab bar's glass (8 pt above its tab row, as in
+  /// `extraTabRootBottomInset`) in `view`'s coordinates; nil on the rail, while the bar is hidden
+  /// (a pushed screen, a hidden sidebar) or outside `view`.
+  static func floatingBarTop(in view: UIView) -> CGFloat? {
+    guard let bar = current, bar.window != nil, bar.alpha > 0.01, !bar.usesRail,
+      !bar.lastTabRowFrameInBar.isNull
+    else { return nil }
+    let row = bar.tabBar.convert(bar.lastTabRowFrameInBar, to: view)
+    return row.intersects(view.bounds) ? row.minY - 8 : nil
   }
 
   /// Called when a screen attaches to a window so lazily-mounted tab roots receive their inset.
@@ -1334,10 +1357,6 @@ final class ComposeTab: UIView, UITabBarDelegate {
     isUserInteractionEnabled = !hidden
     let apply = { self.alpha = hidden ? 0 : 1 }
     if animated { UIView.animate(withDuration: 0.2, animations: apply) } else { apply() }
-    #if DEBUG
-    // Lets nitro-ui-dev's warning pill re-measure the bar (patches/nitro-ui-dev@0.4.0.patch).
-    NotificationCenter.default.post(name: Notification.Name("NitroUIDevBottomChromeDidChange"), object: nil)
-    #endif
 
     let action: WorkspaceComposeAction.Action = (
       title, systemImage, { [onPress] in onPress.callAndForget(()) }

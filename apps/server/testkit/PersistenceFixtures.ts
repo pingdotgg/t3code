@@ -1,4 +1,3 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
   EventId,
   MessageId,
@@ -20,19 +19,9 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
-import * as Layer from "effect/Layer";
 
-import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import { CodexProviderCapabilities } from "../src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
-import * as CommandReceiptStore from "../src/orchestration-v2/CommandReceiptStore.ts";
-import * as EffectOutbox from "../src/orchestration-v2/EffectOutbox.ts";
-import * as EventSink from "../src/orchestration-v2/EventSink.ts";
-import * as EventStore from "../src/orchestration-v2/EventStore.ts";
-import * as ProjectionMaintenance from "../src/orchestration-v2/ProjectionMaintenance.ts";
-import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
-import * as ProjectionReplay from "./ProjectionReplay.ts";
 
 export const TEST_PROVIDER_INSTANCE_ID = ProviderInstanceId.make("codex");
 export const TEST_PROVIDER_DRIVER = ProviderDriverKind.make("codex");
@@ -40,42 +29,6 @@ export const TEST_MODEL_SELECTION = {
   instanceId: TEST_PROVIDER_INSTANCE_ID,
   model: "gpt-5.4",
 } satisfies ModelSelection;
-
-export function makePersistenceLayers() {
-  const layerDatabase = SqlitePersistence.layerMemory;
-  const layerEventStore = EventStore.layer.pipe(Layer.provideMerge(layerDatabase));
-  const layerProjectionStore = ProjectionStore.layer.pipe(
-    Layer.provide(NodeCrypto.layerDigest),
-    Layer.provideMerge(layerDatabase),
-  );
-  const layerStores = Layer.mergeAll(layerDatabase, layerEventStore, layerProjectionStore);
-  const layerEventSink = EventSink.layer.pipe(Layer.provide(layerStores));
-  const layerEffectOutbox = EffectOutbox.layer.pipe(Layer.provide(layerDatabase));
-  const layerCommandReceiptStore = CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase));
-  const layerProjectionMaintenance = ProjectionMaintenance.layer.pipe(Layer.provide(layerDatabase));
-  const layerProjectionReplay = ProjectionReplay.layer.pipe(Layer.provide(layerStores));
-
-  const layerAll = Layer.mergeAll(
-    layerStores,
-    layerEventSink,
-    layerEffectOutbox,
-    layerCommandReceiptStore,
-    IdAllocator.layer,
-    layerProjectionMaintenance,
-    layerProjectionReplay,
-  ).pipe(Layer.provide(NodeCrypto.layerSecureRandom));
-
-  return {
-    layerDatabase,
-    layerStores,
-    layerEventSink,
-    layerEffectOutbox,
-    layerCommandReceiptStore,
-    layerProjectionMaintenance,
-    layerProjectionReplay,
-    layerAll,
-  };
-}
 
 export function makeThread(
   threadId: ThreadId,
@@ -237,16 +190,30 @@ export function makeMessage(
   };
 }
 
-export function makeDynamicToolItem(
+// A fork's provider thread is absent, never null, so its base fields differ.
+type BuiltTurnItem = Exclude<OrchestrationV2TurnItem, { readonly type: "fork" }>;
+type TurnItemOf<Type> = Extract<BuiltTurnItem, { readonly type: Type }>;
+type TurnItemBaseKey = Exclude<keyof OrchestrationV2TurnItem, "type">;
+type TurnItemFields<Item> = Item extends BuiltTurnItem
+  ? Omit<Item, TurnItemBaseKey> & Partial<Pick<Item, TurnItemBaseKey>>
+  : never;
+
+/** Every kind but `fork`. `fields` names the kind and sets what only that kind has. */
+export function makeTurnItem<Type extends BuiltTurnItem["type"]>(
   threadId: ThreadId,
   itemId: TurnItemId,
   now: DateTime.Utc,
-  overrides: Partial<Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>> = {},
-): Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }> {
-  const status = overrides.status ?? "completed";
+  fields: { readonly type: Type } & TurnItemFields<TurnItemOf<Type>>,
+): TurnItemOf<Type>;
+export function makeTurnItem(
+  threadId: ThreadId,
+  itemId: TurnItemId,
+  now: DateTime.Utc,
+  fields: TurnItemFields<BuiltTurnItem>,
+): BuiltTurnItem {
+  const status = fields.status ?? "completed";
   return {
     id: itemId,
-    type: "dynamic_tool",
     threadId,
     runId: null,
     nodeId: null,
@@ -257,14 +224,26 @@ export function makeDynamicToolItem(
     ordinal: 1,
     status,
     title: null,
-    toolName: "mcp__test_tool",
-    input: {},
-    output: { ok: true },
     startedAt: now,
     completedAt: status === "running" ? null : now,
     updatedAt: now,
-    ...overrides,
+    ...fields,
   };
+}
+
+export function makeDynamicToolItem(
+  threadId: ThreadId,
+  itemId: TurnItemId,
+  now: DateTime.Utc,
+  overrides: Partial<TurnItemOf<"dynamic_tool">> = {},
+) {
+  return makeTurnItem(threadId, itemId, now, {
+    type: "dynamic_tool",
+    toolName: "mcp__test_tool",
+    input: {},
+    output: { ok: true },
+    ...overrides,
+  });
 }
 
 export function threadCreatedEvent(
@@ -276,7 +255,7 @@ export function threadCreatedEvent(
     id: EventId.make(eventId),
     type: "thread.created",
     threadId: thread.id,
-    providerInstanceId: TEST_PROVIDER_INSTANCE_ID,
+    providerInstanceId: thread.providerInstanceId,
     occurredAt,
     payload: thread,
   };

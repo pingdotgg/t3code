@@ -57,13 +57,15 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
       );
       // A full dictionary plus a hint still stays within xAI's 100-term limit.
       const words = Array.from({ length: 99 }, (_, index) => `word${index}`);
+      // OpenAI and ElevenLabs reject this hint, so it must not take one of their 100 slots.
+      const rejected = "<one two three four five six>";
       const transcribe = (pcm = new Uint8Array(new Float32Array([0, 0.5]).buffer)) =>
         service
           .transcribe(provider, pcm, {
             ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
             speechLanguage: "en",
             speechCustomWords: ["T3 Code", ...words].map((term) => ({ term, aliases: [] })),
-            speechHints: ["Server", "T3 Code"],
+            speechHints: ["Server", "T3 Code", rejected],
           })
           .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
       yield* service.setKey(provider === "openai" ? "xai" : "openai", Redacted.make("other"));
@@ -101,7 +103,11 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
           provider
         ],
       );
-      expect(form.getAll(fields.keyterms)).toEqual(["Server", "T3 Code", ...words.slice(0, 98)]);
+      expect(form.getAll(fields.keyterms)).toEqual(
+        provider === "xai"
+          ? ["Server", "T3 Code", rejected, ...words.slice(0, 97)]
+          : ["Server", "T3 Code", ...words.slice(0, 98)],
+      );
       expect(form.get(fields.language)).toBe("en");
       expect([...form.keys()].at(-1)).toBe("file");
       const wav = new DataView(
@@ -130,6 +136,15 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
         reason: "unreadable-key",
       });
       expect(upstream).toHaveBeenCalledTimes(3);
+      yield* service.setKey(provider, Redacted.make("chosen"));
+      const original = new TextEncoder().encode("....ftypM4A ...");
+      yield* service
+        .transcribe(provider, original, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, undefined, "m4a")
+        .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+      const file = (upstream.mock.calls.at(-1)![1]!.body as FormData).get("file") as File;
+      expect(file.name).toBe("dictation.m4a");
+      expect(file.type).toBe("audio/mp4");
+      expect(new Uint8Array(yield* Effect.promise(() => file.arrayBuffer()))).toEqual(original);
     }),
 );
 

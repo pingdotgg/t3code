@@ -1,6 +1,7 @@
 import { CommandId, EventId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -204,4 +205,39 @@ it.effect(
       );
       assert.isAbove(liveSequence, highWater);
     }).pipe(Effect.provide(Layer.fresh(layerEventStore))),
+);
+
+it.effect("holds a cursor across a restart, but not one a restored backup never reached", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const start = Effect.map(
+      Layer.build(Layer.fresh(OrchestrationEventStore.layer)),
+      Context.get(OrchestrationEventStore.OrchestrationEventStore),
+    );
+    const append = (ordinal: number) =>
+      Effect.map(seedEvents([eventRow(ordinal, "thread", 2)]), (rows) => rows[0]!.sequence);
+
+    const backedUp = yield* start;
+    const kept = yield* append(1);
+    const live = yield* start;
+    const lost = yield* append(2);
+    const liveCursor = { sequence: lost, eventLogId: live.eventLogId };
+    assert.isTrue((yield* start).holdsCursor(liveCursor));
+
+    // The backup was taken before the live run started; the restored server passes its cursor.
+    yield* sql`DELETE FROM orchestration_events WHERE sequence > ${kept}`;
+    yield* sql`
+      DELETE FROM orchestration_v2_projection_metadata
+      WHERE projection_name LIKE 'event-log-run:%'
+        AND projection_name <> ${`event-log-run:${backedUp.eventLogId}`}
+    `;
+    const restored = yield* start;
+    yield* append(3);
+    yield* append(4);
+    assert.isFalse(restored.holdsCursor(liveCursor));
+    assert.isTrue(restored.holdsCursor({ sequence: kept, eventLogId: backedUp.eventLogId }));
+    // A backup copied while its run was still going holds only the start of that run.
+    assert.isFalse(restored.holdsCursor({ sequence: lost, eventLogId: backedUp.eventLogId }));
+    assert.isTrue(restored.holdsCursor({ sequence: lost, eventLogId: undefined }));
+  }).pipe(Effect.scoped, Effect.provide(Layer.fresh(SqlitePersistence.layerMemory))),
 );
