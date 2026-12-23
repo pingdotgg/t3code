@@ -1,5 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { isManagedDriverAllowed, isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import { isManagedSettingPath, type ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import {
   defaultInstanceIdForDriver,
   type ProviderDriverKind,
@@ -177,7 +177,8 @@ export const newProviderEnvironments = (
 export function newProviderOptions(environments: ReadonlyArray<ProvidersEnvironment>) {
   const allowed = NEW_PROVIDER_DEFINITIONS.filter(({ driverKind }) =>
     environments.some(
-      ({ config }) => config !== null && isManagedDriverAllowed(config.managedPolicy, driverKind),
+      ({ config }) =>
+        config !== null && newProviderDenial(config.managedPolicy, driverKind) === null,
     ),
   );
   return {
@@ -186,12 +187,22 @@ export function newProviderOptions(environments: ReadonlyArray<ProvidersEnvironm
   };
 }
 
+/** Set when the policy owns the instance, or every instance when no ID is given. */
+const managedInstanceDenial = (policy: ManagedPolicySummary | undefined, instanceId = "") =>
+  policy !== undefined && isManagedSettingPath(policy, `providerInstances.${instanceId}`)
+    ? msg`Managed by ${{ organization: policy.organization }}.`
+    : null;
+
+/** Why the policy rules a provider out, or null when it doesn't. */
+const newProviderDenial = (policy: ManagedPolicySummary | undefined, driver: ProviderDriverKind) =>
+  managedProviderEnableDenial(policy, driver) ?? managedInstanceDenial(policy);
+
 /** Why a provider can't be added on a connected environment, or null when it can. */
 function newProviderLock(environment: ProvidersEnvironment, driver: ProviderDriverKind) {
   if (!environment.canManage) {
     return msg("This session can view providers but can't change their settings.");
   }
-  return managedProviderEnableDenial(environment.config?.managedPolicy, driver) ?? null;
+  return newProviderDenial(environment.config?.managedPolicy, driver);
 }
 
 /**
@@ -352,10 +363,8 @@ export function addProviderTo(
   ) => Promise<AtomCommandResult<unknown, unknown>>,
 ): Promise<EnvironmentWriteOutcome<ProvidersEnvironment>> {
   return writeToEnvironments(environments, async ({ environmentId, config }) => {
-    const policy = config?.managedPolicy;
-    if (policy && isManagedSettingPath(policy, `providerInstances.${instanceId}`)) {
-      return { refused: msg`Managed by ${{ organization: policy.organization }}.` };
-    }
+    const denial = managedInstanceDenial(config?.managedPolicy, instanceId);
+    if (denial !== null) return { refused: denial };
     if (currentInstances(environmentId)?.[instanceId] !== undefined) {
       return { refused: msg`An instance named '${{ id: instanceId }}' already exists.` };
     }
