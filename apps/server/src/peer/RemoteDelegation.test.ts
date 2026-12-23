@@ -925,6 +925,8 @@ const makeLaptop = (
       Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
       Layer.provideMerge(
         RemoteDelegation.layer.pipe(
+          // Its watches are kept in the orchestration database, not the links' own.
+          Layer.provide(layerDatabase),
           Layer.provide(
             Layer.effect(
               ThreadManagement.ThreadManagementService,
@@ -2406,6 +2408,197 @@ it.live("a message the user sends in a finished task's thread there wakes the pa
         result: "The build passes.",
         completionWake: "always",
       });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+/**
+ * A task finishes on the box, the laptop restarts, and meanwhile a person sends a message in the
+ * task's thread there. `counted` is whether the watch kept the run it counts from: one without,
+ * as after an unarchive, takes what ran there before its first look for old.
+ */
+const userRunThereAcrossRestart = Effect.fnUntraced(function* (counted: boolean) {
+  const thread = yield* makeBoxThread;
+  const b = yield* serveBox(thread);
+  const offers = yield* SubscriptionRef.make<
+    ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+  >([]);
+  const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+  const sql = Context.get(database, SqlClient.SqlClient);
+  const watchEvents = yield* Queue.unbounded<"kept" | "look" | "drop" | "pause">();
+  const observed = Effect.provideService(RemoteDelegation.WatchObserver, (event) =>
+    Queue.offer(watchEvents, event).pipe(Effect.asVoid),
+  );
+  const remoteThreadId = ThreadId.make("thread:box-across-restart");
+  const endRun = Effect.fnUntraced(function* (
+    laptop: Effect.Success<ReturnType<typeof makeLaptop>>,
+    run: OrchestrationV2Run,
+    text: string,
+  ) {
+    const now = yield* DateTime.now;
+    const base = { threadId: run.threadId, runId: run.id, occurredAt: now };
+    yield* laptop.sink.write({
+      commandId: CommandId.make(`command:seed:end:${run.id}`),
+      events: [
+        {
+          ...base,
+          id: EventId.make(`event:seed-reply:${run.id}`),
+          type: "turn-item.updated",
+          payload: {
+            id: TurnItemId.make(`item:reply:${run.id}`),
+            threadId: run.threadId,
+            runId: run.id,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: run.ordinal * 1_000,
+            status: "completed",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "assistant_message",
+            messageId: MessageId.make(`message:reply:${run.id}`),
+            text,
+            streaming: false,
+          },
+        },
+        {
+          ...base,
+          id: EventId.make(`event:seed-end:${run.id}`),
+          type: "run.updated",
+          providerInstanceId: instanceId,
+          payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+        },
+      ],
+    });
+  });
+  const send = Effect.fnUntraced(function* (
+    laptop: Effect.Success<ReturnType<typeof makeLaptop>>,
+    key: string,
+    text: string,
+  ) {
+    const messageId = MessageId.make(`message:${key}`);
+    yield* laptop.orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`command:send:${key}`),
+      createdBy: "user",
+      creationSource: "web",
+      threadId: remoteThreadId,
+      messageId,
+      text,
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+    });
+    const { runs } = yield* laptop.orchestrator.getThreadProjection(remoteThreadId);
+    return runs.find((run) => run.userMessageId === messageId)!;
+  });
+  // The laptop before the restart delegates and sees the task end.
+  const taskId = yield* Effect.scoped(
+    Effect.gen(function* () {
+      const before = yield* makeLaptop(database, offers).pipe(observed);
+      yield* linkTo(before.links, b, "full-access");
+      yield* seedParent(before);
+      yield* Ref.set(thread.launched, remoteThreadId);
+      yield* before.orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("command:create:box-across-restart"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId: remoteThreadId,
+        projectId: boxProject,
+        title: "Suite on the box",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const first = yield* send(before, "box-task", "Run the suite.");
+      yield* Ref.set(thread.real, before.threads);
+      const recorded = yield* before.orchestrator.dispatch({
+        type: "delegated_task.remote.request",
+        commandId: CommandId.make("command:remote-delegate:across-restart"),
+        parentThreadId,
+        parentRunId,
+        parentNodeId: (yield* before.orchestrator.getThreadProjection(parentThreadId)).runs.find(
+          (run) => run.id === parentRunId,
+        )!.rootNodeId!,
+        task: "Run the suite.",
+        driver: ProviderDriverKind.make("remote"),
+        modelSelection,
+        remoteChild: {
+          environmentId: box.environmentId,
+          threadId: remoteThreadId,
+          label: "Box",
+          runId: first.id,
+        },
+        completionWake: "always",
+      });
+      const taskId = recorded.storedEvents.flatMap(({ event }) =>
+        event.type === "subagent.updated" ? [event.payload.id] : [],
+      )[0]!;
+      yield* before.remote.start();
+      yield* endRun(before, first, "Blocked: no simulator.");
+      expect(yield* taskResult(before, taskId)).toMatchObject({ status: "completed" });
+      expect(yield* Queue.take(watchEvents)).toBe("kept");
+      if (!counted) yield* sql`UPDATE remote_task_watches SET seen_run_id = NULL`;
+      return taskId;
+    }),
+  );
+
+  const after = yield* makeLaptop(database, offers).pipe(observed);
+  yield* linkTo(after.links, b, "full-access");
+  yield* Ref.set(thread.real, after.threads);
+  const sideQuestion = yield* send(after, "box-side-question", "A side question.");
+  yield* endRun(after, sideQuestion, "Answered.");
+  yield* after.remote.start();
+  return { after, taskId, sql, sideQuestion, watchEvents };
+});
+
+it.live("a run started there while the laptop was down wakes the parent after it restarts", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { after, taskId } = yield* userRunThereAcrossRestart(true);
+      const followUp = yield* after.orchestrator
+        .streamStoredEventsFrom({
+          threadId: parentThreadId,
+          afterSequence: 0,
+          eventType: "subagent.updated",
+        })
+        .pipe(
+          Stream.filter(
+            (stored) =>
+              stored.event.type === "subagent.updated" &&
+              stored.event.payload.id !== taskId &&
+              stored.event.payload.result !== null,
+          ),
+          Stream.runHead,
+          Effect.timeoutOption("5 seconds"),
+          Effect.map(Option.flatten),
+        );
+      expect(Option.getOrUndefined(followUp)?.event.payload).toMatchObject({
+        status: "completed",
+        result: "Answered.",
+      });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.live("runs there from before its thread was watched are not taken for follow-ups", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { after, sql, sideQuestion, watchEvents } = yield* userRunThereAcrossRestart(false);
+      // Its first look counts from the latest run there instead of recording it.
+      expect(yield* Queue.take(watchEvents)).toBe("look");
+      expect(yield* sql`SELECT seen_run_id FROM remote_task_watches`).toEqual([
+        { seen_run_id: sideQuestion.id },
+      ]);
+      expect(
+        (yield* after.orchestrator.getThreadProjection(parentThreadId)).subagents,
+      ).toHaveLength(1);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

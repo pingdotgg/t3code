@@ -41,6 +41,7 @@ import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Tool from "effect/ai/Tool";
 import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentProjection";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
@@ -98,6 +99,11 @@ export const FollowRetrySchedule = Context.Reference<Schedule.Schedule<unknown>>
       ),
   },
 );
+
+/** Told when a watch is kept and after each of its looks; tests wait on it. */
+export const WatchObserver = Context.Reference<
+  (event: "kept" | "look" | "drop" | "pause") => Effect.Effect<void>
+>("t3/peer/RemoteDelegation/WatchObserver", { defaultValue: () => () => Effect.void });
 
 type ThreadScope = McpInvocationContext.McpThreadInvocationScope;
 
@@ -193,6 +199,7 @@ const isFinal = (error: OrchestratorMcpFailure) =>
 
 const make = Effect.gen(function* () {
   const followRetry = yield* FollowRetrySchedule;
+  const watchObserver = yield* WatchObserver;
   const forwarding = yield* PeerForwarding.PeerForwarding;
   const links = yield* PeerLinks.PeerLinks;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
@@ -212,6 +219,7 @@ const make = Effect.gen(function* () {
     Effect.provideService(Scope.Scope, followers),
   );
   const watchLooks = yield* Semaphore.make(WATCH_CONCURRENCY);
+  const sql = yield* SqlClient.SqlClient;
 
   // One follower runs per open task and holds what it read across a wait of
   // up to FOLLOW_WAIT_MS, so it reads its own task, never the parent's whole
@@ -1069,6 +1077,7 @@ const make = Effect.gen(function* () {
           Option.isSome(ended) ? Effect.succeed({ endedHere: true } as const) : Effect.never,
         ),
       );
+    seenOpen.add(taskId);
     const pending = task.status === "pending";
     const waited = yield* forwarding
       .waitForThread(
@@ -1199,20 +1208,64 @@ const make = Effect.gen(function* () {
     );
 
   /**
-   * One look at a finished task's thread there; true once the watch has nothing left to do: a
-   * run someone started in it there was recorded as a follow-up task, which wakes the parent as
-   * a follow-up in a child here does, or a task is open on it again, whose follower watches
-   * after it, or the parent here is archived or gone. A send from this parent is a task already.
+   * A watched thread there, as its row in `remote_task_watches` keeps it across restarts. `seen`
+   * is the last run there known here: only runs after it become follow-ups, so what ran there
+   * before the thread was watched is never taken for new. Null takes the latest at the next look.
    */
-  const watchOnce = Effect.fn("RemoteDelegation.watchOnce")(function* (
-    parentThreadId: ThreadId,
-    taskId: NodeId,
-    state: { seen: RunId | null | undefined },
-  ) {
+  interface Watch {
+    readonly parentThreadId: ThreadId;
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly taskId: NodeId;
+    seen: RunId | null;
+    readonly endedAt: number;
+  }
+  interface WatchRow {
+    readonly parent_thread_id: ThreadId;
+    readonly environment_id: EnvironmentId;
+    readonly thread_id: ThreadId;
+    readonly task_id: NodeId;
+    readonly seen_run_id: RunId | null;
+    readonly ended_at: number;
+  }
+  const watchOf = (row: WatchRow): Watch => ({
+    parentThreadId: row.parent_thread_id,
+    environmentId: row.environment_id,
+    threadId: row.thread_id,
+    taskId: row.task_id,
+    seen: row.seen_run_id,
+    endedAt: row.ended_at,
+  });
+  const watchRow = (watch: Watch) =>
+    sql`parent_thread_id = ${watch.parentThreadId} AND environment_id = ${watch.environmentId} AND thread_id = ${watch.threadId}`;
+  const saveWatch = (watch: Watch, active: boolean) => sql`
+    INSERT INTO remote_task_watches
+      (parent_thread_id, environment_id, thread_id, task_id, seen_run_id, ended_at, active)
+    VALUES (${watch.parentThreadId}, ${watch.environmentId}, ${watch.threadId}, ${watch.taskId},
+      ${watch.seen}, ${watch.endedAt}, ${active ? 1 : 0})
+    ON CONFLICT (parent_thread_id, environment_id, thread_id) DO UPDATE SET
+      task_id = excluded.task_id,
+      seen_run_id = excluded.seen_run_id,
+      ended_at = excluded.ended_at,
+      active = excluded.active
+  `;
+  const sawRun = (watch: Watch, runId: RunId | null) =>
+    Effect.suspend(() => {
+      watch.seen = runId;
+      return sql`UPDATE remote_task_watches SET seen_run_id = ${runId} WHERE ${watchRow(watch)} AND task_id = ${watch.taskId}`;
+    });
+
+  /**
+   * One look at a watched thread there. "drop" once a run someone started in it is recorded as
+   * a follow-up task, a task is open on it again, whose follower watches after it, or the
+   * parent here is gone; "pause" while the parent is archived.
+   */
+  const watchOnce = Effect.fn("RemoteDelegation.watchOnce")(function* (watch: Watch) {
+    const { parentThreadId, taskId } = watch;
     const { thread, task } = yield* readTask(parentThreadId, taskId);
     const remote = task?.remoteChild;
-    if (remote === undefined || thread.archivedAt !== null || thread.deletedAt !== null)
-      return true;
+    if (remote === undefined || thread.deletedAt !== null) return "drop" as const;
+    if (thread.archivedAt !== null) return "pause" as const;
     const { environmentId, threadId } = remote;
     const scope = followScope(
       { threadId: parentThreadId, providerInstanceId: thread.providerInstanceId },
@@ -1224,16 +1277,14 @@ const make = Effect.gen(function* () {
       runLimit: 1,
     });
     const latestRunId = latest.thread.latestRunId;
-    // Nothing ran there since the last look or since this task, which is nearly every look.
-    if (
-      latestRunId === state.seen ||
-      latestRunId === null ||
-      latestRunId === remote.runId ||
-      latestRunId === task?.remoteResultRunId
-    ) {
-      state.seen = latestRunId;
-      return false;
+    // Nothing ran there since the last look, which is nearly every look.
+    if (latestRunId === watch.seen || latestRunId === null) return "look" as const;
+    // Watched without a run to count from, as after an unarchive: what ran before is not new.
+    if (watch.seen === null) {
+      yield* sawRun(watch, latestRunId);
+      return "look" as const;
     }
+    const seen = watch.seen;
     const parent = yield* readFollowUpParent(parentThreadId);
     const there = parent.subagents.filter(
       (other) =>
@@ -1241,15 +1292,16 @@ const make = Effect.gen(function* () {
         other.remoteChild.threadId === threadId,
     );
     // An open task's follower covers its run's restarts and wakes, and watches again when it ends.
-    if (there.length === 0 || there.some((other) => other.result === null)) return true;
-    const known = new Set(
-      there.flatMap((other) => [other.remoteChild?.runId, other.remoteResultRunId]),
-    );
+    if (there.length === 0 || there.some((other) => other.result === null)) return "drop" as const;
+    const known = new Set([
+      seen,
+      ...there.flatMap((other) => [other.remoteChild?.runId, other.remoteResultRunId]),
+    ]);
     if (known.has(latestRunId)) {
-      state.seen = latestRunId;
-      return false;
+      yield* sawRun(watch, latestRunId);
+      return "look" as const;
     }
-    // The runs after every task's own, oldest first, and the message that started each: the
+    // The runs after the last one seen and every task's own, oldest first, and the message that started each: the
     // newest page of messages, then further back while a page holds those runs alone.
     let candidates: ReadonlyArray<OrchestratorMcpThreadRun> = [];
     const started = new Map<RunId, OrchestratorMcpThreadTimelineItem>();
@@ -1275,7 +1327,7 @@ const make = Effect.gen(function* () {
         candidates = read.recentRuns
           .filter(
             (run) =>
-              // With no task's run among the recent ones, only the latest is surely after them.
+              // With none of those among the recent ones, only the latest is surely after them.
               (Number.isFinite(lastKnown) ? run.ordinal > lastKnown : run.runId === latestRunId) &&
               // A queued message withdrawn or moved before its run started never ran.
               !(run.status === "cancelled" && run.startedAt === null),
@@ -1308,8 +1360,8 @@ const make = Effect.gen(function* () {
     });
     const message = next === undefined ? undefined : started.get(next.runId);
     if (next === undefined || message === undefined || message.messageId === null) {
-      state.seen = latestRunId;
-      return false;
+      yield* sawRun(watch, latestRunId);
+      return "look" as const;
     }
     // Recorded and followed in one step: a watch replaced between the two would leave the task unfollowed.
     const recorded = yield* recordFollowUp(parent, environmentId, {
@@ -1327,99 +1379,117 @@ const make = Effect.gen(function* () {
         ),
       ),
     );
-    return recorded !== undefined;
+    return recorded === undefined ? ("look" as const) : ("drop" as const);
   });
 
   /** `watchOnce` until it is done, or until the link or the thread there is gone for good. */
-  const watch = (parentThreadId: ThreadId, taskId: NodeId, endedAt: number) =>
-    Effect.suspend(() => {
-      const state: { seen: RunId | null | undefined } = { seen: undefined };
-      return Clock.currentTimeMillis.pipe(
-        Effect.flatMap((now) =>
-          Effect.sleep(
-            Duration.millis(
-              Math.min(WATCH_MAX_GAP_MS, Math.max(WATCH_MIN_GAP_MS, (now - endedAt) / 20)),
+  const runWatch = (watch: Watch) =>
+    Clock.currentTimeMillis.pipe(
+      Effect.flatMap((now) =>
+        Effect.sleep(
+          Duration.millis(
+            Math.min(WATCH_MAX_GAP_MS, Math.max(WATCH_MIN_GAP_MS, (now - watch.endedAt) / 20)),
+          ),
+        ),
+      ),
+      Effect.andThen(
+        watchLooks.withPermits(1)(
+          watchOnce(watch).pipe(
+            Effect.catchTags({
+              // The other machine asleep or a dropped route is looked at again; the rest ends it.
+              OrchestratorMcpFailure: (error) =>
+                finalReason(watch.parentThreadId, watch.taskId, error).pipe(
+                  Effect.map((reason) => (reason === undefined ? "look" : "drop")),
+                ),
+            }),
+            // Named for its task, so a watch that replaced this one keeps its row.
+            Effect.tap((outcome) =>
+              outcome === "drop"
+                ? sql`DELETE FROM remote_task_watches WHERE ${watchRow(watch)} AND task_id = ${watch.taskId}`
+                : outcome === "pause"
+                  ? sql`UPDATE remote_task_watches SET active = 0 WHERE ${watchRow(watch)} AND task_id = ${watch.taskId}`
+                  : Effect.void,
+            ),
+            Effect.tap(watchObserver),
+            // Nothing could be read or written here: its row stays for the next start.
+            Effect.catch((cause) =>
+              Effect.logWarning("remote-delegation.watch-failed", {
+                parentThreadId: watch.parentThreadId,
+                taskId: watch.taskId,
+                cause,
+              }).pipe(Effect.as("drop")),
             ),
           ),
         ),
-        Effect.andThen(
-          watchLooks.withPermits(1)(
-            watchOnce(parentThreadId, taskId, state).pipe(
-              Effect.catchTags({
-                // The other machine asleep or a dropped route is looked at again; the rest ends it.
-                OrchestratorMcpFailure: (error) =>
-                  finalReason(parentThreadId, taskId, error).pipe(
-                    Effect.map((reason) => reason !== undefined),
-                  ),
-              }),
-              // The parent could not be read here: a restart watches again.
-              Effect.catch((cause) =>
-                Effect.logWarning("remote-delegation.watch-failed", {
-                  parentThreadId,
-                  taskId,
-                  cause,
-                }).pipe(Effect.as(true)),
-              ),
-            ),
-          ),
-        ),
-        Effect.repeat({ while: (done) => !done }),
-        Effect.ignoreCause({ log: true }),
-      );
-    });
+      ),
+      Effect.repeat({ while: (outcome) => outcome === "look" }),
+      Effect.ignoreCause({ log: true }),
+    );
+
+  /** Runs a watch; one already running for its thread is replaced, so the looks follow the latest result. */
+  const startWatch = (watch: Watch) =>
+    FiberMap.run(
+      watches,
+      canonicalJsonDigest([watch.parentThreadId, watch.environmentId, watch.threadId]),
+      runWatch(watch),
+    ).pipe(Effect.asVoid);
 
   /**
-   * Watches the thread there of a task that has its result, from when it ended. Started again
-   * for a thread already watched, it replaces that watch, so the looks follow the latest result.
+   * Watches the thread of a task whose follower just saw it end, counting from the run that
+   * answered it. A task that had its result before, followed again for a stop it owes, is left
+   * as it was: the runs after its answer may be old.
    */
-  const startWatch = (
-    parentThreadId: ThreadId,
-    taskId: NodeId,
-    remote: Pick<OrchestrationV2RemoteTaskChild, "environmentId" | "threadId">,
-    endedAt: number,
-  ) =>
-    // A policy that turns links off stops the watching with them.
-    links.disabled !== undefined
-      ? Effect.void
-      : FiberMap.run(
-          watches,
-          canonicalJsonDigest([parentThreadId, remote.environmentId, remote.threadId]),
-          watch(parentThreadId, taskId, endedAt),
-        ).pipe(Effect.asVoid);
-
-  /** Watches the thread of a task whose follower just ended, if it ended with a result. */
   const watchAfter = Effect.fn("RemoteDelegation.watchAfter")(
     function* (parentThreadId: ThreadId, taskId: NodeId) {
+      // A policy that turns links off stops the watching with them.
+      if (links.disabled !== undefined) return;
       const { thread, task } = yield* readTask(parentThreadId, taskId);
       if (
         task?.remoteChild === undefined ||
         task.result === null ||
         task.completedAt === null ||
-        thread.archivedAt !== null ||
         thread.deletedAt !== null
       )
         return;
-      yield* startWatch(
+      const watch: Watch = {
         parentThreadId,
+        environmentId: task.remoteChild.environmentId,
+        threadId: task.remoteChild.threadId,
         taskId,
-        task.remoteChild,
-        DateTime.toEpochMillis(task.completedAt),
-      );
+        seen: task.remoteResultRunId ?? task.remoteChild.runId ?? null,
+        endedAt: DateTime.toEpochMillis(task.completedAt),
+      };
+      yield* saveWatch(watch, thread.archivedAt === null);
+      yield* watchObserver("kept");
+      if (thread.archivedAt === null) yield* startWatch(watch);
     },
     Effect.ignoreCause({ log: true }),
   );
 
-  /** Watches every finished task's thread there, of one parent or of all. */
-  const watchFinished = Effect.fn("RemoteDelegation.watchFinished")(
-    function* (parentThreadId: ThreadId | undefined) {
+  /** Watches again after a restart: only the rows still active, never the task history. */
+  const resumeWatches = Effect.fn("RemoteDelegation.resumeWatches")(
+    function* () {
       if (links.disabled !== undefined) return;
-      const finished = yield* projections.getFinishedRemoteDelegatedThreads(parentThreadId);
-      yield* Effect.forEach(
-        finished,
-        (task) =>
-          startWatch(task.parentThreadId, task.taskId, task, Date.parse(task.completedAt) || 0),
-        { discard: true },
-      );
+      const rows = yield* sql<WatchRow>`
+        SELECT parent_thread_id, environment_id, thread_id, task_id, seen_run_id, ended_at
+        FROM remote_task_watches INDEXED BY remote_task_watches_active_idx
+        WHERE active = 1
+      `;
+      yield* Effect.forEach(rows, (row) => startWatch(watchOf(row)), { discard: true });
+    },
+    Effect.ignoreCause({ log: true }),
+  );
+
+  /** Watches an unarchived parent's threads again, from whatever has run there by then. */
+  const unpauseWatches = Effect.fn("RemoteDelegation.unpauseWatches")(
+    function* (parentThreadId: ThreadId) {
+      if (links.disabled !== undefined) return;
+      const rows = yield* sql<WatchRow>`
+        UPDATE remote_task_watches SET active = 1, seen_run_id = NULL
+        WHERE parent_thread_id = ${parentThreadId} AND active = 0
+        RETURNING parent_thread_id, environment_id, thread_id, task_id, seen_run_id, ended_at
+      `;
+      yield* Effect.forEach(rows, (row) => startWatch(watchOf(row)), { discard: true });
     },
     Effect.ignoreCause({ log: true }),
   );
@@ -1428,6 +1498,8 @@ const make = Effect.gen(function* () {
     NodeId,
     { again: boolean; readonly questions: Set<RuntimeRequestId> }
   >();
+  /** The followed tasks seen without a result, so their follower sees them end. */
+  const seenOpen = new Set<NodeId>();
 
   /**
    * `follow`, at most once per task. Asked again while it runs, say by a
@@ -1460,9 +1532,14 @@ const make = Effect.gen(function* () {
             return false;
           },
         }),
-        Effect.andThen(watchAfter(parentThreadId, taskId)),
+        Effect.andThen(
+          Effect.suspend(() =>
+            seenOpen.has(taskId) ? watchAfter(parentThreadId, taskId) : Effect.void,
+          ),
+        ),
         Effect.ensuring(
           Effect.sync(() => {
+            seenOpen.delete(taskId);
             if (following.get(taskId) === state) following.delete(taskId);
           }),
         ),
@@ -1565,16 +1642,16 @@ const make = Effect.gen(function* () {
         yield* Stream.runForEach(threads.streamReactorEvents("lifecycle"), (event) =>
           event.type === "subagent.updated" && event.payload.remoteChild?.stoppedThere === false
             ? followOne(event.threadId, event.payload.id).pipe(Effect.forkIn(followers))
-            : // An archived parent's watches ended at their next look.
+            : // An archived parent's watches paused at their next look.
               event.type === "thread.unarchived"
-              ? watchFinished(event.threadId).pipe(Effect.forkIn(followers))
+              ? unpauseWatches(event.threadId).pipe(Effect.forkIn(followers))
               : Effect.void,
         ).pipe(
           Effect.ignoreCause({ log: true }),
           Effect.forkIn(followers, { startImmediately: true }),
         );
-        // Before the open tasks, whose followers this waits on.
-        yield* watchFinished(undefined);
+        // Beside the open tasks, whose followers this waits on.
+        yield* resumeWatches().pipe(Effect.forkIn(followers));
         const open = yield* projections.getOpenRemoteDelegatedTasks;
         yield* Effect.forEach(
           Map.groupBy(open, (task) => task.parentThreadId),
