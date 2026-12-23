@@ -4000,6 +4000,17 @@ describe("CursorAdapterV2", () => {
           path.join(userOnlySkill, "SKILL.md"),
           "---\nname: grill-me\ndescription: Grill the plan.\ndisable-model-invocation: true\n---\nAsk one question at a time.",
         );
+        const plugin = path.join(workspace, ".cursor", "plugins", "local", "acme", "skills");
+        for (const [name, metadata] of [
+          ["deploy", "name: acme-deploy"],
+          ["private", "user-invocable: false"],
+        ] as const) {
+          yield* fileSystem.makeDirectory(path.join(plugin, name), { recursive: true });
+          yield* fileSystem.writeFileString(
+            path.join(plugin, name, "SKILL.md"),
+            `---\n${metadata}\n---\n`,
+          );
+        }
         const steered: string[] = [];
         let cancelled = 0;
         let outcome: "complete_delivered" | "revert_to_followup" = "complete_delivered";
@@ -4128,11 +4139,11 @@ describe("CursorAdapterV2", () => {
             messageId: MessageId.make("cursor-steer-follow-up"),
             createdBy: "user",
             creationSource: "web",
-            text: "$review Look at the tests instead.",
+            text: "$review $acme-deploy $private Look at the tests instead.",
             attachments: [],
           },
         });
-        assert.deepEqual(steered, ["/review Look at the tests instead."]);
+        assert.deepEqual(steered, ["/review /acme-deploy $private Look at the tests instead."]);
         assert.equal(cancelled, 0);
         yield* runtime.steerTurn({
           threadId,
