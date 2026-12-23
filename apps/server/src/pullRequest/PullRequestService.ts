@@ -1594,9 +1594,9 @@ const make = Effect.gen(function* () {
     if (cursors === undefined) return Effect.succeed(null);
     const decoded = new Map<string, ListCursor | undefined>();
     for (const [key, raw] of Object.entries(cursors)) {
-      const from = parseResumePoint(raw).cursor;
-      const cursor = from === undefined ? undefined : parseListCursor(from);
-      if (cursor === null) {
+      const from = parseResumePoint(raw);
+      const cursor = from?.cursor === undefined ? undefined : parseListCursor(from.cursor);
+      if (from === null || cursor === null) {
         return Effect.fail(
           new PullRequestOperationError({
             operation: "list",
@@ -2198,7 +2198,7 @@ const make = Effect.gen(function* () {
         .filter((batch) => batch.errors.length === 0)
         .map((batch) => ({
           key: batch.key,
-          from: parseResumePoint(input.cursors?.[batch.key]),
+          from: parseResumePoint(input.cursors?.[batch.key])!,
           rows: batch.entries,
           nextCursor: batch.nextCursor,
         })),

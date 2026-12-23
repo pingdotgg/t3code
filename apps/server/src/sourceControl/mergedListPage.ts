@@ -17,12 +17,10 @@ const encodeResume = Schema.encodeSync(ResumeJson);
 const resumeCursor = (point: ResumePoint) => `${RESUME_PREFIX}${encodeResume(point)}`;
 const decodeResume = Schema.decodeUnknownOption(ResumeJson);
 
-/** Anything without the prefix is a host's own cursor. */
-export function parseResumePoint(raw: string | undefined): ResumePoint {
-  const resumed = raw?.startsWith(RESUME_PREFIX)
-    ? Option.getOrUndefined(decodeResume(raw.slice(RESUME_PREFIX.length)))
-    : undefined;
-  return resumed ?? { cursor: raw, sent: [] };
+/** Anything without the prefix is a host's own cursor. Null when a resume point is unreadable. */
+export function parseResumePoint(raw: string | undefined): ResumePoint | null {
+  if (!raw?.startsWith(RESUME_PREFIX)) return { cursor: raw, sent: [] };
+  return Option.getOrNull(decodeResume(raw.slice(RESUME_PREFIX.length)));
 }
 
 export interface ListSlice<Row> {
