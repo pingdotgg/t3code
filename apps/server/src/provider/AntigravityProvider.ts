@@ -654,16 +654,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const supportedRuntimeModes = antigravityRuntimeModes(started.sessionSetupResult);
     const sessionEmail = yield* readAccountEmail;
+    // T3 signed in or out since this session began, so its models may be the previous account's.
+    if (signInRevision !== startedSignIn) return;
     const accountChanged = isOtherAccount(before.draft, sessionEmail);
     if (accountChanged) yield* resetUsage;
     const storeSession = SubscriptionRef.modify(metadata, (state) => {
-      // The account changed since this session began, so its models may be the previous one's.
-      if (
-        signInRevision !== startedSignIn ||
-        isKnownOtherAccount(before.draft.auth.email ?? sessionEmail, state.draft.auth.email)
-      ) {
-        return [supportedRuntimeModes, state] as const;
-      }
+      if (signInRevision !== startedSignIn) return [supportedRuntimeModes, state] as const;
       const { message: _previousMessage, ...draft } = state.draft;
       const email = state.authRevision === before.authRevision ? sessionEmail : draft.auth.email;
       const workspaces = draft.workspaceSnapshots ?? [];
