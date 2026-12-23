@@ -8250,7 +8250,6 @@
   "23f769dd2971059d": "Tentar agora",
   "0d67a123a8dd869d": "Copiar diagnóstico",
   "6d8afa770f773281": "Adicionar rota direta",
-  "cc02b788b6488cf4": "Ative o Acesso à rede para detectar o Tailscale.",
   "0c2a66276421595f": "Inicie o Tailscale para configurar o acesso HTTPS pelo MagicDNS.",
   "7435b85fbb6eabfe": ["Baixando a atualização ", ["version"]],
   "ebe3d7c09c1fc470": ["Atualização ", ["version"], " baixada"],
