@@ -14,6 +14,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunId,
@@ -21,10 +22,12 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
@@ -39,6 +42,7 @@ import * as IdleCompactionService from "./IdleCompactionService.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 
 import { idleCompactionWindow, type IdleCompactionRecords } from "./IdleCompaction.ts";
@@ -54,6 +58,7 @@ const modelSelection = { instanceId, model: "claude-opus-5-5" };
 const noScheduledTasks = Layer.mock(ScheduledTaskService.ScheduledTaskService)({
   findSettled: () => Effect.succeed(null),
 });
+const noProviderSessions = Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({});
 
 function records(
   usage: { readonly usedTokens?: number; readonly cacheExpiresInMs?: number } = {},
@@ -330,6 +335,18 @@ describe("idleCompactionWindow", () => {
     ];
     expect(idleCompactionWindow(delegating, NOW_MS)?.runId).toBe(runId);
   });
+
+  it.each([
+    { taskId: "task-1", kind: "command", compacts: true },
+    { taskId: "task-1", kind: "monitor", compacts: true },
+    { taskId: "task-1", kind: "background_task", compacts: false },
+    { taskId: "claude-session-cron:1", kind: "command", compacts: false },
+  ] as const)("with a running $kind ($taskId), compacts: $compacts", ({ compacts, ...task }) => {
+    const working = records({ cacheExpiresInMs: 60 * MINUTE_MS });
+    working.providerThreads = [{ ...working.providerThreads[0]!, pendingBackgroundTasks: [task] }];
+    const window = idleCompactionWindow(working, NOW_MS);
+    expect(window?.hasNativeBackgroundWork).toBe(compacts ? true : undefined);
+  });
 });
 
 describe("IdleCompactionService", () => {
@@ -455,6 +472,7 @@ describe("IdleCompactionService", () => {
             }),
           }),
           noScheduledTasks,
+          noProviderSessions,
         );
         yield* Effect.gen(function* () {
           const service = yield* IdleCompactionService.make;
@@ -551,6 +569,7 @@ describe("IdleCompactionService", () => {
           }),
         }),
         noScheduledTasks,
+        noProviderSessions,
       );
       yield* Effect.gen(function* () {
         const service = yield* IdleCompactionService.make;
@@ -559,6 +578,98 @@ describe("IdleCompactionService", () => {
         yield* TestClock.adjust(9 * MINUTE_MS);
       }).pipe(Effect.provide(dependencies));
       expect(dispatched).toEqual(["server:idle-compact:idle-thread:run-2"]);
+    }),
+  );
+
+  it.effect.each([
+    { wake: "owed", owed: true, dispatches: 0 },
+    { wake: "not owed", owed: false, dispatches: 1 },
+  ])("sends $dispatches compactions beside a running command whose wake is $wake", (test) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const base = records({ cacheExpiresInMs: MINUTE_MS });
+      const providerSessionId = ProviderSessionId.make("session-1");
+      const data: OrchestrationV2ThreadProjection = {
+        ...base,
+        providerThreads: [
+          {
+            ...base.providerThreads[0]!,
+            providerSessionId,
+            pendingBackgroundTasks: [{ taskId: "task-1", kind: "command" }],
+          },
+        ],
+        attempts: [],
+        nodes: [],
+        subagents: [],
+        providerSessions: [],
+        plans: [],
+        checkpointScopes: [],
+        checkpoints: [],
+        contextHandoffs: [],
+        visibleTurnItems: [],
+        updatedAt: at(),
+      };
+      let dispatches = 0;
+      const done = yield* Deferred.make<void>();
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options);
+          const end = span.end.bind(span);
+          span.end = (...args) => {
+            end(...args);
+            if (span.name === "IdleCompactionService.compactWhenDue")
+              Deferred.doneUnsafe(done, Effect.void);
+          };
+          return span;
+        },
+      });
+      const dependencies = Layer.mergeAll(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          streamReactorEvents: () =>
+            Stream.make({
+              id: EventId.make("background-completed"),
+              type: "run.updated",
+              threadId,
+              runId,
+              occurredAt: at(),
+              payload: data.runs[0]!,
+            }),
+          dispatch: () =>
+            Effect.sync(() => {
+              dispatches++;
+              return { sequence: 1, storedEvents: [] };
+            }),
+          hasUnsettledCheckpointCapture: () => Effect.succeed(false),
+        }),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getThread: () => Effect.succeed(data.thread),
+          getThreadRecords: () => Effect.succeed(data),
+          getMessagesById: () => Effect.succeed(new Map()),
+        }),
+        Layer.mock(ServerSettings.ServerSettingsService)({
+          getSettings: Effect.succeed({
+            ...DEFAULT_SERVER_SETTINGS,
+            idleCompaction: "beforeCacheExpires",
+          }),
+        }),
+        noScheduledTasks,
+        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+          get: (id) =>
+            Effect.succeed(
+              id === providerSessionId
+                ? Option.some({
+                    owesBackgroundWake: () => Effect.succeed(test.owed),
+                  } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime)
+                : Option.none(),
+            ),
+        }),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* IdleCompactionService.make;
+        yield* service.start();
+        yield* Deferred.await(done);
+      }).pipe(Effect.provide(dependencies), Effect.withTracer(tracer));
+      expect(dispatches).toBe(test.dispatches);
     }),
   );
 
@@ -674,6 +785,7 @@ describe("IdleCompactionService", () => {
               runCount: 1,
             }),
         }),
+        noProviderSessions,
       );
       yield* Effect.gen(function* () {
         const service = yield* IdleCompactionService.make;
