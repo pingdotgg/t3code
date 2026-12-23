@@ -139,10 +139,9 @@ interface LastRead {
   readonly at: number;
   readonly fingerprint: string;
   readonly inFlight: boolean;
-  readonly mergeability: PullRequestDetail["mergeability"];
-  /** The last fingerprint's answer; `settling` when it turned unknown and that was left unread. */
+  readonly checksRunning: boolean;
+  /** The last fingerprint's answer, read or not. */
   readonly seenMergeability: ProviderChangeRequestWatchFingerprint["mergeability"];
-  readonly settling: boolean;
   readonly pendingChecks?: string;
   readonly remarksComplete: boolean;
   readonly watches: ReadonlySet<string>;
@@ -221,20 +220,14 @@ const checksFingerprint = (checks: PullRequestDetail["checks"]) =>
     .sort()
     .join("\n");
 
-/**
- * A host that starts recomputing gets one pass to settle, then one read: a busy base branch can
- * leave every fingerprint unknown. A reported conflict is read at once, since the gap may be the
- * only time it shows as resolved, and the next conflict is news only after that.
- */
-const mergeabilityMoved = (
-  last: LastRead,
+/** A settled answer every watch already holds, so a detail read could only repeat it. */
+const mergeabilityKnown = (
+  group: WatchGroup,
   { mergeability }: ProviderChangeRequestWatchFingerprint,
-) => {
-  if (mergeability === last.seenMergeability) return last.settling;
-  return mergeability === "unknown"
-    ? last.mergeability === "conflicting"
-    : mergeability !== undefined && mergeability !== last.mergeability;
-};
+) =>
+  mergeability !== undefined &&
+  mergeability !== "unknown" &&
+  group.targets.every(({ watch }) => watch.conflicting === (mergeability === "conflicting"));
 
 function planRead(
   group: WatchGroup,
@@ -265,13 +258,14 @@ function planRead(
     last.remarks !== fingerprint.remarks ||
     !last.remarksComplete ||
     now - last.at >= FINGERPRINT_REREAD_MS;
+  const known = mergeabilityKnown(group, fingerprint);
   return {
     detail:
       activity ||
       checksDue ||
       last.status !== fingerprint.status ||
-      mergeabilityMoved(last, fingerprint) ||
-      (last.inFlight && fingerprint.coversDetail !== true),
+      (!known && last.seenMergeability !== fingerprint.mergeability) ||
+      ((known ? last.checksRunning : last.inFlight) && fingerprint.coversDetail !== true),
     activity,
   };
 }
@@ -724,10 +718,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     const plan = planRead(group, last, fingerprint, now);
     if (!plan.detail) {
       if (last && fingerprint !== null) {
-        const seenMergeability = fingerprint.mergeability;
-        const settling =
-          seenMergeability === "unknown" && last.seenMergeability !== seenMergeability;
-        lastReads.set(group.key, { ...last, seenMergeability, settling });
+        lastReads.set(group.key, { ...last, seenMergeability: fingerprint.mergeability });
       }
       return;
     }
@@ -901,9 +892,8 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           : last.at,
       fingerprint: group.fingerprint,
       inFlight: detail.mergeability === "unknown" || running,
-      mergeability: detail.mergeability,
+      checksRunning: running,
       seenMergeability: fingerprint?.mergeability,
-      settling: false,
       ...(running &&
         pullRequests.pollsChecks(detail.provider) && {
           pendingChecks: checksFingerprint(detail.checks),

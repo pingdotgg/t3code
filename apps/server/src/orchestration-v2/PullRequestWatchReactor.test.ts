@@ -1430,75 +1430,77 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     return { threadId, key, watch, snapshotSyncedAt };
   });
 
-  it.effect("skips reads while the host recomputes mergeability, and reports a conflict once", () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const { threadId, key } = yield* createWatchedThread("recompute");
-      let fingerprint: PullRequestDetail["mergeability"] = "mergeable";
-      let mergeability: PullRequestDetail["mergeability"] = "mergeable";
-      let reads = 0;
-      const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
-        Effect.provide(
-          Layer.merge(
-            NodeCrypto.layer,
-            layerWatchSource({
-              watchFingerprint: () =>
-                Effect.succeed({ status: "same", remarks: "same", mergeability: fingerprint }),
-              detail: ({ projectId, number }) =>
-                Effect.sync(() => {
-                  if (projectId === `${threadId}-project`) reads++;
-                  return {
-                    ...watchedPullRequestDetail({
-                      projectId,
-                      number,
-                      at: "2026-10-02T12:00:00.000Z",
-                    }),
-                    mergeability,
-                  };
-                }),
-            }),
+  it.effect(
+    "reads once while the host recomputes mergeability, and reports each conflict once",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const { threadId, key } = yield* createWatchedThread("recompute");
+        let fingerprint: PullRequestDetail["mergeability"] = "mergeable";
+        let mergeability: PullRequestDetail["mergeability"] = "mergeable";
+        let reads = 0;
+        const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+          Effect.provide(
+            Layer.merge(
+              NodeCrypto.layer,
+              layerWatchSource({
+                watchFingerprint: () =>
+                  Effect.succeed({ status: "same", remarks: "same", mergeability: fingerprint }),
+                detail: ({ projectId, number }) =>
+                  Effect.sync(() => {
+                    if (projectId === `${threadId}-project`) reads++;
+                    return {
+                      ...watchedPullRequestDetail({
+                        projectId,
+                        number,
+                        at: "2026-10-02T12:00:00.000Z",
+                      }),
+                      mergeability,
+                    };
+                  }),
+              }),
+            ),
           ),
-        ),
-      );
-      const conflict = "#7: merge conflict";
-      const steps = [
-        { fingerprint: "mergeable", detail: "mergeable", reads: 1, alerts: [] },
-        // One push to the base branch changes nothing.
-        { fingerprint: "unknown", detail: "unknown", reads: 1, alerts: [] },
-        { fingerprint: "mergeable", detail: "mergeable", reads: 1, alerts: [] },
-        // A base branch that keeps moving hides the answer from every fingerprint.
-        { fingerprint: "unknown", detail: "unknown", reads: 1, alerts: [] },
-        { fingerprint: "unknown", detail: "unknown", reads: 2, alerts: [] },
-        { fingerprint: "unknown", detail: "conflicting", reads: 3, alerts: [conflict] },
-        { fingerprint: "conflicting", detail: "conflicting", reads: 3, alerts: [conflict] },
-        // The conflict is gone only while the host recomputes, and one read of that is enough.
-        { fingerprint: "unknown", detail: "mergeable", reads: 4, alerts: [conflict] },
-        { fingerprint: "unknown", detail: "mergeable", reads: 4, alerts: [conflict] },
-        { fingerprint: "unknown", detail: "mergeable", reads: 4, alerts: [conflict] },
-        {
-          fingerprint: "conflicting",
-          detail: "conflicting",
-          reads: 5,
-          alerts: [conflict, conflict],
-        },
-      ] as const;
-      for (const [index, step] of steps.entries()) {
-        fingerprint = step.fingerprint;
-        mergeability = step.detail;
-        yield* reactor.sweep;
-        const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
-        const alerts = messages.flatMap((message) => message.notification?.summary ?? []);
-        assert.deepEqual([reads, alerts], [step.reads, [...step.alerts]], `step ${index}`);
-        yield* TestClock.adjust("2 minutes");
-      }
-      yield* orchestrator.dispatch({
-        type: "thread.pull-request.watch",
-        commandId: CommandId.make(`${threadId}-end`),
-        threadId,
-        ...key,
-        watching: false,
-      });
-    }),
+        );
+        const steps = [
+          { fingerprint: "mergeable", detail: "mergeable", reads: 1, alerts: 0 },
+          // A push to the base branch that changes nothing costs one read, whatever that read says.
+          { fingerprint: "unknown", detail: "mergeable", reads: 2, alerts: 0 },
+          { fingerprint: "mergeable", detail: "mergeable", reads: 2, alerts: 0 },
+          { fingerprint: "unknown", detail: "unknown", reads: 3, alerts: 0 },
+          { fingerprint: "mergeable", detail: "mergeable", reads: 3, alerts: 0 },
+          // A conflict can show only while the host recomputes, and so can its end.
+          { fingerprint: "unknown", detail: "conflicting", reads: 4, alerts: 1 },
+          { fingerprint: "mergeable", detail: "mergeable", reads: 5, alerts: 1 },
+          { fingerprint: "conflicting", detail: "conflicting", reads: 6, alerts: 2 },
+          { fingerprint: "unknown", detail: "mergeable", reads: 7, alerts: 2 },
+          // A busy base branch can keep every fingerprint unknown.
+          { fingerprint: "unknown", detail: "mergeable", reads: 7, alerts: 2 },
+          { fingerprint: "conflicting", detail: "conflicting", reads: 8, alerts: 3 },
+          { fingerprint: "unknown", detail: "unknown", reads: 9, alerts: 3 },
+          { fingerprint: "conflicting", detail: "conflicting", reads: 9, alerts: 3 },
+        ] as const;
+        for (const [index, step] of steps.entries()) {
+          fingerprint = step.fingerprint;
+          mergeability = step.detail;
+          yield* reactor.sweep;
+          const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
+          const alerts = messages.flatMap((message) => message.notification?.summary ?? []);
+          assert.deepEqual(
+            [reads, alerts],
+            [step.reads, Array.from({ length: step.alerts }, () => "#7: merge conflict")],
+            `step ${index}`,
+          );
+          yield* TestClock.adjust("2 minutes");
+        }
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make(`${threadId}-end`),
+          threadId,
+          ...key,
+          watching: false,
+        });
+      }),
   );
 
   it.effect("holds a wake queued before a push until the watch reads the new head", () =>
