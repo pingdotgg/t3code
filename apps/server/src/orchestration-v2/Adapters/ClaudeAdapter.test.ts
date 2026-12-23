@@ -11776,6 +11776,41 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("keeps rejected and cancelled SendUserMessage calls out of the replies", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Send me the report.");
+      yield* h.claude.emitAll([
+        F.assistantToolUse({
+          id: "rejected-call",
+          name: "SendUserMessage",
+          input: { message: "Not delivered" },
+        }),
+        F.toolResult({ toolUseId: "rejected-call", content: "File not found", isError: true }),
+        F.assistantToolUse({
+          id: "cancelled-call",
+          name: "SendUserMessage",
+          input: { message: "Never sent" },
+        }),
+        F.toolResult(
+          { toolUseId: "cancelled-call", content: "Cancelled" },
+          { toolResultMeta: [{ id: "cancelled-call", non_execution_kind: "cancelled" }] },
+        ),
+        F.assistantText("The report could not be sent."),
+        F.result({ result: "The report could not be sent." }),
+      ]);
+      assert.equal((yield* h.awaitTerminal(1)).status, "completed");
+      const replies = new Set(
+        h.harness
+          .eventsOf("turn_item.updated")
+          .flatMap(({ turnItem }) =>
+            turnItem.type === "assistant_message" ? [turnItem.text] : [],
+          ),
+      );
+      assert.deepEqual([...replies], ["The report could not be sent."]);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   describe("native goals", () => {
     const syntheticFrame = (text: string) =>
       F.assistantText(text, {
