@@ -11,16 +11,15 @@ import {
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { previewFileMimeType } from "@t3tools/client-runtime/state/attachments";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import type { AssetResource } from "@t3tools/contracts/assets";
 import {
   AuthFilesystemReadScope,
-  type AssetResource,
-  type ContextMenuItem,
-  type EnvironmentId,
   sessionGrantsScope,
   type SessionGrantInput,
-  type ContextMenuSource,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts/ipc";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMessages, msg } from "gt-react";
 import { useRef, useState, type ReactElement } from "react";
 
@@ -34,6 +33,7 @@ import { environmentSession, readPreparedConnection } from "../../state/session"
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { canCopyFiles, copyFileToClipboard } from "../files/useFileCopy";
 import { downloadMedia, readMediaBlob, readMediaPng } from "./mediaContent";
 import { focusedClipboard } from "../../threadPopoutStore";
 
@@ -134,7 +134,24 @@ export function useMediaActions(source: MediaActionSource) {
     });
     return new File([blob], mediaFileName(source), { type });
   };
-  return { save, copyImage, readAttachmentFile, canReadMedia, assertCanReadMedia };
+  // The desktop process fetches the file, so bytes held only by this page (blob:, data:) cannot copy.
+  const canCopyFile =
+    canCopyFiles() && (source.asset !== undefined || /^https?:/i.test(source.src ?? ""));
+  const copyFile = () =>
+    copyFileToClipboard(m, source.asset?.environmentId ?? null, async () => ({
+      path: source.reference?.kind === "file" ? source.reference.path : null,
+      url: await actionUrl(),
+      name: mediaFileName(source),
+    }));
+  return {
+    save,
+    copyImage,
+    canCopyFile,
+    copyFile,
+    readAttachmentFile,
+    canReadMedia,
+    assertCanReadMedia,
+  };
 }
 
 export function MediaActions({
@@ -147,7 +164,8 @@ export function MediaActions({
   showTooltip?: boolean;
 }) {
   const m = useMessages();
-  const { save, copyImage, canReadMedia, assertCanReadMedia } = useMediaActions(source);
+  const { save, copyImage, canCopyFile, copyFile, canReadMedia, assertCanReadMedia } =
+    useMediaActions(source);
   const [tooltipOpen, setTooltipOpen] = useState(false);
   const menuOpen = useRef(false);
   const reference = source.reference;
@@ -192,6 +210,9 @@ export function MediaActions({
           label: m(msg("Copy image")),
           disabled: unavailable || !canCopyImage,
         });
+      }
+      if (canCopyFile) {
+        items.push({ id: "copy-file", label: m(msg("Copy file")), disabled: unavailable });
       }
 
       const action = await api.contextMenu.show(items, position, menuSource);
@@ -240,6 +261,8 @@ export function MediaActions({
       } else if (action === "open-file") {
         assertCanReadMedia();
         source.onOpenFile?.();
+      } else if (action === "copy-file") {
+        void copyFile();
       } else if (action === "save" || action === "copy-image") {
         progressToast = toastManager.add({
           type: "loading",

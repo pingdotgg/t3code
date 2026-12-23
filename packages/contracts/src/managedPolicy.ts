@@ -89,6 +89,8 @@ export const ManagedPolicyLimits = Schema.Struct({
   linkedEnvironments: Schema.optionalKey(Schema.Boolean),
   /** `false` keeps the desktop app off other machines' servers; saved ones return when allowed. */
   remoteEnvironments: Schema.optionalKey(Schema.Boolean),
+  /** `false` leaves MCP sign-in and command server startup to the agents. */
+  mcpGateway: Schema.optionalKey(Schema.Boolean),
   providers: Schema.optionalKey(ManagedProviderLimits),
   updates: Schema.optionalKey(ManagedUpdatesPolicy),
 });
@@ -106,6 +108,7 @@ export const ManagedPolicySummaryLimits = Schema.Struct({
   previewTunnel: Schema.optionalKey(Schema.Boolean),
   worktreeLayoutCommands: Schema.optionalKey(Schema.Boolean),
   linkedEnvironments: Schema.optionalKey(Schema.Boolean),
+  mcpGateway: Schema.optionalKey(Schema.Boolean),
   providers: Schema.optionalKey(
     Schema.Struct({
       /** Absent means every driver is allowed. */
@@ -248,6 +251,7 @@ const CAPABILITY_LABELS = {
   previewTunnel: "opening this machine's local servers on other devices",
   worktreeLayoutCommands: "project worktree layout commands",
   linkedEnvironments: "linked environments",
+  mcpGateway: "the MCP gateway",
 } as const;
 
 /** Why a capability is unavailable on an environment with `summary`, or undefined when allowed. */

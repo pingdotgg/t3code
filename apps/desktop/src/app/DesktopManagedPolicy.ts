@@ -4,7 +4,10 @@
  *
  * @module DesktopManagedPolicy
  */
-import { type ManagedPolicyDocument, managedPolicyDeniedMessage } from "@t3tools/contracts";
+import {
+  type ManagedPolicyDocument,
+  managedPolicyDeniedMessage,
+} from "@t3tools/contracts/managedPolicy";
 import {
   layerWindowsRegistry,
   ManagedPolicyFileError,

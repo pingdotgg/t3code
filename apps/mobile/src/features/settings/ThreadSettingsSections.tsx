@@ -1,22 +1,19 @@
 import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
 import { T, useGT, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
-import { SymbolView } from "../../components/ui/AppSymbol";
-import {
-  AuthSettingsWriteScope,
-  isManagedSettingPath,
-  type ServerSettingsPatch,
-} from "@t3tools/contracts";
+import { Notice } from "../../components/ui/Notice";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import { type ServerSettingsPatch, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { AutoSettleDaysField } from "./components/AutoSettleDaysField";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { ComponentProps } from "react";
 import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
 import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useEnvironments } from "../../state/environments";
@@ -46,51 +43,6 @@ export function SettingsLabsRouteScreen() {
   // Preference load errors resolve to empty preferences, so this only waits out the first read.
   if (!AsyncResult.isSuccess(preferences))
     return <SettingsScreen title={gt`Labs`}>{null}</SettingsScreen>;
-  if (preferences.value.labsWarningAccepted !== true) {
-    return (
-      <SettingsScreen title={gt`Labs`}>
-        <ScrollView
-          contentInsetAdjustmentBehavior="automatic"
-          className="flex-1"
-          contentContainerClassName="gap-9 px-8 pt-8 pb-6"
-        >
-          <View className="items-center gap-5">
-            <SymbolView name="flask" size={44} tintColorClassName="accent-warning-foreground" />
-            <Text className="text-center text-2xl font-t3-bold text-foreground">
-              {gt`Labs features are not stable`}
-            </Text>
-          </View>
-          <View className="gap-6">
-            <LabsWarningPoint
-              icon="hammer"
-              title={gt`Still being built`}
-              body={gt`Features here can change or go away in any update.`}
-            />
-            <LabsWarningPoint
-              icon="exclamationmark.triangle"
-              title={gt`Things can break`}
-              body={gt`Some act on your threads and machines, so expect rough edges.`}
-            />
-            <LabsWarningPoint
-              icon="slider.horizontal.3"
-              title={gt`You stay in control`}
-              body={gt`Turn on only what you want to try. You can turn any of them off here later.`}
-            />
-          </View>
-        </ScrollView>
-        <View className="px-6 pt-3" style={{ paddingBottom: Math.max(insets.bottom, 18) + 6 }}>
-          <Button
-            tone="primary"
-            fullWidth
-            label={gt`I understand`}
-            onPress={() => {
-              void savePreferences({ labsWarningAccepted: true });
-            }}
-          />
-        </View>
-      </SettingsScreen>
-    );
-  }
 
   return (
     <SettingsScreen title={gt`Labs`}>
@@ -101,6 +53,16 @@ export function SettingsLabsRouteScreen() {
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
+        {preferences.value.labsWarningAccepted ? null : (
+          <Notice
+            tone="warning"
+            icon="exclamationmark.triangle"
+            title={gt`These are EXPERIMENTAL features.`}
+            message={gt`Things here can break, change and disappear at any point`}
+            dismissLabel={gt`Dismiss`}
+            onDismiss={() => void savePreferences({ labsWarningAccepted: true })}
+          />
+        )}
         <View className="gap-3">
           <SettingsSection title={gt`Sidebar`}>
             <SettingsSwitchRow
@@ -153,30 +115,8 @@ export function SettingsLabsRouteScreen() {
           setting="backgroundCompactionEnabled"
           description={m(backgroundCompactionDescription)}
         />
-        <MachineBetaSection
-          title={gt`MCP gateway`}
-          icon="server.rack"
-          setting="mcpGatewayEnabled"
-          description={gt`T3 Code handles HTTP MCP sign-in. Sign in again here if you signed in elsewhere. Once T3 Code knows the tools, Claude starts command servers on first use. To start a server every session, use Settings → Tools. Changes apply when the agent restarts.`}
-        />
       </ScrollView>
     </SettingsScreen>
-  );
-}
-
-function LabsWarningPoint(props: {
-  readonly icon: ComponentProps<typeof SymbolView>["name"];
-  readonly title: string;
-  readonly body: string;
-}) {
-  return (
-    <View className="flex-row gap-4">
-      <SymbolView name={props.icon} size={26} tintColorClassName="accent-primary-text" />
-      <View className="flex-1 gap-0.5">
-        <Text className="text-base font-t3-medium text-foreground">{props.title}</Text>
-        <Text className="text-base text-foreground-muted">{props.body}</Text>
-      </View>
-    </View>
   );
 }
 
@@ -374,8 +314,7 @@ type MachineBetaSetting =
   | "fastWorktreeCheckout"
   | "deleteOldToolCalls"
   | "threadGroupsEnabled"
-  | "backgroundCompactionEnabled"
-  | "mcpGatewayEnabled";
+  | "backgroundCompactionEnabled";
 
 /** One switch per connected machine that offers the beta, since each machine's own setting decides. */
 function MachineBetaSection({
