@@ -8,12 +8,13 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import {
-  ANTIGRAVITY_AUTH_METHODS,
-  type AntigravityAuthMethod,
-  type EnvironmentId,
-  type ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+  isProviderInstallActive,
+  providerInstallProgress,
+} from "@t3tools/client-runtime/provider-install";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { ANTIGRAVITY_AUTH_METHODS, type AntigravityAuthMethod } from "@t3tools/contracts/settings";
 import { T, useGT, useMessages } from "gt-react";
 import { useRef, useState } from "react";
 import { Trash2Icon } from "lucide-react";
@@ -153,10 +154,8 @@ function ProviderSetupActions({
   const [error, setError] = useState<string | null>(null);
   const authActive =
     auth?.phase === "starting" || auth?.phase === "waiting" || auth?.phase === "verifying";
-  const installActive =
-    installation?.phase === "downloading" ||
-    installation?.phase === "extracting" ||
-    installation?.phase === "verifying";
+  const installActive = isProviderInstallActive(installation);
+  const progress = providerInstallProgress(installation, name, megabytes);
   const usesCustomBinary = Boolean(binaryPath?.trim());
   const installed =
     provider.installed || (!usesCustomBinary && installation?.installedVersion != null);
@@ -166,25 +165,19 @@ function ProviderSetupActions({
   const installationStatusMessage =
     installation === null
       ? gt`Checking ${{ name }}.`
-      : installation?.phase === "downloading"
-        ? installation.totalBytes === null
-          ? gt`Downloading ${{ downloaded: megabytes.format(installation.downloadedBytes / 1_000_000) }} MB.`
-          : gt`Downloading ${{ downloaded: megabytes.format(installation.downloadedBytes / 1_000_000) }} MB of ${{ total: megabytes.format(installation.totalBytes / 1_000_000) }} MB.`
-        : installation?.phase === "extracting"
-          ? gt`Extracting ${{ name }}.`
-          : installation?.phase === "verifying"
-            ? gt`Checking ${{ name }}.`
-            : checking
-              ? gt`Checking ${{ name }}.`
-              : installed
-                ? gt`Installed.`
-                : usesCustomBinary
-                  ? enabled
-                    ? gt`The configured ${{ name }} binary is unavailable.`
-                    : gt`The configured ${{ name }} binary has not been checked.`
-                  : installation?.totalBytes
-                    ? gt`${{ size: Math.ceil(installation.totalBytes / 1_000_000) }} MB download.`
-                    : gt`Not installed.`;
+      : progress !== null
+        ? m(progress)
+        : checking
+          ? gt`Checking ${{ name }}.`
+          : installed
+            ? gt`Installed.`
+            : usesCustomBinary
+              ? enabled
+                ? gt`The configured ${{ name }} binary is unavailable.`
+                : gt`The configured ${{ name }} binary has not been checked.`
+              : installation?.totalBytes
+                ? gt`${{ size: Math.ceil(installation.totalBytes / 1_000_000) }} MB download.`
+                : gt`Not installed.`;
 
   async function runCommand<A, E>(
     label: string,
@@ -282,13 +275,13 @@ function ProviderSetupActions({
             ) : null}
             <div className="grid min-h-7 grid-cols-[1.75rem_minmax(0,1fr)] gap-2">
               <div className="col-start-2 row-start-1 grid">
-                {installActive && installation.operationId ? (
+                {installActive && installation?.operationId ? (
                   <Button
                     size="sm"
                     variant="outline"
                     disabled={actionsDisabled}
                     onClick={() => {
-                      const operationId = installation.operationId;
+                      const operationId = installation?.operationId;
                       if (!operationId) return;
                       void runCommand(gt`Cancelling installation`, () =>
                         cancelInstall({ environmentId, input: { instanceId, operationId } }),

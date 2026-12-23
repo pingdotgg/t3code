@@ -8,7 +8,7 @@ import type {
   PullRequestListEntry,
   PullRequestMergeMethod,
   PullRequestSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { createContext, memo, useContext, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -27,7 +27,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
-import { useTheme } from "../../ui/theme.ts";
+import { colorWithAlpha, useTheme } from "../../ui/theme.ts";
 import { confirmAction, copyText, showAlert } from "../../ui/uikit.ts";
 import { singlePullRequestMergeAllowed } from "@t3tools/client-runtime/pull-request-stack";
 import { labelColor, TextButton } from "../forge/ForgeUI.tsx";
@@ -1037,7 +1037,10 @@ export function PullRequestLabels(props: { readonly pr: PullRequestDetail }) {
               paddingTop: 4,
               paddingBottom: 4,
             }}
-            style={{ background: color ? `${color}20` : theme.groupedCard, cornerRadius: 16 }}
+            style={{
+              background: color ? colorWithAlpha(color, 0x20 / 255) : theme.groupedCard,
+              cornerRadius: 16,
+            }}
           >
             {color ? (
               <View
