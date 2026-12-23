@@ -67,10 +67,11 @@ const MOCK_DIRS = new Set([
   "mocks",
   "stubs",
   "testdata",
+  "testfixtures",
 ]);
 
 const TEST_NAME =
-  /(\.(test|spec|e2e|eval|stories)\.[^.]+$|\.(test|spec)-d\.[cm]?[jt]sx?$|\.(cy|story)\.[cm]?[jt]sx?$|_(tests?|spec)\.[^.]+$|^test_.+\.py$|^tests\.(py|rs)$|\.tftest\.(hcl|json)$|^conftest\.py$|^(vitest|jest)\.setup\.[^.]+$|\.bats$)/i;
+  /(\.(test|spec|e2e|eval|stories)\.[^.]+$|\.(test|spec)-d\.[cm]?[jt]sx?$|\.(cy|story)\.[cm]?[jt]sx?$|_(tests?|spec)\.[^.]+$|^test_.+\.py$|^tests\.(py|rs)$|\.tftest\.(hcl|json)$|^conftest\.py$|^(vitest|jest)\.setup\.[^.]+$|\.bats$|\.tests\.ps1$)/i;
 // Case-sensitive: `FooTest.java` is a test class, `Latest.java` is not. `NativeFooSpec.mm` is a
 // module interface, so only `Test` counts there.
 const CLASS_TEST_NAME = /((Tests?|Spec)\.(java|kt|kts|scala|groovy|cs|php|swift|m)|Tests?\.mm)$/;
@@ -81,6 +82,9 @@ const CPP_UNITTEST_NAME = /_unittests?\.[^.]+$/i;
 const CPP_CLASS_TEST_NAME = /Tests?\.(cc|cpp|cxx)$/;
 const CPP_CLASS_TEST_DIR = /^(ut|ft|unittests|localtests)_/;
 const STANDALONE_JS_TEST = /^(test|spec)\.([cm]?[jt]s|[jt]sx)$/i;
+// Gradle source sets such as `src/androidTest/kotlin`. `src/speedTest/index.ts` can be product code.
+const GRADLE_TEST_PATH =
+  /(^|\/)src\/[a-z]\w*Test\/(assets|groovy|java|kotlin|res|resources|scala)\//;
 const TEST_DIRS = new Set([
   "__tests__",
   "__test__",
@@ -135,6 +139,7 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     CLASS_TEST_NAME.test(name) ||
     STANDALONE_JS_TEST.test(name) ||
     inDir(TEST_DIRS) ||
+    GRADLE_TEST_PATH.test(path) ||
     isCppTest(name, dirs)
   )
     return "tests";
