@@ -3201,9 +3201,6 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       question: "allow",
     });
     checkPerms(rOf("auto-accept-edits"), { edit: "allow", bash: "ask" });
-    assert.deepEqual(rOf("auto", { workspace: { folders: [], extraRoots: ["/repos/api/"] } }), [
-      { permission: "external_directory", pattern: "/repos/api/*", action: "allow" },
-    ]);
     checkPerms(full, { bash: "allow", edit: "allow" });
     checkPerms(
       rOf("full-access", { approvalPolicy: { granular: { request_permissions: true } } }),

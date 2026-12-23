@@ -840,16 +840,6 @@ function openCodeRuntimePermissionRules(
     ];
   }
 
-  // Auto mode defers to the user's own OpenCode permission rules instead of clobbering them with
-  // blanket deny/ask rules, unless an explicit sandbox or approval policy was requested.
-  if (
-    runtimePolicy.runtimeMode === "auto" &&
-    sandboxType === undefined &&
-    rawApprovalPolicy === undefined
-  ) {
-    return extraRootRules(runtimePolicy);
-  }
-
   // Children initially inherit only denies; seed them before overrides to protect the policy-install gap.
   const rules: PermissionRuleset = [
     { permission: "*", pattern: "*", action: "deny" },
@@ -916,13 +906,6 @@ function openCodeRuntimePermissionRules(
     }
   }
 
-  return [...rules, ...extraRootRules(runtimePolicy)];
-}
-
-function extraRootRules(
-  runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
-): PermissionRuleset {
-  const rules: PermissionRuleset = [];
   // The thread's other folders count as workspace; `edit` still decides whether writes ask.
   for (const root of runtimePolicy.workspace?.extraRoots ?? []) {
     // A glob character in the path would allow sibling folders, so such a root keeps asking.

@@ -449,13 +449,9 @@ const sessionRules = (
   ...(policy.runtimeMode === "full-access"
     ? [rule("*", "allow")]
     : [
-        ...(policy.runtimeMode === "auto"
-          ? []
-          : [
-              rule("shell", "ask"),
-              rule("edit", policy.runtimeMode === "auto-accept-edits" ? "allow" : "ask"),
-              rule("external_directory", "ask"),
-            ]),
+        rule("shell", "ask"),
+        rule("edit", policy.runtimeMode === "auto-accept-edits" ? "allow" : "ask"),
+        rule("external_directory", "ask"),
         // The thread's other folders count as workspace; `edit` still decides whether writes ask.
         // A glob character in the path would allow sibling folders, so such a root keeps asking.
         ...(policy.workspace?.extraRoots ?? [])
@@ -4523,7 +4519,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ) {
       const plan = policy.interactionMode === "plan";
       const paths =
-        (policy.runtimeMode === "full-access" || policy.runtimeMode === "auto") && !plan
+        policy.runtimeMode === "full-access" && !plan
           ? []
           : yield* pathsFor(thread.directory, plan ? [thread.agent, "plan"] : [thread.agent]);
       const tools =
