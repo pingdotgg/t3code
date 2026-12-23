@@ -31,23 +31,42 @@ export function toggleSelection<T>(
   return next;
 }
 
+interface ListedCandidate<T> {
+  readonly key: string;
+  readonly item: T;
+  readonly hostSelected: boolean;
+}
+
+/**
+ * For a host that keeps one reviewer: a pick takes off whoever the host has now, including someone
+ * who became the reviewer after the pick was made.
+ */
+export function onlySelection<T>(
+  draft: SelectionDraft<T>,
+  listed: ReadonlyArray<ListedCandidate<T>>,
+): SelectionDraft<T> {
+  if (![...draft.values()].some((pick) => pick.selected)) return draft;
+  const only = new Map(draft);
+  for (const { key, item, hostSelected } of listed) {
+    if (hostSelected && !draft.get(key)?.selected) only.set(key, { item, selected: false });
+  }
+  return only;
+}
+
 /** For a host that keeps one reviewer: picking someone takes everyone else off. */
 export function toggleOnlySelection<T>(
   draft: SelectionDraft<T>,
   key: string,
   item: T,
   hostSelected: boolean,
-  listed: ReadonlyArray<{ readonly key: string; readonly item: T; readonly hostSelected: boolean }>,
+  listed: ReadonlyArray<ListedCandidate<T>>,
 ): SelectionDraft<T> {
-  const next = toggleSelection(draft, key, item, hostSelected);
+  const next = toggleSelection(onlySelection(draft, listed), key, item, hostSelected);
   if (!isSelected(next, key, hostSelected)) return next;
-  const only = new Map([...next].filter(([other, pick]) => other === key || !pick.selected));
-  for (const other of listed) {
-    if (other.key !== key && other.hostSelected) {
-      only.set(other.key, { item: other.item, selected: false });
-    }
-  }
-  return only;
+  return onlySelection(
+    new Map([...next].filter(([other, pick]) => other === key || !pick.selected)),
+    listed,
+  );
 }
 
 /**

@@ -9,6 +9,7 @@ import {
 import {
   emptySelection,
   isSelected,
+  onlySelection,
   changeBatches,
   selectionChanges,
   toggleOnlySelection,
@@ -134,10 +135,16 @@ export function PullRequestReviewerPicker({
     ...(searchResult.data?.candidates ?? []),
   ];
   const single = candidatesQuery.data?.multiple === false;
+  const listed = latest.map((entry) => ({
+    key: `${entry.kind}:${entry.id}`,
+    item: entry,
+    hostSelected: entry.isRequested,
+  }));
+  const picks = single ? onlySelection(draft, listed) : draft;
 
   const commit = async () => {
     const { add, remove } = selectionChanges(
-      draft,
+      picks,
       (key, person) =>
         latest.find((entry) => `${entry.kind}:${entry.id}` === key)?.isRequested ??
         person.isRequested,
@@ -197,17 +204,7 @@ export function PullRequestReviewerPicker({
         const key = `${candidate.kind}:${candidate.id}`;
         setDraft((current) =>
           single
-            ? toggleOnlySelection(
-                current,
-                key,
-                candidate,
-                candidate.isRequested,
-                latest.map((entry) => ({
-                  key: `${entry.kind}:${entry.id}`,
-                  item: entry,
-                  hostSelected: entry.isRequested,
-                })),
-              )
+            ? toggleOnlySelection(current, key, candidate, candidate.isRequested, listed)
             : toggleSelection(current, key, candidate, candidate.isRequested),
         );
       }}
@@ -219,7 +216,7 @@ export function PullRequestReviewerPicker({
           {candidate.kind === "team" ? (
             <span className="shrink-0 text-muted-foreground">team</span>
           ) : null}
-          {isSelected(draft, `${candidate.kind}:${candidate.id}`, candidate.isRequested) ? (
+          {isSelected(picks, `${candidate.kind}:${candidate.id}`, candidate.isRequested) ? (
             <CheckIcon aria-label={gt`Already asked`} className="size-3.5 shrink-0" />
           ) : null}
         </>
