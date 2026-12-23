@@ -1,5 +1,4 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PullRequestLinkedThreadsResult } from "@t3tools/contracts/pullRequest";
 
 import type { DraftId } from "./composerDraftStore";
@@ -18,8 +17,6 @@ export interface CommandPaletteOpenDetail {
   readonly open?: "add-project" | "new-thread-in";
   /** With add-project: the draft the new project is picked for. */
   readonly draftId?: DraftId | null;
-  /** With add-project: the thread that moves to the new project. */
-  readonly moveThread?: ScopedThreadRef;
   readonly query?: string;
   readonly linkedThreads?: CommandPaletteLinkedThreads;
 }
@@ -34,7 +31,6 @@ export function openCommandPalette(detail: CommandPaletteOpenDetail = {}): void 
     dispatchCommandPalette({
       _tag: "OpenAddProject",
       ...(detail.draftId ? { draftId: detail.draftId } : {}),
-      ...(detail.moveThread ? { moveThread: detail.moveThread } : {}),
     });
   } else if (detail.query !== undefined) {
     dispatchCommandPalette({

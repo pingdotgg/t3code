@@ -7,12 +7,12 @@ import { MessageSquareDashedIcon } from "lucide-react";
 import { Fragment } from "react";
 
 import type { MessageResolver } from "../i18n/messages";
-import type { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import type { SidebarProjectPickerEntry, SidebarProjectSnapshot } from "../sidebarProjectGrouping";
 import {
   buildCommandPaletteProjectMetadata,
   buildProjectActionItems,
   type CommandPaletteActionItem,
+  type CommandPaletteItemPin,
   type CommandPaletteProject,
   ITEM_ICON_CLASS,
   newThreadNoProjectIndex,
@@ -34,23 +34,7 @@ interface ProjectItemsInput {
   readonly projectGroupByTargetKey: ReadonlyMap<string, SidebarProjectSnapshot>;
   readonly locationByEnvironmentId: ReadonlyMap<EnvironmentId, CommandPaletteProjectLocation>;
   readonly runProject: (project: CommandPaletteProject) => Promise<void>;
-  readonly projectPin: Pick<
-    ReturnType<typeof useProjectPin>,
-    "canPinProjectGroup" | "toggleProjectGroupPin"
-  >;
-}
-
-function projectPin(input: ProjectItemsInput) {
-  return (project: CommandPaletteProject) => {
-    const group = input.projectGroupByTargetKey.get(`${project.environmentId}:${project.id}`);
-    return group && input.projectPin.canPinProjectGroup(group)
-      ? {
-          name: group.displayName,
-          pinned: group.pinned,
-          toggle: () => input.projectPin.toggleProjectGroupPin(group),
-        }
-      : null;
-  };
+  readonly pin?: (project: CommandPaletteProject) => CommandPaletteItemPin | null;
 }
 
 /** A grouped project shows a nested checkout's icon when its own has none, as the sidebar does. */
@@ -115,7 +99,7 @@ export function buildProjectSearchItems(
     },
     icon: projectFaviconIcon(input),
     runProject: input.runProject,
-    pin: projectPin(input),
+    ...(input.pin ? { pin: input.pin } : {}),
   });
 }
 
@@ -158,7 +142,7 @@ export function buildNewThreadInProjectItems(
     ),
     icon: projectFaviconIcon(input),
     runProject: input.runProject,
-    pin: projectPin(input),
+    ...(input.pin ? { pin: input.pin } : {}),
   });
   if (input.noProject === null) return items;
   return items.toSpliced(newThreadNoProjectIndex(entries), 0, {

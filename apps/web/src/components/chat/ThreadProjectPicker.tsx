@@ -4,31 +4,28 @@ import {
   isMoveThreadTarget,
   pickableProjectGroups,
 } from "@t3tools/client-runtime/state/project-grouping";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT, useMessages } from "gt-react";
-import { FolderIcon, FolderPlusIcon } from "lucide-react";
-import { use, useState } from "react";
+import { FolderIcon } from "lucide-react";
+import { useState } from "react";
 
-import { openCommandPalette } from "../../commandPaletteBus";
-import { useMoveThreadToProject } from "../../hooks/useMoveThreadToProject";
 import { useOrderWhileOpen } from "../../hooks/useOrderWhileOpen";
-import { useProjectPin } from "../../hooks/useProjectGroupUpdate";
-import { OwnerWindowContext } from "../../lib/ownerWindow";
+import { reportProjectFailure, useProjectPin } from "../../hooks/useProjectGroupUpdate";
 import { buildSidebarProjectPickerEntries } from "../../sidebarProjectGrouping";
-import { useProject } from "../../state/entities";
+import { readProject, useProject } from "../../state/entities";
+import { projectEnvironment } from "../../state/projects";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { environmentThreadShells } from "../../state/threads";
 import type { ThreadWorkspaceDialogRequest } from "../../state/threadWorkspace";
-import {
-  type CommandPaletteActionItem,
-  filterCommandPaletteGroups,
-  ITEM_ICON_CLASS,
-} from "../CommandPalette.logic";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { type CommandPaletteActionItem, filterCommandPaletteGroups } from "../CommandPalette.logic";
 import { CommandPaletteContent } from "../CommandPaletteContent";
 import { useEnvironmentLookups, useSortedProjectGroups } from "../CommandPaletteLookups";
 import { buildNewThreadInProjectItems } from "../CommandPaletteProjectItems";
 import { CommandPaletteResults } from "../CommandPaletteResults";
 import { isProjectPinShortcut } from "../ProjectPinButton";
 import { CommandDialog, CommandDialogPopup } from "../ui/command";
+import { toastManager } from "../ui/toast";
 
 /** The command palette's project list, for moving one thread. */
 export function ThreadProjectPicker(props: {
@@ -43,14 +40,39 @@ export function ThreadProjectPicker(props: {
   const current = useProject(currentRef);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const { environmentLabelById, projectEnvironmentLocationById } = useEnvironmentLookups();
-  const projectPin = useProjectPin();
-  const moveThread = useMoveThreadToProject();
-  // The palette opens in the main window only, so a thread pop-out cannot show its Add project steps.
-  const isPopout = use(OwnerWindowContext) !== null;
+  const { canPinProjectGroup, toggleProjectGroupPin } = useProjectPin();
+  const move = useAtomCommand(projectEnvironment.moveThreadWorkspace, { reportFailure: false });
   const [query, setQuery] = useState("");
   const [highlighted, setHighlighted] = useState<string | null>(null);
 
+  const moveTo = async (projectId: ProjectId | null) => {
+    const result = await move({
+      environmentId: thread.environmentId,
+      input: {
+        threadId: thread.threadId,
+        target: projectId === null ? { type: "scratch" } : { type: "project", projectId },
+      },
+    });
+    if (result._tag === "Failure") {
+      reportProjectFailure(gt`Could not change the workspace.`, result, m);
+      return;
+    }
+    toastManager.add({
+      type: "success",
+      title: gt`Thread moved`,
+      description:
+        projectId === null
+          ? gt`No project`
+          : readProject(scopeProjectRef(thread.environmentId, projectId))?.title,
+    });
+  };
+
   const groups = pickableProjectGroups(useSortedProjectGroups(environmentLabelById));
+  const projectGroupByTargetKey = new Map(
+    groups.flatMap((group) =>
+      group.memberProjects.map((project) => [`${project.environmentId}:${project.id}`, group]),
+    ),
+  );
   const projectItems = buildNewThreadInProjectItems({
     entries: buildSidebarProjectPickerEntries({
       // Every project on the thread's machine is its own destination, also when the sidebar groups some.
@@ -68,35 +90,29 @@ export function ThreadProjectPicker(props: {
     }),
     isScratch: (project) => project.isScratch === true,
     currentProjectKey: shell ? `${thread.environmentId}:${shell.projectId}` : null,
-    projectGroupByTargetKey: new Map(
-      groups.flatMap((group) =>
-        group.memberProjects.map((project) => [`${project.environmentId}:${project.id}`, group]),
-      ),
-    ),
+    projectGroupByTargetKey,
     locationByEnvironmentId: projectEnvironmentLocationById,
-    projectPin,
-    runProject: (project) => moveThread(thread, project.id),
-    noProject: current?.isScratch
-      ? null
-      : { title: gt`No project`, run: () => moveThread(thread, null) },
+    pin: (project) => {
+      const group = projectGroupByTargetKey.get(`${project.environmentId}:${project.id}`);
+      return group && canPinProjectGroup(group)
+        ? {
+            name: group.displayName,
+            pinned: group.pinned,
+            toggle: () => toggleProjectGroupPin(group),
+          }
+        : null;
+    },
+    runProject: (project) => moveTo(project.id),
+    noProject: current?.isScratch ? null : { title: gt`No project`, run: () => moveTo(null) },
   });
-  const addProjectItem: CommandPaletteActionItem = {
-    kind: "action",
-    value: "add-project",
-    searchTerms: ["add project"],
-    title: gt`Add project`,
-    icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
-    run: async () => openCommandPalette({ open: "add-project", moveThread: thread }),
-  };
   // Enter confirms a drop, so the project it landed on leads.
   const droppedOnFirst = (item: CommandPaletteActionItem) =>
     droppedOn !== undefined && item.value.endsWith(`:${droppedOn}`) ? 0 : 1;
-  const orderedItems = useOrderWhileOpen(
+  const items = useOrderWhileOpen(
     projectItems.toSorted((left, right) => droppedOnFirst(left) - droppedOnFirst(right)),
     (item) => item.value,
     true,
   );
-  const items = isPopout ? orderedItems : [...orderedItems, addProjectItem];
   const shownGroups = filterCommandPaletteGroups(
     {
       activeGroups: [{ value: "projects", label: gt`Projects`, items }],
@@ -122,7 +138,7 @@ export function ThreadProjectPicker(props: {
         <CommandPaletteContent
           aria-label={label}
           autoHighlight="always"
-          footerActionLabel={active?.value === addProjectItem.value ? gt`Select` : gt`Move`}
+          footerActionLabel={gt`Move`}
           footerTrailing={
             <span className="text-muted-foreground text-xs">
               <T>Files don't move</T>

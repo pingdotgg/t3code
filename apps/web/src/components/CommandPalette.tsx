@@ -108,7 +108,7 @@ import type { LegendListRef } from "@legendapp/list/react";
 import { useAtomValue } from "@effect/atom-react";
 import { useStore } from "zustand";
 
-import { useComposerDraftStore } from "../composerDraftStore";
+import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstraps";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
@@ -145,11 +145,6 @@ import { useStartTriage } from "../hooks/useStartTriage";
 import { pickTriageEnvironment } from "@t3tools/client-runtime/state/triage-target";
 import { useNewProject } from "../hooks/useNewProject";
 import { useSetEnvironmentPinned } from "../hooks/useEnvironmentPin";
-import {
-  latestProjectOpen,
-  useMoveThreadToProject,
-  useMoveThreadWorkspace,
-} from "../hooks/useMoveThreadToProject";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { reportProjectFailure, useProjectPin } from "../hooks/useProjectGroupUpdate";
 import {
@@ -159,7 +154,6 @@ import {
   usePrimaryEnvironmentId,
 } from "../state/environments";
 import {
-  readThreadShell,
   readVisibleThreadShells,
   useAnyEnvironmentHiding,
   useHiddenThreadKeys,
@@ -232,6 +226,7 @@ import {
   findHighlightedCommandPaletteItem,
   type CommandPaletteActionItem,
   type CommandPaletteOpenIntent,
+  type CommandPaletteProject,
   type CommandPaletteReturnContext,
   type CommandPaletteSubmenuItem,
   type CommandPaletteView,
@@ -321,6 +316,7 @@ import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
 const NEW_THREAD_IN_GROUP = "projects";
+const latestProjectOpen = new Map<DraftId | null, symbol>();
 
 /** The submenu an open intent starts in; its groups resolve while rendering. */
 function openIntentView(
@@ -552,7 +548,9 @@ function OpenCommandPaletteDialog(props: {
   }
   const clientSettings = useClientSettings(selectCommandPaletteClientSettings);
   const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
-  const moveWorkspace = useMoveThreadWorkspace();
+  const moveWorkspace = useAtomCommand(projectEnvironment.moveThreadWorkspace, {
+    reportFailure: false,
+  });
   const [workspaceFolderPending, setWorkspaceFolderPending] = useState(false);
   const [workspaceFolderError, setWorkspaceFolderError] = useState<string | null>(null);
   const workspaceFolderSubmitting = useRef(false);
@@ -700,18 +698,10 @@ function OpenCommandPaletteDialog(props: {
   const [addProjectDraftId] = useState(() =>
     props.openIntent?.kind === "add-project" ? (props.openIntent.draftId ?? null) : null,
   );
-  const [addProjectThread, setAddProjectThread] = useState(() =>
-    props.openIntent?.kind === "add-project" ? (props.openIntent.moveThread ?? null) : null,
-  );
-  const moveThreadToProject = useMoveThreadToProject();
   const captureProjectOpen = () => {
     const draftId = addProjectDraftId;
-    const target = addProjectThread === null ? draftId : scopedThreadKey(addProjectThread);
     const request = Symbol();
-    const view = viewGeneration.current;
-    const readThread = () => (addProjectThread === null ? null : readThreadShell(addProjectThread));
-    const thread = readThread();
-    latestProjectOpen.set(target, request);
+    latestProjectOpen.set(draftId, request);
     let draftProjectChanged = false;
     const assignment =
       draftId === null ? null : useComposerDraftStore.getState().getDraftSession(draftId);
@@ -728,23 +718,13 @@ function OpenCommandPaletteDialog(props: {
     return {
       pathname: router.latestLocation.pathname,
       claim: () => {
-        latestProjectOpen.set(target, request);
+        latestProjectOpen.set(draftId, request);
       },
-      isCurrent: () => {
-        if (draftProjectChanged || latestProjectOpen.get(target) !== request) return false;
-        if (addProjectThread === null) return true;
-        // Going back, or another client moving the thread, leaves it there when this add finishes.
-        const latest = readThread();
-        return (
-          viewGeneration.current === view &&
-          latest?.projectId === thread?.projectId &&
-          latest?.worktreePath === thread?.worktreePath
-        );
-      },
+      isCurrent: () => !draftProjectChanged && latestProjectOpen.get(draftId) === request,
       [Symbol.dispose]: () => {
         unsubscribe?.();
-        if (latestProjectOpen.get(target) === request) {
-          latestProjectOpen.delete(target);
+        if (latestProjectOpen.get(draftId) === request) {
+          latestProjectOpen.delete(draftId);
         }
       },
     };
@@ -772,13 +752,8 @@ function OpenCommandPaletteDialog(props: {
     projectRef: ScopedProjectRef,
     project: EnvironmentProject | null,
     projectOpen: ReturnType<typeof captureProjectOpen>,
-    title = project?.title,
   ): Promise<void> => {
     if (!projectOpen.isCurrent()) return;
-    if (addProjectThread !== null) {
-      await moveThreadToProject(addProjectThread, projectRef.projectId, title);
-      return;
-    }
     if (project !== null && (await moveDraftToAddedProject(project, projectOpen.pathname))) return;
     if (router.latestLocation.pathname === projectOpen.pathname) {
       await openProjectNewThread(projectRef);
@@ -791,7 +766,7 @@ function OpenCommandPaletteDialog(props: {
   ): Promise<void> => {
     // Project defaults read the synced record, but a lagging shell must not strand the draft.
     const project =
-      addProjectDraftId === null && addProjectThread === null
+      addProjectDraftId === null
         ? null
         : ((await waitForProject(projectRef, 3_000).catch(() => null)) ?? {
             ...created,
@@ -840,11 +815,21 @@ function OpenCommandPaletteDialog(props: {
       group,
     ]),
   );
-  const projectPin = useProjectPin();
+  const { canPinProjectGroup, toggleProjectGroupPin } = useProjectPin();
   // A row's target record can change when another machine's copy loads, so the kept
   // order follows the project group instead.
   const rowOrderKey = (prefix: string) => (item: CommandPaletteActionItem) =>
     projectGroupByTargetKey.get(item.value.slice(prefix.length + 1))?.projectKey ?? item.value;
+  const projectPin = (project: CommandPaletteProject) => {
+    const group = projectGroupByTargetKey.get(`${project.environmentId}:${project.id}`);
+    return group && canPinProjectGroup(group)
+      ? {
+          name: group.displayName,
+          pinned: group.pinned,
+          toggle: () => toggleProjectGroupPin(group),
+        }
+      : null;
+  };
 
   const compareAddProjectEnvironmentBaseOrder = (
     left: AddProjectEnvironmentOption,
@@ -860,12 +845,7 @@ function OpenCommandPaletteDialog(props: {
   };
   const addProjectEnvironmentOptions = (() => {
     const options = environments
-      .filter(
-        (environment) =>
-          canCreateProjectInEnvironment(environment.connection.phase) &&
-          (addProjectThread === null ||
-            environment.environmentId === addProjectThread.environmentId),
-      )
+      .filter((environment) => canCreateProjectInEnvironment(environment.connection.phase))
       .map((environment): AddProjectEnvironmentOption => {
         const isPrimary = environment.entry.target._tag === "PrimaryConnectionTarget";
         return {
@@ -1141,7 +1121,7 @@ function OpenCommandPaletteDialog(props: {
         projectGroupByTargetKey,
         locationByEnvironmentId: projectEnvironmentLocationById,
         runProject: openProjectFromSearch,
-        projectPin,
+        pin: projectPin,
       },
       messages,
     ),
@@ -1161,7 +1141,7 @@ function OpenCommandPaletteDialog(props: {
         : null,
       projectGroupByTargetKey,
       locationByEnvironmentId: projectEnvironmentLocationById,
-      projectPin,
+      pin: projectPin,
       runProject: async (project) => {
         await handleNewThread(scopeProjectRef(project.environmentId, project.id));
       },
@@ -1233,7 +1213,6 @@ function OpenCommandPaletteDialog(props: {
     setNewProjectFlow(null);
     if (viewStack.length <= 1) {
       setAddProjectEnvironmentId(null);
-      setAddProjectThread(null);
     } else if (newProjectFlow?.sourcesEnvironmentId) {
       setAddProjectEnvironmentId(newProjectFlow.sourcesEnvironmentId);
     }
@@ -2176,7 +2155,7 @@ function OpenCommandPaletteDialog(props: {
           ),
         )
       : null) ?? null;
-  if (currentProjectGroup && projectPin.canPinProjectGroup(currentProjectGroup)) {
+  if (currentProjectGroup && canPinProjectGroup(currentProjectGroup)) {
     actionItems.push({
       kind: "action",
       value: "action:project-pin",
@@ -2188,7 +2167,7 @@ function OpenCommandPaletteDialog(props: {
       ) : (
         <PinIcon className={ITEM_ICON_CLASS} />
       ),
-      run: async () => projectPin.toggleProjectGroupPin(currentProjectGroup),
+      run: async () => toggleProjectGroupPin(currentProjectGroup),
     });
   }
   const contextualProjectGroup = currentProjectGroup ?? projectGroups[0] ?? null;
@@ -2451,28 +2430,14 @@ function OpenCommandPaletteDialog(props: {
       cwd,
     );
     if (existing) {
-      // Choosing this project replaces an add that is still pending for the same thread.
-      using projectOpen = addProjectThread === null ? null : captureProjectOpen();
-      if (projectOpen !== null) onProjectOpen(projectOpen.claim);
       // Adding an archived project's folder again brings the project back.
       if (existing.archivedAt != null) {
-        const unarchived = updateProject({
+        void updateProject({
           environmentId: existing.environmentId,
           input: { projectId: existing.id, archived: false },
-        }).then((result) => {
-          reportProjectFailure(gt`Failed to unarchive project`, result, messages);
-          return result._tag === "Success";
-        });
-        if (projectOpen !== null && !(await unarchived)) return;
-      }
-      if (projectOpen !== null) {
-        closeProjectView();
-        await openSyncedProject(
-          scopeProjectRef(existing.environmentId, existing.id),
-          existing,
-          projectOpen,
+        }).then((result) =>
+          reportProjectFailure(gt`Failed to unarchive project`, result, messages),
         );
-        return;
       }
       if (await moveDraftToAddedProject(existing, router.latestLocation.pathname)) {
         closeProjectView();
@@ -2897,12 +2862,7 @@ function OpenCommandPaletteDialog(props: {
     const paletteAfterSync = useCommandPaletteStore.getState();
     if (paletteAfterSync.open || paletteAfterSync.session !== paletteAtStart.session) return;
     const navigationResult = await settlePromise(() =>
-      openSyncedProject(
-        projectRef,
-        project,
-        projectOpen,
-        project?.title ?? inferProjectTitleFromPath(destinationPath),
-      ),
+      openSyncedProject(projectRef, project, projectOpen),
     );
     if (navigationResult._tag === "Failure") {
       const error = squashAtomCommandFailure(navigationResult);
@@ -3477,9 +3437,7 @@ function OpenCommandPaletteDialog(props: {
     const paletteAtPick = useCommandPaletteStore.getState();
     const flowGeneration = cloneLookupGeneration.current;
     const folderSelectionIsStale = () =>
-      (addProjectCloneFlow?.step === "confirm" ||
-        workspaceFolder !== null ||
-        addProjectThread !== null) &&
+      (addProjectCloneFlow?.step === "confirm" || workspaceFolder !== null) &&
       (useCommandPaletteStore.getState() !== paletteAtPick ||
         cloneLookupGeneration.current !== flowGeneration);
 
@@ -3587,16 +3545,6 @@ function OpenCommandPaletteDialog(props: {
             pickedPath: selection.linuxPath,
             cloneDirectoryName: pinnedCloneDirectoryName,
             caseSensitive: true,
-          }),
-        );
-        return;
-      }
-      if (addProjectThread !== null && selection.environmentId !== addProjectThread.environmentId) {
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: gt`Failed to add project`,
-            description: gt`Choose a folder on the thread's machine.`,
           }),
         );
         return;
