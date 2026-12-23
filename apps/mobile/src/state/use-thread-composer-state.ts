@@ -94,7 +94,6 @@ import {
   insertComposerDraftContext,
   clearComposerDraft,
   clearComposerDraftContent,
-  composerDraftModelPick,
   composerContextImportsAtom,
   getComposerDraftSnapshot,
   isFreshSessionPending,
@@ -106,6 +105,7 @@ import {
   useComposerDraft,
   useComposerDraftSettings,
 } from "./use-composer-drafts";
+import { useDeliveredModelPick } from "./thread-model-selection";
 import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
@@ -341,8 +341,11 @@ export function useThreadComposerState(input: {
   const threadModelSelection = selectedThread
     ? resolveThreadModelSelection(serverConfig, selectedThread)
     : null;
-  const modelSelection =
-    composerDraftModelPick(selectedDraft, selectedThread?.modelSelection) ?? threadModelSelection;
+  // A queued edit has its own draft and model; the delivered pick belongs to the thread's.
+  const deliveredModelPick = useDeliveredModelPick(
+    composerDraftKey === selectedThreadKey ? selectedThreadKey : null,
+  );
+  const modelSelection = selectedDraft.modelSelection ?? deliveredModelPick ?? threadModelSelection;
   const pendingHandoff = resolvePendingHandoff(
     selectedThreadProjection?.projection,
     isModelSelectionUnavailable(serverConfig, modelSelection, selectedThread?.projectId ?? null)
@@ -693,7 +696,8 @@ export function useThreadComposerState(input: {
     }
     const serverConfig = selectedEnvironmentRuntime?.serverConfig;
     const modelSelection =
-      composerDraftModelPick(draft, thread.modelSelection) ??
+      draft.modelSelection ??
+      deliveredModelPick ??
       resolveThreadModelSelection(serverConfig, thread);
     const modelUnavailable =
       selectedEnvironmentRuntime?.connectionState === "connected" &&
@@ -956,6 +960,7 @@ export function useThreadComposerState(input: {
     clearComposerDraftContent(threadKey, {
       deferAttachmentCleanup: true,
       modelSelectionMessageId: messageId,
+      dropDeliveredModelSelection: deliveredModelPick === undefined,
     });
     if (freshContext) setFreshSessionPending(threadKey, false);
     enqueuePromise.then(

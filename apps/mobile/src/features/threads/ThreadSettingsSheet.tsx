@@ -88,12 +88,11 @@ import {
   setComposerDraftText,
   updateComposerDraftSettings,
   useComposerDraft,
-  composerDraftModelPick,
   useComposerDraftSettings,
 } from "../../state/use-composer-drafts";
 import { useQuietThreadStructure } from "../../state/use-thread-detail";
 import { activeComposerDraftKey, useQueuedRunEdit } from "../../state/queued-run-edit";
-import { selectThreadModel } from "../../state/thread-model-selection";
+import { selectThreadModel, useDeliveredModelPick } from "../../state/thread-model-selection";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
 import { providerWorkspaceSnapshotRefresh } from "../../state/provider-workspace-snapshot-refresh";
@@ -1301,6 +1300,7 @@ export function ExistingThreadSettingsRouteScreen({
   const draftSettings = useComposerDraftSettings(draftKey);
   const threadDraftSettings = useComposerDraftSettings(threadKey);
   const prompt = useComposerDraft(draftKey).text;
+  const deliveredModelPick = useDeliveredModelPick(draftKey === threadKey ? threadKey : null);
 
   if (!selectedThread) {
     return <View className="flex-1 bg-sheet" />;
@@ -1311,8 +1311,7 @@ export function ExistingThreadSettingsRouteScreen({
     selectedThreadCwd,
   );
   const modelSelection =
-    composerDraftModelPick(draftSettings, selectedThread.modelSelection) ??
-    selectedThread.modelSelection;
+    draftSettings.modelSelection ?? deliveredModelPick ?? selectedThread.modelSelection;
   const lockedProviderInstanceId = threadAllowsProviderSwitch({
     thread: selectedThread,
     projection: structure?.projection,

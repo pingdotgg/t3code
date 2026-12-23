@@ -24,7 +24,6 @@ import {
   MessageId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type EnvironmentId,
-  type ModelSelection,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -332,12 +331,10 @@ export const completeQueuedMessageDelivery = Effect.fn("ThreadOutbox.completeDel
   queuedMessage: QueuedThreadMessage,
   deliveryRevision: number,
   sequence?: number,
-  /** The model the thread was on when this message was sent to it. */
-  threadModelSelection?: ModelSelection,
 ) {
   const threadKey = scopedThreadKey(queuedMessage.environmentId, queuedMessage.threadId);
   clearThreadComposerError(threadKey, queuedMessage.messageId);
-  releaseDeliveredComposerDraftModelSelection(threadKey, queuedMessage, threadModelSelection);
+  releaseDeliveredComposerDraftModelSelection(threadKey, queuedMessage, sequence);
   yield* forgetCloudQueuedMessage(queuedMessage);
   // Editors can acquire entries during startTurn without bumping revisions; CAS alone would lose unsaved edits.
   if (isEditingQueuedMessage(queuedMessage.messageId)) return "edited" as const;
@@ -1081,7 +1078,6 @@ export function createThreadOutboxDelivery(): {
       persistedMessage,
       deliveryRevision,
       deliveredSequence(deliveryResult),
-      thread.modelSelection,
     );
     if (outcome !== "removed") return yield* retryDelivery;
     acknowledgedExistingThreadMessageIds.delete(persistedMessage.messageId);

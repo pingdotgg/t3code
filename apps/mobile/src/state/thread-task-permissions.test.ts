@@ -220,7 +220,7 @@ vi.mock("./use-composer-drafts", async () => {
     composerDraftsAtom: Atom.make({}),
     composerContextImportsAtom: Atom.make({}),
     getComposerDraftSnapshot: () => state.draft,
-    composerDraftModelPick: (draft: { modelSelection?: unknown }) => draft.modelSelection,
+    composerDraftDeliveredModelPickAtom: () => Atom.make(undefined),
     isFreshSessionPending: () => state.freshPending,
     setFreshSessionPending: state.setFreshPending,
     clearComposerDraftContent: state.clearDraft,

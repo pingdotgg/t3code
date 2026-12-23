@@ -11,17 +11,49 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 
+import { deliveredModelPickApplies } from "@t3tools/client-runtime/state/thread-workflows";
+import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
+
+import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { scopedThreadKey } from "../lib/scopedEntities";
 import * as Dialog from "../components/ui/Dialog";
 import { type M, msg } from "gt-react-native";
 import { appAtomRegistry } from "./atom-registry";
 import { activeComposerDraftKey, getQueuedRunEdit, isQueuedRunEditSaving } from "./queued-run-edit";
 import { readEnvironmentScope } from "./session";
-import { environmentThreadShells, threadEnvironment } from "./threads";
+import { environmentThreadDetails, environmentThreadShells, threadEnvironment } from "./threads";
 import {
+  composerDraftDeliveredModelPickAtom,
   releaseComposerDraftModelSelection,
   updateComposerDraftSettings,
 } from "./use-composer-drafts";
+
+const NO_DELIVERED_MODEL_PICK = Atom.make<ModelSelection | undefined>(undefined);
+const deliveredModelPickAtom = Atom.family((threadKey: string) =>
+  Atom.make((get) => {
+    const delivered = get(composerDraftDeliveredModelPickAtom(threadKey));
+    const ref = delivered ? parseScopedThreadKey(threadKey) : null;
+    return delivered &&
+      ref &&
+      deliveredModelPickApplies(delivered, {
+        sequence: get(environmentThreadDetails.sequenceAtom(ref)),
+        workflow: get(environmentThreadDetails.queueWorkflowAtom(ref)),
+      })
+      ? delivered.selection
+      : undefined;
+  }),
+);
+
+/**
+ * A pick already sent to this thread whose message still waits to start: the composer keeps
+ * showing and sending it, so a follow-up runs on the pick rather than the model it replaces.
+ */
+export function useDeliveredModelPick(threadKey: string | null): ModelSelection | undefined {
+  return useAtomValue(
+    threadKey === null ? NO_DELIVERED_MODEL_PICK : deliveredModelPickAtom(threadKey),
+  );
+}
 
 /** Sets an existing thread's pick on the thread, so any next turn runs on it. */
 export function selectThreadModel(

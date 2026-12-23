@@ -8,6 +8,7 @@ import {
   queuedRunMoves,
   threadCanSteer,
   threadSupportsProviderHandoff,
+  deliveredModelPickApplies,
 } from "./threadWorkflows.ts";
 
 const capabilities = (input?: {
@@ -519,5 +520,48 @@ describe("thread workflows", () => {
     expect(targets(2)).toEqual([b, undefined]);
     expect(targets(-1)).toEqual([]);
     expect(queuedRunMoves(queued.slice(0, 1), 0)).toEqual([]);
+  });
+});
+
+describe("deliveredModelPickApplies", () => {
+  const queued = (...messageIds: ReadonlyArray<string>) => ({
+    activeRun: null,
+    queuedRuns: messageIds.map((messageId) => ({ messageId })),
+  });
+  const pick = { messageId: "message-opus", sequence: 10 };
+
+  it("keeps a pick while its own message waits, whatever an earlier queued pick did to the thread", () => {
+    // Two queued switches: the earlier one starting leaves this one's message in the queue.
+    expect(
+      deliveredModelPickApplies(pick, {
+        sequence: 12,
+        workflow: queued("message-haiku", "message-opus"),
+      }),
+    ).toBe(true);
+    expect(
+      deliveredModelPickApplies(pick, { sequence: 15, workflow: queued("message-opus") }),
+    ).toBe(true);
+    expect(deliveredModelPickApplies(pick, { sequence: 20, workflow: queued() })).toBe(false);
+  });
+
+  it("drops a pick whose run already ran when a retried send is acknowledged late", () => {
+    // The first attempt reached the server; its replayed receipt arrives after the run finished.
+    expect(
+      deliveredModelPickApplies(pick, { sequence: 40, workflow: queued("message-later") }),
+    ).toBe(false);
+  });
+
+  it("keeps a pick until the thread has caught up with the send and while its run prepares", () => {
+    expect(deliveredModelPickApplies(pick, { sequence: 9, workflow: queued() })).toBe(true);
+    expect(deliveredModelPickApplies(pick, { sequence: 0, workflow: null })).toBe(true);
+    const active = (started: boolean) => ({
+      activeRun: {
+        userMessageId: "message-opus",
+        startedAt: started ? "2026-01-01T00:00:00Z" : null,
+      },
+      queuedRuns: [],
+    });
+    expect(deliveredModelPickApplies(pick, { sequence: 10, workflow: active(false) })).toBe(true);
+    expect(deliveredModelPickApplies(pick, { sequence: 11, workflow: active(true) })).toBe(false);
   });
 });

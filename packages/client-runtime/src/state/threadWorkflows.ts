@@ -318,3 +318,39 @@ export function canDetachThreadProviderSession(projection: Projection): boolean 
   const session = resolveThreadProviderSession(projection);
   return session !== null && session.status !== "stopped" && session.status !== "error";
 }
+
+/** A model pick the server holds: the message it was sent with, and the sequence of that send. */
+export interface DeliveredModelPick {
+  readonly messageId: string;
+  readonly sequence?: number;
+}
+
+/**
+ * Whether a delivered pick still stands in for the thread's model in the composer: only while
+ * the message it was sent with waits to start. Once that run has started, or is gone, the thread
+ * itself says which model applies, including one chosen since on another client. Other queued
+ * picks ahead of it change the thread's model without touching this one.
+ */
+export function deliveredModelPickApplies(
+  delivered: DeliveredModelPick,
+  thread: {
+    /** The last server sequence the workflow reflects. */
+    readonly sequence: number;
+    /** Null while the thread's runs are unknown. */
+    readonly workflow: {
+      readonly activeRun: { readonly userMessageId: string; readonly startedAt: unknown } | null;
+      readonly queuedRuns: ReadonlyArray<{ readonly messageId: string }>;
+    } | null;
+  },
+): boolean {
+  if (thread.workflow === null) return true;
+  // The send has not reached this client's copy of the thread yet.
+  if (delivered.sequence !== undefined && thread.sequence < delivered.sequence) return true;
+  const { activeRun, queuedRuns } = thread.workflow;
+  return (
+    queuedRuns.some((queued) => queued.messageId === delivered.messageId) ||
+    (activeRun !== null &&
+      activeRun.userMessageId === delivered.messageId &&
+      activeRun.startedAt === null)
+  );
+}

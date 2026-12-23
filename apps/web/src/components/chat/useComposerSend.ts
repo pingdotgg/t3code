@@ -94,7 +94,6 @@ import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
   type DraftThreadEnvMode,
-  markComposerDraftModelPickDelivered,
   useComposerDraftStore,
   DraftId,
 } from "../../composerDraftStore";
@@ -126,6 +125,7 @@ import {
   multipleModelSendBlock,
   referencedThreadContexts,
 } from "./composerSend.logic";
+import { releaseModelPickOnceStarted } from "./deliveredModelPick";
 import { useMultipleModelSend } from "./useMultipleModelSend";
 import type { SideChatMessage } from "./useSideChat";
 import {
@@ -1602,7 +1602,6 @@ export function useComposerSend(input: ComposerSendInput) {
       isServerThread && draftAtSend?.modelSelectionExplicit && draftAtSend.activeProvider
         ? draftAtSend.modelSelectionByProvider[draftAtSend.activeProvider]
         : undefined;
-    const threadModelAtSend = activeThread.modelSelection;
     clearComposerDraftContent(composerDraftTarget, { keepSavedUntil: messageSent.promise });
     writeToEditor("");
 
@@ -1785,7 +1784,18 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
-        if (sentModelPick) markComposerDraftModelPickDelivered(sentModelPick, threadModelAtSend);
+        if (sentModelPick) {
+          releaseModelPickOnceStarted(
+            scopeThreadRef(environmentId, threadIdForSend),
+            sentModelPick,
+            {
+              messageId: messageIdForSend,
+              ...(startResult.value.sequence === undefined
+                ? {}
+                : { sequence: startResult.value.sequence }),
+            },
+          );
+        }
         if (isSkillReloadCommand(trimmed)) {
           void refreshProviders({
             environmentId,
