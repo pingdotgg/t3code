@@ -46,18 +46,44 @@ export function retainThreadOverlaysForThread(threadKey: string | null): void {
 
 /** Even the same thread can open the dialog again from another window. */
 export function createThreadDialog(label: string) {
-  type Request = { readonly id: number; readonly threadRef: ScopedThreadRef };
+  type Request = {
+    readonly id: number;
+    readonly threadRef: ScopedThreadRef;
+    readonly retainedThreadRef?: ScopedThreadRef;
+  };
   const atom = Atom.make<Request | null>(null).pipe(Atom.keepAlive, Atom.withLabel(label));
   let id = 0;
+  let heldId: number | null = null;
+  let lastShown: ((threadKey: string) => boolean) | null = null;
+  const isRetained = (request: Request, shown: (threadKey: string) => boolean) =>
+    shown(scopedThreadKey(request.threadRef)) ||
+    (request.retainedThreadRef !== undefined && shown(scopedThreadKey(request.retainedThreadRef)));
   function open(threadRef: ScopedThreadRef) {
+    heldId = null;
     appAtomRegistry.set(atom, { id: ++id, threadRef });
   }
   function close(request: Request) {
-    if (appAtomRegistry.get(atom) === request) appAtomRegistry.set(atom, null);
+    if (appAtomRegistry.get(atom)?.id === request.id) {
+      heldId = null;
+      appAtomRegistry.set(atom, null);
+    }
+  }
+  function hold(request: Request, active: boolean) {
+    const current = appAtomRegistry.get(atom);
+    if (current?.id !== request.id) return;
+    heldId = active ? request.id : null;
+    if (!active && lastShown && !isRetained(current, lastShown)) close(current);
+  }
+  function retain(request: Request, retainedThreadRef: ScopedThreadRef) {
+    const current = appAtomRegistry.get(atom);
+    if (current?.id === request.id) {
+      appAtomRegistry.set(atom, { ...current, retainedThreadRef });
+    }
   }
   registerThreadOverlay((shown) => {
+    lastShown = shown;
     const request = appAtomRegistry.get(atom);
-    if (request && !shown(scopedThreadKey(request.threadRef))) close(request);
+    if (request && request.id !== heldId && !isRetained(request, shown)) close(request);
   });
-  return { atom, open, close };
+  return { atom, open, close, hold, retain };
 }

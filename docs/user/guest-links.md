@@ -8,7 +8,7 @@ Share a single thread with a teammate in their browser—no account required. Gu
 - Link the host to [T3 Connect](./remote-access.md) and keep it online while the guest uses the link.
 
 1. Open the thread's menu (or command palette / mobile long-press) and choose **Share with guest**.
-2. Choose **Can propose** (default — each message waits for you to send or dismiss) or **Can view** (watch live only).
+2. Choose **Can propose** (default — each message waits for you to send or dismiss) or **Can view** (watch live only). On web, you can also pick a linked machine under **Run on** to move the thread there before creating the link.
 3. Send the copied link to one person (works in one browser and expires after 24 hours).
 4. On a **Can propose** link, guest messages appear at the end of the thread (**Request** in the sidebar). Choose **Send** to run as a normal turn (in the thread's current permission mode—review text and files first) or **Dismiss**.
 

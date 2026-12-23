@@ -1,9 +1,12 @@
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
+import { AuthRelayReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 
+import { environmentIdsKey } from "~/state/environmentAtomList";
 import { environmentPresentations } from "~/state/presentation";
 import { serverEnvironment } from "~/state/server";
+import { environmentSession, sessionHasScope } from "~/state/session";
 
 /**
  * Whether this environment offers "Share with guest": the user may create links there, and its
@@ -20,3 +23,30 @@ export const canShareWithGuestAtom = Atom.family((environmentId: EnvironmentId) 
     );
   }).pipe(Atom.withLabel(`guest-share:available:${environmentId}`)),
 );
+
+/**
+ * Whether this client can make a guest link there right now: connected, sharing offered, and able
+ * to read the destination's T3 Connect link state. Unknown counts as no.
+ */
+export const canIssueGuestLink = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make(
+    (get) =>
+      get(environmentPresentations.connectionPhaseAtom(environmentId)) === "connected" &&
+      get(canShareWithGuestAtom(environmentId)) &&
+      sessionHasScope(get(environmentSession.sessionStateAtom(environmentId)), AuthRelayReadScope),
+  ).pipe(Atom.withLabel(`guest-share:issue:${environmentId}`)),
+);
+
+/**
+ * The machines "Run on" may move a shared thread to: those where the link can then be made. The
+ * move comes first, so a machine that would refuse the link is never offered.
+ */
+const guestLinkDestinationsAtom = Atom.family((idsKey: string) => {
+  const ids = idsKey === "" ? [] : (idsKey.split("\n") as EnvironmentId[]);
+  return Atom.make(
+    (get): ReadonlySet<EnvironmentId> => new Set(ids.filter((id) => get(canIssueGuestLink(id)))),
+  ).pipe(Atom.withLabel(`guest-share:destinations:${idsKey}`));
+});
+
+export const guestLinkDestinations = (environmentIds: ReadonlyArray<EnvironmentId>) =>
+  guestLinkDestinationsAtom(environmentIdsKey(environmentIds));
