@@ -1,5 +1,6 @@
 import type { Processor } from "unified";
-import { hasWindowsRoot, spacedLinkPaths } from "./markdownLinks.ts";
+import { hasWindowsRoot, mayHoldSpacedPath, spacedLinkPaths } from "./markdownLinks.ts";
+import { splitMarkdownBlocks } from "./markdownStreamBlocks.ts";
 
 // Parsers get these characters instead, which a destination can hold, so source offsets stay the
 // same. The parentheses are for Windows paths, whose `\(` a parser reads as an escape.
@@ -12,22 +13,34 @@ const STAND_INS: ReadonlyArray<readonly [character: string, standIn: string]> = 
 const HAS_STAND_IN =
   /[\u1680\uF0F1\uF0F2]|&#(?:x0*(?:1680|f0f[12])|0*(?:5760|6168[12]));|%E1%9A%80|%EF%83%B[12]/i;
 
+const PLAIN_STAND_INS = STAND_INS.slice(0, 1);
+const RESTORED = STAND_INS.flatMap(([character, standIn]) => [
+  [standIn, character] as const,
+  [encodeURIComponent(standIn), encodeURIComponent(character)] as const,
+]);
+
 const mask = (path: string) =>
-  (hasWindowsRoot(path) ? STAND_INS : STAND_INS.slice(0, 1)).reduce(
+  (hasWindowsRoot(path) ? STAND_INS : PLAIN_STAND_INS).reduce(
     (text, [character, standIn]) => text.replaceAll(character, standIn),
     path,
   );
 
 function replaceSpacedPaths(markdown: string, replace: (path: string) => string): string {
-  const paths = spacedLinkPaths(markdown);
-  if (paths.length === 0 || HAS_STAND_IN.test(markdown)) return markdown;
+  if (!mayHoldSpacedPath(markdown) || HAS_STAND_IN.test(markdown)) return markdown;
   let result = "";
   let cursor = 0;
-  for (const { hrefStart, hrefEnd } of paths) {
-    result += markdown.slice(cursor, hrefStart) + replace(markdown.slice(hrefStart, hrefEnd));
-    cursor = hrefEnd;
+  let from = 0;
+  // By block, which is how a client then lists the links, so it finds each scan done.
+  const blocks = markdown.includes("\n\n") ? splitMarkdownBlocks(markdown) : null;
+  for (const block of blocks ?? [markdown]) {
+    for (const { hrefStart, hrefEnd } of spacedLinkPaths(block)) {
+      const start = from + hrefStart;
+      result += markdown.slice(cursor, start) + replace(block.slice(hrefStart, hrefEnd));
+      cursor = from + hrefEnd;
+    }
+    from += block.length;
   }
-  return result + markdown.slice(cursor);
+  return cursor === 0 ? markdown : result + markdown.slice(cursor);
 }
 
 /**
@@ -37,13 +50,7 @@ function replaceSpacedPaths(markdown: string, replace: (path: string) => string)
 export const maskPathSpaces = (markdown: string) => replaceSpacedPaths(markdown, mask);
 
 export function unmaskPathSpaces(text: string): string {
-  return STAND_INS.reduce(
-    (result, [character, standIn]) =>
-      result
-        .replaceAll(standIn, character)
-        .replaceAll(encodeURIComponent(standIn), encodeURIComponent(character)),
-    text,
-  );
+  return RESTORED.reduce((result, [from, to]) => result.replaceAll(from, to), text);
 }
 
 /** Writes those destinations in angle brackets, for the native parsers, which take text. */

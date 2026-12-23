@@ -816,10 +816,10 @@ export function extractInlineCodeSpans(text: string): string[] {
   // An enclosing image is visited after the links in its label and replaces their ranges.
   const links: Array<[number, number]> = [];
   if (markdown.includes("](")) {
-    visitLinkTails(markdown, (_href, { end }, start) => {
+    for (const { destination, start } of scanLinks(text)) {
       while ((links.at(-1)?.[0] ?? -1) >= start) links.pop();
-      links.push([start, end]);
-    });
+      links.push([start, destination.end]);
+    }
   }
   let masked = "";
   let copied = 0;
@@ -1121,8 +1121,12 @@ const NOT_ONE_PATH = [
   /["`]|%(?![\da-f]{2})|[^\\]\\$/i,
 ];
 
+// What the rules below accept for most paths: plain words, and one dot, before the extension.
+const PLAIN_PATH = /^(?:[a-z]:)?(?:\/(?!bin\/)\w+(?: (?!www\.)\w+)*)+\.[a-z]\w*(?::\d+)?$/i;
+
 /** Whether text with spaces is clearly one local path, not prose, two paths or a command. */
 function isSpacedPath(path: string): boolean {
+  if (path.length < 256 && PLAIN_PATH.test(path)) return path.includes(" ");
   // No file system takes a longer path.
   if (
     path.length > 4096 ||
@@ -1333,24 +1337,27 @@ interface ScannedLink {
   readonly image: boolean;
   readonly destination: NonNullable<ReturnType<ReturnType<typeof markdownLinkDestinationScanner>>>;
 }
-// A client renders a message and lists its links from the same text, so both share one scan.
-let lastScan: { readonly text: string; readonly links: readonly ScannedLink[] } | undefined;
+// Clients read the links and then the code spans of the same text, so both share one scan.
+const recentScans: Array<{ readonly text: string; readonly links: readonly ScannedLink[] }> = [];
+let scans = 0;
 function scanLinks(text: string): readonly ScannedLink[] {
-  if (lastScan?.text === text) return lastScan.links;
+  for (const recent of recentScans) if (recent.text === text) return recent.links;
   const links: ScannedLink[] = [];
   visitLinkTails(normalizeLoneCarriageReturns(text), (href, destination, start, image) => {
     links.push({ href, destination, start, image });
   });
-  lastScan = { text, links };
+  recentScans[scans++ % 16] = { text, links };
   return links;
 }
 
 // Most messages have no space in a destination, except before a title, and need no scan.
 const MAY_HOLD_SPACED_PATH = /\]\([ \t]*(?!<)(?:[^\s()\\]|\\[()]?)*(?: (?!")|\()/;
 
+export const mayHoldSpacedPath = (text: string) => MAY_HOLD_SPACED_PATH.test(text);
+
 /** Where `text` has a link or image whose bare local path has spaces, which parsers read as text. */
 export function spacedLinkPaths(text: string) {
-  if (!MAY_HOLD_SPACED_PATH.test(text)) return [];
+  if (!mayHoldSpacedPath(text)) return [];
   return scanLinks(text).flatMap(({ destination }) => ("spaced" in destination ? destination : []));
 }
 

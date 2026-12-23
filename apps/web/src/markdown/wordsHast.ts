@@ -165,14 +165,23 @@ function renderToHtml(markdown: string, options: RenderOptions, fallback = markd
 
 const decode = (value: string) => (value.includes("&") ? decodeHTML(value) : value);
 
-function properties(source: string | undefined, inSvg: boolean): Element["properties"] {
+/** `positions` takes the `data-sourcepos` values: Words writes one on most elements. */
+function properties(
+  source: string | undefined,
+  inSvg: boolean,
+  positions: string[],
+): Element["properties"] {
   const result: Element["properties"] = {};
   if (!source) return result;
   for (const match of source.matchAll(ATTRIBUTE)) {
     const name = match[1]!;
+    const raw = match[2] ?? match[3] ?? match[4];
+    if (name.toLowerCase() === "data-sourcepos") {
+      positions.push(raw === undefined ? "" : decodeHTMLAttribute(raw));
+      continue;
+    }
     const info = find(inSvg ? svgSchema : htmlSchema, inSvg ? name : name.toLowerCase());
     if (Object.hasOwn(result, info.property)) continue;
-    const raw = match[2] ?? match[3] ?? match[4];
     if (raw === undefined) {
       result[info.property] = info.boolean || info.overloadedBoolean ? true : "";
       continue;
@@ -385,16 +394,16 @@ function tokenize(
       const at = link ? stack.indexOf(link) : -1;
       if (at > 0) stack.length = at;
     }
+    const positions: string[] = [];
     const element: Element = {
       type: "element",
       // SVG keeps its children's camelCase names; the svg element itself is `svg` in any case.
       tagName: inSvg && tagName !== "svg" ? match[2]! : tagName,
-      properties: properties(endBreak ? undefined : match[3], inSvg),
+      properties: properties(endBreak ? undefined : match[3], inSvg, positions),
       children: [],
     };
-    const sourcepos = element.properties.dataSourcepos;
-    if (typeof sourcepos === "string") {
-      delete element.properties.dataSourcepos;
+    const [sourcepos] = positions;
+    if (sourcepos !== undefined) {
       const [start, end] = sourcepos.split("-").map((byte) => offsetOf(Number(byte)));
       element.position = {
         start: { line: 1, column: start! + 1, offset: start! },
@@ -746,19 +755,38 @@ interface Walk {
   readonly breakHeadings: boolean;
 }
 
+// Runs of characters that take 2, 4 or 3 bytes; a lone surrogate also takes 3.
+const NON_ASCII_RUN =
+  /[\x80-\u07ff]+|(?:[\ud800-\udbff][\udc00-\udfff])+|[\u0800-\ud7ff\ue000-\uffff]+|[\ud800-\udfff]/g;
+
 /** UTF-16 offsets for the UTF-8 byte offsets in Words' `data-sourcepos`. */
 function utf16Offsets(source: string): (byte: number) => number {
-  if (!/[^\x00-\x7f]/.test(source)) return (byte) => byte;
-  // Masked paths bring ASCII messages here too, so this is a plain array filled in one pass.
-  const offsets = new Uint32Array(source.length * 3 + 1);
-  let end = 0;
-  for (let index = 0; index < source.length; index++) {
-    const code = source.codePointAt(index)!;
-    const bytes = code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
-    for (let byte = 0; byte < bytes; byte++) offsets[end++] = index;
-    if (code >= 0x10000) index++;
+  const runs: Array<{ byte: number; index: number; end: number; bytes: number; units: number }> =
+    [];
+  let shift = 0;
+  for (let match = NON_ASCII_RUN.exec(source); match; match = NON_ASCII_RUN.exec(source)) {
+    const { 0: run, index } = match;
+    const units = run.length > 1 && run.codePointAt(0)! > 0xffff ? 2 : 1;
+    const bytes = units === 2 ? 4 : run.charCodeAt(0) < 0x800 ? 2 : 3;
+    const byte = index + shift;
+    const end = byte + (run.length / units) * bytes;
+    runs.push({ byte, index, end, bytes, units });
+    shift = end - index - run.length;
   }
-  return (byte) => (byte < end ? offsets[byte] : undefined) ?? source.length;
+  if (runs.length === 0) return (byte) => byte;
+  return (byte) => {
+    let low = 0;
+    let high = runs.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (runs[middle]!.byte <= byte) low = middle + 1;
+      else high = middle;
+    }
+    const run = runs[low - 1];
+    if (!run) return byte;
+    const inside = Math.floor((Math.min(byte, run.end) - run.byte) / run.bytes) * run.units;
+    return Math.min(source.length, run.index + inside + Math.max(0, byte - run.end));
+  };
 }
 
 const sourceOf = (node: Element, source: string) =>
