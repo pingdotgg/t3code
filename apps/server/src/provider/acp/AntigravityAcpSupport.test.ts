@@ -43,15 +43,13 @@ function makeModelRuntime(
   failure?: EffectAcpErrors.AcpError,
 ) {
   const selections: string[] = [];
-  const setModel = Effect.fn("AntigravityAcpSupportTest.setModel")(function* (model: string) {
-    selections.push(model);
-    if (failure) return yield* failure;
-  });
   const setConfigOption = Effect.fn("AntigravityAcpSupportTest.setConfigOption")(function* (
     configId: string,
     value: string | boolean,
-    options?: { readonly allowUnlistedValue?: boolean },
+    options?: { readonly allowUnlistedValue?: boolean; readonly resendCurrentValue?: boolean },
   ) {
+    const current = configOptions.find((option) => option.id === configId)?.currentValue;
+    if (current === value && options?.resendCurrentValue !== true) return { configOptions };
     selections.push(
       `${configId}=${String(value)}${options?.allowUnlistedValue === true ? " (unlisted)" : ""}`,
     );
@@ -59,7 +57,7 @@ function makeModelRuntime(
     return { configOptions };
   });
   return {
-    runtime: { getConfigOptions: Effect.succeed(configOptions), setModel, setConfigOption },
+    runtime: { getConfigOptions: Effect.succeed(configOptions), setConfigOption },
     selections,
   };
 }
@@ -265,7 +263,7 @@ describe("applyAntigravityAcpModelSelection", () => {
       });
 
       expect(model).toBe("gemini-saved");
-      expect(selections).toEqual(["gemini-saved"]);
+      expect(selections).toEqual(["model=gemini-saved"]);
     }),
   );
 
@@ -295,7 +293,16 @@ describe("applyAntigravityAcpModelSelection", () => {
         mapError: (cause) => cause,
       });
       expect(model).toBe("gemini-saved");
-      expect(selections).toEqual(["gemini-saved"]);
+      expect(selections).toEqual(["model=gemini-saved"]);
+
+      const { runtime: advertised, selections: advertisedSelections } = makeModelRuntime();
+      yield* applyAntigravityAcpModelSelection({
+        runtime: advertised,
+        model: ANTIGRAVITY_DEFAULT_MODEL,
+        defaultModel: "gemini-default",
+        mapError: (cause) => cause,
+      });
+      expect(advertisedSelections).toEqual(["model=gemini-default"]);
 
       const { runtime: other, selections: otherSelections } = makeModelRuntime();
       const fallback = yield* applyAntigravityAcpModelSelection({
@@ -316,13 +323,16 @@ describe("applyAntigravityAcpModelSelection", () => {
         mapError: (cause) => cause,
       });
       expect(family).toBe("gemini-saved");
-      expect(legacySelections).toEqual(["gemini-saved"]);
+      expect(legacySelections).toEqual(["model=gemini-saved"]);
     }),
   );
 
   it.effect("lets the agent decide on a model the live session does not list", () =>
     Effect.gen(function* () {
-      const { runtime, selections } = makeModelRuntime();
+      // The agent reports an accepted model as current without adding it to the session's list.
+      const { runtime, selections } = makeModelRuntime([
+        { ...modelConfig, currentValue: "gemini-added-later" },
+      ]);
       const model = yield* applyAntigravityAcpModelSelection({
         runtime,
         model: "gemini-added-later",
@@ -366,7 +376,7 @@ describe("applyAntigravityAcpModelSelection", () => {
       });
 
       expect(model).toBe("gemini-saved");
-      expect(selections).toEqual(["gemini-saved"]);
+      expect(selections).toEqual(["model=gemini-saved"]);
     }),
   );
 
