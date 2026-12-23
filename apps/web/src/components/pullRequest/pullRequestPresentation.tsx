@@ -1,4 +1,5 @@
 import { Spinner } from "~/components/ui/spinner";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
   PullRequestActor,
   PullRequestCheck,
@@ -8,8 +9,7 @@ import type {
   PullRequestMergeability,
   PullRequestReviewDecision,
   PullRequestState,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import {
   CircleCheckIcon,
@@ -22,10 +22,10 @@ import {
   UserRoundIcon,
   UserRoundXIcon,
 } from "lucide-react";
-import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
+import { mSource, msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { Children, type CSSProperties, isValidElement, type ReactNode, useState } from "react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
@@ -130,7 +130,7 @@ export function resolvePullRequestState(
     readonly state: PullRequestState;
     readonly isDraft: boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): PullRequestStatePresentation {
   const key = input.state === "open" && input.isDraft ? "draft" : input.state;
   const presentation = PULL_REQUEST_STATE_PRESENTATION[key];
@@ -278,7 +278,7 @@ function isWorkflowApprovalCheck(check: Pick<PullRequestCheck, "status" | "url">
 
 export function pullRequestCheckStatusLabel(
   check: Pick<PullRequestCheck, "status" | "url">,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   return isWorkflowApprovalCheck(check)
     ? resolve(msg("Awaiting approval"))
@@ -318,7 +318,7 @@ const CHECKS_STATE_PRESENTATION = {
 
 export function pullRequestChecksStatePresentation(
   state: PullRequestChecksState,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const presentation = CHECKS_STATE_PRESENTATION[state];
   return { ...presentation, label: resolve(presentation.label) };
@@ -403,7 +403,7 @@ export function pullRequestReviewOutcomeRingClassName(
 
 export function pullRequestReviewOutcomeStaleLabel(
   outcome: PullRequestReviewOutcome,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   return resolve(REVIEW_OUTCOME_PRESENTATION[outcome].staleLabel);
 }
@@ -448,19 +448,28 @@ export function PullRequestReviewOutcomeAvatarBadge({
 
 export function pullRequestReviewOutcomeLabel(
   outcome: PullRequestReviewOutcome,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   return resolve(REVIEW_OUTCOME_PRESENTATION[outcome].label);
 }
 
 export function PullRequestReviewOutcomeBadge({
   outcome,
+  historical,
   className,
 }: {
   outcome: PullRequestReviewOutcome;
+  historical: boolean;
   className?: string;
 }) {
   const m = useMessages();
+  if (historical) {
+    return (
+      <Badge size="sm" variant="outline" className={className}>
+        {m(msg("Previously approved"))}
+      </Badge>
+    );
+  }
   const presentation = REVIEW_OUTCOME_PRESENTATION[outcome];
   return (
     <Badge size="sm" variant={presentation.badgeVariant} className={className}>
@@ -568,10 +577,12 @@ export function PullRequestActorLabel({
 }
 
 export function PullRequestDiffStat({
+  formatCount = formatDiffCount,
   additions,
   deletions,
   className,
 }: {
+  formatCount?: typeof formatDiffCount;
   additions: number;
   deletions: number;
   className?: string;
@@ -587,10 +598,10 @@ export function PullRequestDiffStat({
       className={cn("inline-flex items-baseline gap-1 tabular-nums", className)}
     >
       <span aria-hidden="true" className="text-diff-addition-foreground">
-        +{formatDiffCount(additions)}
+        +{formatCount(additions)}
       </span>
       <span aria-hidden="true" className="text-diff-deletion">
-        -{formatDiffCount(deletions)}
+        -{formatCount(deletions)}
       </span>
     </span>
   );
@@ -631,7 +642,7 @@ export function PullRequestMetaLine({
 /** The short label beside the checks icon; null when every check passed. */
 export function pullRequestChecksCountLabel(
   checks: ReadonlyArray<PullRequestCheck>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   const count = (statuses: ReadonlyArray<PullRequestCheckStatus>) =>
     checks.filter((check) => statuses.includes(check.status)).length;
@@ -676,7 +687,7 @@ export function pullRequestChecksCountLabel(
 
 export function summarizePullRequestChecks(
   checks: ReadonlyArray<PullRequestCheck>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (checks.length === 0) return resolve(msg("No checks reported"));
   const actionRequired = checks.filter((check) => check.status === "action-required");

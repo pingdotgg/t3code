@@ -13,8 +13,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Terminal from "effect/Terminal";
 import * as TestConsole from "effect/testing/TestConsole";
-import { Command } from "effect/cli";
-import { afterEach, vi } from "vite-plus/test";
+import * as Command from "effect/cli/Command";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
@@ -141,8 +140,6 @@ const answering = (text: string) =>
 it.layer(
   Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, FetchHttpClient.layer),
 )("t3 up", (it) => {
-  afterEach(() => vi.restoreAllMocks());
-
   it.effect.each<{
     readonly label: string;
     readonly installed: boolean;
@@ -267,50 +264,46 @@ it.layer(
         current: input.installed,
         ...input.status,
       };
-      vi.spyOn(BootService, "layer").mockReturnValue(
-        Layer.succeed(
-          BootService.BootService,
-          BootService.BootService.of({
-            status: Effect.succeed(status),
-            withStopped: (operation) => operation,
-            restart: Effect.sync(() => restarts++).pipe(
-              Effect.andThen(
-                input.restartFails === true
-                  ? Effect.fail(new BootService.BootServiceCommandError({ step: "restart" }))
-                  : Effect.succeed("restarted" as const),
-              ),
-            ),
-            install: () =>
-              status.otherBaseDir !== undefined
-                ? Effect.fail(
-                    new BootService.BootServiceOtherBaseDirError({
-                      installedBaseDir: status.otherBaseDir,
-                      baseDir,
-                    }),
-                  )
-                : input.installFails === true
-                  ? Effect.fail(
-                      new BootService.BootServicePrerequisiteError({ problem: "linger-disabled" }),
-                    )
-                  : Effect.sync(() => {
-                      installs++;
-                      return {
-                        program: ["t3"],
-                        baseDir,
-                        unitPath: status.unitPath,
-                        logPath: status.logPath,
-                      };
-                    }),
-            uninstall: Effect.succeed(false),
-          }),
+      const bootService = BootService.BootService.of({
+        status: Effect.succeed(status),
+        withStopped: (operation) => operation,
+        restart: Effect.sync(() => restarts++).pipe(
+          Effect.andThen(
+            input.restartFails === true
+              ? Effect.fail(new BootService.BootServiceCommandError({ step: "restart" }))
+              : Effect.succeed("restarted" as const),
+          ),
         ),
-      );
+        install: () =>
+          status.otherBaseDir !== undefined
+            ? Effect.fail(
+                new BootService.BootServiceOtherBaseDirError({
+                  installedBaseDir: status.otherBaseDir,
+                  baseDir,
+                }),
+              )
+            : input.installFails === true
+              ? Effect.fail(
+                  new BootService.BootServicePrerequisiteError({ problem: "linger-disabled" }),
+                )
+              : Effect.sync(() => {
+                  installs++;
+                  return {
+                    program: ["t3"],
+                    baseDir,
+                    unitPath: status.unitPath,
+                    logPath: status.logPath,
+                  };
+                }),
+        uninstall: Effect.succeed(false),
+      });
 
       if (input.answer !== undefined) yield* asTerminal;
       const run = input.reportStatus
         ? Command.runWith(statusCommand, { version: packageJson.version })
         : Command.runWith(upCommand, { version: packageJson.version });
       const { exit, lines } = yield* run(["--base-dir", baseDir, ...input.args]).pipe(
+        Effect.provideService(BootService.BootService, bootService),
         Effect.provideService(HostProcess.Environment, {}),
         input.answer === undefined
           ? (effect) => effect

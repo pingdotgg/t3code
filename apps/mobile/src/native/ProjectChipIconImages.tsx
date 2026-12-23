@@ -1,63 +1,67 @@
-import type { ProjectIconColor } from "@t3tools/contracts";
+import type { ProjectIconColor } from "@t3tools/contracts/project";
+import {
+  resolveSvgColorScheme,
+  type FaviconColorScheme,
+} from "@t3tools/shared/projectFaviconColorScheme";
+import * as Base64 from "effect/encoding/Base64";
+import * as Result from "effect/Result";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
-import { useRef, useSyncExternalStore } from "react";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import { Component, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { Platform, View } from "react-native";
-import Svg, { Rect, Text } from "react-native-svg";
+import Svg, { parse, Rect, SvgAst, Text, type JsxAST } from "react-native-svg";
+import { inlineStyles } from "react-native-svg/css";
 import { useResolveClassNames } from "uniwind";
 
-import { countGlyphs, projectIconColorClassNames, type ProjectIconGlyph } from "../lib/projectIcon";
+import { resolveSvgImageSize } from "../features/threads/markdownImageSize";
+import {
+  countGlyphs,
+  projectIconColorClassNames,
+  type ProjectChipIcon,
+  type ProjectIconGlyph,
+} from "../lib/projectIcon";
 
 const TILE_SIZE = 48;
 
+type TileSource =
+  | ProjectIconGlyph
+  | { readonly kind: "svg"; readonly uri: string; readonly scheme: FaviconColorScheme };
+type TileContent = ProjectIconGlyph | { readonly kind: "svg"; readonly ast: JsxAST };
+
 interface PendingTile {
-  readonly key: string;
-  readonly glyph: ProjectIconGlyph;
-  readonly promise: Promise<string>;
-  readonly resolve: (uri: string) => void;
-  readonly reject: () => void;
+  readonly key: number;
+  readonly content: TileContent;
+  readonly finish: (base64?: string) => void;
 }
 
-const tiles = new Map<string, PendingTile>();
+let nextTileKey = 0;
 let pendingTiles: ReadonlyArray<PendingTile> = [];
 const listeners = new Set<() => void>();
 
-export function projectGlyphKey(glyph: ProjectIconGlyph): string {
-  return JSON.stringify(
-    glyph.kind === "emoji" ? ["emoji", glyph.emoji] : ["monogram", glyph.text, glyph.color],
-  );
-}
-
-function decodeGlyphKey(key: string): ProjectIconGlyph {
-  const [kind, text, color] = JSON.parse(key) as [string, string, ProjectIconColor];
-  return kind === "emoji" ? { kind: "emoji", emoji: text } : { kind: "monogram", text, color };
-}
-
-function rasterize(key: string): Promise<string> {
-  const existing = tiles.get(key);
-  if (existing) return existing.promise;
-  let resolve!: (uri: string) => void;
-  let reject!: () => void;
-  const promise = new Promise<string>((done, fail) => {
-    resolve = done;
-    reject = fail;
+function rasterize(content: TileContent) {
+  return Effect.callback<string, ProjectIconRasterizeError>((resume) => {
+    const remove = () => {
+      pendingTiles = pendingTiles.filter((pending) => pending !== tile);
+      notify();
+    };
+    const tile: PendingTile = {
+      key: nextTileKey++,
+      content,
+      finish(base64) {
+        remove();
+        resume(
+          base64
+            ? Effect.succeed(`data:image/png;base64,${base64.replace(/\s/g, "")}`)
+            : Effect.fail(new ProjectIconRasterizeError({ cause: new Error("No image data") })),
+        );
+      },
+    };
+    pendingTiles = [...pendingTiles, tile];
+    queueMicrotask(notify);
+    return Effect.sync(remove);
   });
-  const tile = { key, glyph: decodeGlyphKey(key), promise, resolve, reject };
-  tiles.set(key, tile);
-  pendingTiles = [...pendingTiles, tile];
-  queueMicrotask(notify);
-  return promise;
-}
-
-function finish(tile: PendingTile, base64: string | undefined) {
-  if (base64) {
-    tile.resolve(`data:image/png;base64,${base64.replace(/\s/g, "")}`);
-  } else {
-    tile.reject();
-  }
-  pendingTiles = pendingTiles.filter((pending) => pending !== tile);
-  notify();
 }
 
 function notify() {
@@ -69,37 +73,88 @@ function subscribe(listener: () => void) {
   return () => listeners.delete(listener);
 }
 
-class ProjectGlyphRasterizeError extends Schema.TaggedError<ProjectGlyphRasterizeError>()(
-  "ProjectGlyphRasterizeError",
-  { key: Schema.String, cause: Schema.Defect() },
-) {
-  override get message(): string {
-    return `Could not rasterize the project glyph ${this.key}.`;
+class ProjectIconRasterizeError extends Schema.TaggedError<ProjectIconRasterizeError>()(
+  "ProjectIconRasterizeError",
+  { cause: Schema.Defect() },
+) {}
+
+const SVG_DATA_URL_PREFIX = "data:image/svg+xml;base64,";
+
+function svgTile(uri: string, scheme: FaviconColorScheme): TileContent {
+  const xml = Result.getOrThrow(Base64.decodeString(uri.slice(SVG_DATA_URL_PREFIX.length)));
+  const ast = parse(resolveSvgColorScheme(xml, scheme), inlineStyles);
+  if (!ast) throw new Error("SVG has no root element");
+  // The tile overrides width and height. Keep the drawing's coordinate system when it has no viewBox.
+  if (!ast.props.viewBox) {
+    const { style } = ast.props;
+    const size = resolveSvgImageSize(
+      typeof style === "object" ? { ...style, ...ast.props } : ast.props,
+    );
+    if (size) ast.props.viewBox = `0 0 ${size.width} ${size.height}`;
   }
+  return { kind: "svg", ast };
 }
 
-export const projectGlyphImageAtom = Atom.family((key: string) =>
+// Keep a bitmap across short scrolls, without retaining every project's SVG and PNG for the session.
+const tileImageAtom = Atom.family((source: TileSource) =>
   Atom.make(
-    Effect.tryPromise({
-      try: () => rasterize(key),
-      catch: (cause) => new ProjectGlyphRasterizeError({ key, cause }),
-    }),
-  ).pipe(Atom.keepAlive, Atom.withLabel(`mobile-project-glyph-image:${key}`)),
+    Effect.try({
+      try: () => (source.kind === "svg" ? svgTile(source.uri, source.scheme) : source),
+      catch: (cause) => new ProjectIconRasterizeError({ cause }),
+    }).pipe(Effect.flatMap(rasterize)),
+  ).pipe(Atom.setIdleTTL(60_000), Atom.withLabel("mobile-project-chip-image")),
 );
+
+export function readProjectChipImage(
+  read: <A>(atom: Atom.Atom<A>) => A,
+  icon: ProjectChipIcon,
+  scheme: FaviconColorScheme,
+): string | null {
+  if (icon.kind === "favicon" && !icon.uri.startsWith(SVG_DATA_URL_PREFIX)) return icon.uri;
+  const image = tileImageAtom(
+    icon.kind === "favicon" ? { kind: "svg", uri: icon.uri, scheme } : icon,
+  );
+  return AsyncResult.getOrElse(read(image), () => null);
+}
 
 export function ProjectChipIconRasterizer() {
   const pending = useSyncExternalStore(subscribe, () => pendingTiles);
-  return pending.map((tile) => <GlyphCapture key={tile.key} tile={tile} />);
+  return pending.map((tile) => (
+    <TileErrorBoundary key={tile.key} onError={tile.finish}>
+      <GlyphCapture tile={tile} />
+    </TileErrorBoundary>
+  ));
+}
+
+// react-native-svg throws while rendering some malformed attributes in a favicon (a numeric
+// `viewBox` or `points`). Fail that tile instead of the screen that shows the chip.
+class TileErrorBoundary extends Component<
+  { readonly children: ReactNode; readonly onError: () => void },
+  { readonly failed: boolean }
+> {
+  override state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  override componentDidCatch() {
+    this.props.onError();
+  }
+
+  override render() {
+    return this.state.failed ? null : this.props.children;
+  }
 }
 
 function captureTile(svg: Svg, tile: PendingTile) {
   try {
     svg.toDataURL(
-      (base64?: string) => finish(tile, base64),
+      tile.finish,
       Platform.OS === "ios" ? { width: TILE_SIZE, height: TILE_SIZE } : undefined,
     );
   } catch {
-    finish(tile, undefined);
+    tile.finish();
   }
 }
 
@@ -115,21 +170,27 @@ function GlyphCapture(props: { readonly tile: PendingTile }) {
       pointerEvents="none"
       style={{ position: "absolute", left: -TILE_SIZE * 4, top: 0, opacity: 0 }}
     >
-      <Svg ref={capture} width={TILE_SIZE} height={TILE_SIZE}>
-        {props.tile.glyph.kind === "emoji" ? (
-          <Text
-            x={TILE_SIZE / 2}
-            y={TILE_SIZE * 0.8}
-            textAnchor="middle"
-            fontSize={TILE_SIZE * 0.8}
-          >
-            {props.tile.glyph.emoji}
-          </Text>
-        ) : (
-          <MonogramTile text={props.tile.glyph.text} color={props.tile.glyph.color} />
-        )}
-      </Svg>
+      {props.tile.content.kind === "svg" ? (
+        <SvgAst
+          ast={props.tile.content.ast}
+          override={{ ref: capture, width: TILE_SIZE, height: TILE_SIZE }}
+        />
+      ) : (
+        <Svg ref={capture} width={TILE_SIZE} height={TILE_SIZE}>
+          <GlyphTile glyph={props.tile.content} />
+        </Svg>
+      )}
     </View>
+  );
+}
+
+function GlyphTile(props: { readonly glyph: ProjectIconGlyph }) {
+  return props.glyph.kind === "emoji" ? (
+    <Text x={TILE_SIZE / 2} y={TILE_SIZE * 0.8} textAnchor="middle" fontSize={TILE_SIZE * 0.8}>
+      {props.glyph.emoji}
+    </Text>
+  ) : (
+    <MonogramTile text={props.glyph.text} color={props.glyph.color} />
   );
 }
 

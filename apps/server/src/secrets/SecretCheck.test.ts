@@ -1,15 +1,11 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  SecretProviderId,
-  SecretProviderKind,
-  type SecretReference,
-  SettingsSecretValue,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SecretProviderId, type SecretReference } from "@t3tools/contracts/secretReference";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { SecretProviderKind } from "@t3tools/contracts/settings";
+import { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
 import type { AnyProviderDriver, ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
@@ -17,7 +13,8 @@ import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretReso
 import { defineSecretProviderDriver } from "@t3tools/secret-provider-core/server/driver";
 import { defineSecretProvider } from "@t3tools/secret-provider-core/shared/definition";
 import * as Effect from "effect/Effect";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
@@ -54,21 +51,15 @@ const providerSnapshot = (instanceId: ProviderInstanceId): ServerProvider => ({
 });
 
 /**
- * A server whose `dependent` instance reads `dependentReads` and `unrelated` reads `other`, all
- * through the real resolver, instance registry and provider registry. `vault` answers each read of
- * a reference with the next queued value, repeating the last one, after `beforeRead`.
+ * A server whose `dependent` instance reads `wanted` and `unrelated` reads `other`, all through
+ * the real resolver, instance registry and provider registry. `vault` answers each read of a
+ * reference with the next queued value, repeating the last one.
  */
 const setup = Effect.fn("SecretCheckTest.setup")(function* (
   vault: Map<string, Array<string | undefined>>,
-  dependentReads: ReadonlyArray<SecretReference> = [wanted],
-  options: {
-    readonly dependentConfig?: unknown;
-    readonly beforeRead?: (reference: string) => Effect.Effect<void>;
-  } = {},
 ) {
   const reads: Array<string> = [];
   const created: Array<{ instanceId: ProviderInstanceId; secrets: ReadonlyArray<unknown> }> = [];
-  const createdConfigs: Array<unknown> = [];
   const refreshed: Array<ProviderInstanceId> = [];
 
   const secretDriver = defineSecretProviderDriver({
@@ -83,15 +74,11 @@ const setup = Effect.fn("SecretCheckTest.setup")(function* (
     }),
     read: (_config, references) =>
       Effect.forEach(references, (reference) =>
-        (options.beforeRead?.(reference) ?? Effect.void).pipe(
-          Effect.andThen(
-            Effect.sync(() => {
-              reads.push(reference);
-              const answers = vault.get(reference) ?? [];
-              return answers.length > 1 ? answers.shift() : answers[0];
-            }),
-          ),
-        ),
+        Effect.sync(() => {
+          reads.push(reference);
+          const answers = vault.get(reference) ?? [];
+          return answers.length > 1 ? answers.shift() : answers[0];
+        }),
       ),
   });
 
@@ -110,7 +97,6 @@ const setup = Effect.fn("SecretCheckTest.setup")(function* (
           instanceId: input.instanceId,
           secrets: input.environment.map((variable) => variable.value),
         });
-        createdConfigs.push(input.config);
         const snapshot = providerSnapshot(input.instanceId);
         return {
           instanceId: input.instanceId,
@@ -139,14 +125,10 @@ const setup = Effect.fn("SecretCheckTest.setup")(function* (
         } satisfies ProviderInstance;
       }),
   };
-  const instanceConfig = (secrets: ReadonlyArray<SecretReference>, config: unknown = {}) => ({
+  const instanceConfig = (secret: SecretReference) => ({
     driver: driverKind,
-    config,
-    environment: secrets.map((secret, index) => ({
-      name: `API_KEY_${index}`,
-      value: secret,
-      sensitive: true,
-    })),
+    config: {},
+    environment: [{ name: "API_KEY", value: secret, sensitive: true }],
   });
 
   const resolverContext = yield* Layer.build(
@@ -160,8 +142,8 @@ const setup = Effect.fn("SecretCheckTest.setup")(function* (
   const { registry, mutator } = yield* ProviderInstanceRegistry.makeProviderInstanceRegistry({
     drivers: [driver],
     configMap: {
-      [dependent]: instanceConfig(dependentReads, options.dependentConfig),
-      [unrelated]: instanceConfig([other]),
+      [dependent]: instanceConfig(wanted),
+      [unrelated]: instanceConfig(other),
     },
   }).pipe(Effect.provide(resolverContext));
   // Secrets are read after startup, so wait for the change that applies them.
@@ -181,8 +163,7 @@ const setup = Effect.fn("SecretCheckTest.setup")(function* (
     ),
   );
   const secretCheck = yield* SecretCheck.SecretCheck.pipe(Effect.provide(services));
-  const resolver = yield* SecretResolver.SecretResolver.pipe(Effect.provide(resolverContext));
-  return { secretCheck, registry, mutator, resolver, reads, created, createdConfigs, refreshed };
+  return { secretCheck, registry, reads, created, refreshed };
 });
 
 const layerTest = Layer.mergeAll(

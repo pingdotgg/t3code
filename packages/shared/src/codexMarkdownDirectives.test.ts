@@ -41,6 +41,12 @@ function parseOrdinaryMarkdown(markdown: string): TestNode {
 }
 
 describe("remarkCodexDirectives", () => {
+  it("still renders directives when the file carries no source", () => {
+    const processor = unified().use(remarkParse).use(remarkCodexDirectives);
+    const tree = processor.runSync(processor.parse(FILE_CITATION)) as TestNode;
+    expect(tree.children?.[0]?.children?.[0]).toMatchObject({ type: "link" });
+  });
+
   it("resolves a sandbox drive citation written with backslashes", () => {
     const source = String.raw`:codex-file-citation{path="sandbox:C:\Users\test\report.md" line_range_start="7"}`;
     const link = parse(source).children?.[0]?.children?.[0];
@@ -48,6 +54,25 @@ describe("remarkCodexDirectives", () => {
       "C:\\Users\\test\\report.md:7",
     );
   });
+
+  it.each([
+    ["sandbox:C:%5CUsers%5Creport.md", "C:\\Users\\report.md:7", "report.md"],
+    ["sandbox:/C:%5CUsers%5Creport.md", "C:\\Users\\report.md:7", "report.md"],
+    ["sandbox:C:%2FUsers%2Freport.md", "C:/Users/report.md:7", "report.md"],
+    ["sandbox:C:\\src\\C#\\report#1.md", "C:\\src\\C#\\report#1.md:7", "report#1.md"],
+    ["sandbox:/tmp/a?b.md", "/tmp/a?b.md:7", "a?b.md"],
+    ["C:\\Users\\my%20report.md", "C:\\Users\\my%20report.md:7", "my%20report.md"],
+  ])(
+    "preserves the file target when rendering and copying a citation to %s",
+    (path, target, label) => {
+      const source = `:codex-file-citation{path="${path}" line_range_start="7"}`;
+      for (const markdown of [source, renderCodexInlineDirectivesAsMarkdown(source)]) {
+        const link = parse(markdown).children?.[0]?.children?.[0];
+        expect(resolveMarkdownFileLinkTarget(link?.url, "C:\\work")).toBe(target);
+        expect(link?.children).toMatchObject([{ type: "text", value: label }]);
+      }
+    },
+  );
 
   it("renders a file citation as a link without changing its source position", () => {
     const markdown = `Created ${FILE_CITATION}.`;
