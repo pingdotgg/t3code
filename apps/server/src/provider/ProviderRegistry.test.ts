@@ -13,6 +13,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
@@ -3500,6 +3501,29 @@ it.layer(
         assert.strictEqual(status.status, "ready");
       }),
     );
+
+    it.effect("keeps the CLI's own explanation when the version check fails (#22873)", () => {
+      const explanation = "Error: claude native binary not installed.";
+      const logged: Array<unknown> = [];
+      const logger = Logger.make(({ message }) => {
+        logged.push(message);
+      });
+      return Effect.gen(function* () {
+        const status = yield* checkClaudeProviderStatus(
+          defaultClaudeSettings,
+          claudeCapabilities(),
+        );
+        assert.strictEqual(status.status, "error");
+        assert.include(JSON.stringify({ card: status.message, logged }), explanation);
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            Logger.layer([logger], { mergeWithExisting: false }),
+            layerMockSpawner(() => ({ stdout: "", stderr: `${explanation}\n`, code: 1 })),
+          ),
+        ),
+      );
+    });
 
     it.effect("adds models Claude Code reports that the catalog does not know", () =>
       Effect.gen(function* () {
