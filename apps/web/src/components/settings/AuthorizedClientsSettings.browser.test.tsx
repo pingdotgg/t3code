@@ -73,7 +73,7 @@ const renderHeader = (environmentId: EnvironmentId) =>
       <AuthorizedClientsHeaderAction
         environmentId={environmentId}
         onPairingLinkCreated={() => {}}
-        clientSessions={null}
+        canRevokeOthers
         isRevokingOtherClients={false}
         onRevokeOtherClients={() => {}}
         delegatableScopes={[]}
@@ -109,7 +109,7 @@ describe("AuthorizedClientsHeaderAction", () => {
         <AuthorizedClientsHeaderAction
           environmentId={localId}
           onPairingLinkCreated={() => {}}
-          clientSessions={null}
+          canRevokeOthers
           isRevokingOtherClients={false}
           onRevokeOtherClients={() => {}}
           delegatableScopes={[...AuthStandardClientScopes]}
@@ -140,6 +140,7 @@ describe("PairingClientsList", () => {
 
   const list = (options: { endpointUrl: string | null; shareOpen: boolean }) => (
     <PairingClientsList
+      environmentId={localId}
       servedByEnvironment={false}
       endpointUrl={options.endpointUrl}
       endpoints={[]}

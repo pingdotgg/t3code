@@ -26,6 +26,15 @@ const SETTINGS_SEARCH_TERMS = {
     msg("link machine", { $context: "settings search keyword" }),
     "tailscale",
   ],
+  SettingsAccess: [
+    msg("pair", { $context: "settings search keyword" }),
+    msg("pairing link", { $context: "settings search keyword" }),
+    msg("QR code", { $context: "settings search keyword" }),
+    msg("authorized clients", { $context: "settings search keyword" }),
+    msg("devices", { $context: "settings search keyword" }),
+    msg("revoke", { $context: "settings search keyword" }),
+    msg("permissions", { $context: "settings search keyword" }),
+  ],
   SettingsNotifications: [
     msg("push", { $context: "settings search keyword" }),
     msg("alerts", { $context: "settings search keyword" }),

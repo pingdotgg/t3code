@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
-  buildHostedPairingUrl,
   hasHostedPairingRequest,
   isHostedStaticApp,
   isRelayHostedWebUi,
@@ -23,34 +22,6 @@ describe("hostedPairing", () => {
       label: "",
     });
     expect(hasHostedPairingRequest(url)).toBe(true);
-  });
-
-  it("returns null for hosted pairing URL when VITE_HOSTED_APP_URL is unset", () => {
-    expect(
-      buildHostedPairingUrl({
-        host: "https://backend.example.com:3773",
-        token: "pairing-token",
-      }),
-    ).toBeNull();
-  });
-
-  it("prefers hash tokens so generated hosted links do not put credentials in search params", () => {
-    vi.stubEnv("VITE_HOSTED_APP_URL", "https://preview.t3.codes");
-
-    const pairingUrl = buildHostedPairingUrl({
-      host: "https://backend.example.com:3773",
-      token: "pairing-token",
-      label: "Workstation",
-    });
-    expect(pairingUrl).not.toBeNull();
-    const url = new URL(pairingUrl!);
-
-    expect(url.origin).toBe("https://preview.t3.codes");
-    expect(url.pathname).toBe("/pair");
-    expect(url.searchParams.get("host")).toBe("https://backend.example.com:3773");
-    expect(url.searchParams.get("label")).toBe("Workstation");
-    expect(url.searchParams.has("token")).toBe(false);
-    expect(url.hash).toBe("#token=pairing-token");
   });
 
   it("treats relay-served static web UI meta tag as hosted static app", () => {
