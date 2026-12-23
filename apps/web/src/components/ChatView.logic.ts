@@ -1,3 +1,4 @@
+import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
@@ -598,6 +599,9 @@ export function getAntigravitySendBlockReason(
   resolve: MessageResolver = m,
 ): string | null {
   if (provider?.driver !== "antigravity") return null;
+  if (isProviderCheckPending(provider)) {
+    return resolve(msg("Checking {name}.", { name: "Antigravity" }));
+  }
   if (!provider.installed) {
     return resolve(msg("Install Antigravity in provider settings before sending."));
   }
