@@ -425,7 +425,7 @@ final class ComposerTextView: UITextView {
     super.setMarkedText(markedText, selectedRange: selectedRange)
   }
 
-  private var inlinePredictionRange: NSRange? {
+  fileprivate var inlinePredictionRange: NSRange? {
     guard isShowingInlinePrediction, let marked = markedTextRange else { return nil }
     return NSRange(
       location: offset(from: beginningOfDocument, to: marked.start),
@@ -469,6 +469,9 @@ final class ComposerTextView: UITextView {
       } else {
         offset += attributeRange.length
       }
+    }
+    if let prediction = inlinePredictionRange, prediction.location < bounded {
+      offset -= min(bounded, NSMaxRange(prediction)) - prediction.location
     }
     return offset
   }
@@ -978,16 +981,19 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   private func renderedTokensWithOffsets() -> [ChipToken] {
     var result: [ChipToken] = []
     var offset = 0
+    let prediction = textView.inlinePredictionRange
     let storage = textView.textStorage
     storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) {
       value, range, _ in
       if let attachment = value as? ComposerTextAttachment {
         let chip = attachment.token.chip
         let length = (chip.source as NSString).length
+        let predicted = prediction.map { $0.location < range.location ? $0.length : 0 } ?? 0
+        let start = offset - predicted
         result.append(
           ChipToken(
             chip: ComposerChip(
-              source: chip.source, start: Double(offset), end: Double(offset + length),
+              source: chip.source, start: Double(start), end: Double(start + length),
               label: chip.label, detail: chip.detail, systemImage: chip.systemImage,
               iconAsset: chip.iconAsset, tintsIcon: chip.tintsIcon, color: chip.color)))
         offset += length

@@ -523,6 +523,9 @@ private final class ComposerTextView: UITextView {
         sourceOffset += attributeRange.length
       }
     }
+    if let prediction = inlinePredictionRange, prediction.location < boundedOffset {
+      sourceOffset -= min(boundedOffset, NSMaxRange(prediction)) - prediction.location
+    }
     return sourceOffset
   }
 
