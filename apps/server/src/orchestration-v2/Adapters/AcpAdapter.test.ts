@@ -4061,8 +4061,17 @@ describe("AcpAdapter", () => {
     "closes a pending %s once when the agent withdraws it mid-turn",
     (kind) =>
       Effect.gen(function* () {
+        const callbackRunning = yield* Deferred.make<void>();
+        const releaseCallback = yield* Deferred.make<void>();
         const acp = yield* openAcpHarness({
           runtimeMode: "approval-required",
+          flavor: {
+            onUrlElicitation: () =>
+              Deferred.succeed(callbackRunning, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseCallback)),
+                Effect.as(true),
+              ),
+          },
           runtime: { onPrompt: () => Effect.never },
         });
         const t1 = yield* acp.thread.startTurn("go");
@@ -4082,6 +4091,18 @@ describe("AcpAdapter", () => {
               })
         ).pipe(Effect.forkScoped);
         const request = yield* t1.awaitRequest((r) => r.status === "pending");
+        // Withdrawing must not wait for another callback, such as a runtime replacement.
+        const callback = yield* acp
+          .controller()
+          .requestElicitation({
+            sessionId: SESSION_ID,
+            mode: "url",
+            message: "Sign in",
+            url: "https://example.test/login",
+            elicitationId: "busy-callback",
+          })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(callbackRunning);
         yield* Fiber.interrupt(withdrawn);
         yield* acp.harness.awaitEventOf(
           "turn_item.updated",
@@ -4099,6 +4120,8 @@ describe("AcpAdapter", () => {
           )
           .pipe(Effect.exit);
         assert.isTrue(Exit.isFailure(lateClick));
+        yield* Deferred.succeed(releaseCallback, undefined);
+        yield* Fiber.join(callback);
         yield* t1.interrupt();
         yield* t1.awaitTerminal();
         const closings = acp.harness

@@ -8288,30 +8288,29 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         });
 
         // The agent can withdraw a request while its turn runs on; its card must close with it.
-        const cancelRuntimeRequestOnInterrupt =
-          (generation: number, transportRequestId: string) =>
-          <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-            effect.pipe(
-              Effect.onInterrupt(() =>
-                runRuntimeCallbackAtGeneration(
-                  generation,
-                  Effect.gen(function* () {
-                    const request = [...(yield* Ref.get(pendingRuntimeRequests)).values()].find(
-                      (pending) =>
-                        pending.generation === generation &&
-                        pending.transportRequestId === transportRequestId,
-                    );
-                    if (request === undefined) return;
-                    yield* Ref.update(pendingRuntimeRequests, (current) => {
-                      const updated = new Map(current);
-                      updated.delete(String(request.requestId));
-                      return updated;
-                    });
-                    yield* cancelRuntimeRequest(request, yield* DateTime.now);
-                  }),
-                ),
-              ),
-            );
+        // Takes no callback permit: a runtime replacement holds it while closing this handler's
+        // scope, and a late answer could settle the request during the wait.
+        const cancelRuntimeRequestOnInterrupt = (generation: number, transportRequestId: string) =>
+          Effect.onInterrupt(
+            Effect.fnUntraced(function* () {
+              if ((yield* Ref.get(runtimeCallbackGeneration)) !== generation) return;
+              const now = yield* DateTime.now;
+              const withdrawn = yield* Ref.modify(pendingRuntimeRequests, (current) => {
+                const updated = new Map(current);
+                for (const [requestId, request] of current) {
+                  if (
+                    request.generation === generation &&
+                    request.transportRequestId === transportRequestId
+                  ) {
+                    updated.delete(requestId);
+                    return [request, updated] as const;
+                  }
+                }
+                return [undefined, current] as const;
+              });
+              if (withdrawn !== undefined) yield* cancelRuntimeRequest(withdrawn, now);
+            }),
+          );
 
         const requestUserInputWithAdmission = Effect.fn("AcpAdapter.requestUserInputWithAdmission")(
           function* (
