@@ -7,7 +7,8 @@ import {
   resetPullRequestHosts,
   type PullRequestHostRead,
 } from "@t3tools/client-runtime/pull-request-list-merge";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import {
   pullRequestAuthenticationSettingsProvider,
   sourceControlClients,
@@ -24,10 +25,8 @@ import { usePullRequestCloseBatch } from "~/components/pullRequest/usePullReques
 import { SidebarPointerSensor } from "~/components/Sidebar.pointer";
 import { resolveSidebarSweepKeys } from "~/components/Sidebar.logic";
 import { sortProjectsByGroupOrder } from "@t3tools/client-runtime/state/project-grouping";
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
-  ProjectId,
   PullRequestAction,
   PullRequestInvolvement,
   PullRequestListCursors,
@@ -35,7 +34,8 @@ import type {
   PullRequestListResult,
   PullRequestListState,
   PullRequestSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { useAtomValue } from "@effect/atom-react";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { ArrowDownUpIcon, LayersIcon, Plug2Icon } from "lucide-react";
@@ -200,6 +200,12 @@ function usePendingListEntries(
         const [row] = AsyncResult.getOrElse(get(reader), () => []);
         return row === undefined ? [] : [withObservedMergeability(get, entry.environmentId, row)];
       }),
+    ).pipe(
+      // A detail answer records an observation for its row; unchanged rows must not re-render the page.
+      Atom.withEquality(
+        (previous: ReadonlyArray<EnvironmentPullRequestEntry>, next) =>
+          previous.length === next.length && previous.every((row, index) => row === next[index]),
+      ),
     ),
   );
 }
@@ -650,7 +656,7 @@ export function PullRequestsPage() {
   const listData = answered ?? carried;
   const showingCarried = answered === null && carried !== null;
   const loadingMore = listQuery.isPending && listData !== null;
-  const firstLoad = listQuery.isPending && listData === null;
+  const firstLoad = listQuery.awaitingFirstAnswer && listData === null;
 
   if (
     answered !== null &&
@@ -1395,6 +1401,7 @@ export function PullRequestsPage() {
             search.host !== undefined
           }
           searching={typedQuery.length > 0 && (!querySettled || showingCarried)}
+          searchErrors={answered?.errors ?? []}
           canLoadMore={listData?.truncated === true && (canContinue || pageSize < MAX_PAGE_SIZE)}
           loadingMore={loadingMore}
           onClearQuery={() => updateListScope({ q: undefined })}

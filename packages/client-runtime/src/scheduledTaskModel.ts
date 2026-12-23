@@ -1,13 +1,12 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   isManagedDriverAllowed,
-  isProviderDriverKind,
-  resolveReportedProviderEnabled,
   type ManagedPolicySummary,
-  type ModelSelection,
-  type ProjectId,
-  type ServerProvider,
-  type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/managedPolicy";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { resolveReportedProviderEnabled, type ServerSettings } from "@t3tools/contracts/settings";
 import { normalizeSelectionOptions } from "@t3tools/shared/model";
 import {
   resolveProjectSettings,
