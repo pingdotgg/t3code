@@ -2676,13 +2676,22 @@ export const make = Effect.gen(function* () {
     const provider = yield* sourceControlProvider(cwd);
     if (provider.createsChangeRequestsIn === undefined) return null;
     const sameRepository = { ...headContext, isCrossRepository: false };
-    const pullRequests = yield* provider.listChangeRequests({
-      cwd,
-      headSelector: headContext.headBranch,
-      state: "all",
-      limit: 20,
-      repository: headContext.headRepositoryNameWithOwner,
-    });
+    const pullRequests = yield* provider
+      .listChangeRequests({
+        cwd,
+        headSelector: headContext.headBranch,
+        state: "all",
+        limit: 20,
+        repository: headContext.headRepositoryNameWithOwner,
+      })
+      .pipe(
+        // The name comes from the branch's remote, which can be on another host (a Gitea copy of
+        // a GitHub project). This host then has no such repository, so nothing merged in it.
+        Effect.catchIf(
+          (error) => error.reason === "not-found",
+          () => Effect.succeed([]),
+        ),
+      );
     const merged = pullRequests
       .map(toPullRequestInfo)
       .filter((pr) => pr.state === "merged" && matchesBranchHeadContext(pr, sameRepository));
