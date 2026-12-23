@@ -3141,7 +3141,7 @@ export const layer: Layer.Layer<
               turnItemStatuses: ["completed"],
             })).turnItems
           : [];
-      let compactionRunOrdinals: ReadonlyMap<RunId, number> | undefined;
+      let compactionRuns: ReadonlyMap<RunId, OrchestrationV2Run> | undefined;
       if (sideChatCompactions.length > 0) {
         const projectedRuns = new Map(projection.runs.map((source) => [source.id, source]));
         const missingRunIds = projection.omittedCompletedRuns
@@ -3165,13 +3165,11 @@ export const layer: Layer.Layer<
             : (yield* projectionStore.getThreadRecords(threadId, ["runs"], {
                 runIds: missingRunIds,
               })).runs;
-        compactionRunOrdinals = new Map(
+        compactionRuns = new Map(
           [...projection.runs, ...extraRuns].flatMap((source) =>
-            source.status === "rolled_back" ||
-            source.freshContext === true ||
-            source.ordinal > run.ordinal
+            source.freshContext === true || source.ordinal > run.ordinal
               ? []
-              : [[source.id, source.ordinal] as const],
+              : [[source.id, source] as const],
           ),
         );
       }
@@ -3187,35 +3185,44 @@ export const layer: Layer.Layer<
         handoff: OrchestrationV2ContextHandoff,
         targetThread: OrchestrationV2ProviderThread,
       ) => {
-        if (compactionRunOrdinals === undefined || handoff.delivery === undefined) return false;
-        const delivered =
-          handoff.delivery.runId === undefined
-            ? undefined
-            : compactionRunOrdinals.get(handoff.delivery.runId);
-        const acknowledged = new Set(handoff.delivery.itemIds);
+        if (compactionRuns === undefined) return false;
+        // Only the last delivery is recorded, so after a provider switch any compaction here counts.
+        const delivery = sideChatDeliveredToTarget(handoff, targetThread)
+          ? handoff.delivery
+          : undefined;
+        const deliveryRun =
+          delivery?.runId === undefined ? undefined : compactionRuns.get(delivery.runId);
+        const delivered = deliveryRun?.status === "rolled_back" ? undefined : deliveryRun?.ordinal;
+        const acknowledged = new Set(delivery?.itemIds);
         return sideChatCompactions.some((item) => {
           if (item.providerThreadId !== targetThread.id || item.runId === null) return false;
           if (acknowledged.has(item.id)) return false;
-          const compacted = compactionRunOrdinals.get(item.runId);
-          if (compacted === undefined) return false;
+          const compactionRun = compactionRuns.get(item.runId);
+          if (compactionRun === undefined) return false;
+          // A rewind undoes an in-turn compaction but stays on a background one's compacted copy.
+          if (compactionRun.status === "rolled_back" && item.providerTurnId !== null) return false;
           if (delivered === undefined) return true;
+          const compacted = compactionRun.ordinal;
           // Background compaction runs before the prompt (providerTurnId === null), in-turn after.
           return item.providerTurnId === null ? compacted > delivered : compacted >= delivered;
         });
       };
+      const resendsFullSideChat = (
+        handoff: OrchestrationV2ContextHandoff,
+        targetThread: OrchestrationV2ProviderThread,
+      ) =>
+        !sideChatDeliveredToTarget(handoff, targetThread) &&
+        (effectiveHandoffs.some((candidate) => candidate.strategy === "full_thread_summary") ||
+          isForkHistoryOfRewoundRun(handoff));
       const sideChatHandoffForThread = (targetThread: OrchestrationV2ProviderThread) => {
         if (run.freshContext === true || providerContinuation) return undefined;
         if (sideChatHandoff !== undefined) return sideChatHandoff;
         if (contextBoundary > 0) return undefined;
-        const hasFullSummary = effectiveHandoffs.some(
-          (handoff) => handoff.strategy === "full_thread_summary",
+        return activeSideChatHandoffs.find(
+          (handoff) =>
+            resendsFullSideChat(handoff, targetThread) ||
+            sideChatCompactedSinceDelivery(handoff, targetThread),
         );
-        return activeSideChatHandoffs.find((handoff) => {
-          const delivered = sideChatDeliveredToTarget(handoff, targetThread);
-          return delivered
-            ? sideChatCompactedSinceDelivery(handoff, targetThread)
-            : hasFullSummary || isForkHistoryOfRewoundRun(handoff);
-        });
       };
       const carriesPendingContext =
         effectiveHandoffs.length > 0 ||
@@ -3504,7 +3511,8 @@ export const layer: Layer.Layer<
           const activeSideChatHandoff = sideChatHandoffForThread(targetThread);
           const framingOnlySideChat =
             activeSideChatHandoff !== undefined &&
-            sideChatDeliveredToTarget(activeSideChatHandoff, targetThread);
+            activeSideChatHandoff !== sideChatHandoff &&
+            !resendsFullSideChat(activeSideChatHandoff, targetThread);
           const pendingSideChatHandoff =
             activeSideChatHandoff === undefined
               ? undefined
