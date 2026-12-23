@@ -3141,8 +3141,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               threadId: turn.threadId,
               runId: turn.runId,
               nodeId: turn.rootNodeId,
-              // Native forks change thread IDs; keep the one this turn started on.
-              providerThreadId: turn.providerThreadId,
+              providerThreadId: state.providerThread.id,
               providerTurnId: turn.providerTurnId,
               nativeItemRef: providerRef(nativeItemId, "weak"),
               parentItemId: null,
@@ -5057,6 +5056,8 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                       state.providerTurns.set(String(providerTurnId), providerTurn);
                       yield* emitProviderTurn(state, turn, "running", null);
                       yield* updateProviderThread(state, {
+                        // forkThread derives its own ID; the app keeps the one it started with.
+                        id: turnInput.providerThread.id,
                         status: "active",
                         firstRunOrdinal:
                           state.providerThread.firstRunOrdinal ?? turnInput.runOrdinal,

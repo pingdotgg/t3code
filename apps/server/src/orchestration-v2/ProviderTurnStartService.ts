@@ -3195,10 +3195,15 @@ export const layer: Layer.Layer<
         const delivered = deliveryRun?.status === "rolled_back" ? undefined : deliveryRun?.ordinal;
         const acknowledged = new Set(delivery?.itemIds);
         return sideChatCompactions.some((item) => {
-          if (item.providerThreadId !== targetThread.id || item.runId === null) return false;
-          if (acknowledged.has(item.id)) return false;
+          if (item.runId === null || acknowledged.has(item.id)) return false;
           const compactionRun = compactionRuns.get(item.runId);
           if (compactionRun === undefined) return false;
+          // Older OpenCode forks saved items under their own thread ID, and steering can move a run.
+          if (
+            compactionRun.providerThreadId !== targetThread.id &&
+            item.providerThreadId !== targetThread.id
+          )
+            return false;
           // A rewind undoes an in-turn compaction but stays on a background one's compacted copy.
           if (compactionRun.status === "rolled_back" && item.providerTurnId !== null) return false;
           if (delivered === undefined) return true;
@@ -3638,11 +3643,7 @@ export const layer: Layer.Layer<
                               status: "inline" as const,
                               runId: run.id,
                               itemIds: sideChatCompactions
-                                .filter(
-                                  (item) =>
-                                    item.providerThreadId === targetThread.id &&
-                                    item.runId === run.id,
-                                )
+                                .filter((item) => item.runId === run.id)
                                 .map((item) => item.id),
                             },
                           }),

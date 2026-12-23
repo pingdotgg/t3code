@@ -1755,8 +1755,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             completedAt,
             updatedAt,
           ),
-          // Native forks change thread IDs; keep the one this turn started on.
-          providerThreadId: turn.providerTurn.providerThreadId,
           nodeId: turn.input.rootNodeId,
           type: "compaction",
           driver,
@@ -5130,6 +5128,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* emitProviderTurn(turn, providerTurn);
       state.providerThread = {
         ...state.providerThread,
+        // forkThread derives its own ID; the app keeps the one it started with.
+        id: turnInput.providerThread.id,
         status: "active",
         firstRunOrdinal: state.providerThread.firstRunOrdinal ?? turnInput.runOrdinal,
         lastRunOrdinal: turnInput.runOrdinal,
