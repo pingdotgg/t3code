@@ -8,11 +8,13 @@ import {
 import {
   type PullRequestReferenceSigil,
   PullRequestUnavailableError,
-  type ServerSettings,
-  type SourceControlAppAccessInput,
-  type SourceControlProviderDiscoveryItem,
-  type SourceControlProviderKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import type { ServerSettings } from "@t3tools/contracts/settings";
+import type {
+  SourceControlAppAccessInput,
+  SourceControlProviderDiscoveryItem,
+  SourceControlProviderKind,
+} from "@t3tools/contracts/sourceControl";
 import { parseGitRemoteRepository } from "@t3tools/shared/git";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
