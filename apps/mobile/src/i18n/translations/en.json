@@ -1074,6 +1074,7 @@
   "81e88eb7eb09297d": [["repository"], " · Offline"],
   "5cd79b8d0ea64179": [["term", "select", { "cr": "Change request", "mr": "Merge request", "other": "Pull request" }], " actions"],
   "f5241e2cbb0a4c18": "Edit",
+  "208d81634c27618c": "previously approved",
   "6e3e39ec5d8319cb": "approved",
   "bfaa7f90c32d95c8": "withdrew approval",
   "19457e00ddb1a4bb": "requested changes",
@@ -5731,6 +5732,10 @@
   "9a6397f82ad26163": ["Open resolved discussion in ", ["path"]],
   "2ea75752b27ee653": ["Open unresolved discussion in ", ["path"]],
   "61f42539358d6835": ["View commit ", ["sha"], ", ", ["headline"]],
+  "51086378047a279e": [
+    { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
+    { "t": "Text", "i": 3, "c": " previously approved" }
+  ],
   "928d3424675dfce4": [
     { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
     { "t": "Text", "i": 3, "c": " approved" }

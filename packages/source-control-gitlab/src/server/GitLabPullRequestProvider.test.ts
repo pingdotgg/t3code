@@ -733,14 +733,14 @@ describe("optional activity reads", () => {
   it.effect("keeps approval history when a push resets only some approvals", () =>
     Effect.gen(function* () {
       let commits = [commit];
-      const approvals = ["Sasha", "Julius"].map((login) => ({
+      const approvals = ["Julius", "Sasha", "Julius"].map((login, index) => ({
         ...comment,
-        id: login,
+        id: String(index),
         kind: "review" as const,
         author: { login, name: null, avatarUrl: null },
         body: "",
         reviewState: "APPROVED",
-        createdAt: "2026-07-02T00:00:00Z",
+        createdAt: `2026-07-02T00:00:0${index}Z`,
       }));
       const provider = yield* make.pipe(
         Effect.provide(
@@ -753,12 +753,13 @@ describe("optional activity reads", () => {
       );
       const { comments } = yield* provider.getChangeRequestActivity(reference);
       expect(comments).toMatchObject([
-        { id: "Sasha", reviewState: "APPROVED", approvalConfirmed: false },
-        { id: "Julius", reviewState: "APPROVED", approvalConfirmed: true },
+        { id: "0", reviewState: "APPROVED", approvalConfirmed: false },
+        { id: "1", reviewState: "APPROVED", approvalConfirmed: false },
+        { id: "2", reviewState: "APPROVED", approvalConfirmed: true },
       ]);
       commits = [commit, { ...commit, oid: "head3" }];
       const moved = yield* provider.getChangeRequestActivity(reference);
-      expect(moved.comments[1]?.approvalConfirmed).toBe(false);
+      expect(moved.comments[2]?.approvalConfirmed).toBe(false);
     }),
   );
 

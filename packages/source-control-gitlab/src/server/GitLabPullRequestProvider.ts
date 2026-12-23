@@ -477,6 +477,16 @@ export const make = Effect.gen(function* () {
               awards.approvalHeadSha !== null &&
               awards.approvalHeadSha === commits.at(-1)?.oid &&
               (detail?.headSha === undefined || detail.headSha === awards.approvalHeadSha);
+            // Notes arrive oldest first. Only the last verdict can match a current approver,
+            // and a truncated history may be missing that verdict.
+            const latestByApprover = new Map<string, string>();
+            if (sameHead && !notes.truncated) {
+              for (const note of notes.comments) {
+                if (note.kind !== "review" || !note.author) continue;
+                const login = note.author.login.toLowerCase();
+                if (awards.approverLogins.has(login)) latestByApprover.set(login, note.id);
+              }
+            }
             const findingIds = new Set(discussions.overviewFindingIds);
             const edited = (id: string) => {
               const editedAt = awards.editedAtByNoteId.get(id);
@@ -498,13 +508,11 @@ export const make = Effect.gen(function* () {
               reactions: awards.reactions,
               comments: notes.comments.map((comment) => ({
                 ...comment,
-                // Pushes can reset approvals without a withdrawal, even for an older commit.
                 ...(comment.reviewState === "APPROVED"
                   ? {
                       approvalConfirmed:
-                        sameHead &&
                         comment.author !== null &&
-                        awards.approverLogins.has(comment.author.login.toLowerCase()),
+                        latestByApprover.get(comment.author.login.toLowerCase()) === comment.id,
                     }
                   : {}),
                 ...(findingIds.has(comment.id) ? { kind: "review-comment" as const } : {}),

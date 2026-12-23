@@ -684,7 +684,7 @@ export const ReadPullRequestResult = Schema.Struct({
             approvalConfirmed: Schema.optional(
               Schema.Boolean.annotate({
                 description:
-                  "Whether the host confirms the author still approves. When false, treat APPROVED as history only.",
+                  "Whether this approval is confirmed as current. When false, treat APPROVED as history only.",
               }),
             ),
           }),

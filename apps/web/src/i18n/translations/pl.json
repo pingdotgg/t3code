@@ -8143,6 +8143,7 @@
   "2f2a5fc737681b69": [["term", "select", { "cr": "Change request", "mr": "Merge request", "other": "Pull request" }], " otwarty"],
   "d58665902099b8e3": [["term", "select", { "cr": "Change request", "mr": "Merge request", "other": "Pull request" }], " scalony"],
   "753a8edf1dfd394e": [["term", "select", { "cr": "Change request", "mr": "Merge request", "other": "Pull request" }], " zamknięty"],
+  "dce58d50fa8b38e9": "Wcześniejsze zatwierdzenie",
   "706cecbec562025a": "Zatwierdzono, przed najnowszymi commitami",
   "1878ef25fdc8e3b5": "Zażądano zmian, przed najnowszymi commitami",
   "ed3e5bfacce01990": "Odrzucono przegląd, przed najnowszymi commitami",

@@ -7747,6 +7747,7 @@
   "2f2a5fc737681b69": [["term", "select", { "cr": "Änderungsanfrage geöffnet", "mr": "Merge Request geöffnet", "other": "Pull Request geöffnet" }]],
   "d58665902099b8e3": [["term", "select", { "cr": "Änderungsanfrage gemergt", "mr": "Merge Request gemergt", "other": "Pull Request gemergt" }]],
   "753a8edf1dfd394e": [["term", "select", { "cr": "Änderungsanfrage geschlossen", "mr": "Merge Request geschlossen", "other": "Pull Request geschlossen" }]],
+  "dce58d50fa8b38e9": "Zuvor genehmigt",
   "706cecbec562025a": "Genehmigt, vor den neuesten Commits",
   "1878ef25fdc8e3b5": "Änderungen angefordert, vor den neuesten Commits",
   "ed3e5bfacce01990": "Review verworfen, vor den neuesten Commits",

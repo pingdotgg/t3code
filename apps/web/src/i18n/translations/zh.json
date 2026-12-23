@@ -6576,6 +6576,7 @@
   "2f2a5fc737681b69": [["term", "select", { "cr": "change request", "mr": "MR", "other": "PR" }], " 已打开"],
   "d58665902099b8e3": [["term", "select", { "cr": "change request", "mr": "MR", "other": "PR" }], " 已合并"],
   "753a8edf1dfd394e": [["term", "select", { "cr": "change request", "mr": "MR", "other": "PR" }], " 已关闭"],
+  "dce58d50fa8b38e9": "曾批准",
   "706cecbec562025a": "已批准，早于最新提交",
   "1878ef25fdc8e3b5": "已请求更改，早于最新提交",
   "ed3e5bfacce01990": "审查已忽略，早于最新提交",

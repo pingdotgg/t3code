@@ -307,17 +307,28 @@ export const TimelineCommentRow = memo(function TimelineCommentRow(props: {
   const collapsed = long && !expanded;
   const state = normalizedReviewState(comment.reviewState);
   const approved = state === "APPROVED";
+  const historical = comment.approvalConfirmed === false;
   const changes = state === "CHANGES_REQUESTED";
   return (
     <TimelineEvent
       icon={approved ? "checkmark" : changes ? "doc.text" : "text.bubble"}
-      {...(approved ? { tone: "success" as const } : changes ? { tone: "danger" as const } : {})}
+      {...(approved && !historical
+        ? { tone: "success" as const }
+        : changes
+          ? { tone: "danger" as const }
+          : {})}
     >
       <EventHeader
         author={comment.author}
         verb={
           approved
-            ? m(msg({ context: "timeline event, follows the author's name" })`approved`)
+            ? historical
+              ? m(
+                  msg({
+                    context: "timeline event, follows the author's name",
+                  })`previously approved`,
+                )
+              : m(msg({ context: "timeline event, follows the author's name" })`approved`)
             : changes
               ? m(msg({ context: "timeline event, follows the author's name" })`requested changes`)
               : isGitLabApprovalWithdrawal(comment, props.pr?.provider)

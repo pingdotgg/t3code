@@ -114,17 +114,25 @@ function TimelineComment({
     ) : null;
   const state = normalizedReviewState(comment.reviewState);
   const approved = state === "APPROVED";
+  const historical = comment.approvalConfirmed === false;
   const changes = state === "CHANGES_REQUESTED";
   return (
     <TimelineEvent
       icon={approved ? "checkmark" : changes ? "doc.text" : "text.bubble"}
-      tone={approved ? "success" : changes ? "danger" : undefined}
+      tone={approved && !historical ? "success" : changes ? "danger" : undefined}
     >
       <View accessible accessibilityRole="header" className="flex-row items-center gap-2">
         <PullRequestAvatar actor={comment.author} size={22} />
         <View className="min-w-0 flex-1">
           <Text className="text-sm">
-            {approved ? (
+            {historical ? (
+              <T>
+                <Text className="font-t3-medium">
+                  <Var>{comment.author?.login ?? gt`Unknown author`}</Var>
+                </Text>
+                <Text className="text-foreground-muted"> previously approved</Text>
+              </T>
+            ) : approved ? (
               <T>
                 <Text className="font-t3-medium">
                   <Var>{comment.author?.login ?? gt`Unknown author`}</Var>

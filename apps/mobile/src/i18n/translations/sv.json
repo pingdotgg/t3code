@@ -1074,6 +1074,7 @@
   "81e88eb7eb09297d": [["repository"], " · Offline"],
   "5cd79b8d0ea64179": ["Åtgärder för ", ["term", "select", { "cr": "ändringsbegäran", "mr": "merge request", "other": "pull request" }]],
   "f5241e2cbb0a4c18": "Redigera",
+  "208d81634c27618c": "godkände tidigare",
   "6e3e39ec5d8319cb": "godkände",
   "bfaa7f90c32d95c8": "drog tillbaka sitt godkännande",
   "19457e00ddb1a4bb": "begärde ändringar",
@@ -5983,6 +5984,10 @@
   "9a6397f82ad26163": ["Öppna löst diskussion i ", ["path"]],
   "2ea75752b27ee653": ["Öppna olöst diskussion i ", ["path"]],
   "61f42539358d6835": ["Visa commit ", ["sha"], ", ", ["headline"]],
+  "51086378047a279e": [
+    { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
+    { "t": "Text", "i": 3, "c": " godkände tidigare" }
+  ],
   "928d3424675dfce4": [
     { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
     { "t": "Text", "i": 3, "c": " godkände" }

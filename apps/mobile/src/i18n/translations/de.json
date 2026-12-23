@@ -1090,6 +1090,7 @@
   "81e88eb7eb09297d": [["repository"], " · Offline"],
   "5cd79b8d0ea64179": [["term", "select", { "cr": "Aktionen für Änderungsanfrage", "mr": "Aktionen für Merge Request", "other": "Aktionen für Pull Request" }]],
   "f5241e2cbb0a4c18": "Bearbeiten",
+  "208d81634c27618c": "hat zuvor genehmigt",
   "6e3e39ec5d8319cb": "hat genehmigt",
   "bfaa7f90c32d95c8": "hat die Genehmigung zurückgezogen",
   "19457e00ddb1a4bb": "hat Änderungen angefordert",
@@ -6355,6 +6356,10 @@
   "9a6397f82ad26163": ["Gelöste Diskussion in ", ["path"], " öffnen"],
   "2ea75752b27ee653": ["Ungelöste Diskussion in ", ["path"], " öffnen"],
   "61f42539358d6835": ["Commit ", ["sha"], " ansehen, ", ["headline"]],
+  "51086378047a279e": [
+    { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
+    { "t": "Text", "i": 3, "c": " hat zuvor genehmigt" }
+  ],
   "928d3424675dfce4": [
     { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
     { "t": "Text", "i": 3, "c": " hat genehmigt" }

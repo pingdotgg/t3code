@@ -414,25 +414,13 @@ function instant(iso: string): number {
   return Date.parse(iso);
 }
 
-export function newestPullRequestCommitAt(
-  commits: ReadonlyArray<PullRequestCommit>,
-): string | null {
-  let newest: string | null = null;
-  let newestAt = Number.NEGATIVE_INFINITY;
+export function newestPullRequestCommitTime(commits: ReadonlyArray<PullRequestCommit>) {
+  let newest = Number.NEGATIVE_INFINITY;
   for (const commit of commits) {
     const at = instant(commit.committedDate);
-    if (Number.isNaN(at) || at <= newestAt) continue;
-    newest = commit.committedDate;
-    newestAt = at;
+    if (at > newest) newest = at;
   }
   return newest;
-}
-
-export function isPullRequestVerdictStale(at: string, newestCommitAt: string | null): boolean {
-  if (newestCommitAt === null) return false;
-  const verdictAt = instant(at);
-  const commitAt = instant(newestCommitAt);
-  return !Number.isNaN(verdictAt) && !Number.isNaN(commitAt) && verdictAt < commitAt;
 }
 
 interface PullRequestReviewOutcomeEntry {
@@ -447,8 +435,7 @@ export function latestPullRequestReviewOutcomes(
   comments: ReadonlyArray<PullRequestComment>,
   commits: ReadonlyArray<PullRequestCommit> = [],
 ): ReadonlyArray<PullRequestReviewOutcomeEntry> {
-  const newestCommitAt = newestPullRequestCommitAt(commits);
-  const newestCommitTime = newestCommitAt === null ? -Infinity : instant(newestCommitAt);
+  const newestCommitTime = newestPullRequestCommitTime(commits);
   const latest = new Map<string, PullRequestReviewOutcomeEntry>();
   for (const comment of comments) {
     const outcome = pullRequestReviewOutcome(comment.reviewState);
@@ -715,6 +702,7 @@ export type PullRequestLinkSubject =
       readonly author: PullRequestActor | null;
       readonly createdAt: string;
       readonly reviewState: string | null;
+      readonly approvalConfirmed: boolean | undefined;
       readonly excerpt: string | null;
       /** Read from the body without its code, as the comment itself is laid out. */
       readonly direction: TextDirection | undefined;
@@ -867,6 +855,7 @@ export function pullRequestLinkSubject(
     author: found.author,
     createdAt: found.createdAt,
     reviewState: comment?.reviewState ?? null,
+    approvalConfirmed: comment?.approvalConfirmed,
     ...markdownExcerpt(
       found.body,
       sourceControlClients.parseChangeRequestUrl(url)?.definition.githubEmoji ?? false,

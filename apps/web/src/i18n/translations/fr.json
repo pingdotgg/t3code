@@ -7581,6 +7581,7 @@
   "2f2a5fc737681b69": [["term", "select", { "cr": "Demande de modification ouverte", "mr": "Merge request ouverte", "other": "Pull request ouverte" }]],
   "d58665902099b8e3": [["term", "select", { "cr": "Demande de modification fusionnée", "mr": "Merge request fusionnée", "other": "Pull request fusionnée" }]],
   "753a8edf1dfd394e": [["term", "select", { "cr": "Demande de modification fermée", "mr": "Merge request fermée", "other": "Pull request fermée" }]],
+  "dce58d50fa8b38e9": "Approbation antérieure",
   "706cecbec562025a": "Approuvée, avant les derniers commits",
   "1878ef25fdc8e3b5": "Modifications demandées, avant les derniers commits",
   "ed3e5bfacce01990": "Revue rejetée, avant les derniers commits",

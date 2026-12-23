@@ -1074,6 +1074,7 @@
   "81e88eb7eb09297d": [["repository"], " · Hors ligne"],
   "5cd79b8d0ea64179": ["Actions de la ", ["term", "select", { "cr": "demande de modification", "mr": "merge request", "other": "pull request" }]],
   "f5241e2cbb0a4c18": "Modifier",
+  "208d81634c27618c": "avait approuvé",
   "6e3e39ec5d8319cb": "a approuvé",
   "bfaa7f90c32d95c8": "a retiré son approbation",
   "19457e00ddb1a4bb": "a demandé des modifications",
@@ -6241,6 +6242,10 @@
   "9a6397f82ad26163": ["Ouvrir la discussion résolue dans ", ["path"]],
   "2ea75752b27ee653": ["Ouvrir la discussion non résolue dans ", ["path"]],
   "61f42539358d6835": ["Voir le commit ", ["sha"], ", ", ["headline"]],
+  "51086378047a279e": [
+    { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
+    { "t": "Text", "i": 3, "c": " avait approuvé" }
+  ],
   "928d3424675dfce4": [
     { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
     { "t": "Text", "i": 3, "c": " a approuvé" }

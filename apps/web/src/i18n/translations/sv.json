@@ -7277,6 +7277,7 @@
   "2f2a5fc737681b69": [["term", "select", { "cr": "Ändringsbegäran", "mr": "Merge request", "other": "Pull request" }], " öppnad"],
   "d58665902099b8e3": [["term", "select", { "cr": "Ändringsbegäran", "mr": "Merge request", "other": "Pull request" }], " mergad"],
   "753a8edf1dfd394e": [["term", "select", { "cr": "Ändringsbegäran", "mr": "Merge request", "other": "Pull request" }], " stängd"],
+  "dce58d50fa8b38e9": "Tidigare godkänd",
   "706cecbec562025a": "Godkänd, före de senaste commitsen",
   "1878ef25fdc8e3b5": "Ändringar begärda, före de senaste commitsen",
   "ed3e5bfacce01990": "Granskning avfärdad, före de senaste commitsen",

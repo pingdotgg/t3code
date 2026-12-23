@@ -1084,6 +1084,7 @@
   "81e88eb7eb09297d": [["repository"], " · Offline"],
   "5cd79b8d0ea64179": ["Akcje dla ", ["term", "select", { "cr": "zgłoszenia zmiany", "mr": "merge requesta", "other": "pull requesta" }]],
   "f5241e2cbb0a4c18": "Edytuj",
+  "208d81634c27618c": "zatwierdził wcześniej",
   "6e3e39ec5d8319cb": "approved",
   "bfaa7f90c32d95c8": "wycofał zatwierdzenie",
   "19457e00ddb1a4bb": "requested changes",
@@ -6668,6 +6669,10 @@
   "9a6397f82ad26163": ["Otwórz rozwiązaną dyskusję w ", ["path"]],
   "2ea75752b27ee653": ["Otwórz nierozwiązaną dyskusję w ", ["path"]],
   "61f42539358d6835": ["Zobacz commit ", ["sha"], ", ", ["headline"]],
+  "51086378047a279e": [
+    { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
+    { "t": "Text", "i": 3, "c": " zatwierdził wcześniej" }
+  ],
   "928d3424675dfce4": [
     { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
     { "t": "Text", "i": 3, "c": " zatwierdził" }
