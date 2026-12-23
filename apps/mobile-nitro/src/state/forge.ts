@@ -17,6 +17,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { createEnvironmentProjectsKnownAtom } from "@t3tools/client-runtime/state/shell";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -319,6 +320,11 @@ export interface ForgeEnvironment {
   readonly issues: boolean;
   readonly issueLinkedThreads: boolean;
 }
+
+export const environmentProjectsKnownAtom = createEnvironmentProjectsKnownAtom({
+  serverConfigsAtom: environmentPresentations.serverConfigsAtom,
+  shellStateValueAtom: environmentShell.stateValueAtom,
+});
 
 let lastForgeEnvironments: ReadonlyArray<ForgeEnvironment> = [];
 

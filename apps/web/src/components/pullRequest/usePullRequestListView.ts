@@ -206,7 +206,10 @@ export function usePullRequestScope(
     preferredEnvironmentQueries,
     assignmentKey,
     linkedSelection,
-    showRepository: pullRequestProjectsSpanRepositories(listedProjects),
+    showRepository: pullRequestProjectsSpanRepositories(
+      listedProjects,
+      projectsKnown || scopedProject !== undefined,
+    ),
     expectedHosts,
     projectsKnown,
   };

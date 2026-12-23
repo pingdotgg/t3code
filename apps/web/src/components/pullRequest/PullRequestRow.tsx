@@ -337,13 +337,18 @@ function PullRequestRowImpl({
                 labelClassName="sr-only @xs/pr-row-meta:not-sr-only @xs/pr-row-meta:truncate"
               />
               {showProjectTitle ? (
-                <span dir="ltr" className="min-w-12 truncate">
+                <span dir="ltr" className="min-w-0 max-w-max grow basis-12 truncate">
                   {entry.repository}
                 </span>
               ) : null}
               {headBranch ? (
                 <SharedTooltipTrigger
-                  render={<span dir="ltr" className="min-w-12 truncate font-mono" />}
+                  render={
+                    <span
+                      dir="ltr"
+                      className="min-w-0 max-w-max grow basis-12 truncate font-mono"
+                    />
+                  }
                   label={<bdi dir="ltr">{headBranch}</bdi>}
                 >
                   {headBranch}

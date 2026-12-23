@@ -6,6 +6,7 @@ import {
   pullRequestListFacets,
   pullRequestListRowsAreEqual,
   pullRequestProjectChoices,
+  pullRequestProjectsSpanRepositories,
   pullRequestViewMatches,
   withoutScratchProjectScope,
 } from "@t3tools/client-runtime/pull-request-list";
@@ -40,7 +41,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { useSelectedSplitDetail } from "../../navigation/rootNavigation.ts";
 import { useIsSplitExpanded, useSplitRole } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { forgeEnvironmentsAtom } from "../../state/forge.ts";
+import { environmentProjectsKnownAtom, forgeEnvironmentsAtom } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
@@ -79,6 +80,7 @@ type Rows = {
   filters: Record<string, never>;
   pullRequest: {
     readonly entry: EnvironmentPullRequestListEntry;
+    readonly showRepository: boolean;
     readonly nowMs: number;
     readonly selected: boolean;
   };
@@ -112,6 +114,7 @@ const PullRequestRow = memo(function PullRequestRow(props: Rows["pullRequest"]) 
     >
       <PullRequestListRow
         entry={entry}
+        showRepository={props.showRepository}
         nowMs={props.nowMs}
         selected={props.selected}
         onPress={() => selectPullRequestRowAction(navigation, entry, "open", splitRole)}
@@ -124,6 +127,7 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
   filters: () => true,
   pullRequest: (left, right) =>
     left.data.selected === right.data.selected &&
+    left.data.showRepository === right.data.showRepository &&
     pullRequestListRowsAreEqual(left.data.entry, right.data.entry) &&
     Math.floor(left.data.nowMs / 60_000) === Math.floor(right.data.nowMs / 60_000),
   notice: (left, right) => left.data.message === right.data.message,
@@ -169,7 +173,12 @@ function MoreRow(props: Rows["more"]) {
 const renderers: ListRenderers<Rows> = {
   filters: () => <FiltersRow />,
   pullRequest: ({ item }) => (
-    <PullRequestRow entry={item.data.entry} nowMs={item.data.nowMs} selected={item.data.selected} />
+    <PullRequestRow
+      entry={item.data.entry}
+      showRepository={item.data.showRepository}
+      nowMs={item.data.nowMs}
+      selected={item.data.selected}
+    />
   ),
   notice: ({ item }) => <ForgeListNotice message={item.data.message} />,
   message: ({ item }) => (
@@ -196,6 +205,7 @@ export function PullRequestsScreen() {
       : null;
   const environments = useAtomValue(forgeEnvironmentsAtom);
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
+  const projectsKnown = useAtomValue(environmentProjectsKnownAtom);
   const listControls = usePullRequestListControls();
   const [query, setQuery] = useState("");
   const searchField = useSearchField();
@@ -226,6 +236,15 @@ export function PullRequestsScreen() {
   const targets = useMemo(
     () => serving.map((environment) => ({ environmentId: environment.environmentId, input })),
     [input, serving],
+  );
+  const showRepository = pullRequestProjectsSpanRepositories(
+    allProjects.filter(
+      (project) =>
+        !project.isScratch &&
+        targets.some((target) => target.environmentId === project.environmentId) &&
+        (!controls.projectId || project.id === controls.projectId),
+    ),
+    projectsKnown || Boolean(controls.projectId),
   );
   const list = usePullRequestList(targets, environments);
   const listing = list.listing;
@@ -401,6 +420,7 @@ export function PullRequestsScreen() {
             key: `${entry.environmentId}:${pullRequestListKey(entry)}`,
             data: {
               entry,
+              showRepository,
               nowMs: nowMinuteMs,
               selected:
                 selectedPrKey === `${entry.environmentId}:${entry.repository}:${entry.number}`,
@@ -443,6 +463,7 @@ export function PullRequestsScreen() {
     rows,
     searchFailed,
     selectedPrKey,
+    showRepository,
   ]);
 
   const { loadMore, onRefresh, refreshing } = list;

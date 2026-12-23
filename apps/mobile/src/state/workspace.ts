@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { createEnvironmentShellSummaryAtom } from "@t3tools/client-runtime/state/shell";
+import {
+  createEnvironmentProjectsKnownAtom,
+  createEnvironmentShellSummaryAtom,
+} from "@t3tools/client-runtime/state/shell";
 import * as Atom from "effect/reactivity/Atom";
 
 import { environmentShell } from "./shell";
@@ -29,6 +32,11 @@ const hasSyncingConnectedEnvironmentAtom = Atom.make((get) =>
       isEnvironmentShellPending(get(environmentShell.stateValueAtom(environment.environmentId))),
   ),
 ).pipe(Atom.withLabel("mobile:has-syncing-connected-environment"));
+
+export const environmentProjectsKnownAtom = createEnvironmentProjectsKnownAtom({
+  serverConfigsAtom: environmentPresentations.serverConfigsAtom,
+  shellStateValueAtom: environmentShell.stateValueAtom,
+});
 
 export function useWorkspaceEnvironments() {
   return useAtomValue(workspaceConnections.environmentsAtom);

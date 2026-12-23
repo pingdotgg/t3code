@@ -115,24 +115,28 @@ export function pullRequestRowBranch(
  */
 export function pullRequestProjectsSpanRepositories(
   projects: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
     readonly repositoryIdentity?:
       | { readonly canonicalKey?: string | undefined; readonly provider?: string | undefined }
       | null
       | undefined;
     readonly trackedFolders?: ReadonlyArray<{ readonly path: string }> | undefined;
   }>,
+  projectsKnown: boolean,
 ): boolean {
   const repositories = new Set(
     projects.flatMap((project) => {
       const identity = project.repositoryIdentity;
       // As on the server, a folder without a recognized host lists nothing of its own.
       const own = identity?.provider ? identity.canonicalKey?.toLowerCase() : undefined;
-      const folders = (project.trackedFolders ?? []).map((folder) => folder.path);
+      const folders = (project.trackedFolders ?? []).map(
+        (folder) => `${project.environmentId}:${folder.path}`,
+      );
       return own === undefined ? folders : [own, ...folders];
     }),
   );
-  // None means the scope is not known yet, and a missing name is worse than a repeated one.
-  return repositories.size !== 1;
+  // Until every project is known, a missing name is worse than a repeated one.
+  return !projectsKnown || repositories.size !== 1;
 }
 
 const FILTER_CHOICE_LIMIT = 100;

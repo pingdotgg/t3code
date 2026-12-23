@@ -47,6 +47,18 @@ function mapsEqual<K, V>(left: ReadonlyMap<K, V>, right: ReadonlyMap<K, V>): boo
   return true;
 }
 
+/** Whether every environment with a known server has its projects, live or cached. */
+export function createEnvironmentProjectsKnownAtom(input: {
+  readonly serverConfigsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, unknown>>;
+  readonly shellStateValueAtom: (environmentId: EnvironmentId) => Atom.Atom<EnvironmentShellState>;
+}) {
+  return Atom.make((get) =>
+    [...get(input.serverConfigsAtom).keys()].every((environmentId) =>
+      Option.isSome(get(input.shellStateValueAtom(environmentId)).snapshot),
+    ),
+  ).pipe(Atom.withLabel("environment-projects-known"));
+}
+
 export function createEnvironmentShellSummaryAtom(input: {
   readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
   readonly shellStateValueAtom: (environmentId: EnvironmentId) => Atom.Atom<EnvironmentShellState>;
