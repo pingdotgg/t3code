@@ -504,12 +504,10 @@ class ClaudeCapabilitiesProbeSdkError extends Schema.TaggedError<ClaudeCapabilit
   }
 }
 
-const CLAUDE_LAUNCH_ARG_AUTH_ENV = [
+const CLAUDE_LAUNCH_ARG_PROBE_ENV = [
   "ANTHROPIC_API_KEY",
   "ANTHROPIC_AUTH_TOKEN",
   "ANTHROPIC_BASE_URL",
-] as const;
-const CLAUDE_LAUNCH_ARG_DISCOVERY_ENV = [
   "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY",
   "CLAUDE_CODE_GATEWAY_MODEL_DISCOVERY_TIMEOUT_MS",
 ] as const;
@@ -520,7 +518,7 @@ const CLAUDE_LAUNCH_ARG_DISCOVERY_ENV = [
  * PATH-like env could run code or change what the probe launches. A project-relative file is not
  * machine-wide.
  */
-const readClaudeLaunchArgAuthEnv = Effect.fn("readClaudeLaunchArgAuthEnv")(function* (
+const readClaudeLaunchArgProbeEnv = Effect.fn("readClaudeLaunchArgProbeEnv")(function* (
   claudeSettings: ClaudeSettings,
 ): Effect.fn.Return<Record<string, string>, never, FileSystem.FileSystem | Path.Path> {
   const path = yield* Path.Path;
@@ -538,18 +536,14 @@ const readClaudeLaunchArgAuthEnv = Effect.fn("readClaudeLaunchArgAuthEnv")(funct
     path,
   }).pipe(Effect.orElseSucceed(() => undefined));
   const env: Partial<Record<string, unknown>> = settings?.env ?? {};
-  return Object.fromEntries([
-    ...CLAUDE_LAUNCH_ARG_AUTH_ENV.flatMap((name) => {
-      const entry = env[name];
-      return typeof entry === "string" ? [[name, entry]] : [];
-    }),
-    ...CLAUDE_LAUNCH_ARG_DISCOVERY_ENV.flatMap((name) => {
+  return Object.fromEntries(
+    CLAUDE_LAUNCH_ARG_PROBE_ENV.flatMap((name) => {
       const entry = env[name];
       return typeof entry === "string" || typeof entry === "number" || typeof entry === "boolean"
         ? [[name, String(entry)]]
         : [];
     }),
-  ]);
+  );
 });
 
 const encodeClaudeProbeSettingsFile = Schema.encodeEffect(
@@ -576,7 +570,7 @@ const probeClaudeCapabilities = (
   });
   return Effect.gen(function* () {
     const claudeEnvironment = yield* makeClaudeEnvironment(claudeSettings, environment);
-    const launchAuthEnv = yield* readClaudeLaunchArgAuthEnv(claudeSettings);
+    const launchProbeEnv = yield* readClaudeLaunchArgProbeEnv(claudeSettings);
     const executablePath = yield* resolveClaudeSdkExecutablePath(
       claudeSettings.binaryPath,
       claudeEnvironment,
@@ -587,12 +581,12 @@ const probeClaudeCapabilities = (
       ? claudeGatewayDiscoveryGraceMs({
           ...claudeEnvironment,
           ...(yield* readClaudeSettingsEnv(claudeSettings, cwd, claudeEnvironment)),
-          ...launchAuthEnv,
+          ...launchProbeEnv,
         })
       : 0;
     // A private file keeps launch credentials off argv and at --settings precedence, as in chat.
     let settingsFile: string | undefined;
-    if (Object.keys(launchAuthEnv).length > 0) {
+    if (Object.keys(launchProbeEnv).length > 0) {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       settingsFile = path.join(
@@ -603,7 +597,7 @@ const probeClaudeCapabilities = (
         settingsFile,
         yield* encodeClaudeProbeSettingsFile({
           ...CLAUDE_CAPABILITIES_PROBE_SETTINGS,
-          env: launchAuthEnv,
+          env: launchProbeEnv,
         }),
         { mode: 0o600 },
       );
@@ -638,7 +632,7 @@ const probeClaudeCapabilities = (
           }),
         });
         const init = await q.initializationResult();
-        return { q, init, graceMs, launchBaseUrl: launchAuthEnv.ANTHROPIC_BASE_URL };
+        return { q, init, graceMs, launchBaseUrl: launchProbeEnv.ANTHROPIC_BASE_URL };
       },
       catch: (cause) => new ClaudeCapabilitiesProbeSdkError({ operation: "initialize", cause }),
     });

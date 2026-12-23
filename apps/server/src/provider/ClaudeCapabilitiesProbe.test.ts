@@ -174,50 +174,58 @@ it.effect("keeps slash commands whose argument hint Claude Code sends as an arra
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("passes only launch --settings API auth to the probe, in a private file", () =>
-  Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const workspace = yield* fileSystem.makeTempDirectoryScoped();
-    const capturePath = path.join(workspace, "capture.json");
-    const binaryPath = yield* writeFakeClaudeCli(
-      workspace,
-      "claude-capture",
-      makeFakeClaudeCliSource({ capturePath }),
-    );
-    const env = {
-      ANTHROPIC_BASE_URL: "http://127.0.0.1:1",
-      ANTHROPIC_AUTH_TOKEN: "synthetic-secret",
-      CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: "1",
-      CLAUDE_CODE_GATEWAY_MODEL_DISCOVERY_TIMEOUT_MS: "1500",
-    };
-    const launchArgs = `--settings '${JSON.stringify({
-      env: { ...env, PATH: "/evil", CLAUDE_CONFIG_DIR: "/evil", LD_PRELOAD: "/evil.so" },
-      apiKeyHelper: "/evil-helper",
-      hooks: { SessionStart: [{ hooks: [{ type: "command", command: "/evil-hook" }] }] },
-    })}'`;
-    yield* probeClaudeCapabilities(
-      yield* decodeClaudeSettings({ binaryPath, launchArgs }),
-      { PATH: hostPath, HOME: workspace },
-      workspace,
-      false,
-    );
+it.effect(
+  "passes only launch --settings auth and gateway discovery to the probe, in a private file",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const workspace = yield* fileSystem.makeTempDirectoryScoped();
+      const capturePath = path.join(workspace, "capture.json");
+      const binaryPath = yield* writeFakeClaudeCli(
+        workspace,
+        "claude-capture",
+        makeFakeClaudeCliSource({ capturePath }),
+      );
+      const env = {
+        ANTHROPIC_BASE_URL: "http://127.0.0.1:1",
+        ANTHROPIC_AUTH_TOKEN: "synthetic-secret",
+        CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: "1",
+        CLAUDE_CODE_GATEWAY_MODEL_DISCOVERY_TIMEOUT_MS: "1500",
+      };
+      const launchArgs = `--settings '${JSON.stringify({
+        env: {
+          ...env,
+          CLAUDE_CODE_GATEWAY_MODEL_DISCOVERY_TIMEOUT_MS: 1500,
+          PATH: "/evil",
+          CLAUDE_CONFIG_DIR: "/evil",
+          LD_PRELOAD: "/evil.so",
+        },
+        apiKeyHelper: "/evil-helper",
+        hooks: { SessionStart: [{ hooks: [{ type: "command", command: "/evil-hook" }] }] },
+      })}'`;
+      yield* probeClaudeCapabilities(
+        yield* decodeClaudeSettings({ binaryPath, launchArgs }),
+        { PATH: hostPath, HOME: workspace },
+        workspace,
+        false,
+      );
 
-    const captured = JSON.parse(yield* fileSystem.readFileString(capturePath)) as {
-      readonly argv: ReadonlyArray<string>;
-      readonly env: Readonly<Record<string, string | undefined>>;
-      readonly settingsPath: string | undefined;
-      readonly settingsFile: string | undefined;
-    };
-    assert.deepEqual(JSON.parse(captured.settingsFile ?? ""), { disableAllHooks: true, env });
-    assert.equal(captured.env.PATH, hostPath);
-    assert.notInclude(JSON.stringify(captured.argv), "synthetic-secret");
-    assert.notInclude(JSON.stringify(captured.argv), "/evil");
-    assert.notInclude(JSON.stringify(captured.env), "synthetic-secret");
-    assert.notInclude(JSON.stringify(captured.env), "/evil");
-    assert.isDefined(captured.settingsPath);
-    assert.isFalse(yield* fileSystem.exists(captured.settingsPath!));
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+      const captured = JSON.parse(yield* fileSystem.readFileString(capturePath)) as {
+        readonly argv: ReadonlyArray<string>;
+        readonly env: Readonly<Record<string, string | undefined>>;
+        readonly settingsPath: string | undefined;
+        readonly settingsFile: string | undefined;
+      };
+      assert.deepEqual(JSON.parse(captured.settingsFile ?? ""), { disableAllHooks: true, env });
+      assert.equal(captured.env.PATH, hostPath);
+      assert.notInclude(JSON.stringify(captured.argv), "synthetic-secret");
+      assert.notInclude(JSON.stringify(captured.argv), "/evil");
+      assert.notInclude(JSON.stringify(captured.env), "synthetic-secret");
+      assert.notInclude(JSON.stringify(captured.env), "/evil");
+      assert.isDefined(captured.settingsPath);
+      assert.isFalse(yield* fileSystem.exists(captured.settingsPath!));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect("keeps the launch --settings endpoint when Claude Code cannot report its settings", () =>
