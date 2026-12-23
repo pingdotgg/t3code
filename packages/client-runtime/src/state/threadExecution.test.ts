@@ -1,4 +1,5 @@
 import {
+  ThreadId,
   TurnItemId,
   NodeId,
   MessageId,
@@ -409,6 +410,71 @@ describe("thread execution presentation", () => {
       deriveThreadActivityRun(projection, [{ instanceId, driver, displayName: undefined }])
         ?.providerStartingLabel,
     ).toBe("Starting ACP Registry");
+  });
+
+  it("says a starting run waits for a stopped run's delegated tasks until they stop", () => {
+    const stopped = { ...run("run-stopped", 1, "interrupted"), completedAt: now };
+    const replacement = run("run-replacement", 2, "starting");
+    const task = (status: "running" | "interrupted") => ({
+      id: NodeId.make("task-held"),
+      threadId: v2Projection.thread.id,
+      runId: stopped.id,
+      parentNodeId: NodeId.make("node-parent"),
+      origin: "app_owned" as const,
+      createdBy: "agent" as const,
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId: v2Projection.thread.providerInstanceId,
+      providerThreadId: null,
+      childThreadId: ThreadId.make("thread-held-child"),
+      nativeTaskRef: null,
+      prompt: "Do the task",
+      title: null,
+      model: null,
+      status,
+      result: null,
+      startedAt: now,
+      completedAt: status === "running" ? null : now,
+      updatedAt: now,
+    });
+    const stopRequest = {
+      id: TurnItemId.make("item-stop"),
+      threadId: v2Projection.thread.id,
+      runId: stopped.id,
+      nodeId: NodeId.make("node-parent"),
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed" as const,
+      title: "Interrupt requested",
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      type: "run_interrupt_request" as const,
+      message: "Stopped by user.",
+    };
+    const projection = (status: "running" | "interrupted", stop: boolean) => ({
+      ...v2Projection,
+      runs: [stopped, replacement],
+      subagents: [task(status)],
+      turnItems: stop ? [stopRequest] : [],
+      updatedAt: now,
+    });
+    const providers = [
+      {
+        instanceId: replacement.providerInstanceId,
+        driver: ProviderDriverKind.make("codex"),
+        displayName: "Codex",
+      },
+    ];
+    const label = (status: "running" | "interrupted", stop: boolean) =>
+      deriveThreadActivityRun(projection(status, stop), providers)?.providerStartingLabel;
+
+    expect(label("running", true)).toBe("Waiting for delegated tasks to stop");
+    expect(label("interrupted", true)).toBe("Starting Codex");
+    // Without Stop the task is background work, which a new turn does not wait for.
+    expect(label("running", false)).toBe("Starting Codex");
   });
 });
 

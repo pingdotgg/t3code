@@ -220,6 +220,43 @@ function runHasProviderOutput(projection: ThreadStructure, runId: RunId) {
   );
 }
 
+// Stop ends a thread's delegated tasks before its next turn may start. A task of a stopped run
+// that is still running is that cleanup: the turn waits for it, not for its provider.
+function awaitsDelegatedCleanup(
+  projection: ThreadStructure,
+  run: OrchestrationV2ThreadProjection["runs"][number],
+) {
+  return (
+    run.status === "starting" &&
+    projection.subagents.some(
+      (task) =>
+        task.origin === "app_owned" &&
+        task.runId !== null &&
+        task.runId !== run.id &&
+        isOrchestrationV2WorkActive(task.status) &&
+        projection.turnItems.some(
+          (item) =>
+            item.type === "run_interrupt_request" &&
+            item.runId === task.runId &&
+            item.status !== "cancelled",
+        ),
+    )
+  );
+}
+
+function delegatedCleanupWait(
+  run: OrchestrationV2ThreadProjection["runs"][number],
+  session: OrchestrationV2ProviderSession | undefined,
+  providers: ProviderDrivers | undefined,
+) {
+  const label = msg("Waiting for delegated tasks to stop");
+  return {
+    ...providerStarting(run, session, undefined, providers),
+    providerStartingLabel: label,
+    providerStartingLabelMsg: label,
+  };
+}
+
 function summarizeThreadRun(
   projection: ThreadStructure,
   run: OrchestrationV2ThreadProjection["runs"][number],
@@ -246,10 +283,12 @@ function summarizeThreadRun(
     // session reaches its turn at once unless it reports a slow step, and some providers
     // keep reporting that step after their turn opens, until the first output.
     ...(turnStatus === undefined
-      ? PROVIDER_STARTING_RUN_STATUSES.has(run.status) &&
-        (phase !== undefined || sessionNeedsLaunch(session))
-        ? providerStarting(run, session, phase, providers)
-        : {}
+      ? awaitsDelegatedCleanup(projection, run)
+        ? delegatedCleanupWait(run, session, providers)
+        : PROVIDER_STARTING_RUN_STATUSES.has(run.status) &&
+            (phase !== undefined || sessionNeedsLaunch(session))
+          ? providerStarting(run, session, phase, providers)
+          : {}
       : turnStatus === "pending" || turnStatus === "running"
         ? phase === undefined || runHasProviderOutput(projection, run.id)
           ? {}
