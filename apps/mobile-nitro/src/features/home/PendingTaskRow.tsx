@@ -14,7 +14,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { clearReviewComments } from "../../state/reviewComments.ts";
 import {
   holdQueuedChat,
-  isQueuedChatSent,
+  queuedChatDelivery,
   removeQueuedChat,
   retryQueuedChat,
 } from "../../state/threadOutbox.ts";
@@ -51,8 +51,8 @@ async function confirmDelete(task: PendingTask): Promise<boolean> {
   const release = holdQueuedChat(task.messageId);
   if (release === null) return false;
   try {
-    let removed: boolean | string = false;
-    if (!isQueuedChatSent(task)) {
+    const delivery = queuedChatDelivery(task);
+    if (delivery === "unsent") {
       const confirmed = await confirmAlert({
         title: mNow(msg("Delete pending task?")),
         message: mNow(
@@ -62,16 +62,20 @@ async function confirmDelete(task: PendingTask): Promise<boolean> {
         destructive: true,
       });
       if (!confirmed) return false;
-      removed = await removeQueuedChat(task).catch((error: unknown) =>
-        error instanceof Error
-          ? (errorDisplayMessage(error, mNow) ?? error.message)
-          : mNow(msg("An error occurred.")),
-      );
     }
-    if (removed === true) return true;
+    const removed = delivery === "sending" ? delivery : await removeQueuedChat(task);
+    if (removed === "sending") {
+      alert(mNow(msg("Could not delete pending task")), mNow(msg("The task is being sent.")));
+      return false;
+    }
+    if (removed === "sent") alert(task.title, mNow(msg("The task had already been sent.")));
+    return true;
+  } catch (error) {
     alert(
       mNow(msg("Could not delete pending task")),
-      removed === false ? mNow(msg("The task is being sent.")) : removed,
+      error instanceof Error
+        ? (errorDisplayMessage(error, mNow) ?? error.message)
+        : mNow(msg("An error occurred.")),
     );
     return false;
   } finally {

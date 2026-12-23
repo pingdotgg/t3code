@@ -259,6 +259,8 @@ function settleChats(matches: (chat: QueuedNewChat) => boolean, failure?: string
 
 const attempts = new Map<MessageId, number>();
 const inFlight = new Set<MessageId>();
+/** Delivered since the app started; a thread deleted afterwards was still sent. */
+const sentIds = new Set<MessageId>();
 
 /**
  * A delivered chat's first message, shown on its thread until the server's projection lists it,
@@ -312,6 +314,7 @@ function pruneDelivered() {
 }
 
 function finish(chat: QueuedNewChat, attachments: DeliveredChat["attachments"] = chat.attachments) {
+  sentIds.add(chat.messageId);
   releaseSavedModelPick(chat, chat.modelSelection);
   const { environmentId, threadId, messageId, text, createdAt } = chat;
   appAtomRegistry.set(deliveredChatsAtom, [
@@ -613,36 +616,33 @@ export function holdQueuedChat(messageId: MessageId): (() => void) | null {
 
 type QueuedChatRef = Pick<QueuedNewChat, "environmentId" | "threadId" | "messageId">;
 
-/** Whether a chat is being sent or became a thread, also when the answer to its send was lost. */
-export function isQueuedChatSent(chat: QueuedChatRef): boolean {
-  if (inFlight.has(chat.messageId)) return true;
+/**
+ * A thread the app knows, live or cached, means the chat was sent, also when the answer was lost or
+ * the start failed later. Its row is then only a leftover.
+ */
+export function queuedChatDelivery(chat: QueuedChatRef): "unsent" | "sending" | "sent" {
+  if (inFlight.has(chat.messageId)) return "sending";
   const { environmentId, threadId } = chat;
-  if (
-    appAtomRegistry.get(environmentThreadShells.threadShellAtom({ environmentId, threadId })) !==
-    null
-  )
-    return true;
-  if (readOutbox().some((entry) => entry.messageId === chat.messageId)) return false;
-  return appAtomRegistry.get(threadPendingMessageAtom(chatThreadKey(chat))) !== null;
+  const shell = environmentThreadShells.threadShellAtom({ environmentId, threadId });
+  return sentIds.has(chat.messageId) || appAtomRegistry.get(shell) !== null ? "sent" : "unsent";
 }
 
-/** Drops an unsent chat and its attachment files; false when it is being or was sent. */
-export async function removeQueuedChat(ref: QueuedChatRef): Promise<boolean> {
+/** Drops a chat's row and its cached files unless it is being sent; resolves what it was. */
+export async function removeQueuedChat(ref: QueuedChatRef) {
   const { messageId } = ref;
-  const removed = await runSerialized(async () => {
-    if (isQueuedChatSent(ref)) return false;
+  const { delivery, chat } = await runSerialized(async () => {
+    const delivery = queuedChatDelivery(ref);
     const current = readOutbox();
     const chat = current.find((entry) => entry.messageId === messageId);
-    if (chat === undefined) return true;
+    if (delivery === "sending" || chat === undefined) return { delivery };
     const next = current.filter((entry) => entry.messageId !== messageId);
     await writeOutbox(next);
     attempts.delete(messageId);
     publishOutbox(next);
-    return chat;
+    return { delivery, chat };
   });
-  if (typeof removed === "boolean") return removed;
-  discardAttachmentFiles(removed.attachments);
-  return true;
+  if (chat !== undefined) discardAttachmentFiles(chat.attachments);
+  return delivery;
 }
 
 // A removed environment's chats are never sent, even if that machine is paired again.
