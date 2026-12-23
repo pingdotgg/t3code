@@ -205,7 +205,8 @@ export function PendingApprovalCard(props: {
   const detail = !pushHooks && approval.detail ? approvalTextParts(approval.detail) : null;
   const detailText = (parts: ReadonlyArray<{ readonly text: string }>) =>
     parts.map((part) => part.text).join("");
-  const DetailText = props.bodyScrolls ? ApprovalText : ApprovalTextScroll;
+  // Cut text keeps its own short boxes, so the notice between them isn't thousands of lines down.
+  const DetailText = props.bodyScrolls && !detail?.hiddenLength ? ApprovalText : ApprovalTextScroll;
   const body = (
     <>
       <Eyebrow>{m(msg("Approval needed"))}</Eyebrow>

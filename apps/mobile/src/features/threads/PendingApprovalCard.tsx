@@ -62,7 +62,9 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const { pushHooks } = props.approval;
   const detail =
     !pushHooks && props.approval.detail ? approvalTextParts(props.approval.detail) : null;
-  const DetailText = props.bodyScrolls ? ApprovalTextParts : ApprovalTextScroll;
+  // Cut text keeps its own short boxes, so the notice between them isn't thousands of lines down.
+  const DetailText =
+    props.bodyScrolls && !detail?.hiddenLength ? ApprovalTextParts : ApprovalTextScroll;
   const body = (
     <>
       <Text className="font-t3-bold text-2xs tracking-[1.1px] text-foreground-secondary">

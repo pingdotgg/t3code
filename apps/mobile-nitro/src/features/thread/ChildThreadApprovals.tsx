@@ -48,7 +48,7 @@ export function ChildThreadApprovals(props: { readonly threadRef: ScopedThreadRe
   if (approvals.length === 0) return null;
   if (approvals.length === 1) {
     const only = approvals[0]!;
-    return <ChildApproval entry={only} />;
+    return <ChildApproval key={only.approval.requestId} entry={only} />;
   }
   return (
     <ScrollView
