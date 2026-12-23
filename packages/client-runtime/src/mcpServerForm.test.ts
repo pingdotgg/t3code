@@ -121,26 +121,40 @@ describe("MCP server form", () => {
     const mode = { kind: "edit", name: "tracker", config: saved } as const;
     const moved = { ...draftOf("tracker", saved.transport), url: "https://new.example/mcp" };
     const steps: Array<string> = [];
-    const save = async () => {
+    const patches: Array<object> = [];
+    const save = async (patch: object) => {
       steps.push("save");
+      patches.push(patch);
       return AsyncResult.success(undefined);
     };
+    let current: McpServerConfig | undefined = saved;
     await saveServerDraft(mode, moved, {
       signOut: async ({ server }) => {
         steps.push(`sign out ${server}`);
+        current = { ...saved, enabled: true };
         return AsyncResult.success(undefined);
       },
       save,
-      hasServer: () => true,
+      currentConfig: () => current,
       canSetStartup: true,
     });
     expect(steps).toEqual(["sign out tracker", "save"]);
+    expect(patches).toEqual([
+      {
+        mcpServers: {
+          tracker: {
+            enabled: true,
+            transport: { ...saved.transport, url: "https://new.example/mcp" },
+          },
+        },
+      },
+    ]);
 
     steps.length = 0;
     const { result } = await saveServerDraft(mode, moved, {
       signOut: async () => AsyncResult.failure(Cause.fail("offline")),
       save,
-      hasServer: () => true,
+      currentConfig: () => saved,
       canSetStartup: true,
     });
     expect(result?._tag).toBe("Failure");
@@ -153,11 +167,51 @@ describe("MCP server form", () => {
         return AsyncResult.success(undefined);
       },
       save,
-      hasServer: () => exists,
+      currentConfig: () => (exists ? saved : undefined),
       canSetStartup: true,
     });
     expect(removed.result).toBeNull();
     expect(steps).toEqual([]);
+  });
+
+  it("keeps the server's current enabled state on edit and skips saving once removed", async () => {
+    const mode = {
+      kind: "edit" as const,
+      name: "docs",
+      config: {
+        enabled: false,
+        transport: { type: "stdio" as const, command: "docs", args: [], env: [] },
+      },
+    };
+    const draft = { ...initialDraft(mode, DEFAULT_SERVER_SETTINGS), args: "--watch" };
+    const patches: Array<object> = [];
+    const commands = {
+      signOut: async () => AsyncResult.success(undefined),
+      save: async (patch: object) => {
+        patches.push(patch);
+        return AsyncResult.success(undefined);
+      },
+      canSetStartup: true,
+    };
+    await saveServerDraft(mode, draft, {
+      ...commands,
+      currentConfig: () => ({ ...mode.config, enabled: true }),
+    });
+    expect(patches).toEqual([
+      {
+        mcpServers: {
+          docs: { enabled: true, transport: { ...mode.config.transport, args: ["--watch"] } },
+        },
+      },
+    ]);
+
+    patches.length = 0;
+    const removed = await saveServerDraft(mode, draft, {
+      ...commands,
+      currentConfig: () => undefined,
+    });
+    expect(removed.result).toBeNull();
+    expect(patches).toEqual([]);
   });
 
   it("saves how a command server starts with the server, unless a policy decides it", async () => {
@@ -176,7 +230,7 @@ describe("MCP server form", () => {
         patches.push(patch);
         return AsyncResult.success(undefined);
       },
-      hasServer: () => true,
+      currentConfig: () => mode.config,
     };
     const projectId = ProjectId.make("project");
     const settings = {

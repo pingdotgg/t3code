@@ -383,11 +383,11 @@ export async function saveServerDraft(
   {
     signOut,
     save,
-    hasServer,
+    currentConfig,
     canSetStartup,
   }: McpServerCommands & {
-    /** Whether the environment has the server now, not when the form last rendered. */
-    readonly hasServer: (name: string) => boolean;
+    /** The environment's config for the server now, not when the form last rendered. */
+    readonly currentConfig: (name: string) => McpServerConfig | undefined;
     /** False while a policy decides startup, since the environment would refuse the whole save. */
     readonly canSetStartup: boolean;
   },
@@ -397,18 +397,22 @@ export async function saveServerDraft(
   readonly result: AtomCommandResult<unknown, unknown> | null;
 }> {
   const name = draft.name.trim();
-  // An import is off only when every agent that names it has it switched off.
-  const config = draftConfig(
-    draft,
-    mode.kind === "edit"
-      ? mode.config
-      : mode.kind === "import"
-        ? { enabled: mode.server.sources.some((source) => source.disabled !== true) }
-        : undefined,
-  );
+  const buildConfig = (current: McpServerConfig | undefined) =>
+    // An import is off only when every agent that names it has it switched off.
+    draftConfig(
+      draft,
+      mode.kind === "edit"
+        ? (current ?? mode.config)
+        : mode.kind === "import"
+          ? { enabled: mode.server.sources.some((source) => source.disabled !== true) }
+          : undefined,
+    );
+  let current = mode.kind === "edit" ? currentConfig(name) : undefined;
+  let config = buildConfig(current);
+  if (mode.kind === "edit" && current === undefined) return { name, config, result: null };
   const setsStartup = canSetStartup && draft.kind === "stdio" && draft.eager !== draft.openedEager;
   const projectId = mode.kind === "edit" ? mode.projectId : undefined;
-  const previous = mode.kind === "edit" ? mode.config.transport : undefined;
+  const previous = current?.transport;
   if (
     previous?.type === "http" &&
     (config.transport.type !== "http" || config.transport.url !== previous.url)
@@ -418,7 +422,9 @@ export async function saveServerDraft(
       ...(projectId === undefined ? {} : { removingFrom: projectId }),
     });
     if (result._tag === "Failure") return { name, config, result };
-    if (!hasServer(name)) return { name, config, result: null };
+    current = currentConfig(name);
+    if (current === undefined) return { name, config, result: null };
+    config = buildConfig(current);
   }
   if (projectId !== undefined) {
     const server = setsStartup ? { ...config, eager: draft.eager } : config;
