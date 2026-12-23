@@ -64,7 +64,7 @@ const TITLE = "Prime check";
 const PROMPT_ID = "msg_0eb735d41001NJee1EvVePJAK5";
 const ASSISTANT = "msg_0eb735d5b001oAFVeY5jz3WD4Z";
 const instanceId = ProviderInstanceId.make("opencode");
-const threadId = ThreadId.make("thread:opencode2-adapter");
+const threadId = ThreadId.make("thread-opencode2-adapter");
 const providerSessionId = ProviderSessionId.make("provider-session:opencode2-adapter");
 const STEER_MSG_ID = MessageId.make(`message:${threadId}:steer:1`);
 const STEER_ID = `msg_t3_steer_${SESSION}:${STEER_MSG_ID}`;
@@ -122,7 +122,7 @@ const ev = (
 
 const externalMcpRules = [
   rule("t3-code-*", "*", "deny"),
-  rule("t3-code-c26f2f1fb6fbbcc2_*", "*", "allow"),
+  rule("t3-code-3807a63396b83f2b_*", "*", "allow"),
   rule("t3u-*", "*", "deny"),
 ];
 const automationRules = [
@@ -144,7 +144,6 @@ const supervisedRules = [
   rule("external_directory", "*", "ask"),
   ...buildPaths,
   ...mcpRules,
-  rule("external_directory", "/t3/attachments/*", "ask"),
 ];
 const sessionInfo = (ov: Record<string, unknown> = {}) => ({
   id: SESSION,
@@ -536,17 +535,7 @@ const openResumed = Effect.fn("openResumed")(function* (
         ...(opts?.supervised
           ? [
               ...req("agent.list", "<any>", agentList),
-              ...req("session.update", {
-                sessionID: SESSION,
-                permissions: [
-                  ...supervisedRules.slice(0, -1),
-                  rule(
-                    "external_directory",
-                    `${opts.attachmentsDir ?? "/t3/attachments"}/*`,
-                    "ask",
-                  ),
-                ],
-              }),
+              ...req("session.update", { sessionID: SESSION, permissions: supervisedRules }),
             ]
           : []),
         ...entries,
@@ -1524,7 +1513,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         ...req("session.update", { sessionID: SESSION, permissions: supervisedRules }),
         ...req("session.update", {
           sessionID: CHILD,
-          permissions: [...supervisedRules.slice(0, 3), ...supervisedRules.slice(4)],
+          permissions: [...supervisedRules.slice(0, 3), ...mcpRules],
         }),
         ...promptSeq(),
         execOk(),
@@ -1928,17 +1917,16 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ),
           ...permReply("per_other"),
           ...readAsk("per_parent", `${root}/link/notes.txt`, `${root}/link/*`),
-          ...req("session.update", {
-            sessionID: SESSION,
-            permissions: [
-              ...supervisedRules.slice(0, 3),
-              rule("external_directory", `${root}/link/*`, "allow"),
-              ...supervisedRules.slice(3, -1),
-              rule("external_directory", `${attachmentsDir}/*`, "ask"),
-              rule("external_directory", `${root}/link/attachments/*`, "ask"),
-            ],
-          }),
+          // OpenCode keeps asking inside an allowed folder that holds the attachments.
           ...permReply("per_parent"),
+          ...readAsk("per_again", `${root}/link/notes.txt`, `${root}/link/*`),
+          ...permReply("per_again"),
+          ...readAsk(
+            "per_inside",
+            attached("thread-b", `${root}/link/attachments`),
+            `${root}/link/attachments/*`,
+          ),
+          ...permReply("per_inside"),
           execOk(),
         ],
         { supervised: true, attachmentsDir },
@@ -1950,6 +1938,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       yield* turn.respond({ requestId: other.id, decision: "acceptForSession" });
       const parent = yield* turn.awaitRequest((r) => r.id !== other.id);
       yield* turn.respond({ requestId: parent.id, decision: "acceptForSession" });
+      const inside = yield* turn.awaitRequest((r) => r.id !== other.id && r.id !== parent.id);
+      assert.equal(inside.nativeRequestRef?.nativeId, "per_inside");
+      yield* turn.respond({ requestId: inside.id, decision: "accept" });
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
     }),
   );
@@ -2890,7 +2881,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       Effect.gen(function* () {
         const mcp = yield* McpProviderSessions.McpProviderSessions;
         yield* Effect.addFinalizer(() => mcp.clear(threadId));
-        const server = "t3-code-c26f2f1fb6fbbcc2";
+        const server = "t3-code-3807a63396b83f2b";
         const pages = [
           { html: "<p>orbits</p>", title: "Orbits", height: 480 },
           { html: "<p>scale</p>", title: "Scale", height: 1490 },
@@ -3107,7 +3098,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const mcp = yield* McpProviderSessions.McpProviderSessions;
         yield* Effect.addFinalizer(() => mcp.clear(threadId));
         yield* setMcpSession(mcp);
-        const server = "t3-code-c26f2f1fb6fbbcc2";
+        const server = "t3-code-3807a63396b83f2b";
         const addT3 = out("mcp.add", {
           server,
           "location[directory]": WORK,
@@ -3167,7 +3158,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     Effect.gen(function* () {
       const mcp = yield* McpProviderSessions.McpProviderSessions;
       yield* Effect.addFinalizer(() => mcp.clear(threadId));
-      const uMcp = (s: string) => `t3u-c26f2f1f-${s}`;
+      const uMcp = (s: string) => `t3u-3807a633-${s}`;
       const setTools = (servers: ReadonlyArray<string>, disabledSkills: ReadonlyArray<string>) =>
         setMcpSession(mcp, {
           servers: servers.map((name) => ({
@@ -3269,7 +3260,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       Effect.gen(function* () {
         const mcp = yield* McpProviderSessions.McpProviderSessions;
         yield* Effect.addFinalizer(() => mcp.clear(threadId));
-        const uMcp = (s: string) => `t3u-c26f2f1f-${s}`;
+        const uMcp = (s: string) => `t3u-3807a633-${s}`;
         const servers = ["alpha", "beta", "gamma"];
         yield* setMcpSession(mcp, {
           servers: servers.map((name) => ({
@@ -3328,7 +3319,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           {
             external: true,
             beforeResponse: (path) =>
-              path.endsWith("/t3u-c26f2f1f-alpha") ? Deferred.await(addAlpha) : Effect.void,
+              path.endsWith("/t3u-3807a633-alpha") ? Deferred.await(addAlpha) : Effect.void,
           },
         );
         const thread = yield* harness.ensureThread({

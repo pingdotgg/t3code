@@ -304,6 +304,8 @@ interface ThreadState {
   rules: ReadonlyArray<Rule> | undefined;
   policy: RulesPolicy;
   readonly grants: Array<Rule>;
+  /** Allows OpenCode does not get, because they would also open every thread's attachments. */
+  heldAllows: ReadonlyArray<Rule>;
   readonly calls: Map<string, SubagentCall>;
   subagent:
     | {
@@ -566,6 +568,17 @@ const formGone = {
   FormAlreadySettledError: () => Effect.void,
   SessionNotFoundError: () => Effect.void,
 };
+
+// The way OpenCode matches a resource.
+const matchesPattern = (resource: string, pattern: string) =>
+  new RegExp(
+    `^${pattern
+      .replaceAll("\\", "/")
+      .replace(/[.+^${}()|[\]]/g, "\\$&")
+      .replaceAll("*", ".*")
+      .replaceAll("?", ".")}$`,
+    "s",
+  ).test(resource.replaceAll("\\", "/"));
 
 const agentPaths = (rules: ReadonlyArray<Rule>) =>
   rules.filter(
@@ -841,46 +854,35 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   const slash = (value: string) => value.replaceAll("\\", "/");
   // OpenCode names and matches folders as the model wrote them, and one folder has many spellings:
   // links, /private/var, /System/Volumes/Data, letter case. Only the disk can tell they are the same.
-  const folderIdentity = (folder: string) => {
-    const spelled = slash(paths.resolve(folder));
-    return fileSystem.stat(folder).pipe(
+  const folderIdentity = (folder: string) =>
+    fileSystem.stat(folder).pipe(
       Effect.map(({ dev, ino }) =>
-        Option.match(ino, { onNone: () => spelled, onSome: (id) => `${dev}:${id}` }),
+        Option.match(ino, { onNone: () => paths.resolve(folder), onSome: (id) => `${dev}:${id}` }),
       ),
-      Effect.orElseSucceed(() => spelled),
+      Effect.orElseSucceed(() => paths.resolve(folder)),
     );
-  };
   const realFolder = (folder: string) =>
     fileSystem.realPath(folder).pipe(Effect.orElseSucceed(() => paths.resolve(folder)));
   const withParents = (folder: string): ReadonlyArray<string> => {
     const parent = paths.dirname(folder);
     return parent === folder ? [folder] : [folder, ...withParents(parent)];
   };
-  const patternFolder = (pattern: string) => pattern.replace(/\*+$/, "");
   const isAttachmentsPattern = Effect.fnUntraced(function* (pattern: string) {
     const attachments = yield* folderIdentity(host.paths.attachmentsDir);
-    const folders = withParents(yield* realFolder(patternFolder(pattern)));
+    const folders = withParents(yield* realFolder(pattern.replace(/\*+$/, "")));
     return (yield* Effect.forEach(folders, folderIdentity)).includes(attachments);
   });
-  /** Keeps the attachments of every thread asking, also inside a folder these rules allow. */
-  const attachmentAsks = Effect.fnUntraced(function* (rules: ReadonlyArray<Rule>) {
-    const real = yield* realFolder(host.paths.attachmentsDir);
-    const restByFolder = new Map<string, string>();
-    for (const folder of withParents(real)) {
-      restByFolder.set(yield* folderIdentity(folder), paths.relative(folder, real));
-    }
-    const spellings = new Set([slash(host.paths.attachmentsDir), slash(real)]);
-    for (const { action, effect, resource } of rules) {
-      if (action !== "external_directory" || effect !== "allow") continue;
-      const folder = patternFolder(resource);
-      const rest = restByFolder.get(yield* folderIdentity(folder));
-      if (rest !== undefined) spellings.add(slash(paths.resolve(folder, rest)));
-    }
-    return [...spellings].map((folder): Rule => ({
-      action: "external_directory",
-      resource: `${folder}/*`,
-      effect: "ask",
-    }));
+  /** Whether this allows a folder above the attachments. */
+  const allowsAttachments = Effect.fnUntraced(function* ({ action, effect, resource }: Rule) {
+    if (action !== "external_directory" || effect !== "allow") return false;
+    const { attachmentsDir } = host.paths;
+    const real = yield* realFolder(attachmentsDir);
+    // realpath keeps macOS's second name for the data volume.
+    const folders = [attachmentsDir, real, `/System/Volumes/Data${real}`].flatMap(withParents);
+    // Up to the last folder named without a wildcard.
+    const allowed = resource.replace(/[^\\/]*([*?].*)?$/s, "") || paths.parse(attachmentsDir).root;
+    const identities = yield* Effect.forEach(folders, folderIdentity);
+    return identities.includes(yield* folderIdentity(allowed));
   });
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const crypto = yield* Digest.Digest;
@@ -1044,6 +1046,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const clearing = new Map<string, Deferred.Deferred<void>>();
     const stagedReverts = new Set<string>();
     const sessionGates = yield* KeyedLock.make<string>();
+    // Apart from sessionGates, which a turn start already holds when it writes rules.
+    const ruleGates = yield* KeyedLock.make<string>();
     const exclusive =
       (providerThread: OrchestrationV2ProviderThread) =>
       <A, E, R>(effect: Effect.Effect<A, E, R>) => {
@@ -1107,6 +1111,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       rules: undefined,
       policy: input.runtimePolicy,
       grants: [],
+      heldAllows: [],
       calls: new Map(),
       subagent,
       wakes: [],
@@ -3055,10 +3060,26 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const asker = threads.get(data.sessionID);
       const tool = data.source === undefined ? undefined : asker?.active?.tools.get(data.source.id);
       const toolName = tool?.name;
+      const allowOnce = deliver(
+        client.permission
+          .reply({
+            sessionID: Session.ID.make(data.sessionID),
+            requestID: Permission.ID.make(data.id),
+            decision: "once",
+          })
+          .pipe(Effect.catchTags(permissionGone)),
+      );
       // OpenCode names the folder, not the file, and that folder holds every thread's attachments.
       const asksForAttachments =
         data.action === "external_directory" &&
         (yield* Effect.filter(data.resources, isAttachmentsPattern)).length > 0;
+      if (data.action === "external_directory" && asker !== undefined && !asksForAttachments) {
+        // A subagent's session also starts with its parent's allows.
+        const held = [...asker.heldAllows, ...rootOf(asker).heldAllows];
+        const allowed = (resource: string) =>
+          held.some((entry) => matchesPattern(resource, entry.resource));
+        if (held.length > 0 && data.resources.every(allowed) && (yield* allowOnce)) return;
+      }
       const written = toolName === "read" ? stringField(tool?.input, "path") : undefined;
       // An external server may open a file on another machine.
       if (asksForAttachments && asker !== undefined && written && !connection.external) {
@@ -3069,15 +3090,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           owner !== null &&
           data.resources.every((resource) => slash(resource) === folder) &&
           (yield* host.canReadThreadAttachment?.(owner, file) ?? Effect.succeed(false)) &&
-          (yield* deliver(
-            client.permission
-              .reply({
-                sessionID: Session.ID.make(data.sessionID),
-                requestID: Permission.ID.make(data.id),
-                decision: "once",
-              })
-              .pipe(Effect.catchTags(permissionGone)),
-          ))
+          (yield* allowOnce)
         ) {
           return;
         }
@@ -4609,47 +4622,49 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           : yield* userMcpPrefixFor(appThreadId);
       const mcpServers =
         prefix === undefined ? [] : servers.map((server) => `${prefix}-${server.name}`);
-      const mcpServerName = appThreadId === null ? null : yield* mcpServerNameFor(appThreadId);
-      const build = () =>
-        sessionRules(
-          policy,
-          paths,
-          policy.runtimeMode === "full-access" ? [] : thread.grants,
-          mcpServerName,
-          {
-            // External servers never receive T3's scheduler. A temporary MCP failure on a managed
-            // server must not silently send a follow-up outside the thread.
-            denyNativeScheduler: appThreadId !== null && !connection.external,
-            mcpServers,
-            staleMcpServers: registered
-              .map((mcp) => mcp.name)
-              .filter((name) => !mcpServers.includes(name)),
-            disabledSkills: tools?.disabledSkills ?? [],
-          },
-        );
-      let rules = build();
-      if (policy.runtimeMode === "full-access") return rules;
-      let asks = yield* attachmentAsks(rules);
-      // An approval meanwhile added a folder. Rules without it would undo that approval.
-      while (rules.length !== build().length) {
-        rules = build();
-        asks = yield* attachmentAsks(rules);
-      }
-      return [...rules, ...asks];
+      const rules = sessionRules(
+        policy,
+        paths,
+        policy.runtimeMode === "full-access" ? [] : thread.grants,
+        appThreadId === null ? null : yield* mcpServerNameFor(appThreadId),
+        {
+          // External servers never receive T3's scheduler. A temporary MCP failure on a managed
+          // server must not silently send a follow-up outside the thread.
+          denyNativeScheduler: appThreadId !== null && !connection.external,
+          mcpServers,
+          staleMcpServers: registered
+            .map((mcp) => mcp.name)
+            .filter((name) => !mcpServers.includes(name)),
+          disabledSkills: tools?.disabledSkills ?? [],
+        },
+      );
+      if (policy.runtimeMode === "full-access") return { rules, heldAllows: [] };
+      const heldAllows = yield* Effect.filter(rules, allowsAttachments);
+      return { rules: rules.filter((entry) => !heldAllows.includes(entry)), heldAllows };
     });
 
-    const writeRules = Effect.fnUntraced(function* (state: ThreadState, policy: RulesPolicy) {
-      const root = rootOf(state);
-      const rules = yield* rulesFor(state, policy, root.providerThread.appThreadId, root.userMcp);
-      if (!sameRules(state.rules, rules)) {
-        yield* client.session.update({
-          sessionID: Session.ID.make(state.sessionId),
-          permissions: rules,
-        });
-        state.rules = rules;
-      }
-      state.policy = policy;
-    });
+    // One write at a time, so an older rule set never lands after one that holds a newer approval.
+    const writeRules = Effect.fnUntraced(
+      function* (state: ThreadState, policy: RulesPolicy) {
+        const root = rootOf(state);
+        const { rules, heldAllows } = yield* rulesFor(
+          state,
+          policy,
+          root.providerThread.appThreadId,
+          root.userMcp,
+        );
+        state.heldAllows = heldAllows;
+        if (!sameRules(state.rules, rules)) {
+          yield* client.session.update({
+            sessionID: Session.ID.make(state.sessionId),
+            permissions: rules,
+          });
+          state.rules = rules;
+        }
+        state.policy = policy;
+      },
+      (effect, state) => ruleGates.withLock(state.sessionId, effect),
+    );
 
     const writeTitle = Effect.fnUntraced(function* (state: ThreadState, title: string) {
       const next = title.trim();
@@ -5621,7 +5636,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }
           const directory = threadInput.runtimePolicy.cwd ?? host.paths.cwd;
           const policy = threadInput.runtimePolicy;
-          const permissions = yield* rulesFor(
+          const { rules: permissions } = yield* rulesFor(
             { directory, agent: "build", grants: [] },
             policy,
             threadInput.threadId,

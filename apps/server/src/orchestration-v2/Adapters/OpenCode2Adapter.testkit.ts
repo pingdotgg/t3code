@@ -19,7 +19,7 @@ import * as OpenCode2Client from "@t3tools/provider-opencode/server/v2/OpenCode2
 import * as OpenCode2Server from "@t3tools/provider-opencode/server/v2/OpenCode2Server";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { resolveAttachmentPath, toSafeThreadAttachmentSegment } from "../../attachmentStore.ts";
+import { isThreadAttachmentFile, resolveAttachmentPath } from "../../attachmentStore.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import type { ProviderReplayGate } from "@t3tools/provider-testing/replayGate";
 import type { OrchestratorV2ProviderReplayHarness } from "../../../testkit/ProviderReplayHarness.ts";
@@ -329,9 +329,7 @@ const layerReplayHostWithAttachments = (
         resolveAttachmentPath: (attachment) =>
           resolveAttachmentPath({ attachmentsDir, attachment }),
         canReadThreadAttachment: (threadId, file) =>
-          Effect.succeed(
-            file.startsWith(`${attachmentsDir}/${toSafeThreadAttachmentSegment(threadId)}-`),
-          ),
+          Effect.succeed(isThreadAttachmentFile(threadId, file.slice(attachmentsDir.length + 1))),
         ...(resolveExtractedTextPath === undefined ? {} : { resolveExtractedTextPath }),
       });
     }),
@@ -384,10 +382,12 @@ export const openCode2ReplayAdapter = (
   }).pipe(
     Effect.provide(
       Layer.mergeAll(
-        layerReplayHostWithAttachments(
-          options?.attachmentsDir ?? "/t3/attachments",
-          options?.resolveExtractedTextPath,
-        ),
+        options?.attachmentsDir === undefined
+          ? layerReplayHost
+          : layerReplayHostWithAttachments(
+              options.attachmentsDir,
+              options.resolveExtractedTextPath,
+            ),
         IdAllocator.layer,
       ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
     ),
