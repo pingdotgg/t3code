@@ -5,7 +5,10 @@ import {
   type ProviderAuthError,
   providerAuthErrorApplies,
 } from "@t3tools/client-runtime/state/provider-auth";
-import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
+import {
+  canProviderAuthenticate,
+  isProviderCheckPending,
+} from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -173,12 +176,13 @@ function ProviderAccount(props: {
     !signedIn &&
     authError === null &&
     state?.methods === undefined;
+  const canAuthenticate = canProviderAuthenticate(provider, state);
   const needsExternalSetup =
     !active &&
     !signedIn &&
-    (provider.setup?.canAuthenticate === false ||
-      (provider.driver === "acpRegistry" && state?.methods?.length === 0));
-  const canSignIn = !active && !needsExternalSetup && provider.enabled && provider.installed;
+    (!canAuthenticate || (provider.driver === "acpRegistry" && state?.methods?.length === 0));
+  const canSignIn =
+    !active && !needsExternalSetup && canAuthenticate && provider.enabled && provider.installed;
   const canSignOut =
     !active && signedIn && (provider.auth.canLogout ?? provider.setup?.canAuthenticate) === true;
   const disabled = pending || authError !== null || discovering || state === null;
