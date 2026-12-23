@@ -13,8 +13,10 @@ import {
 } from "@t3tools/shared/htmlRender";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { useHtmlRenderReveal } from "~/hooks/useHtmlRenderReveal";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { observeResize } from "~/lib/observeResize";
+import { cn } from "~/lib/utils";
 
 import { htmlRenderLoadHold } from "../files/htmlRenderLoadHold";
 
@@ -37,7 +39,9 @@ export function GuestHtmlRender({
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [width, setWidth] = useState(HTML_RENDER_COLUMN_WIDTH);
   const [contentHeight, setContentHeight] = useState<number>();
-  const [loadHold] = useState(htmlRenderLoadHold);
+  const [ready, setReady] = useState(false);
+  const [loadHold] = useState(() => htmlRenderLoadHold(() => setReady(true)));
+  const reveal = useHtmlRenderReveal(frameRef, ready);
   // The theme rides in the fragment for the first paint; later changes are posted. The page sits
   // inline among the shared messages, so its scrollIntoView calls are contained.
   const [src] = useState(
@@ -98,10 +102,10 @@ export function GuestHtmlRender({
       <iframe
         ref={frameRef}
         src={src}
-        onLoad={loadHold.onLoad}
         title={reference.title}
         sandbox="allow-scripts allow-forms allow-popups allow-downloads"
-        className="block size-full rounded-lg border border-border"
+        onLoad={loadHold.onLoad}
+        className={cn("block size-full rounded-lg border border-border", reveal)}
       />
     </div>
   );
