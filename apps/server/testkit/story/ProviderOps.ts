@@ -102,6 +102,7 @@ export interface ForkThreadCallView extends CallViewBase {
   readonly sourceProviderThreadId: ProviderThreadId;
   readonly sourceTurnOrdinal: number | undefined;
   readonly sourceTurnOrdinals: ReadonlyArray<number>;
+  readonly message: ProviderAdapter.ProviderAdapterForkThreadInput["message"];
 }
 
 export interface StopSubagentCallView extends CallViewBase {

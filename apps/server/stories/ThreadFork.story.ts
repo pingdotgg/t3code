@@ -25,7 +25,10 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
 
         // First turn in the fork invokes native forkThread before startTurn.
         Story.when(Thread.send(child, "try alternative approach")),
-        Story.call(Provider.forkThread, { threadId: child }),
+        Story.call(Provider.forkThread, {
+          threadId: child,
+          message: { text: "initial exploration" },
+        }),
         Story.succeed(Provider.forkThread),
         Story.turnStarts(child, "try alternative approach"),
         Story.emit(Provider.turnCompleted(child)),
@@ -33,6 +36,40 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
       );
     },
   );
+
+  // Claude omits an empty wake turn by its message, which would drop a prompt steered into it.
+  it.effect("forks and rewinds at a steered turn without naming one message as its prompt", () => {
+    const parent = Thread.ref("steered-parent");
+    const child = Thread.ref("steered-child");
+    return story(
+      Story.runningTurn(parent, "first"),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.when(Thread.send(parent, "second")),
+      Story.turnStarts(parent, "second"),
+      Story.when(Thread.steer(parent, "steered prompt")),
+      Story.call(Provider.steerTurn, { threadId: parent }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.turnCompleted(parent)),
+
+      Story.when(Thread.fork(parent, child)),
+      Story.when(Thread.send(child, "continue")),
+      Story.call(Provider.forkThread, { threadId: child, message: undefined }),
+      Story.succeed(Provider.forkThread),
+      Story.turnStarts(child, "continue"),
+
+      Story.when(Thread.send(parent, "third")),
+      Story.turnStarts(parent, "third"),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.when(Thread.rollback(parent, 2, { restoreFiles: false })),
+      Story.call(Provider.rollbackThread, { target: { appRunOrdinal: 2, message: undefined } }),
+      Story.succeed(Provider.rollbackThread),
+      Story.when(Thread.rollback(parent, 1, { restoreFiles: false })),
+      Story.call(Provider.rollbackThread, {
+        target: { appRunOrdinal: 1, message: { text: "first" } },
+      }),
+      Story.succeed(Provider.rollbackThread),
+    );
+  });
 
   it.effect(
     "continues a portable fork with source history when the provider cannot fork natively",

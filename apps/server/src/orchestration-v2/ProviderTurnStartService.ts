@@ -2555,11 +2555,11 @@ export const layer: Layer.Layer<
                 )
                 .map((attempt) => attempt.id),
             );
-            const sourceMessage = (yield* projectionStore.getThreadRecords(
+            const { messages: sourceMessages } = yield* projectionStore.getThreadRecords(
               nativeForkTransfer.sourceThreadId,
               ["messages"],
-              { messageIds: [sourceRun.userMessageId] },
-            )).messages.find((message) => message.id === sourceRun.userMessageId);
+              { messageRunIds: [sourceRun.id], messageRoles: ["user"] },
+            );
             const forked = yield* Effect.result(
               session.forkThread({
                 sourceProviderThread,
@@ -2573,7 +2573,7 @@ export const layer: Layer.Layer<
                 ...(sourceProviderTurn === undefined
                   ? {}
                   : { providerTurnId: sourceProviderTurn.id }),
-                ...(sourceMessage === undefined ? {} : { message: sourceMessage }),
+                ...(sourceMessages.length === 1 ? { message: sourceMessages[0] } : {}),
               }),
             );
             if (forked._tag === "Success") return forked.success;

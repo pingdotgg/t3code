@@ -19,7 +19,7 @@ type Matcher<T> = T extends string
   : T extends ReadonlyArray<unknown>
     ? T
     : T extends object
-      ? { readonly [K in keyof T]?: Matcher<T[K]> }
+      ? { readonly [K in keyof T]?: Matcher<T[K]> | undefined }
       : T;
 
 export type CallMatcher<Name extends ProviderOpName> = Matcher<

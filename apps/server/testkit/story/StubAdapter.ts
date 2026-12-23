@@ -345,6 +345,7 @@ export const make = (input: {
               (turn) => turn.id === fork.providerTurnId,
             )?.ordinal,
             sourceTurnOrdinals: (fork.sourceProviderTurns ?? []).map((turn) => turn.ordinal),
+            message: fork.message,
           });
           return (
             forked ??

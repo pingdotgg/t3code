@@ -282,16 +282,19 @@ export const layer: Layer.Layer<
           providerTurnId: targetTurn.id,
           attemptId: targetAttempt.id,
         });
-        const message =
+        const messages =
           attempt === undefined
-            ? undefined
-            : yield* projections.getRunMessage(input.threadId, attempt.runId);
+            ? []
+            : (yield* projections.getThreadRecords(input.threadId, ["messages"], {
+                messageRunIds: [attempt.runId],
+                messageRoles: ["user"],
+              })).messages;
         rollbackTarget = {
           type: "provider_turn",
           checkpointId: checkpoint.id,
           appRunOrdinal: targetOrdinal,
           providerTurn: targetTurn,
-          ...(message === undefined ? {} : { message }),
+          ...(messages.length === 1 ? { message: messages[0] } : {}),
         };
       }
 
