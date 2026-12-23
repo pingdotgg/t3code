@@ -1,7 +1,6 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 
-import { closeDesktopTabDevTools } from "../browser/desktopTabLifetime";
-import { previewRuntimeTabId } from "../browser/previewRuntimeTabId";
+import { closeThreadDevTools } from "../browser/desktopTabLifetime";
 import {
   floatPanelSurfaceOnClose,
   panelSurfaceMiniPlayerSource,
@@ -27,10 +26,7 @@ export function closeRightPanel(
       deviceState: source.kind === "device" ? readLoadedDeviceState(threadRef.environmentId) : null,
     });
   }
-  const { serverEpoch, sessions } = readThreadPreviewState(threadRef);
-  for (const tabId of Object.keys(sessions)) {
-    closeDesktopTabDevTools(previewRuntimeTabId(threadRef, serverEpoch, tabId));
-  }
+  closeThreadDevTools(threadRef);
   const panels = useRightPanelStore.getState();
   panels.setMaximized(threadRef, false);
   panels.close(threadRef);
