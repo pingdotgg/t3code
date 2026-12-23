@@ -30,23 +30,26 @@ import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import {
   GitCommandError,
   type GitCommandFailureReason,
-  T3_PROJECT_FILE_NAME,
-  type ReviewBranchCommitsInput,
-  type ReviewDiffChangeType,
-  type ReviewDiffFileContentsInput,
-  type ReviewDiffFileInput,
-  type ReviewDiffPreviewInput,
-  type ReviewDiffFileStat,
-  type ReviewDiffPreviewSource,
-  trimAsciiWhitespace,
   type VcsCreateWorktreeInput,
   type VcsRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/git";
+import type {
+  ReviewBranchCommitsInput,
+  ReviewDiffChangeType,
+  ReviewDiffFileContentsInput,
+  ReviewDiffFileInput,
+  ReviewDiffPreviewInput,
+  ReviewDiffFileStat,
+  ReviewDiffPreviewSource,
+} from "@t3tools/contracts/review";
+import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
 import { createLegacyTextEncodingDetector } from "@t3tools/shared/filePreview";
 import { isOriginRefShadowedByLocal, refSearchMatcher } from "@t3tools/shared/git";
 import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";

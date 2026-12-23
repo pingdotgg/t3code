@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE } from "@t3tools/contracts/settings";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import Constants from "expo-constants";
 import { resolveMobileStageLabel } from "../lib/mobileBranding";
 import { mobilePreferencesAtom, saveMobilePreferences } from "./preferences";

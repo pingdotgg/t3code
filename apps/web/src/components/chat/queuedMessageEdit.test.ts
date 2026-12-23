@@ -1,10 +1,5 @@
-import {
-  EnvironmentId,
-  MessageId,
-  ProviderInstanceId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   environmentContextRecord,

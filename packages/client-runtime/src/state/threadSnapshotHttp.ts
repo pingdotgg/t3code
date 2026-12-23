@@ -1,4 +1,5 @@
-import type { OrchestrationV2ThreadDetailSnapshot, ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadDetailSnapshot } from "@t3tools/contracts/orchestrationV2";
 import * as Option from "effect/Option";
 import type * as ManagedRelay from "../relay/managedRelay.ts";
 import type * as RemoteEnvironmentAuthorization from "../authorization/service.ts";

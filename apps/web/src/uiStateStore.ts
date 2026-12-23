@@ -1,10 +1,7 @@
 import { Debouncer } from "@tanstack/react-pacer";
-import {
-  EnvironmentId,
-  ProjectId,
-  PullRequestMergeMethod,
-  type ScopedProjectRef,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
 import * as Schema from "effect/Schema";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { create } from "zustand";

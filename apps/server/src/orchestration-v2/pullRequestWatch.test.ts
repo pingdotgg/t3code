@@ -1,12 +1,11 @@
+import { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts/orchestrationV2";
 import {
-  MessageId,
-  type OrchestrationV2ConversationMessage,
   type PullRequestCheck,
   PullRequestComment,
   type PullRequestReaction,
-  ThreadId,
-  ThreadPullRequestWatch,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import { ThreadPullRequestWatch } from "@t3tools/contracts/threadPullRequest";
 import * as DateTime from "effect/DateTime";
 import { assert, describe, it } from "@effect/vitest";
 import { offerablePromptSuggestion } from "@t3tools/provider-core/server/promptSuggestion";

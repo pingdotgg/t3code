@@ -1,23 +1,26 @@
 import {
   CommandId,
+  MessageId,
+  TurnItemId,
   type EnvironmentId,
+  type ProjectId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   isMovedThreadId,
   linkOriginIsFenced,
-  MessageId,
   ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
-  OrchestratorMcpFailure,
-  ThreadHandoffError,
   type OrchestrationV2AppThread,
   type OrchestrationV2ThreadHandoff,
-  type OrchestratorMcpImportedMessage,
-  type ProjectId,
-  type RuntimeMode,
   type ThreadGroup,
-  type ThreadHandoffOption,
-  type ThreadHandoffProjectChoice,
-  type ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  OrchestratorMcpFailure,
+  type OrchestratorMcpImportedMessage,
+} from "@t3tools/contracts/orchestratorMcp";
+import { ThreadHandoffError } from "@t3tools/contracts/peerLink";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ThreadHandoffOption, ThreadHandoffProjectChoice } from "@t3tools/contracts/rpc";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";

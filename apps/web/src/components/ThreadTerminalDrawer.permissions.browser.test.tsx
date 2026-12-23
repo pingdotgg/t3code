@@ -1,12 +1,8 @@
-import {
-  AuthTerminalOperateScope,
-  EnvironmentId,
-  ThreadId,
-  type AuthEnvironmentScope,
-} from "@t3tools/contracts";
+import { AuthTerminalOperateScope, type AuthEnvironmentScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { nextTerminalAttachSeedState } from "@t3tools/client-runtime/state/terminal";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { render } from "../../test/render";
 import { expect, it, vi } from "vite-plus/test";
 import type {

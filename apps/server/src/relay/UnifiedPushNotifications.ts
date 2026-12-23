@@ -1,11 +1,7 @@
 import webPush from "web-push";
-import {
-  AuthOrchestrationReadScope,
-  AuthSessionId,
-  PushNotificationError,
-  PushSubscriptionInput,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { AuthSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PushNotificationError, PushSubscriptionInput } from "@t3tools/contracts/notifications";
 import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";

@@ -1,15 +1,11 @@
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
 import { RegistryContext } from "@effect/atom-react";
-import {
-  AssetAccessError,
-  type AssetCreateUrlResult,
-  EnvironmentId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { AssetAccessError, type AssetCreateUrlResult } from "@t3tools/contracts/assets";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { render } from "../../test/render";
 import { expect, it, vi } from "vite-plus/test";
 

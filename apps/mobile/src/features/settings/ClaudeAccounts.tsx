@@ -8,7 +8,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { ProviderInstanceMutation } from "@t3tools/contracts";
+import type { ProviderInstanceMutation } from "@t3tools/contracts/providerInstance";
 import { useRef, useState } from "react";
 import { Keyboard } from "react-native";
 
