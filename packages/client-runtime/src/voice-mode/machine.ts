@@ -255,8 +255,9 @@ function onTurn(state: OnState, turn: VoiceModeTurn, at: number): VoiceModeTrans
         : stay({ ...state, turn });
     case "working":
       if (started) return followRun(context, started, at);
-      if (state.settled) return stay({ ...state, turn });
       // After a reconnect the latest run can be a newer one that already ended.
+      if (state.settled && (turn.runId === null || turn.runId === state.runId))
+        return stay({ ...state, turn });
       return followRun(context, turn.runId ?? state.runId, at);
     case "paused":
       if (started) return followRun(context, started, at);

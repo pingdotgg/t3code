@@ -8,10 +8,11 @@ import { useEffect, useSyncExternalStore, type PointerEvent } from "react";
 
 import { Button } from "../components/ui/button";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
-import { VoiceInputPill } from "../components/chat/VoiceInputPill";
+import { VOICE_LEVEL_PILL_SURFACE } from "../components/chat/VoiceInputPill";
 import { isSideChatShortcutTarget } from "../components/chat/useChatShortcuts";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useOwnerWindow } from "../lib/ownerWindow";
+import { cn } from "../lib/utils";
 import { registerCommands } from "../shortcuts/dispatcher";
 import { useVoiceTranscriptionDestination } from "../speech/useEnvironmentSpeechInput";
 import type { VoiceInputSession } from "../speech/voiceInputSession";
@@ -210,7 +211,7 @@ function statusText(gt: ReturnType<typeof useGT>, view: VoiceModeView) {
   }
 }
 
-/** Where voice mode is in its loop, floating above the composer's controls with a way out. */
+/** Where voice mode is in its loop, beside the dictation meter above the composer, with a way out. */
 export function ComposerVoiceModeStatus(props: {
   readonly threadRef: ScopedThreadRef;
   readonly voiceMode: VoiceModeView;
@@ -221,41 +222,44 @@ export function ComposerVoiceModeStatus(props: {
     props.voiceMode.phase === "paused" &&
     (props.voiceMode.reason === "failed" || props.voiceMode.reason === "interrupted");
   return (
-    <div className="absolute end-0 bottom-full z-20 mb-2 w-max max-w-[min(26rem,100%)] rounded-full bg-popover shadow-lg">
-      <VoiceInputPill>
-        <span role="status" className="flex min-w-0 items-center gap-2 ps-3">
-          <AudioLinesIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 truncate text-sm text-muted-foreground">
-            {statusText(gt, props.voiceMode)}
-          </span>
+    <div
+      className={cn(
+        VOICE_LEVEL_PILL_SURFACE,
+        "pointer-events-auto flex h-9 min-w-0 max-w-full items-center gap-1.5 rounded-full p-0.5 sm:h-8",
+      )}
+    >
+      <span role="status" className="flex min-w-0 items-center gap-2 ps-3">
+        <AudioLinesIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        <span className="min-w-0 truncate text-sm text-muted-foreground">
+          {statusText(gt, props.voiceMode)}
         </span>
-        {resumable ? (
+      </span>
+      {resumable ? (
+        <Button
+          type="button"
+          size="sm-pill"
+          variant="ghost"
+          onPointerDown={keepFocus}
+          onClick={() => toggleVoiceMode(props.threadRef)}
+        >
+          {gt({ context: "verb, resumes voice mode" })`Resume`}
+        </Button>
+      ) : null}
+      <SharedTooltipTrigger
+        render={
           <Button
             type="button"
-            size="sm-pill"
+            size="icon-sm-pill"
             variant="ghost"
+            aria-label={gt`End voice mode`}
             onPointerDown={keepFocus}
-            onClick={() => toggleVoiceMode(props.threadRef)}
-          >
-            {gt({ context: "verb, resumes voice mode" })`Resume`}
-          </Button>
-        ) : null}
-        <SharedTooltipTrigger
-          render={
-            <Button
-              type="button"
-              size="icon-sm-pill"
-              variant="ghost"
-              aria-label={gt`End voice mode`}
-              onPointerDown={keepFocus}
-              onClick={() => disableVoiceMode(props.threadRef)}
-            />
-          }
-          label={gt`End voice mode`}
-        >
-          <XIcon />
-        </SharedTooltipTrigger>
-      </VoiceInputPill>
+            onClick={() => disableVoiceMode(props.threadRef)}
+          />
+        }
+        label={gt`End voice mode`}
+      >
+        <XIcon />
+      </SharedTooltipTrigger>
     </div>
   );
 }

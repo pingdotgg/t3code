@@ -184,8 +184,10 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   const onOutsidePointerDown = useEffectEvent((event: PointerEvent) => {
     const path = event.composedPath();
     const list = listRef.current;
+    // The layer also holds the voice mode pill above the menu, whose buttons need the whole press.
+    const layer = list?.closest('[data-composer-drawer-layer="true"]') ?? list;
     const composerForm = props.composerFormRef.current;
-    if ((list && path.includes(list)) || (composerForm && path.includes(composerForm))) return;
+    if ((layer && path.includes(layer)) || (composerForm && path.includes(composerForm))) return;
     props.onDismiss();
   });
 
