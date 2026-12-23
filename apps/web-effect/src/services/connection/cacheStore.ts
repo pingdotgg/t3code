@@ -1,8 +1,8 @@
 import {
   ORCHESTRATION_CACHE_SCHEMA_VERSION,
   Persistence,
-  StoredOrchestrationShellSnapshot,
   decodeOrDiscardOrchestrationCache,
+  decodeStoredShellRows,
   decodeStoredThreadSnapshot,
   makeServerConfigReuse,
   makeStoredShellSnapshotEncoder,
@@ -44,9 +44,9 @@ const STORE_NAMES = [
   VCS_REFS_STORE_NAME,
 ];
 
-const decodeStoredShellSnapshot = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(StoredOrchestrationShellSnapshot),
-);
+const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+const decodeStoredShellSnapshot = (raw: string) =>
+  decodeJson(raw).pipe(Effect.flatMap(decodeStoredShellRows));
 /**
  * apps/web's gzipped saved thread. `head` repeats the start of that text, up to the projection,
  * so a save can compare sequences inside its transaction.
