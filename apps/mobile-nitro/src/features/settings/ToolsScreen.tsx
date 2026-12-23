@@ -1,6 +1,5 @@
 import {
-  gatewayOffCopy,
-  gatewayOffEnvironments,
+  gatewayOffNote,
   refreshToolsEnvironment,
   toolAddLock,
   toolRowNote,
@@ -10,7 +9,7 @@ import {
   unreadToolsEnvironments,
 } from "@t3tools/client-runtime/tools-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { GATEWAY_OFF_MESSAGES, offersMcpSignIn } from "@t3tools/client-runtime/tools-settings";
+import { offersMcpSignIn } from "@t3tools/client-runtime/tools-settings";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { useNavigation } from "nitro-ui-navigation";
@@ -52,7 +51,7 @@ export function ToolsScreen() {
       : toolAddLock(online[0], projectSelected);
   const open = (serverKey: string) => navigation.push("ToolsServer", { serverKey });
   const onAdded = useAddedServerSignIn(rows, open);
-  const gatewayOff = gatewayOffEnvironments(online).length > 0;
+  const footer = [addLock, gatewayOffNote(online)].flatMap((line) => line ?? []);
   return (
     <View layout={{ flex: 1 }}>
       <NavigationBar
@@ -77,7 +76,7 @@ export function ToolsScreen() {
             renderIcon={(row) => <McpServerIcon icon={row.icon} command={row.command} />}
             note={(row) => toolRowNote(row, online)}
             onOpen={(row) => open(row.key)}
-            {...(addLock === null ? {} : { footer: m(addLock) })}
+            {...(footer.length === 0 ? {} : { footer: footer.map((line) => m(line)).join("\n") })}
           >
             {rows.length > 0 ? null : (
               <MatrixListRow
@@ -106,7 +105,6 @@ export function ToolsScreen() {
             />
           </EnvironmentMatrix>
         )}
-        {gatewayOff ? <GatewayOffSection key="gateway" environments={online} /> : null}
       </SettingsPage>
     </View>
   );
@@ -136,31 +134,6 @@ export function UnreadToolsSection(props: {
           onPress={() => refreshToolsEnvironment(appAtomRegistry, serverEnvironment, environment)}
         />
       ))}
-    </GroupedSection>
-  );
-}
-
-/** Says the Labs gateway is off where that affects a sign-in, and opens Labs. */
-export function GatewayOffSection(props: {
-  readonly environments: ReadonlyArray<ToolsEnvironment>;
-}) {
-  const m = useMessages();
-  const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
-  const affected = gatewayOffEnvironments(props.environments);
-  if (affected.length === 0) return null;
-  return (
-    <GroupedSection
-      footer={m(
-        props.environments.length === 1
-          ? GATEWAY_OFF_MESSAGES[affected[0]!.impact]
-          : gatewayOffCopy(affected.map(({ environment }) => environment)),
-      )}
-    >
-      <ActionRow
-        icon="flask"
-        title={m(msg("Open Labs"))}
-        onPress={() => navigation.navigate("Labs")}
-      />
     </GroupedSection>
   );
 }

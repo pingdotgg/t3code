@@ -1285,7 +1285,6 @@ export function createServerEnvironmentAtoms<R, E>(
     Atom.make((get) => {
       const settings = get(settingsValueAtom(environmentId));
       return {
-        enabled: settings?.mcpGatewayEnabled ?? false,
         mcpServers: settings?.mcpServers ?? null,
         secretProviders: settings?.secretProviders ?? null,
         revision: get(mcpGatewayRevision(environmentId)),
@@ -1524,7 +1523,7 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.toolsList,
       refreshTrigger: ({ environmentId }) => toolsListInputs(environmentId),
     }),
-    /** The environment's MCP servers, or a project's own, as the Labs gateway sees them. */
+    /** The environment's MCP servers, or a project's own, as the gateway sees them. */
     mcpGatewayServers: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:mcp-gateway-servers",
       tag: WS_METHODS.mcpGatewayServers,

@@ -41,6 +41,15 @@ export function useAllToolsEnvironments() {
   );
 }
 
+export const readToolsEnvironments = () =>
+  appAtomRegistry.get(
+    toolsEnvironmentsAtom(
+      JSON.stringify(
+        toolsEnvironmentIds(appAtomRegistry.get(environmentPresentations.presentationsAtom), null),
+      ),
+    ),
+  );
+
 /** The environments and projects the Settings filter counts, and their servers as one list. */
 export function useTools() {
   const { selectedIds, selectedProjectKey, projectGroups } = useSettingsScopeFilter();

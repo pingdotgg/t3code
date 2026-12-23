@@ -24,6 +24,7 @@ import {
   type OrchestrationV2TurnItem,
   type ProviderThreadId,
   type ProviderTurnId,
+  managedCapabilityDenial,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -630,7 +631,6 @@ export const layerWithOptions = (
           if (Option.isNone(serverSettings))
             return {
               mcpProject: undefined,
-              mcpGatewayEnabled: false,
               browser: true,
               device: false,
               tools: EMPTY_MCP_PROVIDER_SESSION_TOOLS,
@@ -642,7 +642,6 @@ export const layerWithOptions = (
             const thread = yield* projectionStore.getThread(threadId);
             const mcp = {
               mcpProject: mcpProjectFor(settings, thread),
-              mcpGatewayEnabled: settings.mcpGatewayEnabled,
               tools: resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
             };
             const entries = Object.values(settings.projectSettingsOverrides);
@@ -701,7 +700,6 @@ export const layerWithOptions = (
                   browser: false,
                   device: false,
                   mcpProject: undefined,
-                  mcpGatewayEnabled: settingsRead?.mcpGatewayEnabled ?? false,
                   tools: agentTools([], [...lastKnown, ...threadOff], serversOff),
                 };
               }),
@@ -823,17 +821,14 @@ export const layerWithOptions = (
       const isMcpCredentialReserved = (threadId: ThreadId, mcpCredentialId: string) =>
         (mcpCredentialReservations.get(mcpReservationKey(threadId, mcpCredentialId)) ?? 0) > 0;
       const mcpGateway = yield* Effect.serviceOption(McpGateway.McpGateway);
-      // Take the switch and the servers from one snapshot. A failed second read must never
-      // send a configured OAuth client secret directly to the provider.
+      const mcpGatewayEnabled =
+        Option.isSome(serverSettings) &&
+        managedCapabilityDenial(serverSettings.value.managedPolicy, "mcpGateway") === undefined;
       const routeThroughGateway = Effect.fn("ProviderSessionManagerV2.routeThroughGateway")(
-        function* (
-          credential: McpProviderSessionConfig,
-          tools: McpProviderSessionTools,
-          enabled: boolean,
-        ) {
+        function* (credential: McpProviderSessionConfig, tools: McpProviderSessionTools) {
           if (Option.isNone(mcpGateway)) return tools;
           return yield* mcpGateway.value.route({
-            enabled,
+            enabled: mcpGatewayEnabled,
             providerInstanceId: credential.providerInstanceId,
             threadId: credential.threadId,
             credentialId: credential.providerSessionId,
@@ -855,7 +850,7 @@ export const layerWithOptions = (
             const settings = yield* serverSettings.value.getSettings.pipe(
               Effect.orElseSucceed(() => undefined),
             );
-            if (!settings?.mcpGatewayEnabled) return session;
+            if (!mcpGatewayEnabled || settings === undefined) return session;
             const configured = resolveAgentTools(settings, thread.projectId, thread.toolOverrides);
             // Compare before shell expansion and OAuth routing so unchanged turns do neither.
             if (configured.fingerprint === fingerprint) return session;
@@ -864,7 +859,7 @@ export const layerWithOptions = (
               ...session,
               mcpProject: mcpProjectFor(settings, thread),
               ...gatewayHooks(threadId, configured.fingerprint),
-              tools: yield* routeThroughGateway(session, tools, settings.mcpGatewayEnabled),
+              tools: yield* routeThroughGateway(session, tools),
             };
             yield* mcpSessions.set(updated);
             return updated;
@@ -888,12 +883,10 @@ export const layerWithOptions = (
             // Live providers build MCP clients once; reuse credentials across workspace handoffs.
             const {
               mcpProject,
-              mcpGatewayEnabled,
               browser: browserToolsAvailable,
               device: deviceToolsAvailable,
               tools: configured,
             } = yield* agentAccessSettings(threadId);
-            // Switching the gateway on must route even an unchanged server list.
             const routedFingerprint = mcpGatewayEnabled ? configured.fingerprint : undefined;
             const tools = yield* withEnvironmentReferences(threadId, configured);
             const capabilities = new Set<import("../mcp/McpInvocationContext.ts").McpCapability>([
@@ -952,7 +945,7 @@ export const layerWithOptions = (
                     ...existing,
                     mcpProject,
                     ...gatewayHooks(threadId, routedFingerprint),
-                    tools: yield* routeThroughGateway(existing, tools, mcpGatewayEnabled),
+                    tools: yield* routeThroughGateway(existing, tools),
                   });
                 }).pipe(
                   Effect.onInterrupt(() =>
@@ -987,7 +980,7 @@ export const layerWithOptions = (
               subagent,
               mcpProject,
               ...gatewayHooks(threadId, routedFingerprint),
-              tools: yield* routeThroughGateway(credential.config, tools, mcpGatewayEnabled),
+              tools: yield* routeThroughGateway(credential.config, tools),
               hasPendingWake: Effect.gen(function* () {
                 const { subagents } = yield* projectionStore.getThreadRecords(
                   threadId,

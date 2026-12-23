@@ -36,6 +36,7 @@ import {
   writeToEnvironments,
 } from "./environmentMatrix.ts";
 import {
+  initialDraft,
   type McpServerDraft,
   type McpServerFormMode,
   saveServerDraft,
@@ -46,13 +47,14 @@ import { type createServerEnvironmentAtoms, writeAgentMcpServerOff } from "./sta
 import {
   configOf,
   type EnvironmentMcpFailures,
+  GATEWAY_OFF_MESSAGES,
   gatewayOffImpact,
   isAgentMcpServerInT3,
   type McpServerCommands,
   type McpServerFailure,
   mcpServerNote,
   mcpServerNoteCopy,
-  mcpServerStartup,
+  mcpStartupChoice,
   offersMcpSignIn,
   projectMcpServerConfigs,
   removeMcpServer,
@@ -725,7 +727,6 @@ export type ToolAction =
   | "add-copy"
   | "edit"
   | "sign-out"
-  | "startup"
   | "remove";
 
 export interface ToolCellActions {
@@ -733,19 +734,8 @@ export interface ToolCellActions {
   readonly primary: ToolAction | null;
   /** The rest, in a menu. */
   readonly menu: ReadonlyArray<ToolAction>;
-  /** Whether "Start with every Claude session" is on, when it is in the menu. */
-  readonly startup: boolean;
   /** Why changes are missing. */
   readonly lock: ToolLock | null;
-}
-
-/** Claude's own copy, when T3 can start it with every session. */
-function copyStartup({ environment, copies }: ToolCell) {
-  for (const copy of copies) {
-    const startup = mcpServerStartup(environment.settings, environment.policy, copy.name, copy);
-    if (startup !== null && !startup.disabled) return { name: copy.name, value: startup.value };
-  }
-  return null;
 }
 
 /** Agents' own copy that differs from the server T3 runs by its name, to add under another one. */
@@ -773,7 +763,7 @@ export function toolCellActions(
   projectSelected: boolean,
 ): ToolCellActions {
   const { environment, config, gateway, failures, state } = cell;
-  const none = { primary: null, menu: [], startup: false, lock: null };
+  const none = { primary: null, menu: [], lock: null };
   if (environment.settings === null) return none;
   const session = environment.canManage && failures.some((failure) => failure.signIn);
   const thread: ReadonlyArray<ToolAction> = session ? ["open-thread"] : [];
@@ -793,8 +783,6 @@ export function toolCellActions(
       row.project === undefined &&
       addLock === null &&
       toolAddSource(row, [environment.environmentId]) !== null;
-    const startup =
-      projectSelected || permissionLock(environment) !== null ? null : copyStartup(cell);
     const primary: ToolAction | null = session
       ? "session-sign-in"
       : agentAction === "agent-on"
@@ -808,19 +796,13 @@ export function toolCellActions(
         ...thread,
         ...(canAdd && primary !== "add" && state.kind !== "unknown" ? (["add"] as const) : []),
         ...(agentAction !== null && agentAction !== primary ? [agentAction] : []),
-        ...(startup === null ? [] : (["startup"] as const)),
       ],
-      startup: startup?.value ?? false,
       lock: agentAction === null && cell.agentNamesOff.length > 0 ? switchLock : addLock,
     };
   }
   const lock = toolCellLock(cell, row.name, projectSelected);
   const editable = lock === null;
   const own = cell.project !== undefined;
-  const startup =
-    own || !environment.canManage
-      ? null
-      : mcpServerStartup(environment.settings, environment.policy, row.name, config);
   const primary: ToolAction | null = session
     ? "session-sign-in"
     : environment.canManage && gateway !== undefined && config.enabled && offersMcpSignIn(gateway)
@@ -837,12 +819,10 @@ export function toolCellActions(
       ...(editable && !own ? (["edit"] as const) : []),
       ...(editable && !own && config.enabled ? (["turn-off"] as const) : []),
       ...(environment.canManage && gateway?.signIn === "signed-in" ? (["sign-out"] as const) : []),
-      ...(editable && startup !== null && !startup.disabled ? (["startup"] as const) : []),
       ...(addLock === null && toolCopySource(cell) !== null ? (["add-copy"] as const) : []),
       ...(agentAction === null ? [] : [agentAction]),
       ...(editable ? (["remove"] as const) : []),
     ],
-    startup: startup?.value ?? false,
     lock,
   };
 }
@@ -878,8 +858,6 @@ export function toolActionLabel(
       return msg("Edit");
     case "sign-out":
       return msg("Sign out");
-    case "startup":
-      return msg("Start with every Claude session");
     case "remove":
       return named ? msg`Remove from ${{ environment: environment.label }}` : msg("Remove");
   }
@@ -930,21 +908,14 @@ async function writeAgentNames(
 
 const GONE: RefusedWrite = { refused: msg("This MCP server no longer exists.") };
 
-const writeStartup = ({ settings }: ToolsEnvironment, name: string, { save }: McpServerCommands) =>
-  save({
-    setMcpServerEager: { name, eager: settings?.eagerMcpServers?.includes(name) !== true },
-  });
-
 /** The actions that only write settings; the others open something. */
 export type ToolWriteAction = Extract<
   ToolAction,
-  "turn-on" | "turn-off" | "agent-on" | "agent-off" | "sign-out" | "startup" | "remove"
+  "turn-on" | "turn-off" | "agent-on" | "agent-off" | "sign-out" | "remove"
 >;
 
 export const isToolWriteAction = (action: ToolAction): action is ToolWriteAction =>
-  ["turn-on", "turn-off", "agent-on", "agent-off", "sign-out", "startup", "remove"].includes(
-    action,
-  );
+  ["turn-on", "turn-off", "agent-on", "agent-off", "sign-out", "remove"].includes(action);
 
 /** Does one action on every given cell, one write per environment and checkout. */
 export async function writeToolAction(
@@ -972,10 +943,9 @@ export async function writeToolAction(
 async function writeCell(
   action: ToolWriteAction,
   { name }: ToolRow,
-  cell: ToolCell,
+  { environment, config, project, copies, agentNamesOff, failures }: ToolCell,
   commands: McpServerCommands,
 ): Promise<AtomCommandResult<unknown, unknown> | RefusedWrite> {
-  const { environment, config, project, copies, agentNamesOff, failures } = cell;
   if (action === "agent-on") return writeAgentNames(environment, agentNamesOff, false, commands);
   if (action === "agent-off") {
     const names = new Set([
@@ -986,10 +956,7 @@ async function writeCell(
     ]);
     return writeAgentNames(environment, [...names], true, commands);
   }
-  if (config === undefined) {
-    const own = action === "startup" ? copyStartup(cell) : null;
-    return own === null ? GONE : writeStartup(environment, own.name, commands);
-  }
+  if (config === undefined) return GONE;
   switch (action) {
     case "turn-on":
     case "turn-off":
@@ -1001,8 +968,6 @@ async function writeCell(
         server: name,
         ...(project === undefined ? {} : { projectId: project.id }),
       });
-    case "startup":
-      return writeStartup(environment, name, commands);
     case "remove":
       return removeMcpServer(
         name,
@@ -1164,6 +1129,7 @@ export function toolFormTargets(
       !saving.has(environmentId) &&
       (mode.kind !== "edit" || opened.includes(environmentId)),
   );
+  const chosen = eligible.filter(({ environmentId }) => picked.has(environmentId));
   return {
     listed: environments.filter(
       (environment) =>
@@ -1171,7 +1137,13 @@ export function toolFormTargets(
         saved.has(environment.environmentId) ||
         saving.has(environment.environmentId),
     ),
-    chosen: eligible.filter(({ environmentId }) => picked.has(environmentId)),
+    chosen,
+    /** Null while no chosen environment lets the user pick how a command starts. */
+    startup: chosen.every(({ policy }) => mcpStartupChoice(policy) === null)
+      ? null
+      : chosen.some(({ policy }) => mcpStartupChoice(policy) === "locked")
+        ? ("locked" as const)
+        : ("editable" as const),
     // An environment that is only disconnected may still have the server.
     removed:
       mode.kind === "edit" &&
@@ -1185,6 +1157,22 @@ export function toolFormTargets(
         );
       }),
   };
+}
+
+/** The draft a form opens with. A startup switch reads on only when every environment has it on. */
+export function toolFormDraft(
+  mode: McpServerFormMode,
+  environments: ReadonlyArray<ToolsEnvironment>,
+  opened: ReadonlyArray<EnvironmentId>,
+): McpServerDraft {
+  const eager = environments
+    .filter(({ environmentId }) => opened.includes(environmentId))
+    .map(({ settings }) => settings?.eagerMcpServers ?? []);
+  const draft = initialDraft(
+    mode,
+    (eager[0] ?? []).filter((name) => eager.every((names) => names.includes(name))),
+  );
+  return mode.kind === "edit" ? { ...draft, openedEager: draft.eager } : draft;
 }
 
 /** The names a draft can't take on any of the chosen environments. */
@@ -1203,7 +1191,7 @@ export function saveServerDraftTo(
   /** The environment's config now, not when the form last rendered. */
   currentConfig: (environmentId: EnvironmentId, name: string) => McpServerConfig | undefined,
 ): Promise<EnvironmentWriteOutcome<ToolsEnvironment>> {
-  return writeToEnvironments(environments, async ({ environmentId }) => {
+  return writeToEnvironments(environments, async ({ environmentId, policy }) => {
     const config = mode.kind === "edit" ? currentConfig(environmentId, mode.name) : undefined;
     if (mode.kind === "edit" && config === undefined) return GONE;
     const { result } = await saveServerDraft(
@@ -1212,6 +1200,7 @@ export function saveServerDraftTo(
       {
         ...commandsFor(environmentId),
         hasServer: (name) => currentConfig(environmentId, name) !== undefined,
+        canSetStartup: draft.eager !== draft.openedEager && mcpStartupChoice(policy) === "editable",
       },
     );
     return result ?? GONE;
@@ -1288,24 +1277,25 @@ export const toolAgentsCopy = (row: ToolRow, projectSelected: boolean): Readonly
     : []),
 ];
 
-/** The environments where the Labs gateway being off affects a sign-in. */
-export const gatewayOffEnvironments = (environments: ReadonlyArray<ToolsEnvironment>) =>
-  environments.flatMap((environment) => {
-    const { gateway } = environment;
+/** Says where the gateway being off affects sign-ins, or null when it affects none. */
+export function gatewayOffNote(environments: ReadonlyArray<ToolsEnvironment>): string | Msg | null {
+  const affected = environments.flatMap(({ gateway, projects, label }) => {
     const impact =
       gateway.data === null
         ? null
         : gatewayOffImpact(gateway.data.enabled, [
             ...gateway.data.servers,
-            ...[...environment.projects.values()].flatMap((read) => read.data?.servers ?? []),
+            ...[...projects.values()].flatMap((read) => read.data?.servers ?? []),
           ]);
-    return impact === null ? [] : [{ environment, impact }];
+    return impact === null ? [] : [{ label, impact }];
   });
-
-export const gatewayOffCopy = (environments: ReadonlyArray<MatrixEnvironment>): Msg | string =>
-  msg`The MCP gateway is off on ${{
-    environments: labels(environments),
-  }}. Turn it on in Labs to use sign-ins there.`;
+  if (affected.length === 0) return null;
+  return environments.length === 1
+    ? GATEWAY_OFF_MESSAGES[affected[0]!.impact]
+    : msg`The MCP gateway is off on ${{
+        environments: affected.map(({ label }) => label).join(", "),
+      }}, so sign-ins aren't used there.`;
+}
 
 /** The connected environments whose servers couldn't be read, to try again. */
 export const unreadToolsEnvironments = (environments: ReadonlyArray<ToolsEnvironment>) =>

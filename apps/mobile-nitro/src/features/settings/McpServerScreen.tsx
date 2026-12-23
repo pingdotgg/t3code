@@ -8,6 +8,8 @@ import {
   draftProblemSection,
   keepsSavedValue,
   newVariableDraft,
+  STARTUP_HINT,
+  STARTUP_LABEL,
   transportHasStoredSecrets,
   VARIABLE_REFERENCE_HINT,
   type McpServerDraft,
@@ -62,7 +64,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
   const { id, mode, draft, saved } = editor;
   const saving = editor.saving.size > 0;
   const targets = editorTargets(editor, useAllToolsEnvironments());
-  const { listed, chosen } = targets;
+  const { listed, chosen, startup } = targets;
   const several = listed.length > 1;
   const [outcome, setOutcome] = useState<EnvironmentWriteOutcome<ToolsEnvironment> | null>(null);
   const failed = outcome === null ? null : environmentWriteFailure(outcome, m);
@@ -303,6 +305,16 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
             }}
           />
         </GroupedSection>
+        {http || startup === null ? null : (
+          <GroupedSection key="startup" footer={m(STARTUP_HINT)}>
+            <ToggleRow
+              title={m(STARTUP_LABEL)}
+              value={draft.eager}
+              disabled={saving || startup === "locked"}
+              onChange={(eager) => update({ eager })}
+            />
+          </GroupedSection>
+        )}
         {http ? (
           <GroupedSection
             key="client"

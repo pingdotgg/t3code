@@ -1,6 +1,5 @@
 import {
   draftProblem,
-  initialDraft,
   isBlankVariable,
   type McpServerDraft,
   type McpServerFormMode,
@@ -9,6 +8,7 @@ import {
 import {
   saveServerDraftTo,
   type ToolFormChoice,
+  toolFormDraft,
   toolFormTargets,
   toolNames,
   type ToolsEnvironment,
@@ -19,7 +19,7 @@ import { Atom } from "effect/reactivity";
 
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
-import { toolCommands } from "./tools.ts";
+import { readToolsEnvironments, toolCommands } from "./tools.ts";
 
 interface McpServerEditorTarget {
   readonly mode: McpServerFormMode;
@@ -50,7 +50,7 @@ export function startMcpServerEditor(target: McpServerEditorTarget): void {
   appAtomRegistry.set(mcpServerEditorAtom, {
     ...target,
     id: ++editors,
-    draft: initialDraft(target.mode),
+    draft: toolFormDraft(target.mode, readToolsEnvironments(), target.environmentIds),
     attempted: false,
     picked: new Set(target.environmentIds),
     saved: NO_ENVIRONMENTS,

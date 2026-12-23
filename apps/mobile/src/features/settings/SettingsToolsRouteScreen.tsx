@@ -1,13 +1,11 @@
 import {
-  gatewayOffCopy,
-  gatewayOffEnvironments,
+  gatewayOffNote,
   toolAddLock,
   toolRowNote,
   toolsLoading,
   type ToolRow,
-  type ToolsEnvironment,
 } from "@t3tools/client-runtime/tools-matrix";
-import { GATEWAY_OFF_MESSAGES, offersMcpSignIn } from "@t3tools/client-runtime/tools-settings";
+import { offersMcpSignIn } from "@t3tools/client-runtime/tools-settings";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useNavigation } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
@@ -24,7 +22,6 @@ import { McpSignInSheet, type McpSignInTarget } from "../threads/McpSignInSheet"
 import { EnvironmentMatrix } from "./components/EnvironmentMatrix";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
-import { SettingsSection } from "./components/SettingsSection";
 import { type McpServerForm, McpServerSheet } from "./McpServerSheet";
 import { pushSettingsPage } from "./settings-navigation";
 import { useTools } from "./tools";
@@ -49,6 +46,7 @@ export function SettingsToolsRouteScreen() {
     addable.length > 0 || online[0] === undefined || online[0].settings === null
       ? null
       : toolAddLock(online[0], projectSelected);
+  const footer = [addLock, gatewayOffNote(online)].flatMap((line) => line ?? []);
   const open = (serverKey: string) =>
     pushSettingsPage(navigation, "SettingsToolsServer", { serverKey });
   const signIn = useAddedServerSignIn(rows, open);
@@ -74,7 +72,7 @@ export function SettingsToolsRouteScreen() {
               renderIcon={(row) => <McpServerIcon icon={row.icon} command={row.command} />}
               note={(row) => toolRowNote(row, online)}
               onOpen={(row) => open(row.key)}
-              {...(addLock === null ? {} : { footer: m(addLock) })}
+              {...(footer.length === 0 ? {} : { footer: footer.map((line) => m(line)).join("\n") })}
             >
               {rows.length > 0 ? null : toolsLoading(online) ? (
                 <View
@@ -103,7 +101,6 @@ export function SettingsToolsRouteScreen() {
                 }
               />
             </EnvironmentMatrix>
-            <GatewayOffSection environments={online} />
           </>
         )}
       </ScrollView>
@@ -112,32 +109,6 @@ export function SettingsToolsRouteScreen() {
       )}
       {signIn.sheet}
     </SettingsScreen>
-  );
-}
-
-/** Says the Labs gateway is off where that affects a sign-in, and opens Labs. */
-export function GatewayOffSection(props: {
-  readonly environments: ReadonlyArray<ToolsEnvironment>;
-}) {
-  const gt = useGT();
-  const m = useMessages();
-  const navigation = useNavigation();
-  const affected = gatewayOffEnvironments(props.environments);
-  if (affected.length === 0) return null;
-  return (
-    <SettingsSection
-      footer={m(
-        props.environments.length === 1
-          ? GATEWAY_OFF_MESSAGES[affected[0]!.impact]
-          : gatewayOffCopy(affected.map(({ environment }) => environment)),
-      )}
-    >
-      <ListActionRow
-        icon="flask"
-        label={gt`Open Labs`}
-        onPress={() => pushSettingsPage(navigation, "SettingsLabs")}
-      />
-    </SettingsSection>
   );
 }
 

@@ -8,7 +8,7 @@ import type { McpServerFormMode } from "@t3tools/client-runtime/mcp-server-form"
 import {
   addCopiedServer,
   addsWithoutForm,
-  gatewayOffEnvironments,
+  gatewayOffNote,
   isToolWriteAction,
   refreshToolsEnvironment,
   type ToolAction,
@@ -56,7 +56,7 @@ import { MatrixListRow, type MatrixNote } from "./EnvironmentMatrix.tsx";
 import { MACHINE_SYMBOLS } from "./EnvironmentRows.tsx";
 import { startMcpServerEditor } from "./mcpServerEditor.ts";
 import { runToolWrite, toolCommands, useTools } from "./tools.ts";
-import { GatewayOffSection, UnreadToolsSection, useAddedServerSignIn } from "./ToolsScreen.tsx";
+import { UnreadToolsSection, useAddedServerSignIn } from "./ToolsScreen.tsx";
 
 /** apps/mobile's server page: how each environment runs it, and what can be done with it there. */
 export function ToolsServerScreen() {
@@ -216,10 +216,12 @@ function ServerPage(props: {
   const lockLines = locks.every(({ text }) => text === locks[0]?.text)
     ? locks.slice(0, 1).map(({ text }) => text)
     : locks.map(({ label, text }) => `${label}: ${text}`);
-  const labsOff = row.cells
-    .filter((cell) => cell.gateway?.unavailable === "labs-off")
-    .map((cell) => cell.environment);
-
+  const gatewayOff = gatewayOffNote(
+    row.cells.flatMap((cell) =>
+      cell.gateway?.unavailable === "labs-off" ? [cell.environment] : [],
+    ),
+  );
+  const environmentsFooter = [...lockLines, ...(gatewayOff === null ? [] : [m(gatewayOff)])];
   const remove = async () => {
     const offline = environments.filter((environment) => !environment.online);
     if (!(await confirmRemoval(removal.cells, [...removal.kept, ...offline]))) return;
@@ -300,7 +302,7 @@ function ServerPage(props: {
         key="environments"
         separated
         {...(single ? {} : { title: m(msg("Environments")) })}
-        {...(lockLines.length > 0 ? { footer: lockLines.join("\n") } : {})}
+        {...(environmentsFooter.length > 0 ? { footer: environmentsFooter.join("\n") } : {})}
       >
         {shownEnvironments.flatMap((environment) => {
           const cells = row.cells.filter(
@@ -348,9 +350,6 @@ function ServerPage(props: {
           />
         )}
       </GroupedSection>
-      {gatewayOffEnvironments(labsOff).length > 0 ? (
-        <GatewayOffSection key="gateway" environments={labsOff} />
-      ) : null}
       {row.overrides.length > 0 ? (
         <GroupedSection key="projects" separated title={m(msg("Projects"))}>
           {row.overrides.map((override) => (
@@ -422,7 +421,7 @@ function CellRow(props: {
   const m = useMessages();
   const { cell, busy, onAction } = props;
   const { state } = cell;
-  const { primary, menu, startup } = toolCellActions(props.row, cell, props.projectSelected);
+  const { primary, menu } = toolCellActions(props.row, cell, props.projectSelected);
   const label = (action: ToolAction) => m(toolActionLabel(action, cell, props.named));
   const stateText = m(matrixStateLabel(state));
   const detail = toolCellNote(cell);
@@ -457,7 +456,7 @@ function CellRow(props: {
                 id: action,
                 title: label(action),
                 group: "",
-                on: action === "startup" && startup,
+                on: false,
                 destructive: action === "remove",
                 disabled: busy,
               })),

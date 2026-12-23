@@ -6,12 +6,13 @@ import {
   draftProblem,
   draftProblemCopy,
   draftProblemSection,
-  initialDraft,
   isBlankVariable,
   keepsSavedValue,
   newVariableDraft,
   takenServerNames,
   VARIABLE_REFERENCE_HINT,
+  STARTUP_HINT,
+  STARTUP_LABEL,
   transportHasStoredSecrets,
   type McpServerDraft,
   type McpServerFormMode,
@@ -21,6 +22,7 @@ import {
   saveServerDraftTo,
   type ToolsEnvironment,
   toggleToolFormEnvironment,
+  toolFormDraft,
   toolFormTargets,
   toolNames,
 } from "@t3tools/client-runtime/tools-matrix";
@@ -72,8 +74,8 @@ export function McpServerSheet(props: {
     saved,
     saving: sending,
   });
-  const { listed, chosen } = targets;
-  const [draft, setDraft] = useState(() => initialDraft(mode));
+  const { listed, chosen, startup } = targets;
+  const [draft, setDraft] = useState(() => toolFormDraft(mode, environments, environmentIds));
   const [attempted, setAttempted] = useState(false);
   const [outcome, setOutcome] = useState<EnvironmentWriteOutcome<ToolsEnvironment> | null>(null);
   const failed = outcome === null ? null : environmentWriteFailure(outcome, m);
@@ -373,6 +375,16 @@ export function McpServerSheet(props: {
             />
           </ListSection>
         </View>
+        {http || startup === null ? null : (
+          <ListSection footer={m(STARTUP_HINT)}>
+            <ListToggleRow
+              label={m(STARTUP_LABEL)}
+              value={draft.eager}
+              disabled={saving || startup === "locked"}
+              onValueChange={(eager) => update({ eager })}
+            />
+          </ListSection>
+        )}
         {http ? (
           <View
             onLayout={({ nativeEvent }) => {

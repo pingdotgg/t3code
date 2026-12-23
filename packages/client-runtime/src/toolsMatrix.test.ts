@@ -123,7 +123,7 @@ describe("tools matrix", () => {
     const [row] = buildToolRows(environments, [], null);
     const source = toolAddSource(row!, [environments[1]!.environmentId])!;
     expect(addsWithoutForm(source)).toBe(false);
-    expect(draftProblem(initialDraft(source), new Set())).toMatchObject({ reason: "value" });
+    expect(draftProblem(initialDraft(source, []), new Set())).toMatchObject({ reason: "value" });
   });
 
   it("names what was saved and what wasn't when some environments fail", async () => {
@@ -133,7 +133,7 @@ describe("tools matrix", () => {
     const outcome = await saveServerDraftTo(
       environments,
       mode,
-      initialDraft(mode),
+      initialDraft(mode, []),
       (id) => ({
         signOut: async () => AsyncResult.success(undefined),
         save: async () =>
