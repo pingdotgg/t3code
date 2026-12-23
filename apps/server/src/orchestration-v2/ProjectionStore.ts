@@ -7873,8 +7873,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           payload_json = json_set(
             payload_json, '$.status', 'cancelled', '$.completedAt', ${turnEndedAt}
           )
-        -- The partial index needs its own WHERE term.
+        -- The partial index needs its own WHERE term. json_set throws on a payload that is not
+        -- JSON, which would undo the whole cleanup.
         WHERE status IN ('starting', 'running', 'waiting') AND ${turnEndedAt} IS NOT NULL
+          AND json_valid(payload_json)
       `;
       yield* sql`
         UPDATE orchestration_v2_projection_provider_threads
@@ -7882,6 +7884,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         SET status = 'idle', payload_json = json_set(payload_json, '$.status', 'idle')
         WHERE status = 'active'
           AND ${deletedAt("orchestration_v2_projection_provider_threads")} IS NOT NULL
+          AND json_valid(payload_json)
       `;
       yield* sql`
         UPDATE orchestration_v2_projection_provider_sessions
@@ -7889,6 +7892,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         SET status = 'stopped', payload_json = json_set(payload_json, '$.status', 'stopped')
         WHERE status NOT IN ('stopped', 'error')
           AND ${deletedAt("orchestration_v2_projection_provider_sessions")} IS NOT NULL
+          AND json_valid(payload_json)
       `;
     }).pipe(
       sql.withTransaction,

@@ -1426,8 +1426,9 @@ it.effect("startup ends provider work a deleted thread left open", () =>
     const sql = yield* SqlClient.SqlClient;
     const now = yield* DateTime.now;
     const deleted = yield* createThread("deleted-open-work", { deletedAt: now });
+    const unreadable = yield* createThread("deleted-unreadable-work", { deletedAt: now });
     const live = yield* createThread("live-open-work");
-    for (const threadId of [deleted, live]) {
+    for (const threadId of [deleted, unreadable, live]) {
       const providerThreadId = ProviderThreadId.make(`provider-thread:${threadId}`);
       const providerSessionId = ProviderSessionId.make(`session:${threadId}`);
       const base = { threadId, driver, providerInstanceId, occurredAt: now };
@@ -1487,6 +1488,11 @@ it.effect("startup ends provider work a deleted thread left open", () =>
         },
       });
     }
+    // A row that is not JSON must not stop the cleanup of the others.
+    yield* sql`
+      UPDATE orchestration_v2_projection_provider_sessions SET payload_json = '{'
+      WHERE thread_id = ${unreadable}
+    `;
 
     yield* recovery.reconcile("startup");
 
