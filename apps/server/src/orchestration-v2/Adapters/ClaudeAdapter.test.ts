@@ -4759,6 +4759,23 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #44307 clients switch a Plan thread to Default with every follow-up
+  it.effect("accepts a Default follow-up to a Full access Plan turn beside background work", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Request 1", { runtimePolicy: { interactionMode: "plan" } });
+      assert.equal(h.claude.latestOptions()?.permissionMode, "plan");
+      yield* h.claude.emitAndWait(wakeTaskStarted);
+      yield* h.finishTurn();
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+
+      yield* h.startTurn("Request 2", { runtimePolicy: { interactionMode: "default" } });
+      assert.lengthOf(h.claude.offers(), 2);
+      assert.equal(h.claude.closeCount(), 0);
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #40477 a changed repository list must not fail as a model/setting change
   it.effect.each(["running", "finished before notification"] as const)(
     "keeps background shell work when the project's repositories change (%s)",
