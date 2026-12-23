@@ -1,6 +1,8 @@
+import { languageSearchTerms } from "@t3tools/client-runtime/locales";
 import { foldSearchQuery, rankSearchItems, scoreSearchTerms } from "@t3tools/shared/paletteSearch";
 import { mSource, msg, type Msg } from "gt-react-native";
 
+import { SUPPORTED_LOCALES } from "../../i18n/locales";
 import type { MessageResolver } from "../../i18n/messages";
 
 import type { SettingsPageTarget } from "./components/settings-page-targets";
@@ -24,6 +26,15 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`link machine`,
     "tailscale",
   ],
+  SettingsAccess: [
+    msg({ context: "settings search keyword" })`pair`,
+    msg({ context: "settings search keyword" })`pairing link`,
+    msg({ context: "settings search keyword" })`QR code`,
+    msg({ context: "settings search keyword" })`authorized clients`,
+    msg({ context: "settings search keyword" })`devices`,
+    msg({ context: "settings search keyword" })`revoke`,
+    msg({ context: "settings search keyword" })`permissions`,
+  ],
   SettingsNotifications: [
     msg({ context: "settings search keyword" })`push`,
     msg({ context: "settings search keyword" })`alerts`,
@@ -31,6 +42,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`agent activity`,
   ],
   SettingsAppearance: [
+    msg("Color scheme"),
+    msg("Themes"),
     msg({ context: "settings search keyword" })`show usage consumed`,
     msg({ context: "settings search keyword" })`usage limits`,
     msg({ context: "settings search keyword" })`usage bars`,
@@ -108,6 +121,18 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`read aloud`,
     msg({ context: "settings search keyword" })`text to speech`,
     msg({ context: "settings search keyword" })`speech provider`,
+    msg("Read aloud"),
+    msg("Speech provider"),
+    msg({ context: "text-to-speech model setting" })`Model`,
+    msg({ context: "the speaker voice used to read text aloud" })`Voice`,
+    msg("Speed"),
+    msg("Background playback"),
+    msg("Skip code blocks"),
+    msg("Play preview"),
+    msg("Stop preview"),
+    msg("Local model"),
+    msg("Word timing"),
+    msg("Speech API key"),
   ],
   SettingsTools: [
     "mcp",
@@ -138,6 +163,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`locale`,
     msg({ context: "settings search keyword" })`translation`,
     msg({ context: "settings search keyword" })`english`,
+    ...languageSearchTerms(SUPPORTED_LOCALES),
     msg({ context: "settings search keyword" })`project grouping`,
     msg({ context: "settings search keyword" })`group projects`,
     msg({ context: "settings search keyword" })`organization`,
@@ -198,6 +224,9 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`sign in`,
     msg({ context: "settings search keyword" })`login`,
     msg({ context: "settings search keyword" })`auth`,
+    msg({ context: "settings search keyword" })`environment variables`,
+    msg({ context: "settings search keyword" })`API key`,
+    msg({ context: "settings search keyword" })`binary path`,
   ],
   SettingsEnvironmentSourceControl: [
     "git",
@@ -224,6 +253,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`fast worktree checkout`,
     msg({ context: "settings search keyword" })`clone cache`,
     msg({ context: "settings search keyword" })`background compaction`,
+    msg("Delete old tool calls"),
   ],
   SettingsEnvironmentMaintenance: [
     msg({ context: "settings search keyword" })`updates`,
