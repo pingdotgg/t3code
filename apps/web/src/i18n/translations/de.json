@@ -8747,6 +8747,7 @@
   "891e6a0042a5823d": ["Speicher auf ", ["environment"], " konnte nicht zurückgewonnen werden"],
   "ef19ce3a31623053": ["Startet T3 Code dort neu. Es ist etwa ", ["minutes"], " Min. offline."],
   "127d03b4d22e1c7e": ["Der letzte Versuch ist fehlgeschlagen: ", ["reason"]],
+  "bd145f3772eb978d": ["Wird mit der Zeit von selbst kleiner. Wenn du den Speicher jetzt zurückgewinnst, startet T3 Code dort neu. Es ist etwa ", ["minutes"], " Min. offline."],
   "2b083cdcf213ce2f": "Zurückgewinnen",
   "32441d85d8403ba4": "Befehl kopieren",
   "ce4546e7cc603908": [{ "i": 1, "v": "v" }, " auf ", { "i": 2, "v": "v" }, " zurückgewinnen?"],

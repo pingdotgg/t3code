@@ -7975,6 +7975,7 @@
   "891e6a0042a5823d": ["Could not reclaim space on ", ["environment"]],
   "ef19ce3a31623053": ["Restarts T3 Code there. It will be offline for about ", ["minutes"], " min."],
   "127d03b4d22e1c7e": ["The last attempt failed: ", ["reason"]],
+  "bd145f3772eb978d": ["Shrinks on its own over time. Reclaiming it now restarts T3 Code there. It will be offline for about ", ["minutes"], " min."],
   "2b083cdcf213ce2f": "Reclaim",
   "32441d85d8403ba4": "Copy command",
   "ce4546e7cc603908": ["Reclaim ", { "i": 1, "v": "v" }, " on ", { "i": 2, "v": "v" }, "?"],

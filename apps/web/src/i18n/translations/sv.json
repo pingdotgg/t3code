@@ -8247,6 +8247,7 @@
   "891e6a0042a5823d": ["Kunde inte återta utrymme på ", ["environment"]],
   "ef19ce3a31623053": ["Startar om T3 Code där. Det är offline i cirka ", ["minutes"], " min."],
   "127d03b4d22e1c7e": ["Senaste försöket misslyckades: ", ["reason"]],
+  "bd145f3772eb978d": ["Krymper av sig själv med tiden. Om du återtar utrymmet nu startas T3 Code om där. Det är offline i cirka ", ["minutes"], " min."],
   "2b083cdcf213ce2f": "Återta",
   "32441d85d8403ba4": "Kopiera kommando",
   "ce4546e7cc603908": ["Återta ", { "i": 1, "v": "v" }, " på ", { "i": 2, "v": "v" }, "?"],

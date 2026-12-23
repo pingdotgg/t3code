@@ -8506,6 +8506,7 @@
   "891e6a0042a5823d": ["No se pudo recuperar espacio en ", ["environment"]],
   "ef19ce3a31623053": ["Reinicia T3 Code allí. Estará sin conexión unos ", ["minutes"], " min."],
   "127d03b4d22e1c7e": ["El último intento falló: ", ["reason"]],
+  "bd145f3772eb978d": ["Se reduce sola con el tiempo. Recuperar el espacio ahora reinicia T3 Code allí. Estará sin conexión unos ", ["minutes"], " min."],
   "2b083cdcf213ce2f": "Recuperar",
   "32441d85d8403ba4": "Copiar comando",
   "ce4546e7cc603908": ["¿Recuperar ", { "i": 1, "v": "v" }, " en ", { "i": 2, "v": "v" }, "?"],

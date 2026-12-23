@@ -292,6 +292,8 @@ const Preferences = Schema.Struct({
   /** The store release whose update notice was closed. */
   dismissedStoreUpdate: Schema.NullOr(Schema.String),
   reviewPrompt: Schema.NullOr(ReviewPromptHistory),
+  /** Environments whose "Reclaim database space" notice was dismissed, as in apps/mobile. */
+  dismissedDatabaseStorageNotices: Schema.Array(Schema.String),
   /** Per-environment watermark of T3 Connect devices already noticed on this phone. */
   connectDevicesSeenThrough: Schema.Record(Schema.String, Schema.Number),
   /** apps/mobile's preferred microphone priority list. */
@@ -359,6 +361,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   hostPressureDismissals: [],
   dismissedStoreUpdate: null,
   reviewPrompt: null,
+  dismissedDatabaseStorageNotices: [],
   connectDevicesSeenThrough: {},
   microphones: [],
   dictationEnabled: true,
@@ -592,6 +595,10 @@ export function decodePreferences(raw: string | undefined): Preferences {
       ReviewPromptHistory,
       record.reviewPrompt,
       DEFAULT_PREFERENCES.reviewPrompt,
+    ),
+    dismissedDatabaseStorageNotices: stringArrayOr(
+      record.dismissedDatabaseStorageNotices,
+      DEFAULT_PREFERENCES.dismissedDatabaseStorageNotices,
     ),
     connectDevicesSeenThrough:
       typeof record.connectDevicesSeenThrough === "object" &&

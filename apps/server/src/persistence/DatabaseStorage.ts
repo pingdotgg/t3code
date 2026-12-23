@@ -1,4 +1,8 @@
-import { DatabaseReclaimError, type DatabaseStorageStatus } from "@t3tools/contracts/settings";
+import {
+  DATABASE_COMPACTION_RECOMMENDED_BYTES,
+  DatabaseReclaimError,
+  type DatabaseStorageStatus,
+} from "@t3tools/contracts/settings";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -21,9 +25,13 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
 import { forkParked } from "../serverActivation.ts";
 
-// Bound each reclaim pass to one minute of churn.
+const RECLAIM_INTERVAL = Duration.minutes(1);
+// Below a backlog worth reclaiming, new writes soon reuse free pages, so return only a few.
 const RECLAIM_PAGES_PER_PASS = 1024;
+// A bigger batch costs about as much per page and only makes foreground writes wait longer.
 const RECLAIM_BATCH_SIZE = 4;
+// Freeing a page can take 0.02 ms or over 1 ms. Resting 3x as long holds the writer 25% of the time.
+const RECLAIM_REST_FACTOR = 3;
 const COMPACTION_INTERVAL = Duration.hours(6);
 // Below this, old steps cost too little to delete.
 const MIN_BYTES_TO_PRUNE_STEPS = 1024 ** 3;
@@ -117,6 +125,7 @@ const make = Effect.gen(function* () {
       incrementalVacuumEnabled: incrementalVacuum,
       compactCommand,
       canReclaim: openedFile !== null,
+      canReclaimIncremental: openedFile !== null,
       ...(reclaimFailure === undefined ? {} : { reclaimFailure }),
     };
     // Every set reaches each open Storage page; most passes change nothing.
@@ -129,24 +138,38 @@ const make = Effect.gen(function* () {
 
   const reclaim = Effect.suspend(() => {
     let reclaimed = 0;
+    let heldMs = 0;
     // Waiting for the writer is interruptible. Once posted, count the completed write before stopping.
     const reclaimBatch = Effect.fnUntraced(function* (pages: number) {
       const writer = yield* sql.reserve;
-      return yield* writer.execute(`PRAGMA incremental_vacuum(${pages})`, [], undefined).pipe(
-        Effect.map((rows) => {
-          reclaimed += rows.length;
-          return rows.length;
-        }),
-        Effect.uninterruptible,
-      );
+      const startedAt = yield* Clock.monotonicTimeNanos;
+      const freed = yield* writer
+        .execute(`PRAGMA incremental_vacuum(${pages})`, [], undefined)
+        .pipe(
+          Effect.map((rows) => {
+            reclaimed += rows.length;
+            return rows.length;
+          }),
+          Effect.uninterruptible,
+        );
+      heldMs = Number((yield* Clock.monotonicTimeNanos) - startedAt) / 1_000_000;
+      return freed;
     }, Effect.scoped);
     return Effect.gen(function* () {
-      if (!(yield* readLayout).incrementalVacuum) return;
-      const free = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
-      const limit = Math.min(free[0]?.freelist_count ?? 0, RECLAIM_PAGES_PER_PASS);
+      const { incrementalVacuum, pageSize } = yield* readLayout;
+      if (!incrementalVacuum) return;
+      const pages = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
+      const free = pages[0]?.freelist_count ?? 0;
+      const backlog = free * pageSize >= DATABASE_COMPACTION_RECOMMENDED_BYTES;
+      const limit = backlog ? free : Math.min(free, RECLAIM_PAGES_PER_PASS);
+      const endsAt = (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(RECLAIM_INTERVAL);
       while (reclaimed < limit) {
-        // Immediately rejoining the writer queue increases foreground write latency.
-        if (reclaimed > 0) yield* Effect.sleep(2);
+        if (reclaimed > 0) {
+          // End here so the status is published and the backlog is checked again.
+          if ((yield* Clock.monotonicTimeNanos) >= endsAt) break;
+          // Immediately rejoining the writer queue increases foreground write latency.
+          yield* Effect.sleep(Math.max(2, heldMs * RECLAIM_REST_FACTOR));
+        }
         const batch = Math.min(RECLAIM_BATCH_SIZE, limit - reclaimed);
         // A foreground write can reuse free pages between batches.
         if ((yield* reclaimBatch(batch)) < batch) break;
@@ -239,9 +262,13 @@ const make = Effect.gen(function* () {
   );
   yield* forkParked(
     publishStatus.pipe(
-      Effect.andThen(Effect.sleep("1 minute")),
+      Effect.andThen(Effect.sleep(RECLAIM_INTERVAL)),
       Effect.andThen(
-        reclaim.pipe(Effect.andThen(publishStatus), Effect.repeat(Schedule.spaced("1 minute"))),
+        // Fixed, not spaced: a pass over a backlog fills the interval and the next one follows at once.
+        reclaim.pipe(
+          Effect.andThen(publishStatus),
+          Effect.repeat(Schedule.fixed(RECLAIM_INTERVAL)),
+        ),
       ),
     ),
   );
@@ -252,12 +279,12 @@ const make = Effect.gen(function* () {
         reason: `Stop T3 Code on this machine, then run: ${compactCommand}`,
       });
     }
-    // Only databases without automatic shrinking need it; a stale dialog can ask after another client's repair.
     const { autoVacuum, databaseBytes, reclaimableBytes } =
       yield* DatabaseMaintenance.readStorage.pipe(Effect.provideService(SqlClient.SqlClient, sql));
-    if (autoVacuum !== 0) {
+    // A stale dialog can ask after another client's repair, or after automatic shrinking caught up.
+    if (autoVacuum !== 0 && reclaimableBytes < DATABASE_COMPACTION_RECOMMENDED_BYTES) {
       return yield* new DatabaseReclaimError({
-        reason: "This database already shrinks on its own. Nothing to reclaim.",
+        reason: "Less than 1 GiB is left to reclaim. This database shrinks on its own.",
       });
     }
     yield* DatabaseMaintenance.checkReclaimSpace(
@@ -276,7 +303,7 @@ const make = Effect.gen(function* () {
     reclaimFailure = undefined;
     yield* publishStatus;
     const requestedAt = yield* Clock.currentTimeMillis;
-    yield* Deferred.succeed(pending, { file: openedFile, requestedAt, restart });
+    yield* Deferred.succeed(pending, { file: openedFile, autoVacuum, requestedAt, restart });
     yield* Effect.logInfo("Restarting to reclaim database space");
   }).pipe(
     Effect.mapError((cause) => {

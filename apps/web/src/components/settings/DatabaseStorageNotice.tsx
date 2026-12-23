@@ -14,7 +14,6 @@ import { type ReactNode, useState } from "react";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { formatFixed } from "../../lib/formatBytes";
-import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
@@ -31,10 +30,6 @@ import { toastManager } from "../ui/toast";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
 const DismissedEnvironmentIds = Schema.Array(Schema.String);
-const reclaimPermissionsAtom = environmentAtomList(
-  "web-database-reclaim-permissions",
-  serverEnvironment.reclaimDatabaseSpace.permissionAtom,
-);
 
 const formatGiB = (bytes: number) => `${formatFixed(bytes / 1024 ** 3, 1)} GiB`;
 
@@ -45,11 +40,11 @@ export function DatabaseStorageNotice({
   environments: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly label: string }>;
 }) {
   const gt = useGT();
-  const environmentIds = environments.map((environment) => environment.environmentId);
   const recommendations = useAtomValue(
-    serverEnvironment.databaseCompactionRecommendations(JSON.stringify(environmentIds)),
+    serverEnvironment.databaseCompactionRecommendations(
+      JSON.stringify(environments.map((environment) => environment.environmentId)),
+    ),
   );
-  const permissions = useAtomValue(reclaimPermissionsAtom(environmentIdsKey(environmentIds)));
   const [dismissed, setDismissed] = useLocalStorage(
     "database-storage-notice-dismissed",
     [],
@@ -70,9 +65,6 @@ export function DatabaseStorageNotice({
         environments.find(
           (environment) => environment.environmentId === recommendation.environmentId,
         )?.label ?? recommendation.environmentId,
-      reclaimable:
-        recommendation.status.canReclaim === true &&
-        permissions[environmentIds.indexOf(recommendation.environmentId)] === true,
     }));
   if (visible.length === 0) return null;
   return (
@@ -175,9 +167,11 @@ function ReclaimRow({
     <SettingsRow
       title={gt`${{ amount }} on ${{ environment: label }}`}
       description={
-        status.reclaimFailure === undefined
-          ? gt`Restarts T3 Code there. It will be offline for about ${{ minutes }} min.`
-          : gt`The last attempt failed: ${{ reason: status.reclaimFailure }}`
+        status.reclaimFailure !== undefined
+          ? gt`The last attempt failed: ${{ reason: status.reclaimFailure }}`
+          : status.incrementalVacuumEnabled
+            ? gt`Shrinks on its own over time. Reclaiming it now restarts T3 Code there. It will be offline for about ${{ minutes }} min.`
+            : gt`Restarts T3 Code there. It will be offline for about ${{ minutes }} min.`
       }
       control={
         <div className="flex flex-wrap items-center gap-1.5">

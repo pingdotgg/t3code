@@ -9138,6 +9138,7 @@
   "891e6a0042a5823d": ["Nie udało się odzyskać przestrzeni w ", ["environment"]],
   "ef19ce3a31623053": ["Uruchamia T3 Code tam ponownie. Będzie offline przez około ", ["minutes"], " min."],
   "127d03b4d22e1c7e": ["Ostatnia próba nie powiodła się: ", ["reason"]],
+  "bd145f3772eb978d": ["Z czasem zmniejsza się sama. Odzyskanie przestrzeni teraz uruchamia T3 Code tam ponownie. Będzie offline przez około ", ["minutes"], " min."],
   "2b083cdcf213ce2f": "Odzyskaj",
   "32441d85d8403ba4": "Skopiuj polecenie",
   "ce4546e7cc603908": ["Odzyskaj ", { "i": 1, "v": "v" }, " w ", { "i": 2, "v": "v" }, "?"],

@@ -125,7 +125,7 @@ it.effect(
             Effect.flip,
             Effect.provide(reclaimLayer(restart, autoVacuum)),
           );
-          assert.include(refused.reason, "already shrinks");
+          assert.include(refused.reason, "shrinks on its own");
         }
         yield* fs.writeFileString(failure, "an earlier failure");
         return yield* Effect.gen(function* () {
