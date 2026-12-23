@@ -210,9 +210,14 @@ it("opens the warm runway directly from the composer and keeps model options in 
   await expect
     .element(dialog.getByRole("button", { name: "Add to favorites" }).first())
     .toBeVisible();
+  const portraits = document.querySelectorAll<HTMLImageElement>("[data-runway-card] img");
+  expect(portraits).toHaveLength(2);
+  expect(new Set(Array.from(portraits, (image) => image.src)).size).toBe(2);
+  expect(document.querySelector("[data-runway-card][aria-pressed=true] img")).toBe(portraits[0]);
   const high = dialog.getByRole("radio", { name: "High" });
   await expect.element(high).not.toBeInTheDocument();
   await userEvent.keyboard("{ArrowRight}");
+  expect(document.querySelector("[data-runway-card][aria-pressed=true] img")).toBe(portraits[1]);
   const highButton = high.element();
   if (!(highButton instanceof HTMLElement)) throw new Error("Missing picker control");
   await act(() => highButton.click());

@@ -1,0 +1,287 @@
+[data-runway-dialog] {
+  --paper: #faf4e9;
+  --ink: #1c1917;
+  --signal: #ff5226;
+  --muted-foreground: #70665e;
+  --popover: var(--paper);
+  --popover-foreground: var(--ink);
+  --foreground: var(--ink);
+  --border: #cfc5b9;
+  --muted: #ede5d9;
+  --input: #dad0c3;
+  --accent: #ebe0d0;
+  --accent-foreground: var(--ink);
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid #fff3;
+  grid-template-rows: minmax(0, 1fr) minmax(0, min(22vh, 185px)) auto;
+}
+[data-runway-dialog] button {
+  cursor: pointer;
+}
+[data-runway-dialog] button:disabled {
+  cursor: default;
+}
+[data-runway-dialog] :focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 1px;
+}
+[data-runway-book] {
+  grid-area: 1/2;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 20px 20px 0;
+  gap: 12px;
+  overflow: hidden;
+}
+[data-runway-book] header,
+[data-runway-tools],
+[data-runway-filters],
+[data-runway-tools] label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+[data-runway-book] header {
+  justify-content: space-between;
+}
+[data-runway-book] h2 {
+  font:
+    italic 42px/0.98 Georgia,
+    serif;
+  letter-spacing: -0.075em;
+}
+[data-runway-book] header output {
+  font: 600 11px/1 monospace;
+  letter-spacing: 0.1em;
+  margin-inline-start: auto;
+}
+[data-runway-book] header button,
+[data-runway-tools] button {
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+}
+[data-runway-tools] label {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 12px;
+  border: 1px solid var(--border);
+  border-radius: 30px;
+}
+[data-runway-tools] label:focus-within {
+  border-color: var(--signal);
+}
+[data-runway-tools] input {
+  width: 100%;
+  font-size: 13px;
+  outline: none !important;
+  min-width: 0;
+}
+[data-runway-filters] {
+  overflow: auto;
+  flex-shrink: 0;
+  scrollbar-width: thin;
+  padding: 2px;
+  gap: 5px;
+}
+[data-runway-filters] button {
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 24px;
+  padding: 0 10px;
+}
+[data-runway-book] button[aria-pressed="true"]:not([data-runway-card]),
+[data-runway-tools] button:hover,
+[data-runway-filters] button:hover {
+  background: var(--ink);
+  color: var(--paper);
+  border-color: var(--ink);
+}
+[data-runway-cast] {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-content: start;
+  gap: 14px 9px;
+  padding: 3px 4px 14px;
+  scrollbar-width: thin;
+}
+[data-runway-card] {
+  position: relative;
+  text-align: left;
+  min-width: 0;
+  scroll-margin: 10px;
+  border-radius: 6px;
+  align-self: start;
+}
+[data-runway-card] img {
+  width: 100%;
+  aspect-ratio: 1.04;
+  object-fit: cover;
+  border-radius: 6px;
+  background: #1a1918;
+  transition: opacity 0.15s;
+}
+[data-runway-card]:hover img {
+  opacity: 0.83;
+}
+[data-runway-card][aria-pressed="true"] img {
+  outline: 3px solid var(--signal);
+  outline-offset: 1px;
+}
+[data-runway-card] strong,
+[data-runway-card] small {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+[data-runway-card] strong {
+  font-size: 12px;
+  line-height: 16px;
+  margin-top: 7px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+[data-runway-card] small {
+  font: 10px/15px monospace;
+  color: var(--muted-foreground);
+}
+[data-runway-card] svg {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  background: var(--signal);
+  color: white;
+  border-radius: 50%;
+  padding: 3px;
+  width: 19px;
+  height: 19px;
+}
+[data-runway-card] [data-runway-fav] {
+  left: 6px;
+  right: auto;
+  color: #ffd165;
+  background: #181411af;
+  fill: currentColor;
+}
+[data-runway-settings] {
+  grid-area: 2/2/4/3;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  background: var(--paper);
+  border-top: 1px solid var(--border);
+}
+[data-runway-settings] [data-model-picker-effort] {
+  padding: 6px 10px;
+  overflow: auto;
+}
+[data-runway-settings] [data-model-picker-effort] > div:first-child > div {
+  border: 0;
+  font: 600 11px/1.2 monospace;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+[data-runway-settings] [data-model-picker-effort] > div:first-child span:first-child {
+  color: var(--ink);
+}
+[data-runway-settings] [role="radiogroup"]:has([data-effort-level]) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(62px, 1fr));
+  gap: 5px;
+}
+[data-runway-settings] [data-effort-level] {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  height: auto;
+  gap: 6px;
+  border: 1px solid var(--border);
+  padding: 9px 3px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+[data-runway-settings] [data-effort-level]::before {
+  content: "";
+  width: 28px;
+  height: 4px;
+  background: repeating-linear-gradient(90deg, currentColor 0 5px, transparent 5px 7px);
+  clip-path: inset(0 75% 0 0);
+}
+[data-runway-settings] [data-effort-level]:nth-child(2)::before {
+  clip-path: inset(0 50% 0 0);
+}
+[data-runway-settings] [data-effort-level]:nth-child(3)::before {
+  clip-path: inset(0 25% 0 0);
+}
+[data-runway-settings] [data-effort-level]:nth-child(n + 4)::before,
+[data-runway-settings] [data-effort-level]:last-child::before {
+  clip-path: none;
+}
+[data-runway-settings] [data-effort-level] > svg,
+[data-runway-settings] [data-effort-level] > span + span {
+  display: none;
+}
+[data-runway-settings] button[aria-checked="true"] {
+  background: var(--ink);
+  color: var(--paper);
+  border-color: var(--ink);
+}
+[data-runway-settings] button[aria-checked="true"]::before {
+  color: var(--signal);
+}
+[data-runway-dialog] [data-runway-done] {
+  background: var(--signal);
+  color: #fff;
+  font-weight: 650;
+}
+@media (max-width: 639px) {
+  [data-runway-dialog] {
+    grid-template-rows: minmax(0, 1.25fr) auto minmax(0, 1fr) minmax(0, 0.75fr);
+  }
+  [data-runway-book] {
+    grid-area: 3/1;
+    padding: 8px 12px 0;
+    gap: 5px;
+  }
+  [data-runway-book] header {
+    display: none;
+  }
+  [data-runway-settings] {
+    grid-area: 4/1;
+  }
+  [data-runway-cast] {
+    grid-auto-flow: column;
+    grid-auto-columns: 84px;
+    grid-template-columns: none;
+    overflow: auto;
+    gap: 8px;
+  }
+  [data-runway-card] img {
+    aspect-ratio: 1.2;
+  }
+}
+@media (max-height: 650px) {
+  [data-runway-book] {
+    padding-top: 8px;
+    gap: 5px;
+  }
+  [data-runway-book] header {
+    display: none;
+  }
+  [data-runway-settings] [data-model-picker-effort] {
+    min-height: 125px;
+  }
+}

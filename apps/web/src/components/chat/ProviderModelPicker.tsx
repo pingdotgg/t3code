@@ -1,3 +1,5 @@
+import { castCatalog, runwaySlot } from "./runwayCasting";
+import "./runway.css";
 import { Dialog as BaseDialog } from "@base-ui/react/dialog";
 import { Dialog, DialogPortal, DialogTrigger, DialogBackdrop } from "../ui/dialog";
 import { RunwayStage, runwayName } from "./RunwayStage";
@@ -251,7 +253,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     // The column renders the new model's levels on commit.
     if (
       props.isComposerOwned &&
-      popupRef.current?.ownerDocument.activeElement?.closest("[data-runway-controls], iframe")
+      popupRef.current?.ownerDocument.activeElement?.closest(
+        "[data-runway-controls], iframe, [data-runway-book]",
+      )
     )
       return;
     window.requestAnimationFrame(() => focusEffort("levels"));
@@ -324,9 +328,12 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     "data-chat-provider-model-picker-label": "true",
   } as const;
 
+  const cast = props.isComposerOwned
+    ? castCatalog(props.modelOptionsByInstance.values())
+    : undefined;
   const picker = (
     <ModelPickerContent
-      runway={Boolean(props.isComposerOwned)}
+      runway={cast}
       searchInputRef={searchInputRef}
       environmentId={props.environmentId}
       workspaceCwd={props.workspaceCwd ?? null}
@@ -438,7 +445,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             initialFocus={() =>
               popupRef.current?.querySelector<HTMLButtonElement>("[data-runway-done]") ?? true
             }
-            className="fixed top-1/2 left-1/2 z-50 grid h-[min(90dvh,800px)] w-[min(94vw,940px)] -translate-1/2 grid-cols-[minmax(0,1fr)_minmax(320px,40%)] grid-rows-[minmax(0,1fr)_minmax(0,1fr)_auto] overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground shadow-2xl outline-none [-webkit-app-region:no-drag] max-sm:h-[96dvh] max-sm:grid-cols-1 max-sm:grid-rows-[minmax(0,1.3fr)_auto_minmax(0,1fr)_minmax(0,1fr)]"
+            data-runway-dialog=""
+            className="fixed top-1/2 left-1/2 z-50 grid h-[min(92dvh,840px)] w-[min(95vw,1010px)] -translate-1/2 grid-cols-[minmax(0,1fr)_minmax(330px,41%)] overflow-hidden rounded-2xl shadow-2xl outline-none [-webkit-app-region:no-drag] max-sm:h-[96dvh] max-sm:grid-cols-1"
             onKeyDown={(event) => {
               if (
                 event.target instanceof Element &&
@@ -457,16 +465,17 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               provider={activeEntry?.displayName ?? ""}
               name={triggerLabel}
               slug={selectedModel?.slug ?? props.model}
+              slot={
+                cast?.get(selectedModel?.slug ?? props.model) ??
+                runwaySlot(selectedModel?.slug ?? props.model)
+              }
               onKey={navigate}
             />
             {isMenuOpen && (
               <DockedPickerContext value={{ modelLabel: triggerTitle }}>
                 {picker}
-                <div className="col-start-2 row-span-2 row-start-2 flex min-h-0 flex-col border-t border-border/70 bg-popover max-sm:col-start-1 max-sm:row-span-1 max-sm:row-start-4">
-                  <div
-                    data-model-picker-effort=""
-                    className="flex min-h-0 flex-1 flex-col bg-muted/40"
-                  >
+                <div data-runway-settings="">
+                  <div data-model-picker-effort="" className="flex min-h-0 flex-1 flex-col">
                     {props.effortColumn}
                   </div>
                   {props.footer}
