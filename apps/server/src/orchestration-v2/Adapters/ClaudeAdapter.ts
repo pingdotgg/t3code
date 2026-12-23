@@ -13454,7 +13454,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (
               message.type === "system" &&
               message.subtype === "notification" &&
-              message.key === "fast-mode-overage-rejected"
+              message.key === "fast-mode-overage-rejected" &&
+              message.text
             ) {
               context.fastModeRefusal = message.text;
             }
@@ -16030,7 +16031,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           live.pendingSelection = undefined;
           if (selection.settings.fastMode !== true) {
             // Claude can answer at standard speed before it acknowledges the change.
-            announcedFastModeNotices.delete(live.nativeThreadId);
             const running = yield* Ref.get(activeTurn);
             if (running !== null) running.fastRequested = false;
           }
@@ -17021,6 +17021,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               fastModeReplySpeed: undefined,
               fastModeRefusal: undefined,
             };
+            if (!context.fastRequested) {
+              announcedFastModeNotices.delete(querySession.nativeThreadId);
+            }
             if (
               !(yield* backgroundCompactionEnabled) ||
               (querySession.query.claimBackgroundCompaction !== undefined &&
