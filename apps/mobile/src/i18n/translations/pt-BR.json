@@ -6470,8 +6470,6 @@
   "a9a28873cfcc18bd": "Estes servidores se aplicam a todo o ambiente. Selecione Todos os projetos para alterá-los.",
   "a41fb26933aa649e": "Ativar a cópia dos próprios agentes",
   "9a0aa0b29b94b524": "Desativar a cópia dos próprios agentes",
-  "737cf82c622fa96f": "Iniciar a cada sessão do Claude",
-  "e9f136dec180ee7a": "Caso contrário, o Claude o inicia ao usar uma das ferramentas dele pela primeira vez. Ative para um servidor que monitora arquivos ou abre uma porta.",
   "969c6dfdfacd5f51": "Precisa de atenção",
   "ed16b7112186fcee": "Encontrados nos seus agentes",
   "4d1ac47e59ac5c68": "Usa SSE, que o T3 Code não oferece suporte.",
@@ -7933,5 +7931,7 @@
   "92a87c41f8368428": "O T3 Code não consegue saber se este é o dispositivo que você está usando. Para revogá-lo, abra um destes ambientes.",
   "24c2ed79ad9fe161": ["Revogar todos os outros clientes em ", ["environment"], "?"],
   "bd119eaca90fe559": ["Serão desconectados: ", ["clients"], "."],
-  "33a463528e3f883a": "Os links de pareamento não usados também deixam de funcionar."
+  "33a463528e3f883a": "Os links de pareamento não usados também deixam de funcionar.",
+  "bac62ec12d456c64": "Iniciar a cada sessão",
+  "18865b1ff5d8d40d": "Caso contrário, os agentes o iniciam ao usar uma das ferramentas dele pela primeira vez. Ative para um servidor que monitora arquivos ou abre uma porta."
 }

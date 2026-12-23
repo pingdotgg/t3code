@@ -6276,8 +6276,6 @@
   "a9a28873cfcc18bd": "De här servrarna gäller hela miljön. Välj Alla projekt för att ändra dem.",
   "a41fb26933aa649e": "Slå på agenternas egen kopia",
   "9a0aa0b29b94b524": "Stäng av agenternas egen kopia",
-  "737cf82c622fa96f": "Starta med varje Claude-session",
-  "e9f136dec180ee7a": "Annars startar Claude den första gången ett av dess verktyg används. Slå på det för en server som bevakar filer eller öppnar en port.",
   "969c6dfdfacd5f51": "Behöver åtgärdas",
   "ed16b7112186fcee": "Hittade i dina agenter",
   "4d1ac47e59ac5c68": "Använder SSE, som T3 Code inte stöder.",
@@ -7729,5 +7727,7 @@
   "92a87c41f8368428": "T3 Code kan inte avgöra om det är den här enheten du använder. Öppna en av dessa miljöer för att återkalla den.",
   "24c2ed79ad9fe161": ["Återkalla alla andra klienter på ", ["environment"], "?"],
   "bd119eaca90fe559": ["Loggas ut: ", ["clients"], "."],
-  "33a463528e3f883a": "Oanvända parkopplingslänkar slutar också fungera."
+  "33a463528e3f883a": "Oanvända parkopplingslänkar slutar också fungera.",
+  "bac62ec12d456c64": "Starta med varje session",
+  "18865b1ff5d8d40d": "Annars startar agenterna den första gången de använder ett av dess verktyg. Slå på det för en server som bevakar filer eller öppnar en port."
 }

@@ -6024,8 +6024,6 @@
   "a9a28873cfcc18bd": "These servers apply to the whole environment. Select All projects to change them.",
   "a41fb26933aa649e": "Turn on the agents' own copy",
   "9a0aa0b29b94b524": "Turn off the agents' own copy",
-  "737cf82c622fa96f": "Start with every Claude session",
-  "e9f136dec180ee7a": "Claude otherwise starts it the first time it uses one of its tools. Turn this on for a server that watches files or opens a port.",
   "969c6dfdfacd5f51": "Needs attention",
   "ed16b7112186fcee": "Found in your agents",
   "4d1ac47e59ac5c68": "Uses SSE, which T3 Code doesn't support.",
@@ -7477,5 +7475,7 @@
   "92a87c41f8368428": "T3 Code can't tell whether this is the device you're using. To revoke it, open one of these environments.",
   "24c2ed79ad9fe161": ["Revoke all other clients on ", ["environment"], "?"],
   "bd119eaca90fe559": ["This signs out: ", ["clients"], "."],
-  "33a463528e3f883a": "Unused pairing links stop working too."
+  "33a463528e3f883a": "Unused pairing links stop working too.",
+  "bac62ec12d456c64": "Start with every session",
+  "18865b1ff5d8d40d": "Agents otherwise start it when they first use one of its tools. Turn this on for a server that watches files or opens a port."
 }

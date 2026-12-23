@@ -6506,8 +6506,6 @@
   "a9a28873cfcc18bd": "Estos servidores se aplican a todo el entorno. Selecciona Todos los proyectos para cambiarlos.",
   "a41fb26933aa649e": "Activar la copia propia de los agentes",
   "9a0aa0b29b94b524": "Desactivar la copia propia de los agentes",
-  "737cf82c622fa96f": "Iniciar con cada sesión de Claude",
-  "e9f136dec180ee7a": "Si no, Claude lo inicia la primera vez que usa una de sus herramientas. Actívalo para un servidor que vigile archivos o abra un puerto.",
   "969c6dfdfacd5f51": "Requiere atención",
   "ed16b7112186fcee": "Encontrados en tus agentes",
   "4d1ac47e59ac5c68": "Usa SSE, que T3 Code no admite.",
@@ -7969,5 +7967,7 @@
   "92a87c41f8368428": "T3 Code no puede saber si este es el dispositivo que estás usando. Para revocarlo, abre uno de estos entornos.",
   "24c2ed79ad9fe161": ["¿Revocar todos los demás clientes en ", ["environment"], "?"],
   "bd119eaca90fe559": ["Se cerrará la sesión de: ", ["clients"], "."],
-  "33a463528e3f883a": "Los enlaces de emparejamiento sin usar también dejan de funcionar."
+  "33a463528e3f883a": "Los enlaces de emparejamiento sin usar también dejan de funcionar.",
+  "bac62ec12d456c64": "Iniciar con cada sesión",
+  "18865b1ff5d8d40d": "Si no, los agentes lo inician la primera vez que usan una de sus herramientas. Actívalo para un servidor que vigile archivos o abra un puerto."
 }

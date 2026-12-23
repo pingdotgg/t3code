@@ -6965,8 +6965,6 @@
   "a9a28873cfcc18bd": "Te serwery dotyczą całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
   "a41fb26933aa649e": "Włącz własną kopię agentów",
   "9a0aa0b29b94b524": "Wyłącz własną kopię agentów",
-  "737cf82c622fa96f": "Uruchamiaj z każdą sesją Claude",
-  "e9f136dec180ee7a": "W przeciwnym razie Claude uruchamia go przy pierwszym użyciu jednego z jego narzędzi. Włącz dla serwera, który obserwuje pliki lub otwiera port.",
   "969c6dfdfacd5f51": "Wymaga uwagi",
   "ed16b7112186fcee": "Znalezione u Twoich agentów",
   "4d1ac47e59ac5c68": "Używa SSE, którego T3 Code nie obsługuje.",
@@ -8581,5 +8579,7 @@
   "92a87c41f8368428": "T3 Code nie może ustalić, czy to urządzenie, którego używasz. Aby je unieważnić, otwórz jedno z tych środowisk.",
   "24c2ed79ad9fe161": ["Unieważnić wszystkich innych klientów w ", ["environment"], "?"],
   "bd119eaca90fe559": ["Zostaną wylogowani: ", ["clients"], "."],
-  "33a463528e3f883a": "Nieużyte linki parowania też przestaną działać."
+  "33a463528e3f883a": "Nieużyte linki parowania też przestaną działać.",
+  "bac62ec12d456c64": "Uruchamiaj z każdą sesją",
+  "18865b1ff5d8d40d": "W przeciwnym razie agenci uruchamiają go przy pierwszym użyciu jednego z jego narzędzi. Włącz dla serwera, który obserwuje pliki lub otwiera port."
 }
