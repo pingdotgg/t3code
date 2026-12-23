@@ -286,7 +286,9 @@ describe("GhosttyTerminalSurface visibility", () => {
         type: string,
         clientX: number,
         buttons: number,
-        modifiers: boolean | Partial<Pick<MouseEvent, "ctrlKey" | "metaKey" | "shiftKey">> = {},
+        modifiers:
+          | boolean
+          | Partial<Pick<MouseEvent, "altKey" | "ctrlKey" | "metaKey" | "shiftKey">> = {},
         button = 0,
         clientY = 5,
       ) {
@@ -593,6 +595,29 @@ describe("GhosttyTerminalSurface visibility", () => {
     harness.pointer("pointerdown", 125, 1);
     harness.pointer("pointerup", 125, 0);
     expect(harness.onData.mock.calls).toEqual([["\x1b[<0;10;1M"], ["\x1b[<0;10;1m"]]);
+  });
+
+  it("activates Alt-clicked links before mouse tracking consumes the press", async () => {
+    const harness = createHarness();
+    const onLinkActivate = vi.fn();
+    const surface = await harness.create({ canActivateLink: () => true, onLinkActivate });
+    surface.write("https://example.com/");
+    harness.flushFrame();
+    surface.write("\x1b[?1000h\x1b[?1006h");
+    harness.pointer("pointerdown", 5, 1, { altKey: true });
+    harness.pointer("pointerup", 5, 0, { altKey: true });
+    expect(onLinkActivate).toHaveBeenCalledWith("https://example.com/", expect.anything());
+    expect(harness.onData).not.toHaveBeenCalled();
+  });
+
+  it("keeps Alt-clicks on non-links in terminal mouse tracking", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.write("hello world\x1b[?1000h\x1b[?1006h");
+    harness.flushFrame();
+    harness.pointer("pointerdown", 5, 1, { altKey: true });
+    harness.pointer("pointerup", 5, 0, { altKey: true });
+    expect(harness.onData.mock.calls).toEqual([["\x1b[<8;1;1M"], ["\x1b[<8;1;1m"]]);
   });
 
   it("reports focus transitions only while DEC 1004 is enabled", async () => {

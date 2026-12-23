@@ -1825,7 +1825,12 @@ export class GhosttyTerminalSurface {
       return;
     }
     this.focus();
-    if (shouldReportTerminalMouse(this.core.isMouseTracking(), event)) {
+    const altClick = event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey;
+    const altClickLink =
+      altClick && isTerminalPrimaryPress(event)
+        ? this.linkAt(event.clientX, event.clientY, true)
+        : null;
+    if (shouldReportTerminalMouse(this.core.isMouseTracking(), event) && !altClickLink) {
       const button = ghosttyMouseButton(event.button);
       if (button === null) return;
       event.preventDefault();
@@ -1845,7 +1850,7 @@ export class GhosttyTerminalSurface {
     }
     if (!isTerminalPrimaryPress(event)) return;
     const clickCount = this.recordSelectionClick(event);
-    const link = this.linkAt(event.clientX, event.clientY, true);
+    const link = altClickLink ?? this.linkAt(event.clientX, event.clientY, true);
     if (link && !event.shiftKey && clickCount === 1) {
       event.preventDefault();
       event.stopPropagation();
