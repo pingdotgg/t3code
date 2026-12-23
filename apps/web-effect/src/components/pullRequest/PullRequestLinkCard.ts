@@ -71,7 +71,17 @@ const REVIEW_OUTCOME = {
 
 const actorLabel = (actor: PullRequestActor | null | undefined) => actor?.login ?? "ghost";
 
-function OutcomeBadge<Msg>(h: Html.H<Msg>, outcome: PullRequestReviewOutcome, m: M) {
+function OutcomeBadge<Msg>(
+  h: Html.H<Msg>,
+  outcome: PullRequestReviewOutcome,
+  historical: boolean,
+  m: M,
+) {
+  if (historical) {
+    return Badge(h, { variant: "outline", size: "sm" })
+      .class("shrink-0")
+      .children(m(msg("Previously approved")));
+  }
   const presentation = REVIEW_OUTCOME[outcome];
   return Badge(h, { variant: presentation.variant, size: "sm" })
     .class("shrink-0")
@@ -107,7 +117,7 @@ function LinkedComment<Msg>(
                 (piece) =>
                   typeof piece === "string" ? h.span.class("shrink-0").children(piece) : piece,
               )
-            : [author, OutcomeBadge(h, outcome, m)],
+            : [author, OutcomeBadge(h, outcome, subject.approvalConfirmed === false, m)],
           h.span.attr("aria-hidden", "true").children("·"),
           h.span.class("shrink-0").children(formatRelativeTimeLabel(subject.createdAt, m, nowMs)),
         ),

@@ -11,6 +11,10 @@ import {
   type PullRequestConversationThread,
 } from "@t3tools/contracts";
 import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
+import {
+  newestPullRequestCommitTime,
+  pullRequestReviewFreshness,
+} from "@t3tools/client-runtime/pull-request-reviewers";
 import { msg, plural, part, select } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { FileCode2, MessageSquare } from "lucide";
@@ -281,7 +285,8 @@ function VerdictRow(
   loaded: PullRequestLoaded,
   comment: PullRequestComment,
   outcome: ReviewOutcomeOrDismissed,
-  stale: boolean,
+  /** client-runtime's pullRequestReviewFreshness: `historical` is an approval GitLab no longer counts. */
+  freshness: "current" | "outdated" | "historical",
   theme: "dark" | "light",
   m: M,
 ) {
@@ -298,15 +303,21 @@ function VerdictRow(
             h.span
               .class("font-semibold text-foreground")
               .children(comment.author?.login ?? "ghost"),
-            stale
+            freshness === "historical"
               ? h.span
                   .class(`font-medium lowercase opacity-70 ${MUTED}`)
-                  .attr("title", m(STALE_VERDICT_LABEL[outcome]))
-                  .children(
-                    h.span.attr("aria-hidden", "true").children(label),
-                    h.span.class("sr-only").children(m(STALE_VERDICT_LABEL[outcome])),
-                  )
-              : h.span.class("font-medium lowercase", REVIEW_OUTCOME_TONE[outcome]).children(label),
+                  .children(m(msg("Previously approved")))
+              : freshness === "outdated"
+                ? h.span
+                    .class(`font-medium lowercase opacity-70 ${MUTED}`)
+                    .attr("title", m(STALE_VERDICT_LABEL[outcome]))
+                    .children(
+                      h.span.attr("aria-hidden", "true").children(label),
+                      h.span.class("sr-only").children(m(STALE_VERDICT_LABEL[outcome])),
+                    )
+                : h.span
+                    .class("font-medium lowercase", REVIEW_OUTCOME_TONE[outcome])
+                    .children(label),
           ),
           h.div
             .class(`mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 text-2xs ${MUTED}`)
@@ -471,10 +482,7 @@ export function TimelineTab(
         );
   };
   const commits = loaded.activity?.commits ?? [];
-  const newestCommitAt = Math.max(
-    Number.NEGATIVE_INFINITY,
-    ...commits.map((commit) => instant(commit.committedDate)).filter((at) => !Number.isNaN(at)),
-  );
+  const newestCommitAt = newestPullRequestCommitTime(commits);
   return h.div.class("flex flex-col").children(
     loaded.activityError
       ? Alert(h, { variant: "error", size: "sm" }).class("mb-3").children(loaded.activityError)
@@ -547,7 +555,7 @@ export function TimelineTab(
                           loaded,
                           event.comment,
                           outcome,
-                          instant(event.comment.createdAt) < newestCommitAt,
+                          pullRequestReviewFreshness(event.comment, newestCommitAt),
                           theme,
                           m,
                         ),

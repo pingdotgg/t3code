@@ -1,4 +1,9 @@
-import type { PullRequestComment, PullRequestConversationThread } from "@t3tools/contracts";
+import { matchesPullRequestCommentFilter } from "@t3tools/client-runtime/pull-request-activity-filter";
+import type {
+  PullRequestComment,
+  PullRequestConversationThread,
+  SourceControlProviderKind,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { storedJson } from "../../lib/storage.ts";
@@ -72,8 +77,6 @@ export function conversationItems(
   return items;
 }
 
-const outcomeOf = (state: string | null) => state?.trim().toLowerCase().replaceAll("_", "-");
-
 /**
  * apps/web's filterPullRequestConversationItems: an item stays while any of its comments passes,
  * so a finding stays beside a human reply to a bot, and a bot's verdict is never chatter.
@@ -81,21 +84,15 @@ const outcomeOf = (state: string | null) => state?.trim().toLowerCase().replaceA
 export function filterConversationItems(
   items: ReadonlyArray<ConversationItem>,
   filter: { readonly bots: boolean; readonly resolved: boolean },
+  provider?: SourceControlProviderKind,
 ): ReadonlyArray<ConversationItem> {
-  return items.filter((item) =>
-    (item.kind === "comment" ? [item.comment] : [item.root, ...item.replies]).some(
-      (comment) =>
-        (filter.bots ||
-          comment.author?.isBot !== true ||
-          outcomeOf(comment.reviewState) === "approved" ||
-          outcomeOf(comment.reviewState) === "changes-requested") &&
-        (filter.resolved ||
-          !(
-            (item.kind === "thread" && item.thread.isResolved) ||
-            outcomeOf(comment.reviewState) === "dismissed"
-          )),
-    ),
-  );
+  return items.filter((item) => {
+    if (!filter.resolved && item.kind === "thread" && item.thread.isResolved) return false;
+    // Matching any member keeps the finding beside a human reply to a bot.
+    return (item.kind === "comment" ? [item.comment] : [item.root, ...item.replies]).some(
+      (comment) => matchesPullRequestCommentFilter(comment, filter, provider),
+    );
+  });
 }
 
 /** apps/web's comment filter, under its key: whether bot and resolved comments show. */

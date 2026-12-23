@@ -16,7 +16,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
 import { project, thread } from "../testkit/FakeServer.ts";
-import { initialMemoryPullRequests } from "../testkit/fixtures/SourceControl.ts";
+import { actor, initialMemoryPullRequests } from "../testkit/fixtures/SourceControl.ts";
 import { makePlayApp, type PlayHost, PlayServers } from "../testkit/PlayApp.ts";
 
 /** The draft's checks as a run reports them: one failed, one waiting on a maintainer, one running. */
@@ -305,6 +305,62 @@ it.effect("a pull request approves from its header in two presses (#53235)", () 
     yield* play.click(HtmlLocator.role("button", { name: "Timeline" }));
     yield* play.expect(Locator.text("1 approval")).toExist();
   }).pipe(Effect.provide(pullRequestsApp())),
+);
+
+it.effect(
+  "an approval the host no longer counts reads Previously approved, and its current approvers count without the full history (#36318)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(row(142));
+      yield* play.expect(Locator.text("LGTM before the rebase")).toExist();
+      yield* play.expect(Locator.text("Previously approved")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Timeline" }));
+      yield* play.expect(Locator.text("Previously approved")).toExist();
+      // Only bilal, whom the host lists as approving now; sasha's approval no longer counts.
+      yield* play.expect(Locator.text("1 approval")).toExist();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/pull-requests",
+            primary: {
+              pullRequests: {
+                hosted: hosted().map((pr) => {
+                  if (pr.entry.number !== 142) return pr;
+                  const { reviewDecision: _decision, ...detail } = pr.detail;
+                  return {
+                    ...pr,
+                    detail,
+                    activity: {
+                      ...pr.activity,
+                      comments: [
+                        ...pr.activity.comments,
+                        {
+                          id: "r-sasha",
+                          kind: "review",
+                          author: actor("sasha"),
+                          body: "LGTM before the rebase",
+                          createdAt: "2026-11-26T00:20:00.000Z",
+                          url: null,
+                          path: null,
+                          reviewState: "APPROVED",
+                          approvalConfirmed: false,
+                          canEdit: false,
+                        },
+                      ],
+                      commentsTruncated: true,
+                      currentApprovers: [actor("bilal")],
+                    },
+                  };
+                }),
+              },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
 );
 
 it.effect(

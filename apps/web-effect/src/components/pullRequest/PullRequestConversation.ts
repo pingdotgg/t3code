@@ -6,13 +6,19 @@ import { Html } from "effect/ui/html";
 import { canEditPullRequestComment } from "@t3tools/client-runtime/pull-request-editing";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
-import { mergeReviewerCandidates } from "@t3tools/client-runtime/pull-request-reviewers";
+import {
+  mergeReviewerCandidates,
+  pullRequestReviewerEntries,
+} from "@t3tools/client-runtime/pull-request-reviewers";
+import { isGitLabApprovalWithdrawal } from "@t3tools/client-runtime/pull-request-activity-filter";
 import { matchingPullRequestLabels } from "@t3tools/client-runtime/pull-request-selection";
 import {
   type EnvironmentId,
   pullRequestConversationThreads,
   type PullRequestActor,
   type PullRequestComment,
+  type PullRequestActivity,
+  type SourceControlProviderKind,
   type PullRequestConversationThread,
   type PullRequestReviewVerdict,
 } from "@t3tools/contracts";
@@ -152,7 +158,11 @@ export function CommentCard(
   const bare = options.bare === true;
   const editing = model.editingCommentId === comment.id;
   const editable = canEditPullRequestComment(detail, comment);
-  const state = reviewStateLabel(comment.reviewState);
+  // apps/web's historical badge: an approval the host no longer counts.
+  const state =
+    comment.approvalConfirmed === false
+      ? msg("Previously approved")
+      : reviewStateLabel(comment.reviewState);
   const editableKind = comment.kind === "issue-comment" || comment.kind === "review-comment";
   return h.article
     .key(comment.id)
@@ -338,10 +348,21 @@ interface CollapseTrigger {
   readonly open: boolean;
 }
 
-function finishedCollapse(item: ConversationItem, m: M): CollapseTrigger | undefined {
+function finishedCollapse(
+  item: ConversationItem,
+  provider: SourceControlProviderKind,
+  m: M,
+): CollapseTrigger | undefined {
   const comment = item.kind === "comment" ? item.comment : item.root;
   const resolved = item.kind === "thread" && item.thread.isResolved;
-  if (!resolved && comment.reviewState?.trim().toUpperCase() !== "DISMISSED") return undefined;
+  // A GitLab withdrawal is news: collapsing it leaves the earlier approval looking current.
+  if (
+    !resolved &&
+    (comment.reviewState?.trim().toUpperCase() !== "DISMISSED" ||
+      isGitLabApprovalWithdrawal(comment, provider))
+  ) {
+    return undefined;
+  }
   return {
     key: `finished:${item.kind}:${item.id}`,
     label: resolved
@@ -873,34 +894,29 @@ export const reviewOutcomeOf = (state: string | null): ReviewOutcomeOrDismissed 
 };
 
 /**
- * apps/web's latestPullRequestReviewOutcomes: each reviewer's newest verdict by lowercased login,
- * stale once a newer commit landed. Dismissed verdicts stay, so they hide older ones.
+ * apps/web's latestPullRequestReviewOutcomes over client-runtime's reviewer entries: each
+ * reviewer's current verdict by lowercased login, stale once a newer commit landed. A host's
+ * current approvers (GitLab's) count even where the verdict history is cut short.
  */
 export function latestReviewOutcomes(
-  comments: ReadonlyArray<PullRequestComment>,
-  commits: ReadonlyArray<{ readonly committedDate: string }>,
+  activity: Pick<PullRequestActivity, "comments" | "commits" | "currentApprovers">,
 ) {
-  const newestCommit = Math.max(
-    Number.NEGATIVE_INFINITY,
-    ...commits.map((commit) => Date.parse(commit.committedDate)).filter((at) => !Number.isNaN(at)),
-  );
   const latest = new Map<
     string,
     {
       actor: PullRequestActor | null;
-      outcome: ReviewOutcomeOrDismissed;
-      at: number;
+      outcome: Exclude<ReviewOutcomeOrDismissed, "dismissed">;
       stale: boolean;
     }
   >();
-  for (const comment of comments) {
-    const outcome = reviewOutcomeOf(comment.reviewState);
-    if (outcome === null) continue;
-    const login = (comment.author?.login ?? `ghost:${comment.id}`).toLowerCase();
-    const at = Date.parse(comment.createdAt);
-    const current = latest.get(login);
-    if (current !== undefined && current.at > at) continue;
-    latest.set(login, { actor: comment.author, outcome, at, stale: at < newestCommit });
+  for (const review of pullRequestReviewerEntries(activity)) {
+    const outcome = reviewOutcomeOf(review.reviewState);
+    if (outcome === null || outcome === "dismissed") continue;
+    latest.set((review.author?.login ?? `ghost:${review.id}`).toLowerCase(), {
+      actor: review.author,
+      outcome,
+      stale: review.outdated,
+    });
   }
   return latest;
 }
@@ -908,13 +924,12 @@ export function latestReviewOutcomes(
 /** apps/web's latestPullRequestReviewOutcomes merged into the requested reviewers. */
 function reviewerEntries(
   requested: ReadonlyArray<PullRequestActor>,
-  comments: ReadonlyArray<PullRequestComment>,
-  commits: ReadonlyArray<{ readonly committedDate: string }>,
+  activity: Pick<PullRequestActivity, "comments" | "commits" | "currentApprovers"> | null,
 ) {
-  const latest = latestReviewOutcomes(comments, commits);
+  const latest = latestReviewOutcomes(activity ?? { comments: [], commits: [] });
   const verdict = (login: string) => {
     const entry = latest.get(login.toLowerCase());
-    return entry === undefined || entry.outcome === "dismissed"
+    return entry === undefined
       ? { outcome: null, stale: false }
       : { outcome: entry.outcome, stale: entry.stale };
   };
@@ -922,7 +937,7 @@ function reviewerEntries(
   return [
     ...requested.map((actor) => ({ key: actor.login, actor, ...verdict(actor.login) })),
     ...[...latest.entries()]
-      .filter(([login, entry]) => !named.has(login) && entry.outcome !== "dismissed")
+      .filter(([login]) => !named.has(login))
       .map(([login, entry]) => ({ key: login, actor: entry.actor, ...verdict(login) })),
   ];
 }
@@ -947,21 +962,18 @@ export function SummaryTab(
       ? ("reviewers" as const)
       : null;
   // apps/web's reviewer row: requested reviewers, then whoever left a verdict since, newest wins.
-  const reviewers = reviewerEntries(
-    activity?.reviewers ?? detail.reviewers,
-    activity?.comments ?? [],
-    activity?.commits ?? [],
-  );
+  const reviewers = reviewerEntries(activity?.reviewers ?? detail.reviewers, activity);
   const labelPicker =
     detail.capabilities.labels === true && detail.viewerPermissions.labels !== false
       ? ("labels" as const)
       : null;
   // apps/web's Summary: comments and conversations in one list by time, filtered together.
   const items = conversationItems(activity?.comments ?? [], threads);
-  const visibleItems = filterConversationItems(items, {
-    bots: !model.hideBots,
-    resolved: !model.hideResolved,
-  });
+  const visibleItems = filterConversationItems(
+    items,
+    { bots: !model.hideBots, resolved: !model.hideResolved },
+    detail.provider,
+  );
   const orderedItems = model.commentOrder === "newest" ? visibleItems.toReversed() : visibleItems;
 
   const section = <
@@ -1327,7 +1339,7 @@ export function SummaryTab(
               )
           : h.div.class("space-y-3").children(
               orderedItems.map((item) => {
-                const collapse = finishedCollapse(item, m);
+                const collapse = finishedCollapse(item, detail.provider, m);
                 if (collapse !== undefined && !model.openTimelineGroups.includes(collapse.key)) {
                   return FinishedCard(h, model, loaded, item, collapse, m);
                 }
