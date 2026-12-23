@@ -216,6 +216,7 @@ const folderProbes = Effect.fnUntraced(function* (declaredSubmodules?: DeclaredS
     folder: ProjectTrackedFolder,
   ): Effect.fn.Return<WorkspaceFolder> {
     if (yield* exists(path.join(folder.path, ".git"))) return { ...folder, state: "git" };
+    // Not `exists`: on Windows it reports a junction whose target is gone as present.
     const info = yield* stat(folder.path);
     return { ...folder, state: info?.type === "Directory" ? "plain" : "missing" };
   });
