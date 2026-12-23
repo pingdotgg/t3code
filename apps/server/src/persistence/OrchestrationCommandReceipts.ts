@@ -55,7 +55,7 @@ export class OrchestrationCommandReceiptRepository extends Context.Service<
       readonly updatedAt: IsoDateTime;
     }) => Effect.Effect<number, OrchestrationCommandReceiptRepositoryError>;
 
-    readonly clearDispatchAttempt: (
+    readonly releaseDispatchAttempt: (
       input: GetByCommandIdInput,
     ) => Effect.Effect<void, OrchestrationCommandReceiptRepositoryError>;
   }
@@ -187,12 +187,28 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
         ),
       );
 
-  const clearDispatchAttempt: OrchestrationCommandReceiptRepository["Service"]["clearDispatchAttempt"] =
-    (input) =>
-      sql`DELETE FROM orchestration_command_dispatch_attempts WHERE command_id = ${input.commandId}`.pipe(
+  const releaseDispatchAttempt: OrchestrationCommandReceiptRepository["Service"]["releaseDispatchAttempt"] =
+    ({ commandId }) =>
+      sql`
+        DELETE FROM orchestration_command_dispatch_attempts
+        WHERE command_id = ${commandId}
+          AND (
+            attempt_count <= 1
+            OR EXISTS (
+              SELECT 1 FROM orchestration_command_receipts WHERE command_id = ${commandId}
+            )
+          )
+      `.pipe(
+        Effect.andThen(sql`
+          UPDATE orchestration_command_dispatch_attempts
+          SET attempt_count = attempt_count - 1
+          WHERE command_id = ${commandId}
+        `),
         Effect.asVoid,
         Effect.mapError(
-          toPersistenceSqlError("OrchestrationCommandReceiptRepository.clearDispatchAttempt:query"),
+          toPersistenceSqlError(
+            "OrchestrationCommandReceiptRepository.releaseDispatchAttempt:query",
+          ),
         ),
       );
 
@@ -201,7 +217,7 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
     upsert,
     getByCommandId,
     recordDispatchAttempt,
-    clearDispatchAttempt,
+    releaseDispatchAttempt,
   } satisfies OrchestrationCommandReceiptRepository["Service"];
 });
 

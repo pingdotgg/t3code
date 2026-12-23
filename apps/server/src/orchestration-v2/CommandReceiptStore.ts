@@ -85,7 +85,8 @@ export interface CommandReceiptStoreV2Shape {
     readonly commandType: string;
     readonly updatedAt: DateTime.Utc;
   }) => Effect.Effect<number, CommandReceiptStoreV2Error>;
-  readonly clearDispatchAttempt: (
+  /** Takes back one attempt that did not crash; forgets them all once a receipt exists. */
+  readonly releaseDispatchAttempt: (
     commandId: CommandId,
   ) => Effect.Effect<void, CommandReceiptStoreV2Error>;
 }
@@ -210,9 +211,9 @@ const layerBase: Layer.Layer<
               (cause) => new CommandReceiptStoreWriteError({ commandId: input.commandId, cause }),
             ),
           ),
-      clearDispatchAttempt: (commandId) =>
+      releaseDispatchAttempt: (commandId) =>
         receipts
-          .clearDispatchAttempt({ commandId })
+          .releaseDispatchAttempt({ commandId })
           .pipe(
             Effect.mapError((cause) => new CommandReceiptStoreWriteError({ commandId, cause })),
           ),
