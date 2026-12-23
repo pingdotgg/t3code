@@ -290,6 +290,17 @@ it("a held or quick second Enter does not confirm the next multi-select question
   await expect.element(option).toHaveAttribute("aria-pressed", "false");
 
   await act(() => vi.advanceTimersByTime(500));
+  await act(() =>
+    option.element().dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        repeat: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    ),
+  );
+  await expect.element(screen.getByText("Choose for question 2")).toBeVisible();
   await userEvent.keyboard("{Enter}");
   await expect.element(screen.getByText("Choose for question 3")).toBeVisible();
 });
