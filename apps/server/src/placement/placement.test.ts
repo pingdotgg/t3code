@@ -1706,7 +1706,6 @@ describe("local placement worker", () => {
       for (const later of [0, 30_000, 30_000, 10_000]) {
         now += later;
         yield* worker.heartbeat;
-        yield* worker.sweep();
       }
       expect(dispatched.map((cmd) => [cmd.modelSelection, cmd.manualContinuationOfRunId])).toEqual([
         [david, "run-active"],
