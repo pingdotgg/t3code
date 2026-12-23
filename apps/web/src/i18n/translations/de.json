@@ -13131,5 +13131,10 @@
   "57100937fc65d824": ["Damit endet jeder Zugriff dieses Geräts auf ", ["environments"], ", egal wie es sich verbunden hat."],
   "cb7c41ffec7c6814": ["Ein möglicher Zugriff auf ", ["environments"], " bleibt bestehen, weil T3 Code dort gerade keine Verbindung hat."],
   "a9c1a2d4dba9bd09": ["Der Zugriff auf ", ["environments"], " konnte nicht geprüft werden und ändert sich nicht."],
-  "ffcb5edff7f668ac": ["Der Zugriff auf ", ["environments"], " bleibt bestehen, weil du dort keine Clients widerrufen darfst."]
+  "ffcb5edff7f668ac": ["Der Zugriff auf ", ["environments"], " bleibt bestehen, weil du dort keine Clients widerrufen darfst."],
+  "4060dde727a89567": [["environment"], " hat nicht geantwortet."],
+  "62542601efda1082": [["environment"], " hat unerwartet geantwortet."],
+  "506dde8d68833380": "Unbekannt",
+  "5d2ca69ab7cf2c10": "Kopplungslink offen, weniger als eine Minute übrig",
+  "bb79f70a0e4acec7": ["Möglicherweise besteht noch Zugriff auf ", ["environments"], ". T3 Code kann das erst prüfen, wenn die Verbindung wieder steht."]
 }

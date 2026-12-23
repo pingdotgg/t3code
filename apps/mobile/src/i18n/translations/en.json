@@ -7414,5 +7414,10 @@
   "4abebb673c8083bb": "This session of your device ends. The one you're using now stays.",
   "0d7eceac555a3d94": "This ends all of this device's access here, not only this session.",
   "b1a7326eeef66cb4": "If it is another device, all of its access here ends.",
-  "c0531c35fd2a5cdc": "It has to be approved here before it can connect again."
+  "c0531c35fd2a5cdc": "It has to be approved here before it can connect again.",
+  "4060dde727a89567": [["environment"], " didn't answer."],
+  "62542601efda1082": [["environment"], " gave an unexpected answer."],
+  "506dde8d68833380": "Unknown",
+  "bb79f70a0e4acec7": ["It may still have access to ", ["environments"], ". T3 Code can't check until the connection is back."],
+  "5d2ca69ab7cf2c10": "Pairing link open, less than a minute left"
 }

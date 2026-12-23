@@ -1,5 +1,6 @@
 import { useNavigation } from "@react-navigation/native";
 import {
+  accessFailureMessage,
   APPROVE_DEVICE_ELSEWHERE,
   waitingConnectDevices,
 } from "@t3tools/client-runtime/access-matrix";
@@ -20,7 +21,6 @@ import {
   revokeOtherClientsConsequence,
   togglePairingLinkExpanded,
 } from "@t3tools/client-runtime/environment-access";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -82,6 +82,7 @@ export function EnvironmentAccess({
   }
 
   const { lists } = access;
+  const { label } = access.presentation.entry.target;
   const revoke = async <A,>(
     id: string,
     failureTitle: string,
@@ -97,7 +98,7 @@ export function EnvironmentAccess({
     else if (!isAtomCommandInterrupted(result)) {
       Dialog.alert(
         failureTitle,
-        errorDisplayMessage(squashAtomCommandFailure(result), messages) ??
+        accessFailureMessage(squashAtomCommandFailure(result), label, messages) ??
           gt`The action could not be completed. Try again.`,
       );
     }
@@ -147,9 +148,7 @@ export function EnvironmentAccess({
   return (
     <>
       {labelled ? (
-        <Text className="px-2 text-base font-t3-medium text-foreground">
-          {access.presentation.entry.target.label}
-        </Text>
+        <Text className="px-2 text-base font-t3-medium text-foreground">{label}</Text>
       ) : null}
       {access.unavailable !== null ? (
         <Text className="px-2 text-sm text-foreground-muted">{access.unavailable}</Text>

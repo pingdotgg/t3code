@@ -7906,5 +7906,10 @@
   "4abebb673c8083bb": "Esta sesión de tu dispositivo finaliza. La que estás usando ahora se mantiene.",
   "0d7eceac555a3d94": "Esto finaliza todo el acceso de este dispositivo aquí, no solo esta sesión.",
   "b1a7326eeef66cb4": "Si es otro dispositivo, finaliza todo su acceso aquí.",
-  "c0531c35fd2a5cdc": "Tiene que aprobarse aquí antes de poder volver a conectarse."
+  "c0531c35fd2a5cdc": "Tiene que aprobarse aquí antes de poder volver a conectarse.",
+  "4060dde727a89567": [["environment"], " no respondió."],
+  "62542601efda1082": [["environment"], " dio una respuesta inesperada."],
+  "506dde8d68833380": "Desconocido",
+  "bb79f70a0e4acec7": ["Es posible que aún tenga acceso a ", ["environments"], ". T3 Code no puede comprobarlo hasta que vuelva la conexión."],
+  "5d2ca69ab7cf2c10": "Enlace de emparejamiento abierto, queda menos de un minuto"
 }

@@ -7870,5 +7870,10 @@
   "4abebb673c8083bb": "Esta sessão do seu dispositivo é encerrada. A que você está usando agora continua.",
   "0d7eceac555a3d94": "Isso encerra todo o acesso deste dispositivo aqui, não apenas esta sessão.",
   "b1a7326eeef66cb4": "Se for outro dispositivo, todo o acesso dele aqui é encerrado.",
-  "c0531c35fd2a5cdc": "Ele precisa ser aprovado aqui antes de poder se conectar novamente."
+  "c0531c35fd2a5cdc": "Ele precisa ser aprovado aqui antes de poder se conectar novamente.",
+  "4060dde727a89567": [["environment"], " não respondeu."],
+  "62542601efda1082": [["environment"], " deu uma resposta inesperada."],
+  "506dde8d68833380": "Desconhecido",
+  "bb79f70a0e4acec7": ["Ainda pode ter acesso a ", ["environments"], ". O T3 Code só poderá verificar quando a conexão voltar."],
+  "5d2ca69ab7cf2c10": "Link de pareamento aberto, menos de um minuto restante"
 }

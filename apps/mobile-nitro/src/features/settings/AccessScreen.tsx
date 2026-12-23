@@ -4,6 +4,7 @@ import {
   accessColumns,
   type AccessEnvironment,
   buildAccessEnvironmentRows,
+  hasOpenAccessLinks,
   hiddenAccessNote,
 } from "@t3tools/client-runtime/access-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -15,6 +16,8 @@ import { View } from "nitro-ui-renderer";
 import { type ReactNode, useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { useIsFocused } from "../../lib/screenState.ts";
+import { useSecondClock } from "../../lib/useSecondClock.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
@@ -102,10 +105,13 @@ export function MachineIcon(props: { readonly environment: Pick<AccessEnvironmen
 function Environments({ environments, deviceKey, nowMs }: ReturnType<typeof useAccessClients>) {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
+  const focused = useIsFocused();
+  // Reads 0 while the page is covered or no link is counting down.
+  const secondMs = useSecondClock(focused && hasOpenAccessLinks(environments));
   return (
     <>
       <GroupedSection separated>
-        {buildAccessEnvironmentRows(environments, deviceKey, nowMs, m).map(
+        {buildAccessEnvironmentRows(environments, deviceKey, secondMs || nowMs, m).map(
           ({ environment, note, value }) => (
             <MatrixListRow
               key={environment.environmentId}

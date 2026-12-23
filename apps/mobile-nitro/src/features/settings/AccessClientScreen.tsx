@@ -1,16 +1,18 @@
 import {
+  accessFailureMessage,
   type AccessClientRow,
   type AccessEnvironment,
   type AccessPlace,
   accessPlaceDetails,
-  accessPlaceState,
+  accessPlaceLabel,
+  accessPlacesKey,
   clientPageNote,
   type DeviceRevocation,
   deviceRevocation,
   deviceRevocationCopy,
   sessionRevocationCopy,
+  withUnansweredPlaces,
 } from "@t3tools/client-runtime/access-matrix";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -42,7 +44,10 @@ export function AccessClientScreen() {
   const m = useMessages();
   const { clientKey } = useRoute().params as SettingsRoutes["AccessClient"];
   const access = useAccessClients();
-  const row = access.rows.find(({ key }) => key === clientKey);
+  const listed = access.rows.find(({ key }) => key === clientKey);
+  const [seen, setSeen] = useState(listed);
+  const row = withUnansweredPlaces(listed, seen, access.environments);
+  if (accessPlacesKey(row) !== accessPlacesKey(seen)) setSeen(row);
   // Keeps the title once the client is revoked.
   const [name, setName] = useState(row?.name);
   if (row !== undefined && row.name !== name) setName(row.name);
@@ -108,13 +113,13 @@ function Client({
       } else if (!isAtomCommandInterrupted(result)) {
         alert(
           mNow(msg("Could not revoke client access")),
-          errorDisplayMessage(squashAtomCommandFailure(result), mNow) ??
+          accessFailureMessage(squashAtomCommandFailure(result), place.environment.label, mNow) ??
             mNow(msg("The action could not be completed. Try again.")),
         );
       }
     });
   };
-  const footer = clientPageNote(row, revocation);
+  const footer = clientPageNote(row, revocation, m);
 
   return (
     <>
@@ -125,13 +130,13 @@ function Client({
             ? m(msg("Sessions"))
             : m(msg("Has access to"))
         }
-        {...(footer === null ? {} : { footer: m(footer) })}
+        {...(footer === null ? {} : { footer })}
       >
         {row.places.map((place) => {
           const { environment, sessions } = place;
           const revoke =
             row.kind === "sessions"
-              ? environment.canWrite
+              ? environment.canWrite && environment.read === "ready"
                 ? () => revokeSession(place)
                 : undefined
               : revocation?.targets.includes(environment)
@@ -143,7 +148,7 @@ function Client({
               leading={<MachineIcon environment={environment} />}
               title={environment.label}
               note={{ tone: "muted", text: accessPlaceDetails(place, row.kind, formatDate, m) }}
-              value={m(accessPlaceState(place, nowMs, m).text)}
+              value={accessPlaceLabel(place, nowMs, m)}
               {...(revoke === undefined
                 ? {}
                 : {

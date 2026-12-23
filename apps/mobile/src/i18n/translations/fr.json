@@ -7926,5 +7926,10 @@
   "4abebb673c8083bb": "Cette session de votre appareil prend fin. Celle que vous utilisez actuellement est conservée.",
   "0d7eceac555a3d94": "Cela met fin à tous les accès de cet appareil ici, pas seulement à cette session.",
   "b1a7326eeef66cb4": "S’il s’agit d’un autre appareil, tous ses accès ici prennent fin.",
-  "c0531c35fd2a5cdc": "Il doit être approuvé ici avant de pouvoir se reconnecter."
+  "c0531c35fd2a5cdc": "Il doit être approuvé ici avant de pouvoir se reconnecter.",
+  "4060dde727a89567": [["environment"], " n’a pas répondu."],
+  "62542601efda1082": [["environment"], " a renvoyé une réponse inattendue."],
+  "506dde8d68833380": "Inconnu",
+  "bb79f70a0e4acec7": ["Il a peut-être encore accès à ", ["environments"], ". T3 Code ne pourra le vérifier qu’une fois la connexion rétablie."],
+  "5d2ca69ab7cf2c10": "Lien d’appairage ouvert, moins d’une minute restante"
 }

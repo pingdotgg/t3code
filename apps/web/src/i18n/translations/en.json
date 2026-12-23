@@ -12343,5 +12343,10 @@
   "57100937fc65d824": ["This ends all of this device's access to ", ["environments"], ", however it connected."],
   "cb7c41ffec7c6814": ["Any access it has to ", ["environments"], " stays, because T3 Code can't reach that now."],
   "a9c1a2d4dba9bd09": ["Its access to ", ["environments"], " couldn't be checked and doesn't change."],
-  "ffcb5edff7f668ac": ["It keeps its access to ", ["environments"], ", where you can't revoke clients."]
+  "ffcb5edff7f668ac": ["It keeps its access to ", ["environments"], ", where you can't revoke clients."],
+  "4060dde727a89567": [["environment"], " didn't answer."],
+  "62542601efda1082": [["environment"], " gave an unexpected answer."],
+  "506dde8d68833380": "Unknown",
+  "5d2ca69ab7cf2c10": "Pairing link open, less than a minute left",
+  "bb79f70a0e4acec7": ["It may still have access to ", ["environments"], ". T3 Code can't check until the connection is back."]
 }

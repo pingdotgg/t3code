@@ -1,17 +1,19 @@
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import {
+  accessFailureMessage,
   type AccessClientRow,
   type AccessEnvironment,
   type AccessPlace,
   accessPlaceDetails,
-  accessPlaceState,
+  accessPlaceLabel,
+  accessPlacesKey,
   clientPageNote,
   type DeviceRevocation,
   deviceRevocation,
   deviceRevocationCopy,
   sessionRevocationCopy,
+  withUnansweredPlaces,
 } from "@t3tools/client-runtime/access-matrix";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -45,7 +47,10 @@ export function SettingsAccessClientRouteScreen({
 }: StaticScreenProps<{ readonly clientKey: string }>) {
   const gt = useGT();
   const access = useAccessClients();
-  const row = access.rows.find(({ key }) => key === route.params.clientKey);
+  const listed = access.rows.find(({ key }) => key === route.params.clientKey);
+  const [seen, setSeen] = useState(listed);
+  const row = withUnansweredPlaces(listed, seen, access.environments);
+  if (accessPlacesKey(row) !== accessPlacesKey(seen)) setSeen(row);
   // Keeps the title once the client is revoked.
   const [name, setName] = useState(row?.name);
   if (row !== undefined && row.name !== name) setName(row.name);
@@ -120,27 +125,30 @@ function Client({
           } else if (!isAtomCommandInterrupted(result)) {
             Dialog.alert(
               gt`Could not revoke client access`,
-              errorDisplayMessage(squashAtomCommandFailure(result), messages) ??
-                gt`The action could not be completed. Try again.`,
+              accessFailureMessage(
+                squashAtomCommandFailure(result),
+                place.environment.label,
+                messages,
+              ) ?? gt`The action could not be completed. Try again.`,
             );
           }
         }),
     });
   };
-  const footer = clientPageNote(row, revocation);
+  const footer = clientPageNote(row, revocation, messages);
 
   return (
     <>
       <SettingsSection
         separated
         title={row.kind === "sessions" && row.places.length > 1 ? gt`Sessions` : gt`Has access to`}
-        {...(footer === null ? {} : { footer: messages(footer) })}
+        {...(footer === null ? {} : { footer })}
       >
         {row.places.map((place) => {
           const { environment, sessions } = place;
           const revoke =
             row.kind === "sessions"
-              ? environment.canWrite
+              ? environment.canWrite && environment.read === "ready"
                 ? () => revokeSession(place)
                 : undefined
               : revocation?.targets.includes(environment)
@@ -151,7 +159,7 @@ function Client({
               key={sessions[0]?.sessionId ?? environment.environmentId}
               environment={environment}
               details={accessPlaceDetails(place, row.kind, formatDate, messages)}
-              value={messages(accessPlaceState(place, nowMs, messages).text)}
+              value={accessPlaceLabel(place, nowMs, messages)}
               busy={busy}
               onRevoke={revoke}
             />

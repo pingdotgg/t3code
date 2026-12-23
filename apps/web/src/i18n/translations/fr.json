@@ -12936,5 +12936,10 @@
   "57100937fc65d824": ["Cela met fin à tous les accès de cet appareil à ", ["environments"], ", quel que soit son mode de connexion."],
   "cb7c41ffec7c6814": ["Son éventuel accès à ", ["environments"], " est conservé, car T3 Code ne peut pas s’y connecter pour le moment."],
   "a9c1a2d4dba9bd09": ["Son accès à ", ["environments"], " n’a pas pu être vérifié et ne change pas."],
-  "ffcb5edff7f668ac": ["Il conserve son accès à ", ["environments"], ", où vous ne pouvez pas révoquer de clients."]
+  "ffcb5edff7f668ac": ["Il conserve son accès à ", ["environments"], ", où vous ne pouvez pas révoquer de clients."],
+  "4060dde727a89567": [["environment"], " n’a pas répondu."],
+  "62542601efda1082": [["environment"], " a renvoyé une réponse inattendue."],
+  "506dde8d68833380": "Inconnu",
+  "5d2ca69ab7cf2c10": "Lien d’appairage ouvert, moins d’une minute restante",
+  "bb79f70a0e4acec7": ["Il a peut-être encore accès à ", ["environments"], ". T3 Code ne pourra le vérifier qu’une fois la connexion rétablie."]
 }

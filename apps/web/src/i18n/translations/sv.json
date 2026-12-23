@@ -12617,5 +12617,10 @@
   "57100937fc65d824": ["Detta avslutar all åtkomst som den här enheten har till ", ["environments"], ", oavsett hur den anslöt."],
   "cb7c41ffec7c6814": ["Eventuell åtkomst till ", ["environments"], " finns kvar, eftersom T3 Code inte kan ansluta dit nu."],
   "a9c1a2d4dba9bd09": ["Åtkomsten till ", ["environments"], " kunde inte kontrolleras och ändras inte."],
-  "ffcb5edff7f668ac": ["Den behåller åtkomsten till ", ["environments"], ", där du inte kan återkalla klienter."]
+  "ffcb5edff7f668ac": ["Den behåller åtkomsten till ", ["environments"], ", där du inte kan återkalla klienter."],
+  "4060dde727a89567": [["environment"], " svarade inte."],
+  "62542601efda1082": [["environment"], " gav ett oväntat svar."],
+  "506dde8d68833380": "Okänt",
+  "5d2ca69ab7cf2c10": "Parkopplingslänk öppen, mindre än en minut kvar",
+  "bb79f70a0e4acec7": ["Den kan fortfarande ha åtkomst till ", ["environments"], ". T3 Code kan inte kontrollera det förrän anslutningen är tillbaka."]
 }

@@ -4,6 +4,7 @@ import {
   accessColumns,
   type AccessEnvironment,
   buildAccessEnvironmentRows,
+  hasOpenAccessLinks,
   hiddenAccessNote,
 } from "@t3tools/client-runtime/access-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -22,6 +23,7 @@ import { Menu } from "../../../components/ui/Menu";
 import { ScreenScrollView } from "../../../components/ui/ScreenScrollView";
 import { SegmentedControl } from "../../../components/ui/SegmentedControl";
 import { useEnvironmentPresentation } from "../../../state/presentation";
+import { useVisibleSecondClock } from "../../threads/use-visible-second-clock";
 import { EnvironmentMatrix, MatrixListRow } from "../components/EnvironmentMatrix";
 import { SettingsScreen } from "../components/SettingsScreen";
 import { SettingsSection } from "../components/SettingsSection";
@@ -104,9 +106,10 @@ export function AccessPage(props: { readonly title: string; readonly children: R
   );
 }
 
-function Environments({ environments, deviceKey, nowMs }: ReturnType<typeof useAccessClients>) {
+function Environments({ environments, deviceKey }: ReturnType<typeof useAccessClients>) {
   const messages = useMessages();
   const navigation = useNavigation();
+  const nowMs = useVisibleSecondClock(hasOpenAccessLinks(environments));
   return (
     <>
       <SettingsSection separated>

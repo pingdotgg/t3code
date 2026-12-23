@@ -61,6 +61,9 @@ export async function runDeviceRevoke(
   done: () => void,
 ): Promise<void> {
   const outcome = await revokeDevice(revocation, environments, {
+    isConnected: (environmentId) =>
+      appAtomRegistry.get(environmentPresentations.presentationsAtom).get(environmentId)?.connection
+        .phase === "connected",
     canWrite: (environmentId) => readEnvironmentScope(environmentId, AuthAccessWriteScope),
     revoke: (environmentId, proofKeyThumbprint) =>
       runAtomCommand(

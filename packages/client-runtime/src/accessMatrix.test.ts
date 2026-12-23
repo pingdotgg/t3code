@@ -1,5 +1,6 @@
 import type { AuthClientSession, AuthConnectDevice } from "@t3tools/contracts/auth";
 import { AuthSessionId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { mSource } from "gt-i18n";
@@ -9,9 +10,12 @@ import {
   type AccessEnvironment,
   buildAccessClientRows,
   deviceRevocation,
+  deviceRevocationFailure,
   revokeDevice,
+  withUnansweredPlaces,
 } from "./accessMatrix.ts";
 import { environmentAccessLists } from "./environmentAccess.ts";
+import { RemoteEnvironmentAuthTimeoutError } from "./rpc/http.ts";
 
 const OWN = "own-key";
 const at = DateTime.makeUnsafe("2026-12-01T00:00:00Z");
@@ -131,6 +135,7 @@ describe("access clients", () => {
     ]);
     const written: string[] = [];
     await revokeDevice(revocation, environments, {
+      isConnected: () => true,
       canWrite: () => true,
       revoke: async (environmentId, key) => {
         written.push(`${environmentId}:${key}`);
@@ -142,6 +147,42 @@ describe("access clients", () => {
     // Until this device knows its own key, any key could be its own.
     const unsure = rowsOf(environments, null).filter(({ kind }) => kind === "device");
     expect(unsure.map((row) => deviceRevocation(row, environments, null))).toEqual([null, null]);
+  });
+
+  it("keeps a device where a revoke got no answer until that environment answers", async () => {
+    const mac = environment("mac", [session("a", "ipad")]);
+    const vps = environment("vps", [session("b", "ipad")]);
+    const [seen] = rowsOf([mac, vps]);
+    const outcome = await revokeDevice(deviceRevocation(seen!, [mac, vps], OWN)!, [mac, vps], {
+      isConnected: () => true,
+      canWrite: () => true,
+      revoke: async (environmentId) =>
+        environmentId === "mac"
+          ? AsyncResult.success(true)
+          : AsyncResult.failure(
+              Cause.fail(
+                new RemoteEnvironmentAuthTimeoutError({
+                  requestUrl: "http://127.0.0.1:1/revoke",
+                  timeoutMs: 8000,
+                }),
+              ),
+            ),
+    });
+    expect(deviceRevocationFailure(outcome, "iPad", mSource)?.message).toBe(
+      "vps didn't answer.\nRevoked on: mac",
+    );
+
+    const frozen = [
+      environment("mac", []),
+      { ...vps, online: false, read: "pending", canWrite: false, lists: null } as const,
+    ];
+    const kept = withUnansweredPlaces(rowsOf(frozen)[0], seen, frozen)!;
+    expect(kept.places.map((place) => place.environment.label)).toEqual(["vps"]);
+    const revocation = deviceRevocation(kept, frozen, OWN)!;
+    expect([revocation.targets, revocation.locked]).toEqual([[], []]);
+
+    const answered = [environment("mac", []), environment("vps", [])];
+    expect(withUnansweredPlaces(rowsOf(answered)[0], kept, answered)).toBeUndefined();
   });
 
   it("does not take an environment's word for which key is this device's", () => {

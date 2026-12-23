@@ -37,7 +37,9 @@ import {
   type MatrixState,
   writeToEnvironments,
 } from "./environmentMatrix.ts";
+import { errorDisplayMessage } from "./errors/index.ts";
 import { formatRelativeTimeLabel } from "./relativeTime.ts";
+import { environmentRequestFailure } from "./rpc/http.ts";
 import type { AtomCommandResult } from "./state/runtime.ts";
 
 export interface AccessEnvironment extends MatrixEnvironment {
@@ -212,8 +214,19 @@ const isLive = ({ sessions }: AccessPlace) => sessions.some(isClientSessionLive)
 const serverNow = (environment: MatrixEnvironment, nowMs: number) =>
   toServerClock(environment.environmentId, nowMs);
 
+/** Whether a place is only remembered, because its environment stopped answering. */
+const isUnanswered = ({ environment }: AccessPlace) => environment.read !== "ready";
+
+/** What a client's page says about its access to an environment. */
+export const accessPlaceLabel = (place: AccessPlace, nowMs: number, resolve: M): string =>
+  resolve(
+    isUnanswered(place)
+      ? msg({ context: "whether a client still has access" })`Unknown`
+      : accessPlaceState(place, nowMs, resolve).text,
+  );
+
 /** When a client last connected to an environment, or that it can without ever having. */
-export function accessPlaceState(
+function accessPlaceState(
   place: AccessPlace,
   nowMs: number,
   resolve: M,
@@ -257,20 +270,66 @@ export function accessPlaceDetails(
 export function clientPageNote(
   row: AccessClientRow,
   revocation: DeviceRevocation | null,
-): string | Msg | null {
-  if (row.kind === "self") return msg("You're using this device, so you can't revoke it here.");
-  if (row.kind === "sessions" && row.places.length > 1) {
-    return msg("They look the same, but may be different devices.");
+  resolve: M,
+): string | null {
+  const lines: Array<string | Msg> = [];
+  const unanswered = row.places.filter(isUnanswered).map(({ environment }) => environment);
+  if (unanswered.length > 0) {
+    lines.push(
+      msg`It may still have access to ${{ environments: labels([...new Set(unanswered)]) }}. T3 Code can't check until the connection is back.`,
+    );
   }
   const locked =
     revocation?.locked ??
     (row.kind === "sessions"
-      ? row.places.flatMap(({ environment }) => (environment.canWrite ? [] : [environment]))
+      ? row.places
+          .filter((place) => !isUnanswered(place) && !place.environment.canWrite)
+          .map(({ environment }) => environment)
       : []);
-  return locked.length === 0
-    ? null
-    : msg`This device isn't allowed to revoke clients on ${{ environments: labels(locked) }}.`;
+  if (row.kind === "self") {
+    lines.push(msg("You're using this device, so you can't revoke it here."));
+  } else if (row.kind === "sessions" && row.places.length > 1) {
+    lines.push(msg("They look the same, but may be different devices."));
+  } else if (locked.length > 0) {
+    lines.push(
+      msg`This device isn't allowed to revoke clients on ${{ environments: labels(locked) }}.`,
+    );
+  }
+  return lines.length === 0 ? null : lines.map((line) => resolve(line)).join("\n");
 }
+
+/**
+ * A client's row for its open page. `seen` is what the page showed before: an environment that has
+ * stopped answering since keeps its place there, because the client may still have access to it.
+ */
+export function withUnansweredPlaces(
+  row: AccessClientRow | undefined,
+  seen: AccessClientRow | undefined,
+  environments: ReadonlyArray<AccessEnvironment>,
+): AccessClientRow | undefined {
+  const unanswered = (seen?.places ?? []).flatMap((place): AccessPlace[] => {
+    const environment = environments.find(
+      ({ environmentId }) => environmentId === place.environment.environmentId,
+    );
+    return environment?.read === "pending" || environment?.read === "failed"
+      ? [{ ...place, environment }]
+      : [];
+  });
+  const base = row ?? seen;
+  return base === undefined || (row === undefined && unanswered.length === 0)
+    ? undefined
+    : { ...base, places: [...(row?.places ?? []), ...unanswered] };
+}
+
+/** Changes when a client's page has other places to remember. */
+export const accessPlacesKey = (row: AccessClientRow | undefined): string =>
+  JSON.stringify(
+    row?.places.map(({ environment, sessions, approved }) => [
+      environment.environmentId,
+      approved !== null,
+      ...sessions.map(({ sessionId }) => sessionId),
+    ]) ?? null,
+  );
 
 export interface AccessClientRow extends MatrixRow {
   /**
@@ -509,7 +568,13 @@ export interface AccessEnvironmentRow {
   readonly value: string | null;
 }
 
-/** Every environment with the one thing that matters about its access; what needs you first. */
+export const hasOpenAccessLinks = (environments: ReadonlyArray<AccessEnvironment>) =>
+  environments.some(({ lists }) => lists !== null && lists.pairingLinks.length > 0);
+
+/**
+ * Every environment with the one thing that matters about its access; what needs you first. `nowMs`
+ * has to be current to the second while a link is open, or its time left would read too long.
+ */
 export function buildAccessEnvironmentRows(
   environments: ReadonlyArray<AccessEnvironment>,
   deviceKey: string | null,
@@ -600,12 +665,14 @@ export function buildAccessEnvironmentRows(
     .sort((left, right) => left.rank - right.rank);
 }
 
+/** Rounds down, so it never promises more time than is left. */
 function openLinkLabel(leftMs: number): string | Msg {
-  const minutes = Math.ceil(leftMs / 60_000);
+  const minutes = Math.floor(leftMs / 60_000);
+  if (minutes < 1) return msg("Pairing link open, less than a minute left");
   if (minutes < 60) return msg`Pairing link open, ${{ count: minutes }} min left`;
   const hours = Math.floor(leftMs / 3_600_000);
   return hours < 48
-    ? msg`Pairing link open, ${{ count: Math.max(1, hours) }} h left`
+    ? msg`Pairing link open, ${{ count: hours }} h left`
     : msg`Pairing link open, ${{ count: Math.floor(hours / 24) }} d left`;
 }
 
@@ -668,7 +735,9 @@ export function deviceRevocation(
   ) {
     return null;
   }
-  const holders = row.places.map(({ environment }) => environment);
+  const holders = row.places
+    .filter((place) => !isUnanswered(place))
+    .map(({ environment }) => environment);
   return {
     proofKey: row.proofKey,
     name: row.name,
@@ -686,6 +755,7 @@ export const revokeDevice = (
   { proofKey, targets }: DeviceRevocation,
   environments: ReadonlyArray<AccessEnvironment>,
   commands: {
+    readonly isConnected: (environmentId: EnvironmentId) => boolean;
     readonly canWrite: (environmentId: EnvironmentId) => boolean;
     readonly revoke: (
       environmentId: EnvironmentId,
@@ -697,10 +767,14 @@ export const revokeDevice = (
     environments.filter(({ environmentId }) =>
       targets.some((target) => target.environmentId === environmentId),
     ),
-    async ({ environmentId }) =>
-      commands.canWrite(environmentId)
+    async ({ environmentId }) => {
+      if (!commands.isConnected(environmentId)) {
+        return { refused: msg("Connect this environment to manage who can access it.") };
+      }
+      return commands.canWrite(environmentId)
         ? commands.revoke(environmentId, proofKey)
-        : { refused: msg("This connection does not have permission to manage access.") },
+        : { refused: msg("This connection does not have permission to manage access.") };
+    },
   );
 
 export function deviceRevocationCopy(
@@ -766,7 +840,10 @@ export function deviceRevocationFailure(
   return {
     title: resolve(msg`${{ name }} may still have access`),
     message: [
-      ...failed.map(({ environment, reason }) => `${environment.label}: ${reason(resolve)}`),
+      ...failed.map(({ environment: { label }, error, reason }) => {
+        const failure = environmentRequestFailure(error, label);
+        return failure === null ? `${label}: ${reason(resolve)}` : resolve(failure);
+      }),
       ...(saved.length === 0 ? [] : [resolve(msg`Revoked on: ${{ environments: labels(saved) }}`)]),
     ].join("\n"),
   };
@@ -807,3 +884,13 @@ export function sessionRevocationCopy(
     ].join("\n\n"),
   };
 }
+
+/** Why a change to one environment's access failed, or null when nothing is known. */
+export const accessFailureMessage = (
+  error: unknown,
+  environment: string,
+  resolve: M,
+): string | null => {
+  const failure = environmentRequestFailure(error, environment);
+  return failure === null ? errorDisplayMessage(error, resolve) : resolve(failure);
+};

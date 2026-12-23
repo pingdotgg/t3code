@@ -7666,5 +7666,10 @@
   "4abebb673c8083bb": "Den här sessionen på din enhet avslutas. Den du använder nu finns kvar.",
   "0d7eceac555a3d94": "Detta avslutar all åtkomst som den här enheten har här, inte bara den här sessionen.",
   "b1a7326eeef66cb4": "Om det är en annan enhet avslutas all dess åtkomst här.",
-  "c0531c35fd2a5cdc": "Den måste godkännas här innan den kan ansluta igen."
+  "c0531c35fd2a5cdc": "Den måste godkännas här innan den kan ansluta igen.",
+  "4060dde727a89567": [["environment"], " svarade inte."],
+  "62542601efda1082": [["environment"], " gav ett oväntat svar."],
+  "506dde8d68833380": "Okänt",
+  "bb79f70a0e4acec7": ["Den kan fortfarande ha åtkomst till ", ["environments"], ". T3 Code kan inte kontrollera det förrän anslutningen är tillbaka."],
+  "5d2ca69ab7cf2c10": "Parkopplingslänk öppen, mindre än en minut kvar"
 }

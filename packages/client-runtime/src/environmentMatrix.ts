@@ -211,6 +211,8 @@ export interface EnvironmentWriteOutcome<Environment extends MatrixEnvironment> 
   readonly saved: ReadonlyArray<Environment>;
   readonly failed: ReadonlyArray<{
     readonly environment: Environment;
+    /** Absent for a write that was refused or interrupted. */
+    readonly error?: unknown;
     readonly reason: (resolve: M) => string;
   }>;
 }
@@ -241,6 +243,7 @@ export async function writeToEnvironments<Environment extends MatrixEnvironment>
       const error = interrupted ? null : squashAtomCommandFailure(result);
       failed.push({
         environment,
+        ...(interrupted ? {} : { error }),
         reason: (resolve) =>
           interrupted
             ? resolve(msg("The connection dropped before this finished."))

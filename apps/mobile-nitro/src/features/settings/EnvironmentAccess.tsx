@@ -1,4 +1,5 @@
 import {
+  accessFailureMessage,
   APPROVE_DEVICE_ELSEWHERE,
   waitingConnectDevices,
 } from "@t3tools/client-runtime/access-matrix";
@@ -19,7 +20,6 @@ import {
   revokeOtherClientsConsequence,
   togglePairingLinkExpanded,
 } from "@t3tools/client-runtime/environment-access";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -83,6 +83,7 @@ export function EnvironmentAccess({
   }
 
   const { lists } = access;
+  const { label } = access.presentation.entry.target;
   const revoke = async <A,>(
     id: string,
     copy: {
@@ -110,7 +111,7 @@ export function EnvironmentAccess({
     else if (!isAtomCommandInterrupted(result)) {
       alert(
         copy.failed,
-        errorDisplayMessage(squashAtomCommandFailure(result), mNow) ??
+        accessFailureMessage(squashAtomCommandFailure(result), label, mNow) ??
           mNow(msg("The action could not be completed. Try again.")),
       );
     }
@@ -180,7 +181,7 @@ export function EnvironmentAccess({
 
   return (
     <>
-      {labelled ? <Note>{access.presentation.entry.target.label}</Note> : null}
+      {labelled ? <Note>{label}</Note> : null}
       {access.unavailable !== null ? (
         <Note>{access.unavailable}</Note>
       ) : (

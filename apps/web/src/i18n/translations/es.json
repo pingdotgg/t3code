@@ -12877,5 +12877,10 @@
   "57100937fc65d824": ["Esto finaliza todo el acceso de este dispositivo a ", ["environments"], ", sin importar cómo se conectó."],
   "cb7c41ffec7c6814": ["El acceso que tenga a ", ["environments"], " se mantiene, porque T3 Code no puede conectarse ahora."],
   "a9c1a2d4dba9bd09": ["No se pudo comprobar su acceso a ", ["environments"], " y no cambia."],
-  "ffcb5edff7f668ac": ["Mantiene su acceso a ", ["environments"], ", donde no puedes revocar clientes."]
+  "ffcb5edff7f668ac": ["Mantiene su acceso a ", ["environments"], ", donde no puedes revocar clientes."],
+  "4060dde727a89567": [["environment"], " no respondió."],
+  "62542601efda1082": [["environment"], " dio una respuesta inesperada."],
+  "506dde8d68833380": "Desconocido",
+  "5d2ca69ab7cf2c10": "Enlace de emparejamiento abierto, queda menos de un minuto",
+  "bb79f70a0e4acec7": ["Es posible que aún tenga acceso a ", ["environments"], ". T3 Code no puede comprobarlo hasta que vuelva la conexión."]
 }
