@@ -306,7 +306,9 @@ function OpenCommandPaletteContent() {
   const query = useAtomValue(queryAtom);
   const now = useAtomValue(openedAtAtom);
   const activeRoute = useAtomValue(activeNavigationRouteAtom);
-  const presentations = [...useAtomValue(environmentPresentations.presentationsAtom).values()];
+  const presentationById = useAtomValue(environmentPresentations.presentationsAtom);
+  // The items and results derive from this; a new array would filter them again on every key press.
+  const presentations = useMemo(() => [...presentationById.values()], [presentationById]);
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const threads = useAtomValue(paletteThreadShellsAtom);
   const draft = useAtomValue(newChatDraftAtom);
