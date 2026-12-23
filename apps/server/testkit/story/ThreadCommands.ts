@@ -192,6 +192,39 @@ export const Thread = {
       ),
   }),
 
+  /** A wake that shows output buffered by the session of the run with this ordinal. */
+  bufferedWake: (threadId: ThreadId, runOrdinal: number): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `buffered wake of run ${runOrdinal}'s session`,
+    threadId,
+    build: Effect.fn("Story.Thread.bufferedWake")(function* (ctx, tid) {
+      const { runs } = yield* projectionOf(ctx.orchestrator, tid);
+      const wakingProviderThreadId = yield* orFail(
+        runs.find((run) => run.ordinal === runOrdinal)?.providerThreadId ?? undefined,
+        `Thread.bufferedWake: ${tid} has no session for run ${runOrdinal}`,
+      );
+      return {
+        ...dispatchMessage(
+          ctx,
+          tid,
+          "wake",
+          "Monitor updated",
+          { type: "queue_after_active" },
+          {
+            createdBy: "agent",
+            creationSource: "provider",
+            notification: {
+              source: { kind: "monitor" },
+              outcome: "updated",
+              summary: "Monitor updated",
+            },
+          },
+        ),
+        wakingProviderThreadId,
+      };
+    }),
+  }),
+
   continue: (threadId: ThreadId): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: "resume last interrupted or failed run",

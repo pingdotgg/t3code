@@ -759,8 +759,6 @@ describe("ProviderContinuationService", () => {
 
         // The wakes sent the first provider nothing, so it still has to hear about the second run.
         yield* completeLastStarted;
-        yield* send("third", otherSelection);
-        yield* completeLastStarted;
         yield* send("back", modelSelection);
         const back = yield* read;
         assert.equal(

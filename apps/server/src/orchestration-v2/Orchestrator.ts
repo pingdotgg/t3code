@@ -1298,7 +1298,9 @@ function queueTailModelSelection(
       const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
       return (
         !followsCurrentConversation(message) &&
-        (message === undefined || !isBufferedProviderNotification(message))
+        (run.modelSelection.instanceId === projection.thread.modelSelection.instanceId ||
+          message === undefined ||
+          !isBufferedProviderNotification(message))
       );
     })?.modelSelection ?? projection.thread.modelSelection
   );
@@ -1788,6 +1790,52 @@ function startedByScheduledFreshRun(
   );
 }
 
+/** Reads from the end, so it stays cheap on long threads. */
+function lastStartedRun(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs">,
+): OrchestrationV2Run | undefined {
+  return projection.runs.findLast(
+    (run) => run.status !== "queued" && run.status !== "rolled_back" && !cancelledBeforeStart(run),
+  );
+}
+
+/** The active session, or the one the conversation is on when another session's wake ran last. */
+function activeConversationThread(
+  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "providerThreads" | "runs">,
+): OrchestrationV2ProviderThread | undefined {
+  const sideWake = lastStartedRun(projection)?.sideWake;
+  const find = (id: ProviderThreadId | null) =>
+    projection.providerThreads.find((candidate) => candidate.id === id);
+  return (
+    (sideWake === undefined ? undefined : find(sideWake.conversationProviderThreadId)) ??
+    find(projection.thread.activeProviderThreadId)
+  );
+}
+
+function sideWakeOf(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs">,
+  waking: OrchestrationV2ProviderThread,
+): OrchestrationV2Run["sideWake"] {
+  const latest = lastStartedRun(projection);
+  const conversationProviderThreadId =
+    latest?.sideWake?.conversationProviderThreadId ?? latest?.providerThreadId;
+  if (conversationProviderThreadId == null || conversationProviderThreadId === waking.id) {
+    return undefined;
+  }
+  return {
+    conversationProviderThreadId,
+    promptedRunOrdinal:
+      lastRunOf(projection, waking)?.sideWake?.promptedRunOrdinal ?? waking.lastRunOrdinal ?? 0,
+  };
+}
+
+function lastRunOf(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs">,
+  providerThread: OrchestrationV2ProviderThread,
+): OrchestrationV2Run | undefined {
+  return projection.runs.findLast((run) => run.ordinal === providerThread.lastRunOrdinal);
+}
+
 /** The provider thread a message continues: the active one, unless a fresh-session schedule run started it or it predates the latest fresh start. */
 function conversationProviderThread(
   projection: Pick<
@@ -1795,9 +1843,7 @@ function conversationProviderThread(
     "thread" | "providerThreads" | "runs" | "turnItems"
   >,
 ): OrchestrationV2ProviderThread | undefined {
-  const active = projection.providerThreads.find(
-    (candidate) => candidate.id === projection.thread.activeProviderThreadId,
-  );
+  const active = activeConversationThread(projection);
   if (active === undefined) return active;
   const boundary = contextBoundaryOrdinal(projection);
   // A pre-clear session that is still alive (background work) can become active again on its updates.
@@ -1850,9 +1896,7 @@ function dispatchProviderThread(
   const waking = wakingProviderThread(projection, message);
   if (waking !== undefined) return waking;
   if (freshContext || message.notification !== undefined) {
-    return projection.providerThreads.find(
-      (candidate) => candidate.id === projection.thread.activeProviderThreadId,
-    );
+    return activeConversationThread(projection);
   }
   const parentRunId = message.delegatedCompletion?.parentRunId;
   const parentProviderThreadId =
@@ -1938,31 +1982,20 @@ function isHandoffSourceRun(run: OrchestrationV2Run): boolean {
   );
 }
 
-/** A buffered wake sends its session nothing, so runs it missed before the wake stay undelivered. */
 function lastDeliveredRunForProviderThread(
-  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "providerTurns" | "messages">,
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "providerTurns">,
   providerThreadId: OrchestrationV2ProviderThread["id"],
 ): OrchestrationV2Run | undefined {
-  let delivered: OrchestrationV2Run | undefined;
-  for (const run of projection.runs.toReversed()) {
-    if (!isHandoffSourceRun(run)) continue;
-    if (run.providerThreadId !== providerThreadId) {
-      delivered = undefined;
-      continue;
-    }
-    if (
-      run.status !== "completed" &&
-      !projection.providerTurns.some(
-        (turn) => turn.runAttemptId === run.activeAttemptId && isDeliveredProviderTurn(turn),
-      )
-    ) {
-      continue;
-    }
-    delivered ??= run;
-    const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
-    if (message === undefined || !isBufferedProviderNotification(message)) return delivered;
-  }
-  return delivered;
+  return projection.runs.findLast(
+    (run) =>
+      isHandoffSourceRun(run) &&
+      run.sideWake === undefined &&
+      run.providerThreadId === providerThreadId &&
+      (run.status === "completed" ||
+        projection.providerTurns.some(
+          (turn) => turn.runAttemptId === run.activeAttemptId && isDeliveredProviderTurn(turn),
+        )),
+  );
 }
 
 type DyingNativeSubagent = {
@@ -3488,9 +3521,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         bufferedWake ||
         canResumeAcrossInstances ||
         latestHandoffRun === undefined ||
-        // A schedule's private run can be the latest one here while the conversation is elsewhere.
+        // A schedule's or side wake's run can be the latest one here while the conversation is elsewhere.
         (!activeProviderDiffers &&
-          latestHandoffRun.providerInstanceId === queuedRun.providerInstanceId);
+          (latestHandoffRun.sideWake !== undefined ||
+            latestHandoffRun.providerInstanceId === queuedRun.providerInstanceId));
       const targetLastCompletedRun = needsNoHandoff
         ? undefined
         : lastDeliveredRunForProviderThread(projection, queuedProviderThread.id);
@@ -3515,7 +3549,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : [];
       const hasHandoffHistory = coveredRuns.length > 0 || inheritedItems.length > 0;
       const fromProviderInstanceId =
-        coveredRuns.length > 0
+        coveredRuns.length > 0 && latestHandoffRun?.sideWake === undefined
           ? latestHandoffRun?.providerInstanceId
           : activeProviderThread?.providerInstanceId;
       const legacyImportItems =
@@ -3714,8 +3748,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ))
           ? "explicit-queue"
           : "automatic-queue";
+      const sideWake = bufferedWake ? sideWakeOf(projection, storedProviderThread) : undefined;
       const startingRun: OrchestrationV2Run = {
         ...queuedRun,
+        ...(sideWake === undefined ? {} : { sideWake }),
         providerThreadId: queuedProviderThread.id,
         ordinal,
         status: "starting",
@@ -8765,6 +8801,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const destination = command.modelSelection ?? projection.thread.modelSelection;
     const queuedDestination =
       command.modelSelection === undefined ? queueTailModelSelection(projection) : destination;
+    const wakingThread = wakingProviderThread(projection, command);
     // A provider switch or a steer changing models can create a new native thread.
     // Its handoff reaches back to the last delivery on that thread.
     if (
@@ -8774,11 +8811,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           transfer.targetThreadId === command.threadId &&
           (transfer.type === "fork" || transfer.type === "merge_back"),
       ) ||
+        // A wake needs its session's last run, which can be older than the recent ones.
+        (wakingThread !== undefined && lastRunOf(projection, wakingThread) === undefined) ||
         [
-          dispatchProviderThread(projection, command, command.freshContext === true),
-          projection.providerThreads.find(
-            (candidate) => candidate.id === projection.thread.activeProviderThreadId,
-          ),
+          wakingThread === undefined
+            ? dispatchProviderThread(projection, command, command.freshContext === true)
+            : undefined,
+          activeConversationThread(projection),
         ].some(
           (provider) =>
             provider !== undefined &&
@@ -9105,11 +9144,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       waking === undefined ||
       waking.providerInstanceId === projection.thread.modelSelection.instanceId
         ? undefined
-        : projection.runs.findLast(
-            (run) =>
-              run.providerThreadId === waking.id &&
-              run.modelSelection.instanceId === waking.providerInstanceId,
-          )?.modelSelection;
+        : lastRunOf(projection, waking)?.modelSelection;
     let modelSelection =
       command.modelSelection ?? wakingSelection ?? projection.thread.modelSelection;
     // Native goal commands must not steer an existing turn.
@@ -10249,6 +10284,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (!isProviderSwitch || freshContext)
     ) {
       const reusableProviderThread = freshContext ? undefined : activeProviderThread;
+      const sideWake = waking === undefined ? undefined : sideWakeOf(projection, waking);
       const adapter = yield* providerAdapters.get(modelSelection.instanceId).pipe(
         Effect.mapError(
           (cause) =>
@@ -10371,6 +10407,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
         ...wakeWorkStartedAt(projection, command),
         ...(freshContext ? { freshContext: true } : {}),
+        ...(sideWake === undefined ? {} : { sideWake }),
         ...output,
       };
       const attempt: OrchestrationV2RunAttempt = {
@@ -10975,7 +11012,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const hasProviderSwitchHistory =
       providerSwitchCoveredRuns.length > 0 || providerSwitchInheritedItems.length > 0;
     const providerSwitchFromProviderInstanceId =
-      providerSwitchCoveredRuns.length > 0
+      providerSwitchCoveredRuns.length > 0 && latestHandoffRun?.sideWake === undefined
         ? latestHandoffRun?.providerInstanceId
         : activeProviderThread?.providerInstanceId;
     const providerSwitchItems = !hasProviderSwitchHistory
@@ -17329,9 +17366,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Thread ${command.threadId} is archived.`,
         });
       }
-      const providerThread = projection.providerThreads.find(
-        (candidate) => candidate.id === projection.thread.activeProviderThreadId,
-      );
+      const providerThread = activeConversationThread(projection);
       if (providerThread === undefined) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -17534,6 +17569,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: {
           ...projection.thread,
+          // The rollback only accepts the active session, which a side wake took over.
+          activeProviderThreadId: providerThread.id,
           rollbackRequestId: command.commandId,
           rollbackFailure: null,
           rollbackUnrestored: null,

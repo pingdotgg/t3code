@@ -668,6 +668,85 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
   );
 
   it.effect(
+    "[#63693] a wake of a session another provider compacted past does not make it resumable",
+    () => {
+      const t1 = Thread.ref("wake-after-compaction");
+      return story(
+        Story.runningTurn(t1, "read the big file"),
+        Story.emit(Provider.assistantMessage(t1, "CODEX_FIRST_ANSWER")),
+        Story.emit(Provider.turnCompleted(t1)),
+
+        Story.when(Thread.switchProvider(t1, claudeModel)),
+        Story.when(Thread.send(t1, "continue on claude")),
+        Story.call(codex.unloadThread, { threadId: t1 }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(t1, /CODEX_FIRST_ANSWER[\s\S]*continue on claude/, { provider: claude }),
+        Story.emit(
+          Provider.turnItem(t1, {
+            id: "compaction-claude",
+            type: "compaction",
+            driver: ProviderDriverKind.make("claudeAgent"),
+            status: "completed",
+          }),
+        ),
+        Story.emit(Provider.assistantMessage(t1, "CLAUDE_AFTER_COMPACTION")),
+        Story.emit(Provider.turnCompleted(t1)),
+
+        Story.when(Thread.bufferedWake(t1, 1)),
+        Story.turnStarts(t1, "Monitor updated", { provider: codex }),
+        Story.emit(Provider.assistantMessage(t1, "CODEX_WAKE")),
+        Story.emit(Provider.turnCompleted(t1)),
+
+        // The conversation is still on Claude, so this is no switch.
+        Story.when(Thread.send(t1, "still on claude")),
+        Story.turnStarts(t1, "still on claude", { provider: claude }),
+        Story.emit(Provider.turnCompleted(t1)),
+
+        Story.when(Thread.switchProvider(t1, codexModel)),
+        Story.when(Thread.send(t1, "back on codex")),
+        Story.call(claude.unloadThread, { threadId: t1 }),
+        Story.succeed(claude.unloadThread),
+        Story.turnStarts(t1, /CLAUDE_AFTER_COMPACTION[\s\S]*CODEX_WAKE[\s\S]*back on codex/, {
+          provider: codex,
+        }),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.projection(t1, (p) => {
+          const runs = p.runs.toSorted((left, right) => left.ordinal - right.ordinal);
+          assert.equal(runs[2]?.providerThreadId, runs[0]?.providerThreadId);
+          assert.equal(runs[3]?.providerThreadId, runs[1]?.providerThreadId);
+          assert.notEqual(runs[4]?.providerThreadId, runs[0]?.providerThreadId);
+          assert.equal(p.contextHandoffs.at(-1)?.strategy, "full_thread_summary");
+        }),
+      );
+    },
+  );
+
+  it.effect("[#63693] a wake of the previous provider leaves the current one rewindable", () => {
+    const t1 = Thread.ref("wake-then-rewind");
+    return story(
+      Story.runningTurn(t1, "watch the build"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.switchProvider(t1, claudeModel)),
+      Story.when(Thread.send(t1, "continue on claude")),
+      Story.call(codex.unloadThread, { threadId: t1 }),
+      Story.succeed(codex.unloadThread),
+      Story.turnStarts(t1, /continue on claude/, { provider: claude }),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "one more on claude")),
+      Story.turnStarts(t1, "one more on claude", { provider: claude }),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.bufferedWake(t1, 1)),
+      Story.turnStarts(t1, "Monitor updated", { provider: codex }),
+      Story.emit(Provider.turnCompleted(t1)),
+
+      Story.when(Thread.rollback(t1, 2, { restoreFiles: false })),
+      Story.call(claude.rollbackThread, { threadId: t1 }),
+      Story.succeed(claude.rollbackThread),
+      Story.runs(t1, ["completed", "completed", "rolled_back", "rolled_back"]),
+    );
+  });
+
+  it.effect(
     "[#58695] a compaction inside a fresh-session schedule run leaves the other provider's session resumable",
     () => {
       const t1 = Thread.ref("scheduled-compaction-switch-back");

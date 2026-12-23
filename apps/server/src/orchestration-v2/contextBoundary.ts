@@ -123,9 +123,12 @@ export function providerThreadsRetiredByCompaction(
     // Imported, forked, and turn-0-rewound roots hold native history; pending reservations do not.
     const lastRunOrdinal =
       providerThread.lastRunOrdinal ?? (providerThread.nativeThreadRef === null ? null : 0);
-    if (lastRunOrdinal === null) continue;
+    if (lastRunOrdinal === null || compactedAt.size === 0) continue;
+    const promptedRunOrdinal =
+      projection.runs.findLast((run) => run.ordinal === lastRunOrdinal)?.sideWake
+        ?.promptedRunOrdinal ?? lastRunOrdinal;
     for (const [compactedId, ordinal] of compactedAt) {
-      if (compactedId !== providerThread.id && ordinal > lastRunOrdinal) {
+      if (compactedId !== providerThread.id && ordinal > promptedRunOrdinal) {
         retired.add(providerThread.id);
         break;
       }
