@@ -1087,25 +1087,41 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       siblingStartsLater: true,
       asks: true,
     },
+    {
+      name: "no later request while Codex does not answer the recheck",
+      decision: "acceptAlways" as const,
+      siblingStartsLater: true,
+      stalls: true,
+      asks: true,
+    },
   ])("an MCP tool approval on one subagent covers $name", (row) =>
     Effect.gen(function* () {
-      const { decision, siblingStartsLater, otherParent, saved, asks = false } = row;
+      const { decision, siblingStartsLater, otherParent, saved, stalls, asks = false } = row;
+      const recheckStalled = yield* Deferred.make<void>();
+      let stalling = false;
       const replies = new Map<string, unknown>();
       const { harness } = yield* openCodexHarness({
         scenario: `shared-mcp-approval-${row.name}`,
         ensureThread: false,
         client: {
-          onRequest: (method, _params, _controller, fallback) =>
-            method === "config/read" && saved
+          onRequest: (method, _params, _controller, fallback) => {
+            if (method !== "config/read") return fallback();
+            if (stalling) {
+              stalling = false;
+              return Deferred.succeed(recheckStalled, undefined).pipe(Effect.andThen(Effect.never));
+            }
+            return saved
               ? Effect.succeed({
                   config: {
                     mcp_servers: { wiki: { tools: { page_read: { approval_mode: "approve" } } } },
                   },
                   origins: {},
                 })
-              : fallback(),
+              : fallback();
+          },
           onTurnStart: ({ threadId, turnId, controller }) =>
             Effect.gen(function* () {
+              stalling = stalls === true && replies.size === 1;
               const reply = yield* controller.sendServerRequest("mcpServer/elicitation/request", {
                 threadId,
                 turnId,
@@ -1150,6 +1166,10 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       yield* firstTurn.awaitTerminal();
 
       const laterTurn = siblingTurn ?? (yield* sibling.startTurn("Read the wiki page."));
+      if (stalls) {
+        yield* Deferred.await(recheckStalled);
+        yield* TestClock.adjust("5 minutes");
+      }
       const askedAgain = yield* laterTurn
         .awaitRequest()
         .pipe(Effect.timeoutOption("1 second"), Effect.forkChild({ startImmediately: true }));
@@ -1164,6 +1184,12 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       assert.deepInclude(replies.get(sibling.currentProviderThread().nativeThreadRef!.nativeId!), {
         action: asks ? "decline" : "accept",
       });
+      if (stalls) {
+        const nextTurn = yield* first.startTurn("Read the wiki page again.");
+        const nextRequest = yield* nextTurn.awaitRequest();
+        yield* nextTurn.respond({ requestId: nextRequest.id, decision: "accept" });
+        yield* nextTurn.awaitTerminal();
+      }
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

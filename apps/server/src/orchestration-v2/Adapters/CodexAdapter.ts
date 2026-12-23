@@ -7362,8 +7362,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 })
                 .pipe(
                   Effect.map(({ config }) => codexMcpToolApprovalSaved(config, payload)),
+                  // Optional, unlike a turn's own config read: a stalled one only means a card.
+                  Effect.timeout("5 seconds"),
                   Effect.orElseSucceed(() => false),
-                  withAppServerDeadline("config/read"),
                 );
               if (saved) return acceptance;
             }
@@ -10220,6 +10221,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const parentThreadId = unloadInput.providerThread.appThreadId;
               if (
                 parentThreadId !== null &&
+                subagentMcpToolGrants.has(parentThreadId) &&
                 !Array.from((yield* Ref.get(activeTurns)).values()).some(
                   ({ projectionAppThread }) =>
                     projectionAppThread.lineage.parentThreadId === parentThreadId,
