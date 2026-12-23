@@ -16,6 +16,7 @@ import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { isNetworkPath } from "@t3tools/shared/path";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -439,6 +440,99 @@ export const make = Effect.gen(function* () {
     };
   });
 
+  const readHandle = Effect.fnUntraced(function* (
+    input: ProjectReadFileInput,
+    target: { readonly relativePath: string; readonly outsideRoot: boolean },
+    realTargetPath: string,
+    handle: NodeFSP.FileHandle,
+    maxBytes: number,
+  ) {
+    const stat = yield* Effect.tryPromise({
+      try: () => handle.stat(),
+      catch: (cause) =>
+        new WorkspaceFileSystemOperationError({
+          workspaceRoot: input.cwd,
+          relativePath: input.relativePath,
+          resolvedPath: realTargetPath,
+          operationPath: realTargetPath,
+          operation: "stat",
+          cause,
+        }),
+    });
+    if (!stat.isFile()) {
+      return yield* new WorkspacePathNotFileError({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+        resolvedPath: realTargetPath,
+      });
+    }
+
+    const bytesToRead = Math.min(stat.size, maxBytes);
+    const buffer = Buffer.alloc(bytesToRead);
+    let offset = 0;
+    while (offset < bytesToRead) {
+      const { bytesRead } = yield* Effect.tryPromise({
+        try: () => handle.read(buffer, offset, bytesToRead - offset, offset),
+        catch: (cause) =>
+          new WorkspaceFileSystemOperationError({
+            workspaceRoot: input.cwd,
+            relativePath: input.relativePath,
+            resolvedPath: realTargetPath,
+            operationPath: realTargetPath,
+            operation: "read",
+            cause,
+          }),
+      });
+      if (bytesRead <= 0) break;
+      offset += bytesRead;
+    }
+    const fileBytes = buffer.subarray(0, offset);
+    const truncated = stat.size > maxBytes;
+    const binaryFileError = () =>
+      new WorkspaceBinaryFileError({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+        resolvedPath: realTargetPath,
+      });
+    if (fileBytes.includes(0)) return yield* binaryFileError();
+    // Fatal decoding rejects invalid UTF-8, since U+FFFD contents would corrupt the file on save.
+    // Streaming decode drops a character the byte limit split, instead of rejecting it.
+    const contents = yield* Effect.try({
+      try: () => new TextDecoder("utf-8", { fatal: true }).decode(fileBytes, { stream: truncated }),
+      catch: binaryFileError,
+    });
+    return {
+      file: {
+        relativePath: target.relativePath,
+        contents,
+        byteLength: truncated ? stat.size : offset,
+        truncated,
+        ...(target.outsideRoot ? { readOnly: true } : {}),
+      },
+      startsWithBom: fileBytes[0] === 0xef && fileBytes[1] === 0xbb && fileBytes[2] === 0xbf,
+    };
+  });
+
+  const inFileReadLane = <A, E>(
+    input: ProjectReadFileInput,
+    realTargetPath: string,
+    read: Effect.Effect<A, E>,
+  ) =>
+    inReadLane(read).pipe(
+      Effect.catchIf(Cause.isTimeoutError, (cause) =>
+        Effect.fail(
+          new WorkspaceFileSystemOperationError({
+            workspaceRoot: input.cwd,
+            relativePath: input.relativePath,
+            resolvedPath: realTargetPath,
+            operationPath: realTargetPath,
+            operation: "read",
+            cause,
+          }),
+        ),
+      ),
+    );
+
   const readTarget = Effect.fn("WorkspaceFileSystem.readTarget")(function* (
     input: ProjectReadFileInput,
     target: Effect.Success<ReturnType<typeof resolveReadTarget>>,
@@ -487,68 +581,7 @@ export const make = Effect.gen(function* () {
       (handle) =>
         Effect.gen(function* () {
           if (handle === null) return absentResult;
-          const stat = yield* Effect.tryPromise({
-            try: () => handle.stat(),
-            catch: (cause) =>
-              new WorkspaceFileSystemOperationError({
-                workspaceRoot: input.cwd,
-                relativePath: input.relativePath,
-                resolvedPath: realTargetPath,
-                operationPath: realTargetPath,
-                operation: "stat",
-                cause,
-              }),
-          });
-          if (!stat.isFile()) {
-            return yield* new WorkspacePathNotFileError({
-              workspaceRoot: input.cwd,
-              relativePath: input.relativePath,
-              resolvedPath: realTargetPath,
-            });
-          }
-
-          const bytesToRead = Math.min(stat.size, maxBytes);
-          const buffer = Buffer.alloc(bytesToRead);
-          let offset = 0;
-          while (offset < bytesToRead) {
-            const { bytesRead } = yield* Effect.tryPromise({
-              try: () => handle.read(buffer, offset, bytesToRead - offset, offset),
-              catch: (cause) =>
-                new WorkspaceFileSystemOperationError({
-                  workspaceRoot: input.cwd,
-                  relativePath: input.relativePath,
-                  resolvedPath: realTargetPath,
-                  operationPath: realTargetPath,
-                  operation: "read",
-                  cause,
-                }),
-            });
-            if (bytesRead <= 0) break;
-            offset += bytesRead;
-          }
-          const fileBytes = buffer.subarray(0, offset);
-          const truncated = stat.size > maxBytes;
-          const binaryFileError = () =>
-            new WorkspaceBinaryFileError({
-              workspaceRoot: input.cwd,
-              relativePath: input.relativePath,
-              resolvedPath: realTargetPath,
-            });
-          if (fileBytes.includes(0)) return yield* binaryFileError();
-          // Fatal decoding rejects invalid UTF-8, since U+FFFD contents would corrupt the file on save.
-          // Streaming decode drops a character the byte limit split, instead of rejecting it.
-          const contents = yield* Effect.try({
-            try: () =>
-              new TextDecoder("utf-8", { fatal: true }).decode(fileBytes, { stream: truncated }),
-            catch: binaryFileError,
-          });
-          return {
-            relativePath: target.relativePath,
-            contents,
-            byteLength: truncated ? stat.size : offset,
-            truncated,
-            ...(target.outsideRoot ? { readOnly: true } : {}),
-          };
+          return (yield* readHandle(input, target, realTargetPath, handle, maxBytes)).file;
         }),
       (handle) =>
         handle === null
@@ -566,21 +599,7 @@ export const make = Effect.gen(function* () {
                 }),
             }),
     );
-    return yield* inReadLane(read).pipe(
-      Effect.catchTags({
-        TimeoutError: (cause) =>
-          Effect.fail(
-            new WorkspaceFileSystemOperationError({
-              workspaceRoot: input.cwd,
-              relativePath: input.relativePath,
-              resolvedPath: realTargetPath,
-              operationPath: realTargetPath,
-              operation: "read",
-              cause,
-            }),
-          ),
-      }),
-    );
+    return yield* inFileReadLane(input, realTargetPath, read);
   });
 
   const readFile: WorkspaceFileSystem["Service"]["readFile"] = Effect.fn(
@@ -672,10 +691,115 @@ export const make = Effect.gen(function* () {
     return { relativePath: target.relativePath, realTargetPath };
   });
 
+  // The handle that read the text to compare also takes the write. Opening the path again would
+  // truncate whatever an agent renamed over it in between.
+  const replaceIfUnchanged = Effect.fn("WorkspaceFileSystem.replaceIfUnchanged")(function* (
+    input: ProjectWriteFileInput,
+    target: { readonly relativePath: string; readonly realTargetPath: string },
+    accepted: ReadonlyArray<string>,
+  ) {
+    const realTargetPath = target.realTargetPath;
+    const readInput = { ...input, allowMissing: true };
+    const readAs = { relativePath: target.relativePath, outsideRoot: false };
+    const changed = new WorkspaceFileChangedError({
+      workspaceRoot: input.cwd,
+      relativePath: input.relativePath,
+      resolvedPath: realTargetPath,
+    });
+    const writeFailed = (cause: unknown) =>
+      new WorkspaceFileSystemOperationError({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+        resolvedPath: realTargetPath,
+        operationPath: realTargetPath,
+        operation: "write-file",
+        cause,
+      });
+    const isExpected = (disk: ProjectReadFileResult) =>
+      disk.exists !== false &&
+      !disk.truncated &&
+      accepted.includes(fileContentRevision(disk.contents));
+
+    if (yield* isServerInternalPath(realTargetPath)) {
+      return yield* new WorkspacePaths.WorkspacePathOutsideRootError({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+      });
+    }
+    return yield* Effect.acquireUseRelease(
+      Effect.promise(() =>
+        NodeFSP.open(
+          realTargetPath,
+          // A symlink swapped in after the check is not followed, and a FIFO does not hang the save.
+          NodeFS.constants.O_RDWR |
+            (NodeFS.constants.O_NOFOLLOW ?? 0) |
+            (NodeFS.constants.O_NONBLOCK ?? 0),
+        ).catch((cause: NodeJS.ErrnoException) => cause),
+      ),
+      Effect.fnUntraced(function* (opened) {
+        if (opened instanceof Error) {
+          // A file that reads but does not open for writing is still compared, so that somebody
+          // else's change shows as one and not as a failed save.
+          const expected =
+            opened.code !== "ENOENT" &&
+            (yield* readTarget(
+              readInput,
+              { ...target, outsideRoot: false },
+              SAVE_COMPARE_MAX_BYTES,
+            ).pipe(
+              Effect.map(isExpected),
+              Effect.catchTags({ WorkspaceBinaryFileError: () => Effect.succeed(false) }),
+            ));
+          return yield* expected ? writeFailed(opened) : changed;
+        }
+        const disk = yield* inFileReadLane(
+          readInput,
+          realTargetPath,
+          readHandle(readInput, readAs, realTargetPath, opened, SAVE_COMPARE_MAX_BYTES),
+        ).pipe(Effect.catchTags({ WorkspaceBinaryFileError: () => Effect.succeed(null) }));
+        if (disk === null || !isExpected(disk.file)) return yield* changed;
+        // readFile decodes the BOM away, so an editor save would otherwise drop it from the file.
+        const keepsBom = disk.startsWithBom && !input.contents.startsWith(UTF8_BOM);
+        const bytes = Buffer.from(keepsBom ? UTF8_BOM + input.contents : input.contents);
+        yield* Effect.tryPromise({
+          try: async () => {
+            await opened.truncate(0);
+            for (let offset = 0; offset < bytes.length;) {
+              const { bytesWritten } = await opened.write(
+                bytes,
+                offset,
+                bytes.length - offset,
+                offset,
+              );
+              offset += bytesWritten;
+            }
+            await opened.close();
+          },
+          catch: writeFailed,
+          // An interrupted write goes on in the OS, so the lock is kept until it is done.
+        }).pipe(Effect.uninterruptible);
+      }),
+      // Closing waits for a read the OS never answers, so the save does not wait for the close.
+      (opened) =>
+        opened instanceof Error
+          ? Effect.void
+          : Effect.forkDetach(Effect.promise(() => opened.close().catch(() => undefined))),
+    );
+  });
+
   const writeTarget = Effect.fn("WorkspaceFileSystem.writeTarget")(function* (
     input: ProjectWriteFileInput,
     target: { readonly relativePath: string; readonly realTargetPath: string },
   ) {
+    if (input.ifRevisions !== undefined) {
+      // The text to write is fine too: another client, or a save whose answer got lost, wrote it.
+      yield* replaceIfUnchanged(input, target, [
+        ...input.ifRevisions,
+        fileContentRevision(input.contents),
+      ]);
+      return { relativePath: target.relativePath };
+    }
+
     const realTargetPath = target.realTargetPath;
     const replacesFile = yield* fileSystem
       .exists(realTargetPath)
@@ -686,31 +810,6 @@ export const make = Effect.gen(function* () {
       !input.contents.startsWith(UTF8_BOM) &&
       (yield* Effect.promise(() => startsWithUtf8Bom(realTargetPath)));
     const contents = keepsBom ? UTF8_BOM + input.contents : input.contents;
-
-    if (input.ifRevisions !== undefined) {
-      // The text to write is fine too: another client, or a save whose answer got lost, wrote it.
-      const accepted = [...input.ifRevisions, fileContentRevision(input.contents)];
-      const expected = yield* readTarget(
-        { ...input, allowMissing: true },
-        { ...target, outsideRoot: false },
-        SAVE_COMPARE_MAX_BYTES,
-      ).pipe(
-        Effect.map(
-          (disk: ProjectReadFileResult) =>
-            disk.exists !== false &&
-            !disk.truncated &&
-            accepted.includes(fileContentRevision(disk.contents)),
-        ),
-        Effect.catchTags({ WorkspaceBinaryFileError: () => Effect.succeed(false) }),
-      );
-      if (!expected) {
-        return yield* new WorkspaceFileChangedError({
-          workspaceRoot: input.cwd,
-          relativePath: input.relativePath,
-          resolvedPath: realTargetPath,
-        });
-      }
-    }
 
     yield* fileSystem.makeDirectory(path.dirname(realTargetPath), { recursive: true }).pipe(
       Effect.mapError(

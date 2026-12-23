@@ -1,3 +1,5 @@
+// oxlint-disable effecttsgo/node-builtin-import -- the tests patch the handles the service opens through node:fs/promises
+import type * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -46,6 +48,29 @@ const layerTest = WorkspaceFileSystem.layer.pipe(
   ),
   Layer.provideMerge(NodeServices.layer),
 );
+
+// The service opens files through node:fs/promises, whose ESM exports follow this object.
+const fsPromises: typeof NodeFSP = NodeModule.createRequire(import.meta.url)("node:fs/promises");
+
+/** Hands every file the service opens to `patch`. */
+const onFileHandle = (patch: (handle: NodeFSP.FileHandle) => void) => {
+  const { open } = fsPromises;
+  return Effect.acquireRelease(
+    Effect.sync(() => {
+      fsPromises.open = async (...args: Parameters<typeof open>) => {
+        const handle = await open(...args);
+        patch(handle);
+        return handle;
+      };
+      NodeModule.syncBuiltinESMExports();
+    }),
+    () =>
+      Effect.sync(() => {
+        fsPromises.open = open;
+        NodeModule.syncBuiltinESMExports();
+      }),
+  );
+};
 
 const makeTempDir = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -547,7 +572,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         yield* writeTextFile(cwd, "notes.md", "\uFEFFone\n");
         const read = yield* workspaceFileSystem.readFile({ cwd, relativePath: "notes.md" });
         yield* save("two\n", read.contents);
-        expect(yield* fileSystem.readFileString(file)).toBe("two\n");
+        expect(Buffer.from(yield* fileSystem.readFile(file)).toString()).toBe("\uFEFFtwo\n");
 
         yield* writeTextFile(cwd, "notes.md", "from an agent\n");
         const changed = yield* Effect.flip(save("three\n", "two\n"));
@@ -574,6 +599,17 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         yield* save(`${large}y`, large);
         expect(yield* fileSystem.readFileString(file)).toBe(`${large}y`);
 
+        // A file that can no longer be written still tells a conflict from a failed save.
+        if (HostProcess.Platform.defaultValue() !== "win32" && process.getuid?.() !== 0) {
+          yield* writeTextFile(cwd, "notes.md", "from an agent\n");
+          yield* fileSystem.chmod(file, 0o444);
+          const conflict = yield* Effect.flip(save("three\n", "two\n"));
+          expect(conflict._tag).toBe("WorkspaceFileChangedError");
+          const failed = yield* Effect.flip(save("three\n", "from an agent\n"));
+          expect(failed).toMatchObject({ operation: "write-file" });
+          yield* fileSystem.chmod(file, 0o644);
+        }
+
         // A deleted file reads as empty, which is not the same as an empty file.
         yield* fileSystem.remove(file);
         const deleted = yield* Effect.flip(save("three\n", ""));
@@ -598,33 +634,22 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
             ifRevisions: [fileContentRevision("one\n")],
           });
 
-        // The service writes through node:fs/promises, whose ESM exports follow this object.
-        const fsPromises: {
-          writeFile: (target: string, contents: string, ...rest: Array<never>) => Promise<void>;
-        } = NodeModule.createRequire(import.meta.url)("node:fs/promises");
-        const { writeFile } = fsPromises;
         const writes: string[] = [];
         const started = Promise.withResolvers<void>();
         const disk = Promise.withResolvers<void>();
-        yield* Effect.acquireRelease(
-          Effect.sync(() => {
-            fsPromises.writeFile = async (target, contents, ...rest) => {
-              writes.push(contents);
-              if (contents === "first\n") {
-                started.resolve();
-                await disk.promise;
-              }
-              await writeFile(target, contents, ...rest);
-            };
-            NodeModule.syncBuiltinESMExports();
-          }),
-          () =>
-            Effect.sync(() => {
-              disk.resolve();
-              fsPromises.writeFile = writeFile;
-              NodeModule.syncBuiltinESMExports();
-            }),
-        );
+        yield* Effect.addFinalizer(() => Effect.sync(() => disk.resolve()));
+        yield* onFileHandle((handle) => {
+          const write = handle.write.bind(handle);
+          handle.write = (async (bytes: Buffer, ...rest: Array<number>) => {
+            const contents = bytes.toString();
+            writes.push(contents);
+            if (contents === "first\n") {
+              started.resolve();
+              await disk.promise;
+            }
+            return write(bytes, ...rest);
+          }) as typeof handle.write;
+        });
 
         const first = yield* Effect.forkChild(save("notes.md", "first\n"));
         yield* Effect.promise(() => started.promise);
@@ -638,6 +663,42 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         disk.resolve();
         expect((yield* Fiber.join(next))._tag).toBe("WorkspaceFileChangedError");
         expect(yield* fileSystem.readFileString(path.join(cwd, "notes.md"))).toBe("first\n");
+      }),
+    );
+
+    it.effect("keeps a file that replaces the saved one while the save compares it", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const file = path.join(cwd, "notes.md");
+        yield* writeTextFile(cwd, "notes.md", "original\n");
+        yield* writeTextFile(cwd, "notes.md.tmp", "agent edit\n");
+
+        // An agent renames its file over the saved one as soon as the save has read it.
+        let replaced = false;
+        yield* onFileHandle((handle) => {
+          const read = handle.read.bind(handle);
+          handle.read = (async (buffer: Buffer, ...rest: Array<number>) => {
+            const result = await read(buffer, ...rest);
+            if (!replaced && buffer.toString() === "original\n") {
+              replaced = true;
+              await fsPromises.rename(`${file}.tmp`, file);
+            }
+            return result;
+          }) as typeof handle.read;
+        });
+
+        yield* workspaceFileSystem.writeFile({
+          cwd,
+          relativePath: "notes.md",
+          contents: "draft\n",
+          ifRevisions: [fileContentRevision("original\n")],
+        });
+
+        expect(replaced).toBe(true);
+        expect(yield* fileSystem.readFileString(file)).toBe("agent edit\n");
       }),
     );
 
