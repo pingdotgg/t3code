@@ -21,7 +21,7 @@ import {
   type SpeechTranscriptionOptions,
 } from "@t3tools/contracts/speech";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
-import { splitReadAloudSpans } from "@t3tools/shared/read-aloud";
+import { readAloudSentenceEnds, splitReadAloudSpans } from "@t3tools/shared/read-aloud";
 import {
   cloudSpeechLanguages,
   effectiveSpeechLanguage,
@@ -218,6 +218,52 @@ export type SpeechSynthesisPart =
 // gpt-4o-mini-tts accepts 2,000 tokens, which Chinese or Japanese reaches near 2,000 characters,
 // and OpenRouter's Seed Audio accepts 3,000 characters. Pieces stream back to back, so small is cheap.
 const CLOUD_SYNTHESIS_TEXT_LIMIT = 1000;
+// Words of raw audio are timed a piece at a time, once all of the piece has arrived, so a
+// provider that returns it is asked for a sentence or two at once, and for less at the start:
+// the first words are then highlighted about as they are spoken instead of sentences in.
+const CLOUD_TIMED_TEXT_LIMIT = 120;
+const CLOUD_TIMED_FIRST_TEXT_LIMIT = 60;
+// A shorter piece can finish playing before a provider that answers all at once returns the next.
+const CLOUD_TIMED_TEXT_MINIMUM = 40;
+// "Dr.", "U.S.", "e.g." or "etc." is more likely an abbreviation than the end of a sentence.
+const ABBREVIATION_END = /(?:^|[\s(])(?:\p{Lu}\p{L}{0,2}|etc|vs|cf)\.$|\.\p{L}{1,2}\.$/u;
+
+/**
+ * The pieces of `text` to request from a provider whose words are timed from its audio: whole
+ * sentences, so a sentence longer than the limit is one piece, and none that stops at what may
+ * be an abbreviation. `start` is each piece's offset in `text`.
+ */
+export function cloudTimedPieces(text: string) {
+  const pieces: Array<{ readonly start: number; readonly text: string }> = [];
+  for (const span of splitReadAloudSpans(text, CLOUD_SYNTHESIS_TEXT_LIMIT)) {
+    let from = 0;
+    let fit = 0;
+    const cut = (to: number) => {
+      const piece = span.text.slice(from, to);
+      pieces.push({
+        start: span.start + from + piece.length - piece.trimStart().length,
+        text: piece.trim(),
+      });
+      from = to;
+      fit = 0;
+    };
+    for (const end of readAloudSentenceEnds(span.text)) {
+      if (
+        end - from < CLOUD_TIMED_TEXT_MINIMUM ||
+        ABBREVIATION_END.test(span.text.slice(Math.max(end - 6, from), end))
+      )
+        continue;
+      const limit = pieces.length ? CLOUD_TIMED_TEXT_LIMIT : CLOUD_TIMED_FIRST_TEXT_LIMIT;
+      if (end - from > limit && fit) cut(fit);
+      if (end - from > limit) cut(end);
+      else fit = end;
+    }
+    // What is left goes with the last sentences that fit, unless that makes the piece too long.
+    if (fit && span.text.length - from > CLOUD_TIMED_TEXT_LIMIT) cut(fit);
+    if (span.text.slice(from).trim()) cut(span.text.length);
+  }
+  return pieces;
+}
 const XAI_SPEECH_RATE = 24_000;
 const SYNTHESIS_STALL_TIMEOUT = "30 seconds";
 
@@ -732,8 +778,11 @@ export const layer = Layer.effect(
     const stream = (provider: CloudSpeechSynthesisProvider, request: SpeechSynthesisRequest) =>
       Stream.suspend(() => {
         let elapsed = 0;
+        const backend: SynthesisBackend = synthesisBackends[provider];
         return Stream.fromIterable(
-          splitReadAloudSpans(request.text, CLOUD_SYNTHESIS_TEXT_LIMIT),
+          backend.pcmFormat
+            ? cloudTimedPieces(request.text)
+            : splitReadAloudSpans(request.text, CLOUD_SYNTHESIS_TEXT_LIMIT),
         ).pipe(
           // Some providers return audio only once a whole piece is spoken, so the next piece is
           // requested while this one plays.

@@ -276,11 +276,11 @@ const make = Effect.gen(function* () {
               // Without a timing model the word is never timed; play from the lead-in instead.
               if (!opened.session) yield* release(true);
             }
-            if (opened.session) yield* Stream.runForEach(opened.session.push(part), addWords);
+            if (opened.session) yield* addWords(yield* opened.session.push(part));
           }),
         ),
       );
-      if (opened.session && !job.failed) yield* Stream.runForEach(opened.session.finish, addWords);
+      if (opened.session && !job.failed) yield* addWords(yield* opened.session.finish);
       yield* release(true);
     }).pipe(
       Effect.ensuring(

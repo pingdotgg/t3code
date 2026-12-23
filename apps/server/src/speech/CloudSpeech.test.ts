@@ -245,6 +245,28 @@ it.effect("splits CJK replies into pieces of at most 1,000 characters", () =>
   }),
 );
 
+it("asks a provider whose words are timed from its audio for whole sentences, a few at once", () => {
+  const sentences = [
+    "Done.",
+    "The rewrite was reviewed by Dr. Smith before it was merged.",
+    "It now reads each file once and keeps a table of names.",
+    "The cache moved into its own module so that tests can replace it, which the old layout made very hard to do without touching the watcher.",
+    "Ok.",
+    "That is all.",
+  ];
+  const text = sentences.join(" ");
+  const pieces = CloudSpeech.cloudTimedPieces(text);
+  expect(pieces.map((piece) => piece.text)).toEqual([
+    // A short opening sentence is not sent alone, and "Dr." does not end a piece.
+    `${sentences[0]} ${sentences[1]}`,
+    sentences[2],
+    // A sentence longer than a piece stays whole.
+    sentences[3],
+    `${sentences[4]} ${sentences[5]}`,
+  ]);
+  expect(pieces.every((piece) => text.startsWith(piece.text, piece.start))).toBe(true);
+});
+
 it.effect("uploads to OpenRouter only for a listed exact model, as zero-retention JSON WAV", () =>
   Effect.gen(function* () {
     const upstream = vi.fn<typeof fetch>(async (input) =>

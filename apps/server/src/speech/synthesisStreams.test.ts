@@ -173,11 +173,11 @@ it.effect("times PCM-only audio with the aligner and ends timings once it has fi
     const session = vi.fn(() =>
       Effect.succeed({
         push: (part: SpeechAligner.AlignmentAudio) =>
-          Stream.sync(() => {
+          Effect.sync(() => {
             pushed.push(part);
             return [word(0)];
           }),
-        finish: Stream.fromEffect(Deferred.await(finishing).pipe(Effect.as([word(5)]))),
+        finish: Deferred.await(finishing).pipe(Effect.as([word(5)])),
       }),
     );
     yield* Effect.gen(function* () {
@@ -275,8 +275,10 @@ it.effect("reports the loudness of PCM audio on the MP3's clock, shifted with a 
         // "this" is timed at the start of the second frame, so a lead-in is cut there.
         const session = () =>
           Effect.succeed({
-            push: () => Stream.empty,
-            finish: Stream.make([{ start: 5, end: 9, startSeconds: 1152 / 44100, endSeconds: 1 }]),
+            push: () => Effect.succeed([]),
+            finish: Effect.succeed([
+              { start: 5, end: 9, startSeconds: 1152 / 44100, endSeconds: 1 },
+            ]),
           });
         return yield* Effect.gen(function* () {
           const streams = yield* SpeechSynthesisStreams.SpeechSynthesisStreams;
@@ -420,11 +422,10 @@ it.live.each(["xai", "openrouter"] as const)(
       return new Response(
         new ReadableStream<Uint8Array>({
           async start(controller) {
-            // Two seconds of 24 kHz PCM a sentence; only the reply's first has arrived so far.
-            for (let index = 0; index < count; index++) {
+            // Two seconds of 24 kHz PCM a sentence; the reply's last one is still being spoken.
+            for (let index = 0; index < (ends ? count - 1 : count); index++)
               controller.enqueue(new Uint8Array(2 * 24_000 * 2));
-              if (ends) await unfinished.promise;
-            }
+            if (ends) await unfinished.promise;
             controller.close();
           },
         }),
@@ -450,7 +451,6 @@ it.live.each(["xai", "openrouter"] as const)(
               word,
               startSeconds: index * each,
               endSeconds: (index + 1) * each,
-              confidence: 0,
             }));
           }),
       }),

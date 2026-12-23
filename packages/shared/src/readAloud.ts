@@ -676,6 +676,11 @@ export function readAloudText(markdown: string, skipCodeBlocks: boolean, words?:
   return readAloudSpeech(markdown, skipCodeBlocks, words).text;
 }
 
+/** The offsets just past each sentence of `text`, where its audio may be split. */
+export function readAloudSentenceEnds(text: string) {
+  return Array.from(text.matchAll(CHUNK_END), (match) => match.index + match[0].length);
+}
+
 /** Splits at sentence ends below `limit`; `start` is each piece's offset in `text`. */
 export function splitReadAloudSpans(text: string, limit = 3500) {
   const spans: Array<{ readonly start: number; readonly text: string }> = [];

@@ -15,10 +15,7 @@ const silence = (seconds: number) => new Int16Array(Math.round(seconds * RATE));
 
 const setup = (options: {
   readonly installed: boolean;
-  /** Each word's text, start and end, and its confidence when the aligner is not sure of it. */
-  readonly aligned?: ReadonlyArray<
-    ReadonlyArray<readonly [string, number, number, number?]> | Error
-  >;
+  readonly aligned?: ReadonlyArray<ReadonlyArray<readonly [string, number, number]> | Error>;
 }) => {
   const responses = [...(options.aligned ?? [])];
   const align = vi.fn(
@@ -27,12 +24,7 @@ const setup = (options: {
         const response = responses.shift() ?? [];
         if (response instanceof Error) return Effect.die(response);
         return Effect.succeed(
-          response.map(([word, startSeconds, endSeconds, confidence = 0]) => ({
-            word,
-            startSeconds,
-            endSeconds,
-            confidence,
-          })),
+          response.map(([word, startSeconds, endSeconds]) => ({ word, startSeconds, endSeconds })),
         );
       }),
   );
@@ -59,9 +51,6 @@ const setup = (options: {
   );
   return { align, layer };
 };
-
-const collect = (batches: SpeechAligner.AlignmentSession["finish"]) =>
-  Stream.runCollect(batches).pipe(Effect.map((all) => all.flat()));
 
 const spoken = (text: string, words: ReadonlyArray<{ start: number; end: number }>) =>
   words.map((word) => text.slice(word.start, word.end));
@@ -97,22 +86,18 @@ it.effect("aligns each stretch once its audio is complete and spreads what it ca
     const first = { start: 0, end: 20 };
     const second = { start: 21, end: 30 };
     expect(
-      yield* collect(session.push({ pcm: silence(0.5), rate: RATE, startSeconds: 0, span: first })),
+      yield* session.push({ pcm: silence(1), rate: RATE, startSeconds: 0, span: first }),
     ).toEqual([]);
     expect(
-      yield* collect(
-        session.push({ pcm: silence(0.9), rate: RATE, startSeconds: 0.5, span: first }),
-      ),
+      yield* session.push({ pcm: silence(1.5), rate: RATE, startSeconds: 1, span: first }),
     ).toEqual([]);
     // The second stretch's audio arriving completes the first.
-    const words = yield* collect(
-      session.push({
-        pcm: silence(2),
-        rate: RATE,
-        startSeconds: 3,
-        span: second,
-      }),
-    );
+    const words = yield* session.push({
+      pcm: silence(2),
+      rate: RATE,
+      startSeconds: 3,
+      span: second,
+    });
     expect(fake.align).toHaveBeenCalledTimes(1);
     const request = fake.align.mock.calls[0]![0];
     expect(request.text).toBe("alpha beta gamma");
@@ -121,7 +106,7 @@ it.effect("aligns each stretch once its audio is complete and spreads what it ca
       text_normalization: "pre_romanized",
       star_frequency: "segment",
     });
-    expect(request.audio.samples.length).toBe(1.4 * RATE);
+    expect(request.audio.samples.length).toBe(2.5 * RATE);
     expect(spoken(text, words)).toEqual(["Alpha", "beta", "25", "gamma."]);
     expect(words[0]!.startSeconds).toBeCloseTo(ENCODER_DELAY + 0.3, 6);
     expect(words[3]!.startSeconds).toBeCloseTo(ENCODER_DELAY + 1.6, 6);
@@ -129,50 +114,11 @@ it.effect("aligns each stretch once its audio is complete and spreads what it ca
     expect(words[2]!.startSeconds).toBeCloseTo(ENCODER_DELAY + 1, 6);
     expect(words[2]!.endSeconds).toBeCloseTo(ENCODER_DELAY + 1.6, 6);
 
-    const rest = yield* collect(session.finish);
+    const rest = yield* session.finish;
     expect(fake.align.mock.calls[1]![0].text).toBe("delta");
     expect(spoken(text, rest)).toEqual(["設定", "delta."]);
     expect(rest[0]!.startSeconds).toBeCloseTo(3 + ENCODER_DELAY, 6);
     expect(rest[1]!.startSeconds).toBeCloseTo(3 + ENCODER_DELAY + 0.9, 6);
-  }).pipe(Effect.provide(fake.layer));
-});
-
-it.effect("times a stretch's first words while its audio is still arriving", () => {
-  const heard = (count: number, unsure: ReadonlyArray<number> = []) =>
-    Array.from(
-      { length: count },
-      (_, index) =>
-        ["word", index * 0.3, index * 0.3 + 0.2, unsure.includes(index) ? -4 : 0] as const,
-    );
-  const fake = setup({ installed: true, aligned: [heard(6), heard(15, [1, 2]), heard(17)] });
-  return Effect.gen(function* () {
-    const aligner = yield* SpeechAligner.SpeechAligner;
-    const text = Array.from({ length: 20 }, () => "word").join(" ");
-    const span = { start: 0, end: text.length };
-    const session = (yield* aligner.session(text, "en"))!;
-    // Two seconds of audio are given six words; those ending in its last second are left.
-    const first = yield* collect(
-      session.push({ pcm: silence(2), rate: RATE, startSeconds: 0, span }),
-    );
-    expect(fake.align.mock.calls[0]![0].text.split(" ")).toHaveLength(6);
-    expect(fake.align.mock.calls[0]![0].audio.samples.length).toBe(2 * RATE);
-    expect(first.map((word) => word.start)).toEqual([0, 5, 10]);
-    expect(first[2]!.endSeconds).toBeCloseTo(ENCODER_DELAY + 0.8, 6);
-
-    // Words the aligner is unsure of, and the one before them, wait for more audio.
-    expect(
-      yield* collect(session.push({ pcm: silence(3), rate: RATE, startSeconds: 2, span })),
-    ).toEqual([]);
-    expect(fake.align.mock.calls[1]![0].audio.samples.length).toBe(4.2 * RATE);
-
-    // The stretch's end times the rest from the audio after the last word kept.
-    const rest = yield* collect(session.finish);
-    expect(fake.align.mock.calls[2]![0].text.split(" ")).toHaveLength(17);
-    expect(fake.align.mock.calls[2]![0].audio.samples.length).toBe(4.2 * RATE);
-    expect(rest.map((word) => word.start)).toEqual(
-      Array.from({ length: 17 }, (_, index) => 15 + index * 5),
-    );
-    expect(rest[1]!.startSeconds).toBeCloseTo(ENCODER_DELAY + 0.8 + 0.3, 6);
   }).pipe(Effect.provide(fake.layer));
 });
 
@@ -185,26 +131,22 @@ it.effect("estimates a stretch's words when alignment fails", () => {
     const aligner = yield* SpeechAligner.SpeechAligner;
     const text = "Alpha.\nBeta.";
     const session = (yield* aligner.session(text, "auto"))!;
-    yield* collect(
-      session.push({
-        pcm: silence(2),
-        rate: RATE,
-        startSeconds: 0,
-        span: { start: 0, end: 6 },
-      }),
-    );
-    const estimated = yield* collect(
-      session.push({
-        pcm: silence(1),
-        rate: RATE,
-        startSeconds: 2,
-        span: { start: 7, end: 12 },
-      }),
-    );
+    yield* session.push({
+      pcm: silence(2),
+      rate: RATE,
+      startSeconds: 0,
+      span: { start: 0, end: 6 },
+    });
+    const estimated = yield* session.push({
+      pcm: silence(1),
+      rate: RATE,
+      startSeconds: 2,
+      span: { start: 7, end: 12 },
+    });
     expect(spoken(text, estimated)).toEqual(["Alpha."]);
     expect(estimated[0]!.startSeconds).toBeCloseTo(ENCODER_DELAY, 6);
     expect(estimated[0]!.endSeconds).toBeCloseTo(ENCODER_DELAY + 2, 6);
-    const timed = yield* collect(session.finish);
+    const timed = yield* session.finish;
     expect(timed[0]!.startSeconds).toBeCloseTo(2 + ENCODER_DELAY + 0.2, 6);
   }).pipe(Effect.provide(fake.layer));
 });
@@ -225,16 +167,14 @@ it.effect("keeps CJK sentence spans split without whitespace", () => {
     const text = "こんにちは。元気ですか？";
     const [first, second] = speechSentenceSpans(text);
     const session = (yield* aligner.session(text, "ja"))!;
-    yield* collect(session.push({ pcm: silence(1), rate: RATE, startSeconds: 0, span: first! }));
-    const firstWords = yield* collect(
-      session.push({
-        pcm: silence(1),
-        rate: RATE,
-        startSeconds: 1,
-        span: second!,
-      }),
-    );
-    const secondWords = yield* collect(session.finish);
+    yield* session.push({ pcm: silence(1), rate: RATE, startSeconds: 0, span: first! });
+    const firstWords = yield* session.push({
+      pcm: silence(1),
+      rate: RATE,
+      startSeconds: 1,
+      span: second!,
+    });
+    const secondWords = yield* session.finish;
     expect(spoken(text, firstWords)).toEqual(["こんにちは。"]);
     expect(spoken(text, secondWords)).toEqual(["元気ですか？"]);
     expect(fake.align).not.toHaveBeenCalled();
