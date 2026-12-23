@@ -2,6 +2,7 @@
 
 import type { WrappedReport } from "@t3tools/shared/wrappedReport";
 import { part, plural, T, useGT, useLocale } from "gt-react";
+import { ChevronLeftIcon, ChevronRightIcon, PauseIcon, PlayIcon, RotateCwIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -33,7 +34,6 @@ import {
   clamp,
   cssVars,
   finaleLayout,
-  Icon,
   metrics,
   prefersReducedMotion,
   type ShareCardImage,
@@ -272,7 +272,7 @@ export function WrappedStory({
                 size="touch"
                 onClick={() => (at.index === 0 ? close() : step(-1))}
               >
-                <Icon d="m14.5 5-7 7 7 7" />
+                <ChevronLeftIcon />
                 <T>Back</T>
               </Button>
               {at.index === last ? null : (
@@ -285,19 +285,19 @@ export function WrappedStory({
                       onAnimationEnd={() => step(1)}
                     />
                   </span>
-                  <Icon d={paused ? "M8 5.5v13l10.5-6.5Z" : "M9 5.5v13M15 5.5v13"} />
+                  {paused ? <PlayIcon /> : <PauseIcon />}
                   {paused ? gt`Play` : gt`Pause`}
                 </Button>
               )}
               {at.index === last ? (
                 <Button variant="secondary" size="touch" onClick={toggle}>
                   <T>Replay</T>
-                  <Icon d="M19.5 12a7.5 7.5 0 1 1-2.4-5.5M19.5 4.5v4.6h-4.6" />
+                  <RotateCwIcon />
                 </Button>
               ) : (
                 <Button variant="secondary" size="touch" onClick={() => step(1)}>
                   <T>Next</T>
-                  <Icon d="m9.5 5 7 7-7 7" />
+                  <ChevronRightIcon />
                 </Button>
               )}
             </div>

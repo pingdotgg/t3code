@@ -1938,8 +1938,8 @@ export function OutroSlide({ report, vp }: SlideProps) {
   // On a phone the four digits stack in two rows, so they fill the height as well.
   const rows = portrait ? [0, 2] : [0];
   const size = portrait
-    ? Math.min((w - m * 2) * 0.82, h * 0.3)
-    : Math.min((w - m * 2) * 0.405, h * 0.62);
+    ? Math.min((w - m * 2) * 0.88, h * 0.325)
+    : Math.min((w - m * 2) * 0.436, h * 0.7);
   return (
     <Slide vp={vp} loud title={<T>See you next year.</T>} line={<T>Your card is next.</T>}>
       <div
@@ -1956,7 +1956,8 @@ export function OutroSlide({ report, vp }: SlideProps) {
           fontWeight: 700,
           lineHeight: 0.8,
           fontVariantNumeric: "tabular-nums",
-          marginLeft: "-0.05em",
+          // The empty side of the first "2", so its ink starts on the margin like the words above.
+          marginLeft: "-0.062em",
         }}
       >
         {rows.map((row) => (

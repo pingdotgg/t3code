@@ -1,6 +1,7 @@
 /* oxlint-disable shadcn/no-unknown-classes -- the story's own stylesheet is in styles.ts */
 
 import { T, useGT } from "gt-react";
+import { ChevronLeftIcon, CopyIcon, DownloadIcon, RotateCwIcon, ShareIcon } from "lucide-react";
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 
 import { isElectron } from "~/env";
@@ -216,22 +217,6 @@ export function prefersReducedMotion(): boolean {
   );
 }
 
-export function Icon({ d: path }: { readonly d: string }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path
-        d={path}
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
-const SAVE_ICON = "M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14";
-
 /** Hands the card to the app around a web view, where a page cannot download a file. */
 export type ShareCardImage = (png: Blob, filename: string) => Promise<void>;
 
@@ -381,19 +366,13 @@ export function CardStage({
       aria-label={saveImage ? gt`Save image` : gt`Copy Image`}
       onClick={() => void copyImage()}
     >
-      <Icon
-        d={
-          saveImage
-            ? SAVE_ICON
-            : "M10.5 8h7a2.5 2.5 0 0 1 2.5 2.5v7a2.5 2.5 0 0 1-2.5 2.5h-7A2.5 2.5 0 0 1 8 17.5v-7A2.5 2.5 0 0 1 10.5 8ZM16 8V6.5A2.5 2.5 0 0 0 13.5 4h-7A2.5 2.5 0 0 0 4 6.5v7A2.5 2.5 0 0 0 6.5 16H8"
-        }
-      />
+      {saveImage ? <DownloadIcon /> : <CopyIcon />}
       {said("copy", copyLabel)}
     </Button>
   );
   const saveButton = (
     <Button variant="secondary" size={size} aria-label={saveLabel} onClick={() => void save()}>
-      <Icon d={shareImage ? "M12 15V4m0 0L7.5 8.5M12 4l4.5 4.5M5 20h14" : SAVE_ICON} />
+      {shareImage ? <ShareIcon /> : <DownloadIcon />}
       {said("save", saveLabel)}
     </Button>
   );
@@ -431,13 +410,13 @@ export function CardStage({
             {saveButton}
           </div>
           <Button variant="secondary" size={size} aria-label={gt`Previous`} onClick={onBack}>
-            <Icon d="m14.5 5-7 7 7 7" />
+            <ChevronLeftIcon />
             {iconsOnly ? null : <T>Back</T>}
           </Button>
           {frames}
           <Button variant="secondary" size={size} aria-label={gt`Replay`} onClick={onReplay}>
             {iconsOnly ? null : <T>Replay</T>}
-            <Icon d="M19.5 12a7.5 7.5 0 1 1-2.4-5.5M19.5 4.5v4.6h-4.6" />
+            <RotateCwIcon />
           </Button>
         </div>
       )}
