@@ -1430,6 +1430,70 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     return { threadId, key, watch, snapshotSyncedAt };
   });
 
+  it.effect("wakes for passed checks once a failed check read recovers", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const { threadId, key } = yield* createWatchedThread("failed-check-read");
+      const projectId = ProjectId.make(`${threadId}-project`);
+      const unavailable = {
+        name: "Workflow approval status",
+        status: "action-required",
+        description: null,
+        url: null,
+        placeholder: true,
+        retryable: true,
+      } as const;
+      let status: "pending" | "success" = "pending";
+      let failing = false;
+      const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            layerWatchSource({
+              detail: () =>
+                Effect.sync(() => ({
+                  ...watchedPullRequestDetail({
+                    projectId,
+                    number: key.number,
+                    at: "2026-10-02T12:00:00.000Z",
+                  }),
+                  checks: [
+                    { name: "ci", status, description: null, url: null },
+                    ...(failing ? [unavailable] : []),
+                  ],
+                })),
+              // The host's fingerprint does not show that the check read failed or recovered.
+              watchFingerprint: () => Effect.sync(() => ({ status, remarks: "" })),
+            }),
+          ),
+        ),
+      );
+      const sweep = Effect.gen(function* () {
+        yield* TestClock.adjust("2 minutes");
+        yield* reactor.sweep;
+        yield* worker.drain();
+      });
+      const summaries = Effect.map(
+        orchestrator.getThreadRecords(threadId, ["messages"]),
+        ({ messages }) => messages.flatMap((message) => message.notification?.summary ?? []),
+      );
+
+      yield* sweep;
+      status = "success";
+      failing = true;
+      yield* sweep;
+      yield* sweep;
+      assert.deepEqual(yield* summaries, []);
+
+      failing = false;
+      yield* sweep;
+      yield* sweep;
+      assert.deepEqual(yield* summaries, ["#7: checks passed"]);
+    }),
+  );
+
   it.effect("holds a wake queued before a push until the watch reads the new head", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

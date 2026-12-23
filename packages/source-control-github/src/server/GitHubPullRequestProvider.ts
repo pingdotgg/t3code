@@ -156,6 +156,11 @@ function gitHubProviderFailure(
   }
 }
 
+/** GitHub was unreachable or failed on its side, so the same request can succeed later. */
+const isTransientFailure = (error: GitHubPullRequestApi.GitHubPullRequestApiError): boolean =>
+  error._tag === "GitHubApiRequestError" ||
+  (error._tag === "GitHubApiResponseError" && error.status >= 500);
+
 function withAvatar(
   actor: PullRequestActor | null,
   avatarsByLogin: ReadonlyMap<string, string>,
@@ -175,7 +180,7 @@ const workflowRunIdOf = (url: string | null) =>
 function withWorkflowApprovals(
   checks: ReadonlyArray<PullRequestCheck>,
   runs: ReadonlyArray<GitHubWorkflowRunApproval>,
-  unavailable: boolean,
+  unavailable: { readonly retryable: boolean } | null,
 ): ReadonlyArray<PullRequestCheck> {
   const representedRunIds = new Set<number>();
   for (const check of checks) {
@@ -202,6 +207,7 @@ function withWorkflowApprovals(
             description: "GitHub could not determine whether workflows are awaiting approval.",
             url: null,
             placeholder: true,
+            ...(unavailable.retryable && { retryable: true }),
           },
         ]
       : []),
@@ -376,12 +382,12 @@ export const make = Effect.gen(function* () {
         (pullRequest.state !== "open"
           ? Effect.succeed({
               runs: [] as ReadonlyArray<GitHubWorkflowRunApproval>,
-              unavailable: false,
+              unavailable: null,
             })
           : pullRequest.headSha == null || pullRequest.headRepositoryOwner == null
             ? Effect.succeed({
                 runs: [] as ReadonlyArray<GitHubWorkflowRunApproval>,
-                unavailable: true,
+                unavailable: { retryable: false },
               })
             : cli
                 .listWorkflowRunsRequiringApproval({
@@ -399,9 +405,9 @@ export const make = Effect.gen(function* () {
                         ? Effect.fail(error)
                         : Effect.succeed({
                             runs: [] as ReadonlyArray<GitHubWorkflowRunApproval>,
-                            unavailable: true,
+                            unavailable: { retryable: isTransientFailure(error) },
                           }),
-                    onSuccess: (runs) => Effect.succeed({ runs, unavailable: false }),
+                    onSuccess: (runs) => Effect.succeed({ runs, unavailable: null }),
                   }),
                 )
         ).pipe(

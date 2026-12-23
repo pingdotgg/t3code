@@ -20,6 +20,7 @@ import * as GitHubQuota from "./GitHubQuota.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
+import * as GitHubPullRequestProvider from "./GitHubPullRequestProvider.ts";
 import { KnownWorkflowRuns, makeChecksRevalidator } from "./gitHubConditionalChecks.ts";
 import * as GitHubAppAccess from "./GitHubAppAccess.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
@@ -2889,6 +2890,38 @@ layer("GitHubPullRequestApi.layer", (it) => {
         assert.strictEqual(detailReads, 2);
         expect(restCallsTo("/approve")).toEqual([]);
       }),
+  );
+
+  it.effect("marks a workflow approval read that GitHub failed as retryable", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockImplementation((call) =>
+        call.kind === "rest"
+          ? Effect.fail(
+              new GitHubRequestPolicy.GitHubApiResponseError({
+                host: "github.com",
+                operation: call.operation,
+                status: 502,
+              }),
+            )
+          : Effect.succeed(output(encodeJson(workflowApprovalDetail()))),
+      );
+      const provider = yield* GitHubPullRequestProvider.make;
+
+      const detail = yield* provider.getChangeRequest({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        number: 7,
+      });
+
+      expect(detail.checks).toContainEqual(
+        expect.objectContaining({
+          name: "Workflow approval status",
+          placeholder: true,
+          retryable: true,
+        }),
+      );
+    }),
   );
 
   it.effect("refuses a waiting workflow on an ambiguous fork head", () =>
