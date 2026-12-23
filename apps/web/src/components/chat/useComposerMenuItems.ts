@@ -64,8 +64,10 @@ const COMPOSER_PULL_REQUEST_LIST_LIMIT = 99;
 const COMPOSER_PULL_REQUEST_RESULT_LIMIT = 12;
 // React Compiler will not cache `items` around inline gt`` calls, which re-rendered every row per keypress.
 const MODEL_COMMAND_DESCRIPTION = msg("Switch response model for this thread");
+const SECRET_COMMAND_DESCRIPTION = msg("Add a key or password, kept out of chat");
 const SIDE_COMMAND_DESCRIPTION = msg("Ask a side question in a new side chat");
 const BTW_COMMAND_DESCRIPTION = msg("Same as /side");
+const FORK_COMMAND_DESCRIPTION = msg("Fork from the last response");
 const CLEAR_COMMAND_DESCRIPTION = msg("Start a fresh session; earlier messages stay visible");
 const EMPTY_PULL_REQUEST_LIST_TARGETS: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>> =
   [];
@@ -83,6 +85,8 @@ export function useComposerMenuItems({
   sideChatAvailable,
   sideChatDisabledReason,
   freshSessionAvailable,
+  forkAvailable,
+  secretAvailable,
   compactSlashCommandAvailable,
   slashCommandAtPromptStart,
   selectedProvider,
@@ -104,6 +108,8 @@ export function useComposerMenuItems({
   readonly sideChatAvailable: boolean;
   readonly sideChatDisabledReason: string | null;
   readonly freshSessionAvailable: boolean;
+  readonly forkAvailable: boolean;
+  readonly secretAvailable: boolean;
   readonly compactSlashCommandAvailable: boolean;
   readonly slashCommandAtPromptStart: boolean;
   readonly selectedProvider: ProviderDriverKind;
@@ -284,6 +290,17 @@ export function useComposerMenuItems({
           label: "/model",
           description: messages(MODEL_COMMAND_DESCRIPTION),
         },
+        ...(secretAvailable
+          ? ([
+              {
+                id: "slash:secret",
+                type: "slash-command",
+                command: "secret",
+                label: "/secret",
+                description: messages(SECRET_COMMAND_DESCRIPTION),
+              },
+            ] as const)
+          : []),
         ...(sideChatAvailable
           ? ([
               {
@@ -299,6 +316,17 @@ export function useComposerMenuItems({
                 command: "btw",
                 label: "/btw",
                 description: sideChatDisabledReason ?? messages(BTW_COMMAND_DESCRIPTION),
+              },
+            ] as const)
+          : []),
+        ...(forkAvailable
+          ? ([
+              {
+                id: "slash:fork",
+                type: "slash-command",
+                command: "fork",
+                label: "/fork",
+                description: messages(FORK_COMMAND_DESCRIPTION),
               },
             ] as const)
           : []),
@@ -347,6 +375,7 @@ export function useComposerMenuItems({
       const visibleProviderSlashCommandItems = providerSlashCommandItems.filter(
         (item) =>
           (item.command.name !== "compact" || compactSlashCommandAvailable) &&
+          item.command.name !== "fork" &&
           (item.command.name !== "clear" || !freshSessionAvailable),
       );
       const slashCommandItems = slashCommandItemsForPromptPosition(

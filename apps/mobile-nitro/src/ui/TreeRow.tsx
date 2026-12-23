@@ -225,10 +225,31 @@ export function TreeRow(props: TreeRowProps) {
 }
 
 /** apps/mobile's ListSection body: the grouped card a tree's rows sit in. */
-export function TreeCard(props: { readonly children: ReactNode }) {
+export function TreeCard(props: {
+  readonly children: ReactNode;
+  /** The card runs on from the list cell above, or into the one below, so that edge is square. */
+  readonly joinsAbove?: boolean;
+  readonly joinsBelow?: boolean;
+}) {
   const theme = useTheme();
+  const joinsAbove = props.joinsAbove === true;
+  const joinsBelow = props.joinsBelow === true;
   return (
-    <View layout={CARD_LAYOUT} style={{ background: theme.groupedCard, cornerRadius: 24 }}>
+    <View
+      layout={CARD_LAYOUT}
+      style={{
+        background: theme.groupedCard,
+        cornerRadius: joinsAbove && joinsBelow ? 0 : 24,
+        ...(joinsAbove || joinsBelow
+          ? {
+              maskedCorners: [
+                ...(joinsAbove ? [] : (["topLeft", "topRight"] as const)),
+                ...(joinsBelow ? [] : (["bottomLeft", "bottomRight"] as const)),
+              ],
+            }
+          : {}),
+      }}
+    >
       {props.children}
     </View>
   );
