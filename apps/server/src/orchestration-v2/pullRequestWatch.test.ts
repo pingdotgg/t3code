@@ -728,6 +728,12 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(held.next, done, noRemarks).changes, []);
     const rerun = evaluatePullRequestWatch(held.next, at("success", "pending"), noRemarks);
     assert.deepEqual(evaluatePullRequestWatch(rerun.next, done, noRemarks).changes, []);
+    // Queued approval notices are combined, so a second hold must not name the first one again.
+    const audit = { ...gate, name: "vault-audit", description: "Comment /vault-audit to start" };
+    const both = detail({ checks: [...done.checks, audit] });
+    assert.deepEqual(evaluatePullRequestWatch(held.next, both, noRemarks).changes, [
+      { kind: "checks-awaiting-approval", checks: [audit] },
+    ]);
 
     const applying = evaluatePullRequestWatch(
       held.next,
