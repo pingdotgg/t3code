@@ -37,6 +37,7 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
+  TurnItemId,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
@@ -2958,6 +2959,196 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           );
         }),
       ),
+  );
+
+  it.effect.each([
+    { name: "runs on the fallback", fallbackUsed: 10, expected: "claude-sonnet-5-6" },
+    {
+      name: "keeps its model when the fallback is out too",
+      fallbackUsed: 100,
+      expected: "gpt-5.4",
+    },
+  ])("a delegate whose model is out of usage $name", ({ fallbackUsed, expected }) =>
+    Effect.gen(function* () {
+      const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
+      const dispatched = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
+      const task = makeSubagent({
+        id: taskId,
+        threadId: parentThreadId,
+        runId: parentRunId,
+        parentNodeId,
+        childThreadId,
+        model: expected,
+        status: "running",
+      });
+      let delegated = false;
+      const withUsage = (provider: ServerProvider, usedPercent: number): ServerProvider => ({
+        ...provider,
+        usageLimits: {
+          checkedAt: "2026-09-13T00:00:00.000Z",
+          windows: [
+            {
+              id: "five_hour",
+              kind: "session",
+              label: "Session",
+              usedPercent,
+              resetsAt: "2026-09-13T05:00:00.000Z",
+            },
+          ],
+        },
+      });
+
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const result = yield* service.delegateTask(scope, {
+          task: "Summarize the diff.",
+          target: { providerInstanceId: codexInstanceId, model: "gpt-5.4" },
+          clientRequestId: "delegate-usage-fallback",
+        });
+        const [command] = yield* Ref.get(dispatched);
+        assert.equal(command?.type, "delegated_task.request");
+        if (command?.type !== "delegated_task.request") return;
+        assert.equal(command.modelSelection.model, expected);
+        if (expected === "gpt-5.4") assert.notProperty(result, "modelFallback");
+        else assert.match(result.modelFallback ?? "", /gpt-5\.4 .*claude-sonnet-5-6/);
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorMcp({
+            settings: {
+              fallbackModelSelection: { instanceId: claudeInstanceId, model: "claude-sonnet-5-6" },
+            },
+            providers: [
+              withUsage(
+                providerSnapshot({
+                  instanceId: codexInstanceId,
+                  driver: ProviderDriverKind.make("codex"),
+                  model: "gpt-5.4",
+                }),
+                100,
+              ),
+              withUsage(
+                providerSnapshot({
+                  instanceId: claudeInstanceId,
+                  driver: ProviderDriverKind.make("claudeAgent"),
+                  model: "claude-sonnet-5-6",
+                }),
+                fallbackUsed,
+              ),
+            ],
+            adapterInstanceIds: [codexInstanceId, claudeInstanceId],
+            wrapThreads: (real) =>
+              ThreadManagementService.ThreadManagementService.of({
+                ...real,
+                hasReceipt: () => Effect.succeed(false),
+                getThreadRecords: (threadId) =>
+                  Effect.succeed(
+                    threadId === parentThreadId
+                      ? parentProjection(delegated ? [task] : [])
+                      : childProjection,
+                  ),
+                dispatch: (command) =>
+                  Ref.update(dispatched, (commands) => [...commands, command]).pipe(
+                    Effect.andThen(
+                      Effect.sync(() => {
+                        delegated = true;
+                      }),
+                    ),
+                    Effect.as({ sequence: 1, storedEvents: [subagentUpdatedEvent(1, task)] }),
+                  ),
+              }),
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect.each([
+    { usedTokens: 80_000, compacted: false, warns: false },
+    { usedTokens: 150_000, compacted: false, warns: true },
+    { usedTokens: 150_000, compacted: true, warns: false },
+  ])(
+    "a finished delegate at $usedTokens of 200k tokens (compacted since: $compacted) warns: $warns",
+    ({ usedTokens, compacted, warns }) =>
+      Effect.gen(function* () {
+        const providerThreadId = ProviderThreadId.make("provider-thread:mcp-context");
+        const task = makeSubagent({
+          id: taskId,
+          threadId: parentThreadId,
+          childThreadId,
+          model: "gpt-5.4",
+          status: "completed",
+          result: "done",
+        });
+        const providerThread: OrchestrationV2ThreadProjection["providerThreads"][number] = {
+          id: providerThreadId,
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: codexInstanceId,
+          providerSessionId: null,
+          appThreadId: childThreadId,
+          ownerNodeId: null,
+          nativeThreadRef: null,
+          nativeConversationHeadRef: null,
+          status: "idle",
+          firstRunOrdinal: 1,
+          lastRunOrdinal: 1,
+          handoffIds: [],
+          forkedFrom: null,
+          contextUsage: { usedTokens, maxTokens: 200_000 },
+          createdAt: EPOCH,
+          updatedAt: EPOCH,
+        };
+        const compactedAt = DateTime.add(EPOCH, { minutes: 1 });
+        const child = makeThreadProjection(childThreadId, {
+          thread: { title: "Child", activeProviderThreadId: providerThreadId },
+          runs: [
+            makeRun({
+              id: RunId.make("run:mcp-context"),
+              threadId: childThreadId,
+              status: "completed",
+            }),
+          ],
+          providerThreads: [providerThread],
+          turnItems: compacted
+            ? [
+                {
+                  id: TurnItemId.make("turn-item:mcp-context-compaction"),
+                  threadId: childThreadId,
+                  runId: null,
+                  nodeId: null,
+                  providerThreadId,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 1,
+                  status: "completed",
+                  title: null,
+                  startedAt: EPOCH,
+                  completedAt: compactedAt,
+                  updatedAt: compactedAt,
+                  type: "compaction",
+                  driver: ProviderDriverKind.make("codex"),
+                },
+              ]
+            : [],
+        });
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+          Effect.provide(
+            layerOrchestratorMcp({
+              wrapThreads: (real) =>
+                ThreadManagementService.ThreadManagementService.of({
+                  ...real,
+                  getThreadRecords: (threadId) =>
+                    Effect.succeed(threadId === parentThreadId ? parentProjection([task]) : child),
+                  dispatch: () => Effect.succeed(emptyDispatchResult),
+                }),
+            }),
+          ),
+        );
+        const result = yield* service.taskStatus(scope, taskId);
+        assert.equal(result.status, "completed");
+        if (warns) assert.include(result.contextWarning ?? "", "150k of 200k tokens");
+        else assert.notProperty(result, "contextWarning");
+      }),
   );
 
   it.effect("driver-only delegation skips an instance the project turned off", () =>

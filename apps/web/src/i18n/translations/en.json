@@ -8685,7 +8685,7 @@
   "7e8a1d4610743a59": "Reset default workspace to default",
   "8a0d63098b57730b": "Default workspace",
   "8c7ad7f810c97e18": "Unavailable",
-  "8ee7d7ae0ae8d019": "Used for new threads when the default model's provider is out of usage.",
+  "6a9c406ae956f502": "Used for new threads and delegated subagents when their model's provider is out of usage.",
   "63e5ae80405f2664": "Reset fallback model to default",
   "c190142bc3ddfe92": "Fallback model",
   "367731ba52fe87d8": "None",
