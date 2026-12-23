@@ -44,6 +44,7 @@ describe("ReadOnlySourcePreview", () => {
     const firstRow = () => root.querySelector("[data-line]");
     await vi.waitFor(() => expect(firstRow()?.textContent).toContain("needle"));
 
+    // Wrapping a very long line, or painting all its matches, freezes the window.
     expect(firstRow()!.getBoundingClientRect().height).toBeLessThan(100);
     await userEvent.click(firstRow()!);
     await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
@@ -62,8 +63,8 @@ describe("ReadOnlySourcePreview", () => {
         "findme",
       ]),
     );
-
     expect(CSS.highlights.get("diffs-search-match")?.size).toBe(0);
+
     // Mod+A inside the Find input keeps native input selection instead of selecting the file.
     await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
     expect(findInput!.selectionStart).toBe(0);
