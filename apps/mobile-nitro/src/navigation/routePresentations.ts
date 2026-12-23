@@ -56,7 +56,7 @@ const presentations: Partial<Record<keyof TabStackRoutes | keyof SettingsRoutes,
   McpServer: { presentation: "formSheet", sheetDetents: [1] },
   ProviderSecret: sheet(0.75),
   ProviderVariable: sheet(0.75),
-  ClaudeAccount: sheet(0.6),
+  AddProvider: { presentation: "formSheet", sheetDetents: [1] },
   Legal: modal,
 };
 
