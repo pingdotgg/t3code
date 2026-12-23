@@ -1,4 +1,5 @@
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   AntigravitySettings,
@@ -344,21 +345,21 @@ function antigravityManagedMaintenanceCapabilities(
 function withVersionAdvisory(input: {
   readonly snapshot: ServerProvider;
   readonly state: ProviderInstallState | undefined;
-  readonly manifestLatestVersion: string | null;
+  readonly pathLatestVersion: string | null;
   readonly activeObservation: AntigravityActiveObservation | undefined;
   readonly runManagedUpdate: ProviderMaintenanceManagedAction["run"];
 }): ServerProvider {
-  const { snapshot, state, manifestLatestVersion, activeObservation } = input;
+  const { snapshot, state, pathLatestVersion, activeObservation } = input;
   if (state === undefined) return snapshot;
   if (activeObservation?.executable.source === "path") {
     const currentVersion = activeObservation.executable.version ?? snapshot.version;
-    if (!currentVersion || manifestLatestVersion === null) return snapshot;
+    if (!currentVersion || pathLatestVersion === null) return snapshot;
     return {
       ...snapshot,
       versionAdvisory: createProviderVersionAdvisory({
         driver: DRIVER,
         currentVersion,
-        latestVersion: manifestLatestVersion,
+        latestVersion: pathLatestVersion,
         checkedAt: snapshot.checkedAt,
         maintenanceCapabilities: activeObservation.pathMaintenance ?? manualAntigravityMaintenance,
       }),
@@ -401,6 +402,7 @@ function refreshFailureDetail(cause: unknown) {
 
 export type AntigravityDriverEnv =
   | AntigravityInstallation.AntigravityInstallation
+  | ProviderLatestVersions.ProviderLatestVersions
   | ProviderHost.ProviderHost
   | ChildProcessSpawner.ChildProcessSpawner
   | Digest.Digest
@@ -437,6 +439,7 @@ export const AntigravityDriver: ProviderDriver<
     const path = yield* Path.Path;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const host = yield* ProviderHost.ProviderHost;
+    const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
     const selfInvocation = yield* resolveSelfInvocation();
     const driverScope = yield* Effect.scope;
     const installation = yield* AntigravityInstallation.AntigravityInstallation;
@@ -599,45 +602,58 @@ export const AntigravityDriver: ProviderDriver<
       }
       return antigravityManagedMaintenanceCapabilities(state, updateManagedRuntime);
     });
-    const classifyModels = (draft: ServerProviderDraft) =>
-      Effect.all([
+    const classifyModels = Effect.fn("AntigravityDriver.classifyModels")(function* (
+      draft: ServerProviderDraft,
+    ) {
+      const [catalog, state, manifestLatestVersion, checksEnabled] = yield* Effect.all([
         currentCatalog,
         managedRuntimeState,
         installation.latestVersion,
         updateChecksEnabled,
-      ]).pipe(
-        Effect.map(([catalog, state, manifestLatestVersion, checksEnabled]) => {
-          const listed = draft.models.map((model) => model.slug);
-          const snapshot = stampIdentity(
-            // The manifest default can be a runtime 1.3 ID; it marks the listed model it belongs to.
-            ModelCatalog.applyModelCatalog(draft, catalog, {
-              family: (slug) =>
-                listed.includes(slug) ? slug : (legacyAntigravityFamily(listed, slug) ?? slug),
-            }),
-          );
-          // A discarded failed check keeps the ready draft, so keep the observation that produced
-          // it; an accepted missing-runtime result marks the draft not installed.
-          const observation = draft.installed ? activeObservation : undefined;
-          const canInstall =
-            installation.supported &&
-            settings.binaryPath.trim() === "" &&
-            !(observation?.pathCompatible ?? false);
-          return withVersionAdvisory({
-            snapshot: {
-              ...snapshot,
-              setup: {
-                ...snapshot.setup,
-                canAuthenticate: snapshot.setup?.canAuthenticate ?? true,
-                canInstall,
-              },
-            },
-            state: checksEnabled ? state : undefined,
-            manifestLatestVersion: checksEnabled ? manifestLatestVersion : null,
-            activeObservation: observation,
-            runManagedUpdate: updateManagedRuntime,
-          });
+      ]);
+      const listed = draft.models.map((model) => model.slug);
+      const snapshot = stampIdentity(
+        // The manifest default can be a runtime 1.3 ID; it marks the listed model it belongs to.
+        ModelCatalog.applyModelCatalog(draft, catalog, {
+          family: (slug) =>
+            listed.includes(slug) ? slug : (legacyAntigravityFamily(listed, slug) ?? slug),
         }),
       );
+      // A discarded failed check keeps the ready draft, so keep the observation that produced
+      // it; an accepted missing-runtime result marks the draft not installed.
+      const observation = draft.installed ? activeObservation : undefined;
+      const maintenance = observation?.pathMaintenance;
+      const pathLatestVersion =
+        checksEnabled &&
+        state !== undefined &&
+        maintenance?.update?.lockKey === "mise" &&
+        maintenance.latestVersionCacheKey &&
+        maintenance.lookupLatestVersion
+          ? yield* latestVersions.cached(
+              maintenance.latestVersionCacheKey,
+              maintenance.lookupLatestVersion,
+              { fallbackToStale: true },
+            )
+          : manifestLatestVersion;
+      const canInstall =
+        installation.supported &&
+        settings.binaryPath.trim() === "" &&
+        !(observation?.pathCompatible ?? false);
+      return withVersionAdvisory({
+        snapshot: {
+          ...snapshot,
+          setup: {
+            ...snapshot.setup,
+            canAuthenticate: snapshot.setup?.canAuthenticate ?? true,
+            canInstall,
+          },
+        },
+        state: checksEnabled ? state : undefined,
+        pathLatestVersion,
+        activeObservation: observation,
+        runManagedUpdate: updateManagedRuntime,
+      });
+    });
 
     const loadAcpSupport = Effect.tryPromise({
       try: () => import("../acp/AntigravityAcpSupport.ts"),

@@ -47,6 +47,7 @@ import {
 } from "../providerStatusCache.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import * as ModelManifest from "../ModelManifest.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -421,6 +422,7 @@ const layerDeps = ServerConfig.layerTest(process.cwd(), {
   Layer.provideMerge(ModelManifest.layerTest),
   Layer.provideMerge(IdAllocator.layer),
   Layer.provideMerge(McpProviderSessions.layer),
+  Layer.provideMerge(ProviderLatestVersions.layer),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 const layerTest = ProviderHostLive.layer.pipe(
@@ -944,7 +946,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           ],
           installState: {
             ...noManagedRuntime,
-            version: "1.5.18",
+            version: "1.5.20",
           },
         });
 
@@ -973,6 +975,14 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           });
           expect(yield* maintenance.lookupLatestVersion ?? Effect.succeed(null)).toBe("1.5.18");
         }
+
+        // The manifest can be ahead of what mise allows under minimum_release_age.
+        h.controls.selected = { ...h.controls.selected, version: "1.5.18" };
+        yield* h.instance.snapshot.refresh;
+        expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory).toMatchObject({
+          status: "current",
+          latestVersion: "1.5.18",
+        });
 
         // A pinned mise install stays manual-only and must not fall through to `agy update`.
         yield* fs.writeFileString(requestedVersionFile, "1.5.11");
