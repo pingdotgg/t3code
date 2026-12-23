@@ -1,0 +1,56 @@
+diff --git a/dist/loadClerkJsScript.js b/dist/loadClerkJsScript.js
+index d5c9b8992d0950a5a981036b035c2591306a5c8e..060d1f8011bda531f3297b63f429e09750eef344 100644
+--- a/dist/loadClerkJsScript.js
++++ b/dist/loadClerkJsScript.js
+@@ -116,16 +116,19 @@ const loadClerkUIScript = async (opts) => {
+ 	} catch {
+ 		existingScript.remove();
+ 	}
+-	const loadPromise = waitForPredicateWithTimeout(timeout, isClerkUIProperlyLoaded, rejectWith());
+-	require_loadScript.loadScript(scriptUrl, {
++	// T3 Code: a deadline started before the script is inserted rejects while the request is only
++	// queued, and callers cache that rejection for the page. Settle on the script's own load or error.
++	return require_loadScript.loadScript(scriptUrl, {
+ 		async: true,
+ 		crossOrigin: "anonymous",
+ 		nonce: opts.nonce,
+ 		beforeLoad: applyAttributesToScript(buildClerkUIScriptAttributes(opts))
+-	}).catch((error) => {
++	}).then(() => {
++		if (!isClerkUIProperlyLoaded()) throw rejectWith();
++		return null;
++	}, (error) => {
+ 		throw rejectWith(error);
+ 	});
+-	return loadPromise;
+ };
+ const clerkJSScriptUrl = (opts) => {
+ 	const { __internal_clerkJSUrl, __internal_clerkJSVersion, proxyUrl, domain, publishableKey } = opts;
+diff --git a/dist/loadClerkJsScript.mjs b/dist/loadClerkJsScript.mjs
+index 22755924f53e1b9f0ef8c10ed23ba1f8ce92b4bb..ed0588c706f9b7835273da91105f951b1e13b056 100644
+--- a/dist/loadClerkJsScript.mjs
++++ b/dist/loadClerkJsScript.mjs
+@@ -114,16 +114,19 @@ const loadClerkUIScript = async (opts) => {
+ 	} catch {
+ 		existingScript.remove();
+ 	}
+-	const loadPromise = waitForPredicateWithTimeout(timeout, isClerkUIProperlyLoaded, rejectWith());
+-	loadScript(scriptUrl, {
++	// T3 Code: a deadline started before the script is inserted rejects while the request is only
++	// queued, and callers cache that rejection for the page. Settle on the script's own load or error.
++	return loadScript(scriptUrl, {
+ 		async: true,
+ 		crossOrigin: "anonymous",
+ 		nonce: opts.nonce,
+ 		beforeLoad: applyAttributesToScript(buildClerkUIScriptAttributes(opts))
+-	}).catch((error) => {
++	}).then(() => {
++		if (!isClerkUIProperlyLoaded()) throw rejectWith();
++		return null;
++	}, (error) => {
+ 		throw rejectWith(error);
+ 	});
+-	return loadPromise;
+ };
+ const clerkJSScriptUrl = (opts) => {
+ 	const { __internal_clerkJSUrl, __internal_clerkJSVersion, proxyUrl, domain, publishableKey } = opts;
