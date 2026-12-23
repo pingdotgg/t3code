@@ -265,7 +265,10 @@ export type ProjectionLimitRecoveryCandidate = Pick<
   | "limitRecovery"
   | "snoozedUntil"
 > & {
-  /** Set when the latest run is a continuation the provider refused with no later reset. */
+  /**
+   * Set when the latest run is a continuation the provider refused with no later reset, or one
+   * sent ahead of a reset that is still to come.
+   */
   readonly refusedContinuationOfRunId?: RunId;
 };
 
@@ -7397,6 +7400,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly failure_payload_json: string;
           readonly continuation_of_run_id: string | null;
           readonly refusals: number;
+          readonly early_reset_at: string | null;
           readonly run_model: string;
           readonly last_error: string | null;
         }>`
@@ -7408,6 +7412,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               THEN 1 + (c1.run_id IS NOT NULL) + (c2.run_id IS NOT NULL)
               ELSE 0
             END AS refusals,
+            json_extract(early.payload_json, '$.failure.resetAt') AS early_reset_at,
             (
               SELECT json_extract(session.payload_json, '$.lastError')
               -- Keep bindings outermost: one provider instance can hold every session.
@@ -7444,6 +7449,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ${refusedSourceOf("c1", "r")}
           ${refusedSourceOf("c2", "c1")}
           ${refusedSourceOf("c3", "c2")}
+          -- The reset the latest run was sent ahead of, while it is still to come.
+          LEFT JOIN orchestration_v2_projection_turn_items early ON early.turn_item_id = (
+            SELECT error.turn_item_id FROM orchestration_v2_projection_runs source
+            INNER JOIN orchestration_v2_projection_turn_items error
+              ON error.thread_id = source.thread_id AND error.run_id = source.run_id
+              AND error.type = 'error' AND error.status = 'failed'
+              AND error.node_id IS json_extract(source.payload_json, '$.rootNodeId')
+            WHERE source.run_id = json_extract(r.payload_json, '$.usageLimitContinuationOfRunId')
+              AND source.thread_id = t.thread_id
+            ORDER BY error.updated_at DESC, error.ordinal DESC, error.turn_item_id DESC
+            LIMIT 1
+          ) AND julianday(json_extract(early.payload_json, '$.failure.resetAt'))
+            > julianday(COALESCE(r.completed_at, r.requested_at))
           WHERE t.deleted_at IS NULL
             AND ${options.threadId === undefined ? sql`1` : sql`t.thread_id = ${options.threadId}`}
             AND t.provider_instance_id = r.provider_instance_id
@@ -7501,7 +7519,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
                   -- A per-thread resume of the run a refused continuation retries carries over.
                   OR (
-                    ${refusedContinuation}
+                    (${refusedContinuation} OR early.turn_item_id IS NOT NULL)
                     AND json_extract(t.payload_json, '$.limitRecovery.runId') IS json_extract(r.payload_json, '$.usageLimitContinuationOfRunId')
                     AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
                   )
@@ -7536,18 +7554,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           );
           if (summary.lastErrorClass !== "usage_limit") continue;
           const refusedSource =
-            !options.activeLimitsOnly && row.refusals > 0 ? row.continuation_of_run_id : null;
+            !options.activeLimitsOnly && (row.refusals > 0 || row.early_reset_at !== null)
+              ? row.continuation_of_run_id
+              : null;
           candidates.push({
             id: thread.id,
             providerInstanceId: thread.providerInstanceId,
             status: "failed",
             lastErrorClass: summary.lastErrorClass,
             usageLimitResetAt:
-              refusedSource !== null
-                ? refusedContinuationRetryAt(
+              refusedSource !== null && row.refusals > 0
+                ? (row.early_reset_at ??
+                  refusedContinuationRetryAt(
                     DateTime.makeUnsafe(row.completed_at ?? row.requested_at),
                     row.refusals,
-                  )
+                  ))
                 : summary.usageLimitResetAt,
             ...(refusedSource === null
               ? {}

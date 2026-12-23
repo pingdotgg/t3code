@@ -1,8 +1,10 @@
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -11,7 +13,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { routineSpan } from "@t3tools/shared/observability";
-import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import { limitClearedEarly, limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 // Events that can make a thread a candidate or change its command; streaming items cannot.
 const affectsLimitRecovery = (event: OrchestrationV2DomainEvent) =>
@@ -27,13 +29,25 @@ const makeSweep = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const settings = yield* ServerSettings.ServerSettingsService;
+  const providers = Option.getOrUndefined(
+    yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry),
+  );
   const due = DueHint.make();
+  let awaitingReset = false;
   yield* forkParked(
     Stream.runForEach(orchestrator.streamReactorEvents("withTurnItems"), (event) =>
       affectsLimitRecovery(event) ? due.invalidate : Effect.void,
     ),
   );
   yield* forkParked(Stream.runForEach(settings.streamChanges, () => due.invalidate));
+  if (providers) {
+    // Usage changes on every turn; only a thread waiting for its reset makes them worth a query.
+    yield* forkParked(
+      Stream.runForEach(providers.streamChanges, () =>
+        Effect.suspend(() => (awaitingReset ? due.invalidate : Effect.void)),
+      ),
+    );
+  }
   return Effect.fn("UsageLimitRecoveryWorker.sweep", { attributes: routineSpan })(function* () {
     const now = yield* DateTime.now;
     const nowMs = DateTime.toEpochMillis(now);
@@ -44,17 +58,27 @@ const makeSweep = Effect.gen(function* () {
       now,
       autoResume: preferences.autoResumeLimitedThreads,
       snooze: preferences.snoozeLimitedThreads,
+      includePendingResumes: true,
     });
+    awaitingReset = candidates.some((thread) => thread.limitRecovery?.autoResume === true);
+    const snapshots = awaitingReset && providers ? yield* providers.getProviders : [];
     let acted = false;
     for (const thread of candidates) {
+      const clearedEarly = limitClearedEarly(
+        thread,
+        snapshots.find((provider) => provider.instanceId === thread.providerInstanceId),
+        nowMs,
+      );
       const command = limitRecoveryCommand(
         thread,
         preferences.autoResumeLimitedThreads,
         nowMs,
         preferences.snoozeLimitedThreads,
+        clearedEarly,
       );
       if (command === null) continue;
-      acted = true;
+      // A failed early send waits for the next usage change instead of repeating every tick.
+      acted ||= command.type !== "message.dispatch" || !clearedEarly;
       yield* Effect.gen(function* () {
         if (command.type === "thread.metadata.update" && command.limitRecovery != null) {
           yield* orchestrator.autoArmLimitRecovery({

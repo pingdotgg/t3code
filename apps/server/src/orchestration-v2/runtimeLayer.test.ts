@@ -9,6 +9,7 @@ import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as SecretResolver from "../secrets/SecretResolver.ts";
 import * as SourceControlBuiltInDrivers from "../sourceControl/builtInDrivers.ts";
@@ -20,6 +21,7 @@ import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import { WorkflowForge, unavailable as unavailableForge } from "../workflows/WorkflowForge.ts";
 import * as ThreadIssueService from "./ThreadIssueService.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { canSuggestPrompt } from "@t3tools/provider-core/server/promptSuggestion";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
@@ -55,6 +57,9 @@ import type {
   OrchestrationV2RuntimeRequest,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { applyUsageLimitsUpdate } from "@t3tools/provider-core/server/usageLimits";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -67,6 +72,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -6013,6 +6019,55 @@ it.layer(layerSharedApplicationDataPlaneTest)("shared application data plane", (
   );
 });
 
+const failOnUsageLimit = (run: OrchestrationV2Run, resetAt: string | null) =>
+  Effect.gen(function* () {
+    const events = yield* EventSink.EventSinkV2;
+    const { threadId } = run;
+    const now = yield* DateTime.now;
+    yield* events.write({
+      events: [
+        {
+          id: EventId.make(`usage-limit:run:${run.id}`),
+          type: "run.updated",
+          threadId,
+          runId: run.id,
+          occurredAt: now,
+          payload: { ...run, status: "failed", startedAt: now, completedAt: now },
+        },
+        {
+          id: EventId.make(`usage-limit:error:${run.id}`),
+          type: "turn-item.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make(`usage-limit:error:${run.id}`),
+            type: "error",
+            threadId,
+            runId: run.id,
+            nodeId: run.rootNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 2,
+            status: "failed",
+            title: "Usage limit reached",
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            failure: {
+              class: "usage_limit",
+              message: "Plan limit reached.",
+              code: "usageLimitExceeded",
+              retryable: null,
+              resetAt,
+            },
+          },
+        },
+      ],
+    });
+  });
+
 it.layer(layerTest)("usage-limit recovery", (it) => {
   it.effect.each([
     "resume",
@@ -6288,7 +6343,6 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     Effect.gen(function* () {
       const scenario = row.key;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const events = yield* EventSink.EventSinkV2;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const threadId = ThreadId.make(`refused-resume:${scenario}`);
       const projectId = ProjectId.make(`refused-resume:project:${scenario}`);
@@ -6324,52 +6378,6 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         createdBy: "user",
         creationSource: "web",
       });
-      const failRun = (run: OrchestrationV2Run, resetAt: string | null) =>
-        Effect.gen(function* () {
-          const now = yield* DateTime.now;
-          yield* events.write({
-            events: [
-              {
-                id: EventId.make(`refused-resume:run:${run.id}`),
-                type: "run.updated",
-                threadId,
-                runId: run.id,
-                occurredAt: now,
-                payload: { ...run, status: "failed", startedAt: now, completedAt: now },
-              },
-              {
-                id: EventId.make(`refused-resume:error:${run.id}`),
-                type: "turn-item.updated",
-                threadId,
-                occurredAt: now,
-                payload: {
-                  id: TurnItemId.make(`refused-resume:error:${run.id}`),
-                  type: "error",
-                  threadId,
-                  runId: run.id,
-                  nodeId: run.rootNodeId,
-                  providerThreadId: null,
-                  providerTurnId: null,
-                  nativeItemRef: null,
-                  parentItemId: null,
-                  ordinal: 2,
-                  status: "failed",
-                  title: "Usage limit reached",
-                  startedAt: now,
-                  completedAt: now,
-                  updatedAt: now,
-                  failure: {
-                    class: "usage_limit",
-                    message: "Plan limit reached.",
-                    code: "usageLimitExceeded",
-                    retryable: null,
-                    resetAt,
-                  },
-                },
-              },
-            ],
-          });
-        });
       const candidate = (autoResume: boolean) =>
         Effect.gen(function* () {
           return (yield* projections.getLimitRecoveryCandidates({
@@ -6427,7 +6435,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
 
       const source = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
       const resetAt = DateTime.formatIso(DateTime.add(yield* DateTime.now, { minutes: 1 }));
-      yield* failRun(source, resetAt);
+      yield* failOnUsageLimit(source, resetAt);
       if (!row.autoResume) {
         yield* orchestrator.dispatch({
           type: "thread.metadata.update",
@@ -6443,7 +6451,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       for (const minutes of [2, 5, 15, null]) {
         yield* TestClock.adjust("6 seconds");
         // Codex reports no reset; a probe can report the window that just expired.
-        yield* failRun(refused, row.reset === "none" ? null : resetAt);
+        yield* failOnUsageLimit(refused, row.reset === "none" ? null : resetAt);
         let retryAt = DateTime.toEpochMillis(yield* DateTime.now) + (minutes ?? 0) * 60_000;
         if (row.manualSnooze && minutes === 2) {
           const snoozedUntil = retryAt + 60 * 60_000;
@@ -6481,6 +6489,164 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           refused = yield* continuesAt(refused.id, retryAt);
         }
       }
+    }),
+  );
+
+  it.effect.each([
+    { name: "no reset", key: "none", refusedResetInHours: null },
+    { name: "its own reset", key: "later", refusedResetInHours: 6 },
+  ])("resumes once the allowance is back early, and only once when refused with $name", (row) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projectId = ProjectId.make(`early-resume:project:${row.key}`);
+      const startAt = yield* DateTime.now;
+      const at = (hours: number) => DateTime.formatIso(DateTime.add(startAt, { hours }));
+      const resetAt = at(5);
+      yield* seedProject({
+        projectId,
+        title: "Early resume project",
+        workspaceRoot: process.cwd(),
+        defaultModelSelection: modelSelection,
+        createdAt: DateTime.formatIso(startAt),
+      });
+      const limitedThread = Effect.fnUntraced(function* (name: string) {
+        const threadId = ThreadId.make(`early-resume:${row.key}:${name}`);
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`${threadId}:create`),
+          threadId,
+          projectId,
+          title: "Limited thread",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:message`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:message`),
+          text: "Work on this.",
+          attachments: [],
+          dispatchMode: { type: "defer_start" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        yield* failOnUsageLimit(run, resetAt);
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`${threadId}:resume-at-reset`),
+          threadId,
+          limitRecovery: { runId: run.id, resetAt, autoResume: true, snooze: true },
+        });
+        return run;
+      });
+      const continuationOf = (run: OrchestrationV2Run) =>
+        orchestrator
+          .getThreadProjection(run.threadId)
+          .pipe(
+            Effect.map(({ runs }) =>
+              runs.find((candidate) => candidate.usageLimitContinuationOfRunId === run.id),
+            ),
+          );
+
+      const usage = yield* SubscriptionRef.make<ReadonlyArray<ServerProvider>>([]);
+      yield* Layer.build(
+        UsageLimitRecoveryWorker.layer.pipe(
+          Layer.provide(
+            Layer.merge(
+              Scheduler.layer,
+              Layer.effect(
+                ProviderRegistry.ProviderRegistry,
+                Effect.map(ProviderRegistry.ProviderRegistry, (base) =>
+                  ProviderRegistry.ProviderRegistry.of({
+                    ...base,
+                    getProviders: SubscriptionRef.get(usage),
+                    streamChanges: SubscriptionRef.changes(usage),
+                  }),
+                ),
+              ).pipe(Layer.provide(ProviderRegistryMock.layer())),
+            ),
+          ),
+        ),
+      );
+      const publish = Effect.fnUntraced(function* (usageLimits: ServerProviderUsageLimits) {
+        yield* SubscriptionRef.set(usage, [
+          {
+            instanceId: modelSelection.instanceId,
+            driver: ProviderDriverKind.make("codex"),
+            enabled: true,
+            installed: true,
+            version: null,
+            status: "ready",
+            auth: { status: "authenticated" },
+            checkedAt: usageLimits.checkedAt,
+            models: [],
+            slashCommands: [],
+            skills: [],
+            usageLimits,
+          },
+        ]);
+        yield* TestClock.adjust("10 seconds");
+      });
+      const reading = (usedPercent: number, resetsAt: string) =>
+        Effect.map(DateTime.now, (now) => ({
+          checkedAt: DateTime.formatIso(now),
+          windows: [
+            { id: "primary", kind: "session" as const, label: "Session", usedPercent, resetsAt },
+          ],
+        }));
+      const reads = (usedPercent: number, resetsAt: string) =>
+        Effect.flatMap(reading(usedPercent, resetsAt), publish);
+
+      const beforeFailure = yield* reading(70, resetAt);
+      yield* TestClock.adjust("1 second");
+      const limited = yield* limitedThread("limited");
+      const snoozed = yield* limitedThread("snoozed");
+      yield* orchestrator.dispatch({
+        type: "thread.snooze",
+        commandId: CommandId.make(`${snoozed.threadId}:snooze`),
+        threadId: snoozed.threadId,
+        snoozedUntil: at(48),
+      });
+      yield* TestClock.adjust("1 minute");
+      yield* publish(
+        applyUsageLimitsUpdate({
+          previous: beforeFailure,
+          update: {
+            windows: [{ id: "secondary", kind: "weekly", label: "Weekly", usedPercent: 10 }],
+          },
+          checkedAt: DateTime.formatIso(yield* DateTime.now),
+        })!,
+      );
+      assert.isUndefined(yield* continuationOf(limited), "resumed on a reading from before");
+      yield* reads(100, resetAt);
+      yield* reads(99, resetAt);
+      assert.isUndefined(yield* continuationOf(limited), "resumed while still limited");
+
+      yield* reads(3, at(6));
+      const early = yield* continuationOf(limited);
+      assert.isDefined(early, "not resumed once the allowance was back");
+      assert.isNull(
+        (yield* orchestrator.getThreadProjection(limited.threadId)).thread.snoozedUntil,
+      );
+      assert.isUndefined(yield* continuationOf(snoozed), "resumed through a manual snooze");
+
+      yield* failOnUsageLimit(
+        early!,
+        row.refusedResetInHours === null ? null : at(row.refusedResetInHours),
+      );
+      yield* reads(4, at(6));
+      yield* TestClock.adjust("20 minutes");
+      yield* reads(5, at(6));
+      assert.isUndefined(yield* continuationOf(early!), "resumed early twice");
+      yield* TestClock.adjust(`${row.refusedResetInHours ?? 5} hours`);
+      assert.isDefined(yield* continuationOf(early!), "not resumed at the reset");
     }),
   );
 });
