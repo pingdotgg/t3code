@@ -36,8 +36,8 @@ vi.mock("../state/session", () => ({
   useEnvironmentScope: (id: string) => fixture.allowed.has(id),
   readEnvironmentScope: (id: string) => fixture.allowed.has(id),
 }));
+vi.mock("./useOpenThreadShell", () => ({ useOpenThreadWorkspace: () => null }));
 vi.mock("../state/entities", () => ({
-  useThreadWorkspace: () => null,
   useProject: () => null,
   readThreadShell: (ref: ScopedThreadRef) => fixture.shells.get(ref.threadId) ?? null,
   waitForThreadShellRemoval: async () => true,

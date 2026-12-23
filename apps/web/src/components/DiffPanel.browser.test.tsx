@@ -75,11 +75,13 @@ vi.mock("~/state/vcs", () => ({
       input.refKind === "local" ? state.localRefs : state.remoteRefs,
   },
 }));
-vi.mock("~/state/entities", () => ({
-  useThreadWorkspace: () =>
+vi.mock("~/hooks/useOpenThreadShell", () => ({
+  useOpenThreadWorkspace: () =>
     state.thread === null
       ? null
       : { projectId: state.thread.projectId, worktreePath: state.thread.worktreePath },
+}));
+vi.mock("~/state/entities", () => ({
   useProject: () => state.project,
   useThreadCheckpointSummaries: () => state.checkpoints,
   useQuietThreadVisibleTurnItems: () => [],
