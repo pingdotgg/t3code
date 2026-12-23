@@ -83,6 +83,8 @@ export interface ThreadTitleGenerationInput {
 export interface ThreadTitleGenerationResult {
   title: string;
   needsRefinement?: boolean | undefined;
+  /** The title model read what a voice message says, not only its metadata. */
+  fromSpeech?: boolean | undefined;
 }
 
 export interface ReviewGuideStackLayer {

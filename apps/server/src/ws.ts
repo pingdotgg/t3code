@@ -3956,7 +3956,9 @@ const layerWsRpc = (
                     ),
                     Effect.map((result) => ({
                       ...result,
-                      ...(input.voiceNaming ? { voiceNaming: true as const } : {}),
+                      ...(input.voiceNaming && input.threadId && input.initialMessage?.messageId
+                        ? { voiceNaming: true as const }
+                        : {}),
                       projection: projectThreadProjectionForWire(result.projection),
                     })),
                     Effect.catchTags({

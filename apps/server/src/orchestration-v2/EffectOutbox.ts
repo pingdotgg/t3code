@@ -137,7 +137,11 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     type: Schema.Literal("thread-title.generate"),
     kind: Schema.Union([
       Schema.Struct({ type: Schema.Literal("initial"), messageId: MessageId }),
-      Schema.Struct({ type: Schema.Literal("regenerate") }),
+      Schema.Struct({
+        type: Schema.Literal("regenerate"),
+        // The first reply to a voice message asked for this title, not the user.
+        afterVoice: Schema.optional(Schema.Literal(true)),
+      }),
     ]),
   }),
   Schema.Struct({

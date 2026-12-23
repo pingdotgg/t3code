@@ -40,7 +40,7 @@ export class ThreadTitleRegenerationService extends Context.Service<
       readonly requestId: CommandId;
       readonly kind:
         | { readonly type: "initial"; readonly messageId: MessageId }
-        | { readonly type: "regenerate" };
+        | { readonly type: "regenerate"; readonly afterVoice?: true | undefined };
     }) => Effect.Effect<
       void,
       | OrchestratorV2Error
@@ -82,6 +82,9 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const textGeneration = yield* TextGeneration.TextGeneration;
   const fileSystem = yield* FileSystem.FileSystem;
+  // Titles written from a transcript. A fast first reply replaces the initial request before its
+  // title lands; the request that follows it applies this one instead of generating another.
+  const spokenTitles = new Map<ThreadId, string>();
 
   const complete = (input: {
     readonly threadId: ThreadId;
@@ -154,6 +157,8 @@ const make = Effect.gen(function* () {
   const execute: ThreadTitleRegenerationService["Service"]["execute"] = Effect.fn(
     "ThreadTitleRegenerationService.execute",
   )(function* (input) {
+    const spokenTitle = spokenTitles.get(input.threadId);
+    spokenTitles.delete(input.threadId);
     const outcome: Outcome | { readonly status: "stale" } = yield* Effect.gen(function* () {
       const projection = yield* threads.getThreadRecords(
         input.threadId,
@@ -164,6 +169,11 @@ const make = Effect.gen(function* () {
       );
       if (projection.thread.titleRegeneration?.requestId !== input.requestId) {
         return { status: "stale" as const };
+      }
+      if (input.kind.type === "regenerate" && input.kind.afterVoice && spokenTitle !== undefined) {
+        return spokenTitle === projection.thread.title.trim()
+          ? { status: "unchanged" as const }
+          : { status: "renamed" as const, title: spokenTitle };
       }
 
       const project = yield* projects.get(projection.thread.projectId);
@@ -235,6 +245,8 @@ const make = Effect.gen(function* () {
         projectId: projection.thread.projectId,
       });
       const generatedTitle = result.title.trim();
+      if (result.fromSpeech && generatedTitle !== "New thread")
+        spokenTitles.set(input.threadId, generatedTitle);
       return generatedTitle === "New thread" ||
         (input.kind.type === "regenerate" && generatedTitle === projection.thread.title.trim())
         ? { status: "unchanged" as const }

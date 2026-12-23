@@ -199,7 +199,7 @@ export const make = Effect.gen(function* () {
         input.projectId,
         (service, modelSelection) =>
           Effect.gen(function* () {
-            // Even when chat accepts audio, naming runners only receive WAV metadata.
+            // Even when chat accepts audio, naming runners only receive the recording's metadata.
             const message = yield* voiceNaming.enrich(input);
             return yield* service.generateBranchName({ ...input, message, modelSelection });
           }),
@@ -239,12 +239,14 @@ export const make = Effect.gen(function* () {
                   sourceControl,
                 ),
               ));
-            return yield* textGeneration.generateThreadTitle({
+            const message = yield* voiceNaming.enrich(input);
+            const result = yield* textGeneration.generateThreadTitle({
               ...input,
-              message: yield* voiceNaming.enrich(input),
+              message,
               linkedContext,
               modelSelection,
             });
+            return message === input.message ? result : { ...result, fromSpeech: true };
           }),
       );
     }),

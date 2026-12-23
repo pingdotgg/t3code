@@ -109,6 +109,7 @@ describe("environment voice input", () => {
     expect(prepare).not.toHaveBeenCalled();
     expect(harness.deleted).toEqual([]);
     expect(pendingVoiceRecordings([{ ...file, sizeBytes: 251 }])).toEqual([]);
+    expect(pendingVoiceRecordings([{ ...file, mimeType: "text/plain" }])).toEqual([]);
     const [recording] = pendingVoiceRecordings([file]);
     const { signal } = new AbortController();
     expect(await recording!.transcribe(signal)).toBe("fix checkout");
@@ -116,6 +117,14 @@ describe("environment voice input", () => {
     expect(await recording!.transcribe(signal)).toBe("");
     expect(transcribe).toHaveBeenCalledTimes(1);
     expect(harness.commits).toEqual([]);
+    // A multi-model send names several threads from this recording. The first must not take it away.
+    recording!.retain();
+    recording!.retain();
+    recording!.release();
+    expect(harness.deleted).toEqual([]);
+    allowed = true;
+    expect(await recording!.transcribe(signal)).toBe("fix checkout");
+    expect(transcribe).toHaveBeenCalledTimes(1);
     recording!.release();
     harness.recorder.prepareToRecordAsync.mockRejectedValueOnce(new Error("device busy"));
     await harness.controller.start();

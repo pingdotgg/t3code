@@ -12,6 +12,9 @@ export interface VoiceNamingSource {
 }
 
 interface PendingRecording extends VoiceRecording {
+  readonly discard: () => void;
+  /** One multi-model send uses the same recording in every thread it starts. */
+  readonly retain: () => void;
   readonly release: () => void;
   readonly transcribe: (signal: AbortSignal) => Promise<string>;
 }
@@ -26,7 +29,9 @@ export function retainVoiceRecording(
   source: VoiceNamingSource,
   remove: (uri: string) => void,
 ) {
-  const release = () => {
+  let users = 0;
+  let transcript: Promise<string> | undefined;
+  const discard = () => {
     if (recordings.get(file.name) !== entry) return;
     clearTimeout(expiry);
     recordings.delete(file.name);
@@ -37,21 +42,30 @@ export function retainVoiceRecording(
     }
   };
   // oxlint-disable-next-line effecttsgo/global-timers -- The recorder owns abandoned drafts outside the Effect runtime.
-  const expiry = setTimeout(release, 5 * 60_000);
+  const expiry = setTimeout(discard, 5 * 60_000);
   const entry: PendingRecording = {
     ...file,
-    release,
+    discard,
+    retain: () => {
+      users += 1;
+    },
+    release: () => {
+      users -= 1;
+      if (users <= 0) discard();
+    },
     transcribe: async (signal) => {
       if (!source.canSend()) return "";
-      const options = { signal, background: true };
-      const prepared = await source.transcriber.prepare(options);
-      if (!source.canSend()) return "";
-      const text = await prepared.transcribe(uri, options);
+      transcript ??= (async () => {
+        const options = { signal, background: true };
+        const prepared = await source.transcriber.prepare(options);
+        return source.canSend() ? await prepared.transcribe(uri, options) : "";
+      })();
+      const text = await transcript;
       return source.canSend() ? text : "";
     },
   };
-  recordings.get(file.name)?.release();
-  if (recordings.size >= 8) recordings.values().next().value?.release();
+  recordings.get(file.name)?.discard();
+  if (recordings.size >= 8) recordings.values().next().value?.discard();
   recordings.set(file.name, entry);
 }
 
@@ -59,7 +73,7 @@ export function pendingVoiceRecordings(attachments: ReadonlyArray<ChatAttachment
   return [
     ...new Set(
       attachments.flatMap((file) => {
-        if (file.type !== "file") return [];
+        if (file.type !== "file" || !file.mimeType.startsWith("audio/")) return [];
         const entry = recordings.get(file.name);
         return entry && entry.sizeBytes === file.sizeBytes ? [entry] : [];
       }),

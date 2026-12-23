@@ -899,6 +899,8 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
     attachments,
   );
   const recordings = pendingVoiceRecordings(attachments);
+  // A failed send never releases, so its retry can still use the recording until it expires.
+  recordings.forEach((recording) => recording.retain());
   const voice = recordings.length > 0 ? { voiceNaming: true as const } : {};
   const afterSend = (result: { readonly voiceNaming?: true }) => {
     if (!recordings.length) return Effect.void;

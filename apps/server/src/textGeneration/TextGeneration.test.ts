@@ -299,7 +299,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       expect(calls).toEqual([]);
       return;
     }
-    expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));
+    expect(generated).toEqual(Exit.succeed({ title: "Generated title", fromSpeech: true }));
     expect(prompts).toEqual([expect.stringContaining(transcript)]);
     expect(calls).toEqual([
       primaryState === "ready" || primaryState === "pending"
