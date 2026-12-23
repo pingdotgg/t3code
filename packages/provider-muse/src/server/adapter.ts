@@ -1234,6 +1234,25 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         if (thread?.pendingBackgroundTasks?.length) yield* syncBackground();
         for (const entry of pending.values()) yield* resolvePending(entry, "cancelled");
       });
+      // `task/stopAll` only acknowledges admission. Confirm settlement against a post-Stop
+      // `task/list` read (bounded polls) before Stop may clear the roster; an unreadable or
+      // still-running listing leaves the stop retryable instead of reporting success.
+      const confirmBackgroundStopped = Effect.fnUntraced(function* (targets: ReadonlySet<string>) {
+        for (let attempt = 0; attempt < 20; attempt++) {
+          const listed = yield* readTaskList;
+          if (Option.isSome(listed) && Option.isSome(listed.value)) {
+            const remaining = listed.value.value.tasks.filter(
+              (task) =>
+                task.status === "inProgress" &&
+                task.executionMode !== "foreground" &&
+                (targets.size === 0 || targets.has(task.taskId)),
+            );
+            if (remaining.length === 0) return true;
+          }
+          if (attempt < 19) yield* Effect.sleep(250);
+        }
+        return false;
+      });
       const resolvePending = Effect.fnUntraced(function* (
         entry: PendingRequest,
         status: "resolved" | "cancelled",
@@ -2771,6 +2790,11 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               } else {
                 // Mute Muse's stop-report wakes before stopping; restore on failure so retry works.
                 muteWakes = true;
+                const stopTargets = new Set([
+                  ...liveTasks.keys(),
+                  ...observedChildren.keys(),
+                  ...owedWakes.keys(),
+                ]);
                 yield* Effect.gen(function* () {
                   if (hasBackgroundTools) {
                     yield* request("task/stopAll", {}).pipe(
@@ -2790,6 +2814,11 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                     }),
                   ),
                 );
+                if (hasBackgroundTools && !(yield* confirmBackgroundStopped(stopTargets))) {
+                  backgroundStopOwed = true;
+                  muteWakes = false;
+                  return yield* protocolError("Muse did not confirm stopped background work");
+                }
                 yield* eventPermit.withPermits(1)(
                   Effect.gen(function* () {
                     wake = undefined;
@@ -2845,9 +2874,19 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                 hasObservedBackgroundTools() ||
                 turn.sawBackgroundCandidate);
             let stopFailure: ProviderAdapter.ProviderAdapterProtocolError | undefined;
+            let stoppedBackground = false;
+            let stopTargets = new Set<string>();
+            let heldWake:
+              | { readonly nativeId: string; readonly events: Array<[string, unknown]> }
+              | undefined;
             if (shouldStopBackground) {
               muteWakes = true;
-              const stoppedBackground = yield* request("task/stopAll", {}).pipe(
+              stopTargets = new Set([
+                ...liveTasks.keys(),
+                ...observedChildren.keys(),
+                ...owedWakes.keys(),
+              ]);
+              stoppedBackground = yield* request("task/stopAll", {}).pipe(
                 Effect.as(true),
                 Effect.catch((cause) =>
                   Effect.sync(() => {
@@ -2861,7 +2900,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               );
               if (stoppedBackground) {
                 backgroundStopOwed = false;
-                const heldWake = wake && wake.nativeId !== turn.nativeId ? wake : undefined;
+                heldWake = wake && wake.nativeId !== turn.nativeId ? wake : undefined;
                 if (heldWake)
                   yield* request("turn/interrupt", { turnId: heldWake.nativeId }).pipe(
                     Effect.tapError(() =>
@@ -2870,6 +2909,15 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                       }),
                     ),
                   );
+              }
+            }
+            // The stopAll ack alone does not prove settlement: confirm against a post-Stop
+            // task/list read before clearing the roster, so a surviving workload stays
+            // retryable. Confirmation precedes the turn.done wait because the consumer may
+            // be blocked in its own in-flight read, which only the settle supersedes.
+            let stopUnconfirmed = false;
+            if (stoppedBackground) {
+              if (yield* confirmBackgroundStopped(stopTargets)) {
                 // Clear while an in-flight task/list has dropped eventPermit, and bump the generation
                 // inside settle so that late read cannot restore the roster.
                 yield* eventPermit.withPermits(1)(
@@ -2878,10 +2926,14 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                     yield* settleObservedChildren("interrupted");
                   }),
                 );
+              } else {
+                backgroundStopOwed = true;
+                muteWakes = false;
+                stopUnconfirmed = true;
               }
             }
             // A rejected foreground interrupt will not produce turn/completed. Return it
-            // before the confirmation wait. A failed task/stopAll still waits so the turn
+            // before the turn.done wait. A failed task/stopAll still waits so the turn
             // can settle, then surfaces stopFailure.
             if (interruptFailure) return yield* interruptFailure;
             yield* Deferred.await(turn.done).pipe(
@@ -2890,6 +2942,8 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               Effect.onError((cause) => eventPermit.withPermits(1)(failHost(cause))),
             );
             if (stopFailure) return yield* stopFailure;
+            if (stopUnconfirmed)
+              return yield* protocolError("Muse did not confirm stopped background work");
           },
           (effect, args) =>
             effect.pipe(

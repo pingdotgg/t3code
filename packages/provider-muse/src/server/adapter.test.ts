@@ -1322,7 +1322,7 @@ describe("MuseAdapter", () => {
         yield* Deferred.await(offered);
         assert.lengthOf(offers, 1);
         assert.deepStrictEqual(offers[0]?.notification, {
-          source: { kind: "command" },
+          source: { kind: "command", commandCount: 1 },
           outcome: "completed",
           summary: 'Command "Run Greptile review" finished',
         });
@@ -1650,7 +1650,9 @@ describe("MuseAdapter", () => {
         );
         assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
 
-        // Second Stop succeeds, sends task/stopAll, and clears the listing.
+        // Second Stop succeeds, sends task/stopAll, and clears the listing only after a
+        // post-Stop task/list read confirms the monitor is gone.
+        fake.queueResponse("task/list", { tasks: [] });
         const beforeClear = new Set(harness.eventsOf("provider_thread.updated"));
         yield* harness.session.interruptTurn({
           providerThread: thread.currentProviderThread(),
@@ -1721,6 +1723,7 @@ describe("MuseAdapter", () => {
       });
       fake.queueResponse("task/stopAll", new Error("host busy"));
       yield* assertFails(retry);
+      fake.queueResponse("task/list", { tasks: [] });
       yield* retry;
       assert.lengthOf(
         fake.calls.filter((call) => call.method === "task/stopAll"),
@@ -1762,10 +1765,13 @@ describe("MuseAdapter", () => {
         yield* fake.takeCall("task/list");
 
         const beforeClear = new Set(harness.eventsOf("provider_thread.updated"));
+        // The post-Stop confirmation read sees the command gone; the older in-flight
+        // listing stays stale and must not restore the roster after Stop clears it.
+        fake.queueResponse("task/list", { tasks: [] });
         const interrupt = yield* turn
           .interrupt({ requestRuntimeRestart: true })
           .pipe(Effect.forkScoped);
-        // Stop clears the roster while the listing is still in flight.
+        // Stop clears the roster while the older listing is still in flight.
         const cleared = yield* awaitNext(
           harness,
           "provider_thread.updated",
@@ -1855,6 +1861,8 @@ describe("MuseAdapter", () => {
             (task) => task.taskId === "cmd-replay",
           ),
         );
+        // Muse confirms the stop with an empty post-Stop task/list read.
+        fake.queueResponse("task/list", { tasks: [] });
         const interrupt = yield* turn
           .interrupt({ requestRuntimeRestart: true })
           .pipe(Effect.forkScoped);
@@ -1910,6 +1918,62 @@ describe("MuseAdapter", () => {
   );
 
   it.effect(
+    "holds the roster after the task/stopAll ack until a post-Stop task/list confirms the command stopped",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* makeMuse();
+        const { harness, thread } = yield* openMuse(fake);
+        const { turn, nativeId } = yield* startTurn(thread, fake);
+        yield* fake.emit("item/updated", {
+          turnId: nativeId,
+          item: {
+            itemId: "cmd-unconfirmed",
+            turnId: nativeId,
+            kind: "toolCall",
+            tool: "bash",
+            args: JSON.stringify({ command: "sleep 60", description: "Unconfirmed task" }),
+            revision: 1,
+            status: "inProgress",
+            background: true,
+          },
+        });
+        yield* harness.awaitEventOf("provider_thread.updated", (event) =>
+          (event.providerThread.pendingBackgroundTasks ?? []).some(
+            (task) => task.taskId === "cmd-unconfirmed",
+          ),
+        );
+        // First confirmation read still lists the command; a later read confirms it stopped.
+        fake.queueResponse("task/list", {
+          tasks: [
+            {
+              taskId: "cmd-unconfirmed",
+              kind: "tool.bash",
+              status: "inProgress",
+              tool: "bash",
+              executionMode: "background",
+            },
+          ],
+        });
+        fake.queueResponse("task/list", { tasks: [] });
+        const interrupt = yield* turn
+          .interrupt({ requestRuntimeRestart: true })
+          .pipe(Effect.forkScoped);
+        yield* fake.takeCall("task/stopAll");
+        yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "cancelled" });
+        yield* fake.takeCall("task/list");
+        // The ack alone has not settled the stop: Stop is still waiting on confirmation.
+        assert.isUndefined(interrupt.pollUnsafe());
+        yield* TestClock.adjust("250 millis");
+        yield* Fiber.join(interrupt);
+        assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+        assert.deepStrictEqual(
+          harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.pendingBackgroundTasks,
+          [],
+        );
+      }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect(
     "does not block Stop or native events while a scheduled task/list retry read is stalled",
     () =>
       Effect.gen(function* () {
@@ -1942,7 +2006,9 @@ describe("MuseAdapter", () => {
         fake.queueResponse("task/list", pendingList.promise);
         yield* TestClock.adjust("500 millis");
         yield* fake.takeCall("task/list");
-        // Stop settles the roster without waiting for the stalled scheduled read.
+        // Stop settles the roster without waiting for the stalled scheduled read;
+        // its own confirmation read sees the command gone.
+        fake.queueResponse("task/list", { tasks: [] });
         const beforeClear = new Set(harness.eventsOf("provider_thread.updated"));
         const interrupt = yield* harness.session
           .interruptTurn({
@@ -2084,6 +2150,7 @@ describe("MuseAdapter", () => {
         ),
       );
       fake.queueResponse("turn/interrupt", new Error("host busy"));
+      fake.queueResponse("task/list", { tasks: [] });
       const stop = yield* turn.interrupt({ requestRuntimeRestart: true }).pipe(Effect.forkScoped);
       assert.strictEqual((yield* fake.takeCall("turn/interrupt")).params.turnId, nativeId);
       yield* fake.takeCall("task/stopAll");
@@ -2117,6 +2184,7 @@ describe("MuseAdapter", () => {
         ),
       );
       const ack = pendingPromise<Record<string, unknown>>();
+      fake.queueResponse("task/list", { tasks: [] });
       fake.queueResponse("turn/interrupt", ack.promise);
       const stop = yield* turn.interrupt({ requestRuntimeRestart: true }).pipe(Effect.forkScoped);
       assert.strictEqual((yield* fake.takeCall("turn/interrupt")).params.turnId, nativeId);
@@ -2214,6 +2282,7 @@ describe("MuseAdapter", () => {
       yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "completed" });
       yield* fake.takeCall("task/list");
       const beforeClear = new Set(harness.eventsOf("provider_thread.updated"));
+      fake.queueResponse("task/list", { tasks: [] });
       const interrupt = yield* turn
         .interrupt({ requestRuntimeRestart: true })
         .pipe(Effect.forkScoped);
@@ -2413,6 +2482,7 @@ describe("MuseAdapter", () => {
       );
       yield* Deferred.await(offered);
       assert.lengthOf(offers, 1);
+      fake.queueResponse("task/list", { tasks: [] });
       ack.resolve({});
       yield* fake.takeCall("task/stopAll");
       assert.strictEqual((yield* fake.takeCall("turn/interrupt")).params.turnId, "held-wake");
