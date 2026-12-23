@@ -6,12 +6,8 @@ import {
   MessageId,
   EventId,
   NodeId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2Run,
   PlanId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
@@ -20,7 +16,12 @@ import {
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -2767,6 +2768,123 @@ it.effect("explicit settle clears snooze atomically and stays idempotent after r
   }).pipe(Effect.provide(layerTest)),
 );
 
+const finishedThreadToSettle = Effect.fn(function* (threadId: ThreadId, queueWake: boolean) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const sql = yield* SqlClient.SqlClient;
+  yield* orchestrator.dispatch({
+    type: "thread.create",
+    commandId: CommandId.make(`create:${threadId}`),
+    threadId,
+    projectId: ProjectId.make("project:settle-long-history"),
+    title: "Long history",
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    createdBy: "user",
+    creationSource: "web",
+  });
+  const send = (name: string, createdBy: "user" | "agent") =>
+    orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`send:${name}:${threadId}`),
+      threadId,
+      messageId: MessageId.make(`message:${name}:${threadId}`),
+      text: name,
+      attachments: [],
+      dispatchMode: { type: createdBy === "user" ? "start_immediately" : "queue_after_active" },
+      createdBy,
+      creationSource: "server",
+    });
+  yield* send("work", "user");
+  if (queueWake) yield* send("wake", "agent");
+  const run = (yield* projections.getThreadRecords(threadId, ["runs"])).runs[0]!;
+  const completedAt = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+  yield* projections.apply({
+    id: EventId.make(`event:finish:${threadId}`),
+    type: "run.updated",
+    threadId,
+    runId: run.id,
+    occurredAt: completedAt,
+    payload: { ...run, status: "completed", startedAt: completedAt, completedAt },
+  });
+  // Older than the run above; reading either row fails.
+  yield* sql`INSERT INTO orchestration_v2_projection_runs
+    (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
+    VALUES ('obsolete-run', ${threadId}, 0, 'codex', 'completed', '2025-01-01T00:00:00.000Z',
+      '2025-01-01T00:00:00.000Z', '{"obsolete":true}')`;
+  yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests
+    (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
+    VALUES ('obsolete-request', ${threadId}, 'old-node', 'command', 'resolved',
+      '2025-01-01T00:00:00.000Z', '{"obsolete":true}')`;
+  return run;
+});
+
+it.effect.each(["thread.settle", "thread.auto-settle"] as const)(
+  "%s does not read finished runs or answered requests",
+  (type) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:settle-long-history");
+      yield* finishedThreadToSettle(threadId, false);
+      const base = { commandId: CommandId.make("settle-long-history"), threadId };
+      yield* orchestrator.dispatch(
+        type === "thread.settle"
+          ? { type, ...base }
+          : { type, ...base, snapshotAt: (yield* projections.getThread(threadId)).updatedAt },
+      );
+      assert.equal((yield* projections.getThread(threadId)).settledOverride, "settled");
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("background work blocks settling when an automatic message is queued after it", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:settle-under-queue");
+    const run = yield* finishedThreadToSettle(threadId, true);
+    const now = yield* DateTime.now;
+    yield* projections.apply({
+      id: EventId.make("event:settle-under-queue"),
+      type: "turn-item.updated",
+      threadId,
+      runId: run.id,
+      occurredAt: now,
+      payload: {
+        id: TurnItemId.make("item:settle-under-queue"),
+        threadId,
+        runId: run.id,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1000,
+        status: "running",
+        title: "Background task",
+        startedAt: now,
+        completedAt: null,
+        updatedAt: now,
+        type: "dynamic_tool",
+        toolName: "task",
+        input: {},
+      },
+    });
+    const blocked = yield* orchestrator
+      .dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make("settle-under-queue"),
+        threadId,
+      })
+      .pipe(Effect.flip);
+    assert.include(String(blocked.cause), "still running background agents or commands");
+    assert.isNull((yield* projections.getThread(threadId)).settledOverride);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 const checkQueueAndStopReads = (type: "thread.stop" | "run.interrupt") =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -3048,6 +3166,7 @@ const checkQueueAndStopReads = (type: "thread.stop" | "run.interrupt") =>
       }),
     );
     walks.push(...(yield* historyWalks("queued-run.edit")));
+    stopReads.length = 0;
     yield* observed(
       orchestrator.dispatch({
         type: "queued-message.promote-to-steer",
@@ -3058,6 +3177,14 @@ const checkQueueAndStopReads = (type: "thread.stop" | "run.interrupt") =>
       }),
     );
     walks.push(...(yield* historyWalks("queued-message.promote-to-steer")));
+    const unboundedSteerReads: Array<string> = [];
+    for (const [query, params] of stopReads) {
+      const plan = yield* sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, params);
+      if (plan.some(({ detail }) => /^SEARCH .*(runs|messages) .*\(thread_id=\?\)$/.test(detail))) {
+        unboundedSteerReads.push(query.replace(/\s+/g, " ").trim());
+      }
+    }
+    assert.deepEqual(unboundedSteerReads, [], "steering read every run or user message");
     yield* dispatch("cancelled");
     const cancelledRun = (yield* projections.getThreadProjection(threadId)).runs.at(-1)!;
     assert.equal(cancelledRun.status, "queued");
