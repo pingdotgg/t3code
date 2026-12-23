@@ -392,12 +392,13 @@ export function start(configuration: PreviewStreamConfiguration) {
       send(mouseInput(event, point, "down", button));
       return;
     }
-    touch = { start: event, last: event, panning: false };
     const point = pagePoint(event.clientX, event.clientY, false);
     if (!point) {
-      probe = null;
+      // A touch that starts in the letterbox gutter must not become a tap when it lifts inside.
+      touch = probe = null;
       return;
     }
+    touch = { start: event, last: event, panning: false };
     const cached = probeCache;
     const reuse =
       cached !== null &&
@@ -488,7 +489,11 @@ export function start(configuration: PreviewStreamConfiguration) {
     if (!ended || ended.start.pointerId !== event.pointerId) return;
     touch = null;
     const answered = probe;
-    if (cancelled || ended.panning) {
+    // A release can land past the slop with no pointermove between, so check it here too.
+    const moved =
+      Math.hypot(event.clientX - ended.start.clientX, event.clientY - ended.start.clientY) >=
+      TAP_SLOP_PX;
+    if (cancelled || ended.panning || moved) {
       if (answered) answered.end = "panned";
       return;
     }
