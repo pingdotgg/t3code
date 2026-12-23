@@ -1,4 +1,4 @@
-import { graphemeSegmenter } from "./graphemes.ts";
+import { graphemeBounds } from "./graphemes.ts";
 import { parse, type ParseError } from "jsonc-parser";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -264,7 +264,7 @@ export function humanizeThemeName(raw: string): string {
 // Empty when the first cluster alone is too long, so callers fall back to another name.
 export function truncateThemeName(value: string): string {
   if (value.length <= 48) return value;
-  return value.slice(0, graphemeSegmenter().segment(value).containing(48)!.index);
+  return value.slice(0, graphemeBounds(value, 48).start);
 }
 
 function resolveName(value: Record<string, unknown>, resolve: M): string {
@@ -609,15 +609,15 @@ export function pairVsCodeThemes(
 
 export function numberedThemeName(label: string, suffix: string): string {
   const suffixId = themeIdFromName(suffix);
-  const base = Array.from(graphemeSegmenter().segment(label), ({ segment }) => segment);
-  while (base.length > 0) {
-    const stem = base.join("").trimEnd();
+  let end = label.length;
+  while (end > 0) {
+    const stem = label.slice(0, end).trimEnd();
     const name = `${stem}${suffix}`;
     const id = themeIdFromName(name);
     if (name.length <= 48 && id.split("-").at(-1) === suffixId && id !== themeIdFromName(stem)) {
       return name;
     }
-    base.pop();
+    end = graphemeBounds(label, end - 1).start;
   }
   return suffix.trimStart();
 }
