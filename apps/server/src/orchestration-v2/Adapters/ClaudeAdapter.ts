@@ -4482,48 +4482,26 @@ const CLAUDE_FAST_MODE_OFF_REASONS: Partial<Record<string, string>> = {
   disabled_by_env: "CLAUDE_CODE_DISABLE_FAST_MODE is set",
   model_not_allowed: "this model cannot use it",
 };
-const CLAUDE_FAST_MODE_NOT_APPLIED =
-  "Fast mode was not applied. Claude is answering at standard speed.";
 
-/** Why Claude Code runs a Fast request at standard speed. */
-function claudeFastModeNotice(message: SDKMessage): string | undefined {
+/** The specific reason a frame gives for running a Fast request at standard speed. */
+function claudeFastModeReason(message: SDKMessage): string | undefined {
   // The state stays "on" when the API refuses the overage; only this frame gives the reason.
   if (message.type === "system" && message.subtype === "notification") {
     return message.key === "fast-mode-overage-rejected" ? message.text : undefined;
   }
-  if (
-    !(message.type === "system" && message.subtype === "init") &&
-    !(
-      message.type === "result" &&
-      !message.is_error &&
-      terminalStatusFromResult(message) === "completed"
-    )
-  ) {
-    return undefined;
-  }
+  const answered =
+    message.type === "result" &&
+    !message.is_error &&
+    terminalStatusFromResult(message) === "completed";
+  if (!answered && !(message.type === "system" && message.subtype === "init")) return undefined;
   if (message.fast_mode_state === "cooldown") {
     return "Fast mode is cooling down after a rate limit. Claude is answering at standard speed.";
   }
-  const reason = message.fast_mode_disabled_reason;
-  if (message.fast_mode_state !== "off" || reason === "pending") return undefined;
-  const detail = reason ? CLAUDE_FAST_MODE_OFF_REASONS[reason] : undefined;
-  return detail === undefined
-    ? CLAUDE_FAST_MODE_NOT_APPLIED
-    : `Fast mode is off: ${detail}. Claude is answering at standard speed.`;
-}
-
-/** The model's root reply that a frame starts or completes. */
-function claudeRootReply(message: SDKMessage) {
-  if (message.type === "assistant") {
-    return message.parent_tool_use_id === null && message.message.model !== "<synthetic>"
-      ? message.message
+  const detail =
+    message.fast_mode_state === "off"
+      ? CLAUDE_FAST_MODE_OFF_REASONS[message.fast_mode_disabled_reason ?? ""]
       : undefined;
-  }
-  return message.type === "stream_event" &&
-    message.parent_tool_use_id === null &&
-    message.event.type === "message_start"
-    ? message.event.message
-    : undefined;
+  return detail && `Fast mode is off: ${detail}. Claude is answering at standard speed.`;
 }
 
 function requiresClaudeApproval(context: ActiveClaudeTurnContext): boolean {
@@ -6282,7 +6260,8 @@ interface ActiveClaudeTurnContext {
   fastRequested: boolean;
   // Waits for a standard-speed reply, since the turn can fail, stop or be served fast first.
   fastModeReason: string | undefined;
-  fastModeNotice: string | undefined;
+  // The last reply that did not say it was served fast.
+  fastModeReplyId: string | undefined;
 }
 
 interface ActiveClaudeProviderRetry {
@@ -7376,38 +7355,40 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         ) {
           // A wake replays later and may have run before Fast was turned on.
           if (isClaudeProviderContinuationTurn(turn.input)) return;
-          const reason = claudeFastModeNotice(message);
-          // Each native turn opens with init, so the prompt's own replaces a wake's.
-          if (reason !== undefined || (message.type === "system" && message.subtype === "init")) {
-            turn.fastModeReason = reason;
-          }
-          const reply = claudeRootReply(message);
+          const reason = claudeFastModeReason(message);
+          turn.fastModeReason = reason ?? turn.fastModeReason;
+          const reply =
+            message.type === "assistant" &&
+            message.parent_tool_use_id === null &&
+            message.message.model !== "<synthetic>"
+              ? message.message
+              : undefined;
           const speed = reply?.usage?.speed;
           // A reply served fast, or turning Fast off, makes the next refusal news again.
           if (!turn.fastRequested || speed === "fast") {
             turn.fastModeReason = undefined;
+            turn.fastModeReplyId = undefined;
             announcedFastModeNotices.delete(live.nativeThreadId);
             return;
           }
-          const shown = turn.fastModeNotice;
-          // Only a reply proves the turn ran at standard speed; later frames can add the reason.
-          if (reply === undefined && shown === undefined) return;
+          turn.fastModeReplyId = reply?.id ?? turn.fastModeReplyId;
+          // A reply can leave its speed out; then only the completed result tells.
+          const settled =
+            reply !== undefined || (message.type === "result" && reason !== undefined);
+          if (!settled || announcedFastModeNotices.has(live.nativeThreadId)) return;
           const notice =
             turn.fastModeReason ??
-            (speed === "standard" ? CLAUDE_FAST_MODE_NOT_APPLIED : undefined);
-          if (notice === undefined || notice === shown) return;
-          if (shown !== undefined && shown !== CLAUDE_FAST_MODE_NOT_APPLIED) return;
-          if (shown === undefined) {
-            if (announcedFastModeNotices.has(live.nativeThreadId)) return;
-            announcedFastModeNotices.add(live.nativeThreadId);
-            if (announcedFastModeNotices.size > 1000) {
-              const oldest = announcedFastModeNotices.values().next().value;
-              if (oldest !== undefined) announcedFastModeNotices.delete(oldest);
-            }
+            (speed === "standard"
+              ? "Fast mode was not applied. Claude is answering at standard speed."
+              : undefined);
+          if (notice === undefined || turn.fastModeReplyId === undefined) return;
+          announcedFastModeNotices.add(live.nativeThreadId);
+          if (announcedFastModeNotices.size > 1000) {
+            const oldest = announcedFastModeNotices.values().next().value;
+            if (oldest !== undefined) announcedFastModeNotices.delete(oldest);
           }
-          turn.fastModeNotice = notice;
-          const nativeItemId = `fast-mode:${turn.providerTurnId}`;
-          yield* emitSystemNotice(turn, nativeItemId, notice);
+          // Named after the reply, since a turn can be served fast and then refused again.
+          yield* emitSystemNotice(turn, `fast-mode:${turn.fastModeReplyId}`, notice);
         });
         const openedNativeThreads = yield* Ref.make(new Set<string>());
         const markOpenedNativeThread = (nativeThreadId: string) =>
@@ -13488,12 +13469,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           if (message.type !== "stream_event") {
             yield* trackClaudeGoal({ nativeThreadId: liveQuery.nativeThreadId, context, message });
-          }
-          if (
-            (message.type !== "stream_event" || message.event.type === "message_start") &&
-            context === (yield* Ref.get(activeTurn))
-          ) {
-            yield* announceFastMode(context, liveQuery, message);
+            if (context === (yield* Ref.get(activeTurn))) {
+              yield* announceFastMode(context, liveQuery, message);
+            }
           }
 
           if (message.type === "stream_event" && !message.parent_tool_use_id) {
@@ -17051,7 +17029,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               executedModel: undefined,
               fastRequested: querySession.selection.settings.fastMode === true,
               fastModeReason: undefined,
-              fastModeNotice: undefined,
+              fastModeReplyId: undefined,
             };
             if (
               !(yield* backgroundCompactionEnabled) ||

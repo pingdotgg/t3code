@@ -2673,6 +2673,48 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("says once why a Fast request runs at standard speed", () =>
+    Effect.gen(function* () {
+      const instanceId = ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID;
+      const options = [{ id: "fastMode", value: true }];
+      const h = yield* makeClaudeHarness({
+        modelSelection: { instanceId, model: "claude-opus-5-5", options },
+      });
+      const key = "fast-mode-overage-rejected";
+      const refused = F.raw({ type: "system", subtype: "notification", key, text: "No credits" });
+      const reply = (speed?: string) => F.assistantText("Hi.", { usage: { speed } });
+      const cooldown = { fast_mode_state: "cooldown" };
+
+      const turn = yield* h.startTurn("First.");
+      yield* h.claude.emitAll([F.init(), refused]);
+      yield* h.steerTurn(turn, "Steer.");
+      yield* h.claude.emitAll([F.result({ terminalReason: "aborted_streaming" }), F.init()]);
+      yield* h.claude.emitAll([reply("standard"), reply("fast"), reply("standard"), refused]);
+      yield* h.claude.emitAndWait(F.raw({ ...F.result(), ...cooldown }));
+      yield* h.awaitTerminal(1);
+
+      yield* h.startTurn("Second.");
+      yield* h.claude.emitAll([F.init(cooldown), reply("standard"), reply("fast"), refused]);
+      yield* h.claude.emitAndWait(F.result({ isError: true }));
+      yield* h.awaitTerminal(2);
+
+      // Real replies often leave the speed out.
+      yield* h.startTurn("Third.");
+      yield* h.claude.emitAll([F.init(), reply(), F.raw({ ...F.result(), ...cooldown })]);
+      yield* h.awaitTerminal(3);
+      const notices = h.harness
+        .eventsOf("turn_item.updated")
+        .flatMap((e) => (e.turnItem.type === "system_notice" ? [e.turnItem.message] : []));
+      const cooling =
+        "Fast mode is cooling down after a rate limit. Claude is answering at standard speed.";
+      assert.deepEqual(notices, [
+        "No credits",
+        "Fast mode was not applied. Claude is answering at standard speed.",
+        cooling,
+      ]);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("answers an approval a held wake turn raises without waiting for the prompt echo", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness({ runtimePolicy: { runtimeMode: "approval-required" } });
