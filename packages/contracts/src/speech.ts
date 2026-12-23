@@ -150,7 +150,9 @@ export const SpeechCustomWords = Schema.Array(
   Schema.isMaxLength(100),
   Schema.makeFilter((entries) => {
     const spellings = entries.flatMap(({ term, aliases }) => [term, ...aliases]);
-    const keys = spellings.map((spelling) => spelling.trim().normalize("NFC").toLocaleLowerCase());
+    // Case duplicates pass: rejecting one saved under another locale would fail the whole settings
+    // file. Dictation drops them when it merges the dictionaries.
+    const keys = spellings.map((spelling) => spelling.trim().normalize("NFC"));
     return keys.every(Boolean) && new Set(keys).size === keys.length
       ? true
       : "Dictionary terms and aliases must be unique and nonempty.";
