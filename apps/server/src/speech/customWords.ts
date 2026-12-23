@@ -280,13 +280,18 @@ export function makeSpeechTextCorrector(
     .flatMap(({ term, aliases }) => [term, ...aliases].map((spelling) => ({ spelling, term })))
     .sort((left, right) => right.spelling.length - left.spelling.length);
   if (spellings.length === 0) return apply;
-  const lookup = new Map<string, string>();
+  const lookup = new Map(
+    spellings.map(({ spelling, term }) => [spelling.toLocaleLowerCase(), term]),
+  );
   const foldedLookup = new Map<string, string>();
+  // Turkish tells I from i, so its own casing decides first and this only catches what it misses.
+  const anyLocaleLookup = new Map<string, string>();
   for (const { spelling, term } of spellings) {
-    const exactKey = spelling.toLowerCase();
-    if (!lookup.has(exactKey)) lookup.set(exactKey, term);
-    const key = foldApostrophes(spelling).toLowerCase();
+    const folded = foldApostrophes(spelling);
+    const key = folded.toLocaleLowerCase();
     if (!foldedLookup.has(key)) foldedLookup.set(key, term);
+    const anyLocaleKey = folded.toLowerCase();
+    if (!anyLocaleLookup.has(anyLocaleKey)) anyLocaleLookup.set(anyLocaleKey, term);
   }
   const branches = [...new Set(spellings.map(({ spelling }) => escapeSpelling(spelling)))];
   const pattern = new RegExp(
@@ -298,8 +303,12 @@ export function makeSpeechTextCorrector(
     let cursor = 0;
     for (const match of text.matchAll(pattern)) {
       output += apply(text.slice(cursor, match.index));
-      const matched = match[0].toLowerCase();
-      output += lookup.get(matched) ?? foldedLookup.get(foldApostrophes(matched)) ?? match[0];
+      const matched = match[0].toLocaleLowerCase();
+      output +=
+        lookup.get(matched) ??
+        foldedLookup.get(foldApostrophes(matched)) ??
+        anyLocaleLookup.get(foldApostrophes(match[0]).toLowerCase()) ??
+        match[0];
       cursor = match.index + match[0].length;
     }
     return output + apply(text.slice(cursor));
@@ -338,19 +347,16 @@ export function normalizeSpeechCustomWords(words: SpeechCustomWords): SpeechCust
   return words
     .flatMap(({ term, aliases }) => {
       const preferred = normalizeWord(term);
-      const key = preferred.toLowerCase();
-      if (!preferred || preferred.length > 50) return [];
-      const repeated = seen.has(key);
+      const key = preferred.toLocaleLowerCase();
+      if (!preferred || preferred.length > 50 || seen.has(key)) return [];
       seen.add(key);
       const normalizedAliases = aliases.flatMap((alias) => {
         const value = normalizeWord(alias);
-        const aliasKey = value.toLowerCase();
+        const aliasKey = value.toLocaleLowerCase();
         if (!value || value.length > 50 || seen.has(aliasKey)) return [];
         seen.add(aliasKey);
         return [value];
       });
-      // A client in another language can send terms that repeat here; their own aliases still count.
-      if (repeated && normalizedAliases.length === 0) return [];
       return [{ term: preferred, aliases: normalizedAliases.slice(0, 8) }];
     })
     .slice(0, 100);
