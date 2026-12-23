@@ -306,6 +306,27 @@ export const HTML_RENDER_FULLSCREEN_PARAM = "t3-fullscreen";
 // Served with the fullscreen document so previously published pages get the bridge too.
 export const HTML_RENDER_ESCAPE_SCRIPT = `<script>${escape}</script>`;
 
+/** Asks the server to append `HTML_DOCUMENT_END_SCRIPT`. Servers that cannot ignore it. */
+export const HTML_DOCUMENT_END_PARAM = "t3-document-end";
+
+const DOCUMENT_END_METHOD = "t3/notifications/document-end";
+
+/**
+ * Appended after a page, so it runs only once the whole document has arrived. A frame's `load`
+ * also waits for every image, and a page's own policy can block this script, so hosts take
+ * either as proof.
+ */
+export const HTML_DOCUMENT_END_SCRIPT = `<script>if(window.parent!==window)window.parent.postMessage(${JSON.stringify({ jsonrpc: "2.0", method: DOCUMENT_END_METHOD })},"*")</script>`;
+
+export function isHtmlDocumentEnd(data: unknown): boolean {
+  if (typeof data !== "object" || data === null) return false;
+  const { jsonrpc, method } = data as Record<string, unknown>;
+  return jsonrpc === "2.0" && method === DOCUMENT_END_METHOD;
+}
+
+export const htmlDocumentEndUrl = (url: string) =>
+  `${url}${url.includes("?") ? "&" : "?"}${HTML_DOCUMENT_END_PARAM}=1`;
+
 export function readHtmlRenderContentSize(data: unknown) {
   if (typeof data !== "object" || data === null) return undefined;
   const { jsonrpc, method, params } = data as Record<string, unknown>;

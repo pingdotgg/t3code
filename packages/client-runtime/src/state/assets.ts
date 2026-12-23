@@ -173,6 +173,32 @@ export function retainLoadedAssetUrl(open: OpenAssetUrl, latest: string | null):
 export const pageAttemptUrl = (url: string, attempt: number) =>
   attempt === 0 ? url : `${url}${url.includes("?") ? "&" : "?"}attempt=${attempt}`;
 
+/**
+ * Lets pages that are still loading hear that their environment has connected again. A thread can
+ * show many pages, so they share one `watch` per environment, and a page that has finished stops
+ * listening: the result of a call takes false then, and true when the page has to load again.
+ */
+export function createNewSessionListeners(
+  watch: (environmentId: EnvironmentId, onSession: () => void) => void,
+) {
+  const waiting = new Map<EnvironmentId, Set<() => void>>();
+  return (environmentId: EnvironmentId, onSession: () => void) => {
+    let listeners = waiting.get(environmentId);
+    if (listeners === undefined) {
+      const added = new Set<() => void>();
+      waiting.set(environmentId, (listeners = added));
+      watch(environmentId, () => {
+        for (const listener of added) listener();
+      });
+    }
+    const pages = listeners;
+    // Its own function, so two pages that pass the same one each have an entry.
+    const listener = () => onSession();
+    pages.add(listener);
+    return (isLoading: boolean) => void (isLoading ? pages.add(listener) : pages.delete(listener));
+  };
+}
+
 type AssetUrlTarget = {
   readonly environmentId: EnvironmentId;
   readonly input: { readonly resource: AssetResource };

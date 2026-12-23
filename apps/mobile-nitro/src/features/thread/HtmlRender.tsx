@@ -18,7 +18,11 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { refreshAssetUrl, useAssetUrlState, useNewSession } from "../../state/assets.ts";
+import {
+  refreshAssetUrl,
+  useAssetUrlState,
+  useNewSessionWhileLoading,
+} from "../../state/assets.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -195,7 +199,7 @@ function useHtmlRenderPage(environmentId: EnvironmentId, resource: AssetResource
     }
   };
   // A ref keeps a thread's many pages from rendering again as each finishes.
-  useNewSession(environmentId, () => {
+  const setLoading = useNewSessionWhileLoading(environmentId, () => {
     if (uri === null || (loaded.current && !failed)) return;
     retried.current = false;
     handleLoadError();
@@ -206,8 +210,13 @@ function useHtmlRenderPage(environmentId: EnvironmentId, resource: AssetResource
     failed: failed || (uri === null && asset._tag === "Failure"),
     handleLoad: () => {
       loaded.current = true;
+      setLoading(false);
     },
-    handleLoadError,
+    /** A page that fails after it had finished follows the connection again. */
+    handleLoadError: () => {
+      setLoading(true);
+      handleLoadError();
+    },
     reload,
   };
 }

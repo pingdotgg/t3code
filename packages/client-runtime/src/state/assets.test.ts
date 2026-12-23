@@ -31,6 +31,7 @@ import { type HostRef, makeAtomRuntime } from "../../testkit/story/Runner.ts";
 import {
   AssetUrlMinter,
   createAssetEnvironmentAtoms,
+  createNewSessionListeners,
   makeRevisionedAssetUrlFamily,
   createProjectFaviconUrlAtomFamily,
   isAssetUrlRefused,
@@ -541,4 +542,23 @@ describe("retainShownAssetUrl", () => {
     ).toBeNull();
     expect(retainShownAssetUrl(shown, "other", { _tag: "Loading" }, false)).toBeNull();
   });
+});
+
+it("tells only the pages still loading that their environment has connected again", () => {
+  const watched: Array<() => void> = [];
+  const listen = createNewSessionListeners((_, onSession) => watched.push(onSession));
+  const environmentId = EnvironmentId.make("environment");
+  let calls = 0;
+  const onSession = () => {
+    calls += 1;
+  };
+  const first = listen(environmentId, onSession);
+  listen(environmentId, onSession);
+  expect(watched).toHaveLength(1);
+  first(false);
+  watched[0]!();
+  expect(calls).toBe(1);
+  first(true);
+  watched[0]!();
+  expect(calls).toBe(3);
 });

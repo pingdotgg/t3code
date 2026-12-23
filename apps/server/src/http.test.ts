@@ -43,7 +43,7 @@ import {
   DESKTOP_READINESS_PROOF_PATH,
   isValidDesktopReadinessProof,
 } from "@t3tools/shared/desktopReadinessProof";
-import { FILE_PREVIEW_SCROLL_SCRIPT } from "@t3tools/shared/htmlRender";
+import { FILE_PREVIEW_SCROLL_SCRIPT, HTML_DOCUMENT_END_SCRIPT } from "@t3tools/shared/htmlRender";
 
 import { openMediaFile } from "./assets/MediaFile.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
@@ -147,6 +147,10 @@ describe("workspace page preview responses", () => {
       expect(yield* read({ path: page, renderIntent: "file-preview", download: true })).toBe(html);
       expect(yield* read({ path: page })).toBe(html);
       expect(yield* read({ path: style, renderIntent: "file-preview" })).toBe("body{}");
+      const appendedHtml = HTML_DOCUMENT_END_SCRIPT;
+      expect(yield* read({ path: page, appendedHtml })).toBe(html + appendedHtml);
+      expect(yield* read({ path: page, appendedHtml, download: true })).toBe(html);
+      expect(yield* read({ path: style, appendedHtml })).toBe("body{}");
     }).pipe(Effect.provide(layerFileResponse)),
   );
 });

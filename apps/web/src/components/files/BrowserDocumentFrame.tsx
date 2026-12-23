@@ -10,6 +10,7 @@ import {
   type FilePreviewScroll,
   filePreviewRestoreScrollMessage,
   isFilePreviewScrollRestored,
+  isHtmlDocumentEnd,
   readFilePreviewScroll,
   type HtmlRenderShortcut,
   htmlRenderShortcutsMessage,
@@ -181,10 +182,11 @@ export function BrowserDocumentFrame(props: {
   /** An `htmlRender` page has loaded in full; other frames cannot tell. */
   readonly onComplete?: () => void;
   /**
-   * An ordinary HTML page's frame has loaded, so its download was not cut and is not stuck. The
-   * browser's own error page loads as well.
+   * An ordinary HTML page's document has arrived, so its download was not cut and is not stuck:
+   * the page said so (see `HTML_DOCUMENT_END_SCRIPT`) or, for one that cannot, its frame loaded.
+   * The browser's own error page loads as well.
    */
-  readonly onLoad?: () => void;
+  readonly onArrive?: () => void;
   /** Toolbar actions for the in-app PDF viewer; Chromium's own viewer brings its own. */
   readonly pdfActions?: ReactNode;
 }) {
@@ -215,7 +217,7 @@ export function BrowserDocumentFrame(props: {
       documentKey={key}
       src={props.src}
       title={props.title}
-      onLoad={props.onLoad}
+      onArrive={props.onArrive}
     />
   );
 }
@@ -273,7 +275,7 @@ function FileDocument(props: {
   readonly documentKey: string;
   readonly src: string;
   readonly title: string;
-  readonly onLoad: (() => void) | undefined;
+  readonly onArrive: (() => void) | undefined;
 }) {
   const [frames, setFrames] = useState<FileDocumentFrames>(() => ({
     shown: { key: props.documentKey, src: props.src },
@@ -302,6 +304,11 @@ function FileDocument(props: {
       view.requestAnimationFrame(() => setFrames(showRevision(revision))),
     );
   const onFrameMessage = useEffectEvent((event: MessageEvent) => {
+    if (isHtmlDocumentEnd(event.data)) {
+      const latest = next === null ? shownFrame : nextFrame;
+      if (event.source === latest.current?.contentWindow) props.onArrive?.();
+      return;
+    }
     const position = readFilePreviewScroll(event.data);
     if (position !== undefined) {
       if (event.source === shownFrame.current?.contentWindow) {
@@ -317,8 +324,9 @@ function FileDocument(props: {
       reveal(next);
     }
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for the frames' scroll reports
-  useEffect(() => {
+  // Attach at commit because a fast page may have arrived before passive effects run.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for the frames' scroll and arrival reports
+  useLayoutEffect(() => {
     const onMessage = (event: MessageEvent) => onFrameMessage(event);
     view.addEventListener("message", onMessage);
     return () => view.removeEventListener("message", onMessage);
@@ -345,7 +353,7 @@ function FileDocument(props: {
             inert={revision === next}
             aria-hidden={revision === next ? true : undefined}
             onLoad={(event) => {
-              if (revision === (next ?? frames.shown)) props.onLoad?.();
+              if (revision === (next ?? frames.shown)) props.onArrive?.();
               const restore = revision === next ? scroll.current : restoreOnLoad.current;
               restoreOnLoad.current = null;
               if (restore === null) {
@@ -375,7 +383,10 @@ export function HtmlRenderDocument(props: {
     displayHeight: number,
     measured: { readonly width: number | undefined; readonly height: number },
   ) => void;
-  /** The page has reported in and finished loading, so it is not an error or cut page. */
+  /**
+   * The whole page has arrived, so it is not an error or cut page: it said so (see
+   * `HTML_DOCUMENT_END_SCRIPT`) or, for one that cannot, it reported in and finished loading.
+   */
   readonly onComplete?: () => void;
   readonly onUnhandledEscape?: () => void;
   /** Keeps the page's scrollIntoView calls from scrolling the host, for frames inline in the chat. */
@@ -495,6 +506,10 @@ export function HtmlRenderDocument(props: {
   // focus by script, so this blocks opens on load, though not a page that waits for the
   // reader's next input.
   const onFrameMessage = useEffectEvent((frame: HTMLIFrameElement, event: MessageEvent) => {
+    if (isHtmlDocumentEnd(event.data)) {
+      props.onComplete?.();
+      return;
+    }
     const size = readHtmlRenderContentSize(event.data);
     if (size !== undefined) {
       report("hasHeight");

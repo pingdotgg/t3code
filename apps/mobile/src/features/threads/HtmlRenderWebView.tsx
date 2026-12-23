@@ -25,7 +25,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
 import { useCutWebViewLoad } from "../../lib/useCutWebViewLoad";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
-import { refreshAssetUrl, useAssetUrlState, useNewSession } from "../../state/assets";
+import { refreshAssetUrl, useAssetUrlState, useNewSessionWhileLoading } from "../../state/assets";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 
@@ -266,11 +266,16 @@ export function ThreadHtmlRender(props: {
   };
   // A page that failed or has not finished loads again when the environment has connected again:
   // Android sets no time limit, so a load over a connection that went silent never fails.
-  useNewSession(props.environmentId, () => {
+  const setLoading = useNewSessionWhileLoading(props.environmentId, () => {
     if (uri === null || (loaded.current && !failed)) return;
     retried.current = false;
     handleLoadError();
   });
+  /** A page that fails after it had finished follows the connection again. */
+  const handleFrameError = () => {
+    setLoading(true);
+    handleLoadError();
+  };
 
   return (
     <View style={{ marginBottom: ROW_BOTTOM_MARGIN }}>
@@ -311,8 +316,9 @@ export function ThreadHtmlRender(props: {
             nested
             onLoad={() => {
               loaded.current = true;
+              setLoading(false);
             }}
-            onLoadError={handleLoadError}
+            onLoadError={handleFrameError}
           />
         ) : failed || asset._tag === "Failure" ? (
           <Pressable

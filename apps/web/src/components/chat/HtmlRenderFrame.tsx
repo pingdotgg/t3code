@@ -1,9 +1,9 @@
-import { useAtomMount, useAtomSubscribe } from "@effect/atom-react";
 import { pageAttemptUrl } from "@t3tools/client-runtime/state/assets";
 import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import {
   HTML_RENDER_COLUMN_WIDTH,
   HTML_RENDER_FULLSCREEN_PARAM,
+  htmlDocumentEndUrl,
   htmlRenderFileName,
   htmlRenderFitHeight,
   type HtmlRenderReference,
@@ -15,7 +15,7 @@ import { type ComponentProps, useEffect, useRef, useState } from "react";
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
 import { useOpenAssetUrlState } from "~/assets/openAssetUrl";
-import { environmentCatalog } from "~/connection/catalog";
+import { useNewSessionWhileLoading } from "~/assets/newSession";
 
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { Button } from "../ui/button";
@@ -26,6 +26,9 @@ import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const MIN_URL_LIFE_MS = 5 * 60_000;
+
+/** A try's URL for a signed one. The page tells when all of it has arrived, where the server can. */
+const pageSrc = (url: string, attempt: number) => pageAttemptUrl(htmlDocumentEndUrl(url), attempt);
 
 function fullscreenSrc(url: string) {
   const src = new URL(url, window.location.href);
@@ -38,15 +41,17 @@ function ExpandedHtmlRender(
   props: Omit<ComponentProps<typeof HtmlRenderDialog>, "onComplete"> & {
     readonly environmentId: EnvironmentId;
     readonly resource: AssetResource;
+    /** The try the dialog opened with, so that its own tries get URLs it has not loaded. */
+    readonly attempt: number;
   },
 ) {
-  const { environmentId, resource, ...dialog } = props;
+  const { environmentId, resource, attempt, ...dialog } = props;
   const { assetUrl, reconnects } = useOpenAssetUrlState(environmentId, resource);
   const [page, setPage] = useState({ src: props.src, reconnects });
   const [completeSrc, setCompleteSrc] = useState<string | null>(null);
   if (page.reconnects !== reconnects && page.src !== completeSrc && assetUrl._tag === "Success") {
     // The server signs the same URL again for a while, and the same URL would start no new load.
-    setPage({ src: fullscreenSrc(pageAttemptUrl(assetUrl.url, reconnects)), reconnects });
+    setPage({ src: fullscreenSrc(pageSrc(assetUrl.url, attempt + reconnects)), reconnects });
   }
   return (
     <HtmlRenderDialog {...dialog} src={page.src} onComplete={() => setCompleteSrc(page.src)} />
@@ -92,23 +97,20 @@ export function HtmlRenderFrame(props: {
   const [attempt, setAttempt] = useState(0);
   // A ref keeps a thread's many pages from rendering again as each finishes.
   const complete = useRef(false);
-  const sessionGeneration = environmentCatalog.sessionGenerationAtom(props.environmentId);
-  // A listener alone does not compute the atom, so nothing would follow the connection.
-  useAtomMount(sessionGeneration);
   // A page that a dropped connection left unfinished loads again once the environment is back.
-  useAtomSubscribe(sessionGeneration, () => {
+  const setLoading = useNewSessionWhileLoading(props.environmentId, () => {
     if (loaded === null || complete.current) return;
     setLoaded(null);
     setAttempt((value) => value + 1);
   });
-  const src = loaded === null ? null : pageAttemptUrl(loaded.src, attempt);
+  const src = loaded === null ? null : pageSrc(loaded.src, attempt);
   const failed = loaded === null && assetUrl._tag === "Failure";
   const refresh = useAssetUrlRefresh(props.environmentId, resource);
-  const [expandedSrc, setExpandedSrc] = useState<string | null>(null);
+  const [expandedPage, setExpandedPage] = useState<{ src: string; attempt: number } | null>(null);
   const { onFullscreenChange } = props;
   // Tied to the viewer's lifetime: unmounting while expanded must still release
   // the timeline's follow pin, which a close handler alone never reaches.
-  const expanded = expandedSrc !== null;
+  const expanded = expandedPage !== null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the parent's fullscreen pin while expanded and releases it on collapse or unmount
   useEffect(() => {
     if (!expanded) return;
@@ -129,6 +131,7 @@ export function HtmlRenderFrame(props: {
             containScroll
             onComplete={() => {
               complete.current = true;
+              setLoading(false);
             }}
             onContentHeight={(displayHeight, measured) => {
               // Older published pages only send a height.
@@ -150,10 +153,10 @@ export function HtmlRenderFrame(props: {
                   onClick={async () => {
                     const url =
                       loaded !== null && loaded.expiresAt - Date.now() > MIN_URL_LIFE_MS
-                        ? src
+                        ? loaded.src
                         : await refresh().catch(() => null);
                     if (url !== null) {
-                      setExpandedSrc(fullscreenSrc(url));
+                      setExpandedPage({ src: fullscreenSrc(pageSrc(url, attempt)), attempt });
                     } else
                       toastManager.add({
                         type: "error",
@@ -182,14 +185,15 @@ export function HtmlRenderFrame(props: {
         </p>
       ) : null}
       {/* Outside the frame's branch, which goes away while a new try gets its URL. */}
-      {expandedSrc !== null ? (
+      {expandedPage !== null ? (
         <ExpandedHtmlRender
           environmentId={props.environmentId}
           resource={resource}
-          src={expandedSrc}
+          src={expandedPage.src}
+          attempt={expandedPage.attempt}
           htmlRender={props.htmlRender}
           threadRef={props.threadRef}
-          onClose={() => setExpandedSrc(null)}
+          onClose={() => setExpandedPage(null)}
         />
       ) : null}
     </div>

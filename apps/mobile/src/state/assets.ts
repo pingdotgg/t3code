@@ -5,6 +5,7 @@ import {
   assetUrlStateFromResult,
   blockedAssetUrlState,
   createAssetEnvironmentAtoms,
+  createNewSessionListeners,
   createProjectFaviconUrlAtomFamily,
   EMPTY_ASSET_URL_ATOM,
   makeRevisionedAssetUrlFamily,
@@ -15,7 +16,7 @@ import {
 } from "@t3tools/client-runtime/state/assets";
 import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { msg, useMessages } from "gt-react-native";
-import { useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -268,6 +269,32 @@ export function useNewSession(environmentId: EnvironmentId | null, onSession: ()
   // A listener alone does not compute the atom, so nothing would follow the connection.
   useAtomMount(sessionGeneration);
   useAtomSubscribe(sessionGeneration, onSession);
+}
+
+const listenForNewSession = createNewSessionListeners((environmentId, onSession) => {
+  const sessionGeneration = environmentCatalog.sessionGenerationAtom(environmentId);
+  // A listener alone does not compute the atom, so nothing would follow the connection.
+  appAtomRegistry.mount(sessionGeneration);
+  appAtomRegistry.subscribe(sessionGeneration, onSession);
+});
+
+/**
+ * Runs `onSession` each time the environment has connected again, for a page that is still loading
+ * (see `createNewSessionListeners`). Call the result with false once the page has finished.
+ */
+export function useNewSessionWhileLoading(environmentId: EnvironmentId, onSession: () => void) {
+  const handleSession = useEffectEvent(onSession);
+  const listening = useRef<((isLoading: boolean) => void) | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens to the connection while the page is mounted
+  useEffect(() => {
+    const setListening = listenForNewSession(environmentId, () => handleSession());
+    listening.current = setListening;
+    return () => {
+      setListening(false);
+      listening.current = null;
+    };
+  }, [environmentId]);
+  return (isLoading: boolean) => listening.current?.(isLoading);
 }
 
 /**

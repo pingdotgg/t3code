@@ -3,6 +3,7 @@ import {
   type AssetUrlState,
   assetUrlStateFromResult,
   createAssetEnvironmentAtoms,
+  createNewSessionListeners,
   createProjectFaviconUrlAtomFamily,
   isAssetUrlRefused,
   type OpenAssetUrl,
@@ -15,7 +16,7 @@ import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { environmentCatalog, environmentPresentations } from "./environments.ts";
@@ -155,6 +156,31 @@ export function useNewSession(environmentId: EnvironmentId | null, onSession: ()
   // A listener alone does not compute the atom, so nothing would follow the connection.
   useAtomMount(sessionGeneration);
   useAtomSubscribe(sessionGeneration, onSession);
+}
+
+const listenForNewSession = createNewSessionListeners((environmentId, onSession) => {
+  const sessionGeneration = environmentCatalog.sessionGenerationAtom(environmentId);
+  // A listener alone does not compute the atom, so nothing would follow the connection.
+  appAtomRegistry.mount(sessionGeneration);
+  appAtomRegistry.subscribe(sessionGeneration, onSession);
+});
+
+/**
+ * Runs `onSession` each time the environment has connected again, for a page that is still loading
+ * (see `createNewSessionListeners`). Call the result with false once the page has finished.
+ */
+export function useNewSessionWhileLoading(environmentId: EnvironmentId, onSession: () => void) {
+  const handleSession = useEffectEvent(onSession);
+  const listening = useRef<((isLoading: boolean) => void) | null>(null);
+  useEffect(() => {
+    const setListening = listenForNewSession(environmentId, () => handleSession());
+    listening.current = setListening;
+    return () => {
+      setListening(false);
+      listening.current = null;
+    };
+  }, [environmentId]);
+  return (isLoading: boolean) => listening.current?.(isLoading);
 }
 
 /** Mints `resource`'s URL again, as apps/mobile's refreshAssetUrl; null when it cannot. */

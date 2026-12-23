@@ -1,6 +1,12 @@
 import DocumentPages, { sanitizeDocumentHtml } from "./DocumentPages";
 import { act, fakeTimers, render, stubGlobal, type Screen } from "../../../test/render";
+import { pageAttemptUrl } from "@t3tools/client-runtime/state/assets";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  HTML_DOCUMENT_END_SCRIPT,
+  htmlDocumentEndUrl,
+  isHtmlDocumentEnd,
+} from "@t3tools/shared/htmlRender";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 import { isMacPlatform } from "~/lib/utils";
@@ -913,15 +919,25 @@ it("keeps an open HTML page while disconnected and loads it again after reconnec
   }
 });
 
-it("loads an HTML page again at the same URL after a reconnect only while its frame has not loaded", async () => {
-  // The request for the image is held, as on a connection that went silent, so the frame's load
-  // never fires.
+it("loads an HTML page again at the same URL after a reconnect only until it has arrived", async () => {
+  // The image's request is held, so no frame that asks for it fires `load`.
   const session = cdp();
   await session.send("Fetch.enable", { patterns: [{ urlPattern: "*t3-held-request*" }] });
-  const pageUrl = (html: string) => `data:text/html,${encodeURIComponent(html)}`;
-  const unfinished = pageUrl('<img src="http://t3-held-request.invalid/">');
-  const finished = pageUrl("<textarea></textarea>");
-  refresh.mockReset().mockResolvedValue(unfinished);
+  const heldImage = '<img src="http://t3-held-request.invalid/">';
+  const signed = (html: string) => `data:text/html,${encodeURIComponent(html)}`;
+  const shown = (url: string, attempt = 0) => pageAttemptUrl(htmlDocumentEndUrl(url), attempt);
+  // All of it is there and says so, while its image is still on the way.
+  const arrived = signed(`<textarea></textarea>${heldImage}${HTML_DOCUMENT_END_SCRIPT}`);
+  // Neither sign, as for a page that was cut: its end never came and its load never fires.
+  const cut = signed(heldImage);
+  // Its own policy blocks the server's script, so only its load tells.
+  const scriptless = signed(
+    `<meta http-equiv="Content-Security-Policy" content="script-src 'none'"><textarea></textarea>${HTML_DOCUMENT_END_SCRIPT}`,
+  );
+  const ended = vi.fn();
+  const onMessage = (event: MessageEvent) => isHtmlDocumentEnd(event.data) && ended();
+  window.addEventListener("message", onMessage);
+  refresh.mockReset().mockResolvedValue(arrived);
   const preview = () => (
     <AttachmentFilePreview
       name="report.html"
@@ -947,19 +963,31 @@ it("loads an HTML page again at the same URL after a reconnect only while its fr
     );
     const frames = () => [...screen.container.querySelectorAll("iframe")];
     const sources = () => frames().map((frame) => frame.getAttribute("src"));
-    await vi.waitFor(() => expect(sources()).toEqual([unfinished]));
-    await reconnect();
-    await vi.waitFor(() => expect(sources()).toContain(`${unfinished}?attempt=1`));
 
-    refresh.mockResolvedValue(finished);
+    await vi.waitFor(() => expect(ended).toHaveBeenCalled());
+    const [arrivedFrame] = frames();
     await reconnect();
-    await vi.waitFor(() => expect(sources()).toEqual([finished]));
-    const [frame] = frames();
-    await vi.waitFor(() => expect(loaded).toHaveBeenCalledWith(finished));
+    expect(frames()).toEqual([arrivedFrame]);
+    expect(sources()).toEqual([shown(arrived)]);
+    expect(loaded).not.toHaveBeenCalled();
+
+    refresh.mockResolvedValue(cut);
     await reconnect();
-    expect(frames()).toEqual([frame]);
-    expect(sources()).toEqual([finished]);
+    await vi.waitFor(() => expect(sources()).toContain(shown(cut)));
+    await reconnect();
+    await vi.waitFor(() => expect(sources()).toContain(shown(cut, 1)));
+
+    refresh.mockResolvedValue(scriptless);
+    await reconnect();
+    await vi.waitFor(() => expect(loaded).toHaveBeenCalledWith(shown(scriptless)));
+    await vi.waitFor(() => expect(sources()).toEqual([shown(scriptless)]));
+    const [scriptlessFrame] = frames();
+    await reconnect();
+    expect(frames()).toEqual([scriptlessFrame]);
+    expect(sources()).toEqual([shown(scriptless)]);
+    expect(ended).toHaveBeenCalledTimes(1);
   } finally {
+    window.removeEventListener("message", onMessage);
     await session.send("Fetch.disable");
   }
 });
