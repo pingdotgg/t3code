@@ -1,3 +1,4 @@
+import { markdownWithNativeDollarUnits } from "@t3tools/shared/markdownMath";
 import { mayShareUnfinishedHtmlTag } from "@t3tools/shared/markdownNativeAutolinks";
 import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
 import {
@@ -34,9 +35,11 @@ export function wholeNativeMarkdown(
   { fileLink, math, fileEmbedLabel }: NativeMarkdownOptions,
   documentChecks?: FileLinkChecks,
 ): NativeMarkdown {
+  const finish = (rendered: string) =>
+    markdownWithTextDirection(math ? markdownWithNativeDollarUnits(rendered) : rendered, math);
   if (!fileEmbedLabel) {
     const rendered = markdownForNativeRendering(markdown, fileLink, documentChecks);
-    return { markdown: markdownWithTextDirection(rendered, math), fileHrefs: NO_FILE_HREFS };
+    return { markdown: finish(rendered), fileHrefs: NO_FILE_HREFS };
   }
   const content = markdownWithInlineFileLinks(
     markdownForNativeParsing(markdown),
@@ -45,7 +48,7 @@ export function wholeNativeMarkdown(
   );
   const files = markdownWithFileEmbeds(content, fileEmbedLabel);
   return {
-    markdown: markdownWithTextDirection(markdownWithTableBreaks(files.markdown), math),
+    markdown: finish(markdownWithTableBreaks(files.markdown)),
     fileHrefs: files.fileHrefs,
   };
 }

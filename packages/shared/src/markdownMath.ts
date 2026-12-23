@@ -86,6 +86,56 @@ export function markdownMathRanges(source: string, tree?: Root) {
   return ranges;
 }
 
+// `($/mo) to ($)`: closed where md4c would close it, and not across the cells of a table row, so
+// `($5) and ($10)`, `$f(x)$` and a header with a unit per column skip the parse. The look-back is
+// bounded so a row of many pipes stays linear.
+const NATIVE_UNIT_PAIR =
+  /\([^()$]*\$[^()$]*\)[^$|]*(?:(?<!^[ \t>]*\|.{0,200})\|[^$|]*)*\([^()$]*\$(?![^\s\p{P}\p{S}])/mu;
+
+/**
+ * md4c, which the mobile apps render with, pairs the `$` of `($/mo) to ($/mo)` as math. Escapes
+ * those this parser reads as text, so such units show as they do on web.
+ */
+export function markdownWithNativeDollarUnits(markdown: string): string {
+  if (!NATIVE_UNIT_PAIR.test(markdown)) return markdown;
+  // Remark positions start after the optional byte order mark.
+  const bom = markdown.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const source = markdown.slice(bom.length);
+  const units = new Set<number>();
+  const visit = (node: Root | Root["children"][number], dollars: number[]) => {
+    if (node.type === "link" || node.type === "linkReference") return;
+    if (node.type === "text") {
+      const start = node.position?.start.offset;
+      if (start === undefined) return;
+      for (const { 0: match, index } of source
+        .slice(start, node.position?.end.offset)
+        .matchAll(/\\.|\$/gsu))
+        if (match === "$") dollars.push(start + index);
+    } else if ("children" in node) {
+      const leaf =
+        node.type === "paragraph" || node.type === "heading" || node.type === "tableCell";
+      const own = leaf ? [] : dollars;
+      for (const child of node.children) visit(child, own);
+      if (!leaf) return;
+      own.forEach((end, index) => {
+        const start = own[index - 1];
+        if (start === undefined) return;
+        const between = source.slice(start, end);
+        const close = between.indexOf(")");
+        if (close !== -1 && between.lastIndexOf("(") > close) units.add(start).add(end);
+      });
+    }
+  };
+  visit(parseMarkdownWithMath(source), []);
+  let escaped = bom;
+  let cursor = 0;
+  for (const offset of units) {
+    escaped += `${source.slice(cursor, offset)}\\`;
+    cursor = offset;
+  }
+  return escaped + source.slice(cursor);
+}
+
 /** Messages without these characters skip math parsing entirely. */
 export function mayContainMath(text: string): boolean {
   return (
