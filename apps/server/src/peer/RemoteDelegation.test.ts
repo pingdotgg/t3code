@@ -30,6 +30,7 @@ import type { Project } from "@t3tools/contracts/project";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -2599,6 +2600,35 @@ it.live("runs there from before its thread was watched are not taken for follow-
       expect(
         (yield* after.orchestrator.getThreadProjection(parentThreadId)).subagents,
       ).toHaveLength(1);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.live("a thread there is no longer watched a week after its task ended", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const sql = Context.get(database, SqlClient.SqlClient);
+      const watchEvents = yield* Queue.unbounded<"kept" | "look" | "drop" | "pause">();
+      const endedAt = (yield* Clock.currentTimeMillis) - 7 * 24 * 60 * 60 * 1_000;
+      yield* sql`
+        INSERT INTO remote_task_watches
+          (parent_thread_id, environment_id, thread_id, task_id, seen_run_id, ended_at)
+        VALUES (${parentThreadId}, ${box.environmentId}, 'thread:box-long-ago', 'node:long-ago',
+          ${boxRunId}, ${endedAt})
+      `;
+      const a = yield* makeLaptop(database, offers).pipe(
+        Effect.provideService(RemoteDelegation.WatchObserver, (event) =>
+          Queue.offer(watchEvents, event).pipe(Effect.asVoid),
+        ),
+      );
+      yield* a.remote.start();
+      // Dropped without a look, which would use the link and so renew it there.
+      expect(yield* Queue.take(watchEvents)).toBe("drop");
+      expect(yield* sql`SELECT task_id FROM remote_task_watches`).toEqual([]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

@@ -81,10 +81,15 @@ const FOLLOW_MAX_DEFECTS = 3;
 /**
  * A finished task's thread there is looked at again for a run someone started in it, after a
  * twentieth of the time since the task ended, within these: seconds apart while the result is
- * fresh, hourly once it is a day old.
+ * fresh, hourly once it is a day old, until `WATCH_FOR_MS` after it ended.
  */
 const WATCH_MIN_GAP_MS = 1_000;
 const WATCH_MAX_GAP_MS = 60 * 60 * 1_000;
+/**
+ * How long after its task ended a thread there is watched. Every look is a use of the link,
+ * which renews it there, so a watch without an end would keep an unused link from expiring.
+ */
+const WATCH_FOR_MS = 7 * 24 * 60 * 60 * 1_000;
 /** How many of those looks run at once, so a restart with many finished tasks sends no burst. */
 const WATCH_CONCURRENCY = 4;
 /** How a follower retries; tests step it by hand. */
@@ -1386,41 +1391,44 @@ const make = Effect.gen(function* () {
   const runWatch = (watch: Watch) =>
     Clock.currentTimeMillis.pipe(
       Effect.flatMap((now) =>
-        Effect.sleep(
-          Duration.millis(
-            Math.min(WATCH_MAX_GAP_MS, Math.max(WATCH_MIN_GAP_MS, (now - watch.endedAt) / 20)),
-          ),
-        ),
-      ),
-      Effect.andThen(
-        watchLooks.withPermits(1)(
-          watchOnce(watch).pipe(
-            Effect.catchTags({
-              // The other machine asleep or a dropped route is looked at again; the rest ends it.
-              OrchestratorMcpFailure: (error) =>
-                finalReason(watch.parentThreadId, watch.taskId, error).pipe(
-                  Effect.map((reason) => (reason === undefined ? "look" : "drop")),
+        now - watch.endedAt >= WATCH_FOR_MS
+          ? Effect.succeed("drop" as const)
+          : Effect.sleep(
+              Duration.millis(
+                Math.min(WATCH_MAX_GAP_MS, Math.max(WATCH_MIN_GAP_MS, (now - watch.endedAt) / 20)),
+              ),
+            ).pipe(
+              Effect.andThen(
+                watchLooks.withPermits(1)(
+                  watchOnce(watch).pipe(
+                    Effect.catchTags({
+                      // The other machine asleep or a dropped route is looked at again; the rest ends it.
+                      OrchestratorMcpFailure: (error) =>
+                        finalReason(watch.parentThreadId, watch.taskId, error).pipe(
+                          Effect.map((reason) => (reason === undefined ? "look" : "drop")),
+                        ),
+                    }),
+                  ),
                 ),
-            }),
-            // Named for its task, so a watch that replaced this one keeps its row.
-            Effect.tap((outcome) =>
-              outcome === "drop"
-                ? sql`DELETE FROM remote_task_watches WHERE ${watchRow(watch)} AND task_id = ${watch.taskId}`
-                : outcome === "pause"
-                  ? sql`UPDATE remote_task_watches SET active = 0 WHERE ${watchRow(watch)} AND task_id = ${watch.taskId}`
-                  : Effect.void,
+              ),
             ),
-            Effect.tap(watchObserver),
-            // Nothing could be read or written here: its row stays for the next start.
-            Effect.catch((cause) =>
-              Effect.logWarning("remote-delegation.watch-failed", {
-                parentThreadId: watch.parentThreadId,
-                taskId: watch.taskId,
-                cause,
-              }).pipe(Effect.as("drop")),
-            ),
-          ),
-        ),
+      ),
+      // Named for its task, so a watch that replaced this one keeps its row.
+      Effect.tap((outcome) =>
+        outcome === "drop"
+          ? sql`DELETE FROM remote_task_watches WHERE ${watchRow(watch)} AND task_id = ${watch.taskId}`
+          : outcome === "pause"
+            ? sql`UPDATE remote_task_watches SET active = 0 WHERE ${watchRow(watch)} AND task_id = ${watch.taskId}`
+            : Effect.void,
+      ),
+      Effect.tap(watchObserver),
+      // Nothing could be read or written here: its row stays for the next start.
+      Effect.catch((cause) =>
+        Effect.logWarning("remote-delegation.watch-failed", {
+          parentThreadId: watch.parentThreadId,
+          taskId: watch.taskId,
+          cause,
+        }).pipe(Effect.as("drop")),
       ),
       Effect.repeat({ while: (outcome) => outcome === "look" }),
       Effect.ignoreCause({ log: true }),
