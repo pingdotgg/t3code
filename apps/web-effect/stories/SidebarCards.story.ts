@@ -167,7 +167,7 @@ it.effect("a hidden project icon stays hidden on Settled rows (#61423)", () =>
     const settled = HtmlLocator.role("button", { name: /^Old notes/ });
     yield* play.click(HtmlLocator.role("button", { name: /Settled/ }));
     // The project's monogram leads the row until the layout hides it.
-    assert.notMatch(Locator.textOf(play.root.get(settled)), /^Old notes/);
+    yield* play.expect(settled).toHaveText(/^(?!Old notes)./);
 
     const settings = yield* SettingsCoreApi.SettingsCoreApi;
     yield* settings.updateClientSettings({
