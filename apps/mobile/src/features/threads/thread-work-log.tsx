@@ -10,7 +10,11 @@ import {
 } from "./work-log-layout";
 import { QuestionAnswerHistory } from "./QuestionAnswerHistory";
 import { McpSignInSheet, type McpSignInTarget } from "./McpSignInSheet";
-import { ThreadCommandOutput, useCommandOutputStreaming } from "./thread-command-output";
+import {
+  CommandOutputNotice,
+  ThreadCommandOutput,
+  useCommandOutputStreaming,
+} from "./thread-command-output";
 import {
   getQuestionAnswerHistory,
   userInputRequestQuestions,
@@ -45,6 +49,7 @@ import {
 } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import {
+  type AssetImageDimensions,
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type EnvironmentId,
   type RunId,
@@ -106,10 +111,10 @@ import {
   resolveWorkEntryToolPresentation,
   toolGroupAction,
   type ToolGroupSummaryKind,
+  workEntryViewedImageDimensions,
   workEntryViewedImagePath,
 } from "@t3tools/client-runtime/work-log/presentation";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
-import type { MarkdownImageRenderer } from "../../native/SelectableMarkdownText";
 import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
 import { ThreadMarkdownImage } from "./ThreadMarkdownImage";
@@ -488,6 +493,13 @@ export function collapsedWorkLogHeight(
   );
 }
 
+export type ViewedImageRenderer = (
+  path: string,
+  storedSize: AssetImageDimensions | undefined,
+  /** Defaults to the feed's content width, which an expanded row spans. */
+  availableWidth?: number,
+) => ReactNode;
+
 export type RenderReasoning = (
   text: string,
   options?: { readonly sourceId?: MessageId; readonly copyThought?: boolean },
@@ -510,7 +522,7 @@ interface ThreadWorkLogProps {
   readonly onCopyRow: (request: WorkRowCopyRequest) => void;
   /** `groupId` is the group a lone call stands in for; it opens and closes with the row. */
   readonly onToggleRow: (rowId: string, anchorKey: string, groupId?: string) => void;
-  readonly renderImage: MarkdownImageRenderer;
+  readonly renderImage: ViewedImageRenderer;
   readonly renderReasoning: RenderReasoning;
   readonly onPressPreview: (source: FilePreviewSource) => void;
 }
@@ -807,6 +819,10 @@ function ThreadWorkGroupList(props: {
         dataKey={props.groupId}
         keyExtractor={workLogRowKey}
         estimatedItemSize={props.rowSizing.estimatedRowHeight + WORK_ROW_GAP}
+        estimatedListSize={{ height, width: 0 }}
+        showImmediately={
+          initialScrollIndex === undefined && props.rowSizing.fixedRowHeight !== undefined
+        }
         getFixedItemSize={getFixedItemSize}
         initialScrollIndex={initialScrollIndex}
         recycleItems={false}
@@ -1333,7 +1349,9 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     <Animated.View
       layout={WORK_LOG_LAYOUT_TRANSITION}
       className="overflow-hidden"
-      {...(isFreshRow(row.createdAt) ? { entering: FadeIn.duration(200) } : {})}
+      {...(!row.groupedToolDetail && isFreshRow(row.createdAt)
+        ? { entering: FadeIn.duration(200) }
+        : {})}
     >
       <WorkLogPressable
         trailing={
@@ -1561,7 +1579,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           ) : null}
           {viewedImagePath ? (
             <View className="pb-1.5">
-              {props.renderImage({ href: viewedImagePath, alt: null, title: null })}
+              {props.renderImage(viewedImagePath, workEntryViewedImageDimensions(row.workEntry))}
             </View>
           ) : null}
           <FilePreviewGallery
@@ -1687,6 +1705,11 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             ) : null}
             {streamsOutput ? null : exitLine}
           </ScrollView>
+          {!streamsOutput &&
+          shownItem.type === "command_execution" &&
+          shownItem.savedOutputPath !== undefined ? (
+            <CommandOutputNotice path={shownItem.savedOutputPath} />
+          ) : null}
           {streamsOutput ? (
             <>
               <ThreadCommandOutput

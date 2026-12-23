@@ -1203,12 +1203,15 @@ it.effect("publishes a merge for immediate settlement only after host confirmati
     state = "merged";
     // The event carries the host's merge time, not the moment the confirmation ran.
     yield* TestClock.setTime(Date.parse(mergedAt) + 60_000);
-    yield* service.runAction({
+    const confirmed = yield* service.runAction({
       ...reference,
       repository: " ACME/WEB ",
       action: "merge",
       mergeMethod: "merge",
+      replyWithSummary: true,
     });
+    assert.equal(confirmed?.state, "merged");
+    assert.equal(confirmed?.mergedAt, mergedAt);
 
     assert.deepStrictEqual(Option.getOrThrow(yield* Fiber.join(observedMerge)), {
       ...reference,
@@ -1323,6 +1326,7 @@ it.effect("refuses an action this viewer may not take, and says what access it t
 
 it.effect("keeps two hosts of one provider kind as two accounts", () =>
   Effect.gen(function* () {
+    const cloudSearch = yield* Deferred.make<void>();
     const viewerFor: Record<string, string> = { "/cloud": "bilal", "/enterprise": "b.hassan" };
     const service = yield* makeService({
       projects: [
@@ -1337,12 +1341,19 @@ it.effect("keeps two hosts of one provider kind as two accounts", () =>
       ],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-          getViewer: (input) => Effect.succeed(viewerFor[input.cwd] ?? "unknown"),
-          listChangeRequests: () =>
-            Effect.succeed({
-              items: [changeRequest(1, "2026-07-02T00:00:00Z")],
-              truncated: false,
-              continues: true,
+          getViewer: ({ cwd }) =>
+            (cwd === "/enterprise" ? Deferred.await(cloudSearch) : Effect.void).pipe(
+              Effect.as(viewerFor[cwd] ?? "unknown"),
+            ),
+          listChangeRequests: ({ cwd, viewer }) =>
+            Effect.gen(function* () {
+              assert.equal(viewer, viewerFor[cwd]);
+              if (cwd === "/cloud") yield* Deferred.succeed(cloudSearch, undefined);
+              return {
+                items: [changeRequest(1, "2026-07-02T00:00:00Z")],
+                truncated: false,
+                continues: true,
+              };
             }),
         }),
       ],
@@ -2315,6 +2326,68 @@ it.effect("preserves check observation time on cache hits and advances it on ref
     yield* TestClock.adjust("15 seconds");
     expect(yield* service.checks(reference)).toMatchObject({ observedAt: 17_000 });
     expect(reads).toBe(2);
+  }),
+);
+
+it.effect("takes the checks of a detail read that runs, unless it fails or is too old", () =>
+  Effect.gen(function* () {
+    let checksReads = 0;
+    let failing = false;
+    const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    const check = { name: "Test", status: "success" as const, description: null, url: null };
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: () =>
+            Effect.sleep("1 second").pipe(
+              Effect.andThen(
+                Effect.suspend(() =>
+                  failing
+                    ? Effect.fail(requestFailed)
+                    : Effect.succeed({ ...hostedChangeRequest("Body"), checks: [check] }),
+                ),
+              ),
+            ),
+          getChangeRequestChecks: () =>
+            Effect.sync(() => {
+              checksReads += 1;
+              return { state: "open" as const, checks: [] };
+            }),
+        }),
+      ],
+    });
+    const startDetail = Effect.gen(function* () {
+      yield* Effect.forkChild(Effect.exit(service.detail({ ...reference, allowStale: false })));
+      yield* TestClock.adjust("500 millis");
+    });
+    const checksMeanwhile = Effect.gen(function* () {
+      yield* startDetail;
+      const checks = yield* Effect.forkChild(service.checks(reference));
+      yield* TestClock.adjust("500 millis");
+      return yield* Fiber.join(checks);
+    });
+
+    // They are from 0 s, when the detail read started, so a newer answer still wins over them.
+    expect(yield* checksMeanwhile).toMatchObject({ checks: [check], observedAt: 0 });
+    // Asked for at 0.5 s, they last until 15.5 s, like checks that were read then.
+    yield* TestClock.adjust("14400 millis");
+    yield* service.checks(reference);
+    expect(checksReads).toBe(0);
+    yield* TestClock.adjust("200 millis");
+    yield* service.checks(reference);
+    expect(checksReads).toBe(1);
+
+    yield* service.invalidate({ reference });
+    failing = true;
+    expect(yield* checksMeanwhile).toMatchObject({ checks: [] });
+    expect(checksReads).toBe(2);
+
+    yield* service.invalidate({ reference });
+    yield* startDetail;
+    yield* service.invalidate({ reference });
+    yield* service.checks(reference);
+    expect(checksReads).toBe(3);
   }),
 );
 

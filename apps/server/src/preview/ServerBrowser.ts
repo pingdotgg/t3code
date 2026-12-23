@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-timers -- Playwright callbacks run outside the Effect runtime.
 // Screencasts ignore emulated device scale; real 2x keeps captures sharp.
 // --disable-gpu uses cheaper software compositing while preserving SwiftShader WebGL.
-import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import {
   BrowserProfile,
   BrowserProfileId,
@@ -396,6 +396,7 @@ interface Recording {
   readonly startedAt: string;
   readonly framesInFlight: Set<Promise<void>>;
   screencastParams: Promise<void>;
+  stopping: boolean;
   crashed: boolean;
 }
 
@@ -546,18 +547,6 @@ const DOWNLOAD_LIMIT = 20;
 const ABORTED_NAVIGATION_DOWNLOAD_WAIT_MS = 5_000;
 const PAGE_CLOSE_GRACE_MS = 5_000;
 const DOWNLOAD_MAX_BYTES = 1024 * 1024 * 1024;
-
-// Cut between grapheme clusters: half an emoji serializes to a lone surrogate escape, which
-// provider JSON parsers reject, and half a flag or joined emoji draws as a different character.
-const cutText = (text: string, limit: number) => {
-  if (text.length <= limit) return text;
-  let kept = "";
-  for (const { segment } of graphemeSegmenter().segment(text)) {
-    if (kept.length + segment.length > limit) break;
-    kept += segment;
-  }
-  return kept;
-};
 
 const tabKey = (threadId: string, tabId: string) => `${threadId}\u0000${tabId}`;
 
@@ -745,8 +734,8 @@ const make = Effect.gen(function* () {
     tab.dialog
       ? {
           type: tab.dialog.type,
-          message: cutText(tab.dialog.message, 4_000),
-          defaultValue: cutText(tab.dialog.defaultValue, 4_000),
+          message: graphemePrefix(tab.dialog.message, 4_000),
+          defaultValue: graphemePrefix(tab.dialog.defaultValue, 4_000),
           ...(tab.dialog.authChallengeId ? { authChallengeId: tab.dialog.authChallengeId } : {}),
         }
       : null;
@@ -1562,6 +1551,15 @@ const make = Effect.gen(function* () {
         timestamp: new Date().toISOString(),
       });
     });
+    // Playwright reports what a page throws and never catches here, not as a console message.
+    page.on("pageerror", (error) => {
+      pushBounded(tab.consoleEntries, {
+        level: "error",
+        text: `Uncaught ${String(error)}`.slice(0, 2_000),
+        timestamp: new Date().toISOString(),
+        source: "exception",
+      });
+    });
     page.on("dialog", (dialog) => {
       // Closing is already decided, so an unsaved-changes guard must not keep the page open.
       if (tab.closing && dialog.type() === "beforeunload") {
@@ -2144,6 +2142,7 @@ const make = Effect.gen(function* () {
     agent: boolean,
   ): Promise<A> => {
     tab.working += 1;
+    if (agent) tab.usedAt = Date.now();
     syncPainting(tab);
     try {
       // `run` then checks that the request has time left and the tab still the same owner.
@@ -2604,6 +2603,7 @@ const make = Effect.gen(function* () {
           void opened
             .send("Page.screencastFrameAck", { sessionId: frame.sessionId })
             .catch(constVoid);
+          if (recording?.stopping) return;
           const delivering = framesInFlight.size > 0;
           pendingFrame = {
             data: frame.data,
@@ -2625,6 +2625,7 @@ const make = Effect.gen(function* () {
           startedAt: new Date().toISOString(),
           framesInFlight,
           screencastParams: Promise.resolve(),
+          stopping: false,
           crashed: false,
         };
         tab.recording = recording;
@@ -2645,7 +2646,11 @@ const make = Effect.gen(function* () {
   // after the snapshot stops waiting for that session.
   const setRecordingScreencast = (tab: ServerTab, recording: Recording, paused: boolean) => {
     recording.screencastParams = recording.screencastParams.then(async () => {
-      if (tab.recording !== recording || recording.crashed || (!paused && tab.capturing > 0))
+      if (
+        tab.recording !== recording ||
+        recording.crashed ||
+        (!paused && (tab.capturing > 0 || recording.stopping))
+      )
         return;
       await recording.session
         .send(
@@ -2704,15 +2709,20 @@ const make = Effect.gen(function* () {
       const crashedBeforeStop = recording.crashed;
       try {
         if (crashedBeforeStop) throw recorderCrashed("during the recording");
-        if (!(await settleScreencasts([setRecordingScreencast(tab, recording, true)]))) {
-          throw new ServerBrowserPage.ServerBrowserOperationError({
-            tag: "PreviewAutomationExecutionError",
-            message: "The recording's screencast stop timed out; the recording was discarded.",
-          });
+        recording.stopping = true;
+        const screencastStopped = await settleScreencasts([
+          setRecordingScreencast(tab, recording, true),
+        ]);
+        if (!screencastStopped) {
+          runFork(
+            Effect.logWarning("preview recording screencast stop timed out", { tabId: tab.tabId }),
+          );
         }
-        await Promise.all(recording.framesInFlight);
+        await (screencastStopped
+          ? Promise.all(recording.framesInFlight)
+          : settleScreencasts([...recording.framesInFlight]));
         // A screencast can miss the last paint when the page goes idle.
-        if (!tab.closing && !tab.dialog) {
+        if (screencastStopped && !tab.closing && !tab.dialog) {
           const finalFrame = await captureRecordingFrame(tab, () =>
             ServerBrowserPage.captureFinalRecordingFrame(tab.cdp, RECORDING_SCREENCAST.quality),
           );
@@ -2726,9 +2736,10 @@ const make = Effect.gen(function* () {
               .catch(constVoid);
           }
         }
-        const { mimeType, count, bytes } = await recording.encoder.evaluate(() =>
-          (globalThis as unknown as EncoderWindow).__t3Recorder.stop(),
-        );
+        const { mimeType, count, bytes } = (await stopRecordingEncoder(
+          recording,
+          screencastStopped,
+        )) ?? { mimeType: null, count: 0, bytes: 0 };
         // Checked before the transfer so an oversized video never lands in this process.
         if (bytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES) {
           throw new ServerBrowserPage.ServerBrowserOperationError({
@@ -2739,7 +2750,9 @@ const make = Effect.gen(function* () {
         if (!mimeType || bytes === 0) {
           throw new ServerBrowserPage.ServerBrowserOperationError({
             tag: "PreviewAutomationExecutionError",
-            message: "The recording captured no frames.",
+            message: screencastStopped
+              ? "The recording captured no frames."
+              : "The recording's screencast stop timed out; the recording was discarded.",
           });
         }
         const extension = mimeType.startsWith("video/mp4") ? "mp4" : "webm";
@@ -2797,6 +2810,26 @@ const make = Effect.gen(function* () {
       }
     });
 
+  const stopRecordingEncoder = async (recording: Recording, screencastStopped: boolean) => {
+    const stopping = recording.encoder.evaluate(() =>
+      (globalThis as unknown as EncoderWindow).__t3Recorder.stop(),
+    );
+    if (screencastStopped) return stopping;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
+    const result = await Promise.race([
+      stopping.catch((cause) => (!timedOut && recording.crashed ? Promise.reject(cause) : null)),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => {
+          timedOut = true;
+          resolve(null);
+        }, RECORDING_DOWNLOAD_TIMEOUT_MS);
+      }),
+    ]);
+    clearTimeout(timer);
+    return result;
+  };
+
   // Retire before cleanup so a late queued restart cannot revive this
   // recording. Cleanup acknowledgements must not keep the capture lock.
   const retireRecording = async (tab: ServerTab, recording: Recording) => {
@@ -2815,6 +2848,12 @@ const make = Effect.gen(function* () {
       const hasActiveViewer = [...tab.viewers].some((viewer) => !viewer.paused);
 
       if (!hasActiveViewer && !encoder && !tab.desktop) return;
+      // A desktop tab off screen still gets the cursor's position, but nobody sees it glide there.
+      const watched =
+        hasActiveViewer ||
+        encoder ||
+        desktopChannel.isShown(tab) ||
+        desktopChannel.isRecording(tab);
       const show = (next: "move" | "click") => {
         const sequence = ++pointerSequence;
         for (const viewer of tab.viewers) {
@@ -2839,11 +2878,14 @@ const make = Effect.gen(function* () {
       // The glide starts when the encoder page runs the call, so the wait starts after it has.
       // A closing or stalled encoder never answers, so that wait is capped at one glide.
       const glideMs = encoder ? ServerBrowserPage.RECORDING_CURSOR_GLIDE_MS : AGENT_CURSOR_MOVE_MS;
-      await Promise.race([show("move"), sleepUntil(Date.now() + glideMs)]);
-      await sleepUntil(Date.now() + glideMs);
+      const moved = show("move");
+      if (watched) {
+        await Promise.race([moved, sleepUntil(Date.now() + glideMs)]);
+        await sleepUntil(Date.now() + glideMs);
+      }
       if (phase !== "click") return;
       void show("click");
-      await sleepUntil(Date.now() + AGENT_CURSOR_CLICK_LEAD_MS);
+      if (watched) await sleepUntil(Date.now() + AGENT_CURSOR_CLICK_LEAD_MS);
     };
 
   const recordAction = <A>(tab: ServerTab, action: string, run: () => Promise<A>): Promise<A> => {
@@ -3595,7 +3637,7 @@ const make = Effect.gen(function* () {
       }
       case "text":
         if (typeof message.text === "string" && message.text.length > 0) {
-          await session.send("Input.insertText", { text: cutText(message.text, 10_000) });
+          await session.send("Input.insertText", { text: graphemePrefix(message.text, 10_000) });
         }
         return;
       case "resize": {

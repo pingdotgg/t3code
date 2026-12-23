@@ -1,3 +1,4 @@
+import { graphemeBounds } from "./graphemes.ts";
 import { parse, type ParseError } from "jsonc-parser";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -7,7 +8,11 @@ import {
   getStandardThemeColors,
   readableThemeColorOn,
   localizedError,
+  mixThemeRgbColors,
+  THEME_BLACK_FOREGROUND,
+  THEME_WHITE_FOREGROUND,
   themeColorToHex,
+  themeRgbToHexColor,
 } from "./themeColors.ts";
 import {
   getThemeModes,
@@ -256,19 +261,10 @@ export function humanizeThemeName(raw: string): string {
     .join(" ");
 }
 
-let graphemeSegmenter: Intl.Segmenter | undefined;
-// Created on first use: only the web clients import this module, and Hermes lacks Intl.Segmenter.
-const themeNameGraphemes = (value: string) =>
-  // oxlint-disable-next-line t3code/no-hermes-unsupported-apis -- web-only subpath export
-  (graphemeSegmenter ??= new Intl.Segmenter(undefined, { granularity: "grapheme" })).segment(value);
-
+// Empty when the first cluster alone is too long, so callers fall back to another name.
 export function truncateThemeName(value: string): string {
-  let end = 0;
-  for (const { index, segment } of themeNameGraphemes(value)) {
-    if (index + segment.length > 48) return value.slice(0, end);
-    end = index + segment.length;
-  }
-  return value;
+  if (value.length <= 48) return value;
+  return value.slice(0, graphemeBounds(value, 48).start);
 }
 
 function resolveName(value: Record<string, unknown>, resolve: M): string {
@@ -480,11 +476,33 @@ export function parseVsCodeThemeFile(value: unknown, resolve: M = mSource): Them
   overrides.accent = accentHex;
   overrides.focus = accentHex;
   overrides.messageAction = actionHex;
-  overrides.messageActionForeground = readableOn(
+  const actionForeground = readableOn(
     actionHex,
     derived.messageActionForeground,
     "button.foreground",
   );
+  overrides.messageActionForeground = actionForeground;
+  const actionRgb = hexToRgb(actionHex);
+  const actionForegroundRgb = hexToRgb(actionForeground);
+  const isReadableHover = (candidate: string) =>
+    contrastRatio(actionForegroundRgb, hexToRgb(candidate)) >= 4.5;
+  const buttonHoverHex =
+    actionHex === buttonHex ? solidOver(canvas, "button.hoverBackground") : null;
+  // Shading away from the label only adds contrast. The other direction is for
+  // a black or white button, which has no room left to move away.
+  const hoverShades =
+    relativeLuminance(actionForegroundRgb) > relativeLuminance(actionRgb)
+      ? [THEME_BLACK_FOREGROUND, THEME_WHITE_FOREGROUND]
+      : [THEME_WHITE_FOREGROUND, THEME_BLACK_FOREGROUND];
+  overrides.messageActionHover =
+    buttonHoverHex &&
+    standsApart(buttonHoverHex, canvasHex) &&
+    standsApart(buttonHoverHex, surfaceRaisedHex) &&
+    isReadableHover(buttonHoverHex)
+      ? buttonHoverHex
+      : (hoverShades
+          .map((shade) => themeRgbToHexColor(mixThemeRgbColors(actionRgb, shade, 0.12)))
+          .find((candidate) => candidate !== actionHex && isReadableHover(candidate)) ?? actionHex);
   overrides.accentForeground = readableOn(accentHex, derived.accentForeground, "button.foreground");
 
   const name = resolveName(value, resolve);
@@ -591,15 +609,15 @@ export function pairVsCodeThemes(
 
 export function numberedThemeName(label: string, suffix: string): string {
   const suffixId = themeIdFromName(suffix);
-  const base = Array.from(themeNameGraphemes(label), ({ segment }) => segment);
-  while (base.length > 0) {
-    const stem = base.join("").trimEnd();
+  let end = label.length;
+  while (end > 0) {
+    const stem = label.slice(0, end).trimEnd();
     const name = `${stem}${suffix}`;
     const id = themeIdFromName(name);
     if (name.length <= 48 && id.split("-").at(-1) === suffixId && id !== themeIdFromName(stem)) {
       return name;
     }
-    base.pop();
+    end = graphemeBounds(label, end - 1).start;
   }
   return suffix.trimStart();
 }
