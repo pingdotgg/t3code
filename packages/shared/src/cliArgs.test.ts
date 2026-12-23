@@ -49,13 +49,17 @@ describe("tokenizeCliArgs", () => {
     ]);
   });
 
-  it("preserves quoted Windows UNC paths without changing Linux escapes", () => {
+  it("preserves quoted Windows UNC paths without changing escaped ones or Linux", () => {
     expect(tokenizeCliArgs(String.raw`--add-dir "\\server\Shared Folder"`, "win32")).toEqual([
       "--add-dir",
       String.raw`\\server\Shared Folder`,
     ]);
     expect(tokenizeCliArgs(String.raw`--add-dir="\\server\Shared Folder"`, "win32")).toEqual([
       String.raw`--add-dir=\\server\Shared Folder`,
+    ]);
+    expect(tokenizeCliArgs(String.raw`--add-dir "\\\\server\\Shared Folder"`, "win32")).toEqual([
+      "--add-dir",
+      String.raw`\\server\Shared Folder`,
     ]);
     expect(tokenizeCliArgs(String.raw`--add-dir "\\server\Shared Folder"`, "linux")).toEqual([
       "--add-dir",
