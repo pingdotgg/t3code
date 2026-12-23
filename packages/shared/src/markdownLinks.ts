@@ -1108,9 +1108,9 @@ const PROSE = /, |(?:^| )(?:and|or|then|for|to|in|with|vs|is|see)(?=[ .])/i;
 const NOT_ONE_PATH = [
   // After a space: a path, URL or address of its own (not `Shot 10.15@2x.png`), or an option.
   / (?:(?:~|\.{1,2}|[a-z]:)?[\\/]|[a-z]+:\/\/|www\.|[\w.+-]+@(?!\dx\.)[\w.-]+(?: |$)|-+\p{L})/iu,
-  // A file and more text, which today may link the file: `/tmp/a.ts and b/c.ts`. A capital starts
+  // A file and more text, which today may link the file: `/tmp/a.ts src/b.ts`. A capital starts
   // the rest of a name: `Next.js App Router/`.
-  /\.[A-Za-z]\w*(?::[\d:-]*\d)?(?:[,;:]+ | +(?!\p{Lu})[^\s\\/]+ )/u,
+  /\.[A-Za-z]\w*(?::[\d:-]*\d)?(?:[,;:]+ | +(?!\p{Lu})[^\s\\/]+[ \\/])/u,
   // Link resolvers cut a path at its first `#` or `?`, so it can only end a file name.
   /^[^#?]*[#?][^]*[\\/ ]/,
   // A system program and its arguments.
