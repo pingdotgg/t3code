@@ -188,3 +188,50 @@ export function shouldShowInstanceBadge(
   }
   return false;
 }
+
+type ProviderReadinessSnapshot = Pick<
+  ServerProvider,
+  "status" | "installed" | "auth" | "models" | "subProviders" | "modelsRetained"
+>;
+
+/**
+ * Whether this is the placeholder a provider reports until its first check finishes, which also
+ * follows a settings change. It reads as not installed, but nothing is known yet. An ACP Registry
+ * agent that is not prepared reports the same fields for good.
+ */
+export function isProviderCheckPending(
+  snapshot: Pick<ServerProvider, "installed" | "status" | "auth">,
+): boolean {
+  return !snapshot.installed && snapshot.status === "warning" && snapshot.auth.status === "unknown";
+}
+
+/** A warning still offers the models of sub-providers that report no problem of their own. */
+export function isProviderSnapshotHealthy(snapshot: ProviderReadinessSnapshot): boolean {
+  if (snapshot.status === "ready") return true;
+  if (snapshot.status !== "warning") return false;
+  const usable = new Set(
+    snapshot.subProviders?.flatMap((subProvider) =>
+      subProvider.unavailableReason === undefined ? [subProvider.name] : [],
+    ),
+  );
+  return snapshot.models.some(
+    (model) => model.subProvider !== undefined && usable.has(model.subProvider),
+  );
+}
+
+/**
+ * Whether pickers offer the models of an enabled, available provider. Also true after a check that
+ * only failed or ran late: an earlier check's models stay offered.
+ */
+export function isProviderSnapshotPickerReady(snapshot: ProviderReadinessSnapshot): boolean {
+  if (isProviderSnapshotHealthy(snapshot)) return true;
+  if (snapshot.subProviders !== undefined) return false;
+  if (snapshot.modelsRetained === true) return true;
+  // The sign-in was confirmed, so the warning is about something else, such as a late catalog.
+  return (
+    snapshot.status === "warning" &&
+    snapshot.installed &&
+    snapshot.auth.status === "authenticated" &&
+    snapshot.models.length > 0
+  );
+}
