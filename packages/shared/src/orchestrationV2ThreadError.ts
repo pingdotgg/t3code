@@ -49,7 +49,7 @@ export function latestRootProviderFailureItem(
 // enough: gateways use it for their own upstream.
 // Muse's `transport` means no answer at all; its timeouts and cut-off replies have other codes.
 const CONNECTION_FAILURE =
-  /\b(?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ECONNABORTED|ETIMEDOUT|ENETDOWN|ENETUNREACH|EHOSTDOWN|EHOSTUNREACH|UND_ERR_CONNECT_TIMEOUT|UND_ERR_SOCKET)\b|\berror sending request\b|\bTransport error: network error\b|\btransport error \[net-reset\]|^Model request failed \(transport\)|^Connection reset by server$/u;
+  /\b(?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ECONNABORTED|ETIMEDOUT|ENETDOWN|ENETUNREACH|EHOSTDOWN|EHOSTUNREACH|UND_ERR_CONNECT_TIMEOUT|UND_ERR_SOCKET)\b|\berror sending request\b|\bTransport error: network error\b|\btransport error \[net-reset\]|\ball \[transport:net-reset\]|\bnetwork connection could not be opened\b|^Model request failed \(transport\)|^Connection reset by server$/u;
 // The provider or its gateway answered, whatever its body quotes. OpenCode drops the status.
 const HTTP_ANSWER = /(?:^|\b(?:HTTP|status|error:?) )[45]\d\d\b|\bupstream\b/iu;
 
