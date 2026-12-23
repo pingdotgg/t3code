@@ -835,8 +835,9 @@ describe("AgentAwarenessRelay", () => {
       yield* publish(sideChat());
       assert.equal(publications.length, 0);
       yield* publish(sideChat({ status: "completed", latestRunCompletedAt }));
-      // Its next run clears the result, so the one after alerts again.
-      yield* publish(sideChat());
+      // Its next run clears the result at once, so even a quick one alerts again.
+      yield* Ref.set(currentShell, sideChat({ activeRunId: RunId.make("next-run") }));
+      yield* relay.publishThread(THREAD_ID);
       yield* publish(sideChat({ status: "failed", latestRunCompletedAt }));
       assert.deepEqual(
         publications.map((publication) => publication.state?.phase ?? null),
