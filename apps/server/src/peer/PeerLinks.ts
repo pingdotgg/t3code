@@ -596,15 +596,17 @@ const make = Effect.gen(function* () {
           primary,
           ...validated.slice(1).filter((origin) => !isOwnLoopback(new URL(origin).hostname)),
         ];
-    if (sendsInClear(primary)) {
-      const encryptedAlternates = origins.slice(1).filter((origin) => !sendsInClear(origin));
-      if (encryptedAlternates.length > 0) {
-        const peer = yield* probe(primary);
-        return yield* answeringAs(encryptedAlternates, peer.environmentId, peer.label);
-      }
-    }
-    const peer = yield* probe(primary);
-    return { primary, peer, origins: keptOrigins(primary, origins) };
+    // An encrypted address wins over a plain-http one typed first, which may well be offline.
+    const encrypted = sendsInClear(primary)
+      ? origins.filter((origin) => !sendsInClear(origin))
+      : [];
+    return yield* Effect.firstSuccessOf(
+      (encrypted.length > 0 ? encrypted : [primary]).map((origin) =>
+        probe(origin).pipe(
+          Effect.map((peer) => ({ primary: origin, peer, origins: keptOrigins(origin, origins) })),
+        ),
+      ),
+    );
   });
 
   const linkWith = Effect.fn("PeerLinks.link")(function* (
@@ -691,7 +693,8 @@ const make = Effect.gen(function* () {
     const previous = yield* Effect.gen(function* () {
       const urlsJson = yield* encodeUrls(origins).pipe(Effect.catch(failStorage));
       const previous = yield* readRow(peer.environmentId);
-      yield* sql`
+      // Another link can land during the sign-in, and plain http must not replace it unchecked.
+      const written = yield* sql`
         INSERT INTO peer_environment_links (
           environment_id, secret_name, label, urls_json, access, linked_at, expires_at,
           last_reached_at, last_error, fenced
@@ -710,7 +713,17 @@ const make = Effect.gen(function* () {
           expires_at = excluded.expires_at,
           last_reached_at = excluded.last_reached_at,
           last_error = NULL
+        WHERE ${sendsInClear(primary) ? 0 : 1} = 1
+          OR peer_environment_links.secret_name = ${Option.isSome(row) ? row.value.secret_name : ""}
+        RETURNING environment_id
       `.pipe(Effect.catch(failStorage));
+      if (written.length === 0) {
+        yield* revokeAtPeer(peer.environmentId, urlsJson, issued.access_token);
+        return yield* new PeerLinkError({
+          reason: "pairing_rejected",
+          message: `${peer.label} was linked again while this link was being made, so plain http (${primary}) did not replace it.`,
+        });
+      }
       return previous;
     }).pipe(Effect.onError(() => secrets.remove(secretName).pipe(Effect.ignore)));
     // Linking again replaces the old token and ends its session there, as unlinking does.

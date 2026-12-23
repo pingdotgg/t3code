@@ -96,8 +96,11 @@ const makeA = (
     })),
   );
 
-/** Routes TCP connections for `host` to 127.0.0.1 while keeping the original Host header. */
-const layerRouteHostToLoopback = (host: string) =>
+/**
+ * Routes TCP connections for `host` to 127.0.0.1 while keeping the original Host header.
+ * `beforeToken` runs before each sign-in there asks for its token.
+ */
+const layerRouteHostToLoopback = (host: string, beforeToken: Effect.Effect<void>) =>
   Layer.effect(
     HttpClient.HttpClient,
     Effect.gen(function* () {
@@ -126,9 +129,16 @@ const layerRouteHostToLoopback = (host: string) =>
           { ...init, dispatcher } as Undici.RequestInit,
         )) as typeof globalThis.fetch;
       const base = yield* HttpClient.HttpClient;
-      return HttpClient.transform(base, (effect) =>
-        Effect.provideService(effect, FetchHttpClient.Fetch, routedFetch),
-      );
+      return HttpClient.transform(base, (effect, request) => {
+        const url = new URL(request.url);
+        return Effect.provideService(
+          url.hostname === host && url.pathname === "/oauth/mcp/token"
+            ? Effect.andThen(beforeToken, effect)
+            : effect,
+          FetchHttpClient.Fetch,
+          routedFetch,
+        );
+      });
     }),
   ).pipe(Layer.provide(FetchHttpClient.layer));
 
@@ -657,7 +667,19 @@ it.effect(
         const asleepEncrypted = yield* serveApart(box);
         const port = new URL(b.url).port;
         const lan = `http://192.168.1.20:${port}`;
-        const a = yield* makeA(laptop, undefined, layerRouteHostToLoopback("192.168.1.20"));
+        const tokenAsked = yield* Queue.unbounded<void>();
+        const tokenGate = yield* Ref.make(Effect.void);
+        const a = yield* makeA(
+          laptop,
+          undefined,
+          layerRouteHostToLoopback(
+            "192.168.1.20",
+            Queue.offer(tokenAsked, undefined).pipe(
+              Effect.andThen(Ref.get(tokenGate)),
+              Effect.flatten,
+            ),
+          ),
+        );
 
         // Duplicate spellings deduplicate before probing, and own-loopback
         // alternates are never kept alongside a remote LAN address.
@@ -748,15 +770,38 @@ it.effect(
         });
         expect(encryptedPrimary.urls).toEqual([b.url]);
 
-        // Typed LAN primary with an answering encrypted alternate upgrades and drops LAN.
+        // An encrypted alternate is used even when the LAN address typed first is offline.
         yield* a.links.unlink(box.environmentId);
         const typed = yield* a.links.link({
-          url: lan,
+          url: "http://192.168.1.99:3773",
           alternateUrls: [b.url],
           pairingCode: (yield* b.auth.issuePairingCredential()).credential,
           access: "auto",
         });
         expect(typed.urls).toEqual([b.url]);
+
+        // An encrypted link that lands while a LAN one is signing in is not replaced by it.
+        yield* a.links.unlink(box.environmentId);
+        yield* Queue.clear(tokenAsked);
+        const release = yield* Deferred.make<void>();
+        yield* Ref.set(tokenGate, Deferred.await(release));
+        const racing = yield* a.links
+          .link({
+            url: lan,
+            pairingCode: (yield* b.auth.issuePairingCredential()).credential,
+            access: "auto",
+          })
+          .pipe(Effect.flip, Effect.forkScoped);
+        yield* Queue.take(tokenAsked);
+        yield* a.links.link({
+          url: b.url,
+          pairingCode: (yield* b.auth.issuePairingCredential()).credential,
+          access: "auto",
+        });
+        yield* Deferred.succeed(release, undefined);
+        expect((yield* Fiber.join(racing)).message).toContain("did not replace it");
+        expect(Option.getOrUndefined(yield* a.links.get(box.environmentId))?.urls).toEqual([b.url]);
+        expect((yield* linkedSessions(b)).length).toBe(1);
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
