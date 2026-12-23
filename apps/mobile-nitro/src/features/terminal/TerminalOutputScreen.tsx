@@ -1,3 +1,4 @@
+import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS,
   ComposerContextId,
@@ -66,7 +67,7 @@ export function TerminalOutputScreen() {
       return;
     }
     const draft = readComposerDraft(draftKey).text;
-    const separator = draft === "" || /\s$/.test(draft) ? "" : " ";
+    const separator = leadingBoundary(draft, draft.length);
     queueComposerDraft(
       threadRef,
       `${draft}${separator}${formatComposerContextReference(record)} `,

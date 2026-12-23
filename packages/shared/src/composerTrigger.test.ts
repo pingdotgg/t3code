@@ -107,6 +107,24 @@ describe("detectComposerTrigger", () => {
     },
   );
 
+  it("detects a pull request right after full-width punctuation", () => {
+    for (const [text, query] of [
+      ["请看，#", ""],
+      ["请看，#123", "123"],
+      ["请看，#123，#456", "456"],
+    ] as const) {
+      expect(detectComposerTrigger(text, text.length)).toEqual({
+        kind: "pull-request",
+        query,
+        rangeStart: text.lastIndexOf("#"),
+        rangeEnd: text.length,
+      });
+    }
+    for (const text of ["请看，#123，再看", "color:#fff", "foo#123"]) {
+      expect(detectComposerTrigger(text, text.length)).toBeNull();
+    }
+  });
+
   it.each(["$", ":"])("detects %s skill prefixes and their source range", (prefix) => {
     const text = `Use ${prefix}review`;
     expect(detectComposerTrigger(text, text.length)).toEqual({
@@ -156,6 +174,23 @@ describe("detectComposerTrigger", () => {
     });
     const named = "@docs/说明，草稿";
     expect(detectComposerTrigger(named, named.length)).toMatchObject({ query: "docs/说明，草稿" });
+  });
+
+  it("opens a path mention after a word-leading parenthesis and closes on an extra )", () => {
+    for (const [text, query] of [
+      ["see (@src", "src"],
+      ["(@app/(home)/a.ts", "app/(home)/a.ts"],
+    ] as const) {
+      expect(detectComposerTrigger(text, text.length)).toEqual({
+        kind: "path",
+        query,
+        rangeStart: text.indexOf("@"),
+        rangeEnd: text.length,
+      });
+    }
+    for (const text of ["(@src/app.ts)", "foo(@bar"]) {
+      expect(detectComposerTrigger(text, text.length)).toBeNull();
+    }
   });
 
   it.each([
