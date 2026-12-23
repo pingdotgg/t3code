@@ -6035,9 +6035,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     let snoozedUntil: DateTime.Utc | null = null;
     if (command.type === "thread.snooze") {
-      const projection = yield* loadProjectionForCommand(command, ["runs", "runtimeRequests"], {
-        turnItemTypes: [],
-      });
+      const projection = yield* loadSnoozeRecords(command);
       const parsedSnoozedUntil = DateTime.make(command.snoozedUntil);
       if (
         Option.isNone(parsedSnoozedUntil) ||
@@ -6089,9 +6087,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               DateTime.toEpochMillis(member.snoozedAt) < Date.parse(task.needsUserActionAt)),
         );
       if (members.length > 0 && members.every(asleep)) {
-        const projection = yield* loadProjectionForCommand(command, ["runs", "runtimeRequests"], {
-          turnItemTypes: [],
-        });
+        const projection = yield* loadSnoozeRecords(command);
         const shell = yield* projectionStore
           .getThreadShell(command.threadId)
           .pipe(mapDispatchError(command));
@@ -14919,6 +14915,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (cause) => new OrchestratorProjectionError({ threadId: commandThreadId(command), cause }),
         ),
       );
+
+  /** The records `snoozeBlocker` reads: queued runs, the last executed run and open requests. */
+  const loadSnoozeRecords = (command: OrchestrationV2ServerCommand) =>
+    loadProjectionForCommand(command, ["runs", "runtimeRequests"], {
+      runStatuses: ["queued"],
+      includeLatestExecutedRun: true,
+      runtimeRequestStatuses: ["pending"],
+    });
 
   const snoozeBlocker = Effect.fn("orchestrationV2.snoozeBlocker")(function* (
     command: OrchestrationV2ServerCommand,
