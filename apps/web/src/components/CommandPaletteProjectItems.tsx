@@ -2,16 +2,19 @@ import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import { projectSearchPathTerm } from "@t3tools/shared/paletteSearch";
 import { mSource, T, useGT } from "gt-react";
+import { MessageSquareDashedIcon } from "lucide-react";
 import { Fragment } from "react";
 
 import type { MessageResolver } from "../i18n/messages";
-import type { SidebarProjectSnapshot } from "../sidebarProjectGrouping";
+import type { useProjectPin } from "../hooks/useProjectGroupUpdate";
+import type { SidebarProjectPickerEntry, SidebarProjectSnapshot } from "../sidebarProjectGrouping";
 import {
   buildCommandPaletteProjectMetadata,
   buildProjectActionItems,
-  type CommandPaletteItemPin,
+  type CommandPaletteActionItem,
   type CommandPaletteProject,
   ITEM_ICON_CLASS,
+  newThreadNoProjectIndex,
 } from "./CommandPalette.logic";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { ProjectFavicon } from "./ProjectFavicon";
@@ -24,12 +27,29 @@ export interface CommandPaletteProjectLocation {
   readonly machine: EnvironmentMachineKind;
 }
 
+export const NEW_THREAD_NO_PROJECT_VALUE = "new-thread-in:no-project";
+
 interface ProjectItemsInput {
-  readonly projects: ReadonlyArray<CommandPaletteProject>;
   readonly projectGroupByTargetKey: ReadonlyMap<string, SidebarProjectSnapshot>;
   readonly locationByEnvironmentId: ReadonlyMap<EnvironmentId, CommandPaletteProjectLocation>;
   readonly runProject: (project: CommandPaletteProject) => Promise<void>;
-  readonly pin?: (project: CommandPaletteProject) => CommandPaletteItemPin | null;
+  readonly projectPin: Pick<
+    ReturnType<typeof useProjectPin>,
+    "canPinProjectGroup" | "toggleProjectGroupPin"
+  >;
+}
+
+function projectPin(input: ProjectItemsInput) {
+  return (project: CommandPaletteProject) => {
+    const group = input.projectGroupByTargetKey.get(`${project.environmentId}:${project.id}`);
+    return group && input.projectPin.canPinProjectGroup(group)
+      ? {
+          name: group.displayName,
+          pinned: group.pinned,
+          toggle: () => input.projectPin.toggleProjectGroupPin(group),
+        }
+      : null;
+  };
 }
 
 /** A grouped project shows a nested checkout's icon when its own has none, as the sidebar does. */
@@ -49,7 +69,7 @@ function projectFaviconIcon(input: ProjectItemsInput) {
 
 /** Projects as root search results; a grouped project matches on every member. */
 export function buildProjectSearchItems(
-  input: ProjectItemsInput,
+  input: ProjectItemsInput & { readonly projects: ReadonlyArray<CommandPaletteProject> },
   resolve: MessageResolver = mSource,
 ) {
   const membersOf = (project: CommandPaletteProject) =>
@@ -94,16 +114,28 @@ export function buildProjectSearchItems(
     },
     icon: projectFaviconIcon(input),
     runProject: input.runProject,
-    ...(input.pin ? { pin: input.pin } : {}),
+    pin: projectPin(input),
   });
 }
 
-/** Projects as targets of the "New thread in..." submenu. */
+/** Projects to start a thread in or move one to, with the "No project" row in its place. */
 export function buildNewThreadInProjectItems(
-  input: ProjectItemsInput & { readonly currentProjectKey: string | null },
-) {
-  return buildProjectActionItems({
-    projects: input.projects,
+  input: ProjectItemsInput & {
+    readonly entries: ReadonlyArray<SidebarProjectPickerEntry>;
+    readonly isScratch: (project: SidebarProjectPickerEntry["targetProject"]) => boolean;
+    readonly currentProjectKey: string | null;
+    readonly noProject: Pick<CommandPaletteActionItem, "title" | "shortcutCommand" | "run"> | null;
+  },
+): CommandPaletteActionItem[] {
+  const entries = input.entries.map((entry) => ({
+    ...entry,
+    isScratch: input.isScratch(entry.targetProject),
+    pinned: entry.group.pinned,
+  }));
+  const items = buildProjectActionItems({
+    projects: entries
+      .filter((entry) => !entry.isScratch)
+      .map(({ group, targetProject }) => ({ ...targetProject, displayName: group.displayName })),
     valuePrefix: "new-thread-in",
     searchTerms: (project) => {
       const group = input.projectGroupByTargetKey.get(`${project.environmentId}:${project.id}`);
@@ -125,7 +157,15 @@ export function buildNewThreadInProjectItems(
     ),
     icon: projectFaviconIcon(input),
     runProject: input.runProject,
-    ...(input.pin ? { pin: input.pin } : {}),
+    pin: projectPin(input),
+  });
+  if (input.noProject === null) return items;
+  return items.toSpliced(newThreadNoProjectIndex(entries), 0, {
+    kind: "action",
+    value: NEW_THREAD_NO_PROJECT_VALUE,
+    searchTerms: ["no project", "without project", "none"],
+    icon: <MessageSquareDashedIcon className={ITEM_ICON_CLASS} />,
+    ...input.noProject,
   });
 }
 

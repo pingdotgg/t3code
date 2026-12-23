@@ -225,11 +225,9 @@ import {
   buildLinkedThreadActionItems,
   buildCommandPaletteRows,
   enumerateCommandPaletteItems,
-  newThreadNoProjectIndex,
   findHighlightedCommandPaletteItem,
   type CommandPaletteActionItem,
   type CommandPaletteOpenIntent,
-  type CommandPaletteProject,
   type CommandPaletteReturnContext,
   type CommandPaletteSubmenuItem,
   type CommandPaletteView,
@@ -262,6 +260,7 @@ import {
 } from "./CommandPaletteLookups";
 import {
   buildNewThreadInProjectItems,
+  NEW_THREAD_NO_PROJECT_VALUE,
   buildProjectSearchItems,
 } from "./CommandPaletteProjectItems";
 import {
@@ -347,8 +346,6 @@ function openIntentView(
       return null;
   }
 }
-
-const NEW_THREAD_NO_PROJECT_VALUE = "new-thread-in:no-project";
 
 // A sync IPC read, so it runs once: switching frontends always reloads the window.
 let runningCustomFrontend: boolean | undefined;
@@ -702,7 +699,7 @@ function OpenCommandPaletteDialog(props: {
   const [addProjectDraftId] = useState(() =>
     props.openIntent?.kind === "add-project" ? (props.openIntent.draftId ?? null) : null,
   );
-  const [addProjectThread] = useState(() =>
+  const [addProjectThread, setAddProjectThread] = useState(() =>
     props.openIntent?.kind === "add-project" ? (props.openIntent.moveThread ?? null) : null,
   );
   const moveThreadToProject = useMoveThreadToProject();
@@ -778,7 +775,7 @@ function OpenCommandPaletteDialog(props: {
   ): Promise<void> => {
     // Project defaults read the synced record, but a lagging shell must not strand the draft.
     const project =
-      addProjectDraftId === null
+      addProjectDraftId === null && addProjectThread === null
         ? null
         : ((await waitForProject(projectRef, 3_000).catch(() => null)) ?? {
             ...created,
@@ -827,21 +824,11 @@ function OpenCommandPaletteDialog(props: {
       group,
     ]),
   );
-  const { canPinProjectGroup, toggleProjectGroupPin } = useProjectPin();
+  const projectPin = useProjectPin();
   // A row's target record can change when another machine's copy loads, so the kept
   // order follows the project group instead.
   const rowOrderKey = (prefix: string) => (item: CommandPaletteActionItem) =>
     projectGroupByTargetKey.get(item.value.slice(prefix.length + 1))?.projectKey ?? item.value;
-  const projectPin = (project: CommandPaletteProject) => {
-    const group = projectGroupByTargetKey.get(`${project.environmentId}:${project.id}`);
-    return group && canPinProjectGroup(group)
-      ? {
-          name: group.displayName,
-          pinned: group.pinned,
-          toggle: () => toggleProjectGroupPin(group),
-        }
-      : null;
-  };
 
   const compareAddProjectEnvironmentBaseOrder = (
     left: AddProjectEnvironmentOption,
@@ -1138,7 +1125,7 @@ function OpenCommandPaletteDialog(props: {
         projectGroupByTargetKey,
         locationByEnvironmentId: projectEnvironmentLocationById,
         runProject: openProjectFromSearch,
-        pin: projectPin,
+        projectPin,
       },
       messages,
     ),
@@ -1146,52 +1133,31 @@ function OpenCommandPaletteDialog(props: {
     true,
   );
 
+  const currentProjectEntry =
+    currentProjectId === null ? undefined : projectPickerEntries.find((entry) => entry.isPreferred);
   const openingOrderThreadItems = useOrderWhileOpen(
-    (() => {
-      const isScratch = (project: CommandPaletteProject) =>
-        isScratchProject(project, scratchWorkspaceRootFor(project.environmentId));
-      const currentEntry =
-        currentProjectId === null
-          ? undefined
-          : projectPickerEntries.find((entry) => entry.isPreferred);
-      const projectItems = buildNewThreadInProjectItems({
-        projects: pickerProjects.filter((project) => !isScratch(project)),
-        currentProjectKey: currentEntry
-          ? `${currentEntry.targetProject.environmentId}:${currentEntry.targetProject.id}`
-          : null,
-        projectGroupByTargetKey,
-        locationByEnvironmentId: projectEnvironmentLocationById,
-        pin: projectPin,
-        runProject: async (project) => {
-          await handleNewThread(scopeProjectRef(project.environmentId, project.id));
-        },
-      });
-      if (scratchTargetEnvironmentId === null) return projectItems;
-
-      const noProjectIndex = newThreadNoProjectIndex(
-        projectPickerEntries.map(({ group, targetProject, isPreferred }) => ({
-          isScratch: isScratchProject(
-            targetProject,
-            scratchWorkspaceRootFor(targetProject.environmentId),
-          ),
-          pinned: group.pinned,
-          isPreferred,
-        })),
-      );
-      return [
-        ...projectItems.slice(0, noProjectIndex),
-        {
-          kind: "action" as const,
-          value: NEW_THREAD_NO_PROJECT_VALUE,
-          searchTerms: ["no project", "without project", "none"],
-          title: gt`No project`,
-          icon: <MessageSquareDashedIcon className={ITEM_ICON_CLASS} />,
-          shortcutCommand: "chat.newWithoutProject" as const,
-          run: () => startScratchThread(scratchTargetEnvironmentId),
-        },
-        ...projectItems.slice(noProjectIndex),
-      ];
-    })(),
+    buildNewThreadInProjectItems({
+      entries: projectPickerEntries,
+      isScratch: (project) =>
+        isScratchProject(project, scratchWorkspaceRootFor(project.environmentId)),
+      currentProjectKey: currentProjectEntry
+        ? `${currentProjectEntry.targetProject.environmentId}:${currentProjectEntry.targetProject.id}`
+        : null,
+      projectGroupByTargetKey,
+      locationByEnvironmentId: projectEnvironmentLocationById,
+      projectPin,
+      runProject: async (project) => {
+        await handleNewThread(scopeProjectRef(project.environmentId, project.id));
+      },
+      noProject:
+        scratchTargetEnvironmentId === null
+          ? null
+          : {
+              title: gt`No project`,
+              shortcutCommand: "chat.newWithoutProject",
+              run: () => startScratchThread(scratchTargetEnvironmentId),
+            },
+    }),
     rowOrderKey("new-thread-in"),
     true,
   );
@@ -1251,6 +1217,7 @@ function OpenCommandPaletteDialog(props: {
     setNewProjectFlow(null);
     if (viewStack.length <= 1) {
       setAddProjectEnvironmentId(null);
+      setAddProjectThread(null);
     } else if (newProjectFlow?.sourcesEnvironmentId) {
       setAddProjectEnvironmentId(newProjectFlow.sourcesEnvironmentId);
     }
@@ -2193,7 +2160,7 @@ function OpenCommandPaletteDialog(props: {
           ),
         )
       : null) ?? null;
-  if (currentProjectGroup && canPinProjectGroup(currentProjectGroup)) {
+  if (currentProjectGroup && projectPin.canPinProjectGroup(currentProjectGroup)) {
     actionItems.push({
       kind: "action",
       value: "action:project-pin",
@@ -2205,7 +2172,7 @@ function OpenCommandPaletteDialog(props: {
       ) : (
         <PinIcon className={ITEM_ICON_CLASS} />
       ),
-      run: async () => toggleProjectGroupPin(currentProjectGroup),
+      run: async () => projectPin.toggleProjectGroupPin(currentProjectGroup),
     });
   }
   const contextualProjectGroup = currentProjectGroup ?? projectGroups[0] ?? null;
@@ -2473,10 +2440,11 @@ function OpenCommandPaletteDialog(props: {
         const unarchived = updateProject({
           environmentId: existing.environmentId,
           input: { projectId: existing.id, archived: false },
-        }).then((result) =>
-          reportProjectFailure(gt`Failed to unarchive project`, result, messages),
-        );
-        if (addProjectThread !== null) await unarchived;
+        }).then((result) => {
+          reportProjectFailure(gt`Failed to unarchive project`, result, messages);
+          return result._tag === "Success";
+        });
+        if (addProjectThread !== null && !(await unarchived)) return;
       }
       if (addProjectThread !== null) {
         closeProjectView();
