@@ -103,6 +103,8 @@ export function composerAttachmentUploadRequests(input: {
   /** Every environment the client knows, so a draft key never resolves to a shorter connected prefix. */
   readonly knownEnvironmentIds: Iterable<EnvironmentId>;
   readonly connectedEnvironmentIds: ReadonlySet<EnvironmentId>;
+  /** Their running uploads go on. */
+  readonly disconnectedEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly operableEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly onOfflineDraft?: (
     key: string,
@@ -123,14 +125,16 @@ export function composerAttachmentUploadRequests(input: {
     inOutbox = false,
   ): ReadonlyArray<ComposerAttachmentUploadRequest> => {
     if (environmentId === null || attachments.length === 0) return [];
+    const disconnected = input.disconnectedEnvironmentIds.has(environmentId);
     if (!input.connectedEnvironmentIds.has(environmentId)) {
       input.onOfflineDraft?.(draftKey, environmentId, attachments, inOutbox);
-      return [];
-    }
-    if (!input.operableEnvironmentIds.has(environmentId)) return [];
+      if (!disconnected) return [];
+    } else if (!input.operableEnvironmentIds.has(environmentId)) return [];
     return attachments
-      .filter((attachment) =>
-        canUploadComposerAttachment(attachment, input.serverConfigs.get(environmentId)),
+      .filter(
+        (attachment) =>
+          disconnected ||
+          canUploadComposerAttachment(attachment, input.serverConfigs.get(environmentId)),
       )
       .map((attachment) => ({ environmentId, attachment }));
   };
@@ -144,21 +148,19 @@ export function composerAttachmentUploadRequests(input: {
     ),
     // Sending mid-upload hands the attachment to the outbox; requesting it here keeps that
     // upload running instead of aborting it for the outbox to start over.
-    ...queued.flatMap((message) =>
-      input.editingQueuedMessageIds[message.messageId] &&
-      input.connectedEnvironmentIds.has(message.environmentId)
-        ? []
-        : uploadable(
-            message.environmentId,
-            message.attachments.filter(
-              (attachment) => attachment.uploadedAttachmentId === undefined,
-            ),
-            message.creation
-              ? restoredNewTaskDraftKey(message.messageId)
-              : scopedThreadKey(message.environmentId, message.threadId),
-            true,
-          ),
-    ),
+    ...queued.flatMap((message) => {
+      const editing = input.editingQueuedMessageIds[message.messageId];
+      if (editing && input.connectedEnvironmentIds.has(message.environmentId)) return [];
+      const requests = uploadable(
+        message.environmentId,
+        message.attachments.filter((attachment) => attachment.uploadedAttachmentId === undefined),
+        message.creation
+          ? restoredNewTaskDraftKey(message.messageId)
+          : scopedThreadKey(message.environmentId, message.threadId),
+        true,
+      );
+      return editing ? [] : requests;
+    }),
   ];
 }
 
@@ -227,9 +229,15 @@ const composerAttachmentUploadPlanAtom = Atom.make((get) => {
   }
   const offline = new Map<string, Map<string, Marked>>();
   const previous = Option.getOrUndefined(get.self<{ offline: typeof offline }>());
+  // A switched off environment is "available" and stops its uploads.
+  const disconnected = new Set(
+    environments
+      .filter(({ connectionState }) => !["connected", "available"].includes(connectionState))
+      .map((environment) => environment.environmentId),
+  );
   const requests = composerAttachmentUploadRequests({
     drafts: get(composerDraftUploadSourcesAtom),
-    // Snapshot advice before sync releases the last upload hold. Never hold a transfer offline.
+    // Snapshot advice before sync lets go of a failed upload.
     onOfflineDraft(key, environmentId, attachments, queued) {
       const owner = queued ? `queued:${key}` : key;
       const states = get.once(composerAttachmentUploadsAtom);
@@ -250,16 +258,13 @@ const composerAttachmentUploadPlanAtom = Atom.make((get) => {
     editingQueuedMessageIds: get(editingQueuedMessageIdsAtom),
     knownEnvironmentIds: environments.map((environment) => environment.environmentId),
     connectedEnvironmentIds: new Set(connected.map((environment) => environment.environmentId)),
+    disconnectedEnvironmentIds: disconnected,
     operableEnvironmentIds,
     serverConfigs: get(environmentServerConfigsAtom),
   });
-  return { requests, offline };
+  return { requests, disconnected, offline };
 }).pipe(Atom.withLabel("mobile:composer-attachment-upload-requests"));
 
-const composerAttachmentUploadRequestsAtom = Atom.map(
-  composerAttachmentUploadPlanAtom,
-  (plan) => plan.requests,
-);
 export const offlineAttachmentAdviceAtom = Atom.family((draftKey: string) =>
   Atom.map(
     composerAttachmentUploadPlanAtom,
@@ -313,6 +318,10 @@ const createComposerUploadRegistry = () =>
     key: (request) => composerAttachmentUploadKey(request.environmentId, request.attachment.id),
     environmentId: (request) => request.environmentId,
     concurrencyPerEnvironment: 3,
+    address: ({ environmentId }) =>
+      Option.getOrUndefined(
+        appAtomRegistry.get(environmentSession.preparedConnectionValueAtom(environmentId)),
+      )?.httpBaseUrl,
     onChange: (states) => appAtomRegistry.set(composerAttachmentUploadsAtom, states),
     // The file stays on disk while its upload reads it, even if its draft lets go meanwhile.
     upload: ({ environmentId, attachment }, reportProgress) =>
@@ -362,15 +371,18 @@ export const uploadComposerAttachmentShared = Effect.fn("ComposerAttachments.upl
  * operable. The queue follows the requests atom for its whole lifetime.
  */
 export function createComposerAttachmentUploadWorker(
-  requestsAtom: Atom.Atom<
-    ReadonlyArray<ComposerAttachmentUploadRequest>
-  > = composerAttachmentUploadRequestsAtom,
+  requestsAtom: Atom.Atom<{
+    readonly requests: ReadonlyArray<ComposerAttachmentUploadRequest>;
+    readonly disconnected: ReadonlySet<EnvironmentId>;
+  }> = composerAttachmentUploadPlanAtom,
 ) {
   ensureComposerDraftsLoaded();
   const queue = composerAttachmentUploads();
-  const unsubscribe = appAtomRegistry.subscribe(requestsAtom, (requests) => queue.sync(requests), {
-    immediate: true,
-  });
+  const unsubscribe = appAtomRegistry.subscribe(
+    requestsAtom,
+    ({ requests, disconnected }) => queue.sync(requests, disconnected),
+    { immediate: true },
+  );
   return {
     queue,
     dispose: () => {

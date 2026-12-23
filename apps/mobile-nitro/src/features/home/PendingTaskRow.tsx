@@ -5,7 +5,7 @@ import type { EnvironmentMachineKind } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { type MessageResolver, m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openNewChatWithDraft } from "../../navigation/rootNavigation.ts";
 import { clearDraftAttachments } from "../../state/composerAttachments.ts";
 import { clearComposerDraft, forgetNewChatTarget } from "../../state/composerDrafts.ts";
@@ -26,6 +26,7 @@ import { SwipeActions } from "../../ui/SwipeActions.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
+import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge.tsx";
 import { ENVIRONMENT_MACHINE_SYMBOLS, themeRowStyles } from "./ThreadListRow.tsx";
 
 const TITLE_LINE_HEIGHT = 23;
@@ -74,7 +75,14 @@ async function confirmDelete(task: PendingTask): Promise<boolean> {
   }
 }
 
-async function openTask(task: PendingTask, label: string | null, retry: string | null) {
+function pendingRetryMessage(task: PendingTask, m: MessageResolver): string | null {
+  if ("draft" in task || task.retryAdvice === undefined) return null;
+  return m(
+    msg`The app will keep retrying automatically. ${{ error: queuedUploadAdvice(task.retryAdvice, m, true) }}`,
+  );
+}
+
+export async function openPendingTask(task: PendingTask, environmentLabel: string | null) {
   if ("draft" in task) {
     appAtomRegistry.set(newChatDraftAtom, task.draft);
     openNewChatWithDraft();
@@ -95,10 +103,10 @@ async function openTask(task: PendingTask, label: string | null, retry: string |
   }
   const index = await showAlert(
     task.title,
-    retry ??
-      (label === null
+    pendingRetryMessage(task, mNow) ??
+      (environmentLabel === null
         ? mNow(msg("Sends when its environment reconnects."))
-        : mNow(msg`Sends when ${{ environment: label }} reconnects.`)),
+        : mNow(msg`Sends when ${{ environment: environmentLabel }} reconnects.`)),
     [
       { title: mNow(msg("OK")), style: "cancel" },
       {
@@ -154,6 +162,8 @@ export function PendingTaskRow(props: {
   readonly projectIconFallbacks: ReadonlyArray<EnvironmentProject> | undefined;
   /** On the split view's drawer surface: an inset rounded card, like the thread rows. */
   readonly sidebarPane?: boolean;
+  /** The thread jump shortcut, while its modifier is held. */
+  readonly jumpHint?: string | undefined;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -171,12 +181,7 @@ export function PendingTaskRow(props: {
     }),
   );
   const isDraft = "draft" in task;
-  const retryMessage =
-    !isDraft && task.retryAdvice !== undefined
-      ? m(
-          msg`The app will keep retrying automatically. ${{ error: queuedUploadAdvice(task.retryAdvice, m, true) }}`,
-        )
-      : null;
+  const retryMessage = pendingRetryMessage(task, m);
   const failed = !isDraft && task.failure !== undefined;
   const deleteLabel = isDraft
     ? m(msg({ context: "verb, thread action" })`Discard`)
@@ -196,7 +201,7 @@ export function PendingTaskRow(props: {
   const titleInset = project === null ? 0 : PROJECT_ICON_SIZE + 8;
   const row = (
     <Pressable
-      onPress={() => void openTask(task, props.environmentLabel, retryMessage)}
+      onPress={() => void openPendingTask(task, props.environmentLabel)}
       style={sidebarPane ? rowStyles.sidebarBg : rowStyles.screenBg}
     >
       <View
@@ -288,6 +293,7 @@ export function PendingTaskRow(props: {
           </View>
         ) : null}
       </View>
+      {props.jumpHint ? <ThreadJumpHintBadge label={props.jumpHint} /> : null}
     </Pressable>
   );
 
