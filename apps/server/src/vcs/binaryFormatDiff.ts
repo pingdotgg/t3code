@@ -19,9 +19,9 @@ const BINARY_FILE_KINDS: ReadonlySet<FilePreviewKind> = new Set([
 ]);
 
 // Git counts a file as binary only when its first 8 KB hold a NUL byte, so a PDF or image with a
-// text-looking header would get a line count. SVG is the one text image format.
+// text-looking header would get a line count. .svg is XML; .db is shared with plain-text formats.
 export function isBinaryFormat(path: string): boolean {
-  return BINARY_FILE_KINDS.has(filePreviewKind({ name: path })) && !/\.svg$/i.test(path);
+  return BINARY_FILE_KINDS.has(filePreviewKind({ name: path })) && !/\.(?:svg|db)$/i.test(path);
 }
 
 const patchPathToken = (line: string) => (line.endsWith("\t") ? line.slice(0, -1) : line);
@@ -33,7 +33,7 @@ export function collapseBinaryFormatPatches(output: string): string {
   const truncated = output.endsWith(CHECKPOINT_DIFF_TRUNCATED_MARKER);
   const patch = truncated ? output.slice(0, -CHECKPOINT_DIFF_TRUNCATED_MARKER.length) : output;
   const lines = patch.split("\n");
-  const kept: string[] = [];
+  let kept: string[] | undefined;
   let inHeader = false;
   let skipping = false;
   for (let index = 0; index < lines.length; index += 1) {
@@ -43,6 +43,12 @@ export function collapseBinaryFormatPatches(output: string): string {
       skipping = false;
     } else if (skipping) {
       continue;
+    } else if (
+      inHeader &&
+      /^(?:index .*|(?:new|deleted) file mode) (?:120000|160000)$/.test(line)
+    ) {
+      // A symlink's target path or a gitlink's commit ID is text even for image-like names.
+      inHeader = false;
     } else if (line.startsWith("@@")) {
       inHeader = false;
     } else if (inHeader && line.startsWith("--- ") && lines[index + 1]?.startsWith("+++ ")) {
@@ -50,13 +56,15 @@ export function collapseBinaryFormatPatches(output: string): string {
       const newPath = patchPathToken(lines[index + 1]!.slice(4));
       const path = newPath === "/dev/null" ? oldPath : newPath;
       if (isBinaryFormat(path.replace(/^"|"$/g, ""))) {
+        kept ??= lines.slice(0, index);
         kept.push(`Binary files ${oldPath} and ${newPath} differ`);
         skipping = true;
         continue;
       }
     }
-    kept.push(line);
+    kept?.push(line);
   }
+  if (!kept) return output;
   // A skipped last section also skipped the patch's final newline.
   return (
     kept.join("\n") +
