@@ -33,27 +33,33 @@ it("retains pre-roll, onset and offline/streaming tails without duplicating edge
   }
 });
 
-it("keeps a last syllable that quiet recorded after the stop would filter out", () => {
+it("keeps a last word that quiet recorded after the stop would filter out", () => {
   for (const nativeStreaming of [false, true]) {
     for (const quiet of [0, 5, 13]) {
       const audio = make({ nativeStreaming });
       const total = 80 + quiet;
       // The last frame is partial, so the flush scores it zero-padded.
       const pcm = frames(total + 1).subarray(0, total * frame + 100);
+      // A word after a pause: a quiet beginning, then one frame loud enough to count as voiced.
+      const score = (i: number) => (i < 10 || i === 79 ? 0.9 : i >= 72 && i < 79 ? 0.2 : 0);
       const chunks: Float32Array[] = [];
-      for (let i = 0; i < total; i++) {
-        audio.append(pcm.subarray(i * frame, (i + 1) * frame));
-        audio.score(i, [i < 10 || i === 79 ? 0.9 : 0]);
+      let scored = 0;
+      for (let at = 0; at < pcm.length; at += 1600) {
+        audio.append(pcm.subarray(at, at + 1600));
+        const complete = Math.floor(audio.samples() / frame);
+        audio.score(
+          scored,
+          Array.from({ length: complete - scored }, (_, i) => score(scored + i)),
+        );
+        scored = complete;
         chunks.push(...audio.take());
       }
-      audio.append(pcm.subarray(total * frame));
-      audio.score(total, [0]);
+      audio.score(scored, [0]);
       chunks.push(...audio.take(true));
       const retained = chunks.flatMap((chunk) => [...chunk]);
       expect(retained).toEqual([
         ...pcm.subarray(0, (10 + (nativeStreaming ? 52 : 15)) * frame),
-        // Streaming has already let go of pre-roll older than its 15 frame hold-back.
-        ...pcm.subarray((nativeStreaming ? Math.max(64, total - 15) : 64) * frame),
+        ...pcm.subarray(64 * frame),
       ]);
     }
   }
