@@ -269,7 +269,8 @@ export function applyTerminalAttachStreamEvent(
         version: current.version + 1,
         // Clear rotates the server's generation; drop the old token until the next snapshot.
         sessionGeneration: null,
-        lastSequence: null,
+        // Output printed before the clear can still arrive after it.
+        lastSequence: event.sequence ?? null,
       };
     case "exited":
       return {
