@@ -1095,13 +1095,94 @@ function bareMarkdownLinkDestinationEnd(markdown: string, start: number): number
   }
 }
 
+const LOCAL_ROOT = /^(?:file:\/\/\/|sandbox:\/|\/(?!\/)|\\\\|(?:~|\.{1,2}|[a-z]:)[\\/])/i;
+// Under these, a last name with a space and no extension is still a folder (`E:/REPOS/My Game`).
+const FOLDER_ROOT =
+  /^(?:file:\/\/)?(?:\/?[a-z]:[\\/]|\\\\|\/(?:(?:Users|home)\/[^/]+|mnt|Volumes)\/)/i;
+const EXTENSION = /\.(?=[\w-]*[a-z])[\w-]+(?::\d+(?:[:-]\d+)?)?$/i;
+const FILE_THEN_WORD = /\.[a-z]\w*(?::[\d:-]+)?[,;:]* /i;
+const PROSE = /, |(?:^| )(?:and|or|then|for|to|in|with|vs|is|see)(?=[ .])/i;
+const NOT_ONE_PATH = [
+  // After a space: a path, URL or address of its own (not `Shot 10.15@2x.png`), or an option.
+  / (?:(?:~|\.{1,2}|[a-z]:)?[\\/]|[a-z]+:\/\/|www\.|[\w.+-]+@(?!\dx\.)[\w.-]+(?: |$)|-+\p{L})/iu,
+  // A file and more text, which today may link the file: `/tmp/a.ts and b/c.ts`.
+  /\.[a-z]\w*(?::[\d:-]+)?(?:[,;:]+ | (?:and|or|then|for|to|in|with|vs|is|[+&=→]+)(?=[ .]))/i,
+  // A system program and its arguments.
+  /^\/(?:(?:usr|opt|snap)\/(?:[^/ ]+\/)*)?s?bin\/[^/ ]+ /,
+  // Already a link with a title: `/docs (1/2)`.
+  /^\S* +\([^()]*\)$/,
+  // An unclosed title or code. A lone `%` ends up encoded wrong.
+  /["`]|%(?![\da-f]{2})/i,
+];
+
+/** Whether text with spaces is clearly one local path, not prose, two paths or a command. */
+function isSpacedPath(path: string): boolean {
+  if (!path.includes(" ") || NOT_ONE_PATH.some((pattern) => pattern.test(path))) return false;
+  const nameStart = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1;
+  const name = path.slice(nameStart);
+  const file = name.split(/[#?]/, 1)[0]!;
+  const hasExtension = EXTENSION.test(file);
+  // Link resolvers cut a path at its first `#` or `?`, which is right only after a file name.
+  if (/[#?]/.test(path.slice(0, nameStart)) || (file !== name && !hasExtension)) return false;
+  if (FILE_THEN_WORD.test(file)) return false;
+  if (!LOCAL_ROOT.test(path)) {
+    const firstName = path.split(/[\\/]/, 1)[0]!;
+    if (nameStart === 0 || !hasExtension || firstName.includes(":") || PROSE.test(firstName))
+      return false;
+  } else if (!hasExtension && name.includes(" ") && (!FOLDER_ROOT.test(path) || PROSE.test(name))) {
+    return false;
+  }
+  return path.startsWith("\\\\") || parseMarkdownFileLink(path) !== null;
+}
+
+const TITLE_END = /(?:"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*')[ \t]*\)/y;
+// The rest of an enclosing link's label: `[outer [x](/a b.ts) and [1]](/c.md)`. Bounded, so a line
+// of many links stays linear.
+const INSIDE_LINK = /(?:(?!\n[ \t]*\n)[^[\]]|\[[^[\]]*\]){0,200}\][([]/y;
+
+/**
+ * CommonMark ends a bare destination at its first space, so `[a](C:/My Dir/a.ts)` is text. Where
+ * such a local path ends, and the end of its link. Stopping at the next `](` keeps scans linear.
+ */
+export function spacedPathDestination(markdown: string, hrefStart: number) {
+  const windows = isWindowsAbsolutePath(markdown.slice(hrefStart, hrefStart + 3));
+  const delimiter = /[ \t]["']|[\\()<>\t\r\n]|\]\(/g;
+  delimiter.lastIndex = hrefStart;
+  let depth = 0;
+  for (let match = delimiter.exec(markdown); match; match = delimiter.exec(markdown)) {
+    const [text] = match;
+    let end = 0;
+    if (text === "\\") {
+      if (!windows && /[\\()]/.test(markdown[match.index + 1] ?? "")) delimiter.lastIndex++;
+    } else if (text === "(") depth++;
+    else if (text === ")") {
+      if (depth-- === 0) end = match.index + 1;
+    } else if (/["']/.test(text)) {
+      TITLE_END.lastIndex = match.index + 1;
+      if (depth === 0 && TITLE_END.test(markdown)) end = TITLE_END.lastIndex;
+      else if (text.startsWith("\t")) return null;
+    } else return null;
+    if (end === 0) continue;
+    const path = markdown.slice(hrefStart, match.index).trimEnd();
+    if (!isSpacedPath(path)) return null;
+    INSIDE_LINK.lastIndex = end;
+    return {
+      hrefStart,
+      hrefEnd: hrefStart + path.length,
+      end,
+      insideLink: INSIDE_LINK.test(markdown),
+    };
+  }
+  return null;
+}
+
 export function markdownLinkDestinationScanner(markdown: string) {
   const whitespaceEnd = markdownRunEndFinder(markdown, /[^ \t\r\n\f\v]|\n[ \t\r]*\n/g);
   const angleEnd = markdownRunEndFinder(markdown, /\\[\\<>]|[<>\r\n]/g);
   // Separate caches keep scans moving forward when angle destinations fall back to bare ones.
   const angleTail = markdownLinkTailScanner(markdown);
   const bareTail = markdownLinkTailScanner(markdown);
-  return (start: number) => {
+  return (start: number, image = false) => {
     if (markdown[start] !== "(") return null;
     const hrefStart = whitespaceEnd(start + 1);
     if (markdown[hrefStart] === "<") {
@@ -1111,6 +1192,8 @@ export function markdownLinkDestinationScanner(markdown: string) {
         if (end !== null) return { hrefStart: hrefStart + 1, hrefEnd, end };
       }
     }
+    const spaced = spacedPathDestination(markdown, hrefStart);
+    if (spaced && (image || !spaced.insideLink)) return spaced;
     const hrefEnd = bareMarkdownLinkDestinationEnd(markdown, hrefStart);
     if (hrefEnd === null) return null;
     const end = bareTail(hrefEnd);
@@ -1188,7 +1271,7 @@ function visitLinkTails(
       const opener = openers.pop()!;
       const image = opener.generation === undefined;
       if (!image && opener.generation !== generation) continue;
-      const destination = scanDestination(match.index + 1);
+      const destination = scanDestination(match.index + 1, image);
       if (!destination || destination.end > nextBoundary) continue;
       // Deactivate older links without dropping enclosing image labels.
       if (!image) generation++;

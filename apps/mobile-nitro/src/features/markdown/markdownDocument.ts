@@ -16,6 +16,7 @@ import {
   markdownWithNativeAutolinks as wrapNativeAutolinks,
   mayShareUnfinishedHtmlTag,
 } from "@t3tools/shared/markdownNativeAutolinks";
+import { markdownWithAngledPaths } from "@t3tools/shared/markdownPathSpaces";
 import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
 
 // apps/mobile's useEnrichedLinkVariants pill geometry.
@@ -737,6 +738,7 @@ function splitParagraphLineImages(
 }
 
 const mediaScanSource = cached(maskMultilineCodeSpans);
+const withAngledPaths = cached(markdownWithAngledPaths);
 
 export function markdownWithReadOnlyTasks(markdown: string): string {
   if (!/\[[ xX]\]/.test(markdown)) return markdown;
@@ -757,10 +759,11 @@ export function markdownWithReadOnlyTasks(markdown: string): string {
  * The document split around block & trailing images outside code, the ones apps/mobile draws
  * with its own image renderer (left aligned, at most 480 pt, tappable). One part when none.
  */
-export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPart> => {
-  if (!markdown.includes("![") && !/<img\b/i.test(markdown)) {
-    return [{ kind: "markdown", line: 0, text: markdown }];
+export const markdownParts = cached((text: string): ReadonlyArray<MarkdownPart> => {
+  if (!text.includes("![") && !/<img\b/i.test(text)) {
+    return [{ kind: "markdown", line: 0, text }];
   }
+  const markdown = withAngledPaths(text);
   const rawLines = markdown.split(/\r?\n/);
   const scan = mediaScanSource(markdown);
   const scanLines = scan === markdown ? rawLines : scan.split(/\r?\n/);
@@ -862,14 +865,15 @@ function mediaMarkdown(alt: string, destination: string, kind: "image" | "link")
  * and turns every HTML `<img>` into a Markdown image, which the native renderer would show as text.
  */
 export function rewriteInlineMarkdownImageUrls(
-  markdown: string,
+  text: string,
   replacements: ReadonlyMap<string, string>,
   videos?: ReadonlyMap<string, { readonly name: string; readonly destination: string }>,
 ): string {
-  const hasHtmlImage = /<img\b/i.test(markdown);
-  if (!hasHtmlImage && ((!videos?.size && replacements.size === 0) || !markdown.includes("!["))) {
-    return markdown;
+  const hasHtmlImage = /<img\b/i.test(text);
+  if (!hasHtmlImage && ((!videos?.size && replacements.size === 0) || !text.includes("!["))) {
+    return text;
   }
+  const markdown = withAngledPaths(text);
   const scan = mediaScanSource(markdown);
   const definitions = markdown.includes("]:")
     ? collectReferenceDefinitions(scan.split(/\r?\n/))
@@ -1079,5 +1083,5 @@ export function preparedMarkdown(
     prepare = streamedPreparedMarkdown(nativeAutolinks, windowsDrivePaths);
     preparedByOptions.set(key, prepare);
   }
-  return prepare(text);
+  return prepare(withAngledPaths(text));
 }

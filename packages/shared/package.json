@@ -178,6 +178,7 @@
     "./markdownListIndentation": "./src/markdownListIndentation.ts",
     "./proposedPlanText": "./src/proposedPlanText.ts",
     "./markdownWindowsPaths": "./src/markdownWindowsPaths.ts",
+    "./markdownPathSpaces": "./src/markdownPathSpaces.ts",
     "./generatedImageMarkdown": "./src/generatedImageMarkdown.ts",
     "./markdownPipeline": "./src/markdownPipeline.ts",
     "./threadFindText": "./src/threadFindText.ts",

@@ -1,4 +1,5 @@
 import type { Paragraph, PhrasingContent, Root, RootContent } from "mdast";
+import { remarkKeepPathSpaces } from "./markdownPathSpaces.ts";
 import { remarkKeepWindowsPaths } from "./markdownWindowsPaths.ts";
 import { type PluggableList, type Processor, type Transformer, unified } from "unified";
 import remarkParse from "remark-parse";
@@ -54,6 +55,7 @@ export const CHAT_MARKDOWN_REMARK_PLUGINS: PluggableList = [
   remarkEndAutolinksAtScriptPunctuation,
   remarkKeepAutolinkSuffixes,
   remarkKeepWindowsPaths,
+  remarkKeepPathSpaces,
   remarkGithubAlerts,
   remarkKeepOrderedListNumbers,
   remarkNormalizeListItemIndentation,
@@ -73,6 +75,7 @@ export const CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS: PluggableList = [
   remarkKeepAutolinkSuffixes,
   remarkKeepLeadingWhitespace,
   remarkKeepWindowsPaths,
+  remarkKeepPathSpaces,
   remarkGithubAlerts,
   remarkKeepOrderedListNumbers,
   remarkNormalizeListItemIndentation,

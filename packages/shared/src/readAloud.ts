@@ -16,6 +16,7 @@ import {
 } from "./markdownLinks.ts";
 import { scanRawHtmlAnchors } from "./markdownRawHtmlAnchors.ts";
 import { remarkEndAutolinksAtScriptPunctuation } from "./markdownScriptPunctuationAutolinks.ts";
+import { remarkKeepPathSpaces } from "./markdownPathSpaces.ts";
 import { remarkKeepWindowsPaths } from "./markdownWindowsPaths.ts";
 import { fileBasename } from "./path.ts";
 import { parseThreadLinkHref } from "./threadLinks.ts";
@@ -27,6 +28,7 @@ const parser = unified()
   .use(remarkGfm)
   .use(remarkEndAutolinksAtScriptPunctuation)
   .use(remarkKeepWindowsPaths)
+  .use(remarkKeepPathSpaces)
   .use(remarkCodexDirectives)
   .freeze();
 const mathParser = parser().use(remarkMath, { singleDollarTextMath: true }).freeze();

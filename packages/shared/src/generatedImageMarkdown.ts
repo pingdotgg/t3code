@@ -2,6 +2,7 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 
 import { markdownDestinationHostPath } from "./markdownLinks.ts";
+import { markdownWithAngledPaths } from "./markdownPathSpaces.ts";
 import { chatMarkdownImageSources } from "./markdownPipeline.ts";
 import { isUncPath, isWindowsDrivePath, normalizeProjectPathForComparison } from "./path.ts";
 
@@ -47,7 +48,9 @@ function unclosedBlockEnd(text: string): string | undefined {
 }
 
 /** Appends an embed for each saved image the reply does not already show. */
-export function appendGeneratedImageEmbeds(text: string, savedPaths: Iterable<string>): string {
+export function appendGeneratedImageEmbeds(reply: string, savedPaths: Iterable<string>): string {
+  // Clients that cannot read a bare path with spaces show the stored reply too.
+  const text = markdownWithAngledPaths(reply);
   const shown = new Set(
     chatMarkdownImageSources(text).flatMap((source) => {
       const path = markdownDestinationHostPath(source);

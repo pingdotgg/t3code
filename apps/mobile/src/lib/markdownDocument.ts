@@ -15,6 +15,7 @@ import {
   nativeAutolinkEdit,
   needsOwnAutolinkParse,
 } from "@t3tools/shared/markdownNativeAutolinks";
+import { markdownWithAngledPaths } from "@t3tools/shared/markdownPathSpaces";
 import { isWindowsAbsolutePath, isWindowsDrivePath } from "@t3tools/shared/path";
 import { mathKind, mayContainMath, parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
 import { DIRECTION_MARK, hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
@@ -781,7 +782,7 @@ function markdownWithImageParagraphs(markdown: string): string {
 
 // HTML wrappers can expose Markdown that wasn't in the first AST, so normalize them first.
 function normalizedMarkdown(markdown: string): string {
-  return markdownWithWindowsPathDestinations(markdownWithHtml(markdown));
+  return markdownWithWindowsPathDestinations(markdownWithAngledPaths(markdownWithHtml(markdown)));
 }
 
 export function markdownForNativeParsing(markdown: string): string {

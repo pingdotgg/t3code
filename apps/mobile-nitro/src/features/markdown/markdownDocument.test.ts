@@ -184,6 +184,15 @@ describe("markdownParts", () => {
       { kind: "markdown", line: 1, text: "Next line" },
     ]);
   });
+
+  it("puts bare local paths with spaces in angle brackets", () => {
+    expect(
+      preparedMarkdown(
+        "![B](./My Shots/b.png) [a.ts](C:/My Dir/a.ts:3) `[c](C:/My Dir/c.ts)`",
+        false,
+      ),
+    ).toBe("![B](<./My Shots/b.png>) [a.ts](<C:/My Dir/a.ts:3>) `[c](C:/My Dir/c.ts)`");
+  });
 });
 
 describe("inline markdown image extraction and rewriting", () => {

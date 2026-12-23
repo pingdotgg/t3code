@@ -78,6 +78,14 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     '<p dir="ltr"><a href="file:///C:/work/a.ts">file</a> and <a href="file:///C:/Users/me/.t3/shot.png" data-bare-drive-path="">C:\\Users\\me\\.t3\\shot.png</a> and *kept*</p>',
   ],
   [
+    "![x](C:\\My Dir\\.t3\\a (1).png) [a.ts:4](/My Dir/a.ts:4) `[a](/My Dir/a.ts)`",
+    '<p dir="ltr"><img alt="x" data-local-src="C:\\My%20Dir\\.t3\\a%20(1).png"> <a href="/My%20Dir/a.ts:4">a.ts:4</a> <code data-inline-code="" dir="ltr">[a](/My Dir/a.ts)</code></p>',
+  ],
+  [
+    "[outer [in](/tmp/a b.ts)](https://x.dev) [f](/tmp/x.ts then b/c.md)\n\n[note]: ![shown](/My Dir/x.png)",
+    '<p dir="ltr"><a href="https://x.dev">outer [in](/tmp/a b.ts)</a> [f](<a href="/tmp/x.ts">/tmp/x.ts</a> then b/c.md)</p>\n<p dir="ltr">[note]: ![shown](/My Dir/x.png)</p>',
+  ],
+  [
     '```ts title="a.ts"\nconst a = 1;\n```',
     '<pre><code class="language-ts" data-code-meta="title=&#x22;a.ts&#x22;">const a = 1;\n</code></pre>',
   ],

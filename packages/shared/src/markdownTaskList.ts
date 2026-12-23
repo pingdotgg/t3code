@@ -3,9 +3,10 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 
+import { remarkKeepPathSpaces } from "./markdownPathSpaces.ts";
 import { taskListMarkerOffset } from "./markdownTaskEdits.ts";
 
-const parser = unified().use(remarkParse).use(remarkGfm);
+const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepPathSpaces);
 
 /** Hard breaks as U+2028, as iOS draws them; soft breaks stay "\n". */
 function plainText(node: Nodes): string {

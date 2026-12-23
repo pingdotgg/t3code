@@ -14,6 +14,7 @@ import type { ReferenceAutolink } from "@t3tools/client-runtime/source-control-c
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
 import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation";
+import { maskPathSpaces, unmaskPathSpaces } from "@t3tools/shared/markdownPathSpaces";
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
 import {
   GITHUB_ALERT_MARKER,
@@ -492,11 +493,16 @@ function hasRawHeading(source: string, options: RenderOptions): boolean {
  * writes its own `data-sourcepos` keeps none: Words' elements are those it also writes with raw
  * HTML escaped, and a range claimed more often than that is trusted for none of its claimants.
  */
-function parse(markdown: string, options: RenderOptions): Root {
+function parse(source: string, options: RenderOptions): Root {
+  const markdown = maskPathSpaces(source);
+  const decodeHtml = (bytes: Uint8Array) => {
+    const html = decoder.decode(bytes);
+    return markdown === source ? html : unmaskPathSpaces(html);
+  };
   const offsetOf = utf16Offsets(markdown);
   const render = (escapeHtml?: true) =>
     tokenize(
-      decoder.decode(
+      decodeHtml(
         renderToHtml(markdown, {
           ...options,
           ...(escapeHtml ? { escapeHtml } : {}),
@@ -513,7 +519,7 @@ function parse(markdown: string, options: RenderOptions): Root {
     } else {
       const rawBreakTag = `<br data-t3-raw-br-${Math.random().toString(36).slice(2)} />`;
       const probed = tokenize(
-        decoder.decode(
+        decodeHtml(
           renderToHtml(
             markdown.replaceAll("<br />", rawBreakTag),
             { ...options, sourcePositions: true },
@@ -534,7 +540,7 @@ function parse(markdown: string, options: RenderOptions): Root {
     // as is leaves the block structure alone, so a quote still showing one got it from an escape.
     const probed = blockquotes(
       tokenize(
-        decoder.decode(
+        decodeHtml(
           renderToHtml(markdown.replace(WRITTEN_ALERT_MARKER, "[\uE000"), {
             ...options,
             sourcePositions: true,
@@ -556,7 +562,7 @@ function parse(markdown: string, options: RenderOptions): Root {
     for (const node of positioned) {
       if (node.tagName !== "a" || !node.position || typeof node.properties.href !== "string")
         continue;
-      const value = literalFileLinkLabel(markdown, node.properties.href, node.children);
+      const value = literalFileLinkLabel(source, node.properties.href, node.children);
       if (value !== null) node.children = [{ type: "text", value }];
     }
   }

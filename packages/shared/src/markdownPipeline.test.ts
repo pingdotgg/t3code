@@ -781,6 +781,8 @@ it("keys image sources by the host path the renderer loads", () => {
     "![three](./shots/screen\\(1\\).png)",
     "![four](/tmp/a&amp;b.png)",
     '<img src="/abs/five&amp;six.webp" width="10">',
+    // Guests may read what this returns, so a path in code never counts.
+    "![seven](C:/Next.js App/seven.png) `![code](/tmp/a b.png)`",
   ].join("\n\n");
   expect(chatMarkdownImageSources(markdown).map(markdownImageSizeKey)).toEqual([
     "./shots/one.png",
@@ -788,6 +790,7 @@ it("keys image sources by the host path the renderer loads", () => {
     "./shots/screen(1).png",
     "/tmp/a&b.png",
     "/abs/five&six.webp",
+    "C:/Next.js App/seven.png",
   ]);
 });
 
