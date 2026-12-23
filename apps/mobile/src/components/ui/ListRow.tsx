@@ -9,6 +9,7 @@ import { RowPressable } from "./RowPressable";
 export function ListRow(
   props: ListRowContentProps & {
     readonly onPress: () => void;
+    readonly tone?: "default" | "danger";
     /** Marks the row as the chosen option while it still navigates. */
     readonly selected?: boolean;
   },

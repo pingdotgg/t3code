@@ -922,6 +922,72 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       }),
   );
 
+  it.effect("publishes a streaming part's running text once per window, not once per delta", () =>
+    Effect.gen(function* () {
+      const { harness, thread, push, promptIds } = yield* openHarness({ suffix: "delta-window" });
+      const turn = yield* thread.startTurn("hello");
+      const prompt = promptIds[0]!;
+      const delta = (text: string) => ({
+        type: "message.part.delta",
+        properties: {
+          sessionID: "root",
+          messageID: "msg_a",
+          partID: "t",
+          field: "text",
+          delta: text,
+        },
+      });
+      // A build touching watched files interleaves notifications that emit nothing.
+      const watcher = {
+        type: "file.watcher.updated",
+        properties: { file: "/repo/src/index.ts", event: "change" },
+      };
+      const burst = (count: number) =>
+        push(...Array.from({ length: count }, () => [delta("chunk "), watcher]).flat());
+      const running = (text: string) =>
+        harness.awaitEventOf(
+          "turn_item.updated",
+          ({ turnItem: i }) => i.type === "assistant_message" && i.text === text,
+        );
+      yield* push(ev.user(prompt), ev.status("busy"), ev.asst("msg_a", "root", prompt));
+      yield* push(ev.text("t", "msg_a", "a", "root", { time: { start: 3 } }));
+      yield* burst(200);
+      yield* TestClock.adjust("50 millis");
+      yield* running(`a${"chunk ".repeat(200)}`);
+      // A quiet window lets the flusher exit; the next burst starts another.
+      yield* TestClock.adjust("50 millis");
+      yield* burst(200);
+      yield* TestClock.adjust("50 millis");
+      yield* running(`a${"chunk ".repeat(400)}`);
+      yield* burst(100);
+      yield* push(ev.status("idle"));
+      yield* turn.awaitTerminal();
+      yield* TestClock.adjust("200 millis");
+
+      const items = harness
+        .eventsOf("turn_item.updated")
+        .flatMap(({ turnItem: i }) => (i.type === "assistant_message" ? [i] : []));
+      const messages = harness.eventsOf("message.updated").map((e) => e.message);
+      const full = `a${"chunk ".repeat(500)}`;
+      assert.deepEqual(
+        items.map((i) => [i.status, i.text.length]),
+        [
+          ["running", 1],
+          ["running", 1 + 6 * 200],
+          ["running", 1 + 6 * 400],
+          ["running", full.length],
+          ["completed", full.length],
+        ],
+        "coalesced running text snapshots",
+      );
+      assert.deepEqual(
+        messages.map((m) => [m.streaming, m.text]),
+        items.map((i) => [i.status === "running", i.text]),
+      );
+      assert.equal(items.at(-1)?.text, full);
+    }),
+  );
+
   it.effect(
     "surfaces usage-limit retries with their reset time and keeps them on terminal failure",
     () =>
@@ -1228,28 +1294,29 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         const register = Effect.fn("register")(function* (suffix: string, owned: boolean) {
           const added: Array<string> = [];
           yield* setUserTools(ThreadId.make(`thread-opencode-${suffix}`), {
-            servers: [
-              {
-                name: "reports",
-                transport: { type: "stdio", command: "reports-mcp", args: [], env: [] },
-              },
-            ],
+            servers: ["hangs", "reports"].map((name) => ({
+              name,
+              transport: { type: "stdio" as const, command: `${name}-mcp`, args: [], env: [] },
+            })),
           });
-          yield* openHarness({
+          const opened = yield* openHarness({
             suffix,
             ...(owned ? { exitCode: Effect.never } : {}),
             sdk: {
               mcp: {
-                add: async ({ name }: { name: string }) => (
-                  added.push(name),
-                  ok({ [name]: { status: "connected" } })
-                ),
+                add: async ({ name }: { name: string }) => {
+                  added.push(name);
+                  if (name === "hangs") await new Promise<never>(() => {});
+                  return ok({ [name]: { status: "connected" } });
+                },
               },
             },
-          });
+          }).pipe(Effect.forkScoped);
+          yield* TestClock.adjust("10 seconds");
+          yield* Fiber.join(opened);
           return added;
         });
-        assert.deepEqual(yield* register("mcp-owned", true), ["t3-code", "reports"]);
+        assert.deepEqual(yield* register("mcp-owned", true), ["t3-code", "hangs", "reports"]);
         assert.deepEqual(yield* register("mcp-ext", false), []);
 
         const enabled = yield* Ref.make(true);

@@ -33,6 +33,7 @@ const THEME_UTILITY_ROLES: Readonly<Partial<Record<string, ThemeColorRole>>> = {
   popover: "surfaceOverlay",
   "popover-foreground": "text",
   "surface-raised": "surfaceRaised",
+  code: "codeBackground",
   primary: "messageAction",
   "primary-foreground": "messageActionForeground",
   secondary: "secondary",
