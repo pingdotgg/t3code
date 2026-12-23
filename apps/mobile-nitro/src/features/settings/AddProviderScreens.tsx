@@ -339,14 +339,13 @@ function ProviderDetails(
   const { chatGpt, provider, draft, targets, texts, several, sent } = view;
   const { fixed } = targets;
   const [scrollTo, setScrollTo] = useState<{ readonly key: string } | null>(null);
-  // The inputs keep their own text, so one is mounted again when something else changes its value.
+  // The inputs keep their own text, so one is mounted again when something else changes its value,
+  // such as when the details are fixed to what was sent.
   const [picks, setPicks] = useState(0);
   const [followed, setFollowed] = useState(view.instanceId);
   if (draft.instanceIdOverride === null && followed !== view.instanceId) {
     setFollowed(view.instanceId);
   }
-  // Once the details are fixed, the field shows what was sent.
-  const sentName = fixed ? draft.label : "";
   const problems = new Set<NewProviderProblem>(form.attempted ? view.problems : []);
   const environmentProblem = environmentFormProblem(targets, form.attempted && !saving, m);
 
@@ -424,7 +423,7 @@ function ProviderDetails(
       )}
     >
       <FieldRow
-        key={`name:${view.needsName}:${sentName}`}
+        key={`name:${view.needsName}:${fixed}`}
         label={m(msg("Name"))}
         placeholder={m(msg("Name, e.g. Work"))}
         defaultValue={draft.label}
@@ -489,7 +488,7 @@ function ProviderDetails(
             footer={m(msg("Letters, digits, '-', or '_'."))}
           >
             <FieldRow
-              key={`id:${followed}`}
+              key={`id:${followed}:${fixed}`}
               label={m(msg("Instance ID"))}
               defaultValue={view.instanceId}
               verbatim

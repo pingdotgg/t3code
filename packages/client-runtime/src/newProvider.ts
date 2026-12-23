@@ -457,7 +457,8 @@ const sentEntry = ({ instance }: SentProvider, chatGpt: boolean): NewProviderEnt
     config: configOf(instance),
     environment: instance.environment,
   },
-  texts: EMPTY_PROVIDER_DRAFT,
+  // Its own revision, so inputs that keep their text are mounted again with what was sent.
+  texts: { ...EMPTY_PROVIDER_DRAFT, revision: -1 },
   named: true,
   variables: (instance.environment ?? []).map((variable, index) => ({
     id: -1 - index,
