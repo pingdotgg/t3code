@@ -173,6 +173,8 @@ export interface ProviderChangeRequestPage {
    * rows above it closing between reads.
    */
   readonly resumeAfter?: string;
+  /** The provider dropped rows of a slice that can be resumed, so a short page is not the end. */
+  readonly thinned?: boolean;
   readonly continues: boolean;
 }
 
