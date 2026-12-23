@@ -136,6 +136,26 @@ describe("splitMarkdown", () => {
     expect(splitMarkdown(text, 1).definitions).toBe("[label]:\n\\[");
   });
 
+  it("collects a definition right after display math only where web math ends the block", () => {
+    const text = [
+      "$$\nx\n$$\n[dollar]: /a",
+      "\\[\nx\n\\]\n[bracket]: /b",
+      "> $$\n> x\n> $$\n[quoted]: /c",
+      "$$x$$\n[inline]: /d",
+      "> prose\n> $$\n[lazy]: /e",
+      "$$\nx\n\ny\n$$ tail\n[paragraph]: /f",
+    ].join("\n\n");
+    const definitions = (mathHtmlBlocks: boolean) =>
+      splitMarkdown(text, 1, { mathHtmlBlocks }).definitions;
+    expect(definitions(true)).toBe("[dollar]: /a\n[bracket]: /b\n[quoted]: /c");
+    expect(definitions(false)).toBe("");
+    // The renderer still has math open at these definitions.
+    for (const unpaired of ["$$$\nx\n$$", "$$\nx\n\\$$\n$$\n$$", "$$\nx\n$$ tail\n$$\n$$"]) {
+      const { definitions } = splitMarkdown(`${unpaired}\n[a]: /a`, 1, { mathHtmlBlocks: true });
+      expect(definitions).toBe("");
+    }
+  });
+
   it("keeps HTML blocks and display math open across blank lines", () => {
     const text = [
       "<!--",
