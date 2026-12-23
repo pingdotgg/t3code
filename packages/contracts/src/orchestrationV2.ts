@@ -3690,6 +3690,8 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("thread.archive"),
+    /** Explicit user confirmation, bound to the provider thread shown by the client. */
+    confirmedCageThreadId: Schema.optionalKey(ProviderThreadId),
     commandId: CommandId,
     threadId: ThreadId,
   }),
@@ -4657,6 +4659,7 @@ export const OrchestrationV2ThreadLaunchResult = Schema.Struct({
 export type OrchestrationV2ThreadLaunchResult = typeof OrchestrationV2ThreadLaunchResult.Type;
 
 export const OrchestrationV2DispatchCommandResult = Schema.Struct({
+  cageArchived: Schema.optionalKey(Schema.Boolean),
   sequence: NonNegativeInt,
 });
 export type OrchestrationV2DispatchCommandResult = typeof OrchestrationV2DispatchCommandResult.Type;

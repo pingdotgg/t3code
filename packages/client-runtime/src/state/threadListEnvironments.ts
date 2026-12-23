@@ -9,11 +9,35 @@ import * as Atom from "effect/reactivity/Atom";
 
 export type ThreadListProvider = Pick<
   ServerProvider,
-  "instanceId" | "driver" | "enabled" | "displayName" | "accentColor" | "iconUrl"
+  | "supportsCageArchive"
+  | "instanceId"
+  | "driver"
+  | "enabled"
+  | "displayName"
+  | "accentColor"
+  | "iconUrl"
 > & {
   /** Distinct registry agents have distinct logos; local agents share one fallback glyph. */
   readonly acpRegistryAgentId?: string | undefined;
 };
+
+export function canArchiveInCage(
+  thread: Pick<
+    import("./models.ts").EnvironmentThreadShell,
+    "activeProviderThreadId" | "providerInstanceId"
+  >,
+  providers: ReadonlyArray<ThreadListProvider> | undefined,
+) {
+  return (
+    !!thread.activeProviderThreadId &&
+    !!providers?.some(
+      (provider) =>
+        provider.instanceId === thread.providerInstanceId &&
+        provider.enabled &&
+        provider.supportsCageArchive,
+    )
+  );
+}
 
 function acpRegistryAgentIdFor(config: ServerConfig, provider: ServerProvider) {
   if (provider.driver !== "acpRegistry") return undefined;
@@ -45,6 +69,7 @@ function sameProviders(
         provider.instanceId === other.instanceId &&
         provider.driver === other.driver &&
         provider.enabled === other.enabled &&
+        provider.supportsCageArchive === other.supportsCageArchive &&
         provider.displayName === other.displayName &&
         provider.accentColor === other.accentColor &&
         provider.iconUrl === other.iconUrl &&
@@ -97,6 +122,7 @@ function selectEnvironment(
     instanceId: provider.instanceId,
     driver: provider.driver,
     enabled: provider.enabled,
+    ...(provider.supportsCageArchive ? { supportsCageArchive: true } : {}),
     displayName: provider.displayName,
     accentColor: provider.accentColor,
     iconUrl: provider.iconUrl,

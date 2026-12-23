@@ -84,6 +84,7 @@ export interface ProviderInstance {
   /** Its text generation can investigate a checkout read-only, which review guides need. */
   readonly investigatesCheckout?: boolean;
   readonly auth?: ProviderAuthController;
+  readonly archiveCageSession?: (nativeId: string) => Effect.Effect<boolean>;
   /** When the login's allowance is narrower than the session credential binding. */
   readonly usageLimitKey?: string;
   readonly acpSessionManagement?: {

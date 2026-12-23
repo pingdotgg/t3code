@@ -159,9 +159,17 @@ function useThreadActionExecutor(
   const executeAction = async (
     action: ThreadListAction,
     thread: EnvironmentThreadShell,
-    onStarted?: () => void,
-    restoreUnsettledAt?: string | null,
-    onSucceeded?: (value: unknown) => void,
+    {
+      onStarted,
+      restoreUnsettledAt,
+      onSucceeded,
+      includeCage,
+    }: {
+      onStarted?: () => void;
+      restoreUnsettledAt?: string | null | undefined;
+      onSucceeded?: ((value: unknown) => void) | undefined;
+      includeCage?: boolean;
+    } = {},
   ) => {
     const triage = action === "settle" || action === "unsettle";
     if (!checkThreadOperationPermission(m, thread, actionFailureTitle(m, action), triage))
@@ -190,7 +198,7 @@ function useThreadActionExecutor(
         );
         return false;
       }
-      if (action === "archive" && !threadCanArchive(thread.runtime)) {
+      if (action === "archive" && !threadCanArchive(liveThread(thread).runtime)) {
         Dialog.alert(
           actionFailureTitle(m, action),
           m(msg("This thread is working. Interrupt it first, then try again.")),
@@ -223,7 +231,12 @@ function useThreadActionExecutor(
                       : deleteMutation
               )({
                 environmentId: thread.environmentId,
-                input: { threadId: thread.id },
+                input: {
+                  threadId: thread.id,
+                  ...(includeCage && thread.activeProviderThreadId
+                    ? { confirmedCageThreadId: thread.activeProviderThreadId }
+                    : {}),
+                },
               }),
         (result) => result._tag === "Success",
       );
@@ -232,6 +245,23 @@ function useThreadActionExecutor(
         return false;
       }
       onSucceeded?.(result.value);
+      if (
+        includeCage &&
+        !(
+          result.value &&
+          typeof result.value === "object" &&
+          "cageArchived" in result.value &&
+          result.value.cageArchived
+        )
+      )
+        Dialog.alert(
+          thread.title,
+          m(
+            msg(
+              "Thread archived in T3 Code. Check Cage to confirm whether the session was archived.",
+            ),
+          ),
+        );
       if (action === "archive" || action === "delete") {
         for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, key);
       }
@@ -272,7 +302,10 @@ function confirmThreadDeletion(
 }
 
 export function useThreadListActions(): {
-  readonly archiveThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
+  readonly archiveThread: (
+    thread: EnvironmentThreadShell,
+    includeCage?: boolean,
+  ) => Promise<boolean>;
   readonly confirmDeleteThread: (thread: EnvironmentThreadShell) => void;
   readonly settleThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
   readonly snoozeThread: (thread: EnvironmentThreadShell, snoozedUntil: string) => Promise<boolean>;
@@ -335,7 +368,8 @@ export function useThreadListActions(): {
   const titleRegenerationInFlightThreadKeys = useRef(new Set<string>());
   const bulkDeleteInFlight = useRef(false);
 
-  const archiveThread = (thread: EnvironmentThreadShell) => executeAction("archive", thread);
+  const archiveThread = (thread: EnvironmentThreadShell, includeCage = false) =>
+    executeAction("archive", thread, { includeCage });
   const runUndoPlan = async (
     thread: EnvironmentThreadShell,
     action: "Settled" | "Snoozed" | "Unpinned",
@@ -482,10 +516,12 @@ export function useThreadListActions(): {
     const plan = ThreadUndo.planThreadUndo("settle", thread);
     const sequence = ThreadUndo.nextSequence();
     let claim: ReturnType<typeof ThreadUndo.begin> | undefined;
-    const succeeded = await executeAction("settle", thread, () => {
-      ThreadUndo.invalidate("pin", key);
-      ThreadUndo.invalidate("snooze", key);
-      claim = ThreadUndo.begin("settle", key);
+    const succeeded = await executeAction("settle", thread, {
+      onStarted: () => {
+        ThreadUndo.invalidate("pin", key);
+        ThreadUndo.invalidate("snooze", key);
+        claim = ThreadUndo.begin("settle", key);
+      },
     });
     if (claim) {
       if (succeeded) offerUndo(thread, "Settled", claim, plan, sequence);
@@ -616,8 +652,7 @@ export function useThreadListActions(): {
     thread: EnvironmentThreadShell,
     restoreUnsettledAt?: string | null,
     onSucceeded?: (value: unknown) => void,
-  ) =>
-    (await executeAction("unsettle", thread, undefined, restoreUnsettledAt, onSucceeded)) === true;
+  ) => (await executeAction("unsettle", thread, { restoreUnsettledAt, onSucceeded })) === true;
   const pinThread = async (thread: EnvironmentThreadShell, restoreOrderKey?: string | null) => {
     if (!checkThreadOperationPermission(m, thread, m(msg("Could not pin thread")))) return false;
     if (!environmentConfigLoaded(thread.environmentId)) {
@@ -1743,8 +1778,8 @@ export function useThreadListActions(): {
   // Stable, so a list that re-renders does not re-render every row these reach.
   // `moveThread` looks up its own row, and refuses while a list holds older rows.
   return {
-    archiveThread: useStableCallback((thread: EnvironmentThreadShell) =>
-      archiveThread(liveThread(thread)),
+    archiveThread: useStableCallback((thread: EnvironmentThreadShell, includeCage = false) =>
+      archiveThread(thread, includeCage),
     ),
     confirmDeleteThread: useStableCallback((thread: EnvironmentThreadShell) =>
       confirmDeleteThread(liveThread(thread)),

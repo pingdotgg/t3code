@@ -20,6 +20,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 
+import { archiveCageSession } from "../ClaudeCage.ts";
 import { isClaudeCage } from "./ClaudeExecutable.ts";
 import { makeClaudeTextGeneration } from "../../textGeneration/ClaudeTextGeneration.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
@@ -216,6 +217,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const canInstall = ["", "claude"].includes(config.binaryPath.trim());
     const stampIdentity = (provider: Parameters<typeof stampInstanceIdentity>[0]) => ({
       ...stampInstanceIdentity(provider),
+      ...(cage && enabled ? { supportsCageArchive: true } : {}),
       setup: { canAuthenticate: !cage, canInstall },
     });
 
@@ -627,7 +629,18 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       orchestrationAdapter,
       textGeneration,
       investigatesCheckout: true,
-      ...(!cage && { consumeResetCredit, auth }),
+      ...(cage
+        ? {
+            archiveCageSession: (nativeId: string) =>
+              archiveCageSession(effectiveConfig.binaryPath, processEnv, nativeId).pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
+                Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+                Effect.timeout("20 seconds"),
+                Effect.orElseSucceed(() => false),
+              ),
+          }
+        : { consumeResetCredit, auth }),
     } satisfies ProviderInstance;
   }),
 };

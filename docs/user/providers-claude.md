@@ -37,6 +37,10 @@ On the machine running the T3 Code server, install [Claude Cage](https://claude-
 
 T3 Code prefixes Claude commands with `cage claude` or `cage account run <id> --`. Machine probes run in a dedicated cache directory. Existing wrapper scripts with other names keep their original arguments. Forks use a T3 Code summary because the Claude SDK on the host cannot read the guest transcript. Reverting a turn does not undo Claude’s auto-memory notes inside Cage. Host-only files, tools and MCP endpoints may need separate setup inside the guest. T3 Code checks Auto mode availability using Claude settings on the server, so Auto can be unavailable even if the Cage account allows it.
 
+The usual **Archive** action leaves Cage untouched. To archive both, choose **Archive in T3 Code and Cage…** from the thread menu and confirm. This can stop work and close the terminal in Cage. Undo restores only the T3 Code thread.
+
+This action requires provider management access. Wait for active and queued runs to finish before archiving both. T3 Code archives the thread first. If it cannot confirm a unique matching session or the Cage request fails, check the session in Cage.
+
 ## Compact long conversations
 
 - **Auto-compact threshold**: Set **Auto-compact after** (`100000`–`1000000` tokens) in the Claude instance settings to trigger summarization earlier without changing the model's context window.

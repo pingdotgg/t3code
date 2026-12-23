@@ -162,6 +162,7 @@ import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as TxReentrantLock from "effect/TxReentrantLock";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -528,6 +529,8 @@ export interface OrchestratorV2DispatchResult {
 }
 
 export interface OrchestratorV2Shape {
+  /** Keep the ownership check and external archive exclusive with restores and native imports. */
+  readonly withCageArchiveLock: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
   readonly resumeQueuedRuns: Effect.Effect<number, OrchestratorV2Error>;
   readonly recoverDelegatedTasks: Effect.Effect<void>;
   readonly recoverDelegatedTask: (
@@ -2053,6 +2056,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       .pipe(Effect.map((policy) => policy.cwd));
   const threadForkService = yield* ThreadForkServiceV2;
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+  // Take this before thread locks. Session opens may run concurrently, including across owners.
+  const cageArchive = yield* TxReentrantLock.make();
   // Usage snapshots repeat the running turn. Once the queue is empty, only parking
   // another steer under the thread lock can give this attempt something to deliver.
   const checkedSteers = new Map<
@@ -5630,6 +5635,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             },
           )
         : undefined;
+    // Work can start after the client confirms an external archive.
+    if (
+      command.type === "thread.archive" &&
+      command.confirmedCageThreadId &&
+      archive?.runs.some((run) => isLiveRun(run) || run.status === "queued")
+    ) {
+      if (origin === "side-chat") return;
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Thread ${command.threadId} has active or queued work. Wait for it to finish before archiving in Cage.`,
+      });
+    }
     if (archive && hasRunningDelegatedTasks(archive.subagents)) {
       if (origin === "side-chat") return;
       return yield* new OrchestratorDispatchError({
@@ -20323,12 +20341,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     if (command.type === "thread.create" && command.importedNativeThread !== undefined) {
       // Separate app thread locks cannot serialize the check and write of a shared provider ID.
-      return yield* nativeImportLocks.withLock(
-        nativeImportProviderThreadId(
-          command.modelSelection.instanceId,
-          command.importedNativeThread.ref,
+      return yield* TxReentrantLock.withReadLock(
+        cageArchive,
+        nativeImportLocks.withLock(
+          nativeImportProviderThreadId(
+            command.modelSelection.instanceId,
+            command.importedNativeThread.ref,
+          ),
+          dispatch,
         ),
-        dispatch,
       );
     }
     // A fork holds its source's lock, so a source deletion and its fork never interleave. A
@@ -20352,6 +20373,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.type === "thread.unarchive"
     ) {
       const cascade = threadDispatch.withLock(command.threadId, dispatchCascade(command));
+      if (command.type === "thread.unarchive")
+        return yield* TxReentrantLock.withReadLock(cageArchive, cascade);
       return yield* command.type === "thread.delete"
         ? threadDispatch.withDeletionLock(cascade)
         : cascade;
@@ -21198,6 +21221,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ),
     awaitRestartContinuation: Effect.fn("OrchestratorV2.awaitRestartContinuation")(function (run) {
       return effectOutbox.awaitSettled(`effect:restart-continuation:${run.id}`).pipe(Effect.ignore);
+    }),
+    withCageArchiveLock: Effect.fn("Orchestrator.withCageArchiveLock")(function* <A, E, R>(
+      effect: Effect.Effect<A, E, R>,
+    ) {
+      return yield* TxReentrantLock.withWriteLock(cageArchive, effect);
     }),
     dispatch: dispatchWithReceipt,
     autoArmLimitRecovery: Effect.fn("OrchestratorV2.autoArmLimitRecovery")(function (input) {

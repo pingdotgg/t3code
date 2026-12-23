@@ -3,6 +3,9 @@ import {
   type ThreadGroupRow,
 } from "@t3tools/client-runtime/state/thread-groups";
 import { useAtomValue } from "@effect/atom-react";
+import { canArchiveInCage } from "@t3tools/client-runtime/state/thread-list-environments";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import { useEnvironmentScope } from "../../state/session";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
 import {
@@ -1483,7 +1486,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   readonly onSnoozeThread: (thread: EnvironmentThreadShell, snoozedUntil: string) => void;
   readonly onUnsnoozeThread: (thread: EnvironmentThreadShell) => void;
   readonly onUnsettleThread: (thread: EnvironmentThreadShell) => void;
-  readonly onArchiveThread: (thread: EnvironmentThreadShell) => void;
+  readonly onArchiveThread: (thread: EnvironmentThreadShell, includeCage?: boolean) => void;
   readonly onPinThread: (thread: EnvironmentThreadShell) => void;
   readonly onUnpinThread: (thread: EnvironmentThreadShell) => void;
   readonly onSetThreadAutoSettle: (thread: EnvironmentThreadShell, enabled: boolean) => void;
@@ -1543,6 +1546,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     onStartMultiSelect,
     onToggleMultiSelect,
   } = props;
+  const managesProviders = useEnvironmentScope(thread.environmentId, AuthProvidersManageScope);
   const snoozedRow = props.snoozed === true;
   const pinnedRow = props.pinned === true;
   const selectionMode = props.selectionMode === true;
@@ -2005,7 +2009,18 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       secondary: groupsUnderMore ? [...secondaryMetaItems, ...groupMenuItems] : secondaryMetaItems,
       handOff: handOffActions,
     };
-    const trailingWithArchive = [...copyActions, ...autoSettleMenuItems, archiveAction];
+    const cage: MenuAction[] =
+      canArchiveInCage(thread, props.providers) && managesProviders
+        ? [
+            {
+              id: "archive-cage",
+              title: gt`Archive in T3 Code and Cage…`,
+              image: "archivebox",
+              attributes: { destructive: true, disabled: !threadCanArchive(thread.runtime) },
+            },
+          ]
+        : [];
+    const trailingWithArchive = [...copyActions, ...autoSettleMenuItems, archiveAction, ...cage];
     if (snoozedRow) {
       return layoutThreadListRowMenuActions(
         {
@@ -2022,7 +2037,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       return layoutThreadListRowMenuActions(
         {
           ...shared,
-          direct: [archiveAction, ...pinMenuItems, ...quickTail],
+          direct: [archiveAction, ...cage, ...pinMenuItems, ...quickTail],
           organize: [...organizeBase, ...reorderMenuItems],
           trailing: copyActions,
           destructive: [localized(LEGACY_MENU_ACTIONS[1]!)],
@@ -2079,7 +2094,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     canTurnIntoProject,
     groupMenuItems,
     onStartMultiSelect,
-    thread.runtime,
+    thread,
+    props.providers,
+    managesProviders,
     canUnsettle,
     pinMenuItems,
     props.settlementSupported,
@@ -2090,7 +2107,6 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     gt,
     m,
     swipeActions.secondary,
-    thread.branch,
   ]);
   const handleMenuAction = useCallback(
     ({ nativeEvent }: { readonly nativeEvent: { readonly event: string } }) => {
@@ -2116,6 +2132,14 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       if (nativeEvent.event === "move-up") handleMoveUp();
       if (nativeEvent.event === "move-down") handleMoveDown();
       if (nativeEvent.event === "archive") handleArchive();
+      if (nativeEvent.event === "archive-cage")
+        Dialog.confirm({
+          title: thread.title,
+          message: gt`This may stop work and close the terminal in Cage. Undo only restores the thread in T3 Code. Continue?`,
+          confirmText: gt`Archive in T3 Code and Cage`,
+          destructive: true,
+          onConfirm: () => onArchiveThread(thread, true),
+        });
       if (nativeEvent.event === "rename") handleRename();
       if (nativeEvent.event === "regenerate-title") handleRegenerateTitle();
       if (nativeEvent.event === "turn-into-project") void turnThreadIntoProject(thread);
@@ -2195,6 +2219,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       thread,
       navigation,
       handleArchive,
+      onArchiveThread,
       handleDelete,
       handleRegenerateTitle,
       handleRename,

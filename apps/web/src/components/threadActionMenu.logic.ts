@@ -37,6 +37,7 @@ export type ThreadActionMenuId =
   | "copy-thread"
   | "copy-thread-id"
   | "archive"
+  | "archive-cage"
   | "delete";
 
 /** `group` opens the dialog. `group:<id>` joins that group. `groups` is the submenu itself. */
@@ -123,6 +124,7 @@ export interface ThreadActionMenuState {
   readonly isSnoozed: boolean;
   readonly canSnoozeNow: boolean;
   readonly isRegeneratingTitle: boolean;
+  readonly canArchiveInCage?: boolean;
   /** Archive rejects attached providers, so disable it while running. */
   readonly isRunning: boolean;
   /** The server marks unread against the latest run's completion, so in-flight runs cannot be. */
@@ -522,6 +524,16 @@ export function buildSidebarThreadMenuItems(
         label: resolve(msg({ context: "verb, archive the thread" })`Archive`),
         disabled: state.isRunning,
       },
+      ...(state.canArchiveInCage
+        ? [
+            {
+              id: "archive-cage" as const,
+              label: resolve(msg("Archive in T3 Code and Cage…")),
+              destructive: true,
+              disabled: state.isRunning,
+            },
+          ]
+        : []),
       {
         id: "delete",
         label: state.confirmsDelete
@@ -702,6 +714,16 @@ export function buildThreadActionMenuItems(
       disabled: state.isRunning,
       separatorBefore: true,
     },
+    ...(state.canArchiveInCage
+      ? [
+          {
+            id: "archive-cage" as const,
+            label: resolve(msg("Archive in T3 Code and Cage…")),
+            destructive: true,
+            disabled: state.isRunning,
+          },
+        ]
+      : []),
     {
       id: "delete",
       label: resolve(msg({ context: "verb, delete the thread" })`Delete`),

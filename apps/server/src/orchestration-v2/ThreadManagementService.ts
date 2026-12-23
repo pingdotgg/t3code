@@ -85,6 +85,8 @@ import * as HistoryReads from "../diagnostics/HistoryReads.ts";
 import { projectedRowEncodedBytes } from "./threadHistoryPaging.ts";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { DispatchModeLimit, exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
 import { isToolOutputExpired, projectTurnItemForDetail } from "./WireProjection.ts";
@@ -458,6 +460,14 @@ export type ThreadManagementError = typeof ThreadManagementError.Type;
 type ThreadManagementFailure = ThreadManagementError | Orchestrator.OrchestratorV2Error;
 
 export interface ThreadManagementServiceShape {
+  readonly completeCageArchive: (
+    command: Extract<OrchestrationV2Command, { type: "thread.archive" }>,
+    result: Pick<Orchestrator.OrchestratorV2DispatchResult, "sequence" | "replayed">,
+  ) => Effect.Effect<
+    { sequence: number; cageArchived: boolean },
+    never,
+    SqlClient.SqlClient | ProviderInstanceRegistry.ProviderInstanceRegistry
+  >;
   readonly searchThreadStream: (
     input: OrchestrationV2SearchThreadInput,
   ) => Stream.Stream<OrchestrationV2SearchThreadResult, Orchestrator.OrchestratorV2Error>;
@@ -2529,6 +2539,45 @@ const make = Effect.gen(function* () {
     if (failures[0] !== undefined) return yield* failures[0];
   });
 
+  const getThreadRecords: ThreadManagementServiceShape["getThreadRecords"] = Effect.fn(
+    "ThreadManagementService.getThreadRecords",
+  )(function (threadId, fields, filter) {
+    return ensureProjectionTranscript(threadId).pipe(
+      Effect.andThen(orchestrator.getThreadRecords(threadId, fields, filter)),
+    );
+  });
+
+  const archiveInCage = Effect.fn("ThreadManagementService.archiveInCage")(function* (
+    command: Extract<OrchestrationV2Command, { type: "thread.archive" }>,
+  ) {
+    const records = yield* getThreadRecords(command.threadId, ["providerThreads"]);
+    const active = records.thread.activeProviderThreadId;
+    if (
+      !records.thread.archivedAt ||
+      records.thread.deletedAt ||
+      active !== command.confirmedCageThreadId
+    )
+      return false;
+    const thread = records.providerThreads.find((t) => t.id === active);
+    const nativeId = thread?.nativeThreadRef?.nativeId;
+    if (!thread || thread.driver !== "claudeAgent" || !nativeId) return false;
+    const cageInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+    const instance = yield* cageInstances.getInstance(thread.providerInstanceId);
+    if (!instance?.enabled || !instance.archiveCageSession) return false;
+    const sql = yield* SqlClient.SqlClient;
+    // Match the Claude session index across all instances, including unreadable records.
+    const owners = yield* sql`
+      SELECT 1 FROM orchestration_v2_projection_provider_threads p
+      JOIN orchestration_v2_projection_threads t ON t.thread_id = p.thread_id
+      WHERE p.driver = 'claudeAgent' AND t.archived_at IS NULL AND t.deleted_at IS NULL
+        AND (CASE WHEN json_valid(p.payload_json) THEN json_extract(p.payload_json, '$.nativeThreadRef.nativeId') ELSE '' END)
+          IN (${nativeId}, '')
+      LIMIT 1
+    `;
+    if (owners.length) return false;
+    return yield* instance.archiveCageSession(nativeId);
+  });
+
   return ThreadManagementService.of({
     ensureLegacyTranscript,
     searchThreadStream: (input) =>
@@ -2542,6 +2591,18 @@ const make = Effect.gen(function* () {
         Effect.andThen(orchestrator.searchThread(input)),
       );
     }),
+    completeCageArchive: Effect.fn("ThreadManagementService.completeCageArchive")(
+      function (command, result) {
+        // T3 already committed. Never resend a destructive request on replay.
+        const sequence = result.sequence;
+        if (!command.confirmedCageThreadId || result.replayed)
+          return Effect.succeed({ sequence, cageArchived: false });
+        return orchestrator.withCageArchiveLock(archiveInCage(command)).pipe(
+          Effect.orElseSucceed(() => false),
+          Effect.map((cageArchived) => ({ sequence, cageArchived })),
+        );
+      },
+    ),
     dispatch,
     getThreadHistoryPage: Effect.fn("ThreadManagementService.getThreadHistoryPage")(
       function* (threadId, cursor, throughEntryId, conversationOnly, workMode, throughStart) {
@@ -2605,13 +2666,7 @@ const make = Effect.gen(function* () {
         }),
       );
     }),
-    getThreadRecords: Effect.fn("ThreadManagementService.getThreadRecords")(
-      function (threadId, fields, filter) {
-        return ensureProjectionTranscript(threadId).pipe(
-          Effect.andThen(orchestrator.getThreadRecords(threadId, fields, filter)),
-        );
-      },
-    ),
+    getThreadRecords,
     getWorkspaceMoveBlocker: orchestrator.getWorkspaceMoveBlocker,
     hasUnsettledCheckpointCapture: orchestrator.hasUnsettledCheckpointCapture,
     hasUnreadSteer: orchestrator.hasUnreadSteer,

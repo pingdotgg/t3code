@@ -4265,6 +4265,18 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         commandId: CommandId.make("archive-preparing-archive"),
         threadId,
       };
+      const refused = yield* Effect.flip(
+        orchestrator.dispatch({
+          ...archive,
+          commandId: CommandId.make("archive-preparing-cage"),
+          confirmedCageThreadId: ProviderThreadId.make("confirmed-session"),
+        }),
+      );
+      assert.equal(refused._tag, "OrchestratorDispatchError");
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(threadId)).runs.map((r) => r.status),
+        ["preparing", "queued"],
+      );
       const archivedResult = yield* orchestrator.dispatch(archive);
       assert.equal((yield* orchestrator.dispatch(archive)).sequence, archivedResult.sequence);
 
@@ -4476,6 +4488,47 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         });
       return { send, runFor, end, startedRunIds, releasedAfter, awaitHeld };
     });
+
+  it.effect("a confirmed Cage archive leaves a busy side chat open", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const parent = ThreadId.make("cage-parent");
+      const child = ThreadId.make("cage-side-chat");
+      yield* queueTestThread(parent);
+      yield* orchestrator.dispatch({
+        type: "thread.fork",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("cage-fork"),
+        sourceThreadId: parent,
+        targetThreadId: child,
+        sourcePoint: { type: "latest_stable" },
+        sideChat: true,
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("cage-side-message"),
+        threadId: child,
+        messageId: MessageId.make("cage-side-message"),
+        text: "Continue working",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.archive",
+        threadId: parent,
+        commandId: CommandId.make("cage-archive-parent"),
+        confirmedCageThreadId: ProviderThreadId.make("parent-session"),
+      });
+      assert.isNotNull((yield* orchestrator.getThreadProjection(parent)).thread.archivedAt);
+      const side = yield* orchestrator.getThreadProjection(child);
+      assert.isNull(side.thread.archivedAt);
+      assert.equal(side.runs[0]?.status, "starting");
+    }),
+  );
 
   it.effect("keeps held agent messages while the thread's worktree setup is unresolved", () =>
     Effect.gen(function* () {

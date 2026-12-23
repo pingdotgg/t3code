@@ -115,3 +115,26 @@ describe("buildSidebarThreadMenuItems", () => {
     ]);
   });
 });
+
+it("keeps Cage archive separate and respects the archive and permission checks", () => {
+  for (const build of [buildSidebarThreadMenuItems, buildThreadActionMenuItems]) {
+    const items = (canArchiveInCage: boolean, isRunning = false, canOperate = true) =>
+      build({
+        ...baseState,
+        grouped: false,
+        confirmsDelete: true,
+        canArchiveInCage,
+        isRunning,
+        canOperate,
+      });
+    expect(items(false).some((i) => i.id === "archive-cage")).toBe(false);
+    expect(
+      items(true)
+        .filter((i) => i.id.startsWith("archive"))
+        .map((i) => i.id),
+    ).toEqual(["archive", "archive-cage"]);
+    for (const menu of [items(true, true), items(true, false, false)]) {
+      expect(menu.find((i) => i.id === "archive-cage")?.disabled).toBe(true);
+    }
+  }
+});

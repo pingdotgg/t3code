@@ -1,7 +1,13 @@
 import { makeThreadShellFixture } from "../../test-fixtures";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderThreadId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ThreadTitleRegenerationOutcome } from "@t3tools/contracts/threadTitle";
 import * as Cause from "effect/Cause";
@@ -264,10 +270,10 @@ afterEach(() => {
 
 describe("thread list operation permissions", () => {
   it.each(mutationCases)("%s requires the target environment's permission", async (handler) => {
-    await useThreadListActions()[handler](
-      makeThread({ environmentId: otherEnvironmentId }),
-      "2099-01-01T00:00:00.000Z",
-    );
+    const actions = useThreadListActions();
+    const thread = makeThread({ environmentId: otherEnvironmentId });
+    if (handler === "snoozeThread") await actions.snoozeThread(thread, "2099-01-01T00:00:00.000Z");
+    else await actions[handler](thread);
 
     expect(state.requests).toEqual([]);
   });
@@ -367,6 +373,20 @@ describe("thread reorder connection availability", () => {
 });
 
 describe("thread action undo", () => {
+  it.each([true, false])("sends a Cage target only on explicit confirmation (%s)", async (both) => {
+    const activeProviderThreadId = ProviderThreadId.make("session");
+    const thread = makeThread({ activeProviderThreadId });
+    state.shells = [{ ...thread, activeProviderThreadId: ProviderThreadId.make("replacement") }];
+    // An older server can acknowledge the T3 archive without confirming Cage.
+    expect(await useThreadListActions().archiveThread(thread, both)).toBe(true);
+    expect(state.archivedRefreshes).toEqual([primaryEnvironmentId]);
+    expect(state.alerts).toHaveLength(both ? 1 : 0);
+    expect(state.requests[0]?.input).toEqual({
+      threadId: thread.id,
+      ...(both ? { confirmedCageThreadId: activeProviderThreadId } : {}),
+    });
+  });
+
   it("rejects a concurrent archive request without sending another mutation", async () => {
     const actions = useThreadListActions();
     const thread = makeThread();
@@ -484,6 +504,8 @@ describe("thread archive guard", () => {
     // A list can hold a row from before the run started.
     state.shells = [thread];
     expect(await useThreadListActions().archiveThread(makeThread())).toBe(false);
+    const captured = makeThread({ activeProviderThreadId: ProviderThreadId.make("session") });
+    expect(await useThreadListActions().archiveThread(captured, true)).toBe(false);
     expect(state.requests).toEqual([]);
   });
 });

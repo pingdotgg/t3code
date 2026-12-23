@@ -126,6 +126,7 @@ async function executeAction(
   action: ListAction,
   thread: Thread,
   options: {
+    readonly includeCage?: boolean;
     readonly onStarted?: () => void;
     readonly restoreUnsettledAt?: string | null;
     readonly onSucceeded?: (value: unknown) => void;
@@ -150,13 +151,21 @@ async function executeAction(
       );
       return false;
     }
-    if (action === "archive" && !threadRuntimeCanArchive(thread.runtime)) {
+    if (action === "archive" && !threadRuntimeCanArchive(liveThread(thread).runtime)) {
       alert(title, m(msg("This thread is working. Interrupt it first, then try again.")));
       return false;
     }
     if (action === "unsettle") ThreadUndo.invalidate("settle", key);
     options.onStarted?.();
-    const target = { environmentId: thread.environmentId, input: { threadId: thread.id } };
+    const target = {
+      environmentId: thread.environmentId,
+      input: {
+        threadId: thread.id,
+        ...(options.includeCage && thread.activeProviderThreadId
+          ? { confirmedCageThreadId: thread.activeProviderThreadId }
+          : {}),
+      },
+    };
     const result =
       action === "unsettle"
         ? await runAtomCommand(appAtomRegistry, threadEnvironment.unsettle, {
@@ -185,6 +194,23 @@ async function executeAction(
       return false;
     }
     options.onSucceeded?.(result.value);
+    if (
+      options.includeCage &&
+      !(
+        result.value &&
+        typeof result.value === "object" &&
+        "cageArchived" in result.value &&
+        result.value.cageArchived
+      )
+    )
+      alert(
+        thread.title,
+        m(
+          msg(
+            "Thread archived in T3 Code. Check Cage to confirm whether the session was archived.",
+          ),
+        ),
+      );
     if (action === "archive" || action === "delete") {
       for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, key);
     }
@@ -339,8 +365,23 @@ function offerBulkUndo(
   });
 }
 
+export async function confirmCageArchive(thread: Thread) {
+  if (!thread.activeProviderThreadId) return false;
+  const ok = await confirm({
+    title: thread.title,
+    message: m(
+      msg(
+        "This may stop work and close the terminal in Cage. Undo only restores the thread in T3 Code. Continue?",
+      ),
+    ),
+    confirmText: m(msg("Archive in T3 Code and Cage")),
+    destructive: true,
+  });
+  return ok && executeAction("archive", thread, { includeCage: true });
+}
+
 export function archiveThread(thread: Thread) {
-  return executeAction("archive", liveThread(thread));
+  return executeAction("archive", thread);
 }
 
 export async function confirmDeleteThread(thread: Thread) {
