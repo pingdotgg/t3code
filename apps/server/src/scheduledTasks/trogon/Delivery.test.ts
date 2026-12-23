@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
-import { ScheduledTaskId, ScheduledTaskUpsertInput, ThreadId } from "@t3tools/contracts";
+import { ScheduledTaskId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ScheduledTaskUpsertInput } from "@t3tools/contracts/scheduledTask";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";

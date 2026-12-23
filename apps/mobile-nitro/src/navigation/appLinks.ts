@@ -1,5 +1,5 @@
 import { promptLinkSearchFromQuery } from "../features/prompt-links/prompt-link-model.ts";
-import type { SourceControlProviderKind } from "@t3tools/contracts";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 
 import type { ServerSettingsPage, SettingsRoutes } from "../routes.ts";
 
@@ -100,8 +100,13 @@ export type SettingsLinkScreen =
       readonly name: Exclude<
         keyof SettingsRoutes,
         | "Environment"
+        | "PairingLink"
         | "AddEnvironment"
         | "ServerSettings"
+        | "Provider"
+        | "ProviderSecret"
+        | "ProviderVariable"
+        | "ClaudeAccount"
         | "SourceControlProvider"
         | "VoiceModels"
         | "CloudVoice"
@@ -129,6 +134,7 @@ const SETTINGS_PAGES: Readonly<Record<string, SettingsLinkScreen>> = {
   "": { name: "Settings" },
   environments: { name: "Environments" },
   services: { name: "Services" },
+  access: { name: "Access" },
   "environment-new": { name: "AddEnvironment" },
   notifications: { name: "Notifications" },
   appearance: { name: "Appearance" },

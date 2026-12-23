@@ -2,11 +2,9 @@ import {
   keyedSandboxProfiles,
   presentSandboxService,
 } from "@t3tools/client-runtime/sandbox-service";
-import {
-  AuthOrchestrationReadScope,
-  type EnvironmentId,
-  type ExecutionEnvironmentCapabilities,
-} from "@t3tools/contracts";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type ExecutionEnvironmentCapabilities } from "@t3tools/contracts/environment";
 import { T, useGT, useMessages } from "gt-react-native";
 import { View } from "react-native";
 

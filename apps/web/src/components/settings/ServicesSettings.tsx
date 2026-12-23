@@ -5,11 +5,9 @@ import {
   keyedSandboxProfiles,
   presentSandboxService,
 } from "@t3tools/client-runtime/sandbox-service";
-import {
-  AuthOrchestrationReadScope,
-  resolveEnvironmentMachineKind,
-  type ScheduledTaskClockStatus,
-} from "@t3tools/contracts";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { type ScheduledTaskClockStatus } from "@t3tools/contracts/scheduledTask";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";

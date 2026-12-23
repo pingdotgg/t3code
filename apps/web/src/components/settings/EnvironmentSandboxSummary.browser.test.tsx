@@ -1,18 +1,19 @@
 import { RegistryContext } from "@effect/atom-react";
 import { BearerConnectionTarget } from "@t3tools/client-runtime/connection";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   BrokerSandboxError,
   BrokerSandboxResourceId,
-  EnvironmentId,
-  ORCHESTRATION_PROTOCOL_VERSION,
-  ServerConfig,
   type BrokerSandboxList,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/brokerSandbox";
+import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
+import { ServerConfig } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { useSyncExternalStore } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, userEvent } from "vite-plus/test/browser";

@@ -1,8 +1,6 @@
-import {
-  AuthSettingsWriteScope,
-  MAX_PROJECT_INSTRUCTIONS_LENGTH,
-  type ScopedProjectRef,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { type ScopedProjectRef } from "@t3tools/contracts/environment";
+import { MAX_PROJECT_INSTRUCTIONS_LENGTH } from "@t3tools/contracts/settings";
 import { useGT, useMessages } from "gt-react";
 import { useState } from "react";
 

@@ -1,4 +1,4 @@
-import { SecretProviderKind } from "@t3tools/contracts";
+import { SecretProviderKind } from "@t3tools/contracts/settings";
 import * as Result from "effect/Result";
 import { describe, expect, it } from "vite-plus/test";
 

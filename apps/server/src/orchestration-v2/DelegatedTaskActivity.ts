@@ -1,11 +1,11 @@
+import { type RunId } from "@t3tools/contracts/baseSchemas";
 import {
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2DelegatedTaskActivity,
   type OrchestrationV2Subagent,
-  type RunId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

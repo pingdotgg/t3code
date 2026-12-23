@@ -4,7 +4,7 @@ import {
   type McpServerConfig,
   type McpServerTransport,
   type McpServerVariable,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentTools";
 import { isWebUrl } from "@t3tools/shared/url";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
@@ -36,6 +36,8 @@ export interface McpServerDraft {
   readonly args: string;
   /** The saved arguments, kept exactly while the text above is unchanged. */
   readonly savedArgs?: ReadonlyArray<string>;
+  /** Starts with every Claude session, not on first use. Command servers only. */
+  readonly eager: boolean;
   readonly url: string;
   readonly variables: ReadonlyArray<McpVariableDraft>;
   /** A client registered with the server's sign-in, for servers that don't register one. */
@@ -62,16 +64,28 @@ export const newVariableDraft = (): McpVariableDraft => ({
   sensitive: true,
 });
 
-export function initialDraft(mode: McpServerFormMode): McpServerDraft {
+/** `eagerServers` holds the names the environment starts with every Claude session. */
+export function initialDraft(
+  mode: McpServerFormMode,
+  eagerServers: ReadonlyArray<string>,
+): McpServerDraft {
   switch (mode.kind) {
     case "add":
       return draftOf("");
     case "edit":
-      return draftOf(mode.name, mode.config.transport);
+      return {
+        ...draftOf(mode.name, mode.config.transport),
+        eager: eagerServers.includes(mode.name),
+      };
     case "import":
       return draftOf(mode.name, mode.server.transport);
   }
 }
+
+export const STARTUP_LABEL = msg("Start with every Claude session");
+export const STARTUP_HINT = msg(
+  "Claude otherwise starts it the first time it uses one of its tools. Turn this on for a server that watches files or opens a port.",
+);
 
 /** The names a draft can't take: every server's on the environment, except the one being edited. */
 export function takenServerNames(
@@ -97,6 +111,7 @@ export function draftOf(name: string, transport?: McpServerTransport): McpServer
     command: transport?.type === "stdio" ? transport.command : "",
     args: transport?.type === "stdio" ? transport.args.join("\n") : "",
     ...(transport?.type === "stdio" ? { savedArgs: transport.args } : {}),
+    eager: false,
     url: transport?.type === "http" ? transport.url : "",
     variables,
     oauth: oauthDraftOf(transport?.type === "http" ? transport.oauth : undefined),
@@ -321,9 +336,12 @@ export async function saveServerDraft(
     signOut,
     save,
     hasServer,
+    canSetStartup,
   }: McpServerCommands & {
     /** Whether the environment has the server now, not when the form last rendered. */
     readonly hasServer: (name: string) => boolean;
+    /** False while a policy decides startup, since the environment would refuse the whole save. */
+    readonly canSetStartup: boolean;
   },
 ): Promise<{
   readonly name: string;
@@ -349,5 +367,14 @@ export async function saveServerDraft(
     if (result._tag === "Failure") return { name, config, result };
     if (!hasServer(name)) return { name, config, result: null };
   }
-  return { name, config, result: await save({ mcpServers: { [name]: config } }) };
+  return {
+    name,
+    config,
+    result: await save({
+      mcpServers: { [name]: config },
+      ...(canSetStartup && draft.kind === "stdio"
+        ? { setMcpServerEager: { name, eager: draft.eager } }
+        : {}),
+    }),
+  };
 }

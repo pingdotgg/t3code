@@ -1,17 +1,15 @@
+import type { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2Run,
-  OrchestrationV2StopCommandError,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadShell,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+  OrchestrationV2StopCommandError,
+} from "@t3tools/contracts/orchestrationV2";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as Duration from "effect/Duration";
 import type * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-
 import type * as Orchestrator from "../../src/orchestration-v2/Orchestrator.ts";
 import type { CallMatcher, CallOutcome, Calls } from "./Calls.ts";
 import { summarize } from "./Match.ts";

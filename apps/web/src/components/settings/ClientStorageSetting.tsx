@@ -1,4 +1,4 @@
-import type { DesktopClientStorageSettings } from "@t3tools/contracts";
+import type { DesktopClientStorageSettings } from "@t3tools/contracts/ipc";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 import { getPrivateClientStatus } from "../../privateClientState";

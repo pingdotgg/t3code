@@ -1,6 +1,6 @@
 import { parse as parseToml } from "smol-toml";
 import type { codexDiscoveryRoute } from "./CodexProvider.ts";
-import type { CodexSettings } from "@t3tools/contracts";
+import type { CodexSettings } from "@t3tools/contracts/settings";
 import {
   fetchConfiguredModels,
   ModelCatalogError,

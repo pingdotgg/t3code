@@ -1,5 +1,5 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { projectCoordinatorThreadId } from "@t3tools/contracts";
+import { projectCoordinatorThreadId } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";

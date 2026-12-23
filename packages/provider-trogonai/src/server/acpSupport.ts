@@ -1,5 +1,7 @@
 import type * as EffectAcpSchema from "effect-acp/compat";
-import { type ModelSelection, ProviderDriverKind, type RuntimeMode } from "@t3tools/contracts";
+import { type ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { type RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { TrogonAiSettings } from "../settings.ts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

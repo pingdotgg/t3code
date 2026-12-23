@@ -1,4 +1,7 @@
-import type { ThreadGroupRow } from "@t3tools/client-runtime/state/thread-groups";
+import {
+  threadGroupRowLayout,
+  type ThreadGroupRow,
+} from "@t3tools/client-runtime/state/thread-groups";
 import { useAtomValue } from "@effect/atom-react";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
@@ -33,14 +36,14 @@ import {
   resolveThreadWorkingStartedAt,
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import type { ThreadIssueLink } from "@t3tools/contracts/issue";
 import {
-  isProjectCoordinatorThread,
-  isCoordinationProjectThread,
-  type EnvironmentId,
-  type EnvironmentMachineKind,
   type ThreadGroup,
-  type ThreadIssueLink,
-} from "@t3tools/contracts";
+  isCoordinationProjectThread,
+  isProjectCoordinatorThread,
+} from "@t3tools/contracts/orchestrationV2";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { issueChoiceLabels } from "@t3tools/client-runtime/issue-presentation";
@@ -2471,7 +2474,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const cardContent = (
     <ThreadRowLines
       content={rowItemContent}
-      layout={props.outline?.differences.layout ?? rowLayout}
+      layout={
+        props.outline ? threadGroupRowLayout(props.outline.differences, rowLayout) : rowLayout
+      }
       projectIconReplacement={replacesProjectIcon ? selectionCheckbox : undefined}
       error={
         showsError
@@ -3238,6 +3243,10 @@ export function ThreadRowLines(props: {
   const titleLine =
     VISIBLE_ROW_LINES.find((line) => layout[line].some((token) => token.id === "title")) ?? "top";
   const titleLineIndex = VISIBLE_ROW_LINES.indexOf(titleLine);
+  // Same height reserves a wrapping title's second line so short and long titles match.
+  const reservesWrappedTitle =
+    layout.keepLines.length > 0 &&
+    layout[titleLine].some((token) => token.id === "title" && token.form === "wrap");
   const nodes = new Map<SidebarRowToken, ReactNode>();
   const itemNode = (token: SidebarRowToken) => {
     if (nodes.has(token)) return nodes.get(token);
@@ -3326,7 +3335,11 @@ export function ThreadRowLines(props: {
               )}
               style={{
                 // A kept line holds its height even when it has nothing to show.
-                minHeight: isTitleLine ? metrics.titleLineHeight : metrics.metadataLineHeight,
+                minHeight: isTitleLine
+                  ? reservesWrappedTitle
+                    ? metrics.titleLineHeight * 2
+                    : metrics.titleLineHeight
+                  : metrics.metadataLineHeight,
                 paddingLeft: lineIndex > titleLineIndex ? titleTextInset : 0,
               }}
             >

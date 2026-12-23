@@ -1,11 +1,11 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- publish and receive must derive the same subject synchronously.
 import * as NodeCrypto from "node:crypto";
+import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 import {
   MIN_SCHEDULED_TASK_INTERVAL_MS,
   ScheduledTaskError,
-  ScheduledTaskId,
   type ScheduledTask,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scheduledTask";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

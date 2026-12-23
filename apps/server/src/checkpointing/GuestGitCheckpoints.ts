@@ -1,4 +1,4 @@
-import { VcsProcessExitError, VcsProcessOutputReadError } from "@t3tools/contracts";
+import { VcsProcessExitError, VcsProcessOutputReadError } from "@t3tools/contracts/vcs";
 import * as Effect from "effect/Effect";
 
 import { makeGitCheckpointQueries } from "../vcs/GitCheckpointQueries.ts";

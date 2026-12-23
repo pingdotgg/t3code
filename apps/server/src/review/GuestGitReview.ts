@@ -1,11 +1,11 @@
+import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
+import { GitCommandError } from "@t3tools/contracts/git";
 import {
-  GitCommandError,
-  trimAsciiWhitespace,
   type ReviewBranchCommitsInput,
   type ReviewDiffFileContentsInput,
   type ReviewDiffPreviewInput,
   type ReviewDiffPreviewSource,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/review";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

@@ -25,7 +25,6 @@ import {
   mcpFailuresInScope,
   mcpServerNote,
   mcpServerNoteCopy,
-  mcpServerStartup,
   offersMcpSignIn,
   projectCheckouts,
   projectMcpServerConfigs,
@@ -37,18 +36,18 @@ import {
 } from "@t3tools/client-runtime/tools-settings";
 import {
   type AgentMcpServer,
-  AuthSettingsWriteScope,
-  type EnvironmentId,
-  isManagedSettingPath,
-  type McpGatewayServer,
   type McpServerConfig,
   mcpServerTransportSummary,
-  type ProjectId,
-  type ServerSettingsPatch,
   suggestMcpServerName,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentTools";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import type { McpGatewayServer } from "@t3tools/contracts/provider";
+import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
-import { AsyncResult, type Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
@@ -69,7 +68,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, confirmAlert } from "../../ui/uikit.ts";
 import { openMcpSignInSheet } from "../thread/McpSignInSheet.tsx";
-import { ActionRow, Note, SETTINGS_SECTION_GAP, SettingsPage, ToggleRow } from "./controls.tsx";
+import { ActionRow, Note, SETTINGS_SECTION_GAP, SettingsPage } from "./controls.tsx";
 import { EllipsisMenu } from "./EllipsisMenu.tsx";
 import {
   type SettingsTarget,
@@ -143,11 +142,6 @@ export function ToolsScreen() {
   );
 }
 
-type RenderStartup = (
-  name: string,
-  server: McpServerConfig | AgentMcpServer | undefined,
-) => ReactNode;
-
 type EnvironmentProject = ReturnType<
   typeof useSettingsScopeFilter
 >["projectGroups"][number]["members"][number]["project"];
@@ -211,27 +205,6 @@ function EnvironmentTools(props: {
     return result;
   };
 
-  const startup: RenderStartup = (name, server) => {
-    const state = mcpServerStartup(settings, policy, name, server);
-    if (!canManage || !state) return null;
-    return (
-      <ToggleRow
-        title={m(msg("Start with every Claude session"))}
-        value={state.value}
-        disabled={!canEdit || state.disabled}
-        onChange={(eager) =>
-          void run(
-            runAtomCommand(
-              appAtomRegistry,
-              serverEnvironment.updateSettings,
-              { environmentId, input: { patch: { setMcpServerEager: { name, eager } } } },
-              quiet,
-            ),
-          )
-        }
-      />
-    );
-  };
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const openForm = (mode: McpServerFormMode) => {
     startMcpServerEditor({
@@ -301,7 +274,6 @@ function EnvironmentTools(props: {
               ...(projects.length > 1 ? [project.workspaceRoot] : []),
             ].join("\n")}
             configs={configs}
-            startup={noStartup}
             canManage={canManage}
             canEdit={canChange}
             editDisabledReason={writeDisabledReason}
@@ -314,7 +286,6 @@ function EnvironmentTools(props: {
         environmentId={environmentId}
         title={titled(m(msg("MCP servers")))}
         configs={settings.mcpServers}
-        startup={startup}
         canManage={canManage}
         canEdit={canEdit}
         editDisabledReason={editDisabledReason}
@@ -338,7 +309,6 @@ function EnvironmentTools(props: {
           environmentId={environmentId}
           title={titled(m(msg("Found in your agents")))}
           settings={settings}
-          startup={startup}
           canSwitch={canWriteSettings && !projectScoped && agentServersLockedReason === undefined}
           canAdd={canEdit && addLockedReason === undefined}
           lockedReason={agentServersLockedReason ?? addLockedReason}
@@ -355,8 +325,6 @@ function EnvironmentTools(props: {
     </View>
   );
 }
-
-const noStartup: RenderStartup = () => null;
 
 type Run = (
   command: Promise<AtomCommandResult<unknown, unknown>>,
@@ -464,7 +432,6 @@ function McpServerSections(props: {
   readonly project?: { readonly id: ProjectId; readonly workspaceRoot: string };
   readonly title: string;
   readonly description?: string;
-  readonly startup: RenderStartup;
   readonly configs: Readonly<Record<string, McpServerConfig>>;
   readonly canManage: boolean;
   readonly canEdit: boolean;
@@ -482,7 +449,6 @@ function McpServerSections(props: {
   readonly run: Run;
 }) {
   const m = useMessages();
-  const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const { environmentId, project, add, canManage, onSignInNextHandled } = props;
   const projectId = project?.id;
   const query = useQuery(
@@ -519,25 +485,15 @@ function McpServerSections(props: {
     add?.lockedReason,
   ].filter((notice) => notice !== undefined);
   const footer = notices.length > 0 ? { footer: notices.join("\n") } : {};
-  const hasActions = add !== undefined || impact !== null;
-  const listFooter = hasActions ? {} : footer;
-  const actions = hasActions ? (
+  const listFooter = add ? {} : footer;
+  const actions = add ? (
     <GroupedSection separated {...footer}>
-      {add === undefined ? null : (
-        <ActionRow
-          icon="plus"
-          title={m(msg("Add server"))}
-          disabled={add.disabled}
-          onPress={add.onPress}
-        />
-      )}
-      {impact === null ? null : (
-        <ActionRow
-          icon="flask"
-          title={m(msg("Open Labs"))}
-          onPress={() => navigation.navigate("Labs")}
-        />
-      )}
+      <ActionRow
+        icon="plus"
+        title={m(msg("Add server"))}
+        disabled={add.disabled}
+        onPress={add.onPress}
+      />
     </GroupedSection>
   ) : null;
 
@@ -600,7 +556,6 @@ function McpServerSections(props: {
               project={project}
               server={server}
               config={configOf(props.configs, server.name)}
-              startup={props.startup}
               canManage={canManage}
               canEdit={props.canEdit && props.lockedReason(server.name) === undefined}
               lockedReason={props.lockedReason(server.name)}
@@ -622,7 +577,6 @@ function McpServerRow(props: {
   /** The project whose own server this is; one of the environment's otherwise. */
   readonly project: { readonly id: ProjectId; readonly workspaceRoot: string } | undefined;
   readonly server: McpGatewayServer;
-  readonly startup: RenderStartup;
   readonly config: McpServerConfig | undefined;
   readonly canManage: boolean;
   readonly canEdit: boolean;
@@ -713,7 +667,6 @@ function McpServerRow(props: {
   return (
     <ToolRow
       title={server.name}
-      startup={props.startup(server.name, config)}
       dimmed={server.unavailable === "turned-off"}
       detail={server.summary}
       notes={[
@@ -735,7 +688,6 @@ function McpServerRow(props: {
 function AgentMcpServerSection(props: {
   readonly environmentId: EnvironmentId;
   readonly title: string;
-  readonly startup: RenderStartup;
   readonly settings: SettingsTarget["serverConfig"]["settings"];
   readonly canSwitch: boolean;
   readonly canAdd: boolean;
@@ -834,7 +786,6 @@ function AgentMcpServerSection(props: {
             <ToolRow
               key={`${server.name}\n${server.sources.map((source) => `${source.file}:${source.project ?? ""}`).join("\n")}`}
               title={server.name}
-              startup={added ? null : props.startup(server.name, server)}
               dimmed={added || off || server.transport === undefined}
               detail={
                 server.transport === undefined
@@ -906,7 +857,6 @@ function AgentMcpServerSection(props: {
 }
 
 function ToolRow(props: {
-  readonly startup?: ReactNode;
   readonly title: string;
   readonly detail?: string | undefined;
   readonly notes?: ReadonlyArray<string | undefined>;
@@ -966,7 +916,6 @@ function ToolRow(props: {
         )}
         {props.trailing}
       </View>
-      {props.startup == null ? null : <View layout={{ paddingBottom: 12 }}>{props.startup}</View>}
     </View>
   );
 }

@@ -5,15 +5,13 @@ import {
   secretRequestPrivacyNote,
   secretRequestReference,
   type PastedSecretSource,
-  type SecretRequestSource,
+  type ConfiguredSecretSource,
 } from "@t3tools/client-runtime/secret-request";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
-import {
-  AuthProvidersManageScope,
-  type EnvironmentId,
-  type SecretProviderId,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { SecretProviderId } from "@t3tools/contracts/secretReference";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
 import { useId, useState } from "react";
@@ -35,7 +33,7 @@ import { SecretInput } from "../settings/SecretInput";
 import { SecretSourceSelect } from "../settings/SecretSourceInput";
 
 const EXAMPLE_KEY_NAME = "API_KEY";
-const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
+const NO_SOURCES: ReadonlyArray<ConfiguredSecretSource> = [];
 const EMPTY_SECRET_PROVIDERS: ServerSettings["secretProviders"] = {};
 
 function usePastedSecretSources(environmentId: EnvironmentId) {

@@ -11,7 +11,8 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import * as Redacted from "effect/Redacted";
 
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as GitHubInbox from "./GitHubInbox.ts";
 import * as GitHubRest from "./GitHubRest.ts";
@@ -266,6 +267,7 @@ const rowDefaults = {
   isDraft: false,
   mergeable: "UNKNOWN",
   reviewDecision: null,
+  latestOpinionatedReviews: { nodes: [] },
   latestReviews: { nodes: [] },
   mergedAt: null,
   reviewRequests: { nodes: [] },
@@ -2296,6 +2298,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         isDraft: false,
         mergeable: "MERGEABLE",
         reviewDecision: null,
+        latestOpinionatedReviews: { nodes: [] },
         latestReviews: {
           nodes: [
             {
@@ -2420,7 +2423,10 @@ layer("GitHubPullRequestApi.layer", (it) => {
         mockedMeta.mockReturnValue(
           Effect.succeed(output("{}", false, false, { "x-github-enterprise-version": version })),
         );
-        const summarized = coreResponse({ latestReviews: { nodes: [] } }).data.repository;
+        const summarized = coreResponse({
+          latestOpinionatedReviews: { nodes: [] },
+          latestReviews: { nodes: [] },
+        }).data.repository;
         mockedExecute
           // An empty first search sends the listing on to the repository's own list.
           .mockReturnValueOnce(Effect.succeed(emptySearch()))
@@ -2492,6 +2498,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
                       isDraft: false,
                       mergeable: "MERGEABLE",
                       reviewDecision: null,
+                      latestOpinionatedReviews: { nodes: [] },
                       latestReviews: { nodes: [] },
                       additions: 1,
                       deletions: 1,

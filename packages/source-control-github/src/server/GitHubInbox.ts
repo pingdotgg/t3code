@@ -4,14 +4,14 @@ import {
   type InboxEntry,
   type InboxListInput,
   type InboxPatchInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/inbox";
 import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import type { GraphQLClientError } from "effect/graphql";
+import type * as GraphQLClientError from "effect/graphql/GraphQLClientError";
 
 import {
   activityBatchSize,

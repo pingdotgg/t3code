@@ -6,7 +6,7 @@ import {
   type OrchestrationV2DelegatedTaskActivityState,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 

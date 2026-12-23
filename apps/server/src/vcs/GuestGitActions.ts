@@ -1,12 +1,11 @@
+import { type ThreadId, trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import {
   GitCommandError,
-  type ThreadId,
   type VcsCreateRefInput,
   type VcsListRefsInput,
   type VcsListRefsResult,
   type VcsSwitchRefInput,
-  trimAsciiWhitespace,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/git";
 import * as Effect from "effect/Effect";
 
 import { parseRemoteNames, parseRemoteNamesInGitOrder } from "../git/remoteRefs.ts";

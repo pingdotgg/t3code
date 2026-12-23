@@ -1,7 +1,7 @@
 import "vite-plus/test/config";
 import * as NodeOS from "node:os";
 
-import type { DesktopBridge } from "@t3tools/contracts";
+import type { DesktopBridge } from "@t3tools/contracts/ipc";
 import { resolveDesktopFork } from "@t3tools/shared/desktopDistribution";
 import { FORK_BUNDLE_BANNER } from "../../scripts/lib/brand-assets.ts";
 import { defaultInclude, defineConfig } from "vite-plus";

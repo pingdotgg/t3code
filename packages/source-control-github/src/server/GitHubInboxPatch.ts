@@ -1,4 +1,4 @@
-import { InboxError, type InboxPatchInput } from "@t3tools/contracts";
+import { InboxError, type InboxPatchInput } from "@t3tools/contracts/inbox";
 import * as Effect from "effect/Effect";
 import type * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
 import type * as GitHubRest from "./GitHubRest.ts";

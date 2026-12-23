@@ -1,12 +1,6 @@
+import { CommandId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   BrokerSandboxError,
-  CommandId,
-  ModelSelection,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-  type RuntimeMode,
-  type ProviderInteractionMode,
   BrokerSandboxResourceId,
   type BrokerSandboxCreateInput,
   type BrokerSandboxExecInput,
@@ -15,8 +9,11 @@ import {
   type BrokerSandboxListConversationsInput,
   type BrokerSandboxListConversationsResult,
   type BrokerSandboxResource,
-  type SandboxBrokerSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/brokerSandbox";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type RuntimeMode, type ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
+import { type SandboxBrokerSummary } from "@t3tools/contracts/sandboxService";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";

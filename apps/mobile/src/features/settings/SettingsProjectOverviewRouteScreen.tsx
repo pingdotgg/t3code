@@ -5,12 +5,9 @@ import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import * as Dialog from "../../components/ui/Dialog";
-import {
-  AuthOrchestrationOperateScope,
-  AuthSettingsWriteScope,
-  MAX_PROJECT_INSTRUCTIONS_LENGTH,
-  type ScopedProjectRef,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { type ScopedProjectRef } from "@t3tools/contracts/environment";
+import { MAX_PROJECT_INSTRUCTIONS_LENGTH } from "@t3tools/contracts/settings";
 import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,

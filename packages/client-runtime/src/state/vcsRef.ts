@@ -1,9 +1,5 @@
-import type {
-  EnvironmentId,
-  ThreadId,
-  VcsListRefsResult,
-  VcsRef as ContractVcsRef,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { VcsListRefsResult, VcsRef as ContractVcsRef } from "@t3tools/contracts/git";
 
 export interface VcsRefTarget {
   readonly environmentId: EnvironmentId | null;
