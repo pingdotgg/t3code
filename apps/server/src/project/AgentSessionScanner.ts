@@ -2015,6 +2015,7 @@ export const make = Effect.gen(function* () {
     source: AgentSessionSource,
     transcripts: ReadonlyArray<TranscriptCandidate>,
     budget: MetadataReadBudget,
+    importedOriginBudget: MetadataReadBudget,
     importedByFile: ReadonlyMap<
       string,
       ReadonlyArray<{ readonly cwd: string; readonly source: AgentSessionImportSource }>
@@ -2032,18 +2033,28 @@ export const make = Effect.gen(function* () {
     >();
 
     for (const transcript of transcripts) {
-      // Unchanged imported transcripts keep their import cwd, so they never spend the read budget.
+      // Unchanged imported transcripts keep their import cwd, so they never spend the scan's read budget.
       // Codex is excluded: its first record carries the cwd and the subagent marker, and
       // rollouts imported before subagents were skipped must still be excluded by it.
-      const rolloutCwd =
-        (source === "codex"
+      const importedCwd = (
+        source === "codex"
           ? undefined
           : importedByFile.get(`${transcript.providerInstanceId}\0${transcript.filePath}`)
-        )?.find(
-          (imported) =>
-            imported.source.provider === source &&
-            sameTranscriptIdentity(imported.source, transcript.identity),
-        )?.cwd ?? (yield* readCwd(source, transcript, budget));
+      )?.find(
+        (imported) =>
+          imported.source.provider === source &&
+          sameTranscriptIdentity(imported.source, transcript.identity),
+      )?.cwd;
+      // T3 Code's own Claude sessions could be imported before they were left out. The check has
+      // its own budget, so imported transcripts never keep the scan from reaching older ones.
+      if (
+        importedCwd !== undefined &&
+        source === "claudeAgent" &&
+        (yield* readCwd(source, transcript, importedOriginBudget)) === false
+      ) {
+        continue;
+      }
+      const rolloutCwd = importedCwd ?? (yield* readCwd(source, transcript, budget));
       if (rolloutCwd === null || rolloutCwd === false) continue;
       const cwd = yield* projectCwd(rolloutCwd, transcript.projectRoots);
       const key = `${transcript.providerInstanceId}\0${cwd}`;
@@ -2244,16 +2255,18 @@ export const make = Effect.gen(function* () {
         truncated = true;
       }
       const selectedTranscripts = selectMetadataTranscripts(transcriptCandidates);
-      const metadataBudget: MetadataReadBudget = {
+      const makeMetadataBudget = (): MetadataReadBudget => ({
         bytesRemaining: MAX_METADATA_BYTES_PER_SOURCE,
         operationsRemaining: MAX_METADATA_OPERATIONS_PER_SOURCE,
         recordsRemaining: MAX_METADATA_RECORDS_PER_SOURCE,
         truncated: false,
-      };
+      });
+      const metadataBudget = makeMetadataBudget();
       const candidates = yield* groupTranscriptsByCwd(
         source,
         selectedTranscripts,
         metadataBudget,
+        makeMetadataBudget(),
         importedByFile,
       );
       return { candidates, truncated, metadataTruncated: metadataBudget.truncated };
