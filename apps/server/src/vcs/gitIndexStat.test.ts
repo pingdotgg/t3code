@@ -100,7 +100,7 @@ describe.skipIf(!symlinksSupported)("restatIndex", () => {
 
       const restated = restatIndex(parsed!, statAll(copy, paths), {
         verify: true,
-        executableBit: true,
+        posixStat: true,
       });
       assert.isNotNull(restated);
       const copyIndex = NodePath.join(root, "copy.index");
@@ -123,16 +123,14 @@ describe.skipIf(!symlinksSupported)("restatIndex", () => {
       const parsed = parseIndex(NodeFS.readFileSync(sourceIndex))!;
       const paths = parsed.entries.map((entry) => entry.path);
       NodeFS.writeFileSync(NodePath.join(copy, "a.txt"), "ALPHA\n");
-      assert.isNull(
-        restatIndex(parsed, statAll(copy, paths), { verify: true, executableBit: true }),
-      );
+      assert.isNull(restatIndex(parsed, statAll(copy, paths), { verify: true, posixStat: true }));
       assert.isNotNull(
-        restatIndex(parsed, statAll(copy, paths), { verify: false, executableBit: true }),
+        restatIndex(parsed, statAll(copy, paths), { verify: false, posixStat: true }),
       );
     }),
   );
 
-  it.effect("keeps an executable entry on a host whose files have no executable bit", () =>
+  it.effect("keeps what Git recorded on Windows, where symlinks may be plain files", () =>
     Effect.gen(function* () {
       const { repo, source, sourceIndex, copy } = yield* makeCopiedCheckout;
       git(repo, [`--work-tree=${source}`, "update-index", "--chmod=+x", "run.sh"], {
@@ -140,17 +138,14 @@ describe.skipIf(!symlinksSupported)("restatIndex", () => {
       });
       const parsed = parseIndex(NodeFS.readFileSync(sourceIndex))!;
       const paths = parsed.entries.map((entry) => entry.path);
-      // Node reports a regular Windows file as mode 0o100666.
+      // Node reports a Windows file, or a symlink checked out as one, as mode 0o100666.
       const stats = paths.map((entryPath) => {
         const stat = NodeFS.lstatSync(NodePath.join(copy, entryPath), { bigint: true });
-        return indexEntryStat(stat.isFile() ? { ...stat, mode: 0o100666n } : stat);
+        return indexEntryStat({ ...stat, mode: 0o100666n });
       });
-      assert.isNull(restatIndex(parsed, stats, { verify: true, executableBit: true }));
-      const restated = restatIndex(parsed, stats, { verify: true, executableBit: false });
-      assert.isNotNull(restated);
-      const index = parseIndex(restated!)!;
-      const runSh = index.entries.find((entry) => entry.path === "run.sh")!;
-      assert.equal(new DataView(restated!.buffer).getUint32(runSh.offset + 24), 0o100755);
+      assert.isNull(restatIndex(parsed, stats, { verify: true, posixStat: true }));
+      const restated = restatIndex(parsed, stats, { verify: true, posixStat: false });
+      assert.deepStrictEqual(Buffer.from(restated!), Buffer.from(parsed.bytes));
     }),
   );
 });

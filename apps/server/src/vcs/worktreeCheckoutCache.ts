@@ -10,6 +10,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
@@ -109,12 +110,23 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
   const scope = yield* Effect.scope;
   const homeDirectory = yield* HostProcess.HomeDirectory;
   const environment = yield* HostProcess.Environment;
-  const executableBit = (yield* HostProcess.Platform) !== "win32";
+  const windows = (yield* HostProcess.Platform) === "win32";
   const builds = yield* Semaphore.make(1);
   const pendingBuilds = new Set<string>();
   // Bumped by `clear`, so a build that started before it does not publish its result.
   let generation = 0;
   const { cacheDir, execute } = input;
+
+  // Windows refuses to rename a file or folder while a virus scanner or indexer has it open.
+  const rename = (from: string, to: string) =>
+    fileSystem.rename(from, to).pipe(
+      Effect.retry({
+        schedule: Schedule.spaced("50 millis"),
+        times: 20,
+        while: ({ reason }) =>
+          windows && (reason._tag === "PermissionDenied" || reason._tag === "Busy"),
+      }),
+    );
 
   const completeStdout = (result: GitVcsDriver.ExecuteGitResult) =>
     result.exitCode === 0 && !result.stdoutTruncated ? result.stdout : null;
@@ -320,13 +332,16 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     if (parsed === null) return null;
     const paths = parsed.entries.map((entry) => entry.path);
     const stats = yield* statEntries(input.root, paths);
-    const restated = restatIndex(parsed, stats, { verify: input.verify, executableBit });
+    const restated = restatIndex(parsed, stats, {
+      verify: input.verify,
+      posixStat: !windows,
+    });
     if (restated === null) return null;
     const temporary = `${input.target}.t3-${NodeCrypto.randomUUID()}`;
     yield* Effect.uninterruptible(
       fileSystem
         .writeFile(temporary, restated)
-        .pipe(Effect.andThen(fileSystem.rename(temporary, input.target))),
+        .pipe(Effect.andThen(rename(temporary, input.target))),
     );
     return { paths, stats };
   });
@@ -492,7 +507,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
   const discard = Effect.fn("WorktreeCheckoutCache.discard")(
     function* (target: string) {
       const trashed = `${target}.trash-${NodeCrypto.randomUUID()}`;
-      yield* fileSystem.rename(target, trashed);
+      yield* rename(target, trashed);
       yield* fileSystem.remove(trashed, { recursive: true });
     },
     // Uninterruptible: deleting is not resumable, and a half-deleted folder must not be left named.
@@ -602,7 +617,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
           // Atomically claim the standby checkout and record it before allowing interruption.
           const claimTarget = path.join(requested.bucket, `.claimed-${NodeCrypto.randomUUID()}`);
           const claimed = yield* Effect.uninterruptible(
-            fileSystem.rename(base.directory, claimTarget).pipe(
+            rename(base.directory, claimTarget).pipe(
               Effect.andThen(
                 Effect.sync(() => {
                   claimedDirectory = claimTarget;
@@ -620,8 +635,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
           const moveEntries = yield* fileSystem.readDirectory(claimedFiles);
           yield* Effect.forEach(
             moveEntries,
-            (name) =>
-              fileSystem.rename(path.join(claimedFiles, name), path.join(worktreePath, name)),
+            (name) => rename(path.join(claimedFiles, name), path.join(worktreePath, name)),
             { discard: true },
           );
         }
@@ -877,9 +891,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
       if (generation !== generationAtStart) {
         return yield* new WorktreeCheckoutCacheError({ detail: "the cache was cleared" });
       }
-      yield* Effect.uninterruptible(
-        fileSystem.rename(staging, path.join(target.bucket, entryName)),
-      );
+      yield* Effect.uninterruptible(rename(staging, path.join(target.bucket, entryName)));
     }).pipe(Effect.onError(() => discard(staging)));
 
     yield* touch(target.bucket);

@@ -132,20 +132,11 @@ const snapshot = (worktreePath: string) =>
       ];
     });
 
-// Git's recorded stat data matches each file, so status will not re-read them.
-const indexMatchesFiles = (worktreePath: string) => {
-  const debug = sh(worktreePath, ["ls-files", "--debug"]);
-  for (const block of debug.split(/\n(?=\S)/)) {
-    const name = block.split("\n")[0]!;
-    const ino = Number(block.match(/ino: (\d+)/)![1]);
-    const size = Number(block.match(/size: (\d+)/)![1]);
-    const stat = NodeFS.lstatSync(NodePath.join(worktreePath, name), { bigint: true });
-    if (ino !== Number(stat.ino & 0xffff_ffffn) || size !== Number(stat.size)) return false;
-  }
-  return true;
-};
+// `diff-files` compares only stat data, so an empty list means status will not re-read any file.
+const indexMatchesFiles = (worktreePath: string) =>
+  sh(worktreePath, ["diff-files", "--name-only"]) === "";
 
-// The feature is macOS-only; the fixtures need symlinks.
+// The fixtures need symlinks.
 describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
   it.effect.each(["fast"])(
     "clones a cached checkout that matches what git worktree add writes (%s)",
