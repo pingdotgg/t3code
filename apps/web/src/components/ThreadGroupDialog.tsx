@@ -66,6 +66,11 @@ export function ThreadGroupDialogHost() {
 
 type GroupChange = { readonly thread: Thread; readonly group: ThreadGroup | null };
 
+/** Every loaded member of the group, including threads a sidebar filter hides. */
+export function groupMembers(groupId: string): Thread[] {
+  return readThreadShells().filter((thread) => thread.group?.id === groupId);
+}
+
 /** The changes that take each grouped thread out of its group. */
 export function ungrouped(threads: readonly Thread[]): GroupChange[] {
   return threads.flatMap((thread) => (thread.group ? [{ thread, group: null }] : []));
@@ -174,11 +179,7 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
 
   const apply = async (target: ThreadGroup | null) => {
     setBusy(true);
-    // A rename or ungroup covers every member, including threads a filter or the archive hides.
-    const targets =
-      request.kind === "add"
-        ? pendingThreads
-        : readThreadShells().filter((thread) => thread.group?.id === request.group.id);
+    const targets = request.kind === "add" ? pendingThreads : groupMembers(request.group.id);
     const failed = await setGroups(targets.map((thread) => ({ thread, group: target })));
     if (failed.length === 0) {
       close();

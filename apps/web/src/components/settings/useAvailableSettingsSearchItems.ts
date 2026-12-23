@@ -41,6 +41,14 @@ export function useHasMcpGatewayEnvironment() {
   );
 }
 
+/** Any environment with Labs → Thread groups on; gates the settings that only affect groups. */
+export function useHasThreadGroupsEnvironment() {
+  const { environments } = useEnvironments();
+  return environments.some(
+    ({ serverConfig }) => serverConfig?.settings.threadGroupsEnabled === true,
+  );
+}
+
 export function useAvailableSettingsSearchItems() {
   const { environments } = useEnvironments();
   // Explicit booleans keep flags out of the filter cache so environment updates do not rebuild the list.
@@ -80,6 +88,7 @@ export function useAvailableSettingsSearchItems() {
     ) === true;
   const hasSecretProvidersEnvironment = useHasSecretProvidersEnvironment();
   const hasMcpGatewayEnvironment = useHasMcpGatewayEnvironment();
+  const hasThreadGroupsEnvironment = useHasThreadGroupsEnvironment();
   const hasThreadAutoSettlement =
     getThreadAutoSettlementSearchAvailability(environments).eligibleEnvironmentIds.length > 0;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -117,5 +126,6 @@ export function useAvailableSettingsSearchItems() {
     hasPrimaryEnvironment: primaryEnvironmentId !== null,
     hasSecretProvidersEnvironment,
     hasMcpGatewayEnvironment,
+    hasThreadGroupsEnvironment,
   });
 }

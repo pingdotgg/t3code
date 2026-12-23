@@ -133,6 +133,7 @@ import {
   SettingsSection,
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import { useHasThreadGroupsEnvironment } from "./useAvailableSettingsSearchItems";
 import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
 import { SUPPORTED_LOCALES } from "../../i18n/locales";
 import { BackgroundActivitySettingsRow } from "./BackgroundActivitySettings";
@@ -654,6 +655,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.confirmThreadUnpin !== DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin
       ? [gt`Unpin confirmation`]
       : []),
+    ...(settings.confirmThreadUngroup !== DEFAULT_UNIFIED_SETTINGS.confirmThreadUngroup
+      ? [gt`Ungroup confirmation`]
+      : []),
     ...(settings.confirmThreadArchive !== DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive
       ? [gt`Archive confirmation`]
       : []),
@@ -784,6 +788,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       confirmThreadArchive: DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive,
       confirmTerminalClose: DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose,
       confirmThreadDelete: DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete,
+      confirmThreadUngroup: DEFAULT_UNIFIED_SETTINGS.confirmThreadUngroup,
       confirmThreadUnpin: DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin,
       confirmQuit: DEFAULT_UNIFIED_SETTINGS.confirmQuit,
       textGenerationModelSelection: DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection,
@@ -883,6 +888,7 @@ export function GeneralSettingsPanel() {
   const setting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
+  const hasThreadGroupsEnvironment = useHasThreadGroupsEnvironment();
   const lastEnabledProjectGroupingMode = useRef<SidebarProjectGroupingMode>(
     readLastEnabledProjectGroupingMode(),
   );
@@ -1086,6 +1092,33 @@ export function GeneralSettingsPanel() {
             />
           }
         />
+        {hasThreadGroupsEnvironment ? (
+          <SettingsRow
+            {...setting("ungroup-confirmation")}
+            description={<T>Ask before ungrouping all threads in a group.</T>}
+            resetAction={
+              settings.confirmThreadUngroup !== DEFAULT_UNIFIED_SETTINGS.confirmThreadUngroup ? (
+                <SettingResetButton
+                  ariaLabel={gt`Reset ungroup confirmation to default`}
+                  onClick={() =>
+                    updateSettings({
+                      confirmThreadUngroup: DEFAULT_UNIFIED_SETTINGS.confirmThreadUngroup,
+                    })
+                  }
+                />
+              ) : null
+            }
+            control={
+              <Switch
+                checked={settings.confirmThreadUngroup}
+                onCheckedChange={(checked) =>
+                  updateSettings({ confirmThreadUngroup: Boolean(checked) })
+                }
+                aria-label={gt`Confirm thread ungrouping`}
+              />
+            }
+          />
+        ) : null}
         <SettingsRow
           {...setting("archive-confirmation")}
           description={

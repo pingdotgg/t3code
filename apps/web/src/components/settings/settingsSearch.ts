@@ -66,6 +66,8 @@ export interface SettingsSearchItem {
   readonly secretProvidersOnly?: boolean;
   /** Shown when Tools is available on a connected environment. */
   readonly mcpGatewayOnly?: boolean;
+  /** Shown when Labs → Thread groups is on in some environment. */
+  readonly threadGroupsOnly?: boolean;
   readonly cloudOnly?: boolean;
   readonly environmentOnly?: boolean;
   readonly providerSettingsOnly?: boolean;
@@ -101,6 +103,7 @@ export interface SettingsSearchAvailability {
   readonly hasPrimaryEnvironment?: boolean;
   readonly hasSecretProvidersEnvironment?: boolean;
   readonly hasMcpGatewayEnvironment?: boolean;
+  readonly hasThreadGroupsEnvironment?: boolean;
 }
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
@@ -1123,6 +1126,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("Confirmations"), msg("ask before thread pinned section")],
   },
   {
+    id: "ungroup-confirmation",
+    title: msg("Ungroup confirmation"),
+    to: "/settings/general",
+    searchTerms: [msg("Confirmations"), msg("ask before ungrouping thread groups")],
+    threadGroupsOnly: true,
+  },
+  {
     id: "archive-confirmation",
     title: msg("Archive confirmation"),
     to: "/settings/general",
@@ -1957,7 +1967,8 @@ export function filterAvailableSettingsSearchItems(
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true) &&
-      (!item.mcpGatewayOnly || availability.hasMcpGatewayEnvironment === true),
+      (!item.mcpGatewayOnly || availability.hasMcpGatewayEnvironment === true) &&
+      (!item.threadGroupsOnly || availability.hasThreadGroupsEnvironment === true),
   );
 }
 

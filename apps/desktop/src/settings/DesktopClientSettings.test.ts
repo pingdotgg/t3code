@@ -30,6 +30,7 @@ const clientSettings: ClientSettings = {
   confirmQuit: "double-click",
   confirmThreadArchive: true,
   confirmThreadDelete: false,
+  confirmThreadUngroup: false,
   confirmThreadUnpin: false,
   diffFilesCollapsed: true,
   diffIgnoreWhitespace: true,
