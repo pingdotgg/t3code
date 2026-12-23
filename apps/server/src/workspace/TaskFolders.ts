@@ -776,8 +776,7 @@ const make = Effect.gen(function* () {
         input.uncapped === true || eligible.length <= TASK_FOLDER_DEFAULT_REPOSITORIES_MAX
           ? eligible
           : [];
-      // Nobody can add a folder inside the project (ProjectService refuses one), so every
-      // repository the scan reports there is one nobody chose.
+      // One that someone added is not marked discovered, even when the scan finds it too.
       optionalRepositories = reachable
         .filter(
           (folder) =>

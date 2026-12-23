@@ -1390,16 +1390,6 @@ export const layer = Layer.effect(
     ) {
       const workspaceSnapshotOf = (candidate: ServerProvider | undefined) =>
         candidate?.workspaceSnapshots?.find((s) => s.cwd === input.cwd);
-      const scanCwd = input.scanCwd ?? input.cwd;
-      const fallbackCwd = scanCwd === input.cwd ? undefined : scanCwd;
-      // What clients saw before the awaited scan, which may already have published the change.
-      const heldBeforeWait = input.rescan
-        ? workspaceSnapshotOf(
-            (yield* Ref.get(providersRef)).find(
-              (candidate) => candidate.instanceId === input.instanceId,
-            ),
-          )
-        : undefined;
       // A rescan waits for a running scan, which may have read files before the hook linked them.
       // Claims are read before snapshots: a scan publishes before it releases its claim.
       const runningScan = input.rescan
@@ -1418,6 +1408,15 @@ export const layer = Layer.effect(
       const providers = yield* Ref.get(providersRef);
       const provider = providers.find((candidate) => candidate.instanceId === input.instanceId);
       const scannedFrom = workspaceSnapshotOf(provider);
+      // A rescan of a cwd whose folder is still missing reads the directory its snapshot came from.
+      const borrowedCwd = input.rescan ? scannedFrom?.fallbackCwd : undefined;
+      const scanCwd =
+        input.scanCwd ??
+        (borrowedCwd !== undefined &&
+        !(yield* fileSystem.exists(input.cwd).pipe(Effect.orElseSucceed(() => true)))
+          ? borrowedCwd
+          : input.cwd);
+      const fallbackCwd = scanCwd === input.cwd ? undefined : scanCwd;
       const now = yield* DateTime.now;
       if (
         !provider ||
@@ -1494,14 +1493,14 @@ export const layer = Layer.effect(
                     },
                     fallbackCwd,
                   );
-                  // Clients keep fetched snapshots, so a changed rescan must tell them to fetch again.
+                  // Clients keep fetched snapshots, so any scan that changes one must tell them to
+                  // fetch again: the scan that finds a change is not always the rescan queued for it.
                   const rescanned = workspaceSnapshotOf(scanned);
-                  const held = heldBeforeWait ?? scanBase;
-                  return input.rescan &&
+                  return scanBase &&
                     !(
-                      Equal.equals(rescanned?.skills, held?.skills) &&
-                      Equal.equals(rescanned?.models, held?.models) &&
-                      Equal.equals(rescanned?.slashCommands, held?.slashCommands)
+                      Equal.equals(rescanned?.skills, scanBase.skills) &&
+                      Equal.equals(rescanned?.models, scanBase.models) &&
+                      Equal.equals(rescanned?.slashCommands, scanBase.slashCommands)
                     )
                     ? { ...scanned, workspaceRescannedAt: scannedAt }
                     : scanned;

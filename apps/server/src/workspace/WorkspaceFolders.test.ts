@@ -811,8 +811,9 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       const workspaceRoot = path.join(tmp, "app");
       const added = path.join(tmp, "added");
       const found = path.join(workspaceRoot, "vendor", "found");
+      const both = path.join(workspaceRoot, "vendor", "both");
       const task = path.join(tmp, "worktrees", "task");
-      for (const repository of [added, found]) {
+      for (const repository of [added, found, both]) {
         yield* fileSystem.makeDirectory(path.join(repository, ".git"), { recursive: true });
       }
 
@@ -822,10 +823,10 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         const thread = yield* workspaceFolders.forThread({ projectId, worktreePath: null });
         assert.sameMembers(
           thread.folders.map((folder) => folder.path),
-          [added, found],
+          [added, found, both],
         );
-        assert.deepEqual(WorkspaceFolders.skillRootsOf(thread), [added]);
-        assert.deepEqual(yield* workspaceFolders.skillRoots(workspaceRoot), [added]);
+        assert.deepEqual(WorkspaceFolders.skillRootsOf(thread), [added, both]);
+        assert.deepEqual(yield* workspaceFolders.skillRoots(workspaceRoot), [added, both]);
 
         const worktree = (repositoryPath: string) => ({
           repositoryPath,
@@ -846,7 +847,13 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         ]);
       }).pipe(
         Effect.provide(
-          layerFor({ workspaceRoot, trackedFolders: [{ name: "added", path: added }] }),
+          layerFor({
+            workspaceRoot,
+            trackedFolders: [
+              { name: "added", path: added },
+              { name: "both", path: both },
+            ],
+          }),
         ),
       );
     }),

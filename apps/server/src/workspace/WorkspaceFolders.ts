@@ -543,18 +543,19 @@ export const discoverFolders = Effect.fn("WorkspaceFolders.discover")(function* 
 });
 
 /**
- * The found repositories, then the folders someone added. Someone chose the added ones, so the
- * found ones give way when both do not fit.
+ * The found repositories, then the folders someone added. Someone chose the added ones, so a
+ * folder that is both counts as added, and the found ones give way when both do not fit.
  */
 export const mergeProjectFolders = (
   discovered: ReadonlyArray<ProjectTrackedFolder>,
   trackedFolders: ReadonlyArray<ProjectTrackedFolder>,
 ): ReadonlyArray<ProjectTrackedFolder> => {
-  const found = new Set(discovered.map((folder) => folder.path));
   const added = trackedFolders
-    .filter((folder) => folder.discovered !== true && !found.has(folder.path))
+    .filter((folder) => folder.discovered !== true)
     .slice(0, PROJECT_TRACKED_FOLDERS_MAX);
-  return [...discovered.slice(0, PROJECT_TRACKED_FOLDERS_MAX - added.length), ...added];
+  const chosen = new Set(added.map((folder) => folder.path));
+  const found = discovered.filter((folder) => !chosen.has(folder.path));
+  return [...found.slice(0, PROJECT_TRACKED_FOLDERS_MAX - added.length), ...added];
 };
 
 /**
