@@ -17,7 +17,7 @@ export default function ElectronManagedAuthShell({
   readonly publishableKey: string;
   readonly children: ReactNode;
 }) {
-  startClerkScriptDeadline(() => window.__internal_ClerkUICtor !== undefined);
+  startClerkScriptDeadline([() => window.__internal_ClerkUICtor !== undefined]);
   preloadClerkScript(clerkUIScriptUrl({ publishableKey }));
   return (
     <ClerkProvider appearance={clerkAppearance} publishableKey={publishableKey} passkeys={passkeys}>

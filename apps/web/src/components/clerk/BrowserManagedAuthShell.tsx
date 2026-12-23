@@ -15,9 +15,10 @@ export default function BrowserManagedAuthShell({
   readonly publishableKey: string;
   readonly children: ReactNode;
 }) {
-  startClerkScriptDeadline(
-    () => window.Clerk !== undefined && window.__internal_ClerkUICtor !== undefined,
-  );
+  startClerkScriptDeadline([
+    () => window.Clerk !== undefined,
+    () => window.__internal_ClerkUICtor !== undefined,
+  ]);
   preloadClerkScript(clerkJSScriptUrl({ publishableKey }));
   preloadClerkScript(clerkUIScriptUrl({ publishableKey }));
   return (
