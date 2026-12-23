@@ -10,6 +10,7 @@ import type { createThreadEnvironmentAtoms } from "./threadCommands.ts";
 import { sameData, sameDataIgnoring } from "./sameData.ts";
 
 import { resolveHandoffSource } from "../handoff.ts";
+import { isBareCompactCommand } from "./composerDispatch.ts";
 import {
   canForkFromRun,
   canForkProjectedAssistantItem,
@@ -623,8 +624,7 @@ function deriveThreadControls(projection: ThreadStructure) {
  */
 export type ThreadControls = ReturnType<typeof deriveThreadControls>;
 
-/** @public */
-export function makeThreadControlsSelector() {
+function makeThreadControlsSelector() {
   let previousProjection: ThreadStructure | null = null;
   let previous: ThreadControls | null = null;
   return (projection: ThreadStructure | null): ThreadControls | null => {
@@ -1102,9 +1102,7 @@ export function createEnvironmentThreadDetailAtoms<E>(
   const hasCompactableUserMessageAtomFamily = Atom.family((key: string) =>
     Atom.make((get) =>
       get(quietVisibleTurnItemsAtomFamily(key)).some(
-        ({ item }) =>
-          item.type === "user_message" &&
-          ((item.attachments?.length ?? 0) > 0 || item.text.trim().toLowerCase() !== "/compact"),
+        ({ item }) => item.type === "user_message" && !isBareCompactCommand(item),
       ),
     ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-compactable:${key}`)),
   );

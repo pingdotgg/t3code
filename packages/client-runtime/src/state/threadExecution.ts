@@ -56,6 +56,7 @@ import {
   type ThreadStructureRuntime,
   type ThreadStructureTurnItem,
 } from "./models.ts";
+import { isBareCompactCommand } from "./composerDispatch.ts";
 import { commandDisplayText } from "../work-log/commandLabel.ts";
 import { formatSubagentDisplayTitle } from "./subagentDisplay.ts";
 import { mSource, msg, plural, part, type Msg } from "gt-i18n";
@@ -359,7 +360,7 @@ export function deriveRunCompaction(
     for (const { item } of visibleTurnItems) {
       if (item.runId !== runId) continue;
       if (item.type === "user_message") {
-        command ||= item.text.trim().toLowerCase() === "/compact" && item.attachments.length === 0;
+        command ||= isBareCompactCommand(item);
       } else if (item.type === "compaction") {
         running ||= item.status === "running";
         settled ||= SETTLED_COMPACTION_STATUSES.has(item.status);

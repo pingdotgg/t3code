@@ -100,6 +100,7 @@ import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/co
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   compactionBlocksSteering,
+  isBareCompactCommand,
   resolveComposerDispatchMode,
   type ActiveTurnComposerAction,
 } from "@t3tools/client-runtime/state/composer-dispatch";
@@ -363,9 +364,7 @@ export function useThreadComposerState(input: {
     controls?.compaction.commandActive === true ||
     selectedThreadQueuedMessages.some(
       (message) =>
-        message.messageId === dispatchingQueuedMessageId &&
-        message.text.trim().toLowerCase() === "/compact" &&
-        message.attachments.length === 0,
+        message.messageId === dispatchingQueuedMessageId && isBareCompactCommand(message),
     );
   const compactionRunning = controls?.compaction.running === true;
   const isCompacting = compactCommandIsActive || compactionRunning;

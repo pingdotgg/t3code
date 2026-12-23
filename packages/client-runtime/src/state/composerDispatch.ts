@@ -30,6 +30,14 @@ export function resolveComposerDispatchMode(input: {
   return defaultAction;
 }
 
+/** A message that is only `/compact`: it asks for a compaction and holds nothing to compact. */
+export function isBareCompactCommand(message: {
+  readonly text: string;
+  readonly attachments?: ReadonlyArray<unknown> | undefined;
+}): boolean {
+  return message.text.trim().toLowerCase() === "/compact" && !message.attachments?.length;
+}
+
 // Automatic compaction takes steers only where the provider says a steer leaves it running.
 export function compactionBlocksSteering(input: {
   readonly compactCommandIsActive: boolean;

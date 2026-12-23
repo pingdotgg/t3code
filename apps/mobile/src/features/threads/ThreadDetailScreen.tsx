@@ -1,7 +1,10 @@
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
+import {
+  FORK_UNAVAILABLE,
+  isBareCompactCommand,
+} from "@t3tools/client-runtime/state/composer-dispatch";
 import { watchShownPage } from "./threadForkNavigation";
 import { useForkFromRun } from "./useForkFromRun";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
@@ -1179,8 +1182,7 @@ function ThreadDetailBody(
           (entry) =>
             entry.type === "message" &&
             entry.message.role === "user" &&
-            ((entry.message.attachments?.length ?? 0) > 0 ||
-              entry.message.text.trim().toLowerCase() !== "/compact"),
+            !isBareCompactCommand(entry.message),
         )
       : hasCompactableUserMessage) ||
     (props.historyControls?.hasMoreHistory === true &&

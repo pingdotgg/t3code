@@ -107,7 +107,10 @@ import {
   reviewCommentContextLabel,
   terminalContextReference,
 } from "../lib/composerContextRecords";
-import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
+import {
+  isBareCompactCommand,
+  type ComposerDispatchMode,
+} from "@t3tools/client-runtime/state/composer-dispatch";
 import type { DraftThreadEnvMode } from "../composerDraftStore";
 import { type ComposerSubmissionIntent } from "../composer-logic";
 import type { ReviewCommentContext } from "../reviewCommentContext";
@@ -1189,9 +1192,7 @@ export function hasCompactableConversation(input: {
 }): boolean {
   return (
     input.visibleTurnItems.some(
-      ({ item }) =>
-        item.type === "user_message" &&
-        (item.text.trim().toLowerCase() !== "/compact" || item.attachments.length > 0),
+      ({ item }) => item.type === "user_message" && !isBareCompactCommand(item),
     ) ||
     (input.hasMoreHistory && input.latestUserMessageAt !== null)
   );
@@ -1341,8 +1342,7 @@ export function formatOutgoingPrompt(params: {
 }
 
 export function isCompactCommandMessage(message: ChatMessage): boolean {
-  const text = message.text.trim().toLowerCase();
-  return message.role === "user" && text === "/compact" && !message.attachments?.length;
+  return message.role === "user" && isBareCompactCommand(message);
 }
 
 // Errors surface through two maps (draft-keyed and thread-keyed) whose entries
