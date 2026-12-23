@@ -2012,6 +2012,77 @@ describe("AcpRegistryAdapter", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "lets a multiple-choice permission request be declined and keeps each request of one tool call",
+    () =>
+      Effect.gen(function* () {
+        const outcomes: Array<unknown> = [];
+        const reg = yield* openRegistryHarness({
+          settings: { source: "local", commandPath: "cmd", commandArgs: ["acp"] },
+          runtimeMode: "approval-required",
+          continuationEnabled: false,
+          runtime: {
+            onPrompt: Effect.fn("question.onPrompt")(function* (_p, _o, ctrl) {
+              for (const title of ["First?", "Second?"]) {
+                const reply = yield* ctrl.requestPermission({
+                  sessionId: ROOT,
+                  toolCall: { toolCallId: "question", title, kind: "other" },
+                  options: [
+                    { optionId: "a", name: "A", kind: "allow_once" },
+                    { optionId: "b", name: "B", kind: "allow_once" },
+                  ],
+                });
+                outcomes.push(reply.outcome);
+              }
+              return END_TURN;
+            }),
+          },
+        });
+        const turn = yield* reg.thread.startTurn("test prompt");
+        const itemIds: Array<string> = [];
+        for (const text of ["First?", "Second?"]) {
+          const itemEvent = yield* reg.harness.awaitEventOf(
+            "turn_item.updated",
+            (e) =>
+              e.turnItem.type === "user_input_request" &&
+              e.turnItem.questions[0]?.question === text,
+          );
+          if (itemEvent.turnItem.type !== "user_input_request") return yield* Effect.die("bad");
+          assert.equal(itemEvent.turnItem.questions[0]?.required, false);
+          itemIds.push(itemEvent.turnItem.id);
+          yield* turn.respond({ requestId: itemEvent.turnItem.requestId, answers: {} });
+        }
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        assert.deepEqual(outcomes, [{ outcome: "cancelled" }, { outcome: "cancelled" }]);
+        assert.notEqual(itemIds[0], itemIds[1]);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps the approval card for an operation that offers several allow_once options", () =>
+    Effect.gen(function* () {
+      const reg = yield* openRegistryHarness({
+        settings: { source: "local", commandPath: "cmd", commandArgs: ["acp"] },
+        runtimeMode: "approval-required",
+        continuationEnabled: false,
+        runtime: {
+          onPrompt: Effect.fn("approval.onPrompt")(function* (_p, _o, ctrl) {
+            yield* ctrl.requestPermission({
+              sessionId: ROOT,
+              toolCall: { toolCallId: "run", title: "npm test", kind: "execute" },
+              options: [
+                { optionId: "a", name: "Yes", kind: "allow_once" },
+                { optionId: "b", name: "Yes, in this folder", kind: "allow_once" },
+              ],
+            });
+            return END_TURN;
+          }),
+        },
+      });
+      const turn = yield* reg.thread.startTurn("test prompt");
+      assert.equal((yield* turn.awaitRequest()).kind, "command");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each(["error", "end_turn"] as const)(
     "hands live Claude child tools to the next run after %s and keeps nested output in the child",
     (stopReason) =>

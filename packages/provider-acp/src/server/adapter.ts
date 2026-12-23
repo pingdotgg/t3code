@@ -8984,13 +8984,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const askPermissionQuestion = Effect.fnUntraced(function* <A>(
                 question: OrchestrationV2UserInputQuestion,
                 respond: (answers: ProviderUserInputAnswers) => A | undefined,
+                nativeItemId = `${params.sessionId}:question:${params.toolCall.toolCallId}`,
               ) {
                 const userInput = yield* requestUserInputWithAdmission(
                   handlerGeneration,
                   (context) =>
                     applySteerBoundaryPermissionRequest(context, params).pipe(
                       Effect.as({
-                        nativeItemId: `${params.sessionId}:question:${params.toolCall.toolCallId}`,
+                        nativeItemId,
                         nativeMethod: "session/request_permission",
                         nativeRequestId: params.toolCall.toolCallId,
                         nativeSessionId: params.sessionId,
@@ -9054,30 +9055,32 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   const context = followsAgentWorkState
                     ? yield* Ref.get(activeTurn)
                     : yield* activeContext;
+                  const knownTool =
+                    params.sessionId === (yield* Ref.get(activeSessionId))
+                      ? context?.tools.get(params.toolCall.toolCallId)
+                      : undefined;
                   const disposition = dispositionFor(
                     context?.input.runtimePolicy ?? latestRuntimePolicy,
-                    policyRequest(
-                      params.sessionId === (yield* Ref.get(activeSessionId))
-                        ? context?.tools.get(params.toolCall.toolCallId)
-                        : undefined,
-                    ),
+                    policyRequest(knownTool),
                   );
-                  const parsed = parsePermissionRequest(params);
+                  // A permission for an operation (a command, an edit, a mode switch) stays an
+                  // approval only a person answers, and a flavor's own approval options stay in
+                  // force. Only a call of no particular kind can be a question.
                   const choice =
-                    disposition === "deny"
+                    disposition === "deny" ||
+                    flavor.approvalOptions !== undefined ||
+                    params.subject?.type === "command" ||
+                    (params.toolCall.kind ?? "other") !== "other"
                       ? undefined
-                      : permissionChoiceQuestion(
-                          answerableParams.options,
-                          flavor.approvalPresentation?.(
-                            params,
-                            parsed,
-                            params.sessionId === (yield* Ref.get(activeSessionId))
-                              ? context?.tools.get(params.toolCall.toolCallId)
-                              : undefined,
-                          )?.prompt ?? parsed.detail,
-                        );
+                      : permissionChoiceQuestion(answerableParams.options, () => {
+                          const parsed = parsePermissionRequest(params);
+                          return (
+                            flavor.approvalPresentation?.(params, parsed, knownTool)?.prompt ??
+                            parsed.detail
+                          );
+                        });
                   if (choice !== undefined) {
-                    return { _tag: "Choice" as const, choice, toolKind: parsed.kind };
+                    return { _tag: "Choice" as const, choice };
                   }
                   if (disposition !== "ask") {
                     const optionId =
@@ -9103,21 +9106,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 return yield* Effect.never;
               }
               if (admitted.value._tag === "Choice") {
-                const { choice, toolKind } = admitted.value;
+                const { choice } = admitted.value;
+                // One tool call may ask several times; each request keeps its own item.
                 const { answer, acknowledgeNativeResponse } = yield* askPermissionQuestion(
                   choice.question,
                   choice.selected,
+                  `${params.sessionId}:question:${params.toolCall.toolCallId}:${transportRequestId}`,
                 );
-                if (answer?.kind === "allow_once" || answer?.kind === "allow_always") {
-                  const turn = yield* Ref.get(activeTurn);
-                  if (turn !== null) {
-                    clientPolicyGrants.recordApproval({
-                      toolKind,
-                      scope: answer.kind === "allow_always" ? "session" : "turn",
-                      turnKey: String(turn.providerTurnId),
-                    });
-                  }
-                }
                 yield* acknowledgeNativeResponse;
                 return permissionOutcome(answer?.optionId);
               }

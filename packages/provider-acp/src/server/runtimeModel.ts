@@ -1564,12 +1564,12 @@ const PERMISSION_CHOICE_QUESTION_ID = "permission_option";
 /**
  * Approve and Decline name one option per kind. A request offering several `allow_once` options
  * is a choice between them, so it is asked as a question listing every option, with `prompt`
- * (the text its approval card would show) as the question. Undefined when the options cannot be
- * told apart or labelled.
+ * (the text its approval card would show) as the question. Leaving it unanswered declines the
+ * request. Undefined when the options cannot be told apart or labelled.
  */
 export function permissionChoiceQuestion(
   options: ReadonlyArray<EffectAcpSchema.PermissionOption>,
-  prompt: string | undefined,
+  prompt: () => string | undefined,
 ):
   | {
       readonly question: OrchestrationV2UserInputQuestion;
@@ -1589,10 +1589,11 @@ export function permissionChoiceQuestion(
     question: {
       id: PERMISSION_CHOICE_QUESTION_ID,
       header: "Question",
-      question: prompt?.trim() || "Choose an option.",
+      question: prompt()?.trim() || "Choose an option.",
       options: distinctLabels(labelled),
       multiSelect: false,
       allowCustomAnswer: false,
+      required: false,
     },
     selected: (answers) => {
       const answer = Object.hasOwn(answers, PERMISSION_CHOICE_QUESTION_ID)
