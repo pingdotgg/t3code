@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import type { PlatformError } from "effect/PlatformError";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
@@ -199,6 +200,62 @@ it.effect("passes only launch --settings API auth to the probe, in a private fil
     assert.notInclude(JSON.stringify(launched?.options), "/evil");
     assert.isFalse(yield* fileSystem.exists(String(launched?.options?.settings)));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+const probeSettingsFile = Effect.fn("probeSettingsFile")(function* (
+  launchSettings: (
+    workspace: string,
+  ) => Effect.Effect<string, PlatformError, FileSystem.FileSystem>,
+) {
+  let settingsFile: string | undefined;
+  const query = vi.spyOn(ClaudeSdk, "query").mockImplementation(({ options }) => {
+    settingsFile = NodeFS.readFileSync(String(options?.settings), "utf8");
+    return {
+      initializationResult: () => Promise.resolve({ commands: [] }),
+    } as unknown as ReturnType<typeof ClaudeSdk.query>;
+  });
+  yield* Effect.addFinalizer(() => Effect.sync(() => query.mockRestore()));
+  const workspace = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+  yield* probeClaudeCapabilities(
+    yield* decodeClaudeSettings({
+      binaryPath: "claude",
+      launchArgs: `--settings ${yield* launchSettings(workspace)}`,
+    }),
+    { PATH: hostPath, HOME: workspace },
+    workspace,
+    false,
+  );
+  return JSON.parse(settingsFile ?? "") as unknown;
+});
+
+it.effect("passes plugins enabled by launch --settings to the probe with hooks still off", () =>
+  Effect.gen(function* () {
+    const enabledPlugins = { "work@shop": true };
+    const settings = yield* probeSettingsFile((workspace) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        yield* fileSystem.writeFileString(
+          `${workspace}/work-settings.json`,
+          JSON.stringify({ enabledPlugins }),
+        );
+        return "work-settings.json";
+      }),
+    );
+    assert.deepEqual(settings, { disableAllHooks: true, enabledPlugins });
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "drops launch --settings plugins that would make Claude Code ignore the hook switch",
+  () =>
+    Effect.gen(function* () {
+      const env = { ANTHROPIC_BASE_URL: "http://127.0.0.1:1" };
+      const enabledPlugins = { "work@shop": true, "other@shop": { version: "1.0.0" } };
+      const settings = yield* probeSettingsFile(() =>
+        Effect.succeed(`'${JSON.stringify({ env, enabledPlugins })}'`),
+      );
+      assert.deepEqual(settings, { disableAllHooks: true, env });
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect("keeps the launch --settings endpoint when Claude Code cannot report its settings", () =>
