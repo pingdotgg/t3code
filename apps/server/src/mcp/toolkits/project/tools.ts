@@ -103,7 +103,14 @@ const ProjectUpdateTool = Tool.make("t3_project_update", {
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: ProjectId,
     ...ProjectUpdatePayload.fields,
-    defaultModelSelection: Schema.optional(Schema.NullOr(OrchestratorMcpModelSelection)),
+    defaultModelSelection: Schema.optional(
+      Schema.NullOr(OrchestratorMcpModelSelection),
+    ).annotateKey({ advertiseNull: true }),
+    projectIcon: ProjectUpdatePayload.fields.projectIcon.annotateKey({ advertiseNull: true }),
+    faviconPath: ProjectUpdatePayload.fields.faviconPath.annotateKey({ advertiseNull: true }),
+    defaultThreadEnvMode: ProjectUpdatePayload.fields.defaultThreadEnvMode.annotateKey({
+      advertiseNull: true,
+    }),
   }),
 }).annotate(Tool.Destructive, true);
 const ProjectDeleteTool = Tool.make("t3_project_delete", {

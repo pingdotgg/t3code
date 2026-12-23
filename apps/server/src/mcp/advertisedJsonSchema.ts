@@ -139,11 +139,16 @@ const compact = (
           all.findIndex((other) => JSON.stringify(other) === JSON.stringify(branch)) === index,
       );
     const { anyOf: _anyOf, ...rest } = result;
+    const values = branches.filter((branch) => !isNullSchema(branch));
     const only =
-      branches.length === 1
-        ? branches[0]
-        : (mergeTaggedObjects(branches) ?? preferObjectMapOverItemArray(branches));
-    result = Predicate.isObject(only) ? { ...only, ...rest } : { ...rest, anyOf: branches };
+      values.length === 1
+        ? values[0]
+        : (mergeTaggedObjects(values) ?? preferObjectMapOverItemArray(values));
+    result = !Predicate.isObject(only)
+      ? { ...rest, anyOf: branches }
+      : values.length < branches.length
+        ? { ...rest, anyOf: [only, { type: "null" }] }
+        : { ...only, ...rest };
   }
   return result;
 };
