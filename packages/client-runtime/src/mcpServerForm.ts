@@ -16,7 +16,9 @@ import type { McpServerCommands } from "./toolsSettings.ts";
 export type McpServerFormMode =
   | { readonly kind: "add" }
   | { readonly kind: "edit"; readonly name: string; readonly config: McpServerConfig }
-  | { readonly kind: "import"; readonly name: string; readonly server: AgentMcpServer };
+  | { readonly kind: "import"; readonly name: string; readonly server: AgentMcpServer }
+  /** A server another environment has. Its saved secrets stay there, so they're asked for again. */
+  | { readonly kind: "copy"; readonly name: string; readonly transport: McpServerTransport };
 
 /** An environment variable or header being edited. */
 export interface McpVariableDraft {
@@ -70,8 +72,23 @@ export function initialDraft(mode: McpServerFormMode): McpServerDraft {
       return draftOf(mode.name, mode.config.transport);
     case "import":
       return draftOf(mode.name, mode.server.transport);
+    case "copy": {
+      const draft = draftOf(mode.name, mode.transport);
+      return {
+        ...draft,
+        variables: draft.variables.map(({ savedAs: _savedAs, ...variable }) => variable),
+        oauth: { ...draft.oauth, secretSaved: false },
+      };
+    }
   }
 }
+
+/** Whether the environment holds secrets for it, which clients never see. */
+export const transportHasStoredSecrets = (transport: McpServerTransport): boolean =>
+  (transport.type === "stdio" ? transport.env : transport.headers).some(
+    (variable) => variable.valueRedacted === true,
+  ) ||
+  (transport.type === "http" && transport.oauth?.clientSecret?.valueRedacted === true);
 
 /** The names a draft can't take: every server's on the environment, except the one being edited. */
 export function takenServerNames(

@@ -1,0 +1,152 @@
+import {
+  type AgentMcpServer,
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  type McpServerConfig,
+  ProjectId,
+  type ServerSettings,
+} from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
+import { mSource } from "gt-i18n";
+import { describe, expect, it } from "vite-plus/test";
+
+import { environmentWriteFailure, matrixCount } from "./environmentMatrix.ts";
+import { draftProblem, initialDraft } from "./mcpServerForm.ts";
+import {
+  addsWithoutForm,
+  buildToolRows,
+  saveServerDraftTo,
+  toolAddSource,
+  type ToolsEnvironment,
+} from "./toolsMatrix.ts";
+
+const read = <A>(data: A | null, failed = false) => ({
+  data,
+  failure: failed ? { error: new Error("offline") } : null,
+  pending: false,
+});
+const environment = (
+  id: string,
+  settings: Partial<ServerSettings>,
+  overrides: Partial<ToolsEnvironment> = {},
+): ToolsEnvironment => ({
+  environmentId: EnvironmentId.make(id),
+  label: id,
+  machine: "server",
+  online: true,
+  settings: { ...DEFAULT_SERVER_SETTINGS, ...settings },
+  policy: undefined,
+  agentMcpServerUpdates: true,
+  canManage: true,
+  canWriteSettings: true,
+  gateway: read({ enabled: true, servers: [] }),
+  agents: read({ servers: [] }),
+  projects: new Map(),
+  failures: [],
+  ...overrides,
+});
+const http = (url: string, secret = false): McpServerConfig => ({
+  enabled: true,
+  transport: {
+    type: "http",
+    url,
+    headers: secret
+      ? [{ name: "Authorization", value: "", sensitive: true, valueRedacted: true }]
+      : [],
+  },
+});
+const copy = (name: string): AgentMcpServer => ({
+  name,
+  transport: { type: "stdio", command: "docs", args: [], env: [] },
+  valuesToEnter: [],
+  dropped: [],
+  sources: [{ agent: "Claude", driver: "claudeAgent" as never, file: "~/.claude.json" }],
+});
+
+describe("tools matrix", () => {
+  it("lists a server once across environments and keeps a project's own apart", () => {
+    const projectId = ProjectId.make("p1");
+    const environments = [
+      environment(
+        "a",
+        {
+          mcpServers: { docs: http("https://docs.example") },
+          projectSettingsOverrides: {
+            [projectId]: { mcpServers: { docs: http("https://own.example") } },
+          },
+        },
+        { projects: new Map([[projectId, read({ enabled: true, projectId, servers: [] })]]) },
+      ),
+      environment("b", {}, { agents: read({ servers: [copy("Docs")] }) }),
+    ];
+    const group = {
+      key: "g",
+      label: "web",
+      projects: [
+        { environmentId: environments[0]!.environmentId, id: projectId, workspaceRoot: "/w" },
+      ],
+    };
+    const rows = buildToolRows(environments, [group], null);
+    expect(
+      rows.map(({ name, detail, states }) => [
+        name,
+        detail,
+        [...states.values()].map((s) => s.kind),
+      ]),
+    ).toEqual([
+      ["docs", undefined, ["on", "found"]],
+      ["docs", "web", ["on"]],
+    ]);
+  });
+
+  it("shows an environment that wasn't read as unknown, never as not added", () => {
+    const environments = [
+      environment("a", { mcpServers: { docs: http("https://docs.example") } }),
+      environment("b", {}, { agents: read(null, true) }),
+      environment("c", {}, { settings: null, canManage: false }),
+    ];
+    const [row] = buildToolRows(environments, [], null);
+    expect([...row!.states.values()]).toEqual([
+      { kind: "on" },
+      { kind: "unknown", failed: true },
+      { kind: "unknown", failed: false },
+    ]);
+    expect(matrixCount(row!, environments)).toBe("a");
+  });
+
+  it("asks again for secrets a server keeps on another environment", () => {
+    const environments = [
+      environment("a", { mcpServers: { docs: http("https://docs.example", true) } }),
+      environment("b", {}),
+    ];
+    const [row] = buildToolRows(environments, [], null);
+    const source = toolAddSource(row!, [environments[1]!.environmentId])!;
+    expect(addsWithoutForm(source)).toBe(false);
+    expect(draftProblem(initialDraft(source), new Set())).toMatchObject({ reason: "value" });
+  });
+
+  it("names what was saved and what wasn't when some environments fail", async () => {
+    const saved = http("https://docs.example");
+    const environments = ["a", "b"].map((id) => environment(id, { mcpServers: { docs: saved } }));
+    const mode = { kind: "edit", name: "docs", config: saved } as const;
+    const outcome = await saveServerDraftTo(
+      environments,
+      mode,
+      initialDraft(mode),
+      (id) => ({
+        signOut: async () => AsyncResult.success(undefined),
+        save: async () =>
+          id === "a"
+            ? AsyncResult.success(undefined)
+            : AsyncResult.failure(Cause.fail(new Error("disk full"))),
+      }),
+      () => saved,
+    );
+    expect(outcome.saved.map(({ label }) => label)).toEqual(["a"]);
+    expect(environmentWriteFailure(outcome, mSource)).toEqual({
+      title: "Not saved on 1 environment",
+      message: "b: disk full\nSaved on: a",
+    });
+  });
+});

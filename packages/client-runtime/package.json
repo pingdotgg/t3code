@@ -34,6 +34,8 @@
     "./mcp-server-form": "./src/mcpServerForm.ts",
     "./typed-text": "./src/typedText.ts",
     "./tools-settings": "./src/toolsSettings.ts",
+    "./tools-matrix": "./src/toolsMatrix.ts",
+    "./environment-matrix": "./src/environmentMatrix.ts",
     "./workflows": "./src/workflows.ts",
     "./locales": "./src/locales.ts",
     "./model-search": "./src/modelSearch.ts",
