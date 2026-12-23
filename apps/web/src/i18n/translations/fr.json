@@ -7639,7 +7639,16 @@
   "3d6039f3e56f6448": "En attente de l’état de l’hôte",
   "e1a0ce2e00552177": "Surveillance",
   "ec8cd2e1f02440f1": ["Pile ", ["host"], " de ", ["size"], " : fusionner une couche intègre aussi celles du dessous."],
-  "82f90776dbf36695": [["size"], " ", ["terms", "select", { "cr": "demandes de modification", "mr": "merge requests", "other": "pull requests" }], " chaînées par branche de base."],
+  "183ff20025514abd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ", ["terms", "select", { "cr": "demandes de modification", "mr": "merge requests", "other": "pull requests" }], " chaînées par branche de base."],
+        "other": [["count"], " ", ["terms", "select", { "cr": "demandes de modification", "mr": "merge requests", "other": "pull requests" }], " chaînées par branche de base."]
+      }
+    ]
+  ],
   "3050b8972fc460c8": ["Actions pour #", ["number"]],
   "37cf0f199f9afac1": "Arrêter la surveillance",
   "7d81dfc4935197f7": "Surveiller les changements",

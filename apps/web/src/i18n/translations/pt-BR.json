@@ -7552,7 +7552,16 @@
   "3d6039f3e56f6448": "Aguardando o estado do host",
   "e1a0ce2e00552177": "Acompanhando",
   "ec8cd2e1f02440f1": ["Pilha de ", ["size"], " no ", ["host"], ": mesclar uma camada também integra as que estão abaixo dela."],
-  "82f90776dbf36695": [["size"], " ", ["terms", "select", { "cr": "solicitações de alteração encadeadas", "mr": "merge requests encadeados", "other": "pull requests encadeados" }], " pelo branch base."],
+  "183ff20025514abd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ", ["terms", "select", { "cr": "solicitações de alteração encadeadas", "mr": "merge requests encadeados", "other": "pull requests encadeados" }], " pelo branch base."],
+        "other": [["count"], " ", ["terms", "select", { "cr": "solicitações de alteração encadeadas", "mr": "merge requests encadeados", "other": "pull requests encadeados" }], " pelo branch base."]
+      }
+    ]
+  ],
   "3050b8972fc460c8": ["Ações do #", ["number"]],
   "37cf0f199f9afac1": "Parar de acompanhar",
   "7d81dfc4935197f7": "Acompanhar alterações",
