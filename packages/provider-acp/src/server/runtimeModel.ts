@@ -9,7 +9,12 @@ import {
   mergeAcpChangedPaths,
   type AcpChangedPaths,
 } from "./clientPolicy.ts";
-import type { OrchestrationV2ProviderThreadNativeMetadata } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2ProviderThreadNativeMetadata,
+  OrchestrationV2UserInputQuestion,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
+import { distinctLabels } from "./elicitationForm.ts";
 import type {
   ThreadTokenUsageSnapshot,
   ToolLifecycleItemType,
@@ -1551,6 +1556,50 @@ export function parsePermissionRequest(
     kind,
     ...(detail ? { detail } : {}),
     ...(toolCall ? { toolCall } : {}),
+  };
+}
+
+const PERMISSION_CHOICE_QUESTION_ID = "permission_option";
+
+/**
+ * Approve and Decline name one option per kind. A request offering several `allow_once` options
+ * is a choice between them, so it is asked as a question listing every option, with `prompt`
+ * (the text its approval card would show) as the question. Undefined when the options cannot be
+ * told apart or labelled.
+ */
+export function permissionChoiceQuestion(
+  options: ReadonlyArray<EffectAcpSchema.PermissionOption>,
+  prompt: string | undefined,
+):
+  | {
+      readonly question: OrchestrationV2UserInputQuestion;
+      readonly selected: (
+        answers: ProviderUserInputAnswers,
+      ) => EffectAcpSchema.PermissionOption | undefined;
+    }
+  | undefined {
+  if (options.filter((option) => option.kind === "allow_once").length < 2) return undefined;
+  if (new Set(options.map((option) => option.optionId)).size !== options.length) return undefined;
+  const labelled = options.map((option) => {
+    const label = option.name.trim() || option.optionId.trim();
+    return { label, description: label, value: option.optionId };
+  });
+  if (labelled.some((option) => option.label === "")) return undefined;
+  return {
+    question: {
+      id: PERMISSION_CHOICE_QUESTION_ID,
+      header: "Question",
+      question: prompt?.trim() || "Choose an option.",
+      options: distinctLabels(labelled),
+      multiSelect: false,
+      allowCustomAnswer: false,
+    },
+    selected: (answers) => {
+      const answer = Object.hasOwn(answers, PERMISSION_CHOICE_QUESTION_ID)
+        ? answers[PERMISSION_CHOICE_QUESTION_ID]
+        : undefined;
+      return options.find((option) => option.optionId === answer);
+    },
   };
 }
 

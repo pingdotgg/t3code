@@ -63,7 +63,7 @@ function quotedLabel(option: Option): Option {
 }
 
 /** Colliding labels show their quoted values; quote every value if those still collide. */
-function distinctLabels(options: Option[]): Option[] {
+export function distinctLabels(options: Option[]): Option[] {
   if (hasDistinctLabels(options)) return options;
   const counts = new Map<string, number>();
   for (const { label } of options) counts.set(label, (counts.get(label) ?? 0) + 1);

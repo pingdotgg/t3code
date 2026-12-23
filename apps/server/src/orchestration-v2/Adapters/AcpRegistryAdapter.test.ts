@@ -1960,6 +1960,58 @@ describe("AcpRegistryAdapter", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "asks a multiple-choice permission request under its own title and sends back the picked option",
+    () =>
+      Effect.gen(function* () {
+        let recordedOutcome: unknown;
+        const reg = yield* openRegistryHarness({
+          settings: { source: "local", commandPath: "cmd", commandArgs: ["acp"] },
+          runtimeMode: "approval-required",
+          continuationEnabled: false,
+          runtime: {
+            onPrompt: Effect.fn("question.onPrompt")(function* (_p, _o, ctrl) {
+              const reply = yield* ctrl.requestPermission({
+                sessionId: ROOT,
+                title: "Which account may publish this release?",
+                subject: { type: "tool_call", toolCall: { toolCallId: "publish", kind: "other" } },
+                toolCall: { toolCallId: "publish", kind: "other" },
+                options: [
+                  { optionId: "personal", name: "Personal", kind: "allow_once" },
+                  { optionId: "work", name: "Work", kind: "allow_once" },
+                  { optionId: "neither", name: "Neither", kind: "reject_once" },
+                ],
+              });
+              recordedOutcome = reply.outcome;
+              return END_TURN;
+            }),
+          },
+        });
+        const turn = yield* reg.thread.startTurn("test prompt");
+        const itemEvent = yield* reg.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "user_input_request",
+        );
+        if (itemEvent.turnItem.type !== "user_input_request") return yield* Effect.die("bad");
+        const [question] = itemEvent.turnItem.questions;
+        assert.equal(question?.question, "Which account may publish this release?");
+        assert.deepEqual(
+          question?.options.map((option) => [option.label, option.value]),
+          [
+            ["Personal", "personal"],
+            ["Work", "work"],
+            ["Neither", "neither"],
+          ],
+        );
+        yield* turn.respond({
+          requestId: itemEvent.turnItem.requestId,
+          answers: { [question?.id ?? ""]: "work" },
+        });
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        assert.deepEqual(recordedOutcome, { outcome: "selected", optionId: "work" });
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each(["error", "end_turn"] as const)(
     "hands live Claude child tools to the next run after %s and keeps nested output in the child",
     (stopReason) =>

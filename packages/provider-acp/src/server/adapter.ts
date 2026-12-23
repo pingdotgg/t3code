@@ -116,6 +116,7 @@ import {
   makeAcpUnreadToolCalls,
   mergeToolCallState,
   parsePermissionRequest,
+  permissionChoiceQuestion,
   parseSessionUpdateEvent,
   sessionUpdateIsReplay,
   toolCallVisibleOutputChanged,
@@ -8980,8 +8981,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     )
                   : nativeParams;
               const transportRequestId = requestContext.requestId;
-              const permissionQuestion = flavor.extractPermissionQuestion?.(params);
-              if (permissionQuestion !== undefined) {
+              const askPermissionQuestion = Effect.fnUntraced(function* <A>(
+                question: OrchestrationV2UserInputQuestion,
+                respond: (answers: ProviderUserInputAnswers) => A | undefined,
+              ) {
                 const userInput = yield* requestUserInputWithAdmission(
                   handlerGeneration,
                   (context) =>
@@ -8991,17 +8994,24 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         nativeMethod: "session/request_permission",
                         nativeRequestId: params.toolCall.toolCallId,
                         nativeSessionId: params.sessionId,
-                        questions: [permissionQuestion.question],
+                        questions: [question],
                       }),
                     ),
                   transportRequestId,
                 );
-                const response =
-                  userInput.answers === null
-                    ? undefined
-                    : permissionQuestion.respond(userInput.answers);
-                yield* userInput.acknowledgeNativeResponse;
-                return response ?? ({ outcome: { outcome: "cancelled" } } as const);
+                return {
+                  answer: userInput.answers === null ? undefined : respond(userInput.answers),
+                  acknowledgeNativeResponse: userInput.acknowledgeNativeResponse,
+                };
+              });
+              const permissionQuestion = flavor.extractPermissionQuestion?.(params);
+              if (permissionQuestion !== undefined) {
+                const { answer, acknowledgeNativeResponse } = yield* askPermissionQuestion(
+                  permissionQuestion.question,
+                  permissionQuestion.respond,
+                );
+                yield* acknowledgeNativeResponse;
+                return answer ?? ({ outcome: { outcome: "cancelled" } } as const);
               }
               const answerableParams =
                 flavor.answerablePermissionOptions === undefined
@@ -9052,6 +9062,23 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         : undefined,
                     ),
                   );
+                  const parsed = parsePermissionRequest(params);
+                  const choice =
+                    disposition === "deny"
+                      ? undefined
+                      : permissionChoiceQuestion(
+                          answerableParams.options,
+                          flavor.approvalPresentation?.(
+                            params,
+                            parsed,
+                            params.sessionId === (yield* Ref.get(activeSessionId))
+                              ? context?.tools.get(params.toolCall.toolCallId)
+                              : undefined,
+                          )?.prompt ?? parsed.detail,
+                        );
+                  if (choice !== undefined) {
+                    return { _tag: "Choice" as const, choice, toolKind: parsed.kind };
+                  }
                   if (disposition !== "ask") {
                     const optionId =
                       disposition === "allow"
@@ -9074,6 +9101,25 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               );
               if (Option.isNone(admitted)) {
                 return yield* Effect.never;
+              }
+              if (admitted.value._tag === "Choice") {
+                const { choice, toolKind } = admitted.value;
+                const { answer, acknowledgeNativeResponse } = yield* askPermissionQuestion(
+                  choice.question,
+                  choice.selected,
+                );
+                if (answer?.kind === "allow_once" || answer?.kind === "allow_always") {
+                  const turn = yield* Ref.get(activeTurn);
+                  if (turn !== null) {
+                    clientPolicyGrants.recordApproval({
+                      toolKind,
+                      scope: answer.kind === "allow_always" ? "session" : "turn",
+                      turnKey: String(turn.providerTurnId),
+                    });
+                  }
+                }
+                yield* acknowledgeNativeResponse;
+                return permissionOutcome(answer?.optionId);
               }
               if (admitted.value._tag === "Immediate") {
                 const response = admitted.value.response;
