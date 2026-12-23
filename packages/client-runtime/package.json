@@ -116,6 +116,10 @@
       "types": "./src/uploadProgress.ts",
       "default": "./src/uploadProgress.ts"
     },
+    "./lone-video-frame": {
+      "types": "./src/loneVideoFrame.ts",
+      "default": "./src/loneVideoFrame.ts"
+    },
     "./image-attachment-size": {
       "types": "./src/imageAttachmentSize.ts",
       "default": "./src/imageAttachmentSize.ts"

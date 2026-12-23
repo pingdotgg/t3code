@@ -27,28 +27,14 @@ export function loneImageFrameSize(natural: { width: number; height: number }) {
   return { width, height };
 }
 
-const LONE_VIDEO_MAX_WIDTH_PX = 320;
-const LONE_VIDEO_MAX_HEIGHT_PX = 240;
-/** Matches the 32px play button so thin clips keep an unclipped tap target. */
-export const LONE_VIDEO_MIN_SIDE_PX = 32;
-
-/** A lone video's frame: its own shape, at most 320x240; a thinner clip sits unscaled in the minimum. */
-export function loneVideoFrameSize(natural: { width: number; height: number }) {
-  const scale = Math.min(
-    1,
-    LONE_VIDEO_MAX_WIDTH_PX / natural.width,
-    LONE_VIDEO_MAX_HEIGHT_PX / natural.height,
-  );
-  return {
-    width: Math.max(natural.width * scale, LONE_VIDEO_MIN_SIDE_PX),
-    height: Math.max(natural.height * scale, LONE_VIDEO_MIN_SIDE_PX),
-  };
-}
+/** The minimum matches the 32px play button so thin clips keep an unclipped tap target. */
+export const LONE_VIDEO_LIMITS = { maxWidth: 320, maxHeight: 240, minSide: 32 };
 
 const VIDEO_SIZES_STORAGE_KEY = "t3code.messageVideoSizes";
 const MAX_STORED_VIDEO_SIZES = 200;
+const VideoSide = Schema.Finite.check(Schema.isGreaterThan(0));
 const StoredVideoSizes = Schema.Array(
-  Schema.Struct({ id: Schema.String, width: Schema.Finite, height: Schema.Finite }),
+  Schema.Struct({ id: Schema.String, width: VideoSide, height: VideoSide }),
 );
 
 function readStoredVideoSizes() {

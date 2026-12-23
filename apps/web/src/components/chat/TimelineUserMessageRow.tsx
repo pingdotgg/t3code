@@ -101,14 +101,14 @@ import {
   OwnerMessageAuthorContext,
   TimelineRowTimestamp,
 } from "./TimelineRowParts";
+import { loneVideoFrame } from "@t3tools/client-runtime/lone-video-frame";
 import { linkPastedSecretReferences } from "@t3tools/client-runtime/secret-request";
 import { SavedSecretChip } from "./SavedSecretChip";
 import { UserMessageContextReferenceChip } from "./UserMessageContextChips";
 import {
   LONE_IMAGE_MIN_SIDE_PX,
-  LONE_VIDEO_MIN_SIDE_PX,
+  LONE_VIDEO_LIMITS,
   loneImageFrameSize,
-  loneVideoFrameSize,
   readVideoSize,
   resolvePreviewAnnotationImage,
   userMessageFileLabel,
@@ -346,7 +346,7 @@ function UserVideoAttachment({
   const assetUrl = useAssetUrlState(ctx.activeThreadEnvironmentId, resource);
   const refreshAssetUrl = useAssetUrlRefresh(ctx.activeThreadEnvironmentId, resource);
   const src = assetUrl._tag === "Success" ? assetUrl.url : (file.previewUrl ?? null);
-  const frame = lone && natural ? loneVideoFrameSize(natural) : null;
+  const frame = lone && natural ? loneVideoFrame(natural, LONE_VIDEO_LIMITS) : null;
 
   if (asset === null && src === null) {
     return (
@@ -415,8 +415,8 @@ function UserVideoAttachment({
           ? {
               width: frame.width,
               aspectRatio: `${frame.width} / ${frame.height}`,
-              minWidth: LONE_VIDEO_MIN_SIDE_PX,
-              minHeight: LONE_VIDEO_MIN_SIDE_PX,
+              minWidth: LONE_VIDEO_LIMITS.minSide,
+              minHeight: LONE_VIDEO_LIMITS.minSide,
             }
           : undefined
       }
