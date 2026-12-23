@@ -8,6 +8,7 @@ export const pl: Messages = {
     socialImageAlt:
       "T3 Code: najlepszy sposób na zarządzanie agentami. Claude Code, Codex, OpenCode, Grok Build, Muse Code, Antigravity",
     homeLabel: "Strona główna T3 Code",
+    skipToContent: "Przejdź do głównej treści",
     docs: "Dokumentacja",
     webApp: "Wersja webowa",
     download: "Pobierz",

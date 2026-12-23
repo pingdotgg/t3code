@@ -109,6 +109,7 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
   </head>
   <body>
     <div class:list={["page", pageClass]}>
+      <a class="skip-link" href="#main-content">{t.skipToContent}</a>
       <nav class="nav">
         <div class="nav-inner">
           <a href={homeHref} class="nav-brand" aria-label={t.homeLabel}>
@@ -172,7 +173,7 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
         </div>
       </nav>
 
-      <main class="main">
+      <main class="main" id="main-content" tabindex="-1">
         <slot />
       </main>
 
@@ -415,6 +416,30 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
     display: flex;
     flex-direction: column;
     overflow-x: clip;
+  }
+
+  .skip-link {
+    position: fixed;
+    top: -100px;
+    left: 16px;
+    z-index: 100;
+    padding: 8px 14px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-strong);
+    background: var(--bg-elev);
+    color: var(--fg);
+    font-size: 13px;
+    font-weight: 500;
+  }
+
+  .skip-link:focus {
+    top: 12px;
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .main:focus {
+    outline: none;
   }
 
   .nav {

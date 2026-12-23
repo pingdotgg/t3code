@@ -7,6 +7,7 @@ export const ko: Messages = {
     socialImageAlt:
       "T3 Code: 에이전트를 관리하는 가장 좋은 방법. Claude Code, Codex, OpenCode, Grok Build, Muse Code, Antigravity",
     homeLabel: "T3 Code 홈",
+    skipToContent: "본문으로 건너뛰기",
     docs: "문서",
     webApp: "웹 앱",
     download: "다운로드",

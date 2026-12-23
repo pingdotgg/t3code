@@ -7,6 +7,7 @@ export const ja: Messages = {
     socialImageAlt:
       "T3 Code：エージェントの管理なら、これが一番。Claude Code, Codex, OpenCode, Grok Build, Muse Code, Antigravity",
     homeLabel: "T3 Code ホーム",
+    skipToContent: "メインコンテンツへスキップ",
     docs: "ドキュメント",
     webApp: "Webアプリ",
     download: "ダウンロード",

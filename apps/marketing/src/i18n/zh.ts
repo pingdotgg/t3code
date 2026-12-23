@@ -7,6 +7,7 @@ export const zh: Messages = {
     socialImageAlt:
       "T3 Code：管理智能体的最佳方式。Claude Code, Codex, OpenCode, Grok Build, Muse Code, Antigravity",
     homeLabel: "T3 Code 首页",
+    skipToContent: "跳至主要内容",
     docs: "文档",
     webApp: "网页版",
     download: "下载",

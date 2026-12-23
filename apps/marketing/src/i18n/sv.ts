@@ -7,6 +7,7 @@ export const sv: Messages = {
     socialImageAlt:
       "T3 Code: bästa sättet att hantera dina agenter. Claude Code, Codex, OpenCode, Grok Build, Muse Code, Antigravity",
     homeLabel: "T3 Codes startsida",
+    skipToContent: "Hoppa till huvudinnehållet",
     docs: "Dokumentation",
     webApp: "Webbapp",
     download: "Ladda ned",

@@ -7,6 +7,7 @@ export const en = {
     socialImageAlt:
       "T3 Code: the best way to manage your agents. Claude Code, Codex, OpenCode, Grok Build, Muse Code, Antigravity",
     homeLabel: "T3 Code home",
+    skipToContent: "Skip to main content",
     docs: "Docs",
     webApp: "Web app",
     download: "Download",
