@@ -3,7 +3,7 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { useNavigation, useNavigationState } from "@react-navigation/native";
+import { useNavigationState } from "@react-navigation/native";
 import { use } from "react";
 
 import { scopedThreadKey } from "../../../lib/scopedEntities";
@@ -11,9 +11,9 @@ import { uuidv4 } from "../../../lib/uuid";
 import { NativeWorkspaceTabActivityContext } from "../../../native/v5-workspace-context";
 import { usePendingTaskListActions } from "../../home/usePendingTaskListActions";
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../adaptive-workspace-context";
-import { openSettings } from "../../settings/settings-navigation";
 import { ThreadNavigationSidebar } from "../../threads/ThreadNavigationSidebar";
 import { useOpenThreadPullRequests } from "../../threads/use-open-thread-pull-requests";
+import { useOpenEnvironments } from "./useOpenEnvironments";
 import { useSelectWorkspaceDetail } from "./useSelectWorkspaceDetail";
 import { readNewThreadProject } from "../../../state/new-thread-project";
 
@@ -44,7 +44,7 @@ function selectedThreadKey(state: { readonly index: number; readonly routes: rea
 
 /** The thread list in the workspace's sidebar column. */
 export function WorkspaceThreadSidebar() {
-  const navigation = useNavigation();
+  const openEnvironments = useOpenEnvironments();
   const { layout, setPrimarySidebarSearchQuery, revealPrimarySidebar, openWorkspaceTab } =
     useAdaptiveWorkspaceLayout();
   const { panes, primarySidebarSearchQuery } = useWorkspacePaneState();
@@ -63,7 +63,7 @@ export function WorkspaceThreadSidebar() {
       onRequestVisibility={revealPrimarySidebar}
       selectedThreadKey={selectedThread}
       onOpenSettings={() => openWorkspaceTab("settings")}
-      onOpenEnvironmentSettings={() => openSettings(navigation, "SettingsEnvironments")}
+      onOpenEnvironmentSettings={openEnvironments}
       onNewThreadInProject={(folderProject: EnvironmentProject) => {
         const project = readNewThreadProject(folderProject);
         selectThreadRoute({

@@ -112,7 +112,7 @@ import {
   markFirstThreadRowsSubmitted,
   markLiveThreadShellSubmitted,
 } from "../../platform/startupTrace.ts";
-import type { DetailRoutes } from "../../routes.ts";
+import type { DetailRoutes, EnvironmentRoutes } from "../../routes.ts";
 import {
   beginNewChat,
   newChatDraftAtom,
@@ -636,7 +636,7 @@ function ChatsContent() {
   const m = useMessages();
   const horizontalInsets = useSafeArea("left", "right");
   const { height, width } = useScreenSize();
-  const stackNavigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const stackNavigation = useNavigation<StackNavigationProp<DetailRoutes & EnvironmentRoutes>>();
   const splitRole = useSplitRole();
   const splitExpanded = useIsSplitExpanded();
   const inSidebar = splitRole === "sidebar" && splitExpanded;
@@ -1662,8 +1662,11 @@ function ChatsContent() {
   const headerFilterGroups = Platform.OS === "android" && environmentCount > 0 ? chipGroups : [];
   const searchHistory = preferences.threadSearchHistory;
   const showSearchRecents = searchOpen && query === "" && searchHistory.length > 0;
+  // Pushed over this list so Back returns to it; a split's first detail page has no Back.
   const openEnvironments = () =>
-    openAppLink({ kind: "settings", screen: { name: "Environments" } });
+    splitExpanded
+      ? openAppLink({ kind: "settings", screen: { name: "Environments" } })
+      : stackNavigation.push("Environments", undefined);
   const openAddEnvironment = () =>
     openAppLink({ kind: "settings", screen: { name: "AddEnvironment" } });
   const emptyState = deriveHomeEmptyState(workspaceState, projects.length, m);
