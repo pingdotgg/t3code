@@ -112,6 +112,7 @@ import { ConnectDeviceApprovalCoordinator } from "./features/connection/ConnectD
 import { installSubscriptionUsageRefresh } from "./widgets/useSubscriptionUsage";
 import { GlobalVoiceInputControl } from "./features/voice-input/GlobalVoiceInputControl";
 import {
+  holdLaunchSplashForHomeRows,
   launchSplashHomeRowsPending,
   settleLaunchSplashHomeRows,
   splashCanHide,
@@ -140,7 +141,7 @@ import {
 import { pruneNewTaskFlowStates } from "./features/threads/new-task-flow-state";
 import { pruneNewTaskBranchCheckouts } from "./features/threads/NewTaskDraftRouteScreen";
 import { installAppUpdateChecks } from "./features/updates/app-updates";
-import { markLaunchSettled } from "./lib/launchSettled";
+import { markLaunchScreenCommitted, markLaunchSettled, whenLaunchIdle } from "./lib/launchSettled";
 import { perfProbe } from "./features/development/perf-probe-hooks";
 
 import "../global.css";
@@ -169,6 +170,17 @@ function getAppStateFromPath(path: string, options: Parameters<typeof getStateFr
   );
 }
 
+async function readInitialURL(): Promise<string | null> {
+  const url = await consumeInitialAppURL({
+    getInitialURL: () => Linking.getInitialURL(),
+    clearInitialURL: () => Linking.clearInitialURL(),
+    consumeNativeLaunchIntent: () => consumeAndroidLaunchIntent("url"),
+    cloudConfigured: hasCloudPublicConfig(),
+    isAndroid: Platform.OS === "android",
+  });
+  return url ?? (await launchWorkspaceURL());
+}
+
 const appLinking = {
   prefixes: [
     Linking.createURL("/"),
@@ -188,14 +200,10 @@ const appLinking = {
       return () => subscription.remove();
     },
   }),
-  getInitialURL: async () =>
-    (await consumeInitialAppURL({
-      getInitialURL: () => Linking.getInitialURL(),
-      clearInitialURL: () => Linking.clearInitialURL(),
-      consumeNativeLaunchIntent: () => consumeAndroidLaunchIntent("url"),
-      cloudConfigured: hasCloudPublicConfig(),
-      isAndroid: Platform.OS === "android",
-    })) ?? (await launchWorkspaceURL()),
+  getInitialURL: () => {
+    if (Platform.OS === "android" && Linking.getLinkingURL() === null) return null;
+    return readInitialURL();
+  },
   getActionFromState: (
     state: Parameters<typeof getActionFromState>[0],
     options: Parameters<typeof getActionFromState>[1],
@@ -242,8 +250,13 @@ function handleNavigationStateChange(state: NavigationState | undefined): void {
   pruneIncomingShareImports(state);
 }
 
+// Navigation reads the launch link before it mounts a screen. Without this hold the splash can go
+// away while there is no Home to hold it for its rows.
+const releaseSplashForNavigation = holdLaunchSplashForHomeRows();
+
 function handleNavigationReady(): void {
   handleNavigationStateChange(rootNavigationRef.getRootState());
+  releaseSplashForNavigation();
   flushRootNavigationQueue();
   if (Platform.OS === "android") {
     // Expo caches a tap even when the URL event arrives before navigation mounts.
@@ -266,38 +279,50 @@ function installForegroundReturns(): () => void {
   return () => subscription.remove();
 }
 
-const appServiceDisposers = [
+const appServiceDisposers: Array<() => void> = [
   installUiRuntimeMemoryWarningGc(),
   installForegroundReturns(),
-  subscribeComposerDraftModelReconciliation({
-    registry: appAtomRegistry,
-    threadShellAtom: environmentThreadShells.threadShellAtom,
-    threadRefsAtom: environmentThreadShells.threadRefsAtom,
-    shellStateAtom: environmentShell.stateAtom,
-    pendingThreadIdsAtom: threadEnvironment.pendingThreadIdsAtom,
-  }),
-  subscribeMovedThreadDrafts({
-    registry: appAtomRegistry,
-    draftKeysAtom: unsentComposerDraftKeysAtom,
-    threadShellAtom: environmentThreadShells.quietThreadShellAtom,
-    threadRefsAtom: environmentThreadShells.threadRefsAtom,
-    catalogValueAtom: environmentCatalog.catalogValueAtom,
-    move: (from, to) => moveComposerDraftContent(scopedThreadKey(from), scopedThreadKey(to)),
-  }),
   installAppearanceRuntime(),
   installAgentThreadRowLayout(),
-  installSubscriptionUsageRefresh(),
-  installPermissionUpdateNotice(),
-  installThreadOutboxDelivery(),
-  installIdleThreadPages(),
-  installComposerAttachmentUploads(),
-  startIncomingShareInbox(),
   installAgentNotificationNavigation(linkToAppPath),
   installAppShortcuts(linkToAppPath),
-  installAppUpdateChecks(),
-  installShowcaseCapture(rootPathnameFromState),
 ];
+
+// Nothing on the first screen reads these, so they start after its first frame.
+function installBackgroundServices(): void {
+  appServiceDisposers.push(
+    subscribeComposerDraftModelReconciliation({
+      registry: appAtomRegistry,
+      threadShellAtom: environmentThreadShells.threadShellAtom,
+      threadRefsAtom: environmentThreadShells.threadRefsAtom,
+      shellStateAtom: environmentShell.stateAtom,
+      pendingThreadIdsAtom: threadEnvironment.pendingThreadIdsAtom,
+    }),
+    subscribeMovedThreadDrafts({
+      registry: appAtomRegistry,
+      draftKeysAtom: unsentComposerDraftKeysAtom,
+      threadShellAtom: environmentThreadShells.quietThreadShellAtom,
+      threadRefsAtom: environmentThreadShells.threadRefsAtom,
+      catalogValueAtom: environmentCatalog.catalogValueAtom,
+      move: (from, to) => moveComposerDraftContent(scopedThreadKey(from), scopedThreadKey(to)),
+    }),
+    installSubscriptionUsageRefresh(),
+    installPermissionUpdateNotice(),
+    installThreadOutboxDelivery(),
+    installIdleThreadPages(),
+    installComposerAttachmentUploads(),
+    startIncomingShareInbox(),
+    installAppUpdateChecks(),
+    installShowcaseCapture(rootPathnameFromState),
+  );
+}
+
+let appServicesDisposed = false;
+void whenLaunchIdle().then(() => {
+  if (!appServicesDisposed) installBackgroundServices();
+});
 disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.hot, () => {
+  appServicesDisposed = true;
   for (const dispose of appServiceDisposers) dispose();
 });
 
@@ -307,12 +332,9 @@ const SPLASH_WAIT_MS = 1_500;
 // Bundled images decode in a few frames; Welcome must open before the splash hold ends.
 const WELCOME_PRELOAD_MS = 1_500;
 
-function ConnectLaunch() {
+function ConnectLaunchWhenEmpty() {
   const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
-  const empty = useAtomValue(environmentCatalog.catalogValueAtom, (catalog) =>
-    catalog.isReady ? catalog.entries.size === 0 : undefined,
-  );
-  const pending = !isSignedIn && (empty === undefined || (empty && !isLoaded));
+  const pending = !isSignedIn && !isLoaded;
   const decided = useRef(false);
   const { colorScheme } = useControlTheme();
 
@@ -320,7 +342,7 @@ function ConnectLaunch() {
   useLayoutEffect(() => {
     if (decided.current || pending) return;
     decided.current = true;
-    if (!empty || isSignedIn) return;
+    if (isSignedIn) return;
     whenRootNavigationReady(() => {
       // A notification or link already chose its own destination.
       const routes = rootNavigationRef.getRootState()?.routes;
@@ -337,9 +359,44 @@ function ConnectLaunch() {
         }
       });
     });
-  }, [colorScheme, pending, empty, isSignedIn]);
+  }, [colorScheme, pending, isSignedIn]);
 
   return <SplashScreenCoordinator welcomePending={pending} />;
+}
+
+function ConnectLaunch() {
+  const empty = useAtomValue(environmentCatalog.catalogValueAtom, (catalog) =>
+    catalog.isReady ? catalog.entries.size === 0 : undefined,
+  );
+  // Warm launches with saved environments never route to Welcome and can defer loading Clerk.
+  if (empty === true) {
+    return (
+      <CloudAuthProvider updateRequiredViewEnabled={false}>
+        <ConnectLaunchWhenEmpty />
+      </CloudAuthProvider>
+    );
+  }
+  return <SplashScreenCoordinator welcomePending={empty === undefined} />;
+}
+
+function DeferredWelcomeAfterSignOut() {
+  const [settled, setSettled] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- defer ClerkProvider and sign-out watcher until after first paint
+  useEffect(() => {
+    let cancelled = false;
+    void whenLaunchIdle().then(() => {
+      if (!cancelled) setSettled(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  if (!settled) return null;
+  return (
+    <CloudAuthProvider>
+      <WelcomeAfterSignOut />
+    </CloudAuthProvider>
+  );
 }
 
 function SplashScreenCoordinator({
@@ -377,6 +434,7 @@ function SplashScreenCoordinator({
     settleLaunchSplashHomeRows();
     void SplashScreen.hide();
     markLaunchSplashHidden();
+    markLaunchScreenCommitted();
     // hide() lets the first frame draw. Give it a chance to paint before deferred startup work.
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
@@ -405,13 +463,11 @@ function QuickActionsLanguage() {
 export default function App() {
   return (
     <RegistryContext.Provider value={appAtomRegistry}>
-      <CloudAuthProvider>
-        <AppearancePreferencesProvider>
-          <I18nProvider>
-            <AppContent />
-          </I18nProvider>
-        </AppearancePreferencesProvider>
-      </CloudAuthProvider>
+      <AppearancePreferencesProvider>
+        <I18nProvider>
+          <AppContent />
+        </I18nProvider>
+      </AppearancePreferencesProvider>
     </RegistryContext.Provider>
   );
 }
@@ -460,7 +516,7 @@ function AppContent() {
               </NativeLayoutMetricsProvider>
             </GlobalVoiceInputControl>
             <OverlayPortalHost />
-            {hasCloudPublicConfig() ? <WelcomeAfterSignOut /> : null}
+            {hasCloudPublicConfig() ? <DeferredWelcomeAfterSignOut /> : null}
           </SafeAreaProvider>
         </KeyboardProvider>
       </GestureHandlerRootView>

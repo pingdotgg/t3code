@@ -8,6 +8,7 @@ import { Atom } from "effect/reactivity";
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import { AccountView } from "../cloud/AccountView";
+import { CloudAuthProvider } from "../cloud/CloudAuthProvider";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
 
 // iOS shows the account in a sheet of its own: the iPhone Duo's side rail never takes the bars
@@ -55,7 +56,9 @@ export function AccountSheetHost() {
       onNativeDismiss={onDismiss}
     >
       <View collapsable={false} className="absolute inset-0">
-        <AccountView onClose={closeAccount} />
+        <CloudAuthProvider updateRequiredViewEnabled={false}>
+          <AccountView onClose={closeAccount} />
+        </CloudAuthProvider>
       </View>
     </FormSheet>
   );

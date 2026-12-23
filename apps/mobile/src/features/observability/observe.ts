@@ -1,6 +1,8 @@
 import Constants from "expo-constants";
 import { Observe } from "expo-observe";
 
+import { whenLaunchIdle } from "../../lib/launchSettled";
+
 // Importing expo-observe installs its global JS error handler; reports leave only through the relay.
 const relayUrl: unknown = Constants.expoConfig?.extra?.relay?.url;
 const appVariant: unknown = Constants.expoConfig?.extra?.appVariant;
@@ -44,10 +46,11 @@ if (!crashReportingAvailable) {
   void setCrashReportsEnabled(false);
 } else {
   // Observe keeps its last configuration across launches; configuring it off while the setting
-  // loads would drop the last session's native crash. Imported lazily so the persistence graph
-  // never runs ahead of the imports `index.ts` orders first.
+  // loads would drop the last session's native crash. Preferences load after the first frame, so
+  // the persistence graph does not delay it or run ahead of the imports `index.ts` orders first.
   const changedSinceLoad = () => latestConfiguration !== 0;
-  void import("../../persistence/imperative")
+  void whenLaunchIdle()
+    .then(() => import("../../persistence/imperative"))
     .then(({ loadPreferences }) => loadPreferences())
     .then(
       (preferences) =>

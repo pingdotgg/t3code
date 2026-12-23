@@ -5,6 +5,7 @@ import {
 import * as Effect from "effect/Effect";
 
 import { writeFileAtomically } from "../lib/atomic-file";
+import { whenLaunchWorkMayRun } from "../lib/launchSettled";
 
 async function outboxFile() {
   const { File, Paths } = await import("expo-file-system");
@@ -15,7 +16,8 @@ async function outboxFile() {
 // on each shell status change (several per resume) skips the disk.
 let stored: string | null | undefined;
 // An interrupted update's promise keeps running, so updates queue here rather than on the fiber.
-let settled: Promise<void> = Promise.resolve();
+// The first read loads the file system module, which the first frame does not need.
+let settled: Promise<void> = whenLaunchWorkMayRun();
 
 /** A file outside the client cache, so clearing cached data keeps unsynced settles and snoozes. */
 export const mobileThreadTriageOutboxStore = makeThreadTriageOutboxStore((next) =>

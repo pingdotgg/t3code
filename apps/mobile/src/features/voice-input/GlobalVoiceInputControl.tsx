@@ -9,6 +9,7 @@ import { FullWindowOverlay } from "react-native-screens";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
+import { useLaunchSettled } from "../../lib/launchSettled";
 import { CompactVoiceWaveform, ComposerDictationError } from "./ComposerDictationControl";
 import { useGlobalVoiceInput } from "./VoiceInputProvider";
 import { resolveVoiceComposerPresentation } from "./voiceInputPresentation";
@@ -18,17 +19,22 @@ const ERROR_MAX_WIDTH = 280;
 const IOS_BOTTOM_CHROME_CLEARANCE = 64;
 const ENTERING = FadeIn.duration(180).reduceMotion(ReduceMotion.System);
 
-export function GlobalVoiceInputControl(props: { readonly children: ReactNode }) {
+function GlobalVoiceInputOverlay() {
   const voice = useGlobalVoiceInput();
   const resolveMessage = useMessages();
   const visible =
     resolveVoiceComposerPresentation(voice.state, resolveMessage).statusLabel !== null &&
     !voice.ownerFocused;
   const pill = visible ? <EdgeDictationPill /> : null;
+  return pill && Platform.OS === "ios" ? <FullWindowOverlay>{pill}</FullWindowOverlay> : pill;
+}
+
+export function GlobalVoiceInputControl(props: { readonly children: ReactNode }) {
+  const launchSettled = useLaunchSettled();
   return (
     <>
       <View className="flex-1">{props.children}</View>
-      {pill && Platform.OS === "ios" ? <FullWindowOverlay>{pill}</FullWindowOverlay> : pill}
+      {launchSettled ? <GlobalVoiceInputOverlay /> : null}
     </>
   );
 }

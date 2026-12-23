@@ -5,6 +5,7 @@ import type { NavigationState } from "@react-navigation/native";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
+import { whenLaunchIdle } from "../../lib/launchSettled";
 import { whenRootNavigationReady } from "../../lib/rootNavigation";
 import { consumeAndroidLaunchIntent } from "../../native/androidLaunchIntent";
 import { environmentCatalog } from "../../connection/catalog";
@@ -75,7 +76,15 @@ export function createRecentThreadShortcuts(dependencies: RecentThreadShortcutsD
   const loaded = dependencies.load().then(
     (threads) => {
       persistable = true;
-      commit(withActive(threads.filter(isSaved)));
+      const next = withActive(threads.filter(isSaved));
+      if (
+        next.length === threads.length &&
+        next.every((thread, index) => thread === threads[index])
+      ) {
+        recents = threads;
+        return;
+      }
+      commit(next);
     },
     (error: unknown) => {
       console.warn("[app-shortcuts] failed to load recent threads", error);
@@ -185,29 +194,38 @@ export function installAppShortcuts(navigate: (href: string) => void): () => voi
     };
   }
 
-  const recents = createRecentThreadShortcuts({
-    load: loadRecentThreadShortcuts,
-    save: saveRecentThreadShortcuts,
-    publish: async (list) => QuickActions.setItems(buildShortcutActions(list, await getMessages())),
+  let recents: ReturnType<typeof createRecentThreadShortcuts> | null = null;
+  let unsubscribe: (() => void) | null = null;
+  let unsubscribeCatalog: (() => void) | null = null;
+  // Cold-start shortcut launch handling runs eagerly above; recent-thread publishing waits
+  // until the app is idle after launch so it does not compete for SQLite or main-thread binder work.
+  void whenLaunchIdle().then(() => {
+    if (disposed) return;
+    recents = createRecentThreadShortcuts({
+      load: loadRecentThreadShortcuts,
+      save: saveRecentThreadShortcuts,
+      publish: async (list) =>
+        QuickActions.setItems(buildShortcutActions(list, await getMessages())),
+    });
+    installedRecents = recents;
+    unsubscribe = appAtomRegistry.subscribe(
+      activeThreadShortcutAtom,
+      (active) => recents?.recordActiveThread(active),
+      { immediate: true },
+    );
+    unsubscribeCatalog = appAtomRegistry.subscribe(
+      environmentCatalog.catalogValueAtom,
+      (catalog) => {
+        if (catalog.isReady) recents?.retainEnvironments(new Set(catalog.entries.keys()));
+      },
+      { immediate: true },
+    );
   });
-  installedRecents = recents;
-  const unsubscribe = appAtomRegistry.subscribe(
-    activeThreadShortcutAtom,
-    (active) => recents.recordActiveThread(active),
-    { immediate: true },
-  );
-  const unsubscribeCatalog = appAtomRegistry.subscribe(
-    environmentCatalog.catalogValueAtom,
-    (catalog) => {
-      if (catalog.isReady) recents.retainEnvironments(new Set(catalog.entries.keys()));
-    },
-    { immediate: true },
-  );
   return () => {
     disposed = true;
-    if (installedRecents === recents) installedRecents = null;
+    if (recents !== null && installedRecents === recents) installedRecents = null;
     subscription.remove();
-    unsubscribe();
-    unsubscribeCatalog();
+    unsubscribe?.();
+    unsubscribeCatalog?.();
   };
 }

@@ -3,6 +3,8 @@ import * as Layer from "effect/Layer";
 import * as Socket from "effect/socket/Socket";
 import { requireOptionalNativeModule } from "expo";
 
+import { holdMessagesDuringLaunch } from "./launchWebSocket";
+
 type EventType = "open" | "message" | "error" | "close";
 
 interface NativeEvents {
@@ -191,12 +193,14 @@ function layerFromModule(native: NativeModule): Layer.Layer<Socket.WebSocketCons
       ),
       (sockets) => (url, options) => {
         if (options === undefined || typeof options === "string" || Array.isArray(options)) {
-          return new Connection(sockets, url, options);
+          return holdMessagesDuringLaunch(new Connection(sockets, url, options));
         }
         if (options.headers !== undefined && native.supportsHeaders !== true) {
           throw new TypeError("Handshake headers need a newer build of the native WebSocket");
         }
-        return new Connection(sockets, url, options.protocols, options.headers);
+        return holdMessagesDuringLaunch(
+          new Connection(sockets, url, options.protocols, options.headers),
+        );
       },
     ),
   );

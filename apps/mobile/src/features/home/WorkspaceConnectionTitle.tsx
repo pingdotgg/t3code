@@ -9,6 +9,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { cn } from "../../lib/cn";
 import { useDeadlinePassed } from "../../lib/clock";
+import { useLaunchSettled } from "../../lib/launchSettled";
 import { syncingThreadsEnvironmentIdsAtom } from "../../state/threads";
 import { useWorkspaceState } from "../../state/workspace";
 import {
@@ -38,7 +39,9 @@ export function WorkspaceConnectionStatusProvider(props: { readonly children: Re
   // The syncing set is already delayed, so it shows without the delay below.
   const syncingRows = useAtomValue(syncingThreadsEnvironmentIdsAtom).size > 0;
   const presentation = workspaceConnectionStatusPresentation(state, m, syncingRows);
-  const hasStatus = presentation !== null;
+  // Connections open late in the launch on purpose, so launch time does not count as a slow connect.
+  const launchSettled = useLaunchSettled();
+  const hasStatus = launchSettled && presentation !== null;
   // When the current status run began; a gap in the status restarts the delay.
   const [statusSince, setStatusSince] = useState(() => (hasStatus ? Date.now() : null));
   if (hasStatus !== (statusSince !== null)) {

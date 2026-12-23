@@ -29,6 +29,7 @@ vi.mock("../lib/atomic-file", () => ({
   },
 }));
 
+import { markLaunchSettled } from "../lib/launchSettled";
 import { mobileThreadTriageOutboxStore } from "./thread-triage-outbox-storage";
 
 const entry = (id: string) => ({
@@ -42,6 +43,7 @@ const entry = (id: string) => ({
 
 it.effect("reads the file once and then serves reads and writes from memory", () =>
   Effect.gen(function* () {
+    markLaunchSettled();
     disk.text = JSON.stringify({
       entries: [{ ...entry("a"), queuedAt: "2026-12-01T12:00:00.000Z" }],
     });

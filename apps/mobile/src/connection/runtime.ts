@@ -1,6 +1,7 @@
 import * as ClientState from "@t3tools/client-runtime/state/client-state";
 import { Connection } from "@t3tools/client-runtime/connection";
 import { ClientCapabilities } from "@t3tools/client-runtime/platform";
+import { RpcClientSetupGate } from "@t3tools/client-runtime/rpc";
 import { ShellSnapshotLoader } from "@t3tools/client-runtime/state/shell";
 import { PullRequestDiffLoader } from "@t3tools/client-runtime/state/pull-requests";
 import {
@@ -8,11 +9,13 @@ import {
   ThreadHistoryController,
 } from "@t3tools/client-runtime/state/threads";
 import { Platform } from "react-native";
+import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Atom } from "effect/reactivity";
 
 import type { FoundationHotModule } from "../lib/foundation-fast-refresh";
 import { hotSwappableAtomRuntime } from "../lib/hot-swappable-atom-runtime";
+import { isLaunchSettled, whenLaunchScreenCommitted } from "../lib/launchSettled";
 import * as Runtime from "../lib/runtime";
 import { supportsHeaders as webSocketSupportsHeaders } from "../native/nativeWebSocket";
 import { appAtomRegistry } from "../state/atom-registry";
@@ -73,6 +76,12 @@ const layerProvidedClientConnection = layerClientState.pipe(
       Runtime.layer,
       layerProvidedConnectionPlatform,
       BackgroundActivity.layerObserver,
+      Layer.succeed(
+        RpcClientSetupGate,
+        Effect.suspend(() =>
+          isLaunchSettled() ? Effect.void : Effect.promise(whenLaunchScreenCommitted),
+        ),
+      ),
     ),
   ),
 );

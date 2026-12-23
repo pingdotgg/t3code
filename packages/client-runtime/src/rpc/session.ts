@@ -355,6 +355,16 @@ function serverConfigReplayEvents(
 }
 
 const isSocketErrorReason = Schema.is(Socket.SocketErrorReason);
+
+/**
+ * Optional gate awaited after the WebSocket handshake has started and before the RPC client is
+ * built. Mobile waits for the first screen, which shows saved rows and does not need the client.
+ */
+export class RpcClientSetupGate extends Context.Reference<Effect.Effect<void>>(
+  "@t3tools/client-runtime/rpc/session/RpcClientSetupGate",
+  { defaultValue: () => Effect.void },
+) {}
+
 const PING_TIMEOUT_DURATION = Duration.fromInputUnsafe(PING_TIMEOUT);
 const PING_TIMEOUT_SECONDS = Duration.toSeconds(PING_TIMEOUT);
 
@@ -403,6 +413,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
   options: RpcSessionOptions = {},
 ) {
   const webSocketConstructor = yield* Socket.WebSocketConstructor;
+  const setupGate = yield* RpcClientSetupGate;
   const keybindingsOverridesOnly =
     options.omitKeybindings !== true && options.keybindingsOverridesOnly === true;
   const serverConfigInputFor = (target: ConnectionTarget): ServerConfigSubscriptionInput => {
@@ -460,7 +471,6 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
 
   const connect = Effect.fnUntraced(function* (connection: PreparedConnection) {
     const serverConfigInput = serverConfigInputFor(connection.target);
-    const sessionWireSubscriptionInput = normalizedSubscriptionInput(serverConfigInput);
     const via = connection.target._tag === "RelayConnectionTarget" ? "relay" : "direct";
     yield* Effect.annotateCurrentSpan({
       "connection.environment.id": connection.environmentId,
@@ -642,6 +652,8 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       Effect.ignore,
       Effect.forkScoped,
     );
+    yield* setupGate.pipe(Effect.raceFirst(Deferred.await(disconnected)));
+    const sessionWireSubscriptionInput = normalizedSubscriptionInput(serverConfigInput);
     const protocolClient = yield* makeWsRpcProtocolClient.pipe(Effect.provide(protocolContext));
     const initialConfigDeferred = yield* Deferred.make<ServerConfig>();
     const serverConfigExit = yield* Deferred.make<

@@ -11,12 +11,13 @@ import {
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
 } from "@t3tools/client-runtime/state/threads";
-import { createSteadyShellAtoms } from "@t3tools/client-runtime/state/shell";
+import { createSteadyShellAtoms, SYNCING_SHOW_DELAY_MS } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { whenLaunchWorkMayRun } from "../lib/launchSettled";
 import { scopedThreadKey } from "../lib/scopedEntities";
 import { appAtomRegistry } from "./atom-registry";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -94,10 +95,33 @@ const steadyShells = createSteadyShellAtoms({
  * environments that miss it, not once per environment. Requests and removals do not wait.
  */
 export const steadyShellsHoldingAtom = steadyShells.holdingAtom;
+const NO_ENVIRONMENT_IDS: ReadonlySet<EnvironmentId> = new Set();
+// Live rows wait for the first frame, so the delay before cached rows show as stale starts there too.
+const launchRowsMayShowStaleAtom = Atom.make((get) => {
+  let active = true;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  void whenLaunchWorkMayRun().then(() => {
+    if (active) timer = setTimeout(() => get.setSelf(true), SYNCING_SHOW_DELAY_MS);
+  });
+  get.addFinalizer(() => {
+    active = false;
+    clearTimeout(timer);
+  });
+  return false;
+}).pipe(Atom.keepAlive);
+
 /** Environments whose listed rows may be out of date, after a short delay; see client-runtime. */
-export const staleThreadRowEnvironmentIdsAtom = steadyShells.staleRowEnvironmentIdsAtom;
+export const staleThreadRowEnvironmentIdsAtom = Atom.make((get) =>
+  get(launchRowsMayShowStaleAtom)
+    ? get(steadyShells.staleRowEnvironmentIdsAtom)
+    : NO_ENVIRONMENT_IDS,
+);
 /** The same, for hosts checking in rather than retrying: the header's syncing status. */
-export const syncingThreadsEnvironmentIdsAtom = steadyShells.syncingEnvironmentIdsAtom;
+export const syncingThreadsEnvironmentIdsAtom = Atom.make((get) =>
+  get(launchRowsMayShowStaleAtom)
+    ? get(steadyShells.syncingEnvironmentIdsAtom)
+    : NO_ENVIRONMENT_IDS,
+);
 /** The environment's socket has not answered since the app came back. */
 export const unconfirmedEnvironmentAtom = steadyShells.unconfirmedAtom;
 

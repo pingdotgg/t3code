@@ -37,7 +37,7 @@ import {
 } from "./voiceDestination";
 import { subscribeAppActive } from "../../lib/appState";
 import { makePermissionStatusAtom } from "../../lib/permissionStatusAtom";
-import { whenLaunchSettled } from "../../lib/launchSettled";
+import { whenLaunchIdle } from "../../lib/launchSettled";
 import {
   acquireAudioSession,
   activateAudioSession,
@@ -68,7 +68,7 @@ export const deviceMicrophoneOrder = (saved?: ReadonlyArray<MicrophoneEntry>) =>
 
 /**
  * "checking" until the first availability probe settles; re-probed on foreground. The Android
- * probe binds Google's speech service, so it waits until the launch splash is gone.
+ * probe binds Google's speech service, so it waits until the app is idle after launch.
  */
 export const localVoiceTranscriberAtom = makePermissionStatusAtom<
   VoiceTranscriber | null | "checking"
@@ -76,7 +76,7 @@ export const localVoiceTranscriberAtom = makePermissionStatusAtom<
   label: "mobile:voice-input:transcriber",
   initial: "checking",
   read: async () => {
-    if (Platform.OS === "android") await whenLaunchSettled();
+    if (Platform.OS === "android") await whenLaunchIdle();
     return getLocalVoiceTranscriber().catch(() => null);
   },
 }).pipe(Atom.keepAlive);
