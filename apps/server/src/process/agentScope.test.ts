@@ -7,7 +7,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -105,12 +104,7 @@ const withFakeSystemd = <A, E>(
           );
         }).pipe(
           Effect.tap(() => Deferred.succeed(firstCall, undefined)),
-          // Once the clock has stopped at its minute, nothing would wake a later sleep.
-          Effect.tap(() =>
-            Effect.flatMap(Clock.currentTimeMillis, (now) =>
-              slow && now < 60_000 ? Effect.sleep("1 second") : Effect.void,
-            ),
-          ),
+          Effect.tap(() => (slow ? Effect.sleep("1 second") : Effect.void)),
           Effect.tap(() => Effect.sync(() => completed.push(args))),
         ),
     });
@@ -558,8 +552,7 @@ describe("AgentScope service", () => {
 
           expect(yield* Fiber.join(reading)).toBe(3);
           expect(unitOf(yield* Fiber.join(launching))).toMatch(/^t3code-t-/);
-          // Setup's three calls, then the launch's own scope check.
-          expect(setupOf(calls)).toHaveLength(4);
+          expect(setupOf(calls)).toHaveLength(3);
         }),
       { slow: true },
     ),

@@ -168,14 +168,53 @@ export const RAISE_OOM_SCORE_LINE = `{ echo ${AGENT_OOM_SCORE_ADJ} >/proc/self/o
 
 const LAUNCH_SCRIPT = [RAISE_OOM_SCORE_LINE, 'exec "$@"'].join("\n");
 
-// systemd-run needs XDG_RUNTIME_DIR to reach this user's manager.
+const CANNOT_JOIN = 75;
+
+// systemd-run needs XDG_RUNTIME_DIR to reach this user's manager. It runs as a child because
+// systemd can refuse a scope at any launch: the agent then starts without one. If the shell
+// cannot be moved into the scope, it execs systemd-run itself once that scope has unloaded.
+// The arguments are `<systemd-run ...> -- <join script ...> -- <agent ...>`.
 const SCOPED_LAUNCH_SCRIPT = [
   RAISE_OOM_SCORE_LINE,
   ': "${XDG_RUNTIME_DIR:=$1}"',
   "export XDG_RUNTIME_DIR",
-  "shift",
+  "unit=$2 tries=0",
+  "shift 2",
+  'T3_AGENT_PID=$$ "$@"',
+  `if [ $? = ${CANNOT_JOIN} ]; then`,
+  '  while [ -e "$XDG_RUNTIME_DIR/systemd/transient/$unit" ] && [ $tries -lt 20 ]; do',
+  "    sleep 0.1; tries=$((tries + 1))",
+  "  done",
+  '  [ $tries = 20 ] || { export T3_AGENT_PID=$$; exec "$@"; }',
+  "fi",
+  'while [ "$1" != -- ]; do shift; done; shift',
+  'while [ "$1" != -- ]; do shift; done; shift',
   'exec "$@"',
 ].join("\n");
+
+// System directories come first so a hung mount in the inherited PATH cannot stall the launch.
+const SYSTEM_PATH = "PATH=/usr/bin:/bin${PATH:+:$PATH}";
+
+// Runs inside the new scope and moves the launching shell into it. The kernel refuses that
+// write when the server is in a login session, whose cgroup root owns; systemd then does it.
+const joinScopeScript = (holdOpen: boolean) =>
+  [
+    'if [ "$T3_AGENT_PID" != $$ ]; then',
+    "  while IFS= read -r line; do",
+    "    case $line in 0::*) cgroup=${line#0::} ;; esac",
+    "  done </proc/self/cgroup",
+    '  { echo "$T3_AGENT_PID" >"/sys/fs/cgroup$cgroup/cgroup.procs"; } 2>/dev/null ||',
+    `    ${SYSTEM_PATH} busctl --address="unix:path=$XDG_RUNTIME_DIR/bus" --quiet call \\`,
+    "      org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager \\",
+    '      AttachProcessesToUnit ssau "$1" "" 1 "$T3_AGENT_PID" </dev/null >/dev/null 2>&1 ||',
+    `    exit ${CANNOT_JOIN}`,
+    "fi",
+    ...(holdOpen ? [`${SYSTEM_PATH} setsid sleep 2147483647 </dev/null >/dev/null 2>&1 &`] : []),
+    '[ "$T3_AGENT_PID" = $$ ] || exit 0',
+    "unset T3_AGENT_PID",
+    "shift 2",
+    'exec "$@"',
+  ].join("\n");
 
 export interface AgentSystemdScope {
   readonly systemdRun: string;
@@ -183,6 +222,8 @@ export interface AgentSystemdScope {
   readonly unit: string;
   readonly runtimeDir: string;
   readonly options: ReadonlyArray<string>;
+  /** Leaves a sleeper in the scope, so it stays loaded after the agent exits. */
+  readonly holdOpen: boolean;
 }
 
 const DEFAULT_SHELL = "/bin/sh";
@@ -197,7 +238,7 @@ export function agentScopeLauncherScript(launch: AgentScopeCommand): string {
   return `#!${interpreter}\nexec ${command} "$@"\n`;
 }
 
-/** Exec at every step preserves the agent PID, stdio, and signals; systemd-run places it and descendants in the scope. */
+/** The shell joins the scope, then execs the agent, which preserves the agent PID, stdio, and signals. */
 export function agentScopeCommand(input: {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
@@ -215,6 +256,7 @@ export function agentScopeCommand(input: {
       SCOPED_LAUNCH_SCRIPT,
       "t3-agent",
       scope.runtimeDir,
+      scope.unit,
       scope.systemdRun,
       "--user",
       "--scope",
@@ -224,6 +266,12 @@ export function agentScopeCommand(input: {
       `--slice=${scope.slice}`,
       `--unit=${scope.unit}`,
       ...scope.options,
+      "--",
+      shell,
+      "-c",
+      joinScopeScript(scope.holdOpen),
+      "t3-agent",
+      scope.unit,
       "--",
       command,
       ...args,
