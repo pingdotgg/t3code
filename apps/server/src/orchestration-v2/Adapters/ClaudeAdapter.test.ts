@@ -4729,16 +4729,15 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
   it.effect("keeps background shell work when the repository's GitHub token is renewed", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness();
-      yield* h.startTurn("Request 1", {
-        runtimePolicy: { environment: { GH_TOKEN: Redacted.make("first-token") } },
+      const withToken = (token: string, label?: string) => ({
+        runtimePolicy: { environment: { GH_TOKEN: Redacted.make(token, { label }) } },
       });
+      yield* h.startTurn("Request 1", withToken("first-token", "github.com/work"));
       const originalOpts = h.claude.latestOptions();
       yield* h.claude.emitAndWait(wakeTaskStarted);
       yield* h.finishTurn();
 
-      yield* h.startTurn("Request 2", {
-        runtimePolicy: { environment: { GH_TOKEN: Redacted.make("renewed-token") } },
-      });
+      yield* h.startTurn("Request 2", withToken("renewed-token", "github.com/work"));
       yield* h.finishTurn("Understood.");
       assert.deepEqual(
         h.publishedRoster().map((t) => t.taskId),
@@ -4747,18 +4746,16 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       assert.strictEqual(h.claude.latestOptions(), originalOpts);
       assert.lengthOf(h.claude.offers(), 2);
 
-      // Another login must not run as the old one.
-      const switched = yield* h
-        .startTurn("Request 3", {
-          runtimePolicy: {
-            environment: { GH_TOKEN: Redacted.make("other-token", { label: "github.com/other" }) },
-          },
-        })
-        .pipe(Effect.flip);
-      assert.instanceOf(
-        switched.cause,
-        ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError,
-      );
+      // Another login, or a token whose login is unknown, must not run as the old one.
+      for (const label of ["github.com/other", undefined]) {
+        const switched = yield* h
+          .startTurn("Request 3", withToken("other-token", label))
+          .pipe(Effect.flip);
+        assert.instanceOf(
+          switched.cause,
+          ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError,
+        );
+      }
       assert.lengthOf(h.claude.offers(), 2);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
