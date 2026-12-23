@@ -991,6 +991,7 @@ it("keeps unchanged history rows out of structural updates during a turn", () =>
     checkpointCaptured(1),
     streamDelta(target, "Hello"),
     { ...streamDelta(target, "Hello"), payload: { ...target, text: "Hello", streaming: false } },
+    streamDelta(longThreadItem(101), "Next"),
   ];
   for (const event of updates) {
     projection = applyOrchestrationV2ProjectionEvent(projection, event)!;
@@ -1007,7 +1008,7 @@ it("keeps unchanged history rows out of structural updates during a turn", () =>
   const rows = registry.get(details.quietVisibleTurnItemsAtom(ref));
   expect(rows).not.toBe(quiet);
   expect(rows[0]?.item).toMatchObject({ questionAnswer: { answers: { q: "yes" } } });
-  expect(rows.at(-1)?.item).toMatchObject({ id: target.id, streaming: false });
+  expect(rows.at(-2)?.item).toMatchObject({ id: target.id, streaming: false });
   registry.dispose();
 });
 
