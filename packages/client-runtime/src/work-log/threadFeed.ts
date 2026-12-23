@@ -18,7 +18,6 @@ import {
   createSubagentWakeMatcher,
   waitingOnSubagentsLabel,
 } from "../state/subagentRuntime.ts";
-import { recordUserWait, resolveLiveWork, workedMs, type UserWaitsByRun } from "../userWait.ts";
 import { extractToolActivityPresentation } from "./toolPresentation.ts";
 import { getQuestionAnswerHistory, getQuestionTextPreview } from "./userInput.ts";
 import {
@@ -53,6 +52,12 @@ import {
   workEntryHiddenByToolCallVisibility,
 } from "./presentation.ts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
+import {
+  recordUserWait,
+  runWaitsOnUser,
+  workedMs,
+  type UserWaitsByRun,
+} from "@t3tools/shared/userWait";
 import {
   resolveT3McpToolDefinition,
   type T3McpToolLogo,
@@ -455,6 +460,27 @@ const runFoldRowsCache = new WeakMap<
   Extract<ThreadFeedEntry, { readonly type: "run-fold" }>
 >();
 let cachedThinkingRow: Extract<ThreadFeedEntry, { readonly type: "thinking" }> | null = null;
+
+const NO_REQUESTS: ReadonlyArray<OrchestrationV2TurnItem> = [];
+const activityGroupRequestsCache = new WeakMap<
+  ThreadFeedActivityGroup,
+  ReadonlyArray<OrchestrationV2TurnItem>
+>();
+
+/** The group's questions and approvals, read once per group: most groups have none. */
+function activityGroupRequests(
+  group: ThreadFeedActivityGroup,
+): ReadonlyArray<OrchestrationV2TurnItem> {
+  let requests = activityGroupRequestsCache.get(group);
+  if (requests === undefined) {
+    const found = group.activities.flatMap(({ projectedItem: { item } }) =>
+      item.type === "approval_request" || item.type === "user_input_request" ? [item] : [],
+    );
+    requests = found.length === 0 ? NO_REQUESTS : found;
+    activityGroupRequestsCache.set(group, requests);
+  }
+  return requests;
+}
 
 export function isContextCompactionActivityGroup(entry: ThreadFeedActivityGroup): boolean {
   return (
@@ -2524,8 +2550,7 @@ export function deriveThreadFeedPresentation(
   const userWaits: Parameters<typeof recordUserWait>[0] = new Map();
   for (const entry of feed) {
     if (entry.type === "activity-group") {
-      for (const activity of entry.activities)
-        recordUserWait(userWaits, activity.projectedItem.item);
+      for (const item of activityGroupRequests(entry)) recordUserWait(userWaits, item);
     }
     if (
       entry.type === "message" &&
@@ -2567,14 +2592,14 @@ export function deriveThreadFeedPresentation(
       : undefined;
   const liveRunId =
     activeRunId ?? (runlessPrompt ? RunId.make(`runless:${runlessPrompt.id}`) : null);
-  const liveWork = resolveLiveWork(activeWorkStartedAt, activeRunId, userWaits);
+  const waitingOnUser = runWaitsOnUser(userWaits, activeRunId);
   let liveFold =
     !zen &&
     isWorking &&
-    liveWork.startedAt !== null &&
+    activeWorkStartedAt !== null &&
     liveRunId !== null &&
     !compactionCommandRunIds.has(liveRunId)
-      ? liveRunFoldRow(liveRunId, liveWork.startedAt, liveWork.waitingOnUser, resolve)
+      ? liveRunFoldRow(liveRunId, activeWorkStartedAt, waitingOnUser, resolve)
       : null;
   const agentsByRun = new Map<RunId, ReturnType<typeof mobileAgentRows>>();
   const agentRunByEntry = new Map<string, RunId>();
@@ -2786,7 +2811,7 @@ export function deriveThreadFeedPresentation(
     latestRun?.turnEnded !== true &&
     !replyIsStreaming &&
     // The live fold already says the run waits on the user, and nothing is thinking then.
-    !(liveWork.waitingOnUser && liveFold !== null) &&
+    !(waitingOnUser && liveFold !== null) &&
     (activeRunId === null || !compactionCommandRunIds.has(activeRunId)) &&
     !result.some(
       (row) =>
@@ -2815,7 +2840,7 @@ export function deriveThreadFeedPresentation(
         thinkingRow(
           activeWorkStartedAt,
           activeRunId,
-          liveWork.waitingOnUser
+          waitingOnUser
             ? resolve(WAITING_ON_USER_LABEL)
             : waitingOn > 0
               ? waitingOnSubagentsLabel(waitingOn, resolve)
@@ -2823,7 +2848,7 @@ export function deriveThreadFeedPresentation(
           waitingOn > 0,
           providerStartingLabel,
           latestRun?.providerStarting?.driver,
-          liveWork.waitingOnUser ? undefined : zenPreview?.streamingSource,
+          waitingOnUser ? undefined : zenPreview?.streamingSource,
         ),
       );
     }

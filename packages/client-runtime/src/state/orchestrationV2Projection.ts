@@ -24,6 +24,7 @@ import {
   isOrchestrationV2TurnItemVisible,
   withPreviousProviderTurnUsage,
 } from "@t3tools/shared/orchestrationV2Timeline";
+import { endsUserWait, keepLaterWorkStart, settleUserWait } from "@t3tools/shared/userWait";
 
 export type ApplyOrchestrationV2ProjectionEventOptions = {
   readonly partialTimeline?: boolean;
@@ -484,10 +485,12 @@ export function applyOrchestrationV2ProjectionEvent(
       // Lifecycle updates carry the run as it was when the turn started. What the run returned
       // is written by its own event, and an update without it must not take it away.
       const known = findEntity(base.runs, event.payload.id);
-      const run =
+      const run = keepLaterWorkStart(
+        known,
         event.payload.output === undefined && known?.output !== undefined
           ? { ...event.payload, output: known.output }
-          : event.payload;
+          : event.payload,
+      );
       const next = { ...base, runs: upsertEntity(base.runs, run) };
       const leftQueue = known?.status === "queued" && run.status !== "queued";
       return {
@@ -595,7 +598,17 @@ export function applyOrchestrationV2ProjectionEvent(
         itemIndex === -1
           ? appendById(projection.turnItems, payload)
           : replaceById(projection.turnItems, itemIndex, payload);
-      const next = { ...base, turnItems };
+      const next = {
+        ...base,
+        turnItems,
+        ...(endsUserWait(payload)
+          ? {
+              runs: base.runs.map((run) =>
+                run.id === payload.runId ? settleUserWait(run, projection.turnItems, payload) : run,
+              ),
+            }
+          : {}),
+      };
       // Only interrupt requests can change another item's visibility. Streaming
       // text/tool updates must not recheck every row against every run.
       const visible =

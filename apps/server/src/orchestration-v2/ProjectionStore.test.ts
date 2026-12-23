@@ -8899,6 +8899,86 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 
+  it.effect("leaves an answered approval's wait out of the thread row's working time", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:answered-wait");
+      const runId = RunId.make("run:answered-wait");
+      yield* store.apply(
+        threadCreatedEvent(
+          "event:answered-wait:thread",
+          makeThread(threadId, now, {
+            projectId: ProjectId.make("project:answered-wait"),
+            title: "Answered wait",
+          }),
+        ),
+      );
+      const run = {
+        ...makeRun(threadId, runId, now, {
+          userMessageId: MessageId.make("message:answered-wait"),
+          rootNodeId: NodeId.make("node:answered-wait"),
+          status: "running",
+        }),
+        startedAt: now,
+      };
+      yield* store.apply(runEvent("event:answered-wait:run", "run.created", run));
+      const askedAt = DateTime.add(now, { minutes: 1 });
+      const request = {
+        id: TurnItemId.make("item:answered-wait"),
+        threadId,
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "waiting" as const,
+        title: null,
+        startedAt: askedAt,
+        completedAt: null,
+        updatedAt: askedAt,
+        type: "approval_request" as const,
+        requestId: RuntimeRequestId.make("request:answered-wait"),
+        requestKind: "command" as const,
+      };
+      const update = (id: string, payload: OrchestrationV2TurnItem) =>
+        store.apply({
+          id: EventId.make(`event:answered-wait:${id}`),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          occurredAt: payload.updatedAt,
+          payload,
+        });
+      const answered = (minutes: number) => {
+        const answeredAt = DateTime.add(now, { minutes });
+        return {
+          ...request,
+          status: "completed" as const,
+          completedAt: answeredAt,
+          updatedAt: answeredAt,
+        };
+      };
+      yield* update("asked", request);
+      yield* update("answered", answered(541));
+      yield* update("adapter-echo", answered(542));
+      yield* store.apply(runEvent("event:answered-wait:stale-run", "run.updated", run));
+
+      const sqlShell = (yield* store.getShellSnapshot()).threads.find(({ id }) => id === threadId)!;
+      const memoryShell = ProjectionStore.threadShellFromProjection(
+        yield* store.getThreadProjection(threadId),
+      );
+      for (const shell of [sqlShell, memoryShell]) {
+        assert.equal(
+          shell.activityRunStartedAt && DateTime.toEpochMillis(shell.activityRunStartedAt),
+          DateTime.toEpochMillis(DateTime.add(now, { minutes: 540 })),
+        );
+      }
+    }),
+  );
+
   it.effect("selects only threads with runtime state that needs recovery", () =>
     Effect.gen(function* () {
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;

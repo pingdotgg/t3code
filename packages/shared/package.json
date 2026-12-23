@@ -143,6 +143,7 @@
     "./usageMerge": "./src/usageMerge.ts",
     "./usageFormat": "./src/usageFormat.ts",
     "./usageLimits": "./src/usageLimits.ts",
+    "./userWait": "./src/userWait.ts",
     "./desktopAppControl": "./src/desktopAppControl.ts",
     "./thirdPartyLicenses": "./src/thirdPartyLicenses.ts",
     "./commandOutput": "./src/commandOutput.ts",

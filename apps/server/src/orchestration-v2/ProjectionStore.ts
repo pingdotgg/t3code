@@ -134,6 +134,7 @@ import {
 } from "@t3tools/shared/toolOutput";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
+import { endsUserWait, keepLaterWorkStart, settleUserWait } from "@t3tools/shared/userWait";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
 import {
@@ -1525,7 +1526,7 @@ function preserveRunRecordedFields(
 ): OrchestrationV2Run {
   if (current === undefined) return next;
   return {
-    ...next,
+    ...keepLaterWorkStart(current, next),
     ...(next.delegatedCompletion === undefined && current.delegatedCompletion !== undefined
       ? { delegatedCompletion: current.delegatedCompletion }
       : {}),
@@ -1766,6 +1767,15 @@ export function applyToProjection(
     case "turn-item.updated":
       return withLocalVisibleTurnItems({
         ...base,
+        ...(endsUserWait(event.payload)
+          ? {
+              runs: base.runs.map((run) =>
+                run.id === event.payload.runId
+                  ? settleUserWait(run, base.turnItems, event.payload)
+                  : run,
+              ),
+            }
+          : {}),
         turnItems: upsertById(base.turnItems, event.payload),
       });
     case "plan.updated":
@@ -3201,6 +3211,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ELSE ${payload}
       END
     `;
+    // Mirrors keepLaterWorkStart. Encoded timestamps share one format, so text order is time order.
+    const keepLaterRunWorkStart = sql`
+      CASE
+        WHEN orchestration_v2_projection_runs.payload_json ->> '$.workStartedAt'
+          > COALESCE(excluded.payload_json ->> '$.workStartedAt', '')
+        THEN json_set(
+          excluded.payload_json,
+          '$.workStartedAt',
+          orchestration_v2_projection_runs.payload_json ->> '$.workStartedAt'
+        )
+        ELSE excluded.payload_json
+      END
+    `;
     // Only a submission sets the output; a lifecycle write carries it as it was when read.
     const keepRecordedRunOutput = (payload: Statement.Fragment) => sql`
       CASE
@@ -3404,6 +3427,34 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     // threshold. Reusing the inserted event costs no extra JSON binding at any size.
     const canRepeatPayload = (payload: string | Statement.Fragment) =>
       typeof payload !== "string" || payload.length <= 32 * 1024;
+    const settleRunUserWait = Effect.fn("ProjectionStore.settleRunUserWait")(function* (
+      update: OrchestrationV2TurnItem,
+    ) {
+      const itemRows = yield* sql<PayloadRow>`
+        SELECT payload_json FROM orchestration_v2_projection_turn_items
+        WHERE thread_id = ${update.threadId} AND run_id = ${update.runId}
+          AND type IN ('approval_request', 'user_input_request')
+      `;
+      const runRows = yield* sql<PayloadRow>`
+        SELECT payload_json FROM orchestration_v2_projection_runs
+        WHERE run_id = ${update.runId} AND thread_id = ${update.threadId}
+      `;
+      if (runRows[0] === undefined) return;
+      const run = yield* decodeRunPayload(runRows[0].payload_json);
+      const items = yield* Effect.forEach(itemRows, (row) =>
+        decodeTurnItemPayload(row.payload_json),
+      );
+      const settled = settleUserWait(run, items, update);
+      if (settled === run || settled.workStartedAt === undefined) return;
+      const workStartedAt = yield* encodePayloadTimestamp(settled.workStartedAt);
+      // Only this field changes, so a concurrent lifecycle write is never regressed.
+      yield* sql`
+        UPDATE orchestration_v2_projection_runs
+        SET payload_json = json_set(payload_json, '$.workStartedAt', ${workStartedAt})
+        WHERE run_id = ${update.runId} AND thread_id = ${update.threadId}
+      `;
+    });
+
     const apply: (
       event: OrchestrationV2DomainEvent,
       pending?: Array<Statement.Statement<unknown>>,
@@ -3629,7 +3680,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 payload_json = ${keepRecordedRunOutput(
                   keepRecordedRunField(
                     keepRecordedRunField(
-                      keepRecordedRunField(sql`excluded.payload_json`, "$.delegatedCompletion"),
+                      keepRecordedRunField(keepLaterRunWorkStart, "$.delegatedCompletion"),
                       "$.restartCancelledBackgroundWork",
                     ),
                     "$.explicitQueue",
@@ -4194,6 +4245,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               break;
             }
             case "turn-item.updated": {
+              if (endsUserWait(event.payload)) {
+                if (writes.length > 0) yield* sql.batch(writes.splice(0));
+                yield* settleRunUserWait(event.payload);
+              }
               const payloadJson = encoded ?? (yield* encodeTurnItemPayload(event.payload));
               const updatedAt = yield* encodePayloadTimestamp(event.payload.updatedAt);
               const payload = encoded === undefined ? payloadJson : insertedPayload;

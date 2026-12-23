@@ -11,17 +11,17 @@ import {
 } from "@t3tools/client-runtime/worktree-setup";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
-  recordUserWait,
-  resolveLiveWork,
-  workedMs,
-  type UserWaitsByRun,
-} from "@t3tools/client-runtime/user-wait";
-import {
   isLiveSubagentTurnItem,
   countLiveSubagentTurnItems,
   createSubagentWakeMatcher,
   waitingOnSubagentsLabel,
 } from "@t3tools/client-runtime/state/subagentRuntime";
+import {
+  recordUserWait,
+  runWaitsOnUser,
+  workedMs,
+  type UserWaitsByRun,
+} from "@t3tools/shared/userWait";
 import * as Equal from "effect/Equal";
 import { shallow } from "zustand/vanilla/shallow";
 import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
@@ -539,13 +539,7 @@ export function resolveTimelineMinimapNavigationInteractive(collapsedWidth: numb
   return collapsedWidth >= TIMELINE_MINIMAP_NAVIGATION_REACH;
 }
 
-function timelineUserWaits(timelineEntries: ReadonlyArray<TimelineEntry>): UserWaitsByRun {
-  const waits: Parameters<typeof recordUserWait>[0] = new Map();
-  for (const entry of timelineEntries) {
-    if (entry.kind === "work") recordUserWait(waits, entry.entry.projectedItem?.item);
-  }
-  return waits;
-}
+const NO_USER_WAITS: UserWaitsByRun = new Map();
 
 function maxIsoTimestamp(a: string | null, b: string | null): string | null {
   if (a === null) return b;
@@ -1962,7 +1956,8 @@ function deriveTimelineTurnFolds(
         separateSubagentWakeRunIds(input.latestRun ?? null, activeVisualResponseRunIds),
       ),
     ]),
-    userWaits: timelineUserWaits(input.timelineEntries),
+    // Only the folds' members are read here, never their labels.
+    userWaits: NO_USER_WAITS,
     resolve: m,
   });
 }
@@ -2003,7 +1998,12 @@ export function deriveMessagesTimelineRows(
     (entry.optimistic === true ||
       (entry.projectedItem?.item.status === "pending" && entry.message.runId === unsettledRunId)) &&
     timelineEntryIsSteer(entry);
-  const pendingSteers = input.timelineEntries.filter(isPendingSteer);
+  const userWaits: Parameters<typeof recordUserWait>[0] = new Map();
+  const pendingSteers = input.timelineEntries.filter((entry) => {
+    if (entry.kind === "work") recordUserWait(userWaits, entry.entry.projectedItem?.item);
+    return isPendingSteer(entry);
+  });
+  const waitingOnUser = runWaitsOnUser(userWaits, unsettledRunId);
   if (pendingSteers.length) {
     input = {
       ...input,
@@ -2063,8 +2063,6 @@ export function deriveMessagesTimelineRows(
     input.toolCallVisibility === "zen"
       ? null
       : groupTimelineEntriesByTurn(timelineEntries, undefined, separateWakeRunIds);
-  const userWaits = timelineUserWaits(input.timelineEntries);
-  const liveWork = resolveLiveWork(input.activeTurnStartedAt ?? null, unsettledRunId, userWaits);
   const foldsByAnchorEntryId =
     turnGroups === null
       ? new Map<string, TurnFold>()
@@ -2391,9 +2389,10 @@ export function deriveMessagesTimelineRows(
       ...(workingAgents ? { agents: workingAgents } : {}),
       createdAt:
         (compactsOnReturn ? undefined : resumeCompactionEntry?.entry.createdAt) ??
-        liveWork.startedAt,
+        input.activeTurnStartedAt ??
+        null,
       ...(activeCompactionRunId !== null ? { compacting: true as const } : {}),
-      ...(liveWork.waitingOnUser ? { waitingOnUser: true as const } : {}),
+      ...(waitingOnUser ? { waitingOnUser: true as const } : {}),
     });
   };
   let hasActivityRow = false;
@@ -2977,7 +2976,7 @@ export function deriveMessagesTimelineRows(
     !hasActiveCompaction &&
     !compactionOnlyRunFinished &&
     (latestToolFailed ||
-      (!hasActivityRow && !liveWork.waitingOnUser && !input.pendingApprovalRequestIds?.size))
+      (!hasActivityRow && !waitingOnUser && !input.pendingApprovalRequestIds?.size))
   ) {
     const failedGroupAnchor = latestToolFailed ? activeWorkAnchor : undefined;
     if (failedGroupAnchor) {
@@ -2990,7 +2989,7 @@ export function deriveMessagesTimelineRows(
         createdAt: input.activeTurnStartedAt ?? null,
         groupId,
         expanded,
-        ...(liveWork.waitingOnUser ? { waitingOnUser: true as const } : {}),
+        ...(waitingOnUser ? { waitingOnUser: true as const } : {}),
       });
       if (expanded) {
         nextRows.push(expandedWorkGroupRow(groupId, failedGroupAnchor.createdAt, groupedEntries));

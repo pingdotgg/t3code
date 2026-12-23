@@ -117,7 +117,7 @@ describe.each(["question", "approval"] as const)("a turn that waited on the user
     expect(rows.find((row) => row.kind === "turn-fold")).toMatchObject({ label: "Worked for 5s" });
   });
 
-  it("pauses the live timer while the request is open and resumes it without the wait", () => {
+  it("shows the wait instead of the live timer only while the request is open", () => {
     const workingRows = (answered: boolean) => {
       const request = {
         ...base("request", 1, 2, 62),
@@ -158,7 +158,7 @@ describe.each(["question", "approval"] as const)("a turn that waited on the user
     expect(open.find((row) => row.kind === "working")).toMatchObject({ waitingOnUser: true });
     expect(open.some((row) => row.kind === "thinking")).toBe(false);
     const resumed = workingRows(true).find((row) => row.kind === "working");
-    expect(resumed).toMatchObject({ createdAt: DateTime.formatIso(at(60)) });
+    expect(resumed).toBeDefined();
     expect(resumed).not.toHaveProperty("waitingOnUser");
   });
 });

@@ -233,6 +233,39 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
     expect(next?.visibleTurnItems[1]).toBe(secondRow);
   });
 
+  it("moves a run's work start past an answered approval and keeps it over a stale run", () => {
+    const answeredAt = DateTime.add(now, { minutes: 5 });
+    const request = {
+      ...commandItem("approval"),
+      type: "approval_request",
+      requestId: "request",
+      requestKind: "command",
+      status: "waiting" as const,
+      completedAt: null,
+    } as unknown as OrchestrationV2TurnItem;
+    const liveRun = { ...run, requestedAt: now, startedAt: now };
+    const apply = (
+      projection: OrchestrationV2ThreadProjection | null,
+      event: Pick<OrchestrationV2DomainEvent, "type" | "payload">,
+    ) =>
+      applyOrchestrationV2ProjectionEvent(projection, {
+        id: "event",
+        threadId,
+        occurredAt: answeredAt,
+        ...event,
+      } as OrchestrationV2DomainEvent);
+    const answered = apply(
+      { ...emptyProjection, runs: [liveRun], turnItems: [request] },
+      {
+        type: "turn-item.updated",
+        payload: { ...request, status: "completed", completedAt: answeredAt },
+      },
+    );
+    expect(answered?.runs[0]?.workStartedAt).toEqual(answeredAt);
+    const stale = apply(answered, { type: "run.updated", payload: liveRun });
+    expect(stale?.runs[0]?.workStartedAt).toEqual(answeredAt);
+  });
+
   it("inserts live turn items by authoritative ordinal", () => {
     const queuedFuture = commandItem("item-queued-future", "queued", 300);
     const activeAssistant = commandItem("item-active-assistant", "done", 201);

@@ -839,7 +839,7 @@ describe("buildThreadFeed", () => {
 
       expect(present({}, live, false).find((row) => row.type === "run-fold")).toMatchObject({
         label: "Working",
-        workingSince: "2026-06-20T00:01:01.000Z",
+        workingSince: startedAt,
       });
 
       if (toolCallVisibility === "hideAll") return;
