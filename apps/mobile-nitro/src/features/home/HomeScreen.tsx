@@ -257,8 +257,7 @@ type Rows = {
   empty: { readonly title: string; readonly detail: string };
 };
 
-// An iOS bottom toolbar also takes touches about 20 points above itself, which covered the shelf header there.
-const LIST_END_GAP = Platform.OS === "ios" ? 38 : 16;
+const LIST_END_GAP = 16;
 
 const SHELF_PREFERENCE = {
   working: "threadListWorkingShelfExpanded",

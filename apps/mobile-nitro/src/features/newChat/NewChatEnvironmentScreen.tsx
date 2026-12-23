@@ -109,12 +109,22 @@ function EnvironmentRow(props: {
         </Pressable>
         <Pressable
           onPress={() => setEnvironmentPinned(props.environmentId, !props.pinned)}
+          accessibilityTitle={
+            props.pinned
+              ? m(msg`Unpin ${{ title: props.title }}`)
+              : m(msg`Pin ${{ title: props.title }}`)
+          }
           layout={{ width: 40, minHeight: 44, alignItems: "center", justifyContent: "center" }}
         >
           <Icon name="pin" size={14} color={props.pinned ? theme.foreground : theme.iconMuted} />
         </Pressable>
         <Pressable
           onPress={() => setExpanded(!expanded)}
+          accessibilityTitle={
+            expanded
+              ? m(msg`Collapse details for ${{ environment: props.title }}`)
+              : m(msg`Expand details for ${{ environment: props.title }}`)
+          }
           layout={{ width: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}
         >
           <Icon name={expanded ? "chevron.up" : "chevron.down"} size={13} color={theme.iconMuted} />

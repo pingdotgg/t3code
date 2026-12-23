@@ -1,3 +1,7 @@
+import {
+  type AccessPairingLink,
+  connectDeviceName,
+} from "@t3tools/client-runtime/environment-access";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { AuthConnectDevice } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -9,17 +13,12 @@ import * as DateTime from "effect/DateTime";
 import { type M, msg, T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
 
-import type { ServerPairingLinkRecord } from "~/environments/primary";
 import { authEnvironment } from "~/state/auth";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useClientSettings } from "../../hooks/useSettings";
 import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import {
-  connectDeviceName,
-  describeConnectDeviceClient,
-  formatAccessTimestamp,
-} from "./ConnectionsSettings.logic";
+import { describeConnectDeviceClient, formatAccessTimestamp } from "./ConnectionsSettings.logic";
 import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "./itemRows";
 import { SettingsSection } from "./settingsLayout";
 
@@ -50,7 +49,7 @@ export function ConnectDeviceApprovalSettings({
   requestRevoke,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly requests: ReadonlyArray<ServerPairingLinkRecord>;
+  readonly requests: ReadonlyArray<AccessPairingLink>;
   readonly devices: ReadonlyArray<AuthConnectDevice>;
   readonly canWrite: boolean;
   /** Revokes now, or first asks to turn approval on when it is off. */
