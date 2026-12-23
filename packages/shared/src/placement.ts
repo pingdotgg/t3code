@@ -366,7 +366,7 @@ function placementWindows(
   return placementReading(selection, providers, sources, now)?.windows ?? null;
 }
 
-interface PlacementReading {
+export interface PlacementReading {
   /** The windows that limit the selection's model. */
   readonly windows: ReadonlyArray<ServerProviderUsageWindow>;
   readonly checkedAt: number;
@@ -466,28 +466,37 @@ function bankedCredit(
 }
 
 /**
- * The readings a reset can be redeemed on. Another hub can list the same model, so only a hub the
- * instance sends its requests to counts; without one, the credit is the provider's own.
+ * The hubs whose accounts a reset may be redeemed on. Another hub can list the same model, so only
+ * one the instance sends its requests to counts; without one, the credit is the provider's own.
  */
-function redeemableReadings(
+function redeemableHubs(
   selection: ModelSelection,
   providers: ReadonlyArray<ServerProvider>,
   sources: ReadonlyArray<UsageLimitSourceSnapshot>,
-  now: number,
 ) {
   const provider = providers.find((entry) => entry.instanceId === selection.instanceId);
-  const hubs = provider === undefined ? [] : instanceHubs(provider, sources);
-  return placementReadings(selection, providers, hubs, now);
+  return provider === undefined ? [] : instanceHubs(provider, sources);
 }
 
-/** The resets banked on the selection's account, which `placementBankedReset` can use. */
-export function placementResetCredits(
+/** How many resets are banked for the selection's account; undefined when it never banks any. */
+export function placementBankedCount(
   selection: ModelSelection,
   providers: ReadonlyArray<ServerProvider>,
   sources: ReadonlyArray<UsageLimitSourceSnapshot>,
   now: number,
 ) {
-  return redeemableReadings(selection, providers, sources, now)[0]?.resetCredits;
+  const hubs = redeemableHubs(selection, providers, sources);
+  const counts = placementReadings(selection, providers, hubs, now).flatMap((reading) =>
+    reading.resetCredits === undefined ? [] : [reading.resetCredits.availableCount],
+  );
+  return counts.length === 0 ? undefined : counts.reduce((total, count) => total + count, 0);
+}
+
+export interface PlacementBankedReset {
+  readonly input: ProviderConsumeResetCreditInput;
+  /** When the usage of the account it is banked on was read, and what was banked there then. */
+  readonly checkedAt: number;
+  readonly credits: ServerProviderResetCredits;
 }
 
 /**
@@ -501,8 +510,17 @@ export function placementBankedReset(
   sources: ReadonlyArray<UsageLimitSourceSnapshot>,
   now: number,
   ifSpent?: "session" | "weekly",
-): { readonly input: ProviderConsumeResetCreditInput; readonly checkedAt: number } | null {
-  const readings = redeemableReadings(selection, providers, sources, now);
+): PlacementBankedReset | null {
+  const hubs = redeemableHubs(selection, providers, sources);
+  const readings = placementReadings(selection, providers, hubs, now);
+  const slug = hubModelSlug(hubs, selection.model);
+  // A pool may still run on a member whose usage could not be read.
+  const unread = hubs.some((hub) =>
+    hub.accounts.some(
+      (account) => account.models?.includes(slug) && account.usageLimits.unavailable !== undefined,
+    ),
+  );
+  if (ifSpent === undefined && unread) return null;
   const spentWindows = (reading: PlacementReading) =>
     reading.windows.filter((window) => isUsageSpent(liveUsed(window, now)));
   if (ifSpent === undefined && readings.some((reading) => spentWindows(reading).length === 0)) {
@@ -514,7 +532,9 @@ export function placementBankedReset(
       ifSpent === undefined ? spentWindows(reading).map(resettableWindow) : [ifSpent],
     );
     const input = credit && reading.resetInput(credit.creditId);
-    if (input) return { input, checkedAt: reading.checkedAt };
+    if (input && reading.resetCredits) {
+      return { input, checkedAt: reading.checkedAt, credits: reading.resetCredits };
+    }
   }
   return null;
 }

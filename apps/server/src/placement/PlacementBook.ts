@@ -76,8 +76,8 @@ export interface PlacementBook {
   /** When a reading last ended a refusal early; the sweep must not record an older one again. */
   readonly limitReleasedAtByAccount: Map<string, number>;
   /**
-   * Accounts a banked reset refilled here, by `placementAccountKey`: until when a refusal still
-   * counts as from before it, and the cooldown ends a peer that has not read it yet reports.
+   * Accounts a banked reset refilled, by `placementAccountKey`: when, and the cooldown ends a peer
+   * that has not read it yet still reports.
    */
   readonly refilledAccounts: Map<
     string,
@@ -317,25 +317,16 @@ function releasePlacementLimit(book: PlacementBook, selection: ModelSelection, a
 }
 
 /**
- * A banked reset was used on the account of `selection`; `selections` are all the entries, and
- * `resets` when the spent windows would have reset. Until it is `confirmed`, a refusal there ends
- * only on a later reading that shows room.
+ * A banked reset refilled the account of `selection`; `selections` are all the entries, and
+ * `resets` when the spent windows would have reset.
  */
 export function recordPlacementRefill(
   book: PlacementBook,
   selection: ModelSelection,
   selections: Iterable<ModelSelection>,
-  refill: {
-    readonly at: number;
-    readonly resets: ReadonlyArray<number>;
-    readonly confirmed: boolean;
-  },
+  refill: { readonly at: number; readonly resets: ReadonlyArray<number> },
 ) {
   const account = placementAccountKey(selection);
-  if (!refill.confirmed) {
-    book.refilledAccounts.set(account, { at: refill.at, staleEnds: [] });
-    return;
-  }
   const staleEnds = [...refill.resets];
   for (const other of selections) {
     if (placementAccountKey(other) !== account) continue;
@@ -348,13 +339,18 @@ export function recordPlacementRefill(
   book.refilledAccounts.set(account, { at: refill.at, staleEnds });
 }
 
-/** Whether a banked reset refilled the selection's account after a run failed there. */
+/** A run already under way at a banked reset can still be refused by the limit it cleared. */
+const REFILL_LAG_MS = 15_000;
+
+/** Whether the limit a run met there was cleared by a banked reset since. */
 export function placementRefilledSince(
   book: PlacementBook,
   selection: ModelSelection,
-  failedAt: number,
+  run: { readonly requestedAt: number; readonly failedAt: number },
 ) {
-  return (book.refilledAccounts.get(placementAccountKey(selection))?.at ?? -Infinity) >= failedAt;
+  const at = book.refilledAccounts.get(placementAccountKey(selection))?.at;
+  if (at === undefined) return false;
+  return run.failedAt <= at || (run.requestedAt < at && run.failedAt <= at + REFILL_LAG_MS);
 }
 
 /** Whether one of these selections holds a refusal here that a fresh usage reading could end. */

@@ -540,11 +540,9 @@ describe("local placement decisions", () => {
         now: t0 + 1,
       })?.next;
     const weeklyReset = t0 + 5 * 24 * 3_600_000;
-    const refill = { at: t0, resets: [weeklyReset] };
     report(weeklyReset);
-    recordPlacementRefill(book, david, [david], { ...refill, confirmed: false });
     expect(next()).toEqual(one);
-    recordPlacementRefill(book, david, [david], { ...refill, confirmed: true });
+    recordPlacementRefill(book, david, [david], { at: t0, resets: [weeklyReset] });
     expect(next()).toEqual(david);
     report(t0 + 3_600_000);
     expect(next()).toEqual(one);
@@ -1494,6 +1492,14 @@ describe("local placement worker", () => {
         resumes: 0,
       },
       {
+        fresh: "still spent, but with a credit used elsewhere since",
+        onRefresh: (hub) => {
+          hub.sources = hubAt("2026-11-21T18:00:00.000Z", [[david.model, 100]], 1);
+        },
+        resets: 0,
+        resumes: 0,
+      },
+      {
         fresh: "spent, but the rule was switched off meanwhile",
         onRefresh: (hub) => {
           hub.sources = hubAt("2026-11-21T18:00:00.000Z", [[david.model, 100]], 2);
@@ -1533,8 +1539,14 @@ describe("local placement worker", () => {
     }),
   );
 
+  const delegated = {
+    creationSource: "mcp",
+    lineage: { parentThreadId: ThreadId.make("thr-parent"), relationshipToParent: "subagent" },
+  };
+
   it.effect.each([
     { failed: "just now", overrides: {}, resumes: 1 },
+    { failed: "just now as a delegate", overrides: delegated, resumes: 1 },
     {
       failed: "in a window that reset long ago",
       overrides: {
@@ -1588,13 +1600,7 @@ describe("local placement worker", () => {
 
   it.effect.each([
     { of: "thread", overrides: {} },
-    {
-      of: "delegate",
-      overrides: {
-        creationSource: "mcp",
-        lineage: { parentThreadId: ThreadId.make("thr-parent"), relationshipToParent: "subagent" },
-      },
-    },
+    { of: "delegate", overrides: delegated },
   ])("keeps a refused $of on its account while its banked reset is confirmed", ({ overrides }) =>
     Effect.gen(function* () {
       let now = Date.parse("2026-11-21T18:00:00.000Z");
@@ -1628,6 +1634,89 @@ describe("local placement worker", () => {
       yield* worker.sweep();
       expect(dispatched.map((cmd) => cmd.modelSelection)).toEqual([one]);
       expect(redeemed).toEqual([]);
+    }),
+  );
+
+  it.effect.each([
+    { reset: "its own reset, which the usage shows late", refusedAt: 100, lateReading: 100 },
+    { reset: "another machine's reset", refusedAt: 98, lateReading: 98 },
+  ])("continues in place after $reset", ({ refusedAt, lateReading }) =>
+    Effect.gen(function* () {
+      let now = Date.parse("2026-11-21T18:00:00.000Z");
+      const readings = (used: number, banked: number) =>
+        hubAt(
+          DateTime.formatIso(DateTime.makeUnsafe(now)),
+          [
+            [david.model, used],
+            [one.model, 10],
+          ],
+          banked,
+        );
+      const { worker, dispatched, hub } = yield* harness({
+        thread: outOfUsage(now - 1_000),
+        settings: ruled({ useBankedResets: true }),
+        nowMs: () => now,
+        sources: readings(refusedAt, 1),
+        onRefresh: (current) => {
+          current.sources = readings(lateReading, 1);
+        },
+        onRedeem: (current) => {
+          current.sources = readings(lateReading, 0);
+        },
+      });
+      now += 1_000;
+      yield* worker.sweep();
+      expect(dispatched).toEqual([]);
+      now += 40_000;
+      hub.sources = readings(0, 0);
+      yield* worker.sweep();
+      expect(dispatched.map((cmd) => [cmd.modelSelection, cmd.manualContinuationOfRunId])).toEqual([
+        [david, "run-active"],
+      ]);
+    }),
+  );
+
+  it.effect("moves a run the account refuses again after its banked reset", () =>
+    Effect.gen(function* () {
+      let now = Date.parse("2026-11-21T18:00:00.000Z");
+      const readings = (used: number) =>
+        hubAt(
+          DateTime.formatIso(DateTime.makeUnsafe(now)),
+          [
+            [david.model, used],
+            [one.model, 10],
+          ],
+          1,
+        );
+      const { worker, dispatched, state } = yield* harness({
+        thread: outOfUsage(now - 1_000),
+        settings: ruled({ useBankedResets: true }),
+        nowMs: () => now,
+        sources: readings(100),
+        onRefresh: (hub) => {
+          hub.sources = readings(100);
+        },
+        onRedeem: (hub) => {
+          hub.sources = readings(0);
+        },
+      });
+      now += 1_000;
+      yield* worker.sweep();
+      const refusedAgain = Effect.fnUntraced(function* (run: string, requestedAt: number) {
+        const started = {
+          latestRunId: RunId.make(run),
+          latestRunRequestedAt: DateTime.makeUnsafe(requestedAt),
+        };
+        state.thread = profileThread({ ...started, activeRunId: RunId.make(run) });
+        yield* worker.sweep();
+        now += 2_000;
+        state.thread = outOfUsage(now, started);
+        yield* worker.sweep();
+      });
+      // One that was under way at the reset still met the old limit.
+      yield* refusedAgain("run-under-way", now - 60_000);
+      yield* refusedAgain("run-after", now);
+      expect(dispatched.map((cmd) => cmd.modelSelection)).toEqual([david, david, one]);
     }),
   );
 

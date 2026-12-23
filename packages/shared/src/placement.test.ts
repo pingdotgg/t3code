@@ -582,6 +582,28 @@ describe("placementBankedReset", () => {
     expect(reset(windows(100, 40), { availableCount: 2, nextCreditId: "c-1" })).toBe("c-1");
     expect(reset(windows(100, 40), { availableCount: 0 })).toBeNull();
   });
+
+  it("uses none while a pool has an account whose usage is unknown", () => {
+    const spent = account("a", david.model, windows(100, 40));
+    const resetCredits = { availableCount: 1, nextCreditId: "c-1" };
+    const pool = (...members: UsageLimitSourceAccount[]) =>
+      placementBankedReset(
+        david,
+        [{ ...provider, auth: { ...provider.auth, endpoint: "http://hub" } }],
+        hub([{ ...spent, usageLimits: { ...spent.usageLimits, resetCredits } }, ...members]).map(
+          (source) => ({ ...source, origin: "http://hub" }),
+        ),
+        now,
+      );
+    const unread = account("b", david.model, []);
+    expect(pool()).not.toBeNull();
+    expect(
+      pool({
+        ...unread,
+        usageLimits: { ...unread.usageLimits, unavailable: { reason: "probeFailed" } },
+      }),
+    ).toBeNull();
+  });
 });
 
 describe("placementMoveTarget", () => {
