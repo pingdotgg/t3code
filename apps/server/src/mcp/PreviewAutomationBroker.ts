@@ -735,13 +735,9 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
       if (requestContext.tabId !== undefined) yield* rememberCurrentTab(null, requestContext.tabId);
       return result;
     }
-    const responseTabId = input.operation === "evaluate" ? undefined : readResultTabId(result);
-    const resultTabId =
-      input.operation === "evaluate"
-        ? undefined
-        : responseTabId === undefined
-          ? input.tabId
-          : responseTabId;
+    if (input.operation === "evaluate") return result;
+    const responseTabId = readResultTabId(result);
+    const resultTabId = responseTabId === undefined ? input.tabId : responseTabId;
     if (resultTabId !== undefined) yield* rememberCurrentTab(resultTabId);
     return result;
   });
