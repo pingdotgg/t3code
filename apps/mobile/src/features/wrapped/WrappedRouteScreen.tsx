@@ -179,8 +179,6 @@ function WrappedWebViewStage({
         originWhitelist={["*"]}
         source={{ uri: fileUri }}
         allowFileAccess
-        allowFileAccessFromFileURLs
-        allowUniversalAccessFromFileURLs
         allowingReadAccessToURL={FileSystem.cacheDirectory ?? undefined}
         style={{ flex: 1, backgroundColor: START.bg }}
         containerStyle={{ flex: 1, backgroundColor: START.bg }}

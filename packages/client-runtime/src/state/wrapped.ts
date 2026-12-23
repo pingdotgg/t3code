@@ -78,9 +78,10 @@ export function connectableWrappedEnvironments(
   return connectable.sort(byShortLabel);
 }
 
-function escapeInlineScript(value: string): string {
-  return value.replaceAll("</script", "<\\/script").replaceAll("<!--", "<\\!--");
-}
+/** Model names come from other machines, so no JSON may close its script or open another. */
+const inlineJson = (json: string) => json.replaceAll("<", "\\u003c");
+
+const inlineScript = (js: string) => js.replace(/<(\/script|!--)/gi, "<\\$1");
 
 /** The generated Wrapped page as one HTML document, for a mobile app's web view. */
 export function wrappedWebDocument(input: {
@@ -119,9 +120,9 @@ export function wrappedWebDocument(input: {
 <body>
   <div id="root"></div>
   <script>
-    Object.assign(window,${escapeInlineScript(JSON.stringify(globals))},{__WRAPPED_TRANSLATIONS__:${escapeInlineScript(translations)}});
+    Object.assign(window,${inlineJson(JSON.stringify(globals))},{__WRAPPED_TRANSLATIONS__:${inlineJson(translations)}});
   </script>
-  <script>${escapeInlineScript(input.bundle.js)}</script>
+  <script>${inlineScript(input.bundle.js)}</script>
 </body>
 </html>`;
 }

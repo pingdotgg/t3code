@@ -1,6 +1,7 @@
 import type { WrappedFamily, WrappedHistory, WrappedModel } from "@t3tools/contracts/wrapped";
 import * as DateTime from "effect/DateTime";
 
+import { formatUsageDay } from "./usageFormat.ts";
 import {
   COMPARED_FROM,
   EVERYONE,
@@ -442,21 +443,41 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
   };
 }
 
+const FIRST_DAY = `${WRAPPED_YEAR}-01-01`;
+
+/** Some systems report a zone that `Intl` rejects, such as `Etc/Unknown`. */
+function supportedTimeZone(timeZone: string): string {
+  try {
+    return new Intl.DateTimeFormat("en-US", { timeZone }).resolvedOptions().timeZone;
+  } catch {
+    return "UTC";
+  }
+}
+
 /** One person's Wrapped from all their machines. Limits and places apply to the combined events. */
 export function buildWrappedReport(
   histories: ReadonlyArray<WrappedHistory>,
-  timeZone: string,
+  systemTimeZone: string,
 ): WrappedReport {
   const history = mergeHistories(histories);
-  const dayFormat = new Intl.DateTimeFormat("en-CA", { timeZone });
+  const timeZone = supportedTimeZone(systemTimeZone);
+  const dayFormat = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
   const hourFormat = new Intl.DateTimeFormat("en-US", {
     timeZone,
     hour: "numeric",
     hourCycle: "h23",
   });
   const hourOf = (at: number) => Number(hourFormat.format(at));
-  // Late nights belong to the evening before, so a day starts at 6 AM.
-  const dayOf = (at: number) => addDays(dayFormat.format(at), hourOf(at) < 6 ? -1 : 0);
+  // Late nights belong to the evening before, so a day starts at 6 AM. None is before January 1.
+  const dayOf = (at: number) => {
+    const day = addDays(formatUsageDay(dayFormat, at), hourOf(at) < 6 ? -1 : 0);
+    return day < FIRST_DAY ? FIRST_DAY : day;
+  };
   const all = history.prompts.map((prompt) => ({
     ...prompt,
     day: dayOf(prompt.sentAt),
