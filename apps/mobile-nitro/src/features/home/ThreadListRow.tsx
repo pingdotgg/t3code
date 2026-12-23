@@ -97,9 +97,9 @@ import {
 } from "../thread/ThreadHostPressureIcon.tsx";
 import * as Actions from "./threadListActions.ts";
 import {
-  addThreadToNewGroup,
+  addThreadsToNewGroup,
   joinThreadGroup,
-  removeThreadFromGroup,
+  removeThreadsFromGroup,
 } from "./threadGroupActions.ts";
 import { threadPrBadge } from "./threadPrBadge.ts";
 import { rememberActiveThreadSearch } from "./threadSearchHistory.ts";
@@ -1416,10 +1416,10 @@ function ThreadListRowView(props: ThreadRowData) {
         void Actions.turnThreadIntoProject(thread);
         return;
       case "group:new":
-        void addThreadToNewGroup(thread);
+        void addThreadsToNewGroup([thread]);
         return;
       case "group:remove":
-        removeThreadFromGroup(thread);
+        removeThreadsFromGroup([thread]);
         return;
       case "snooze": {
         const menu = resolveSnoozeMenu(resolveSwipeActions());
@@ -1442,11 +1442,7 @@ function ThreadListRowView(props: ThreadRowData) {
         );
     }
     if (id.startsWith("group:join:")) {
-      const groupId = id.slice("group:join:".length);
-      const group = appAtomRegistry
-        .get(environmentThreadShells.listedThreadGroupsAtom)
-        .find((candidate) => candidate.id === groupId);
-      if (group) joinThreadGroup(thread, group);
+      joinThreadGroup([thread], id.slice("group:join:".length));
       return;
     }
     const selection = resolveThreadListSnoozeMenuSelection({
