@@ -7825,3 +7825,52 @@ it.effect(
       );
     }),
 );
+
+it.effect("ProviderSessionManagerV2 keeps background work when an account's token is renewed", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const pendingWork = yield* Ref.make(true);
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-provider-session-manager-token-renewal");
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      const openWith = (token: string, label: string) =>
+        manager
+          .open({
+            threadId,
+            providerSessionId,
+            modelSelection,
+            runtimePolicy: {
+              ...runtimePolicy,
+              environment: { GH_TOKEN: Redacted.make(token, { label }) },
+            },
+          })
+          .pipe(Effect.andThen(Ref.get(state)));
+
+      assert.equal((yield* openWith("first", "github.com/work")).openCount, 1);
+      assert.equal((yield* openWith("renewed", "github.com/work")).closeCount, 0);
+      yield* Ref.set(pendingWork, false);
+      assert.equal((yield* openWith("renewed", "github.com/work")).openCount, 2);
+      yield* Ref.set(pendingWork, true);
+      assert.equal((yield* openWith("other", "github.com/other")).openCount, 3);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          capabilities: ExclusiveCapabilities,
+          hasPendingBackgroundWork: Ref.get(pendingWork),
+        }),
+      ),
+      Effect.scoped,
+    );
+  }),
+);

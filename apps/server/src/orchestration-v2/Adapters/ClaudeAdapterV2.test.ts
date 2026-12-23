@@ -74,6 +74,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -20332,6 +20333,69 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ),
         ),
       ),
+  );
+
+  // regression: #63514 a renewed GH_TOKEN must not fail as a model/setting change
+  it.effect("keeps background shell work when the repository's GitHub token is renewed", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarnessWithOptions({
+        close: Queue.shutdown,
+        freshQueueOnReopen: true,
+      });
+      const now = yield* DateTime.now;
+      const turn = (ordinal: number, token: string, label?: string) =>
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make(`attempt-renewed-token:${ordinal}`),
+          text: `Request ${ordinal}`,
+          attachments: [],
+          providerTurnOrdinal: ordinal,
+          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            ...CLAUDE_TEST_RUNTIME_POLICY,
+            environment: { GH_TOKEN: Redacted.make(token, { label }) },
+          }),
+        });
+      yield* harness.runtime.startTurn(turn(1, "first-token", "github.com/work"));
+      const originalOptions = harness.getOpenedOptions();
+      yield* harness.offerAndWait(wakeTaskStarted);
+      yield* harness.offerAndWait(turnOneResult);
+      yield* Queue.take(harness.terminalReceipts);
+
+      yield* harness.runtime.startTurn(turn(2, "renewed-token", "github.com/work"));
+      yield* harness.offerAndWait(
+        makeResultFrame({ uuid: "00000000-0000-4000-8000-000000002023", result: "Understood." }),
+      );
+      yield* harness.awaitTerminal(2);
+      assert.deepEqual(
+        publishedRoster(harness).map((task) => task.taskId),
+        [WAKE_TASK_ID],
+      );
+      assert.strictEqual(harness.getOpenedOptions(), originalOptions);
+      assert.lengthOf(harness.offeredMessages, 2);
+
+      // Another login, or a token whose login is unknown, must not run as the old one.
+      for (const label of ["github.com/other", undefined]) {
+        const switched = yield* harness.runtime
+          .startTurn(turn(3, "other-token", label))
+          .pipe(Effect.flip);
+        assert.instanceOf(
+          switched.cause,
+          ClaudeAdapterV2.ClaudeBackgroundWorkBlocksQueryReplacementError,
+        );
+      }
+      assert.lengthOf(harness.offeredMessages, 2);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
   );
 
   it.effect("offers a cancelled wake once when an empty lifecycle result precedes its turn", () =>

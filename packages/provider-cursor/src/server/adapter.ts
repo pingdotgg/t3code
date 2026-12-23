@@ -1066,6 +1066,7 @@ interface CursorLiveAgent {
   readonly nativeThreadId: string;
   readonly storeCwd: string;
   readonly environmentKey: string;
+  readonly environmentAccountKey: string;
   readonly session: CursorAgentSdk.CursorAgentSdkSession;
 }
 
@@ -2861,6 +2862,9 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           const environmentKey = ProviderAdapter.runtimePolicyEnvironmentKey(
             openInput.runtimePolicy,
           );
+          const environmentAccountKey = ProviderAdapter.runtimePolicyEnvironmentAccountKey(
+            openInput.runtimePolicy,
+          );
           const runtimeEnvironment = ProviderAdapter.runtimePolicyEnvironment(
             openInput.runtimePolicy,
           );
@@ -2877,7 +2881,10 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             existing !== null &&
             openInput.operation === "resume" &&
             existing.nativeThreadId === openInput.agentId &&
-            existing.environmentKey === environmentKey &&
+            // Closing the agent would orphan its shells, so a renewed token waits until they end.
+            (existing.environmentKey === environmentKey ||
+              (backgroundShells.size > 0 &&
+                existing.environmentAccountKey === environmentAccountKey)) &&
             existing.session.isAlive?.() !== false
           ) {
             return existing;
@@ -2931,6 +2938,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             nativeThreadId: sdkSession.agentId,
             storeCwd,
             environmentKey,
+            environmentAccountKey,
             session: sdkSession,
           } satisfies CursorLiveAgent;
           yield* Ref.set(liveAgent, next);

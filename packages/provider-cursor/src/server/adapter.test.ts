@@ -30,6 +30,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { vi } from "vite-plus/test";
 
@@ -3840,6 +3841,153 @@ describe("CursorAdapterV2", () => {
           providerTurnId,
         });
         assert.equal(cancelled, 1);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
+        ),
+      ),
+  );
+
+  it.effect(
+    "keeps the agent of a running background shell when its account's token is renewed",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const workspace = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3code-cursor-renewed-token-",
+        });
+        const instanceId = ProviderInstanceId.make("cursor");
+        const threadId = ThreadId.make("cursor-renewed-token-thread");
+        const modelSelection = { instanceId, model: "composer-2.5" };
+        const policyWith = (token: string, label: string) =>
+          ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: workspace,
+            environment: { GH_TOKEN: Redacted.make(token, { label }) },
+          });
+        const openedWith: Array<string | undefined> = [];
+        const shell = { id: "shell", pid: 10, command: "sleep 10" };
+        let report: (
+          event: CursorAgentSdk.CursorBackgroundShellEvent,
+        ) => Effect.Effect<void> = () => Effect.void;
+
+        const adapter = yield* makeCursorAdapterV2({
+          instanceId,
+          environment: { HOME: workspace },
+        }).pipe(
+          Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
+            assertComplete: Effect.void,
+            open: (openInput) =>
+              Effect.sync(() => {
+                openedWith.push(openInput.environment?.GH_TOKEN);
+                return {
+                  agentId: "native-cursor-renewed",
+                  listMessages: Effect.succeed([]),
+                  close: Effect.void,
+                  send: (input) =>
+                    Effect.sync(() => {
+                      report = input.onBackgroundShell!;
+                      return {
+                        agentId: "native-cursor-renewed",
+                        runId: "run",
+                        wait: Effect.succeed({
+                          id: "run",
+                          requestId: "request",
+                          status: "finished" as const,
+                          durationMs: 1,
+                        }),
+                        cancel: Effect.void,
+                      };
+                    }),
+                };
+              }),
+          }),
+          Effect.provide(TestProviderHost.layer({ cwd: workspace })),
+        );
+        const first = policyWith("first", "github.com/work");
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("cursor-renewed-token-session"),
+          modelSelection,
+          runtimePolicy: first,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy: first,
+        });
+        const now = yield* DateTime.now;
+        const runTurn = Effect.fnUntraced(function* (
+          ordinal: number,
+          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+        ) {
+          yield* runtime.startTurn({
+            threadId,
+            providerThread,
+            modelSelection,
+            runtimePolicy,
+            runId: RunId.make(`cursor-renewed-token-run-${ordinal}`),
+            runOrdinal: ordinal,
+            providerTurnOrdinal: ordinal,
+            attemptId: RunAttemptId.make(`cursor-renewed-token-attempt-${ordinal}`),
+            rootNodeId: NodeId.make(`cursor-renewed-token-root-${ordinal}`),
+            appThread: {
+              id: threadId,
+              projectId: ProjectId.make("cursor-renewed-token-project"),
+              createdBy: "user",
+              creationSource: "web",
+              title: "Renewed token",
+              providerInstanceId: instanceId,
+              modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              activeProviderThreadId: providerThread.id,
+              lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+              forkedFrom: null,
+              createdAt: now,
+              updatedAt: now,
+              archivedAt: null,
+              settledOverride: null,
+              settledAt: null,
+              lastVisitedAt: null,
+              deletedAt: null,
+            },
+            message: {
+              messageId: MessageId.make(`cursor-renewed-token-message-${ordinal}`),
+              createdBy: "user",
+              creationSource: "web",
+              text: "hi",
+              attachments: [],
+            },
+          });
+          yield* runtime.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runDrain,
+          );
+        });
+
+        yield* runTurn(1, first);
+        yield* report({ ...shell, type: "started", stop: () => undefined });
+        yield* runTurn(2, policyWith("second", "github.com/work"));
+        assert.deepStrictEqual(openedWith, ["first"]);
+
+        yield* report({
+          ...shell,
+          type: "ended",
+          stopped: false,
+          exitCode: 0,
+          outputPath: undefined,
+        });
+        yield* runTurn(3, policyWith("second", "github.com/work"));
+        assert.deepStrictEqual(openedWith, ["first", "second"]);
+
+        yield* report({ ...shell, type: "started", stop: () => undefined });
+        yield* runTurn(4, policyWith("third", "github.com/personal"));
+        assert.deepStrictEqual(openedWith, ["first", "second", "third"]);
       }).pipe(
         Effect.scoped,
         Effect.provide(
