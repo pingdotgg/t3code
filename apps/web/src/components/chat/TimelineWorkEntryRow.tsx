@@ -171,9 +171,7 @@ export function ThreadReadLabel({
       {label.title}
     </Link>
   ) : (
-    // Not `truncate`: the live row's `background-clip: text` shine paints a right-to-left
-    // scroll container's text at the wrong offset, so this clips without scrolling.
-    <span className="min-w-0 overflow-clip text-ellipsis whitespace-nowrap" dir={dir}>
+    <span className="min-w-0 truncate" dir={dir}>
       {label.title}
     </span>
   );
