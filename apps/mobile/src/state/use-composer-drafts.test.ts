@@ -227,6 +227,7 @@ import {
   stickyComposerModelSelectionAtom,
   undoComposerDraftMergeState,
   updateComposerDraftSettings,
+  saveUserInputDrafts,
   setUserInputDrafts,
   userInputDraftsAtom,
 } from "./use-composer-drafts";
@@ -1560,12 +1561,12 @@ describe("mobile composer drafts", () => {
   it("keeps answers typed to an open question across a relaunch, until its environment goes", async () => {
     const key = userInputDraftKey("environment-1", "thread-1", "request-1");
     setUserInputDrafts({ [key]: { plan: { customAnswer: "Dual write" }, size: DRAFT_OPTION } });
-    await flushComposerDrafts();
+    await saveUserInputDrafts();
 
     appAtomRegistry.set(userInputDraftsAtom, {});
     resetComposerDraftsLoadState();
     setUserInputDrafts({ [key]: { plan: { customAnswer: "Typed while loading" } } });
-    await flushComposerDrafts();
+    await saveUserInputDrafts();
     const restored = {
       [key]: { plan: { customAnswer: "Typed while loading" }, size: DRAFT_OPTION },
     };

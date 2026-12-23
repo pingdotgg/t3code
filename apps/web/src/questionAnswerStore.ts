@@ -1,3 +1,4 @@
+import { Debouncer } from "@tanstack/react-pacer";
 import {
   readSavedUserInputDrafts,
   removeEnvironmentUserInputDrafts,
@@ -5,21 +6,23 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { create } from "zustand";
 
-import { createDeferredStorage } from "./lib/storage";
+import { resolveStorage } from "./lib/storage";
 
-/** `target` with every request that changed from `previous` to `next`. */
+/** `saved` with every entry this window changed from `previous` to `next`. */
 function withChanges<T>(
-  target: Record<string, T>,
+  saved: Record<string, T>,
   previous: Record<string, T>,
   next: Record<string, T>,
+  mergeEntry: (saved: T | undefined, previous: T | undefined, next: T) => T,
 ): Record<string, T> {
-  const changed = new Map(Object.entries(target));
+  const merged = new Map(Object.entries(saved));
   for (const key of Object.keys({ ...previous, ...next })) {
-    if (JSON.stringify(next[key]) === JSON.stringify(previous[key])) continue;
-    if (Object.hasOwn(next, key)) changed.set(key, next[key]!);
-    else changed.delete(key);
+    if (next[key] === previous[key]) continue;
+    if (Object.hasOwn(next, key))
+      merged.set(key, mergeEntry(saved[key], previous[key], next[key]!));
+    else merged.delete(key);
   }
-  return Object.fromEntries(changed);
+  return Object.fromEntries(merged);
 }
 
 function browserStorage(): Storage | undefined {
@@ -31,22 +34,19 @@ function browserStorage(): Storage | undefined {
 }
 
 /**
- * A question stays open across a reload, so what the user entered for it has to as well. Windows
- * share it: each saves only the requests it changed and takes over what another window saves.
+ * A question stays open across a reload, so what the user entered for it has to as well. Open
+ * windows keep their own answers and save only what they changed, so none undoes another's.
  */
-function createSavedQuestionStore<T>(name: string, read: (saved: unknown) => Record<string, T>) {
-  // Deferred, so typing never waits for storage.
-  const storage = createDeferredStorage<Record<string, T>>(browserStorage(), () => {
-    // Not the scheduled value: another window's change can have arrived since.
-    const state = store.getState();
-    const merged = withChanges(load(), synced, state);
-    synced = state;
-    return JSON.stringify(merged);
-  });
+function createSavedQuestionStore<T>(options: {
+  readonly name: string;
+  readonly read: (saved: unknown) => Record<string, T>;
+  readonly mergeEntry: (saved: T | undefined, previous: T | undefined, next: T) => T;
+}) {
+  const storage = resolveStorage(browserStorage());
   const load = (): Record<string, T> => {
     try {
-      const saved = storage.getItem(name);
-      return read(JSON.parse(typeof saved === "string" ? saved : "{}"));
+      const saved = storage.getItem(options.name);
+      return options.read(JSON.parse(typeof saved === "string" ? saved : "{}"));
     } catch {
       return {};
     }
@@ -54,44 +54,46 @@ function createSavedQuestionStore<T>(name: string, read: (saved: unknown) => Rec
   /** What this window last read or saved; where its state differs is its own unsaved edit. */
   let synced = load();
   const store = create<Record<string, T>>(() => synced);
-  store.subscribe((state) => storage.setItem(name, state));
-  /** Other windows' changes, under this window's unsaved edits. Unchanged requests keep identity. */
-  const takeOverSaved = () => {
-    const saved = load();
+  const save = (keep = (merged: Record<string, T>) => merged) => {
     const state = store.getState();
-    const merged = withChanges(saved, synced, state);
-    synced = saved;
-    store.setState(withChanges(state, state, merged), true);
+    const merged = withChanges(load(), synced, state, options.mergeEntry);
+    synced = state;
+    storage.setItem(options.name, JSON.stringify(keep(merged)));
   };
+  // Not only on `pagehide`: quitting the desktop app destroys its window without that event.
+  const pendingSave = new Debouncer(() => save(), { wait: 300 });
+  store.subscribe(() => pendingSave.maybeExecute());
   if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-    window.addEventListener("pagehide", () => void storage.flush());
-    window.addEventListener("storage", (event) => {
-      // A null key means storage was cleared.
-      if (event.key === name || event.key === null) takeOverSaved();
-    });
+    window.addEventListener("pagehide", () => pendingSave.flush());
   }
   const clearEnvironment = (environmentId: EnvironmentId) => {
-    takeOverSaved();
-    store.setState((saved) => removeEnvironmentUserInputDrafts(saved, environmentId), true);
-    storage.flush();
+    const keep = (answers: Record<string, T>) =>
+      removeEnvironmentUserInputDrafts(answers, environmentId);
+    store.setState(keep, true);
+    pendingSave.cancel();
+    // Also drops what other windows saved for it.
+    save(keep);
   };
   return Object.assign(store, { clearEnvironment });
 }
 
 /** Edited question answers, keyed by `userInputDraftKey`; suggested answers are not stored. */
-export const usePendingUserInputAnswers = createSavedQuestionStore(
-  "t3code:question-answers:v1",
-  readSavedUserInputDrafts,
-);
-export const usePendingUserInputQuestionIndex = createSavedQuestionStore(
-  "t3code:question-index:v1",
-  (saved) =>
+export const usePendingUserInputAnswers = createSavedQuestionStore({
+  name: "t3code:question-answers:v1",
+  read: readSavedUserInputDrafts,
+  mergeEntry: (saved = {}, previous = {}, next) =>
+    withChanges(saved, previous, next, (_saved, _previous, answer) => answer),
+});
+export const usePendingUserInputQuestionIndex = createSavedQuestionStore<number>({
+  name: "t3code:question-index:v1",
+  read: (saved) =>
     Object.fromEntries(
       Object.entries(saved ?? {}).flatMap(([key, index]) =>
         Number.isSafeInteger(index) && index >= 0 ? [[key, index as number] as const] : [],
       ),
     ),
-);
+  mergeEntry: (_saved, _previous, index) => index,
+});
 
 export function clearQuestionAnswersEnvironment(environmentId: EnvironmentId): void {
   usePendingUserInputAnswers.clearEnvironment(environmentId);

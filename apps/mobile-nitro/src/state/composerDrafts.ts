@@ -122,9 +122,12 @@ export const composerDraftsReadyAtom = Atom.map(state, (value) => value.ready);
 /** Edited question answers, saved with the drafts because a question stays open across a relaunch. */
 export const userInputDraftsAtom = Atom.make<UserInputDrafts>({}).pipe(Atom.keepAlive);
 
+let userInputDraftsUnsaved = false;
+
+/** Saved with the next draft save or when the app is left: a save writes every draft there is. */
 export function setUserInputDrafts(drafts: UserInputDrafts): void {
   appAtomRegistry.set(userInputDraftsAtom, drafts);
-  scheduleSave();
+  userInputDraftsUnsaved = true;
 }
 
 /** Messages that have not left yet. The file keeps them ahead of what was typed since. */
@@ -260,6 +263,7 @@ function save() {
         ),
       );
       const questionAnswers = appAtomRegistry.get(userInputDraftsAtom);
+      userInputDraftsUnsaved = false;
       return t3Platform().writeCacheFile(
         DRAFTS_FILE,
         encodeDocument({
@@ -271,7 +275,9 @@ function save() {
       );
     })
     // A failed write leaves the draft in memory; the next edit writes again.
-    .catch(() => undefined);
+    .catch(() => {
+      userInputDraftsUnsaved = true;
+    });
 }
 
 function scheduleSave() {
@@ -284,7 +290,7 @@ function scheduleSave() {
 
 /** Writes a pending save now, before the OS can suspend the app ahead of its timer. */
 export function flushComposerDrafts(): Promise<void> {
-  if (timer !== undefined) {
+  if (timer !== undefined || userInputDraftsUnsaved) {
     clearTimeout(timer);
     timer = undefined;
     save();
@@ -415,6 +421,7 @@ clearWhenEnvironmentRemoved(async (environmentId) => {
   setUserInputDrafts(
     removeEnvironmentUserInputDrafts(appAtomRegistry.get(userInputDraftsAtom), environmentId),
   );
+  scheduleSave();
 });
 
 function putAhead(

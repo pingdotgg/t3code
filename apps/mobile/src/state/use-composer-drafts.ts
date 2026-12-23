@@ -700,9 +700,19 @@ export const userInputDraftsAtom = Atom.make<UserInputDrafts>({}).pipe(
   Atom.withLabel("mobile:user-input-drafts"),
 );
 
+let userInputDraftsUnsaved = false;
+
+/** Saved with the next draft write or `saveUserInputDrafts`: a save writes every draft there is. */
 export function setUserInputDrafts(drafts: UserInputDrafts): void {
   appAtomRegistry.set(userInputDraftsAtom, drafts);
+  userInputDraftsUnsaved = true;
+}
+
+/** Saves edited question answers before the app can be closed. */
+export async function saveUserInputDrafts(): Promise<void> {
+  if (!userInputDraftsUnsaved) return;
   schedulePersistComposerState();
+  await flushComposerDrafts();
 }
 
 /**
@@ -1091,9 +1101,11 @@ async function writePersistedComposerState(
         : {}),
     } as const;
     const encoded = JSON.stringify(document);
+    userInputDraftsUnsaved = false;
     operation = "write";
     await writeFileAtomically(file, encoded);
   } catch (cause) {
+    userInputDraftsUnsaved = true;
     throw new ComposerDraftPersistenceError({
       operation,
       directory: COMPOSER_DRAFTS_DIRECTORY,
