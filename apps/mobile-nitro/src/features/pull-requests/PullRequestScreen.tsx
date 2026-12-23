@@ -1160,7 +1160,10 @@ export function PullRequestScreen() {
     if (embedWidth <= 0) return;
     if (section === "overview") {
       if (pr && pr.body.trim().length > 0) {
-        prewarmMarkdown(pr.body, theme, m, { variant: "forge", width: embedWidth });
+        prewarmMarkdown(pr.displayBody ?? pr.body, theme, m, {
+          variant: "forge",
+          width: embedWidth,
+        });
       }
       return;
     }
@@ -1173,10 +1176,15 @@ export function PullRequestScreen() {
       for (const event of events) {
         if (event.kind !== "comment") continue;
         if (event.comment.body.trim().length === 0) continue;
-        prewarmMarkdown(commentPreviewMarkdown(event.comment.body), theme, m, {
-          variant: "forge",
-          width: commentWidth,
-        });
+        prewarmMarkdown(
+          commentPreviewMarkdown(event.comment.displayBody ?? event.comment.body),
+          theme,
+          m,
+          {
+            variant: "forge",
+            width: commentWidth,
+          },
+        );
         prewarmed += 1;
         if (prewarmed >= 30) break;
       }

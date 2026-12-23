@@ -11,6 +11,7 @@ import {
   canEditPullRequestChangeRequest,
   canEditPullRequestComment,
   descriptionDraftInForce,
+  setDescriptionTaskChecked,
   settleDescriptionSave,
   startDescriptionSave,
   type DescriptionDraft,
@@ -162,8 +163,12 @@ describe("description drafts", () => {
 
   it("hides readings taken during the saves and ends at the first one after them", () => {
     // Ticking and unticking the same box saves the host's own body last.
-    let draft: DescriptionDraft | null = startDescriptionSave(null, { url, observedAt: 1 }, ticked);
-    draft = startDescriptionSave(draft, { url, observedAt: 1 }, unticked);
+    let draft: DescriptionDraft | null = startDescriptionSave(
+      null,
+      { url, observedAt: 1 },
+      { body: ticked },
+    );
+    draft = startDescriptionSave(draft, { url, observedAt: 1 }, { body: unticked });
     expect(descriptionDraftInForce(draft, url, 2)?.body).toBe(unticked);
     draft = descriptionDraftInForce(draft, url, 2);
     draft = settleDescriptionSave(draft, url, true);
@@ -174,11 +179,24 @@ describe("description drafts", () => {
     expect(descriptionDraftInForce(draft, url, 3)).toBeNull();
   });
 
+  it("ticks the same task in the raw text when mentioned names shift it", () => {
+    const body = "@{712020:abc} please\n\n- [x] Build\n- [ ] Ship it";
+    const displayBody = "@Alex Smith please\n\n- [x] Build\n- [ ] Ship it";
+    expect(
+      setDescriptionTaskChecked({ body, displayBody }, displayBody.indexOf("[ ]"), true),
+    ).toEqual({
+      body: "@{712020:abc} please\n\n- [x] Build\n- [x] Ship it",
+      displayBody: "@Alex Smith please\n\n- [x] Build\n- [x] Ship it",
+    });
+  });
+
   it("belongs to one change request", () => {
-    const draft = startDescriptionSave(null, { url, observedAt: 1 }, ticked);
+    const draft = startDescriptionSave(null, { url, observedAt: 1 }, { body: ticked });
     const other = "https://github.com/owner/repo/pull/2";
     expect(descriptionDraftInForce(draft, other, 1)).toBeNull();
     expect(settleDescriptionSave(draft, other, false)).toBe(draft);
-    expect(startDescriptionSave(draft, { url: other, observedAt: 5 }, unticked).saves).toBe(1);
+    expect(
+      startDescriptionSave(draft, { url: other, observedAt: 5 }, { body: unticked }).saves,
+    ).toBe(1);
   });
 });

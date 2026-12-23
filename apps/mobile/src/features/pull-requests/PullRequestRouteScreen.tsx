@@ -401,7 +401,7 @@ function PullRequestOverview(props: {
         onLayout={(event) => props.onDescriptionLayout(event.nativeEvent.layout.y)}
       >
         <PullRequestDescription
-          markdown={props.description.body}
+          markdown={props.description.markdown}
           onTaskListChange={props.description.toggleTask}
           collapse={{
             expanded: props.descriptionExpanded,

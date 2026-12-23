@@ -274,6 +274,10 @@ function withEdit<T extends object>(
     changed.length === 0
       ? held
       : { ...held, ...Object.fromEntries(changed.map((field) => [field, edit[field]])) };
+  if (changed.includes("body") && next.displayBody !== undefined) {
+    const { displayBody: _outdated, ...withoutDisplayBody } = next;
+    next = withoutDisplayBody;
+  }
   if (
     edit.autoMergeEnabled === false &&
     (next.autoMergeMethod !== undefined || next.mergeQueue !== undefined)

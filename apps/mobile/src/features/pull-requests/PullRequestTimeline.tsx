@@ -96,10 +96,11 @@ function TimelineComment({
   const gt = useGT();
   const messages = useMessages();
   const { themeVariables: colors } = useAppearancePreferences();
-  const long = comment.body.length > 450 || comment.body.split("\n").length > 8;
+  const body = comment.displayBody ?? comment.body;
+  const long = body.length > 450 || body.split("\n").length > 8;
   const content = useMemo(
-    () => pullRequestDescriptionContent(parseMarkdownDocument(comment.body), [], messages),
-    [comment.body, messages],
+    () => pullRequestDescriptionContent(parseMarkdownDocument(body), [], messages),
+    [body, messages],
   );
   const preview = content.preview;
   const hasBody = Boolean(preview.trim() || content.attachments.length);
@@ -182,8 +183,8 @@ function TimelineComment({
         >
           <View style={collapsed ? { maxHeight: 240, overflow: "hidden" } : undefined}>
             <PullRequestMarkdown
-              markdown={collapsed ? collapsedTimelineCommentMarkdown(comment.body) : comment.body}
-              imageGroupMarkdown={comment.body}
+              markdown={collapsed ? collapsedTimelineCommentMarkdown(body) : body}
+              imageGroupMarkdown={body}
             />
           </View>
           {collapsed ? toggle : null}

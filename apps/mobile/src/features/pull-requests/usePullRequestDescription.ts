@@ -2,13 +2,15 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   descriptionDraftInForce,
+  setDescriptionTaskChecked,
   settleDescriptionSave,
+  shownDescription,
   startDescriptionSave,
   type DescriptionDraft,
+  type DescriptionText,
 } from "@t3tools/client-runtime/pull-request-editing";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { PullRequestDetail } from "@t3tools/contracts";
-import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { AsyncResult } from "effect/reactivity";
 import { useMessages, useGT } from "gt-react-native";
 import { useRef, useState } from "react";
@@ -33,13 +35,13 @@ export function usePullRequestDescription(
   const [draft, setDraft] = useState<DescriptionDraft | null>(null);
   const kept = descriptionDraftInForce(draft, pr?.url ?? "", reading);
   if (kept !== draft) setDraft(kept);
-  const body = kept?.body ?? pr?.body ?? "";
-  const save = async (detail: PullRequestDetail, next: string) => {
+  const description = shownDescription(kept, pr ?? { body: "" });
+  const save = async (detail: PullRequestDetail, next: DescriptionText) => {
     setDraft((current) =>
       startDescriptionSave(current, { url: detail.url, observedAt: reading }, next),
     );
     savesRunning.current += 1;
-    const response = await update({ ...target, input: { ...target.input, body: next } });
+    const response = await update({ ...target, input: { ...target.input, body: next.body } });
     savesRunning.current -= 1;
     const saved = !AsyncResult.isFailure(response);
     setDraft((current) => settleDescriptionSave(current, detail.url, saved));
@@ -53,14 +55,14 @@ export function usePullRequestDescription(
     if (savesRunning.current === 0) refreshDetail();
   };
   return {
-    body,
+    markdown: description.displayBody ?? description.body,
     /** The edit screen starts from the host's copy, so it waits for a reading with the ticks. */
     pending: kept !== null,
     toggleTask:
       canEdit && pr !== null
         ? ({ markerOffset, checked }: { markerOffset: number; checked: boolean }) => {
-            const next = setMarkdownTaskChecked(body, markerOffset, checked);
-            if (next === body) return false;
+            const next = setDescriptionTaskChecked(description, markerOffset, checked);
+            if (next === null) return false;
             void save(pr, next);
             return true;
           }

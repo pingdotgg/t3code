@@ -207,7 +207,7 @@ export function PullRequestDiscussionScreen() {
               {formatCompactRelativeTime(comment.createdAt, m, nowMs)}
             </Text>
           </View>
-          <ForgeMarkdown text={comment.body} />
+          <ForgeMarkdown text={comment.displayBody ?? comment.body} />
           <CommentFooter
             params={params}
             pr={pr}

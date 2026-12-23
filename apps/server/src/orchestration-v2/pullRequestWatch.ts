@@ -473,7 +473,7 @@ function changeLines(
         `- ${change.remarks.length} new ${change.remarks.length === 1 ? "comment" : "comments"}:`,
         ...listed(change.remarks, (remark) => {
           const where = remark.path === null ? "" : ` on ${remark.path}`;
-          const body = snippet(remark.body);
+          const body = snippet(remark.displayBody ?? remark.body);
           const verdict = remark.reviewState ?? "reviewed";
           const said =
             body.length > 0

@@ -1094,7 +1094,7 @@ export const PullRequestDescription = memo(function PullRequestDescription(props
   const theme = useTheme();
   const m = useMessages();
   const { params, expanded, toggleExpanded, permissions, activity } = useOverview();
-  const body = props.pr.body;
+  const body = props.pr.displayBody ?? props.pr.body;
   const open = expanded.has("description");
   // Nitro cannot measure the markdown before layout, so length stands in for its height.
   const hasBody = body.trim() !== "";

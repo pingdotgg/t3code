@@ -94,11 +94,13 @@ import {
   canEditPullRequestChangeRequest,
   canEditPullRequestComment,
   descriptionDraftInForce,
+  setDescriptionTaskChecked,
   settleDescriptionSave,
+  shownDescription,
   startDescriptionSave,
   type DescriptionDraft,
+  type DescriptionText,
 } from "@t3tools/client-runtime/pull-request-editing";
-import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { PullRequestCommentBody } from "./PullRequestCommentBody";
 import { PullRequestMoreReplies } from "./PullRequestMoreReplies";
@@ -259,7 +261,7 @@ function CommentBody({
         key={comment.id}
         expandedKey={`${editing.viewKey}:${comment.id}`}
         className="min-w-0 flex-1"
-        text={comment.body}
+        text={comment.displayBody ?? comment.body}
         cwd={editing.cwd}
         environmentId={editing.environmentId}
         threadRef={editing.threadRef}
@@ -690,7 +692,8 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   const [descriptionDraft, setDescriptionDraft] = useState<DescriptionDraft | null>(null);
   const descriptionDraftKept = descriptionDraftInForce(descriptionDraft, detail.url, observedAt);
   if (descriptionDraftKept !== descriptionDraft) setDescriptionDraft(descriptionDraftKept);
-  const description = descriptionDraftKept?.body ?? detail.body;
+  const description = shownDescription(descriptionDraftKept, detail);
+  const descriptionText = description.displayBody ?? description.body;
   const descriptionSaving = (descriptionDraftKept?.saves ?? 0) > 0;
   const descriptionSavesRunning = useRef(0);
   // Hosts can reuse comment ids across pull requests.
@@ -769,7 +772,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   useEffect(() => {
     revealSummary();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- retries once the description markdown renders, including after its editor closes
-  }, [revealUrl, description, checksReveals, descriptionReveals, editingDescription]);
+  }, [revealUrl, descriptionText, checksReveals, descriptionReveals, editingDescription]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- puts a remounted Summary back at the scroll position it left, before paint
   useLayoutEffect(() => {
     const scrollTop = summaryViewByScopeKey.get(viewKey)?.scrollTop ?? 0;
@@ -783,14 +786,14 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the hold observes DOM outside React and must end with the tab
   useEffect(() => () => stopHolding.current?.(), []);
   // Checkbox ticks and the editor share one draft, so each starts from the other's latest body.
-  const saveDescription = async (body: string) => {
+  const saveDescription = async (next: DescriptionText) => {
     const key = detail.url;
     // The shown detail keeps its older stamp across refreshes; the draft must use the live one.
     setDescriptionDraft((draft) =>
-      startDescriptionSave(draft, { url: detail.url, observedAt }, body),
+      startDescriptionSave(draft, { url: detail.url, observedAt }, next),
     );
     descriptionSavesRunning.current += 1;
-    const result = await update({ environmentId, input: { ...reference, body } });
+    const result = await update({ environmentId, input: { ...reference, body: next.body } });
     descriptionSavesRunning.current -= 1;
     const saved = result._tag === "Success";
     setDescriptionDraft((draft) => settleDescriptionSave(draft, key, saved));
@@ -802,11 +805,11 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   };
   const saveBody = async (body: string) => {
     if (descriptionSaving) return;
-    if (await saveDescription(body)) setBodyScope(null);
+    if (await saveDescription({ body })) setBodyScope(null);
   };
   const toggleTask = ({ markerOffset, checked }: { markerOffset: number; checked: boolean }) => {
-    const body = setMarkdownTaskChecked(description, markerOffset, checked);
-    if (body !== description) void saveDescription(body);
+    const next = setDescriptionTaskChecked(description, markerOffset, checked);
+    if (next !== null) void saveDescription(next);
   };
 
   const completionScope = pullRequestCompletionScope(detail, environmentId, reference);
@@ -866,7 +869,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     thread: PullRequestConversationThread | undefined,
     { reply = false }: { reply?: boolean } = {},
   ) => {
-    const body = visibleBody(comment.body);
+    const body = visibleBody(comment.displayBody ?? comment.body);
     const outcome = pullRequestReviewOutcome(comment.reviewState);
     const finding: PullRequestFinding | null =
       reply ||
@@ -964,7 +967,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
               ? gt({ context: "review thread state" })`Resolved`
               : gt`Review dismissed`
           }
-          body={visibleBody(comment.body)}
+          body={visibleBody(comment.displayBody ?? comment.body)}
           replyCount={item.kind === "thread" ? item.replies.length + item.moreReplies : 0}
           replies={replies}
           moreReplies={moreReplies}
@@ -1149,7 +1152,11 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
             <div className="flex items-start gap-1" data-pr-description>
               <PullRequestMarkdown
                 className="min-w-0 flex-1"
-                text={description.trim().length > 0 ? description : gt`_No description provided._`}
+                text={
+                  descriptionText.trim().length > 0
+                    ? descriptionText
+                    : gt`_No description provided._`
+                }
                 cwd={detail.workspaceRoot}
                 environmentId={environmentId}
                 threadRef={threadRef}
@@ -1158,7 +1165,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
               {canEditDescription ? (
                 <PullRequestEditButton
                   aria-label={gt`Edit description`}
-                  onClick={() => setBodyScope({ url: detail.url, body: description })}
+                  onClick={() => setBodyScope({ url: detail.url, body: description.body })}
                 />
               ) : null}
             </div>

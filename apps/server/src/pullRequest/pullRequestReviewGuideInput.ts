@@ -27,7 +27,7 @@ function settledReviewSummary(activity: PullRequestActivity): string {
       const who = opener.author?.login ?? "ghost";
       const state = thread.isResolved ? "resolved" : "outdated";
       const location = thread.path ?? "overview";
-      return [`- ${location} (${state}, ${who}): ${oneLine(opener.body)}`];
+      return [`- ${location} (${state}, ${who}): ${oneLine(opener.displayBody ?? opener.body)}`];
     })
     .join("\n");
 }
@@ -40,7 +40,7 @@ export function reviewGuideInputFromPullRequest(
   return {
     number: detail.number,
     title: detail.title,
-    description: detail.body,
+    description: detail.displayBody ?? detail.body,
     baseBranch: detail.baseBranch,
     baseCommit,
     settledReview: settledReviewSummary(activity),

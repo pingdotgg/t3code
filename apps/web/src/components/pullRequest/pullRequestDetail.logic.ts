@@ -200,9 +200,15 @@ export function mergePullRequestThreadComments<T extends { readonly id: string }
 }
 
 export function editPullRequestThreadComment<
-  T extends { readonly id: string; readonly body: string },
+  T extends {
+    readonly id: string;
+    readonly body: string;
+    readonly displayBody?: string | undefined;
+  },
 >(comments: ReadonlyArray<T>, commentId: string, body: string): ReadonlyArray<T> {
-  return comments.map((comment) => (comment.id === commentId ? { ...comment, body } : comment));
+  return comments.map((comment) =>
+    comment.id === commentId ? { ...comment, body, displayBody: undefined } : comment,
+  );
 }
 
 type LegacyLinkedPullRequest = Pick<ThreadLinkedPullRequest, "repository" | "number">;
@@ -535,7 +541,7 @@ function commentTimelineEvent(comment: PullRequestComment): PullRequestTimelineE
     at: comment.createdAt,
     kind: comment.kind === "review" ? "review" : "comment",
     title: comment.kind === "review" ? "reviewed" : "commented",
-    body: visibleBody(comment.body),
+    body: visibleBody(comment.displayBody ?? comment.body),
     markdown: true,
     url: comment.url,
     actor: comment.author,
@@ -839,7 +845,7 @@ export function pullRequestLinkSubject(
     reviewState: comment?.reviewState ?? null,
     approvalConfirmed: comment?.approvalConfirmed,
     ...markdownExcerpt(
-      found.body,
+      found.displayBody ?? found.body,
       sourceControlClients.parseChangeRequestUrl(url)?.definition.githubEmoji ?? false,
     ),
   };
@@ -1022,7 +1028,7 @@ function terminologyForUrl(url: string): ChangeRequestTerminology {
 function reviewThreadText(thread: PullRequestReviewThread): string {
   return thread.comments
     .flatMap((comment) => {
-      const body = readableBody(comment.body);
+      const body = readableBody(comment.displayBody ?? comment.body);
       return body === null ? [] : [`${comment.author?.login ?? "ghost"}: ${body}`];
     })
     .join("\n")
@@ -1152,7 +1158,7 @@ export function buildFixFindingsHandoff(input: {
         !attached.has(comment.id),
     )
     .flatMap((comment) => {
-      const body = readableBody(comment.body);
+      const body = readableBody(comment.displayBody ?? comment.body);
       if (body === null) return [];
       const where = comment.path === null ? "" : ` on \`${boundedField(comment.path)}\``;
       return [`${boundedField(comment.author?.login ?? "ghost")}${where}: ${boundedField(body)}`];
@@ -1260,7 +1266,7 @@ export function buildFixFindingHandoff(input: {
   }
   if (input.finding.kind === "comment") {
     const comment = input.finding.comment;
-    const body = readableBody(comment.body) ?? "";
+    const body = readableBody(comment.displayBody ?? comment.body) ?? "";
     const where = comment.path === null ? "" : ` on \`${boundedField(comment.path)}\``;
     return {
       prompt: [
@@ -1393,7 +1399,7 @@ export function buildPullRequestCommentContext(
         };
   }
   const comment = subject.comment;
-  const body = readableBody(comment.body);
+  const body = readableBody(comment.displayBody ?? comment.body);
   if (body === null) return null;
   const author = comment.author?.login ?? "ghost";
   return {
@@ -1453,7 +1459,7 @@ function reviewLineComments(
   if (anchor?.kind !== "timeline" || !/^pullrequestreview-\d+$/i.test(anchor.anchor)) return [];
   const posted = reviewThreads.flatMap((thread) =>
     thread.comments.flatMap((lineComment) => {
-      const body = readableBody(lineComment.body);
+      const body = readableBody(lineComment.displayBody ?? lineComment.body);
       if (body === null || !pullRequestAnchorMatchesUrl(anchor.anchor, lineComment.reviewUrl)) {
         return [];
       }

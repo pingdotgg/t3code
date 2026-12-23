@@ -2453,6 +2453,9 @@ const make = Effect.gen(function* () {
             number: changeRequest.number,
             title: changeRequest.title,
             body: changeRequest.body,
+            ...(changeRequest.displayBody === undefined
+              ? {}
+              : { displayBody: changeRequest.displayBody }),
             url: changeRequest.url,
             author: changeRequest.author,
             state: changeRequest.state,

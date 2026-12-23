@@ -302,8 +302,9 @@ export const TimelineCommentRow = memo(function TimelineCommentRow(props: {
   const m = useMessages();
   const styles = timelineStyles(theme);
   const { comment, expanded } = props;
-  const hasBody = comment.body.trim() !== "";
-  const long = hasBody && (comment.body.length > 450 || hasMoreLines(comment.body, 8));
+  const body = comment.displayBody ?? comment.body;
+  const hasBody = body.trim() !== "";
+  const long = hasBody && (body.length > 450 || hasMoreLines(body, 8));
   const collapsed = long && !expanded;
   const state = normalizedReviewState(comment.reviewState);
   const approved = state === "APPROVED";
@@ -350,7 +351,7 @@ export const TimelineCommentRow = memo(function TimelineCommentRow(props: {
       {!hasBody ? null : (
         <View layout={COMMENT_CARD_LAYOUT} style={styles.card}>
           <PullRequestBody
-            text={collapsed ? commentPreviewMarkdown(comment.body) : comment.body}
+            text={collapsed ? commentPreviewMarkdown(body) : body}
             collapsed={collapsed}
             fadeColor={theme.groupedCard}
             onToggle={props.onToggleExpanded}

@@ -121,7 +121,7 @@ export function annotatePullRequestDiff(
       `discussion:${thread.id}`,
       `${first?.author?.login ?? resolve(msg("Discussion"))}${
         thread.isResolved ? ` · ${resolve(msg({ context: "review thread state" })`Resolved`)}` : ""
-      }\n${first?.body ?? ""}\n${resolve(
+      }\n${first?.displayBody ?? first?.body ?? ""}\n${resolve(
         msg`${plural({ count }, { one: part`${{ count }} comment · Tap to open`, other: part`${{ count }} comments · Tap to open` })}`,
       )}`,
       thread.line === null ? "file" : String(thread.line),

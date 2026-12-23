@@ -271,7 +271,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
                     {formatCompactRelativeTime(comment.createdAt, messages)}
                   </Text>
                 </View>
-                <PullRequestMarkdown markdown={comment.body} />
+                <PullRequestMarkdown markdown={comment.displayBody ?? comment.body} />
                 <PullRequestCommentFooter
                   params={params}
                   comment={{ ...comment, kind: "review-comment" }}

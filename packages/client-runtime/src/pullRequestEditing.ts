@@ -3,6 +3,7 @@ import type {
   PullRequestDetail,
   PullRequestReviewThread,
 } from "@t3tools/contracts";
+import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 
 type EditingSubject = Pick<
   PullRequestDetail,
@@ -62,12 +63,38 @@ export function maintainerEditsChoiceInForce<
   return observedAt !== undefined && choice.observedAt === observedAt ? choice : null;
 }
 
+export type DescriptionText = Pick<PullRequestDetail, "body" | "displayBody">;
+
+/**
+ * Ticks a task in both texts, or null when there is no task there. `markerOffset` is into the shown
+ * text; mentioned names shift it from the raw one, but both hold the same markers in the same order.
+ */
+export function setDescriptionTaskChecked(
+  { body, displayBody }: DescriptionText,
+  markerOffset: number,
+  checked: boolean,
+): DescriptionText | null {
+  const shown = displayBody ?? body;
+  const nextShown = setMarkdownTaskChecked(shown, markerOffset, checked);
+  if (nextShown === shown) return null;
+  if (displayBody === undefined) return { body: nextShown };
+  const markers = /\[[ xX]\]/g;
+  const position = shown.slice(0, markerOffset).match(markers)?.length ?? 0;
+  const marker = [...body.matchAll(markers)][position];
+  if (marker === undefined) return null;
+  return {
+    body: setMarkdownTaskChecked(body, marker.index, checked),
+    displayBody: nextShown,
+  };
+}
+
 /** A description written from this client, shown in place of the host's copy. */
 export interface DescriptionDraft {
   readonly key: string;
   readonly observedAt: number | undefined;
   /** Null once the last save failed: until a host reading, nobody knows which saves landed. */
   readonly body: string | null;
+  readonly displayBody?: string | undefined;
   /** Saves still running. The host applies them in order, so the last one is `body`. */
   readonly saves: number;
 }
@@ -81,13 +108,22 @@ export function descriptionDraftInForce(
   return maintainerEditsChoiceInForce(draft, key, observedAt, (draft?.saves ?? 0) > 0);
 }
 
+export function shownDescription(
+  draft: DescriptionDraft | null,
+  detail: DescriptionText,
+): DescriptionText {
+  return draft === null || draft.body === null
+    ? detail
+    : { body: draft.body, displayBody: draft.displayBody };
+}
+
 export function startDescriptionSave(
   draft: DescriptionDraft | null,
   detail: { readonly url: string; readonly observedAt?: number | undefined },
-  body: string,
+  { body, displayBody }: DescriptionText,
 ): DescriptionDraft {
   const saves = draft?.key === detail.url ? draft.saves : 0;
-  return { key: detail.url, observedAt: detail.observedAt, body, saves: saves + 1 };
+  return { key: detail.url, observedAt: detail.observedAt, body, displayBody, saves: saves + 1 };
 }
 
 /** Each save writes the whole body, so a failure only loses `body` when no later save is running. */

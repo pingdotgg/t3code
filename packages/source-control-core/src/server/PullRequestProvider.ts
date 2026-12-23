@@ -276,6 +276,8 @@ export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
   readonly maintainerCanModify?: boolean;
   readonly headSha?: string | null;
   readonly body: string;
+  /** `body` for reading, on a host whose raw text hides mentioned names. Never save it. */
+  readonly displayBody?: string;
   readonly changedFiles: number;
   readonly mergedAt: string | null;
   readonly mergeCommitSha?: string | null;
