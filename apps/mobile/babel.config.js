@@ -1,4 +1,5 @@
 const { precomputeMessages, lowerTaggedTemplates } = require("@generaltranslation/compiler/babel");
+const workletsBytecode = require("./scripts/babel-worklets-bytecode.cjs");
 
 module.exports = function (api) {
   api.cache(true);
@@ -7,6 +8,13 @@ module.exports = function (api) {
     // which Hermes is slow to do on a phone. The second turns tagged templates into calls: React
     // Compiler skips a component that holds a tagged template with a value in it.
     plugins: [precomputeMessages, lowerTaggedTemplates],
-    presets: [["babel-preset-expo", { unstable_transformImportMeta: true }]],
+    // Presets run last to first, so worklets still transform after Expo's own plugins.
+    presets: [
+      [workletsBytecode],
+      [
+        "babel-preset-expo",
+        { unstable_transformImportMeta: true, worklets: false, reanimated: false },
+      ],
+    ],
   };
 };

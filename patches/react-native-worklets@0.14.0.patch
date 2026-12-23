@@ -1,5 +1,52 @@
+diff --git a/Common/cpp/worklets/NativeModules/JSIWorkletsModuleProxy.cpp b/Common/cpp/worklets/NativeModules/JSIWorkletsModuleProxy.cpp
+index 8a6da59d7ff59502fd25454334833b1e820af2ea..68aed0271c0311492dfeef5f6c21a5456fe0b374 100644
+--- a/Common/cpp/worklets/NativeModules/JSIWorkletsModuleProxy.cpp
++++ b/Common/cpp/worklets/NativeModules/JSIWorkletsModuleProxy.cpp
+@@ -362,10 +362,7 @@ jsi::Object JSIWorkletsModuleProxy::toOptimizedObject(jsi::Runtime &rt) const {
+       obj,
+       "loadUnpackersWithBytecode",
+       [unpackerLoader = unpackerLoader_](jsi::Runtime &rt, const jsi::Value &, const jsi::Value(&args)[6]) {
+-        const auto bytecode = [&](size_t i) {
+-          const auto buffer = args[i].getObject(rt).getArrayBuffer(rt);
+-          return std::vector<uint8_t>(buffer.data(rt), buffer.data(rt) + buffer.size(rt));
+-        };
++        const auto bytecode = [&](size_t i) { return bytecodeFromJS(rt, args[i]); };
+         unpackerLoader->loadBytecodeUnpackers({
+             BytecodeUnpacker{.bytecode = bytecode(0)},
+             BytecodeUnpacker{.bytecode = bytecode(1)},
+diff --git a/Common/cpp/worklets/Tools/ScriptBuffer.h b/Common/cpp/worklets/Tools/ScriptBuffer.h
+index e6f52d2d009f23aa621a793ca1ecd9027324f9d0..45fc2e8cfd718987d345909cb51bd58d009998e5 100644
+--- a/Common/cpp/worklets/Tools/ScriptBuffer.h
++++ b/Common/cpp/worklets/Tools/ScriptBuffer.h
+@@ -48,4 +48,11 @@ class BytecodeBuffer : public jsi::Buffer {
+   std::vector<uint8_t> bytecode_;
+ };
+ 
++/// The plugin ships bytecode as a string with one byte per character. A string literal costs nothing
++/// until a runtime evaluates it, unlike an array literal.
++inline std::vector<uint8_t> bytecodeFromJS(jsi::Runtime &rt, const jsi::Value &value) {
++  const auto characters = value.asString(rt).utf16(rt);
++  return std::vector<uint8_t>(characters.begin(), characters.end());
++}
++
+ } // namespace worklets
+diff --git a/Common/cpp/worklets/WorkletRuntime/WorkletHermesRuntime.cpp b/Common/cpp/worklets/WorkletRuntime/WorkletHermesRuntime.cpp
+index 7475be5bacecf915adb61f46e586cd807c176a67..08aedc4fd3e808fc9f4c2ebacc98dbbf276d6eb2 100644
+--- a/Common/cpp/worklets/WorkletRuntime/WorkletHermesRuntime.cpp
++++ b/Common/cpp/worklets/WorkletRuntime/WorkletHermesRuntime.cpp
+@@ -22,9 +22,7 @@ WorkletHermesRuntime::WorkletHermesRuntime(
+                          const facebook::jsi::Value &,
+                          const facebook::jsi::Value *args,
+                          size_t) -> facebook::jsi::Value {
+-    const auto buffer = args[0].getObject(rt).getArrayBuffer(rt);
+-    auto data = std::vector<uint8_t>(buffer.data(rt), buffer.data(rt) + buffer.size(rt));
+-    return rt.evaluateJavaScript(std::make_shared<BytecodeBuffer>(data), "");
++    return rt.evaluateJavaScript(std::make_shared<BytecodeBuffer>(bytecodeFromJS(rt, args[0])), "");
+   };
+   runtime_->global().setProperty(
+       *runtime_,
 diff --git a/apple/worklets/apple/AnimationFrameQueue.mm b/apple/worklets/apple/AnimationFrameQueue.mm
-index c064030..415e5f7 100644
+index c0640301c9adc6484798267b790a02a5a1a78042..415e5f73dfa16bdf08beff0249dc93a484611a05 100644
 --- a/apple/worklets/apple/AnimationFrameQueue.mm
 +++ b/apple/worklets/apple/AnimationFrameQueue.mm
 @@ -18,6 +18,9 @@
@@ -77,3 +124,18 @@ index c064030..415e5f7 100644
 -}
 -
  @end
+diff --git a/plugin/index.js b/plugin/index.js
+index ad6e20b83f1bd624f1207e3bbeddf6b951208b2e..c0a3a8fdf2eebd82d7b195cf914431665ad5fdc7 100644
+--- a/plugin/index.js
++++ b/plugin/index.js
+@@ -1948,9 +1948,7 @@ var require_workletFactory = __commonJS({
+       const shouldEmitBytecode = !!state.opts.hermesBytecode && (0, utils_1.isRelease)(state) && shouldIncludeInitData;
+       const bytecode = shouldEmitBytecode ? (0, hermesBytecode_1.compileWorkletToHbc)(funString, workletHash, state) : null;
+       const initDataObjectExpression = (0, types_12.objectExpression)(bytecode ? [
+-        (0, types_12.objectProperty)((0, types_12.identifier)("bytecode"), (0, types_12.memberExpression)((0, types_12.newExpression)((0, types_12.identifier)("Uint8Array"), [
+-          (0, types_12.arrayExpression)(Array.from(bytecode, (byte) => (0, types_12.numericLiteral)(byte)))
+-        ]), (0, types_12.identifier)("buffer")))
++        (0, types_12.objectProperty)((0, types_12.identifier)("bytecode"), (0, types_12.stringLiteral)(bytecode.toString("latin1")))
+       ] : [(0, types_12.objectProperty)((0, types_12.identifier)("code"), (0, types_12.stringLiteral)(funString))]);
+       const shouldInjectLocation = !(0, utils_1.isRelease)(state);
+       if (shouldInjectLocation) {
