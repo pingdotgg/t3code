@@ -66,8 +66,8 @@ export interface ComposerEditorProps {
   readonly textStyle?: StyleProp<TextStyle>;
   readonly onChangeText: (value: string) => void;
   /**
-   * iOS: the owner's reset generation, raised synchronously when it replaces the text outright
-   * (send, discard). Native edits the editor made before applying that reset are dropped.
+   * iOS and Android: the owner's reset generation, raised synchronously when it replaces the text
+   * outright (send, discard). Native edits the editor made before applying that reset are dropped.
    */
   readonly readResetGeneration?: () => number;
   readonly dictationEdit?: {

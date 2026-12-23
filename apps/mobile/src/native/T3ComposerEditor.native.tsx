@@ -41,16 +41,19 @@ import type { ComposerEditorProps, ComposerEditorSelection } from "./T3ComposerE
 const NATIVE_MODULE_NAME = "T3ComposerEditor";
 const EMPTY_SKILLS: NonNullable<ComposerEditorProps["skills"]> = [];
 const EMPTY_MODELS: NonNullable<ComposerEditorProps["models"]> = [];
+const NO_RESET = () => 0;
 
 type NativeEditorEvent = NativeSyntheticEvent<{
   readonly dictationId?: number;
   readonly value: string;
   readonly selection: ComposerEditorSelection;
   readonly eventCount: number;
+  readonly resetGeneration?: number;
 }>;
 
 type NativePasteImagesEvent = NativeSyntheticEvent<{
   readonly uris: ReadonlyArray<string>;
+  readonly resetGeneration?: number;
 }>;
 
 type NativePasteTextEvent = NativeSyntheticEvent<
@@ -131,6 +134,7 @@ export function ComposerEditor({
   onContentSizeChange,
   onSubmit,
   contentInsetVertical = 0,
+  readResetGeneration = NO_RESET,
   ...props
 }: ComposerEditorProps) {
   const messages = useMessages();
@@ -139,6 +143,8 @@ export function ComposerEditor({
   const mostRecentEventCountRef = useRef(0);
   const [mostRecentEventCount, setMostRecentEventCount] = useState(0);
   const [, forceNativeEventRender] = useState(0);
+  // Native stamps every event with the reset generation it had applied.
+  const nativeResetGenerationRef = useRef(0);
   // Start history empty so restored drafts or recycled views receive a non-echo controlled payload.
   const nativeEventSnapshotsRef = useRef<ComposerNativeEventSnapshot[]>([]);
   // Tokens advance from the previous committed value; render-phase state keeps
@@ -226,10 +232,12 @@ export function ComposerEditor({
   // the native revision and rejected by the editor instead of re-applying a
   // stale caret or stale text mid-typing.
   /* oxlint-disable react/refs -- Native controlled edits must reconcile against the last acknowledged native event before sending the next payload. */
+  const resetGeneration = readResetGeneration();
+  // Native restarts its revision at a reset's stamp, so stamp it at the latest acknowledged event.
   // A rebase can produce the same text as a previously rejected update, at a newer caret revision.
   const dictationId = props.dictationEdit?.idFor(props.value);
   const controlledEventCount =
-    dictationId !== undefined
+    dictationId !== undefined || resetGeneration > nativeResetGenerationRef.current
       ? mostRecentEventCount
       : resolveComposerControlledEventCount(
           props.value,
@@ -255,6 +263,7 @@ export function ComposerEditor({
     mostRecentEventCount: controlledEventCount,
     dictationId,
     isNativeEcho,
+    resetGeneration,
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prunes native editor event snapshots once a committed payload acknowledges them
   useEffect(() => {
@@ -286,12 +295,18 @@ export function ComposerEditor({
     event: T,
     selectionOnly = false,
   ) => {
+    const currentResetGeneration = readResetGeneration();
+    // Native builds from before Android sent resetGeneration omit it; treat them as current.
+    const incomingResetGeneration = event.resetGeneration ?? currentResetGeneration;
     const acknowledgedEventCount = acknowledgeComposerNativeEvent(
       mostRecentEventCountRef.current,
       event.eventCount,
+      currentResetGeneration,
+      incomingResetGeneration,
     );
     if (acknowledgedEventCount === null) return;
     mostRecentEventCountRef.current = acknowledgedEventCount;
+    nativeResetGenerationRef.current = incomingResetGeneration;
     // The revision describes what native actually showed, before adding any pending transcript.
     nativeEventSnapshotsRef.current.push({
       eventCount: acknowledgedEventCount,
@@ -380,7 +395,14 @@ export function ComposerEditor({
         onComposerSelectionChange={(event) => {
           applyNativeChange(event.nativeEvent, true);
         }}
-        onComposerPasteImages={(event) => onPasteImages?.(event.nativeEvent.uris)}
+        onComposerPasteImages={({ nativeEvent }) => {
+          if (
+            nativeEvent.resetGeneration !== undefined &&
+            nativeEvent.resetGeneration !== readResetGeneration()
+          )
+            return;
+          onPasteImages?.(nativeEvent.uris);
+        }}
         onComposerContextPress={(event) => props.onContextPress?.(event.nativeEvent)}
         onComposerPasteContext={(event) => {
           const paste = applyNativeChange(event.nativeEvent);
