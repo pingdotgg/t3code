@@ -14,6 +14,7 @@ vi.mock(import("./useTheme"), () => ({ refreshTheme }) as never);
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
+  createVividThemeColors,
   getStandardThemeColors,
   getThemeDefinition,
   publishedThemeDefinitions,
@@ -55,7 +56,10 @@ describe("environment themes", () => {
       "partial",
       "light-variant",
     ]);
-    const [, partial, lightVariant] = definitions;
+    const [nightfall, partial, lightVariant] = definitions;
+    expect(nightfall?.colors).toEqual(
+      createVividThemeColors("dark", NIGHTFALL_THEME.canvas, NIGHTFALL_THEME.accent),
+    );
     expect(partial?.colors).toEqual({
       ...getStandardThemeColors("dark"),
       canvas: "#000000",
