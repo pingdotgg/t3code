@@ -451,12 +451,15 @@ export const make = Effect.gen(function* () {
             reactionsByNoteId: new Map<string, ReadonlyArray<PullRequestReaction>>(),
             editedAtByNoteId: new Map<string, string>(),
             botLogins: new Set<string>(),
+            approvers: new Map<string, PullRequestActor>(),
+            approvalHeadSha: null,
           }),
           // Fresh, not the cached detail: refs from before a push would mark every thread outdated.
           recoverRead(
             cli.getMergeRequestDetail({ ...input, downstreamChecks: false }).pipe(
               Effect.map((mergeRequest) => ({
                 url: mergeRequest.url,
+                headSha: mergeRequest.headSha ?? mergeRequest.diffRefs?.headSha,
                 diffRefs: mergeRequest.diffRefs,
               })),
             ),
@@ -469,6 +472,21 @@ export const make = Effect.gen(function* () {
         Effect.map(
           ([notes, commits, discussions, awards, detail]): ProviderChangeRequestActivity => {
             const noteUrl = (id: string) => (detail === null ? null : `${detail.url}#note_${id}`);
+            // GitLab returns commits newest first and decodeCommitsJson reverses them.
+            const sameHead =
+              awards.approvalHeadSha !== null &&
+              awards.approvalHeadSha === commits.at(-1)?.oid &&
+              (detail?.headSha === undefined || detail.headSha === awards.approvalHeadSha);
+            // Notes arrive oldest first. Only the last verdict can match a current approver,
+            // and a truncated history may be missing that verdict.
+            const latestByApprover = new Map<string, string>();
+            if (sameHead && !notes.truncated) {
+              for (const note of notes.comments) {
+                if (note.kind !== "review" || !note.author) continue;
+                const login = note.author.login.toLowerCase();
+                if (awards.approvers.has(login)) latestByApprover.set(login, note.id);
+              }
+            }
             const findingIds = new Set(discussions.overviewFindingIds);
             const edited = (id: string) => {
               const editedAt = awards.editedAtByNoteId.get(id);
@@ -488,8 +506,18 @@ export const make = Effect.gen(function* () {
             });
             return {
               reactions: awards.reactions,
+              ...(sameHead && notes.truncated && awards.approvers.size > 0
+                ? { currentApprovers: [...awards.approvers.values()] }
+                : {}),
               comments: notes.comments.map((comment) => ({
                 ...comment,
+                ...(comment.reviewState === "APPROVED"
+                  ? {
+                      approvalConfirmed:
+                        comment.author !== null &&
+                        latestByApprover.get(comment.author.login.toLowerCase()) === comment.id,
+                    }
+                  : {}),
                 ...(findingIds.has(comment.id) ? { kind: "review-comment" as const } : {}),
                 ...edited(comment.id),
                 author: withBotFlag(comment.author),
