@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -9,7 +10,11 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { awaitCliNotarization, signMacArchiveContents } from "./build-cli-archive.ts";
+import {
+  awaitCliNotarization,
+  signMacArchiveContents,
+  writeLinuxCliArchive,
+} from "./build-cli-archive.ts";
 
 const signedEnv = {
   T3CODE_CLI_MAC_SIGN_IDENTITY: "Developer ID Application: Test (TEAM)",
@@ -216,5 +221,64 @@ it.layer(NodeServices.layer)("build-cli-archive notarization", (it) => {
       assert.equal(error._tag, "CliArchiveNotarizationRejectedError");
       assert.isTrue(notarySubcommands(stub.calls)[0]?.includes("--wait"));
     }).pipe(Effect.scoped),
+  );
+});
+
+it.layer(NodeServices.layer)("build-cli-archive Linux archive", (it) => {
+  it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+    "writes files that change every release after the ones an update can reuse",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const stageRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cli-linux-" });
+          const stem = "AgentVela-linux-x64";
+          for (const file of [
+            "agentvela",
+            "client/index.html",
+            "client/assets/font-abcd1234.woff2",
+            "client/assets/index-abcd1234.js",
+            "node_modules/@cursor/sdk/index.js",
+            "node_modules/native/addon.node",
+          ]) {
+            const target = path.join(stageRoot, stem, file);
+            yield* fs.makeDirectory(path.dirname(target), { recursive: true });
+            yield* fs.writeFileString(target, file);
+          }
+          yield* fs.chmod(path.join(stageRoot, stem, "agentvela"), 0o755);
+          const archivePath = path.join(stageRoot, "out.tar.gz");
+
+          yield* writeLinuxCliArchive({ stageRoot, stem, archivePath });
+
+          const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const listing = yield* spawner.lines(ChildProcess.make("tar", ["-tzf", archivePath]));
+          assert.deepStrictEqual(
+            listing.filter((member) => !member.endsWith("/")),
+            [
+              `${stem}/client/assets/font-abcd1234.woff2`,
+              `${stem}/node_modules/native/addon.node`,
+              `${stem}/node_modules/@cursor/sdk/index.js`,
+              `${stem}/agentvela`,
+              `${stem}/client/assets/index-abcd1234.js`,
+              `${stem}/client/index.html`,
+            ],
+          );
+
+          const installed = path.join(stageRoot, "installed");
+          yield* fs.makeDirectory(installed);
+          yield* spawner.lines(
+            ChildProcess.make("tar", [
+              "-xzf",
+              archivePath,
+              "-C",
+              installed,
+              "--strip-components=1",
+            ]),
+          );
+          const executable = yield* fs.stat(path.join(installed, "agentvela"));
+          assert.equal(executable.mode & 0o777, 0o755);
+        }),
+      ),
   );
 });
