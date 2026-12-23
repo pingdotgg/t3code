@@ -5,16 +5,18 @@ import {
   EnvironmentId,
   GitRefName,
   MessageId,
-  type ModelSelection,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2Run,
-  type OrchestrationV2ThreadProjection,
   ProjectId,
-  ProviderInstanceId,
   ProviderThreadId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2Run,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
@@ -137,6 +139,17 @@ const planFork = (
 it.effect("resets a fork's pin, snooze, settle and delegation state but keeps its origin", () =>
   Effect.gen(function* () {
     const linkOrigin = { sessionId: "mcp-session:fork-source", label: "Linked laptop" };
+    const watch = {
+      startedAt: "2026-06-10T12:00:00.000Z",
+      headSha: "abc123",
+      failedChecks: [],
+      passed: false,
+      passedChecks: [],
+      remarksThrough: "2026-06-10T12:00:00.000Z",
+      remarkIds: [],
+      conflicting: false,
+      wakes: 0,
+    };
     const sourceThread: OrchestrationV2AppThread = {
       ...makeSourceThread(),
       lastSnoozeWakeAt: snoozedAt,
@@ -149,6 +162,7 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
         threadId: ThreadId.make("linked-parent"),
         title: "Linked parent",
       },
+      launchedFrom: { threadId: ThreadId.make("launching-thread") },
       handoff: {
         state: "departed",
         handoffId: "handoff:fork-source",
@@ -167,6 +181,8 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
           linkedAt: "2026-06-10T12:00:00.000Z",
           snapshot: null,
           stack: null,
+          watch,
+          endedWatch: watch,
         },
       ],
       historyOrigin: "v1_import",
@@ -188,7 +204,10 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
     assert.isNull(result.targetThread.autoSettleDisabledAt);
     assert.equal(result.targetThread.pullRequests?.[0]?.number, 42);
     assert.isUndefined(result.targetThread.pullRequests?.[0]?.reviewTarget);
+    assert.isUndefined(result.targetThread.pullRequests?.[0]?.watch);
+    assert.isUndefined(result.targetThread.pullRequests?.[0]?.endedWatch);
     assert.isUndefined(result.targetThread.delegatedFrom);
+    assert.isUndefined(result.targetThread.launchedFrom);
     assert.isUndefined(result.targetThread.handoff);
     assert.equal(result.targetThread.historyOrigin, "v1_import");
     assert.deepEqual(result.targetThread.linkOrigin, linkOrigin);

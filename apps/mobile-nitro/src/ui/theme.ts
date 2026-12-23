@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { ProjectIconColor } from "@t3tools/contracts";
+import { ProjectIconColor } from "@t3tools/contracts/project";
 import {
   DEFAULT_MOBILE_THEME_ID,
   PROJECT_ICON_COLORS,

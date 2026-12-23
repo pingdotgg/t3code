@@ -40,14 +40,13 @@ import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
-  CommandId,
-  type EnvironmentId,
-  ProjectId,
-  type SourceControlProviderKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { CommandId, ProjectId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Cause from "effect/Cause";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { type Ref, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";

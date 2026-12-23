@@ -323,6 +323,7 @@ private constructor(
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
       typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
       letterSpacing = -0.024f
+      includeFontPadding = false
       maxLines = 1
     }
     row.addView(
