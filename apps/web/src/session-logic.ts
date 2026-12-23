@@ -45,6 +45,7 @@ import { threadRuntimeHasInterruptibleRun } from "@t3tools/client-runtime/state/
 import {
   turnItemIsWithdrawnReply,
   turnItemIsWorkspacePreparation,
+  sameAttemptNodes,
 } from "@t3tools/client-runtime/state/turn-item-presentation";
 
 import {
@@ -996,37 +997,6 @@ function samePlanStatuses(
   });
 }
 
-function sameAttemptNodes(next: TimelineEntriesInput, previous: TimelineEntriesInput): boolean {
-  if (next.nodes === previous.nodes) return true;
-  const nodes = next.nodes ?? [];
-  const before = previous.nodes ?? [];
-  if (
-    nodes.length < before.length ||
-    !before.every((node, index) => {
-      const after = nodes[index]!;
-      return (
-        node === after ||
-        (node.id === after.id &&
-          node.parentNodeId === after.parentNodeId &&
-          node.rootNodeId === after.rootNodeId)
-      );
-    })
-  ) {
-    return false;
-  }
-  if (nodes.length === before.length) return true;
-  const addedIds = new Set(nodes.slice(before.length).map((node) => node.id));
-  return (
-    !before.some(
-      ({ parentNodeId }, index) =>
-        parentNodeId !== null &&
-        parentNodeId !== before[index - 1]?.parentNodeId &&
-        addedIds.has(parentNodeId),
-    ) &&
-    !previous.visibleTurnItems.some(({ item }) => item.nodeId !== null && addedIds.has(item.nodeId))
-  );
-}
-
 function replacedAttempts(
   next: TimelineEntriesInput["attempts"] = [],
   previous: TimelineEntriesInput["attempts"] = [],
@@ -1061,7 +1031,7 @@ function reuseTimelineEntries(
     !shallow(input.optimisticMessages, before.optimisticMessages) ||
     !shallow(input.anchoredMessages, before.anchoredMessages) ||
     !shallow(input.attachmentUrlById, before.attachmentUrlById) ||
-    !sameAttemptNodes(input, before) ||
+    !sameAttemptNodes(input.nodes, before.nodes, before.visibleTurnItems) ||
     !samePlanStatuses(input.plans, before.plans) ||
     input.resolve !== before.resolve
   ) {
