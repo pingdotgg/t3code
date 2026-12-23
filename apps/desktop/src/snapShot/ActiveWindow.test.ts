@@ -1,4 +1,5 @@
 import * as NodeEvents from "node:events";
+import * as NodeVM from "node:vm";
 
 import { assert, beforeEach, expect, it, vi } from "vite-plus/test";
 
@@ -216,4 +217,68 @@ it("reports the process failure when osascript exits before reading stdin", asyn
   );
 
   await expect(activeWindow("darwin")).rejects.toBe(failure);
+});
+
+it("finds the frontmost app's window when macOS reports its PID as -1", async () => {
+  const wrap = (value: unknown) => ({ js: value });
+  const windows = [
+    { pid: 50, name: "Finder", id: 1 },
+    { pid: 35_409, name: "Device Hub", id: 2 },
+  ].map(({ pid, name, id }) => {
+    const info: Record<string, unknown> = {
+      kCGWindowNumber: id,
+      kCGWindowOwnerPID: pid,
+      kCGWindowOwnerName: name,
+      kCGWindowLayer: 0,
+      kCGWindowName: name,
+      kCGWindowAlpha: 1,
+      kCGWindowBounds: { X: 0, Y: 0, Width: 800, Height: 600 },
+    };
+    return { objectForKey: (key: string) => wrap(info[key]) };
+  });
+  const unwrap = (value: { js: unknown }) => value.js;
+  const bindings = {
+    ObjC: {
+      import: () => undefined,
+      castRefToObject: (value: unknown) => value,
+      unwrap,
+      deepUnwrap: unwrap,
+    },
+    $: {
+      NSWorkspace: {
+        sharedWorkspace: {
+          frontmostApplication: {
+            isNil: () => false,
+            processIdentifier: -1,
+            localizedName: wrap("Device Hub"),
+            bundleURL: { path: wrap("/Applications/DeviceHub.app") },
+            bundleIdentifier: wrap("com.example.devicehub"),
+          },
+        },
+      },
+      CGWindowListCopyWindowInfo: () => windows,
+      CFMakeCollectable: () => undefined,
+      CFArrayGetCount: (list: typeof windows) => list.length,
+      CFArrayGetValueAtIndex: (list: typeof windows, index: number) => list[index],
+    },
+  };
+  execFileMock.mockImplementation(
+    (
+      _file: string,
+      _args: ReadonlyArray<string>,
+      _options: unknown,
+      callback: (error: Error | null, stdout: string) => void,
+    ) => ({
+      stdin: {
+        on: vi.fn(),
+        end: (script: string) =>
+          callback(null, String(NodeVM.runInNewContext(`${script}\nrun();`, bindings))),
+      },
+    }),
+  );
+
+  const window = await activeWindow("darwin");
+
+  assert.strictEqual(window?.id, 2);
+  assert.strictEqual(window?.owner.processId, 35_409);
 });
