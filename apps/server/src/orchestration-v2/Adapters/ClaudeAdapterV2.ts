@@ -2010,7 +2010,6 @@ export const layerQueryRunner: Layer.Layer<
             const started = (pid: number) => {
               if (unit !== undefined) return void runFork(agentScope.hold(unit, pid));
               const tracker = trackDescendants(pid, `${CLAUDE_CLI_MARKER_ENV}=${cliId}`);
-              child.once("exit", () => runFork(tracker.stop));
               descendants = tracker;
             };
             if (child.pid !== undefined) started(child.pid);
@@ -2043,20 +2042,29 @@ export const layerQueryRunner: Layer.Layer<
         spawnedProcess = child;
         // A spawn that fails emits only "error".
         const releaseAgent = portDiscovery.trackAgent();
-        child.once("exit", releaseAgent);
         child.on("error", releaseAgent);
         processExited = child.exitCode !== null || child.signalCode != null;
+        let resolveProcessExit: (() => void) | undefined;
         processExit = new Promise<void>((resolve) => {
           if (processExited) resolve();
-          else
-            child.once("exit", () => {
-              processExited = true;
-              resolve();
-            });
+          else resolveProcessExit = resolve;
           // Without a pid it never started. An abort emits "error" too, and "exit" follows.
           child.once("error", () => {
             if (!("pid" in child && typeof child.pid === "number")) resolve();
           });
+        });
+        // Keep exit cleanup in one listener so the SDK's own exit listeners stay within Node's default limit.
+        child.once("exit", () => {
+          try {
+            if (descendants) runFork(descendants.stop);
+          } catch {}
+          try {
+            releaseAgent();
+          } catch {}
+          if (resolveProcessExit) {
+            processExited = true;
+            resolveProcessExit();
+          }
         });
         return child;
       };
