@@ -1,7 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { toggleUsageProvider } from "@t3tools/client-runtime/state/usage";
 import { usageProgress } from "@t3tools/client-runtime/state/usage-progress";
-import { type EnvironmentId, type UsageProviderKind } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { UsageProviderKind } from "@t3tools/contracts/usage";
 import {
   enumerateDays,
   enumerateHourStarts,

@@ -7,7 +7,7 @@ import type {
   NativeReviewDiffTheme,
 } from "./nativeReviewDiffTypes.ts";
 import * as Arr from "effect/Array";
-import { pipe } from "effect/Function";
+import * as Function from "effect/Function";
 import type { Theme } from "../../ui/theme.ts";
 import { computeWordAltDiffRanges } from "./reviewWordDiffs.ts";
 import {
@@ -292,7 +292,7 @@ function trimWordDiffRanges(
   content: string,
   ranges: NonNullable<NativeReviewDiffRow["wordDiffRanges"]>,
 ): NonNullable<NativeReviewDiffRow["wordDiffRanges"]> {
-  return pipe(
+  return Function.pipe(
     ranges,
     Arr.flatMap((range) => {
       let start = Math.max(0, range.start);
