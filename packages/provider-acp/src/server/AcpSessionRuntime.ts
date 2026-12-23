@@ -226,11 +226,18 @@ function mcpFailureCause(text: string): AcpMcpFailureCause | undefined {
   return LAUNCH_FAILURE.test(text) ? { kind: "launch" } : undefined;
 }
 
-/** A missing command and a refused request stay that way; a timeout, a 429 or a 5xx may pass. */
-const isLastingMcpFailure = (cause: AcpMcpFailureCause | undefined) =>
+// "Failed to start" is also what a server that is still coming up looks like; these are not.
+const COMMAND_CANNOT_RUN = /\b(?:ENOENT|EACCES)\b|command not found|no such file or directory/iu;
+
+/**
+ * Whether retrying cannot help: a command that is missing or not executable, or a refused request.
+ * A timeout, a refused connection, a 429 or a 5xx may pass, so those keep the caller's retries.
+ */
+const isLastingMcpFailure = (cause: AcpMcpFailureCause | undefined, text: string) =>
   cause !== undefined &&
-  (cause.kind === "launch" ||
-    (cause.status >= 400 && cause.status < 500 && cause.status !== 408 && cause.status !== 429));
+  (cause.kind === "launch"
+    ? COMMAND_CANNOT_RUN.test(text)
+    : cause.status >= 400 && cause.status < 500 && cause.status !== 408 && cause.status !== 429);
 
 const MCP_ERROR_TEXT_LIMIT = 4_096;
 const isNameCharacter = (character: string | undefined) =>
@@ -1127,7 +1134,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
                 required: isRequired(server),
               })),
             });
-          const rejection = isLastingMcpFailure(cause)
+          const rejection = isLastingMcpFailure(cause, text)
             ? JSON.stringify([error.code, named ?? null, cause])
             : undefined;
           if (

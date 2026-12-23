@@ -2574,20 +2574,37 @@ describe("AcpAdapter", () => {
       reason: "spawn /nonexistent/mcp ENOENT",
       failedOpens: 1,
       lastWillRetry: true,
+      healthyFromOpen: Infinity,
     },
     {
       name: "a server that refuses the request is left out on the second worker attempt",
       reason: "HTTP 401: missing required Authorization header",
       failedOpens: 1,
       lastWillRetry: true,
+      healthyFromOpen: Infinity,
     },
     {
       name: "a cause that may pass keeps the worker's whole retry budget",
       reason: "fetch failed",
       failedOpens: 4,
       lastWillRetry: false,
+      healthyFromOpen: Infinity,
     },
-  ])("rejected MCP setup: $name", ({ reason, failedOpens, lastWillRetry }) =>
+    {
+      name: "a server that is still starting is kept once it is up",
+      reason: "failed to start: connection refused",
+      failedOpens: 2,
+      lastWillRetry: true,
+      healthyFromOpen: 2,
+    },
+    {
+      name: "a server that times out while starting is kept once it is up",
+      reason: "failed to start: timed out waiting for initialization",
+      failedOpens: 2,
+      lastWillRetry: true,
+      healthyFromOpen: 2,
+    },
+  ])("rejected MCP setup: $name", ({ reason, failedOpens, lastWillRetry, healthyFromOpen }) =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("acp-test-mcp-retries");
       const threadId = ThreadId.make("thread-acp-mcp-retries");
@@ -2607,6 +2624,7 @@ describe("AcpAdapter", () => {
         },
       });
       const sent: Array<ReadonlyArray<string>> = [];
+      let opens = 0;
       const adapter = yield* makeAcpAdapter({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
@@ -2620,10 +2638,13 @@ describe("AcpAdapter", () => {
               spawn: {
                 command: process.execPath,
                 args: [NodePath.join(import.meta.dirname, "../../../scripts/acp-mock-agent.ts")],
-                env: {
-                  T3_ACP_FAILING_MCP_SERVER: "bad",
-                  T3_ACP_FAILING_MCP_SERVER_REASON: reason,
-                },
+                env:
+                  opens++ < healthyFromOpen
+                    ? {
+                        T3_ACP_FAILING_MCP_SERVER: "bad",
+                        T3_ACP_FAILING_MCP_SERVER_REASON: reason,
+                      }
+                    : {},
               },
               requestLogger: (event) =>
                 Effect.sync(() => {
@@ -2658,7 +2679,7 @@ describe("AcpAdapter", () => {
 
       assert.deepEqual(sent, [
         ...Array.from({ length: failedOpens + 1 }, () => ["t3-code", "bad"]),
-        ["t3-code"],
+        ...(healthyFromOpen === Infinity ? [["t3-code"]] : []),
       ]);
     }).pipe(Effect.provide(layerTest)),
   );
