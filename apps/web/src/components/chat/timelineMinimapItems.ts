@@ -3,6 +3,7 @@ import {
   collectAssistantCitations,
   splitsSurrogatePair,
 } from "@t3tools/shared/assistantCitations";
+import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
 import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
@@ -255,6 +256,8 @@ export function resolveTimelineMinimapPreview(
     : {
         ...item,
         userText: item.userText === null ? null : userMessagePreview(item.userText),
-        assistantText: markdownMinimapPreview(item.assistantText),
+        assistantText: markdownMinimapPreview(
+          item.assistantText && blankCodexQuestionFences(item.assistantText),
+        ),
       };
 }

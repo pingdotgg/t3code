@@ -1,3 +1,4 @@
+import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import { graphemePrefixByCodePoints } from "@t3tools/shared/graphemes";
 import type { RunId } from "@t3tools/contracts/baseSchemas";
 import type { ScreenReaderAnnouncements } from "@t3tools/contracts/settings";
@@ -157,7 +158,7 @@ export function turnDetail(
     if (entry.kind === "message") {
       messages.push({
         id: entry.message.id,
-        text: entry.message.text,
+        text: blankCodexQuestionFences(entry.message.text),
         finished:
           !entry.message.streaming &&
           continuedRunIds.has(runId) &&
