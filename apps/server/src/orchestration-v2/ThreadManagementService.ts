@@ -1,31 +1,28 @@
-import type {
-  OrchestrationV2SearchThreadInput,
-  OrchestrationV2SearchThreadResult,
-} from "@t3tools/contracts";
-import type {
-  ActiveThreadListEntry,
-  ProjectionRecordField,
-  ProjectionRecordFilter,
-  ProjectionRecords,
-  ShellSnapshotOptions,
-} from "./ProjectionStore.ts";
 import {
-  canonicalJsonDigest,
-  type ChatAttachment,
   CommandId,
-  isCompactionCommandMessage,
-  isDelegatedAppThread,
-  isListedThreadLineage,
-  isOrchestrationV2WorkActive,
   MessageId,
+  ProjectId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
   type NodeId,
+  type ProviderSessionId,
+  type ScheduledTaskId,
+  type TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
+import {
+  type ChatAttachment,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+} from "@t3tools/contracts/chatAttachment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  type OrchestrationV2SearchThreadInput,
+  type OrchestrationV2SearchThreadResult,
   type OrchestrationV2ProjectedTurnItem,
-  OrchestrationV2StopWorkflowError,
   type OrchestrationV2StopWorkflowInput,
-  OrchestrationV2ForceStopThreadError,
   type OrchestrationV2ForceStopThreadInput,
   type OrchestrationV2ForceStopThreadResult,
-  type ModelSelection,
   type OrchestrationV2Actor,
   type OrchestrationV2Command,
   type OrchestrationV2GetTurnItemResult,
@@ -39,17 +36,22 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadTranscript,
   type OrchestrationV2TurnItem,
-  ProjectId,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-  ProviderInstanceId,
-  type ProviderSessionId,
-  resolveProjectProviderInstanceEnabled,
-  RunId,
-  RuntimeRequestId,
-  type ScheduledTaskId,
-  ThreadId,
-  type TurnItemId,
-} from "@t3tools/contracts";
+  isCompactionCommandMessage,
+  isDelegatedAppThread,
+  isListedThreadLineage,
+  isOrchestrationV2WorkActive,
+  OrchestrationV2StopWorkflowError,
+  OrchestrationV2ForceStopThreadError,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
+import type {
+  ActiveThreadListEntry,
+  ProjectionRecordField,
+  ProjectionRecordFilter,
+  ProjectionRecords,
+  ShellSnapshotOptions,
+} from "./ProjectionStore.ts";
 import {
   delegatedTaskProgress,
   delegatedTaskReportRuns,
@@ -64,6 +66,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -725,6 +728,7 @@ const make = Effect.gen(function* () {
         .pipe(Effect.map((item) => (item === row.item ? row : { ...row, item }))),
     );
   const layerScope = yield* Effect.scope;
+  const pendingCloses = yield* FiberMap.make<string>();
   const agentScope = yield* AgentScope;
   const legacyImporter = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -1905,12 +1909,16 @@ const make = Effect.gen(function* () {
   )(function* (input) {
     const shell = input.byOwnAgent ? yield* orchestrator.getThreadShell(input.threadId) : null;
     if (shell != null && shell.activeRunId !== null) {
+      // Whatever cancels this request also cancels an older one, so only the newest waits.
       yield* closeAfterRun({
         action: input.action,
         projectId: shell.projectId,
         threadId: shell.id,
         runId: shell.activeRunId,
-      }).pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(layerScope));
+      }).pipe(
+        Effect.ignoreCause({ log: true }),
+        FiberMap.run(pendingCloses, `${input.action}:${shell.id}`),
+      );
       return input.action === "archive"
         ? ({ archivesWhenTurnEnds: true } as const)
         : ({ settlesWhenTurnEnds: true } as const);

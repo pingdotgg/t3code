@@ -2,16 +2,7 @@ import type {
   ChatGptHandoffState,
   ProviderAuthState,
   ProviderInstallState,
-} from "@t3tools/contracts";
-
-export function readCodexSetupMode(config: unknown): "managed" | "existing" {
-  return config !== null &&
-    typeof config === "object" &&
-    "setupMode" in config &&
-    config.setupMode === "managed"
-    ? "managed"
-    : "existing";
-}
+} from "@t3tools/contracts/providerSetup";
 
 const RUNNING_INSTALL_PHASES = new Set(["downloading", "extracting", "verifying"]);
 
