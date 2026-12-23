@@ -214,19 +214,15 @@ export function deriveThreadQueueWorkflowState(
       : projection.messages.find((message) => message.id === activeRun.userMessageId);
   const promoteSkipsCompaction =
     activeMessage !== undefined && isCompactionCommandMessage(activeMessage);
-  const hasSteerableProviderTurn =
-    activeRun?.status === "running" &&
-    activeRun.activeAttemptId !== null &&
-    projection.providerTurns.some(
-      (turn) => turn.runAttemptId === activeRun.activeAttemptId && turn.status === "running",
-    );
-  const stopRequested = runStopRequested(projection, activeRun?.id) && !promoteSkipsCompaction;
-  const runningProviderTurnId =
+  const runningProviderTurn =
     activeRun === null || activeRun.activeAttemptId === null
       ? undefined
       : projection.providerTurns.find(
           (turn) => turn.runAttemptId === activeRun.activeAttemptId && turn.status === "running",
-        )?.id;
+        );
+  const hasSteerableProviderTurn =
+    activeRun?.status === "running" && runningProviderTurn !== undefined;
+  const stopRequested = runStopRequested(projection, activeRun?.id) && !promoteSkipsCompaction;
   const queuedRuns = copySorted(
     getUserQueuedThreadRuns(projection),
     (left, right) =>
@@ -237,9 +233,10 @@ export function deriveThreadQueueWorkflowState(
     // Promoting either of these only moves it first, so the server refuses it for the head of
     // the queue. A goal command is left out: promoting one can stop the turn instead.
     const runsNext =
-      (message !== undefined && isSlashCommand(message) && parseGoalCommand(message) === null) ||
-      (run.steerDeclinedByProviderTurnId !== undefined &&
-        run.steerDeclinedByProviderTurnId === runningProviderTurnId);
+      index === 0 &&
+      ((run.steerDeclinedByProviderTurnId !== undefined &&
+        run.steerDeclinedByProviderTurnId === runningProviderTurn?.id) ||
+        (message !== undefined && isSlashCommand(message) && parseGoalCommand(message) === null));
     return {
       run,
       // A queued guest message shows the guest's words; the agent still gets the attributed text.
@@ -247,8 +244,7 @@ export function deriveThreadQueueWorkflowState(
       attachments: message?.attachments ?? [],
       messageId: run.userMessageId,
       stopBlocksPromotion: stopRequested && !(message !== undefined && isSlashCommand(message)),
-      startsOwnTurn:
-        run.freshContext === true || run.outputSchema !== undefined || (index === 0 && runsNext),
+      startsOwnTurn: run.freshContext === true || run.outputSchema !== undefined || runsNext,
       ...(message?.context ? { context: message.context } : {}),
       ...(message ? { message } : {}),
     };

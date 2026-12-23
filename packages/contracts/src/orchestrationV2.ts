@@ -4401,6 +4401,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     type: Schema.Literal("queued-runs.steer-check"),
     commandId: CommandId,
     threadId: ThreadId,
+    providerTurnId: ProviderTurnId,
   }),
   Schema.Struct({
     type: Schema.Literal("thread.background-work.settle"),

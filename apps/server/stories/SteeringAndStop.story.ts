@@ -421,6 +421,40 @@ describe("Spec: Steering & Completion Races", () => {
     },
   );
 
+  it.effect("marks a message queued before the turn was running once the turn starts", () => {
+    const skillStory = Story.make({
+      name: "steer-declined-before-running",
+      providers: {
+        codex: {
+          driver: "codex",
+          needsOwnTurn: ({ text }) => Effect.succeed(text.includes("$review")),
+        },
+      },
+    });
+    const t1 = Thread.ref("steer-declined-before-running");
+    return skillStory(
+      Story.when(Thread.create(t1)),
+      Story.when(Thread.send(t1, "first")),
+      Story.call(Provider.startTurn, { threadId: t1, text: "first" }),
+      Story.succeed(Provider.startTurn),
+      Story.when(Thread.queue(t1, "check this with $review")),
+      Story.projection(t1, (projection) =>
+        assert.isUndefined(
+          projection.runs.find((run) => run.status === "queued")?.steerDeclinedByProviderTurnId,
+        ),
+      ),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.projection(t1, (projection) => {
+        const running = projection.providerTurns.find((turn) => turn.status === "running")?.id;
+        assert.isDefined(running);
+        assert.strictEqual(
+          projection.runs.find((run) => run.status === "queued")?.steerDeclinedByProviderTurnId,
+          running,
+        );
+      }),
+    );
+  });
+
   it.effect(
     "re-marks a queued message when an edit changes whether the running turn declines it",
     () => {

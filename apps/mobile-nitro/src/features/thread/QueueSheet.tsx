@@ -130,7 +130,6 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     { openQuestionCount: pendingRequests?.userInputs.length ?? 0 },
     m,
   );
-  const offersSend = workflow?.canPromoteToSteer === true || workflow?.canSendNow === true;
 
   const hadQueuedRuns = useRef(queuedRuns.length > 0);
   // Closes the native sheet once the server-side queue empties after it had runs.
@@ -249,12 +248,12 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
       {queuedRuns.map(({ run, text, attachments, context, message, startsOwnTurn }, index) => {
         const isEditing = editing?.runId === run.id;
         const busy = resuming || busyRunId !== null;
-        const canSteer =
-          !workspaceMissing &&
-          (workflow?.canPromoteToSteer ?? false) &&
-          (!startsOwnTurn || workflow?.promoteSkipsCompaction === true);
-        const canSend =
-          !busy && !workspaceMissing && (canSteer || (workflow?.canSendNow ?? false)) && !isEditing;
+        // A row the server would refuse to send has no Send now at all, as on web.
+        const offersSend =
+          workflow?.canSendNow === true ||
+          (workflow?.canPromoteToSteer === true &&
+            (!startsOwnTurn || workflow.promoteSkipsCompaction === true));
+        const canSend = !busy && !workspaceMissing && offersSend && !isEditing;
         const canEdit =
           !busy &&
           !savingEdit &&

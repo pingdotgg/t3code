@@ -2003,7 +2003,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ThreadId,
     NonNullable<OrchestrationV2ProviderTurn["runAttemptId"]>
   >();
-  // The provider turn whose start last re-marked this thread's queued messages.
+  // Threads whose queued messages are checked when a provider turn starts: one was queued with
+  // no running turn to ask, or a turn declined one and the next turn may not.
+  const steerRecheckThreads = new Set<ThreadId>();
+  // The provider turn whose start last checked this thread's queued messages.
   const steerCheckedTurns = new Map<ThreadId, OrchestrationV2ProviderTurn["id"]>();
   const messageIntake = yield* KeyedLock.make<ThreadId>();
   const nativeImportLocks = yield* KeyedLock.make<ProviderThreadId>();
@@ -8659,31 +8662,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   };
 
-  // An adapter answers from what its running turn loaded, so the answer is recorded against that
-  // turn and says nothing about the next one. Commands are refused by their text alone.
-  const steerDeclinedByProviderTurn = Effect.fn("Orchestrator.steerDeclinedByProviderTurn")(
-    function* (
-      command: OrchestrationV2ServerCommand,
-      target: OrchestrationV2Run | undefined,
-      message: Pick<OrchestrationV2ConversationMessage, "text" | "attachments">,
-    ) {
-      if (
-        target === undefined ||
-        target.activeAttemptId === null ||
-        isSlashCommand(message) ||
-        !(yield* providerNeedsOwnTurn(target, message.text))
-      ) {
-        return undefined;
-      }
-      const { providerTurns } = yield* loadProjectionForCommand(command, ["providerTurns"], {
-        providerTurnAttemptId: target.activeAttemptId,
-      });
-      return providerTurns.find(
-        (turn) => turn.runAttemptId === target.activeAttemptId && turn.status === "running",
-      )?.id;
-    },
-  );
-
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -9834,10 +9812,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               .map((candidate) => candidate.queuePosition ?? candidate.ordinal),
           ) + 1;
       }
-      const steerDeclinedByProviderTurnId =
-        command.delegatedCompletion === undefined && command.notification === undefined
-          ? yield* steerDeclinedByProviderTurn(command, activeRun, command)
-          : undefined;
+      // An adapter answers from what its running turn loaded, so the answer is recorded against
+      // that turn. With no turn to ask, the next one to start checks the message instead.
+      let steerDeclinedByProviderTurnId: OrchestrationV2ProviderTurn["id"] | undefined;
+      if (
+        command.delegatedCompletion === undefined &&
+        command.notification === undefined &&
+        !isSlashCommand(command) &&
+        (activeRun !== undefined || projection.runs.some((queued) => queued.status === "queued"))
+      ) {
+        const runningTurnId =
+          activeRun === undefined || activeRun.activeAttemptId === null
+            ? undefined
+            : projection.providerTurns.find(
+                (turn) =>
+                  turn.runAttemptId === activeRun.activeAttemptId && turn.status === "running",
+              )?.id;
+        if (activeRun === undefined || runningTurnId === undefined) {
+          steerRecheckThreads.add(command.threadId);
+        } else if (yield* providerNeedsOwnTurn(activeRun, command.text)) {
+          steerDeclinedByProviderTurnId = runningTurnId;
+          steerRecheckThreads.add(command.threadId);
+        }
+      }
       const run: OrchestrationV2Run = {
         id: runId,
         threadId: command.threadId,
@@ -14865,11 +14862,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const { steerWhenReadyRunId: _, ...queued } = updatedRun;
       updatedRun = queued;
     }
-    const steerDeclinedByProviderTurnId = yield* steerDeclinedByProviderTurn(
-      command,
-      projection.runs.find(isLiveRun),
-      { text: command.text, attachments: command.attachments ?? queuedMessage.attachments },
-    );
+    const liveRun = projection.runs.find(isLiveRun);
+    const editedIsCommand = isSlashCommand({
+      text: command.text,
+      attachments: command.attachments ?? queuedMessage.attachments,
+    });
+    const steerDeclinedByProviderTurnId =
+      !editedIsCommand &&
+      liveRun !== undefined &&
+      liveRun.activeAttemptId !== null &&
+      (yield* providerNeedsOwnTurn(liveRun, command.text))
+        ? (yield* loadProjectionForCommand(command, ["providerTurns"], {
+            providerTurnAttemptId: liveRun.activeAttemptId,
+          })).providerTurns.find(
+            (turn) => turn.runAttemptId === liveRun.activeAttemptId && turn.status === "running",
+          )?.id
+        : undefined;
+    // A turn that has not started yet answers the same as one that takes the message.
+    if (!editedIsCommand) steerRecheckThreads.add(command.threadId);
     if (steerDeclinedByProviderTurnId !== updatedRun.steerDeclinedByProviderTurnId) {
       const { steerDeclinedByProviderTurnId: _, ...unmarked } = updatedRun;
       updatedRun =
@@ -16183,20 +16193,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runStatuses: ["queued", "preparing", "starting", "running"],
       });
       const queuedRuns = runs.filter((run) => run.status === "queued");
-      if (queuedRuns.length === 0) return;
+      const target = runs.find(isLiveRun);
+      if (queuedRuns.length === 0 || target === undefined) return;
       const { messages } = yield* loadProjectionForCommand(command, ["messages"], {
         messageIds: queuedRuns.map((run) => run.userMessageId),
       });
-      const target = runs.find(isLiveRun);
+      const messageById = new Map(messages.map((message) => [message.id, message]));
       const now = yield* DateTime.now;
       for (const queuedRun of queuedRuns) {
-        const message = messages.find((candidate) => candidate.id === queuedRun.userMessageId);
+        const message = messageById.get(queuedRun.userMessageId);
         const declinedBy =
-          message === undefined ||
-          message.delegatedCompletion !== undefined ||
-          message.notification !== undefined
-            ? undefined
-            : yield* steerDeclinedByProviderTurn(command, target, message);
+          message !== undefined &&
+          message.delegatedCompletion === undefined &&
+          message.notification === undefined &&
+          !isSlashCommand(message) &&
+          (yield* providerNeedsOwnTurn(target, message.text))
+            ? command.providerTurnId
+            : undefined;
+        // The next turn may load other skills, so a declined message is checked again then.
+        if (declinedBy !== undefined) steerRecheckThreads.add(command.threadId);
         if (declinedBy === queuedRun.steerDeclinedByProviderTurnId) continue;
         const { steerDeclinedByProviderTurnId: _, ...unmarked } = queuedRun;
         yield* emit(
@@ -19657,7 +19672,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.type === "thread.delete"
     ) {
       checkedSteers.delete(command.threadId);
-      if (command.type === "thread.delete") steerCheckedTurns.delete(command.threadId);
+      if (command.type === "thread.delete") {
+        steerCheckedTurns.delete(command.threadId);
+        steerRecheckThreads.delete(command.threadId);
+      }
     }
     yield* Effect.annotateCurrentSpan({
       "orchestration_v2.command_id": command.commandId,
@@ -19719,7 +19737,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           pendingRestartStop !== undefined ||
           isUnobservedAcknowledgement(command) ||
           command.type === "thread.background-work.settle" ||
-          // Most turns find every queued message already marked right.
+          // A check often finds every queued message already marked right.
           command.type === "queued-runs.steer-check" ||
           // A stale visit changes no read state.
           command.type === "thread.visit" ||
@@ -20474,7 +20492,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           stored.event.type === "provider-turn.updated" &&
           stored.event.payload.status === "running" &&
           (checkedSteers.get(stored.event.threadId) !== stored.event.payload.runAttemptId ||
-            steerCheckedTurns.get(stored.event.threadId) !== stored.event.payload.id),
+            (steerRecheckThreads.has(stored.event.threadId) &&
+              steerCheckedTurns.get(stored.event.threadId) !== stored.event.payload.id)),
       ),
       Stream.runForEach(
         Effect.fn("Orchestrator.deliverDeferredSteers")(
@@ -20483,8 +20502,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             const threadId = stored.event.threadId;
             const turn = stored.event.payload;
             // An earlier check may have finished while this update waited for the lock.
-            const turnChecked = steerCheckedTurns.get(threadId) === turn.id;
-            if (turnChecked && checkedSteers.get(threadId) === turn.runAttemptId) return;
+            const recheck =
+              steerRecheckThreads.has(threadId) && steerCheckedTurns.get(threadId) !== turn.id;
+            if (!recheck && checkedSteers.get(threadId) === turn.runAttemptId) return;
             // A thread with no projection, like a nested subagent's, has no queued messages.
             const projection = yield* projectionStore
               .getThreadRecords(threadId, ["runs"], { runStatuses: ["queued", "running"] })
@@ -20498,14 +20518,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 candidate.activeAttemptId === turn.runAttemptId && candidate.status === "running",
             );
             if (run === undefined) return;
-            if (!turnChecked) {
+            if (recheck) {
               steerCheckedTurns.set(threadId, turn.id);
+              steerRecheckThreads.delete(threadId);
               // The adapter has this turn's skills by now; the previous turn's answers are stale.
               if (projection.runs.some((queued) => queued.status === "queued")) {
                 yield* dispatchWithReceiptEffect({
                   type: "queued-runs.steer-check",
                   commandId: CommandId.make(`command:steer-check:${turn.id}`),
                   threadId,
+                  providerTurnId: turn.id,
                 }).pipe(
                   Effect.catchCause((cause) =>
                     Effect.logWarning("Failed to check queued messages against the new turn", {
