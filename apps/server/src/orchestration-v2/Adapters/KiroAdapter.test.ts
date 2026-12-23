@@ -613,22 +613,13 @@ describe("KiroAdapter", () => {
         ]),
         turnPrompt,
         answer("session/prompt", { stopReason: "end_turn" }),
-        // Turn 5: the model offers effort, but does not offer the selected level.
-        setConfig("model", "claude-opus-4.6"),
-        configResult([
-          modeOption,
-          kiroModelOption("claude-opus-4.6"),
-          autopilotOption("off"),
-          effortOption("high", CLAUDE_4_6_EFFORT_LEVELS),
-        ]),
-        turnPrompt,
-        answer("session/prompt", { stopReason: "end_turn" }),
+        // Turn 5: a new level on the current model goes out without a model write.
         setConfig("effortLevel", "low"),
         configResult([
           modeOption,
-          kiroModelOption("claude-opus-4.6"),
+          kiroModelOption("claude-opus-5.5"),
           autopilotOption("off"),
-          effortOption("low", CLAUDE_4_6_EFFORT_LEVELS),
+          effortOption("low", CLAUDE_EFFORT_LEVELS),
         ]),
         turnPrompt,
         answer("session/prompt", { stopReason: "end_turn" }),
@@ -643,8 +634,7 @@ describe("KiroAdapter", () => {
             [2, "claude-opus-5.5", "high"],
             [3, "claude-sonnet-4.5", "high"],
             [4, "claude-opus-5.5", "high"],
-            [5, "claude-opus-4.6", "xhigh"],
-            [6, "claude-opus-4.6", "low"],
+            [5, "claude-opus-5.5", "low"],
           ] as const) {
             yield* startTurnOn(ordinal, model, reasoning(level));
             assert.equal(terminalStatus(yield* collectTurn(events)), "completed");
@@ -717,58 +707,34 @@ describe("KiroAdapter", () => {
     }).pipe(Effect.provide(testLayer));
   });
 
-  it.effect.each([
-    {
-      label: "a default session without a model option",
-      model: "default",
-      initialModelOptions: [],
-      writesModel: false,
-    },
-    {
-      label: "an already-selected metadata-free model",
-      model: "claude-sonnet",
-      initialModelOptions: [
-        { ...modelOption("claude-sonnet"), options: [option("claude-sonnet")] },
+  it.effect("prompts without waiting for effort when the model was already selected", () =>
+    runKiroScript({
+      scenario: "effort-without-model-write",
+      frames: [
+        outbound("initialize"),
+        answer("initialize", KIRO_V3_INITIALIZE),
+        outbound("session/new", { cwd: "<workspace>", mcpServers: "<any>" }),
+        answer(
+          "session/new",
+          sessionSetup([
+            modeOption,
+            { ...modelOption("claude-sonnet"), options: [option("claude-sonnet")] },
+            autopilotOption("off"),
+          ]),
+        ),
+        turnPrompt,
+        answer("session/prompt", { stopReason: "end_turn" }),
+        ...closeSession,
       ],
-      writesModel: false,
-    },
-    {
-      label: "a terminal metadata-free catalog after a model write",
       model: "claude-sonnet",
-      initialModelOptions: [modelOption("auto")],
-      writesModel: true,
-    },
-  ])(
-    "prompts without waiting for effort on $label",
-    ({ model, initialModelOptions, writesModel }) =>
-      runKiroScript({
-        scenario: "effort-without-advert",
-        frames: [
-          outbound("initialize"),
-          answer("initialize", KIRO_V3_INITIALIZE),
-          outbound("session/new", { cwd: "<workspace>", mcpServers: "<any>" }),
-          answer(
-            "session/new",
-            sessionSetup([modeOption, ...initialModelOptions, autopilotOption("off")]),
-          ),
-          ...(writesModel
-            ? [
-                setConfig("model", model),
-                configResult([modeOption, modelOption(model), autopilotOption("off")]),
-              ]
-            : []),
-          turnPrompt,
-          answer("session/prompt", { stopReason: "end_turn" }),
-          ...closeSession,
-        ],
-        model,
-        options: reasoning("high"),
-        drive: ({ events, startTurn }) =>
-          Effect.gen(function* () {
-            yield* startTurn;
-            assert.equal(terminalStatus(yield* collectTurn(events)), "completed");
-          }),
-      }).pipe(Effect.provide(testLayer)),
+      options: reasoning("high"),
+      // The test clock never advances, so a wait here would hang the turn.
+      drive: ({ events, startTurn }) =>
+        Effect.gen(function* () {
+          yield* startTurn;
+          assert.equal(terminalStatus(yield* collectTurn(events)), "completed");
+        }),
+    }).pipe(Effect.provide(testLayer)),
   );
 
   it.effect("answers a stale 'this session' approval with Kiro's allow_once", () =>

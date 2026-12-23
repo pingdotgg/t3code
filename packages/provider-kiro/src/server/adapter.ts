@@ -252,13 +252,17 @@ const applyKiroModel = Effect.fn("KiroAdapter.applyKiroModel")(function* (
   return requested;
 });
 
-// Kiro 2.27.0 advertised the written model 40–90 ms after the write's result.
+/**
+ * Bound on waiting for Kiro to advertise the model T3 just wrote. Kiro 2.27.0
+ * sent it 40-90 ms after the write's result, 3.7.1 up to about 350 ms.
+ */
 const KIRO_MODEL_ADVERT_BOUND = "2 seconds";
 
 /**
  * Writes the thread's effort to Kiro's `effortLevel` once Kiro advertises the
  * option for the selected model, since Kiro resets effort on a model change.
- * A missing or rejected option keeps Kiro's level rather than failing the turn.
+ * Levels the model doesn't offer are not sent. A missing or rejected option
+ * keeps Kiro's level rather than failing the turn.
  */
 const applyKiroEffort = Effect.fn("KiroAdapter.applyKiroEffort")(function* (
   runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
@@ -283,8 +287,9 @@ const applyKiroEffort = Effect.fn("KiroAdapter.applyKiroEffort")(function* (
             ) {
               return true;
             }
-            // Kiro 3.7.1 can acknowledge with just the model and no Kiro metadata.
-            // A settled reply with the same shape can also wait up to the existing bound.
+            // Kiro 3.7.1 may first acknowledge with only the written model and no
+            // Kiro metadata, then advertise effort later. A final reply of that
+            // shape waits out the bound.
             const choices = flattenSelectChoices(modelOption.options);
             const [choice] = choices;
             return (
