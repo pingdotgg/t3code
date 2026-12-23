@@ -108,16 +108,34 @@ export function dedupeSlashMenuItems<
   },
 >(items: T[]): T[] {
   const commands = new Set<string>();
-  const commandIds = new Set<string>();
-  const uniqueItems = items.map((item) => {
-    if (item.type !== "provider-slash-command" || typeof item.command !== "object") return item;
-    commands.add(skillNameKey(item.command));
-    let id = item.id;
-    for (let repeat = 2; commandIds.has(id); repeat += 1) id = `${item.id}#${repeat}`;
-    commandIds.add(id);
-    return id === item.id ? item : { ...item, id };
+  let repeats = false;
+  for (const item of items) {
+    if (item.type === "provider-slash-command" && typeof item.command === "object") {
+      const name = skillNameKey(item.command);
+      repeats ||= commands.has(name);
+      commands.add(name);
+    }
+  }
+  const visible = items.filter((item) => !item.skill || !commands.has(skillNameKey(item.skill)));
+  return repeats ? withUniqueIds(visible) : visible;
+}
+
+function withUniqueIds<T extends { readonly id: string }>(items: T[]): T[] {
+  const used = new Set(items.map((item) => item.id));
+  const lastRepeat = new Map<string, number>();
+  return items.map((item) => {
+    let repeat = lastRepeat.get(item.id);
+    if (repeat === undefined) {
+      lastRepeat.set(item.id, 1);
+      return item;
+    }
+    let id: string;
+    do id = `${item.id}#${(repeat += 1)}`;
+    while (used.has(id));
+    used.add(id);
+    lastRepeat.set(item.id, repeat);
+    return { ...item, id };
   });
-  return uniqueItems.filter((item) => !item.skill || !commands.has(skillNameKey(item.skill)));
 }
 
 export function resolveProviderSkillSourceKind(

@@ -1,6 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { appThreadOpens } from "@t3tools/client-runtime/state/thread-search";
 import {
+  COMPOSER_MENU_MAX_LIST_HEIGHT,
+  composerMenuRowsToMount,
+  composerMenuUnmountedHeight,
+} from "@t3tools/client-runtime/composerMenuRows";
+import {
   type ComposerEnvironmentCandidate,
   matchComposerEnvironmentItems,
   matchComposerProjectItems,
@@ -68,18 +73,10 @@ import {
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { createContext, memo, useContext, useEffect, useLayoutEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
-import {
-  List,
-  ListDataSource,
-  type ListRenderers,
-  ScrollView,
-  ScrollViewContent,
-  Text,
-  View,
-} from "nitro-ui-renderer";
+import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
 import { openModelPicker, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import type { ModelOption } from "../modelPicker/modelOptions.ts";
@@ -118,9 +115,6 @@ import { useComposerLocalCommands } from "./composerLocalCommands.ts";
 const PATH_SEARCH_DEBOUNCE_MS = 200;
 const PATH_SEARCH_LIMIT = 20;
 const PULL_REQUEST_SEARCH_DEBOUNCE_MS = 180;
-const MAX_LIST_HEIGHT = 180;
-// More rows than this always fill MAX_LIST_HEIGHT, so a windowed list can take it as a fixed height.
-const MAX_UNWINDOWED_ROWS = 20;
 
 type CommandItem =
   | {
@@ -738,13 +732,12 @@ function Row(props: {
   );
 }
 
-interface MenuRowData {
+const MenuRow = memo(function MenuRow(props: {
   readonly item: CommandItem;
-  readonly slashSkill: boolean;
   readonly first: boolean;
-}
-
-function MenuRow(props: MenuRowData & { readonly onSelect: (item: CommandItem) => void }) {
+  readonly slashSkill: boolean;
+  readonly onSelect: (item: CommandItem) => void;
+}) {
   const theme = useTheme();
   return (
     <View>
@@ -756,39 +749,33 @@ function MenuRow(props: MenuRowData & { readonly onSelect: (item: CommandItem) =
       />
     </View>
   );
-}
+});
 
-type WindowedRows = { readonly row: MenuRowData };
-
-const SelectItemContext = createContext<(item: CommandItem) => void>(() => {});
-
-function WindowedMenuRow(props: MenuRowData) {
-  return <MenuRow {...props} onSelect={useContext(SelectItemContext)} />;
-}
-
-const WINDOWED_RENDERERS: ListRenderers<WindowedRows> = {
-  row: ({ item }) => <WindowedMenuRow {...item.data} />,
-};
-
-function WindowedMenuRows(props: {
-  readonly rows: ReadonlyArray<MenuRowData>;
+function MenuRows(props: {
+  readonly items: ReadonlyArray<CommandItem>;
+  readonly triggerKind: ComposerTriggerKind;
   readonly onSelect: (item: CommandItem) => void;
 }) {
-  const { rows } = props;
-  const [dataSource] = useState(() => new ListDataSource<WindowedRows>());
-  // The native List owns its rows outside React.
-  useLayoutEffect(() => {
-    dataSource.replaceData(rows.map((data) => ({ type: "row", key: data.item.id, data })));
-  }, [dataSource, rows]);
+  const [rowsToMount, setRowsToMount] = useState(() => composerMenuRowsToMount(0));
+  const mountedCount = Math.min(rowsToMount, props.items.length);
   return (
-    <SelectItemContext.Provider value={props.onSelect}>
-      <List
-        dataSource={dataSource}
-        renderers={WINDOWED_RENDERERS}
-        estimatedItemSize={40}
-        layout={{ flex: undefined, height: MAX_LIST_HEIGHT }}
-      />
-    </SelectItemContext.Provider>
+    <ScrollView
+      layout={{ flex: undefined, maxHeight: COMPOSER_MENU_MAX_LIST_HEIGHT }}
+      onScroll={(event) => setRowsToMount(composerMenuRowsToMount(event.contentOffset.y))}
+    >
+      <ScrollViewContent>
+        {props.items.slice(0, mountedCount).map((item, index) => (
+          <MenuRow
+            key={item.id}
+            item={item}
+            first={index === 0}
+            slashSkill={props.triggerKind === "slash-command" && item.type === "skill"}
+            onSelect={props.onSelect}
+          />
+        ))}
+        <View layout={{ height: composerMenuUnmountedHeight(props.items.length, mountedCount) }} />
+      </ScrollViewContent>
+    </ScrollView>
   );
 }
 
@@ -1017,11 +1004,6 @@ function MenuPopover(props: {
     }
     if (item.type === "command" && item.command === "usage") openAppLink({ kind: "usage" });
   };
-  const rows = items.map((item, index): MenuRowData => ({
-    item,
-    slashSkill: trigger.kind === "slash-command" && item.type === "skill",
-    first: index === 0,
-  }));
   return (
     <View
       style={{
@@ -1051,16 +1033,8 @@ function MenuPopover(props: {
           {label}
         </Text>
       )}
-      {rows.length > MAX_UNWINDOWED_ROWS ? (
-        <WindowedMenuRows rows={rows} onSelect={select} />
-      ) : pullRequestNotice === null ? (
-        <ScrollView layout={{ flex: undefined, maxHeight: MAX_LIST_HEIGHT }}>
-          <ScrollViewContent>
-            {rows.map((row) => (
-              <MenuRow key={row.item.id} {...row} onSelect={select} />
-            ))}
-          </ScrollViewContent>
-        </ScrollView>
+      {pullRequestNotice === null ? (
+        <MenuRows items={items} triggerKind={trigger.kind} onSelect={select} />
       ) : (
         <Text
           fontSize={12}
