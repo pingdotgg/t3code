@@ -68,6 +68,7 @@ import {
   type TurnItemId,
 } from "@t3tools/contracts";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -153,6 +154,7 @@ import {
   codexAudioExtensions,
   codexDecodedAudioBudget,
   codexDecodedAudioBytes,
+  codexVoiceMessageMp3,
   isCodexAudio,
 } from "../../provider/CodexAudio.ts";
 import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
@@ -4812,6 +4814,21 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           Effect.orElseSucceed(() => undefined),
         );
 
+        const toCodexVoiceMessage = Effect.fn("CodexAdapter.toCodexVoiceMessage")(function* (
+          item: CodexSchema.V2TurnStartParams__UserInput & { readonly type: "localAudio" },
+        ) {
+          const wav = yield* fileSystem.readFile(item.path).pipe(Effect.option);
+          const mp3 = Option.isSome(wav) ? yield* codexVoiceMessageMp3(wav.value) : undefined;
+          if (mp3 === undefined) return item;
+          // Codex inlines the file before it answers turn/start or turn/steer. A data URL
+          // would also be copied into the item's event in the session log.
+          return yield* fileSystem.makeTempFileScoped({ suffix: ".mp3" }).pipe(
+            Effect.tap((path) => fileSystem.writeFile(path, mp3)),
+            Effect.map((path) => ({ type: "localAudio" as const, path })),
+            Effect.orElseSucceed(() => item),
+          );
+        });
+
         const toCodexInput = Effect.fn("CodexAdapter.toCodexInput")(function* (
           message: ProviderAdapter.ProviderAdapterTurnMessage,
           model: string,
@@ -4834,6 +4851,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             });
           }
           let sendAudio: boolean | undefined;
+          const voiceMessagePaths = new Set<string>();
           let audioBytes = 0;
           let decodedAudioBytes = 0;
           let oversizedAudio = false;
@@ -4873,6 +4891,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             oversizedAudio ||= audio.size > codexAudioFileBudget;
             audioBytes += audio.size;
             decodedAudioBytes += audio.decoded;
+            if (voiceMessageDuration(attachment) !== null) voiceMessagePaths.add(path);
             inputItems.push({ type: "localAudio", path });
           }
           // Send audio natively only when every clip and the request as a whole fit Codex's limits.
@@ -4886,7 +4905,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           if (inputItems.length === 0) {
             return yield* toProtocolError("Turn requires non-empty text or attachments.");
           }
-          return inputItems;
+          return yield* Effect.forEach(inputItems, (item) =>
+            item.type === "localAudio" && voiceMessagePaths.has(item.path)
+              ? toCodexVoiceMessage(item)
+              : Effect.succeed(item),
+          );
         });
 
         // Reasoning and assistant-text coalescers build these artifacts on every streamed update.
@@ -9430,6 +9453,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           },
           (effect, turnInput) =>
             effect.pipe(
+              Effect.scoped,
               Effect.onExit((exit) =>
                 Effect.flatMap(getNativeThreadId(turnInput.providerThread), (threadId) =>
                   Ref.update(pendingRootTurns, (current) => {
@@ -9696,6 +9720,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           },
           (effect, turnInput) =>
             effect.pipe(
+              Effect.scoped,
               Effect.ensuring(
                 Effect.suspend(() => {
                   const threadId = turnInput.providerThread.nativeThreadRef?.nativeId;
@@ -10234,6 +10259,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 continuesRestartGoal,
               );
             }).pipe(
+              Effect.scoped,
               // Kept until the turn starts: Codex can report the turn it started on load until then.
               Effect.tap(() =>
                 Effect.sync(() => {
@@ -10348,6 +10374,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             },
             (effect, turnInput) =>
               effect.pipe(
+                Effect.scoped,
                 Effect.mapError(
                   (cause) =>
                     new ProviderAdapter.ProviderAdapterSteerRunError({
