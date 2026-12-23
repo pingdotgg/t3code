@@ -23,11 +23,13 @@ import {
 } from "@t3tools/source-control-core/server/IssueTracker";
 
 import * as ForgejoCli from "./ForgejoCli.ts";
+import { isForgejoWipTitle } from "./forgejoPullRequests.ts";
 import {
   ForgejoIssue,
   ForgejoIssueConfig,
   ForgejoIssueRepository,
   ForgejoIssueTemplate,
+  ForgejoLinkedPull,
   ForgejoTimelineEntry,
   ISSUE_STATES,
   forgejoIssue,
@@ -420,39 +422,52 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
         }),
       );
 
-    /** Pull requests the timeline shows citing this issue, each read once for its state. */
+    /**
+     * Pull requests the timeline shows citing this issue. Forgejo computes diff statistics on every
+     * read of a pull request, so one is read only when its row leaves out a field shown here.
+     */
     const linkedPullRequests = (
       target: Target,
       timeline: ReadonlyArray<typeof ForgejoTimelineEntry.Type>,
     ): Effect.Effect<ReadonlyArray<IssueLinkedPullRequest>, IssueTrackerError> => {
-      // A reference may come from another repository, which is where that pull request is read.
-      const cited = new Map<string, { readonly repository: string; readonly number: number }>();
+      const cited = new Map<
+        string,
+        {
+          readonly repository: string;
+          readonly number: number;
+          readonly pull: typeof ForgejoLinkedPull.Type | null;
+        }
+      >();
       for (const entry of timeline) {
-        if (entry.type !== "pull_ref" || !entry.ref_issue?.pull_request) continue;
-        const named = entry.ref_issue.repository?.full_name;
+        const ref = entry.ref_issue;
+        if (entry.type !== "pull_ref" || !ref?.pull_request) continue;
+        const named = ref.repository?.full_name;
         // The scope may carry the server's mount path in front of the same repository.
         const repository =
           named === undefined || target.scope.endsWith(`/${named}`) ? target.scope : named;
-        cited.set(`${repository}#${entry.ref_issue.number}`, {
+        const { number, title, state, html_url } = ref;
+        const { merged, draft } = ref.pull_request;
+        cited.set(`${repository}#${number}`, {
           repository,
-          number: entry.ref_issue.number,
+          number,
+          pull:
+            title != null && state != null && draft != null
+              ? { number, title, state, html_url, merged, draft }
+              : null,
         });
       }
       return Effect.forEach(
         cited.values(),
-        ({ repository, number }) =>
-          read(
-            target,
-            "getIssue",
-            { path: `${repoPath(repository)}/pulls/${number}` },
-            Schema.Struct({
-              number: Schema.Int,
-              title: Schema.String,
-              html_url: Schema.String,
-              state: Schema.String,
-              merged: Schema.Boolean,
-              draft: Schema.optional(Schema.Boolean),
-            }),
+        ({ repository, number, pull }) =>
+          (pull
+            ? Effect.succeed(pull)
+            : // A reference may come from another repository, which is where that pull request is read.
+              read(
+                target,
+                "getIssue",
+                { path: `${repoPath(repository)}/pulls/${number}` },
+                ForgejoLinkedPull,
+              )
           ).pipe(
             Effect.map((pull) => [
               {
@@ -465,7 +480,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
                   : pull.state === "closed"
                     ? ("closed" as const)
                     : ("open" as const),
-                isDraft: pull.draft ?? false,
+                isDraft: pull.draft ?? isForgejoWipTitle(pull.title),
                 // Forgejo's timeline cites the pull request without saying whether it closes the issue.
                 closesIssue: false,
               },
