@@ -309,7 +309,10 @@ describe("search lists ranked matches", () => {
       ],
       environmentId: null,
       searchQuery: "deploy",
-      matchedThreadKeys: new Set([matchKey("mentioned"), matchKey("notes")]),
+      messageMatches: new Map([
+        [matchKey("mentioned"), {}],
+        [matchKey("notes"), {}],
+      ]),
       settledShelfExpanded: false,
       now: NOW,
     });
