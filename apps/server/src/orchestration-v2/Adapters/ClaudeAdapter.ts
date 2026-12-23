@@ -13226,7 +13226,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               !message.parent_tool_use_id &&
               (context.unansweredRequestWatch !== undefined ||
                 context.unansweredRequestSince !== undefined ||
-                reportedStartupPhase !== undefined) &&
+                (reportedStartupPhase !== undefined &&
+                  context.reasoning.openThought === undefined)) &&
               context === (yield* Ref.get(activeTurn))
             ) {
               context.unansweredRequestSince = undefined;
@@ -13290,7 +13291,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               if (context.unansweredRequestWatch !== undefined) {
                 yield* clearUnansweredRequestWatch(context);
               }
-              if (reportedStartupPhase !== undefined) yield* reportStartupPhase(undefined);
+              // Claude Code sends a `thinking_tokens` message with every thinking delta.
+              if (reportedStartupPhase !== undefined && context.reasoning.openThought === undefined)
+                yield* reportStartupPhase(undefined);
             }
           }
           const focusedPlugin =
@@ -13381,7 +13384,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const reasoning = context.reasoning;
             if (
               reasoning.openThought !== undefined &&
-              (event.type === "message_start" || event.type === "message_stop")
+              // Some gateways start the next block without stopping the thought.
+              (event.type === "content_block_start" ||
+                event.type === "message_start" ||
+                event.type === "message_stop")
             ) {
               reasoning.openThought = undefined;
               yield* reportStartupPhase(undefined);

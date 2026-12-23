@@ -3270,9 +3270,9 @@ function appendToolGroupRows(
       : toolGroupSummaryKind(
           (live ? [latestActivity] : activities).map((activity) => activity.workEntry),
         ),
-    ...(groupToolSurface ? { toolSurface: groupToolSurface } : {}),
-    ...(groupToolIcon ? { toolIcon: groupToolIcon } : {}),
-    ...(primarySourceKey ? { toolSourceKey: primarySourceKey } : {}),
+    ...(groupToolSurface && !replacedByThinking ? { toolSurface: groupToolSurface } : {}),
+    ...(groupToolIcon && !replacedByThinking ? { toolIcon: groupToolIcon } : {}),
+    ...(primarySourceKey && !replacedByThinking ? { toolSourceKey: primarySourceKey } : {}),
     ...(summaryToolIcon ? { summaryToolIcon } : {}),
     ...(thought ? { thought } : {}),
     ...(streamingThoughtItemId !== undefined ? { streamingThoughtItemId } : {}),
