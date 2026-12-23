@@ -162,7 +162,16 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
     (workspaceRoot: string) => Effect.exit(faviconResolver.resolvePath(workspaceRoot)),
     {
       capacity: cacheCapacity,
-      timeToLive: faviconTtl.timeToLive,
+      // A missing folder answers at once, so it needs no backoff and shows its icon soon after
+      // its drive is back.
+      timeToLive: (exit, workspaceRoot) =>
+        Exit.isSuccess(exit) &&
+        Option.exists(
+          Exit.findErrorOption(exit.value),
+          ProjectFaviconResolver.isMissingWorkspaceRoot,
+        )
+          ? FAILURE_BASE_TTL
+          : faviconTtl.timeToLive(exit, workspaceRoot),
     },
   );
   const makeWorkLane = Effect.gen(function* () {
