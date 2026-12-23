@@ -350,27 +350,30 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             : undefined,
       ),
     );
+    const latest = yield* Ref.get(snapshotStateRef);
+    // A usage read switched accounts during this check, so the models it kept are the old account's.
+    const outdated =
+      probedSnapshot.modelsRetained && latest.enrichmentGeneration !== enrichmentGeneration;
     // One failed check over a ready provider is often transient; recheck before showing it.
     if (
-      deferFailure &&
-      probedSnapshot.modelsRetained !== false &&
-      (probedSnapshot.status === "error" ||
-        (check === "catalog" && probedSnapshot.modelsRetained)) &&
-      probedSnapshot.auth.status !== "unauthenticated"
+      outdated ||
+      (deferFailure &&
+        probedSnapshot.modelsRetained !== false &&
+        (probedSnapshot.status === "error" ||
+          (check === "catalog" && probedSnapshot.modelsRetained)) &&
+        probedSnapshot.auth.status !== "unauthenticated" &&
+        latest.snapshot.enabled &&
+        latest.snapshot.status === "ready")
     ) {
-      const { snapshot } = yield* Ref.get(snapshotStateRef);
-      if (snapshot.enabled && snapshot.status === "ready") {
-        yield* Ref.set(recheckPendingRef, check);
-        yield* Queue.offer(refreshIntervalChanges, undefined);
-        // A missing list can still bring new defaults from a successful config read, but a usage
-        // read may have switched accounts since this check began.
-        if (probedSnapshot.modelsRetained) {
-          const retained = { ...snapshot, models: probedSnapshot.models };
-          yield* publishEnrichedSnapshot(enrichmentGeneration, retained);
-          return retained;
-        }
-        return snapshot;
+      yield* Ref.set(recheckPendingRef, check || "interval");
+      yield* Queue.offer(refreshIntervalChanges, undefined);
+      // A missing list can still bring new defaults from a successful config read.
+      if (probedSnapshot.modelsRetained && !outdated) {
+        const retained = { ...latest.snapshot, models: probedSnapshot.models };
+        yield* publishEnrichedSnapshot(enrichmentGeneration, retained);
+        return retained;
       }
+      return latest.snapshot;
     }
     const deferPublish =
       options?.deferPublish === true &&
