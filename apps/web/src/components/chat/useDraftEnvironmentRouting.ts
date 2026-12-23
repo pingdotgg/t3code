@@ -65,6 +65,7 @@ interface DraftEnvironmentRoutingInput {
   readonly activeProviderInstanceId: ProviderInstanceId | null;
   readonly selectedProvider: ProviderDriverKind;
   readonly composerHasAttachments: boolean;
+  readonly composerHasFilesWithoutBytes: boolean;
   readonly activeProjectKey: string | null;
   readonly activeProjectIsScratch: boolean;
   readonly projectGroupingSettings: ReturnType<typeof selectProjectGroupingSettings>;
@@ -123,6 +124,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     activeProviderInstanceId,
     selectedProvider,
     composerHasAttachments,
+    composerHasFilesWithoutBytes,
     activeProjectKey,
     activeProjectIsScratch,
     projectGroupingSettings,
@@ -470,14 +472,14 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   };
   const onAutoEnvironment = () => {
     if (envLocked || !draftId || sendInFlightRef.current) return;
-    if (composerHasAttachments) {
+    if (composerHasFilesWithoutBytes) {
       toastManager.add({
         type: "warning",
         id: "load-balancing-attachments",
-        title: m(msg("Keep attachments on this machine")),
+        title: m(msg("Reattach files to use Auto balance")),
         description: m(
           msg(
-            "Remove attachments before choosing automatic routing, then attach them on the selected machine.",
+            "Files restored after a reload can't move to another machine. Remove them, choose Auto balance, then attach them again.",
           ),
         ),
       });
