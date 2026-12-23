@@ -11,9 +11,9 @@ import type {
   ConnectionHop,
   SupervisorConnectionState,
 } from "./model.ts";
-import type { ConnectionCatalogEntry } from "./catalog.ts";
+import type { ConnectionCatalogEntry, ConnectionRoute } from "./catalog.ts";
 import { presentConnectionState } from "./presentation.ts";
-import { connectionRoutes, isRelayLearnedRoute } from "./routes.ts";
+import { isRelayLearnedRoute } from "./routes.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -460,11 +460,12 @@ export function failsOnlyThroughConnect(
   entry: ConnectionCatalogEntry,
   state: SupervisorConnectionState,
 ): boolean {
+  const fromConnect = (route: ConnectionRoute) =>
+    route.target._tag === "RelayConnectionTarget" || isRelayLearnedRoute(route);
   return (
     state.lastFailure !== null &&
-    connectionRoutes(entry).every(
-      (route) => route.target._tag === "RelayConnectionTarget" || isRelayLearnedRoute(route),
-    )
+    fromConnect(entry) &&
+    (entry.alternateRoutes === undefined || entry.alternateRoutes.every(fromConnect))
   );
 }
 
