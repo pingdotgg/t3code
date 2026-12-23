@@ -289,11 +289,7 @@ internal class ReviewDiffCanvasDrawing(context: Context) {
         widthEntries = emptyMap()
         configureCodePaint(theme.text, 0, style)
         asciiCharacterWidth = textPaint.measureText("M")
-        // Some system font weights resolve to proportional fallbacks even for "monospace".
-        val glyphs = CharArray(95) { (' '.code + it).toChar() }.concatToString()
-        val advances = FloatArray(glyphs.length)
-        textPaint.getTextWidths(glyphs, advances)
-        asciiFixedPitch = advances.all { it == asciiCharacterWidth }
+        asciiFixedPitch = textPaint.hasFixedPitchAscii()
       }
       val next = HashMap<String, WidthEntry>()
       var widest = 0f

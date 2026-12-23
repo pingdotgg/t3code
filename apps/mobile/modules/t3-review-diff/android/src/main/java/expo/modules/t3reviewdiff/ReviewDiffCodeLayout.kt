@@ -65,11 +65,19 @@ internal class CodeWrapLayout(
   }
 }
 
-/** ASCII is fixed-pitch; other text needs the same shaping for measurement and drawing. */
+/** Some phones and font weights resolve "monospace" to a proportional font. */
+internal fun Paint.hasFixedPitchAscii(): Boolean {
+  val glyphs = CharArray(95) { (' '.code + it).toChar() }.concatToString()
+  val advances = FloatArray(glyphs.length)
+  getTextWidths(glyphs, advances)
+  return advances.all { it == advances[0] }
+}
+
+/** Fixed-pitch ASCII wraps by column; other text needs the same shaping to measure and draw. */
 internal fun createCodeLines(text: CharSequence, paint: TextPaint, width: Int): CodeLines {
   val characterWidth = paint.measureText("M")
   val lineHeight = ceil(paint.fontMetrics.run { descent - ascent }).toInt()
-  if (text.all { it in ' '..'~' }) {
+  if (text.all { it in ' '..'~' } && paint.hasFixedPitchAscii()) {
     val columns = max(1, (width / characterWidth).toInt())
     return CodeLines(
       IntArray(max(1, (text.length + columns - 1) / columns)) {
@@ -125,12 +133,13 @@ internal class CodeLayoutCache {
     }
     val characterWidth = paint.measureText("M")
     val columns = max(1, (width / characterWidth).toInt())
+    val fixedPitch = paint.hasFixedPitchAscii()
     val lineHeight = ceil(paint.fontMetrics.run { descent - ascent }).toInt()
     val next = HashMap<String, Entry>()
     val layouts = HashMap<String, CodeLines>()
     for (row in rows) {
       if (isCancelled()) return CodeWrapLayout.NONE
-      if (row.kind != "line" || row.isPlainAscii) continue
+      if (!needsNativeLayout(row, fixedPitch)) continue
       val rowTokens = tokens[row.id]
       val cached = entries[row.id]
       val entry = if (cached?.row == row && cached.tokens == rowTokens) {
@@ -145,6 +154,9 @@ internal class CodeLayoutCache {
     entries = next
     return CodeWrapLayout(true, layouts, columns, lineHeight)
   }
+
+  private fun needsNativeLayout(row: DiffRow, fixedPitch: Boolean): Boolean =
+    row.kind == "line" && !(fixedPitch && row.isPlainAscii)
 
   private fun styledCode(row: DiffRow, tokens: List<DiffToken>?, theme: DiffTheme): CharSequence {
     val text = SpannableString(row.content)
