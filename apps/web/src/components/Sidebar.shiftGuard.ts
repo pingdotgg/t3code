@@ -5,6 +5,9 @@ const MOVED_ROW_PRESS_DELAY_MS = 500;
 // row sliding up after Settle. Same window as Cumulative Layout Shift's
 // hadRecentInput.
 const OWN_INPUT_WINDOW_MS = 500;
+// A pointer that enters a moved row this long after the move was aimed at the row's new place.
+// Sooner, it was already on its way when the row moved.
+const AIM_REACTION_MS = 200;
 
 const PRESS_FOLLOW_UPS = ["click", "auxclick", "dblclick", "contextmenu"] as const;
 
@@ -41,6 +44,8 @@ export function createSidebarShiftGuard(list: HTMLElement) {
   let tops = readTops(list);
   const movedAt = new WeakMap<Element, number>();
   let lastInputAt = Number.NEGATIVE_INFINITY;
+  let lastShiftAt = Number.NEGATIVE_INFINITY;
+  let pointerAt: { x: number; y: number } | null = null;
   // Pointers still down on a dropped press. Only their own release or cancel ends the drop, so
   // a key or another pointer meanwhile cannot hand that press's click to the row.
   const heldDrops = new Set<number>();
@@ -55,6 +60,19 @@ export function createSidebarShiftGuard(list: HTMLElement) {
   const swallow = (event: Event) => {
     event.preventDefault();
     event.stopPropagation();
+  };
+  const onPointerMove = (event: PointerEvent) => {
+    const from = pointerAt;
+    pointerAt = { x: event.clientX, y: event.clientY };
+    const now = performance.now();
+    if (from === null || now - lastShiftAt >= MOVED_ROW_PRESS_DELAY_MS) return;
+    const row = rowOf(event.target);
+    const moved = row === null ? undefined : movedAt.get(row);
+    if (row === null || moved === undefined || now - moved < AIM_REACTION_MS) return;
+    const box = row.getBoundingClientRect();
+    const wasOver =
+      from.x >= box.left && from.x < box.right && from.y >= box.top && from.y < box.bottom;
+    if (!wasOver) movedAt.delete(row);
   };
   const onPointerDown = (event: PointerEvent) => {
     // A new press from the same pointer means its earlier release was missed.
@@ -100,6 +118,7 @@ export function createSidebarShiftGuard(list: HTMLElement) {
   };
 
   // Window capture runs before React and dnd-kit see the press.
+  view?.addEventListener("pointermove", onPointerMove, { capture: true, passive: true });
   view?.addEventListener("pointerdown", onPointerDown, { capture: true });
   view?.addEventListener("pointerup", onPointerUp, { capture: true });
   view?.addEventListener("pointercancel", onPointerCancel, { capture: true });
@@ -122,11 +141,15 @@ export function createSidebarShiftGuard(list: HTMLElement) {
         if (previous !== undefined && Math.abs(top - previous) * 2 < row.offsetHeight) continue;
         // The latest move decides: one the user caused clears an earlier mark.
         if (ownMove) movedAt.delete(row);
-        else movedAt.set(row, now);
+        else {
+          movedAt.set(row, now);
+          lastShiftAt = now;
+        }
       }
       tops = next;
     },
     dispose() {
+      view?.removeEventListener("pointermove", onPointerMove, { capture: true });
       view?.removeEventListener("pointerdown", onPointerDown, { capture: true });
       view?.removeEventListener("pointerup", onPointerUp, { capture: true });
       view?.removeEventListener("pointercancel", onPointerCancel, { capture: true });

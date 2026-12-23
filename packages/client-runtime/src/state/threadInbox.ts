@@ -192,6 +192,7 @@ type TrackedInboxThread = WorkingThreadInput &
       | "snoozedAt"
       | "snoozedUntil"
       | "pendingGuestMessageCount"
+      | "latestUserAuthoredMessageAt"
     >
   >;
 
@@ -274,6 +275,9 @@ export function createInboxReturnTracker() {
     // oxlint-disable-next-line effecttsgo/global-date -- The grace deadline is wall-clock time shared by web and native clients.
     return Date.now();
   };
+  const dropHeldKey = (state: InboxTrackState) => {
+    if (state.hold !== null) inboxKeys.delete(state.thread);
+  };
   const schedule = (knownNext?: number) => {
     let next = knownNext;
     if (next === undefined) {
@@ -303,9 +307,9 @@ export function createInboxReturnTracker() {
             state.pending = null;
           }
           if (!holdsPaused && state.hold !== null && state.hold.deadline <= at) {
+            dropHeldKey(state);
             state.hold = null;
             state.working = isThreadWorking(state.thread);
-            inboxKeys.delete(state.thread);
           }
         }
         lastObserved = null;
@@ -341,6 +345,7 @@ export function createInboxReturnTracker() {
       if (threads === null) {
         clearTimeout(timer);
         timer = undefined;
+        for (const state of states.values()) dropHeldKey(state);
         states.clear();
         returns.clear();
         lastObserved = null;
@@ -422,14 +427,18 @@ export function createInboxReturnTracker() {
         const orderedAt = thread.activeOrderAt ?? null;
         let hold: InboxTrackState["hold"] = null;
         if (previous !== undefined && key === openThreadKey && previous.orderedAt === orderedAt) {
+          const sentAgain =
+            previous.hold !== null &&
+            previous.thread.latestUserAuthoredMessageAt !== thread.latestUserAuthoredMessageAt;
           if (
-            actual &&
-            !previous.working &&
-            !isThreadWorking(previous.thread) &&
-            // oxlint-disable-next-line effecttsgo/global-date -- Snooze checks compare wall-clock ISO times.
-            !isParked(previous.thread, (observedAt ??= new Date(at).toISOString()))
+            sentAgain ||
+            (actual &&
+              !previous.working &&
+              !isThreadWorking(previous.thread) &&
+              // oxlint-disable-next-line effecttsgo/global-date -- Snooze checks compare wall-clock ISO times.
+              !isParked(previous.thread, (observedAt ??= new Date(at).toISOString())))
           ) {
-            // A send during a hold starts it again from the same place.
+            // A send during a hold starts it again from the same place, also one that steers the run.
             hold = {
               deadline: at + WORKING_ENTRY_HOLD_MS,
               idle: previous.hold?.idle ?? previous.thread,
@@ -450,6 +459,7 @@ export function createInboxReturnTracker() {
         if (previous !== undefined && previous.orderedAt !== orderedAt) {
           if (returns.delete(key)) returnsChanged = true;
         }
+        if (previous !== undefined) dropHeldKey(previous);
         if (hold !== null) {
           const returnedAt = returns.get(key);
           inboxKeys.set(thread, {
@@ -458,7 +468,6 @@ export function createInboxReturnTracker() {
           });
           if (!dragging && hold.deadline < nextDeadline) nextDeadline = hold.deadline;
         } else if (previous !== undefined && previous.hold !== null) {
-          inboxKeys.delete(thread);
           workingChanged = true;
         }
         const nextPending = working ? pending : null;
@@ -510,6 +519,7 @@ export function createInboxReturnTracker() {
       if (seenExisting < initialStateCount) {
         for (const [key, state] of states) {
           if (state.epoch !== epoch) {
+            dropHeldKey(state);
             states.delete(key);
             workingChanged = true;
             if (returns.delete(key)) returnsChanged = true;
