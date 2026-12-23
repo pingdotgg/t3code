@@ -1844,6 +1844,93 @@ it.effect(
     }),
 );
 
+it.effect(
+  "ProviderSessionManagerV2 passes the agent feedback mode on start, resume and compact",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const received = yield* Ref.make<ReadonlyArray<readonly [string, string | undefined]>>([]);
+      const record = (path: string) => (input: ProviderAdapter.ProviderAdapterTurnInput) =>
+        Ref.update(received, (current) => [...current, [path, input.agentFeedback] as const]);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-agent-feedback");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+          nativeThreadId: `native-${threadId}`,
+        });
+        const appThread = (yield* projectionStore.getThreadProjection(threadId)).thread;
+        const turnInput = Effect.fnUntraced(function* (ordinal: number) {
+          const runId = idAllocator.derive.run({ threadId, ordinal });
+          return {
+            appThread,
+            threadId,
+            runId,
+            runOrdinal: ordinal,
+            providerTurnOrdinal: ordinal,
+            attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+            rootNodeId: idAllocator.derive.rootNode({ runId }),
+            providerThread,
+            message: {
+              createdBy: "user" as const,
+              creationSource: "web" as const,
+              messageId: yield* idAllocator.allocate.message({ threadId, ordinal }),
+              text: "turn",
+              attachments: [],
+            },
+            modelSelection,
+            runtimePolicy,
+          };
+        });
+
+        yield* runtime.startTurn(yield* turnInput(1));
+        const { message, ...resumeInput } = yield* turnInput(2);
+        yield* runtime.resumeTurn!({ ...resumeInput, messageId: message.messageId });
+        yield* runtime.compactThread!(yield* turnInput(3));
+
+        assert.deepEqual(yield* Ref.get(received), [
+          ["start", "auto"],
+          ["resume", "auto"],
+          ["compact", "auto"],
+        ]);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60 * 60_000,
+            serverSettingsLayer: ServerSettings.layerTest({ agentFeedback: { mode: "auto" } }).pipe(
+              Layer.orDie,
+            ),
+            runtime: {
+              startTurn: record("start"),
+              resumeTurn: (input) => record("resume")(ProviderAdapter.resumeTurnInput(input)),
+              compactThread: record("compact"),
+            },
+          }),
+        ),
+      );
+    }),
+);
+
 it.effect.each([
   { startMs: 500, expiresDuringAttach: false },
   { startMs: 900, expiresDuringAttach: true },
