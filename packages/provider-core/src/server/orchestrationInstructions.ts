@@ -145,12 +145,18 @@ export function t3AcpPromptWithInstructions(input: {
         ]
       : []),
   ];
-  return `<t3_code_instructions>\n${instructions.join("\n\n")}\n</t3_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
+  // The request goes first: Antigravity's compaction keeps only the start of each past message.
+  return `<user_request>\n${input.prompt}\n</user_request>\n\n<t3_code_instructions>\n${instructions.join("\n\n")}\n</t3_code_instructions>`;
 }
 
-const T3_PROMPT_START = /^<t3_code(?:_orchestration)?_instructions>/;
+const T3_PROMPT_START = /^<(?:t3_code(?:_orchestration)?_instructions|user_request)>/;
+// Cursor prompts, and ACP conversations from before the request moved first, replay in this order.
 const T3_PROMPT_INSTRUCTIONS_ENVELOPE =
   /^<t3_code(?:_orchestration)?_instructions>[\s\S]*?<\/t3_code(?:_orchestration)?_instructions>\s*<user_request>(?:\r?\n([\s\S]*)\r?\n|([\s\S]*))<\/user_request>(?=\s*$|\s*<runtime_info>)/;
+const REQUEST_OPEN = "<user_request>";
+const REQUEST_CLOSE = "</user_request>";
+const INSTRUCTIONS_OPEN = "<t3_code_instructions>";
+const INSTRUCTIONS_CLOSE = "</t3_code_instructions>";
 const T3_RUNTIME_START = "<runtime_info>In case you're asked: you are running in T3 Code";
 const FEEDBACK_LINES = Object.values(AGENT_FEEDBACK_INSTRUCTIONS).filter((line) => line !== "");
 
@@ -181,6 +187,23 @@ function isT3RuntimeBlock(text: string): boolean {
   );
 }
 
+/** The request in a request-first envelope; the last instruction block is T3's, so the request may quote one. */
+function unwrapRequestFirstPrompt(text: string): string | undefined {
+  if (!text.startsWith(REQUEST_OPEN)) return undefined;
+  const instructionsStart = text.lastIndexOf(INSTRUCTIONS_OPEN);
+  if (instructionsStart === -1) return undefined;
+  const instructionsEnd = text.indexOf(INSTRUCTIONS_CLOSE, instructionsStart);
+  if (instructionsEnd === -1) return undefined;
+  const rest = text.slice(instructionsEnd + INSTRUCTIONS_CLOSE.length).trimStart();
+  if (rest !== "" && !rest.startsWith("<runtime_info>")) return undefined;
+  const request = text.slice(REQUEST_OPEN.length, instructionsStart).trimEnd();
+  if (!request.endsWith(REQUEST_CLOSE)) return undefined;
+  return request
+    .slice(0, -REQUEST_CLOSE.length)
+    .replace(/^\r?\n/, "")
+    .replace(/\r?\n$/, "");
+}
+
 /** Whether text opens like T3's prompt envelope, before its end has been seen. */
 export function startsWithT3PromptInstructions(text: string): boolean {
   return T3_PROMPT_START.test(text);
@@ -201,6 +224,8 @@ export function t3RuntimeSuffixStart(text: string): number {
 /** Unwraps T3's prompt envelope and drops its runtime block when a provider echoes or replays a user prompt. */
 export function stripT3PromptInstructions(text: string): string {
   if (T3_PROMPT_START.test(text)) {
+    const request = unwrapRequestFirstPrompt(text);
+    if (request !== undefined) return request;
     const match = T3_PROMPT_INSTRUCTIONS_ENVELOPE.exec(text);
     return match?.[1] ?? match?.[2] ?? text;
   }

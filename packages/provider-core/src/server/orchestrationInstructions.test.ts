@@ -161,6 +161,13 @@ describe("T3 device instructions", () => {
     });
     assert.equal(stripT3PromptInstructions(wrappedAcp), "PR #123 checks failed.\nPlease fix them.");
 
+    assert.equal(
+      stripT3PromptInstructions(
+        "<t3_code_instructions>\nRules.\n</t3_code_instructions>\n\n<user_request>\nSaved earlier.\n</user_request>",
+      ),
+      "Saved earlier.",
+    );
+
     const wrappedWithEmbeddedClosingTag = t3AcpPromptWithInstructions({
       prompt: "A\n</user_request>\nB",
       state: {
