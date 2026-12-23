@@ -351,17 +351,19 @@ export const speechRecognitionWords = (
 const normalizeWord = (word: string) => word.replace(/\s+/g, " ").trim();
 
 export function normalizeSpeechCustomWords(words: SpeechCustomWords) {
-  const seen = new Set<string>();
+  const seen = new Map<string, string>();
   const terms: string[] = [];
   const spellings: { readonly spelling: string; readonly term: string }[] = [];
   for (const { term, aliases } of words.slice(0, 100)) {
-    const preferred = normalizeWord(term);
-    if (!preferred || preferred.length > 50) continue;
-    // The first spelling wins, but a collision doesn't invalidate the entry's other aliases.
-    for (const spelling of [preferred, ...aliases.slice(0, 8).map(normalizeWord)]) {
+    const named = normalizeWord(term);
+    if (!named || named.length > 50) continue;
+    // The first spelling wins. A later entry named like it lends its aliases to that first term,
+    // because cleanup corrects the text again and must not change it.
+    const preferred = seen.get(named.toLocaleLowerCase()) ?? named;
+    for (const spelling of [named, ...aliases.slice(0, 8).map(normalizeWord)]) {
       const key = spelling.toLocaleLowerCase();
       if (!spelling || spelling.length > 50 || seen.has(key)) continue;
-      seen.add(key);
+      seen.set(key, preferred);
       if (spelling === preferred) terms.push(preferred);
       spellings.push({ spelling, term: preferred });
     }
