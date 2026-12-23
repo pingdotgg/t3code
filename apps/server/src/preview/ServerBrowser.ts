@@ -1939,7 +1939,8 @@ const make = Effect.gen(function* () {
     await runPromise(
       openTab({
         threadId: opener.threadId,
-        ...(/^https?:/i.test(url) ? { url } : {}),
+        // A refused URL would close a page that already works; reportLoaded reports it shortened.
+        ...(/^https?:/i.test(url) && url.length <= PREVIEW_URL_MAX_LENGTH ? { url } : {}),
         runtime: "server",
         ...(opener.profileId === undefined ? {} : { profileId: opener.profileId }),
         colorScheme: opener.colorScheme,
