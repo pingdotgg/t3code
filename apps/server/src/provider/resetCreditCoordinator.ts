@@ -82,10 +82,11 @@ type UsageSnapshot = Pick<ServerProvider, "usageLimits">;
 export const refreshAfterRedemption = Effect.fn("resetCreditCoordinator.refreshAfterRedemption")(
   function* <R>(input: {
     readonly outcome: ProviderConsumeResetCreditOutcome;
-    readonly getSnapshot: Effect.Effect<UsageSnapshot>;
+    /** Read before redeeming: a live update can lower the usage before the redemption returns. */
+    readonly before: UsageSnapshot;
     readonly refresh: Effect.Effect<UsageSnapshot, never, R>;
   }) {
-    const before = (yield* input.getSnapshot).usageLimits;
+    const before = input.before.usageLimits;
     const usedBefore = before?.windows.filter((window) => window.usedPercent > 0) ?? [];
     const confirmed = ({ usageLimits }: UsageSnapshot) =>
       input.outcome !== "reset" ||
