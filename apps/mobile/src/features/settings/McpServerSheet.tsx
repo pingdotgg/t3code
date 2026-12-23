@@ -48,6 +48,7 @@ import { Sheet } from "../../components/ui/Sheet";
 import { type SheetFormHandle, SheetFormScrollView } from "../../components/ui/SheetFormScrollView";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
+import { ArgumentsSection } from "./ArgumentsSection";
 import { toolCommands, useAllToolsEnvironments } from "./tools";
 
 type FormSection = ReturnType<typeof draftProblemSection> | "environments";
@@ -333,16 +334,11 @@ export function McpServerSheet(props: {
           </View>
         ) : null}
         {http ? null : (
-          <ListSection title={gt`Arguments`} footer={gt`One per line`}>
-            <ListInputRow
-              accessibilityLabel={gt`Arguments`}
-              value={draft.args}
-              keyboard="verbatim"
-              disabled={fixed}
-              multiline
-              onChangeText={(args) => update({ args })}
-            />
-          </ListSection>
+          <ArgumentsSection
+            rows={draft.args}
+            locked={fixed}
+            onChange={(args) => update({ args })}
+          />
         )}
         <View
           onLayout={({ nativeEvent }) => {
