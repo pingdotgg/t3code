@@ -10,6 +10,8 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
+  type OrchestrationV2Run,
+  type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2Notification,
 } from "@t3tools/contracts";
@@ -18,11 +20,13 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -668,8 +672,10 @@ describe("ProviderContinuationService", () => {
           const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
           yield* requests.offer({ ...request(), threadId: blockedChildId });
           yield* requests.offer(request());
-          yield* TestClock.adjust("10 minutes");
           yield* Queue.take(dispatched);
+          // A tool that waits for this wake's run must not be let go before the run is stored.
+          assert.isDefined(requests.settled!(blockedChildId));
+          yield* TestClock.adjust("10 minutes");
           yield* Queue.take(dispatched);
           assert.equal(dispatchedAt.get(blockedChildId), 10 * 60 * 1000);
           assert.equal(dispatchedAt.get(threadId), 0);
@@ -693,6 +699,79 @@ describe("ProviderContinuationService", () => {
         );
       });
     },
+  );
+
+  it.effect(
+    "holds a waking agent's tools until a run starts, also one queued before its wake",
+    () =>
+      Effect.gen(function* () {
+        const updates = yield* Queue.unbounded<OrchestrationV2StoredEvent>();
+        const watching = yield* Deferred.make<void>();
+        const wakeRunId = RunId.make("run-provider-continuation-wake");
+        const queuedFirstRunId = RunId.make("run-provider-continuation-queued-first");
+        const stored = (
+          type: "run.created" | "run.updated",
+          run: Pick<OrchestrationV2Run, "id" | "status"> & Partial<OrchestrationV2Run>,
+        ) => ({ event: { type, threadId, payload: run } }) as unknown as OrchestrationV2StoredEvent;
+        const layerThreads = Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadRecords: () => Effect.succeed(projection),
+          dispatch: (command) =>
+            Effect.succeed({
+              sequence: 1,
+              storedEvents: [
+                stored("run.created", {
+                  id: wakeRunId,
+                  status: "queued",
+                  ...("messageId" in command ? { userMessageId: command.messageId } : {}),
+                }),
+              ],
+            }),
+          streamStoredEventsFrom: () =>
+            Stream.unwrap(
+              Deferred.succeed(watching, undefined).pipe(Effect.as(Stream.fromQueue(updates))),
+            ),
+        });
+        yield* Effect.gen(function* () {
+          const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+          yield* requests.offer(request());
+          yield* Deferred.await(watching);
+          // The wake is dispatched, but its run and one queued before it have not started.
+          yield* Effect.yieldNow;
+          const firstStart = yield* requests.settled!(threadId)!.pipe(
+            Effect.forkScoped({ startImmediately: true }),
+          );
+          yield* Queue.offer(
+            updates,
+            stored("run.updated", { id: queuedFirstRunId, status: "starting" }),
+          );
+          yield* Fiber.join(firstStart);
+          assert.isDefined(requests.settled!(threadId));
+
+          const wakeStart = yield* requests.settled!(threadId)!.pipe(
+            Effect.forkScoped({ startImmediately: true }),
+          );
+          yield* Queue.offer(updates, stored("run.updated", { id: wakeRunId, status: "starting" }));
+          yield* Fiber.join(wakeStart);
+          assert.isUndefined(requests.settled!(threadId));
+        }).pipe(
+          Effect.provide(
+            Layer.merge(
+              ProviderContinuationRequests.layer,
+              ProviderContinuationService.layer.pipe(
+                Layer.provide(
+                  Layer.mergeAll(
+                    IdAllocator.layer,
+                    ProviderContinuationRequests.layer,
+                    layerOutbox,
+                    layerThreads,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Effect.scoped,
+        );
+      }),
   );
 });
 

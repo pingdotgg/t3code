@@ -3,19 +3,25 @@ import {
   EnvironmentId,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderInteractionMode,
+  ProviderThreadId,
+  RunId,
   RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
+
+import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 
 import { OrchestratorProjectionError } from "../orchestration-v2/Orchestrator.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
@@ -592,6 +598,37 @@ it.effect.each(["reads_as_caller", "acts_as_caller"] as const)(
       Effect.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
     ),
 );
+
+it.effect("waits for the run of a turn that the agent started on its own", () => {
+  let activeRunId: RunId | null = null;
+  const layerThreads = Layer.mock(ThreadManagement.ThreadManagementService)({
+    getThreadShell: (threadId) => Effect.sync(() => liveThreadShell(threadId, { activeRunId })),
+  });
+  return Effect.gen(function* () {
+    const wakes = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+    yield* wakes.offer({
+      threadId: endedThreadId,
+      providerThreadId: ProviderThreadId.make("provider-thread:wake"),
+      driver: ProviderDriverKind.make("codex"),
+      detail: null,
+    });
+    const acting = yield* call("acts_as_caller", ended).pipe(
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    const { settle } = yield* wakes.take;
+    const started = wakes.track!(endedThreadId);
+    settle();
+    yield* call("reads", ended);
+    expect(acting.pollUnsafe()).toBeUndefined();
+    activeRunId = RunId.make("run:wake");
+    started();
+    expect(yield* Fiber.join(acting)).toBe("ran");
+  }).pipe(
+    Effect.provide(
+      probeServer(layerThreads).pipe(Layer.provideMerge(ProviderContinuationRequests.layer)),
+    ),
+  );
+});
 
 it.effect("refuses to build a thread-bound tool that outside clients would be offered", () =>
   Effect.gen(function* () {

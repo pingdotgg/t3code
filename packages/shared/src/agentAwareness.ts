@@ -41,6 +41,22 @@ export const turnItemCanChangeUserWait = (item: { readonly type: string }) =>
   item.type === "secret_request" || item.type === "link_request" || item.type === "user_message";
 
 /**
+ * A link card still asks the user after the run that posted it ends. So does a background agent
+ * that waits for an approval.
+ */
+export function requestOutlivesRun(
+  thread: Pick<OrchestrationV2ThreadShell, "pendingRuntimeRequest" | "pendingBackgroundTasks">,
+): boolean {
+  const request = thread.pendingRuntimeRequest;
+  if (request === null) return false;
+  return (
+    request.userOnly === true ||
+    (request.kind !== "user_input" &&
+      thread.pendingBackgroundTasks?.some((task) => task.kind === "subagent") === true)
+  );
+}
+
+/**
  * What a T3 subagent or side chat waits on the user for, keyed so each wait alerts once. The
  * coordinator answers child questions, but not user-only cards. A wait only the user can end
  * has no card and outlives the run, so it skips the live-run gate; it is all a side chat sends.
@@ -65,8 +81,7 @@ export function subagentUserWait(
     request.kind !== "auth_refresh" &&
     (request.kind !== "user_input" || request.userOnly === true) &&
     // The activity run stays set when a follow-up is queued behind a blocked run.
-    // A link card still asks the user after the run that posted it ends.
-    (thread.activityRunStatus != null || request.kind === "user_input")
+    (thread.activityRunStatus != null || requestOutlivesRun(thread))
   ) {
     return { id: request.id, waitsForInput: request.kind === "user_input" };
   }

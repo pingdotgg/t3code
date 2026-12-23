@@ -427,6 +427,8 @@ const layerMcpSignInProvided = McpSignIn.layer.pipe(
 );
 
 export const layer = Layer.mergeAll(
+  // MCP tools wait on this queue; without it they read the default one, which never has a run coming.
+  ProviderContinuationRequests.layer,
   layerCommandOutputHubProvided,
   layerOrchestratorProvided,
   layerMcpAppRequestsProvided,

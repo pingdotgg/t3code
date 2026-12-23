@@ -14,6 +14,7 @@ import { PullRequestUnavailableError, SourceControlProviderKind } from "@t3tools
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { canSuggestPrompt } from "@t3tools/provider-core/server/promptSuggestion";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -1420,6 +1421,16 @@ const layerSharedApplicationDataPlaneTest = Layer.mergeAll(
 );
 
 it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
+  it.effect("shares its continuation queue with the MCP tools that wait for a run", () =>
+    Effect.gen(function* () {
+      const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+      const threadId = ThreadId.make("runtime-shared-continuations");
+      const settle = requests.track?.(threadId);
+      assert.isDefined(requests.settled?.(threadId));
+      settle?.();
+    }),
+  );
+
   const seedFailingRollbackThread = (name: string) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -2800,14 +2811,23 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
               type: "runtime-request.updated",
               threadId,
               occurredAt: now,
-              payload: { ...request, id: approvalId, kind: "command" },
+              payload: {
+                ...request,
+                id: approvalId,
+                nodeId: NodeId.make(`recovery-approval-node-${trigger}-${scope}`),
+                kind: "command",
+              },
             },
             {
               id: EventId.make(`recovery-missing-text-${trigger}-${scope}`),
               type: "runtime-request.updated",
               threadId,
               occurredAt: now,
-              payload: { ...request, id: missingTextId },
+              payload: {
+                ...request,
+                id: missingTextId,
+                nodeId: NodeId.make(`recovery-missing-text-node-${trigger}-${scope}`),
+              },
             },
             {
               id: EventId.make(`recovery-native-thread-${trigger}-${scope}`),

@@ -135,6 +135,7 @@ import {
   layerAdapterTest,
   makeClaudeHarness,
   NATIVE_SESSION,
+  wakeNotification as backgroundTaskNotification,
   wakeTaskStarted as backgroundTaskStarted,
 } from "./ClaudeAdapterV2.harness.testkit.ts";
 import { ClaudeOrchestratorReplayHarness } from "./ClaudeAdapterV2.testkit.ts";
@@ -2648,6 +2649,81 @@ describe("ClaudeAdapterV2 resume compaction", () => {
         ),
       ),
     ),
+  );
+
+  it.effect.each([
+    { card: "an approval", run: "its run", toolName: "Bash", toolInput: { command: "echo probe" } },
+    {
+      card: "an approval",
+      run: "a user's run that starts first",
+      toolName: "Bash",
+      toolInput: { command: "echo probe" },
+    },
+    {
+      card: "a question",
+      run: "its run",
+      toolName: "AskUserQuestion",
+      toolInput: {
+        questions: [
+          {
+            header: "Target",
+            question: "Where should this deploy?",
+            options: [
+              { label: "Production", description: "Deploy to production." },
+              { label: "Staging", description: "Deploy to staging." },
+            ],
+            multiSelect: false,
+          },
+        ],
+      },
+    },
+  ])("a turn Claude started on its own asks for $card in $run", ({ run, toolName, toolInput }) =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({ runtimePolicy: { runtimeMode: "approval-required" } });
+      yield* h.startTurn("Start the build.");
+      yield* h.claude.emitAndWait(backgroundTaskStarted);
+      yield* h.finishTurn();
+      const toolUseID = "toolu-wake-ask";
+      yield* h.claude.emitAll([
+        backgroundTaskNotification,
+        F.init(),
+        F.assistantToolUse({ id: toolUseID, name: toolName, input: toolInput }),
+      ]);
+      // Claude asks before T3 opens the run.
+      const answer = yield* h.claude
+        .requestToolPermission({ toolName, toolInput, toolUseID })
+        .pipe(Effect.forkScoped);
+      yield* h.awaitContinuation(1);
+      const attemptId = RunAttemptId.make("attempt-next");
+      if (run === "its run") yield* h.startWakeTurn(undefined, { attemptId });
+      else yield* h.startTurn("And the tests?", { attemptId });
+      const request = yield* Effect.raceFirst(
+        h.harness
+          .awaitEventOf(
+            "runtime_request.updated",
+            (event) => event.runtimeRequest.status === "pending",
+          )
+          .pipe(Effect.map((event) => event.runtimeRequest)),
+        Fiber.join(answer).pipe(Effect.map((refused) => assert.fail(JSON.stringify(refused)))),
+      );
+      const turn = h.lastProviderTurn();
+      assert.equal(request.providerTurnId, turn.id);
+      // T3 stores a turn's request only after it knows the turn.
+      const events = h.harness.events();
+      assert.isBelow(
+        events.findIndex(
+          (e) => e.type === "provider_turn.updated" && e.providerTurn.id === turn.id,
+        ),
+        events.findIndex((e) => e.type === "runtime_request.updated"),
+      );
+      yield* h.runtime.respondToRuntimeRequest({
+        requestId: request.id,
+        ...(toolName === "Bash"
+          ? { decision: "accept" as const }
+          : { answers: { "Where should this deploy?": "Staging" } }),
+      });
+      assert.equal((yield* Fiber.join(answer))?.behavior, "allow");
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 });
 
