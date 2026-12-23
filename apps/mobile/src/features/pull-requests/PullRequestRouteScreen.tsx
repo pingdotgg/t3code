@@ -1434,7 +1434,8 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
     ? countedRows.findIndex((row) => row.id === focusedRows[0]?.id)
     : -1;
   // Native scrolls to its first row again when that index changes, and iOS also when a page of files
-  // arrives, so it is dropped once the reader folds or marks a file, or once iOS has shown it.
+  // arrives, so it is dropped once the reader scrolls, folds or marks a file, or once iOS has shown
+  // it. Android keeps it until then: a late Viewed answer folds files above and moves the line.
   const [focusShown, setFocusShown] = useState(false);
   const [visibleFileId, setVisibleFileId] = useState<string | null>(null);
   const nativeView = useRef<NativeReviewDiffViewHandle>(null);
@@ -1712,7 +1713,13 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
             </View>
           ) : null}
           {NativeDiffView && data.rows.length && !seekingFile ? (
-            <View className="flex-1" collapsable={false}>
+            <View
+              className="flex-1"
+              collapsable={false}
+              onTouchMove={() => {
+                if (focusIndex >= 0) setFocusShown(true);
+              }}
+            >
               <NativeDiffView
                 {...pullRequestDiffInitialPosition(targetFile?.id, focusIndex)}
                 {...(focusShown ? { initialRowIndex: -1 } : {})}
