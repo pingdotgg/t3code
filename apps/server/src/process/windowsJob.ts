@@ -189,7 +189,8 @@ const jobPids = (job: bigint) => {
     if (ok === 0 || count > capacity) break;
     return Array.from({ length: count }, (_, i) => Number(buffer.readBigUInt64LE(8 + i * 8)));
   }
-  return [];
+  // Unknown, which is not the same as an empty job.
+  return undefined;
 };
 
 /**
@@ -263,32 +264,41 @@ export function windowsKillJob(pid: number): WindowsKillJob | undefined {
     }
     // A process cannot leave its job, so the others are ended one by one and the job is closed
     // around the spared ones. Work that keeps starting processes still gets the whole job ended.
+    const endJob = () => call("TerminateJobObject", [job, 1], false);
     const endSparing = async (spare: (executable: string) => boolean) => {
-      const nonSparedPids = () =>
-        jobPids(job).filter((member) => {
+      const nonSparedPids = () => {
+        const members = jobPids(job);
+        if (members === undefined) throw new Error("Could not list the processes in a job");
+        return members.filter((member) => {
           const executable = imagePath(member);
           return executable === undefined || !spare(executable);
         });
+      };
       for (let pass = 0; pass < SPARING_PASSES; pass++) {
         const others = nonSparedPids();
         if (others.length === 0) return;
         for (const member of others) await terminate(job, member);
       }
       // The last pass may have ended the final non-spared process while waiting on it.
-      if (nonSparedPids().length > 0) call("TerminateJobObject", [job, 1], false);
+      if (nonSparedPids().length > 0) endJob();
     };
     const stop = async (spare?: (executable: string) => boolean) => {
       if (ended) return;
       ended = true;
       try {
-        if (spare === undefined) call("TerminateJobObject", [job, 1], false);
+        if (spare === undefined) endJob();
         else await endSparing(spare);
-      } catch {}
+      } catch {
+        // What is left to end is unknown, so nothing is spared.
+        try {
+          endJob();
+        } catch {}
+      }
       try {
         call("CloseHandle", [job], false);
       } catch {}
     };
-    return { add, stop, pids: () => (ended ? [] : jobPids(job)) };
+    return { add, stop, pids: () => (ended ? [] : (jobPids(job) ?? [])) };
   } catch {
     return undefined;
   }
