@@ -98,7 +98,16 @@ function pullRequestCopyTarget(url: string, resolve: MessageResolver): ActiveRef
     paletteTitle: resolve(
       msg("Copy {term, select, mr {MR} cr {change request} other {PR}} link", { term }),
     ),
-    paletteSearchTerms: ["copy", "pull request", "pr", "mr", "link", "url", "reference"],
+    paletteSearchTerms: [
+      "copy",
+      "pull request",
+      "pr",
+      "merge request",
+      "mr",
+      "link",
+      "url",
+      "reference",
+    ],
     successTitle: resolve(
       msg("{term, select, mr {MR} cr {Change request} other {PR}} link copied", { term }),
     ),
