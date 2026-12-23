@@ -71,7 +71,8 @@ export interface ServicePreflightTrial {
   readonly platform?: NodeJS.Platform | undefined;
   /** The Task Scheduler name of this account's service on Windows. */
   readonly windowsTask?: string | undefined;
-  /** The launcher process that would run the trial; null when it cannot be identified. */
+  /** The launcher process that would run the trial: null when it cannot be identified, undefined
+      when none started the caller, as for a local update from a shell with a server's context. */
   readonly runningLauncherVersion?: string | null | undefined;
   /** The runtime a protocol-3 launcher was installed from. */
   readonly launcherVersion?: string | undefined;
@@ -285,14 +286,22 @@ export const runningLauncherVersion = Effect.gen(function* () {
   if (probe.code === 0 && Option.isSome(ino) && image?.ino === String(ino.value)) {
     return probe.stdout.trim().replace(/^t3 v/, "");
   }
-  // An update replaced the file under the running launcher. Its own PATH still names the runtime
-  // it was installed from, and remote updates only move forward, so it is at least that version.
-  // Read it from the launcher: each server points its own PATH at itself.
+  // An update replaced the file under the running launcher, as every remote update does. Its own
+  // PATH normally names the runtime it was installed from, and remote updates only move forward.
+  // That can be too new after a downgrade without a restart, or for a launcher started by hand,
+  // but refusing here would also refuse the next remote update of a normal service.
   const launched = yield* ps("-E", "-ww", "-o", "command=", "-p", pid);
   const path = / PATH=(.*?)(?= [A-Za-z_][A-Za-z0-9_]*=|$)/.exec(launched)?.[1]?.split(":") ?? [];
-  const versions = launchedAs.replace(/launcher\/t3$/, "versions/");
-  const installed = new Set(path.filter((directory) => directory.startsWith(versions)));
-  const oldest = installed.size === 1 ? [...installed][0]!.slice(versions.length) : "";
+  const versions = yield* fs.realPath(program.replace(/launcher\/t3$/, "versions"));
+  const installed = new Set<string>();
+  for (const directory of path) {
+    const [, parent, version] = /^(.*\/versions)\/([^/]+)\/?$/.exec(directory) ?? [];
+    if (parent === undefined || version === undefined) continue;
+    // The home can be reached through a link, and the runtime itself may be pruned.
+    const real = yield* fs.realPath(parent).pipe(Effect.orElseSucceed(() => parent));
+    if (real === versions) installed.add(version);
+  }
+  const [oldest = ""] = installed.size === 1 ? installed : [];
   return rollsBackSafely(oldest) ? oldest : null;
 }).pipe(
   Effect.orElseSucceed(() => null),

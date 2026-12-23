@@ -146,7 +146,7 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
   const launcher = { protocol: SERVICE_LAUNCHER_PROTOCOL, childVersion: "0.1.16" };
   // A running launcher outlives updates and keeps its protocol, so only its context tells them apart.
   it.effect.each([
-    ["the server, under an older launcher it cannot identify", "blocked", launcher, {}],
+    ["the server, under an older launcher", "ready", launcher, {}],
     [
       "the server, after an older launcher timed out",
       "blocked",

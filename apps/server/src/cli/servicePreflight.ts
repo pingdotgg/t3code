@@ -49,7 +49,7 @@ export const trialUnderLauncher = Effect.fn("cli.service_preflight.trial")(funct
     updateCommand: `t3 update ${packageJson.version} --yes --base-dir ${hostShellWord(platform, baseDir)}`,
     platform,
     windowsTask: serviceTaskName(environment.USERDOMAIN ?? "", environment.USERNAME ?? ""),
-    runningLauncherVersion: running ?? null,
+    runningLauncherVersion: running,
     launcherVersion:
       launcherProtocol === 3
         ? yield* installedLauncherVersion().pipe(Effect.provide(ProcessRunner.layer))
