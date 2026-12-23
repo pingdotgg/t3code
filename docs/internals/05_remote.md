@@ -5,6 +5,10 @@ Never downgrade HTTPS or fall back to loopback. Changing the route set revokes P
 Reordering preserves it. Keep [identity repair state](../../apps/server/src/environment/ServerEnvironment.ts)
 across competing initializers.
 
+Behind a GitHub proxy, thread links name `github.com` while list rows, review guides and API calls
+name the proxy. Match them through `PullRequestService.publicHost`, never by comparing hosts: a
+client cannot tell a proxy from an Enterprise server holding a repository of the same name.
+
 ## Peer links
 
 - [Peer calls](../../apps/server/src/peer/PeerLinks.ts) intersect `T3-Mode-Limit` with the target's grant.

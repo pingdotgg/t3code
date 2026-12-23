@@ -84,6 +84,8 @@ const readTimeout = (environmentId: EnvironmentId, onTimeout?: () => void) =>
   });
 interface RoutedRead {
   origin: EnvironmentId;
+  /** As the caller named it, which for a proxied repository is not the host it was read on. */
+  requested: PullRequestRef;
   reference: PullRequestRef;
   targets: Set<EnvironmentId>;
 }
@@ -243,6 +245,9 @@ function matchesReference(reference: PullRequestRef, filter: PullRequestRef): bo
   );
 }
 
+const isReadOf = (entry: RoutedRead, filter: PullRequestRef): boolean =>
+  matchesReference(entry.requested, filter) || matchesReference(entry.reference, filter);
+
 const invalidateTarget = Effect.fn("PullRequestRouting.invalidateTarget")(function* (
   registry: EnvironmentRegistry.EnvironmentRegistry["Service"],
   origin: EnvironmentId,
@@ -332,7 +337,7 @@ export function createPullRequestRouter(options?: PullRequestRouterOptions) {
       for (const entry of used?.values() ?? []) {
         if (entry.origin !== origin.target.environmentId) continue;
         const ref = input.reference;
-        if (ref !== undefined && !matchesReference(entry.reference, ref)) continue;
+        if (ref !== undefined && !isReadOf(entry, ref)) continue;
         for (const target of entry.targets) targets.set(target, entry.reference);
         if (input.reference !== undefined)
           targets.set(origin.target.environmentId, entry.reference);
@@ -370,8 +375,7 @@ export function createPullRequestRouter(options?: PullRequestRouterOptions) {
         [origin.target.environmentId, [ref]],
       ]);
       for (const entry of used.values()) {
-        if (entry.origin !== origin.target.environmentId || !matchesReference(entry.reference, ref))
-          continue;
+        if (entry.origin !== origin.target.environmentId || !isReadOf(entry, ref)) continue;
         for (const target of [...entry.targets, origin.target.environmentId]) {
           const refs = targets.get(target) ?? [];
           if (!refs.some((existing) => existing.host === entry.reference.host))
@@ -469,6 +473,7 @@ export function createPullRequestRouter(options?: PullRequestRouterOptions) {
           Effect.sync(() => {
             const entry = used.get(refKey) ?? {
               origin: origin.target.environmentId,
+              requested: ref,
               reference: { ...ref, host: identity.host },
               targets: new Set<EnvironmentId>(),
             };
