@@ -312,7 +312,7 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   remoteChild: Schema.optional(
     Schema.Struct({ environmentId: EnvironmentId, threadId: ThreadId, label: Schema.String }),
   ),
-  /** What a task in a linked environment started from, for an agent that sees only this one. */
+  /** Why the task runs where it does, and what it started from in a linked environment. */
   placement: Schema.optional(Schema.String),
   link: Schema.optional(Schema.String),
   childRunId: Schema.NullOr(RunId),

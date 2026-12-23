@@ -203,6 +203,8 @@ const DEFAULT_THREAD_LIST_LIMIT = 10;
 const DEFAULT_THREAD_READ_LIMIT = 10;
 const DEFAULT_THREAD_RUN_LIMIT = 1;
 const DEFAULT_THREAD_ITEM_MAX_CHARS = 500;
+const PINNED_HERE =
+  "It runs here because `target.environmentId` names this machine. Next time leave that out, unless the user asked for this machine or the task needs something running here: a less busy machine can then take it, with the same code as here, unpushed commits included.";
 const THREAD_READ_TRUNCATED_NOTE =
   "Some items are cut off (`textTruncated`). For the rest, raise `maxCharsPerItem`, or read again with that `itemId` and `textOffset=nextTextOffset`.";
 const THREAD_PULL_REQUEST_PREVIEW_LIMIT = 5;
@@ -3523,8 +3525,9 @@ const make = Effect.gen(function* () {
               : { repositories };
           },
         );
-        // A review only reads, so a copy of the checkout does unless the agent asks for this one.
-        const reviewsCopy = input.isolation === undefined && input.role === "review";
+        // A review only reads, so a copy of the checkout does. "shared" does not ask for this
+        // one: it is the default, and some models write out every default.
+        const reviewsCopy = input.isolation !== "worktree" && input.role === "review";
         if (
           (input.isolation === "worktree" || reviewsCopy) &&
           !isRetryOfAcceptedDelegation &&
@@ -3704,9 +3707,14 @@ const make = Effect.gen(function* () {
                 runId: childRunEvent.event.payload.id,
               });
             }
-            return yield* input.mode === "wait"
+            const started = yield* input.mode === "wait"
               ? awaitTask(scope, taskId, key, input.timeoutMs, restore)
               : restore(readTask(scope, taskId, false, true));
+            return (input.isolation === "worktree" || reviewsCopy) &&
+              input.target?.environmentId !== undefined &&
+              placementSettings?.autoPlacement.enabled === true
+              ? { ...started, placement: PINNED_HERE }
+              : started;
           }),
         );
       },
