@@ -140,6 +140,19 @@ describe("single tildes", () => {
     ]);
   });
 
+  it("strikes nothing while code and formulas stream in", async () => {
+    const reply =
+      "It`s 10~20ms (about 80~90% faster) when `useCache` is set in `a~b~c.ts`, for \\(x~y\\).\n\n" +
+      "- See ~/a/x or (~/b) in `config.ts`.\n- Then 1~2 or 3~4 with `x`.";
+    for (let end = 1; end <= reply.length; end += 1)
+      expect(JSON.stringify(await drawn(reply.slice(0, end)))).not.toMatch(/Strikethrough|&#126;/);
+  });
+
+  it("leaves a formula alone around another delimiter", async () => {
+    const tex = String.raw`\text{Let \(x\) be in A~or~B}`;
+    expect(JSON.stringify(await drawn(`$${tex}$`))).toContain(JSON.stringify(tex));
+  });
+
   it("leaves code alone in rows only the native parser reads as a table", async () => {
     const markdown = "A | B\n---|---|---\nstray ` | x\n`com~apple~CloudDocs` | y";
     expect(JSON.stringify(await drawn(markdown))).toContain('"content":"com~apple~CloudDocs"');

@@ -1,5 +1,4 @@
 import { visitMarkdownLines } from "./markdownLinks.ts";
-import { nativeMathRanges } from "./markdownNativeAutolinks.ts";
 
 // A `~` on its own that md4c may open or close a strikethrough with. One after a backslash is an
 // escape, which already renders as text.
@@ -27,22 +26,81 @@ function mayStrike(text: string): boolean {
   return false;
 }
 
-/** The end of each code span by its start, or null when a backtick is left without a partner. */
-function codeSpanEnds(text: string): Map<number, number> | null {
-  const ends = new Map<number, number>();
-  let open: { start: number; length: number } | undefined;
-  for (const { 0: run, index } of text.matchAll(/`+/g)) {
-    if (open === undefined) open = { start: index, length: run.length };
-    else if (open.length === run.length) {
-      ends.set(open.start, index + run.length);
-      open = undefined;
-    }
-  }
-  return open === undefined ? ends : null;
+// Lines that may be rows, items or headings of their own, which code and formulas cannot leave.
+const OWN_LINES = /\||^[ \t>]*#|\n[ \t]*(?:[-+*>#=]|\d+[.)])/;
+const VERBATIM_TOKEN = /\\[^]|`+|\$+/g;
+const AFTER_WORD = /[^\s\p{P}\p{S}]$/u;
+const BEFORE_WORD = /^[^\s\p{P}\p{S}]/u;
+
+/** Where the formula opened before `from` ends, or -1; a doubled backslash escapes the closer. */
+function bracketFormulaEnd(text: string, from: number, closer: string): number {
+  for (let at = text.indexOf("\\", from); at >= 0; at = text.indexOf("\\", at + 2))
+    if (text[at + 1] === closer) return at + 2;
+  return -1;
 }
 
-// Lines that may be rows, items or headings of their own, which a code span cannot leave.
-const OWN_LINES = /\||\n[ \t]*(?:[-+*>#=]|\d+[.)])/;
+/**
+ * Code spans and formulas in the order md4c resolves them, sorted by start. From `limit` on it is
+ * unclear which they are: backticks after a backslash, or a range that would leave its row or item.
+ */
+function verbatimRanges(text: string, math: boolean) {
+  const ranges: Array<readonly [start: number, end: number]> = [];
+  let limit = text.length;
+  const ownLines = OWN_LINES.test(text);
+  const add = (start: number, end: number, code: boolean) => {
+    const range = text.slice(start, end);
+    if (ownLines && (range.includes("\n") || (!code && range.includes("|"))))
+      limit = Math.min(limit, start);
+    ranges.push([start, end]);
+  };
+  const runs = new Map<number, { starts: number[]; next: number }>();
+  for (const { 0: run, index } of text.matchAll(/`+/g)) {
+    const known = runs.get(run.length);
+    if (known) known.starts.push(index);
+    else runs.set(run.length, { starts: [index], next: 0 });
+  }
+  const unclosed = new Set<string>();
+  // Only the latest `$` can pair, and a pair drops the ones before it.
+  let dollar: { readonly start: number; readonly length: number } | undefined;
+  let at = 0;
+  while (at < limit) {
+    VERBATIM_TOKEN.lastIndex = at;
+    const token = VERBATIM_TOKEN.exec(text);
+    if (!token) break;
+    const start = token.index;
+    const { length } = token[0];
+    at = start + length;
+    if (token[0][0] === "`") {
+      const { starts, next } = runs.get(length)!;
+      let closer = next;
+      while (closer < starts.length && starts[closer]! < at) closer += 1;
+      runs.get(length)!.next = closer;
+      // Without a partner, as while a span streams in, backticks are text.
+      if (closer < starts.length) add(start, (at = starts[closer]! + length), true);
+    } else if (token[0][1] === "`") {
+      limit = Math.min(limit, start);
+    } else if (!math) {
+      continue;
+    } else if (token[0] === "\\(" || token[0] === "\\[") {
+      const closer = token[0] === "\\(" ? ")" : "]";
+      const end = unclosed.has(closer) ? -1 : bracketFormulaEnd(text, at, closer);
+      if (end < 0) unclosed.add(closer);
+      else add(start, (at = end), false);
+    } else if (token[0][0] === "$" && length <= 2) {
+      const closes = !BEFORE_WORD.test(text.slice(at, at + 2));
+      if (closes && dollar?.length === length) {
+        add(dollar.start, at, false);
+        dollar = undefined;
+      } else if (!AFTER_WORD.test(text.slice(Math.max(0, start - 2), start))) {
+        dollar = { start, length };
+      }
+    }
+  }
+  // A `$` still open there may close after it.
+  if (dollar && limit < text.length) limit = Math.min(limit, dollar.start);
+  return { ranges: ranges.sort((a, b) => a[0] - b[0]), limit };
+}
+
 // Code to md4c that the line scan may call prose: a list item's first line, or after a table row.
 const INDENTED_ITEM = /^[ \t>]*(?:[-+*]|\d+[.)])(?: {5}| *\t)/m;
 const INDENTED_LINE = /\n[ >]*(?: {4}|\t)/;
@@ -52,38 +110,34 @@ const HTML_LINE = /^[ \t>]*<\/?[a-z][a-z\d-]*[\s/>]/i;
 const VIDEO = /<video\b/i;
 const FENCE = /`{3}|~{3}/;
 // A table runs to a blank line too.
-const TABLE_DELIMITER = /^[ >]*\|?[ \t]*:?-+:?[ \t]*\|[-:| \t\r]*$/;
+const TABLE_DELIMITER = /^[ \t>]*(?:\|[ \t]*)?:?-+:?[ \t]*\|[-:| \t\r]*$/;
 
-// Code spans, `<url>`, link destinations and bare URLs, or a single tilde outside them.
+// `<url>`, link destinations and bare URLs, or a single tilde outside them.
 const TOKEN =
-  /`+|<[^<>\s]*>|\]\((?:[^()\\\n]|\\.|\([^()\n]*\))*\)|(?:https?:\/\/|www\.)[^\s<]*|(?<![~\\])~(?!~)/g;
+  /<[^<>\s]*>|\]\((?:[^()\\\n]|\\.|\([^()\n]*\))*\)|(?<!<)(?:https?:\/\/|www\.)[^\s<]*|(?<![~\\])~(?!~)/g;
 // With link definitions, a label is also what the definition is looked up by.
 const TOKEN_OR_LABEL = new RegExp(`\\[[^[\\]\\n]*\\](?!\\()|${TOKEN.source}`, "g");
 
 function escapeProse(text: string, math: boolean, definitions: boolean): string {
-  if (!mayStrike(text) || text.includes("\\`") || VIDEO.test(text)) return text;
+  if (!mayStrike(text) || VIDEO.test(text)) return text;
   const row = text.indexOf("|");
   if (INDENTED_ITEM.test(text) || (row >= 0 && INDENTED_LINE.test(text.slice(row)))) return text;
-  const spans = codeSpanEnds(text);
-  if (spans === null) return text;
-  if (spans.size > 0 && OWN_LINES.test(text) && !text.split("\n").every(codeSpanEnds)) return text;
-  // An unclosed `\(` is found before the `$` formula around it.
-  const formulas = math ? [...nativeMathRanges(text)].sort((a, b) => a[0] - b[0]) : [];
-  // Whether the formula or the code span wins depends on md4c's order.
-  if (formulas.some(([from, to]) => text.slice(from, to).includes("`"))) return text;
+  const { ranges, limit } = verbatimRanges(text, math);
   const parts: string[] = [];
   let cursor = 0;
-  let formula = 0;
+  let range = 0;
   const tokens = definitions ? TOKEN_OR_LABEL : TOKEN;
   tokens.lastIndex = 0;
   for (let token = tokens.exec(text); token; token = tokens.exec(text)) {
     const { index } = token;
-    if (token[0][0] === "`") tokens.lastIndex = spans.get(index) ?? tokens.lastIndex;
-    if (token[0] !== "~") continue;
-    while (formula < formulas.length && formulas[formula]![1] <= index) formula += 1;
-    if (formula < formulas.length && formulas[formula]![0] <= index) continue;
-    parts.push(text.slice(cursor, index), "&#126;");
-    cursor = index + 1;
+    if (index >= limit) break;
+    while (range < ranges.length && ranges[range]![1] <= index) range += 1;
+    if (range < ranges.length && ranges[range]![0] <= index) {
+      tokens.lastIndex = ranges[range]![1];
+    } else if (token[0] === "~") {
+      parts.push(text.slice(cursor, index), "&#126;");
+      cursor = index + 1;
+    }
   }
   return parts.join("") + text.slice(cursor);
 }
@@ -95,7 +149,9 @@ function escapeProse(text: string, math: boolean, definitions: boolean): string 
  */
 export function markdownWithLiteralTildes(markdown: string, math: boolean): string {
   if (!mayStrike(markdown)) return markdown;
-  const definitions = markdown.includes("]:");
+  // Same offsets with every line ending a `\n`.
+  const source = markdown.replace(/\r(?!\n)/g, "\n");
+  const definitions = source.includes("]:");
   const parts: string[] = [];
   let cursor = 0;
   let start = 0;
@@ -106,14 +162,13 @@ export function markdownWithLiteralTildes(markdown: string, math: boolean): stri
   const flush = () => {
     if (end < 0) return;
     parts.push(
-      markdown.slice(cursor, start),
-      escapeProse(markdown.slice(start, end), math, definitions),
+      source.slice(cursor, start),
+      escapeProse(source.slice(start, end), math, definitions),
     );
     cursor = end;
     end = -1;
   };
-  // Same offsets with every line ending a `\n`.
-  visitMarkdownLines(markdown.replace(/\r(?!\n)/g, "\n"), (line, lineStart, code) => {
+  visitMarkdownLines(source, (line, lineStart, code) => {
     if (lineStart !== previousEnd + 1) overFence = false;
     previousEnd = lineStart + line.length;
     if (overFence && code && FENCE.test(line)) ambiguous = true;
@@ -126,5 +181,5 @@ export function markdownWithLiteralTildes(markdown: string, math: boolean): stri
   });
   flush();
   if (ambiguous) return markdown;
-  return parts.join("") + markdown.slice(cursor);
+  return parts.join("") + source.slice(cursor);
 }
