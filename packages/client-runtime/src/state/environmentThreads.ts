@@ -556,7 +556,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       yield* Option.match(current.data, {
         onNone: () => Effect.void,
         onSome: (projection) =>
-          !current.history.expanded
+          !current.history.expanded && !isFirstLook
             ? persist(
                 snapshotToPersist(
                   snapshotSequence,
@@ -664,7 +664,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     // Active projections can update many times per second and retain large tool
     // payloads. Persist once the run settles so cache encoding stays off the
     // streaming path. Progressive meta rides along when the window is incomplete.
-    if (shouldPersistThread(thread, next.history)) {
+    // A first look is saved already, and this copy of it would lose its mark.
+    if (!isFirstLook && shouldPersistThread(thread, next.history)) {
       const snapshotSequence = yield* SubscriptionRef.get(lastSequence);
       yield* queuePersist(
         snapshotToPersist(

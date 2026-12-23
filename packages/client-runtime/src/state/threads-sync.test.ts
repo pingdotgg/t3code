@@ -1330,6 +1330,30 @@ describe("EnvironmentThreads", () => {
         Effect.succeed({ item: items[itemId] ?? null }),
     });
 
+    it.effect("never saves a repaired first look as if it were the full copy", () =>
+      Effect.gen(function* () {
+        const saves: Array<OrchestrationV2ThreadDetailSnapshot> = [];
+        const scope = yield* Scope.make();
+        const harness = yield* makeHarness({
+          completionMarker: true,
+          loadCached: Effect.succeedSome({
+            snapshotSequence: 1,
+            firstLook: true,
+            projection: cached,
+            historyCursor: "older",
+            hasMoreHistory: true,
+          }),
+          saveThread: (_environmentId, thread) => Effect.sync(() => void saves.push(thread)),
+          ...serverItems({ "cached-command": command("cached-command", "completed", 0) }),
+        }).pipe(Effect.provideService(Scope.Scope, scope));
+        yield* harness.reconcilePendingWork;
+        expect(statuses(yield* SubscriptionRef.get(harness.threadState))).toEqual(settledStatuses);
+        yield* TestClock.adjust("5 seconds");
+        yield* Scope.close(scope, Exit.void);
+        expect(saves.filter((saved) => saved.firstLook !== true)).toEqual([]);
+      }),
+    );
+
     it.effect("settles an item the server finished without any new event, keeping history", () =>
       Effect.gen(function* () {
         const written = yield* Deferred.make<OrchestrationV2ThreadDetailSnapshot>();
