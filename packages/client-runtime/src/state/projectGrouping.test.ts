@@ -36,22 +36,32 @@ describe("load balancing shared project machines", () => {
   };
 
   it("compares three machines using free capacity and preference", () => {
-    const large = { ...resources, totalMemoryBytes: 128 * gib };
-    const candidates = [
-      {
-        environmentId: "busy",
-        resources: { ...large, cpuUtilization: 0.9, availableMemoryBytes: 120 * gib },
-        weight: 1,
-      },
-      { environmentId: "idle", resources, weight: 1 },
-      {
-        environmentId: "preferred",
-        resources: { ...large, cpuCount: 4, availableMemoryBytes: 10 * gib },
-        weight: 3,
-      },
-    ];
-    expect(chooseLoadBalancedEnvironment(candidates, now)).toBe("preferred");
-    expect(chooseLoadBalancedEnvironment(candidates.slice(0, 2), now)).toBe("idle");
+    const laptop = {
+      environmentId: "laptop",
+      resources: { ...resources, availableMemoryBytes: 6 * gib },
+      weight: 50,
+    };
+    const large = {
+      ...resources,
+      cpuCount: 16,
+      availableMemoryBytes: 10 * gib,
+      totalMemoryBytes: 128 * gib,
+    };
+    const server = { environmentId: "server", resources: large, weight: 50 };
+    const busy = {
+      environmentId: "busy",
+      resources: { ...large, cpuUtilization: 0.9, availableMemoryBytes: 120 * gib },
+      weight: 50,
+    };
+    const preferred = { ...laptop, weight: 100 };
+    const busyPreferred = {
+      ...preferred,
+      resources: { ...laptop.resources, cpuUtilization: 0.9 },
+    };
+    expect(chooseLoadBalancedEnvironment([laptop, server, busy], now)).toBe("server");
+    expect(chooseLoadBalancedEnvironment([laptop, busy], now)).toBe("laptop");
+    expect(chooseLoadBalancedEnvironment([preferred, server, busy], now)).toBe("laptop");
+    expect(chooseLoadBalancedEnvironment([busyPreferred, server], now)).toBe("server");
   });
 
   it("rejects stale, unknown, excluded and saturated machines", () => {
