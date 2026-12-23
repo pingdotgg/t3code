@@ -676,6 +676,7 @@ export const WorkflowDefinitions = Html.component({
                               onUpdate: (value) =>
                                 WorkflowDefinitionsMessage.UpdatedNaming({ value }),
                             })
+                              .attr("dir", "ltr")
                               .attr("aria-label", m(msg("File name")))
                               .attr("placeholder", "release.ts"),
                             Button(h, {

@@ -155,6 +155,8 @@ export const PreviewSurfaceProps = Schema.Struct({
   keybindings: ResolvedKeybindingsConfig,
   /** apps/web's history project key: the project group whose browser history this tab uses. */
   historyProjectKey: Schema.optional(Schema.String),
+  /** The thread's scoped key (`environmentId:threadId`), which apps/web files under its project. */
+  historyThreadKey: Schema.optional(Schema.String),
   /** The thread's project (`env:projectId`), under which captured favicons are kept. */
   faviconProjectKey: Schema.optional(Schema.String),
   /** The host this device reaches the thread's environment at; null while not connected. */
@@ -528,7 +530,8 @@ export const PreviewSurfaceNoDeps = Html.component({
     favicons: BrowserFavicons,
     history: {
       owner: StoredBrowserHistory,
-      select: (_model, props) => browserHistoryKey(props.threadId, props.historyProjectKey),
+      select: (_model, props) =>
+        browserHistoryKey(props.historyThreadKey ?? null, props.historyProjectKey),
     },
   },
   queries: {
@@ -642,18 +645,24 @@ export const PreviewSurfaceNoDeps = Html.component({
         : $,
     StampedVisit: ($, { url, at }) =>
       $.run(
-        StoredBrowserHistory.set(browserHistoryKey($.props.threadId, $.props.historyProjectKey), {
-          _tag: "Visited",
-          url,
-          at,
-        }),
+        StoredBrowserHistory.set(
+          browserHistoryKey($.props.historyThreadKey ?? null, $.props.historyProjectKey),
+          {
+            _tag: "Visited",
+            url,
+            at,
+          },
+        ),
       ),
     PressedRemoveRecent: ($, { url }) =>
       $.run(
-        StoredBrowserHistory.set(browserHistoryKey($.props.threadId, $.props.historyProjectKey), {
-          _tag: "Removed",
-          url,
-        }),
+        StoredBrowserHistory.set(
+          browserHistoryKey($.props.historyThreadKey ?? null, $.props.historyProjectKey),
+          {
+            _tag: "Removed",
+            url,
+          },
+        ),
       ),
     ToggledErrorDetails: ($) => $.evolve({ errorDetails: !$.model.errorDetails }),
     PressedDownloadFile: ($, { id, fileName }) =>

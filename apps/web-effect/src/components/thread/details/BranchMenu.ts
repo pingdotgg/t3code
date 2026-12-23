@@ -310,6 +310,7 @@ export const BranchMenu = Html.component({
                     menu
                       .input(
                         h.input
+                          .attr("dir", "ltr")
                           .attr("aria-label", m(msg("Search refs...")))
                           .attr("placeholder", m(msg("Search refs...")))
                           .class(

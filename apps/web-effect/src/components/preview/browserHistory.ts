@@ -266,35 +266,66 @@ const historyStoreAtom = Atom.writable(
   },
   (ctx, { key, change }: { readonly key: string; readonly change: BrowserHistoryChange }) => {
     const current = ctx.get(historyStoreAtom);
-    if (key.startsWith("thread:")) {
+    const { thread, project } = parseHistoryKey(key);
+    // apps/web's resolveThreadProjectKey: until the thread's project loads, the last registration
+    // stands; with neither, visits wait in memory for the project.
+    const projectKey =
+      project ?? (thread === null ? undefined : current.projectKeyByThreadKey[thread]);
+    if (projectKey === undefined) {
+      if (thread === null) return;
       ctx.setSelf({
         ...current,
         byThread: {
           ...current.byThread,
-          [key]: changedEntries(current.byThread[key] ?? [], change),
+          [thread]: changedEntries(current.byThread[thread] ?? [], change),
         },
       });
       return;
     }
-    const projectKey = key.slice("project:".length);
+    // apps/web's registerThreadProject: the thread is filed under its project, and the visits it
+    // made before the project loaded join that project's history in time order.
+    const pending =
+      project === null || thread === null ? [] : (current.byThread[thread] ?? []).toReversed();
     const update: Update = (history) => {
+      const registers =
+        project !== null && thread !== null && history.projectKeyByThreadKey[thread] !== project;
       const before = history.byProjectKey[projectKey] ?? [];
-      const after = changedEntries(before, change);
-      if (after === before) return history;
+      const after = changedEntries(
+        pending.reduce(
+          (entries, visit) => recordVisit(entries, visit.url, visit.lastVisitedAt, true),
+          before,
+        ),
+        change,
+      );
+      if (after === before && !registers) return history;
       const { [projectKey]: _previous, ...others } = history.byProjectKey;
       return {
         ...history,
-        byProjectKey: evictExcessProjects(
-          after.length === 0 ? others : { ...others, [projectKey]: after },
-        ),
+        byProjectKey:
+          after === before
+            ? history.byProjectKey
+            : evictExcessProjects(after.length === 0 ? others : { ...others, [projectKey]: after }),
+        projectKeyByThreadKey:
+          registers && thread !== null
+            ? { ...history.projectKeyByThreadKey, [thread]: projectKey }
+            : history.projectKeyByThreadKey,
       };
     };
+    const byThread =
+      pending.length === 0 || thread === null
+        ? current.byThread
+        : Object.fromEntries(Object.entries(current.byThread).filter(([key]) => key !== thread));
     // Shown at once; the saved record follows, with what other tabs saved meanwhile.
-    ctx.setSelf({ ...current, ...update(current) });
+    ctx.setSelf({ ...current, ...update(current), byThread });
     const set = (saved: SavedHistory) =>
       ctx.setSelf({ ...saved, byThread: ctx.get(historyStoreAtom).byThread });
+    // Only the record is saved; the visits waiting for a project stay in memory.
+    const record: SavedHistory = {
+      byProjectKey: current.byProjectKey,
+      projectKeyByThreadKey: current.projectKeyByThreadKey,
+    };
     if (!hasIndexedDb()) {
-      set(transactLocal(update, current));
+      set(transactLocal(update, record));
       return;
     }
     void transactIndexed(update).then(
@@ -302,18 +333,36 @@ const historyStoreAtom = Atom.writable(
         set(saved);
         historyChannel()?.postMessage(null);
       },
-      () => set(transactLocal(update, current)),
+      () => set(transactLocal(update, record)),
     );
   },
 ).pipe(Atom.keepAlive);
+
+const HistoryKey = Schema.fromJsonString(
+  Schema.Tuple([Schema.NullOr(Schema.String), Schema.NullOr(Schema.String)]),
+);
+const encodeHistoryKey = Schema.encodeSync(HistoryKey);
+const decodeHistoryKey = Schema.decodeUnknownOption(HistoryKey);
+
+const parseHistoryKey = (key: string) =>
+  Option.match(decodeHistoryKey(key), {
+    onNone: () => ({ thread: null, project: null }),
+    onSome: ([thread, project]) => ({ thread, project }),
+  });
 
 export const historyAtom = Atom.family((key: string) =>
   Atom.writable(
     (get): ReadonlyArray<BrowserHistoryEntry> => {
       const history = get(historyStoreAtom);
-      return key.startsWith("thread:")
-        ? (history.byThread[key] ?? [])
-        : (history.byProjectKey[key.slice("project:".length)] ?? []);
+      const { thread, project } = parseHistoryKey(key);
+      // apps/web's useThreadHistoryProjectKey: the project's history, else the registered one's.
+      const projectKey =
+        project ?? (thread === null ? undefined : history.projectKeyByThreadKey[thread]);
+      return projectKey !== undefined
+        ? (history.byProjectKey[projectKey] ?? [])
+        : thread === null
+          ? []
+          : (history.byThread[thread] ?? []);
     },
     (ctx, change: BrowserHistoryChange) => ctx.set(historyStoreAtom, { key, change }),
   ),
@@ -333,11 +382,11 @@ export const StampVisit = Command.make(
 );
 
 /**
- * Whose history a tab records into: its project group's, as apps/web's; a thread without one keeps
- * its visits for the page's life.
+ * Whose history a tab records into: its project group's, as apps/web's, by the thread's scoped key
+ * (`environmentId:threadId`), which apps/web files under that project.
  */
-export const browserHistoryKey = (threadId: string, projectKey: string | undefined) =>
-  projectKey === undefined ? `thread:${threadId}` : `project:${projectKey}`;
+export const browserHistoryKey = (threadKey: string | null, projectKey: string | undefined) =>
+  encodeHistoryKey([threadKey, projectKey ?? null]);
 
 /** Incognito visits stay out of the persisted history, as in apps/web. */
 export const recordsHistory = (profileId: string | undefined) =>
@@ -356,11 +405,15 @@ export function normalizeHistoryUrl(raw: string): string | null {
   return parsed.href.length > MAX_URL_LENGTH ? null : parsed.href;
 }
 
-/** The history with `url` visited at `at`, moved to the front. */
+/**
+ * The history with `url` visited at `at`, moved to the front; `ordered` (or a visit older than the
+ * newest) files it by its time instead, keeping a newer visit's, as apps/web's `insertOrdered`.
+ */
 export function recordVisit(
   entries: ReadonlyArray<BrowserHistoryEntry>,
   url: string,
   at: number,
+  ordered = false,
 ): ReadonlyArray<BrowserHistoryEntry> {
   const normalized = normalizeHistoryUrl(url);
   if (normalized === null) return entries;
@@ -370,14 +423,20 @@ export function recordVisit(
     previous && (isStableLocalUrl(previous.url) || !isStableLocalUrl(normalized))
       ? previous.url
       : normalized;
+  // apps/web files a visit older than the newest by its time, as a late pending visit.
+  const inOrder = ordered || (entries[0]?.lastVisitedAt ?? at) > at;
+  const visitedAt =
+    inOrder && previous !== undefined && previous.lastVisitedAt > at ? previous.lastVisitedAt : at;
   const visit: BrowserHistoryEntry =
     previous?.title === undefined
-      ? { url: stored, lastVisitedAt: at }
-      : { url: stored, lastVisitedAt: at, title: previous.title };
-  return [visit, ...entries.filter((entry) => visitLookupKey(entry.url) !== key)].slice(
-    0,
-    MAX_ENTRIES,
-  );
+      ? { url: stored, lastVisitedAt: visitedAt }
+      : { url: stored, lastVisitedAt: visitedAt, title: previous.title };
+  const rest = entries.filter((entry) => visitLookupKey(entry.url) !== key);
+  if (!inOrder) {
+    return [visit, ...rest].slice(0, MAX_ENTRIES);
+  }
+  const index = rest.findIndex((entry) => entry.lastVisitedAt < visit.lastVisitedAt);
+  return (index === -1 ? [...rest, visit] : rest.toSpliced(index, 0, visit)).slice(0, MAX_ENTRIES);
 }
 
 const isStableLocalHost = (url: URL) => {

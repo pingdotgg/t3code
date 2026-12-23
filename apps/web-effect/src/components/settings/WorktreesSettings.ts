@@ -713,6 +713,7 @@ export const WorktreesSettings = Html.component({
                     onUpdate: (value) => directory.onInput({ value }),
                   })
                     .attr("type", "text")
+                    .attr("dir", "ltr")
                     .attr("aria-label", m(msg("Worktree location")))
                     .attr("placeholder", m(msg("Default")))
                     .attr("autocapitalize", "none")
@@ -843,6 +844,7 @@ export const WorktreesSettings = Html.component({
                     onUpdate: (value) => prefix.onInput({ value }),
                   })
                     .attr("type", "text")
+                    .attr("dir", "ltr")
                     .attr("aria-label", m(msg("Branch prefix")))
                     .attr("placeholder", mixedPrefix ? mixedLabel : m(msg("No prefix")))
                     .attr("autocapitalize", "none")

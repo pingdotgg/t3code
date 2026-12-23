@@ -2632,6 +2632,10 @@ export const DiffViewNoDeps = Html.component({
     // was given it, else the thread's links once read.
     const faviconProjectId = props.projectId ?? model.relations?.projectId;
     const previewContext = {
+      historyThreadKey: scopedThreadKey({
+        environmentId: props.environmentId,
+        threadId: props.threadId,
+      }),
       ...(props.historyProjectKey === undefined
         ? {}
         : { historyProjectKey: props.historyProjectKey }),

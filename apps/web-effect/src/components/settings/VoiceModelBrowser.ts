@@ -952,6 +952,7 @@ export const VoiceModelBrowser = Html.component({
                           onUpdate: (value) =>
                             VoiceModelBrowserMessage.UpdatedExistingPath({ value }),
                         })
+                          .attr("dir", "ltr")
                           .class("text-xs")
                           .attr(
                             "aria-label",

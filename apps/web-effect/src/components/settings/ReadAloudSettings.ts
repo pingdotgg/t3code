@@ -946,6 +946,7 @@ const ReadAloudLocalModels = Html.component({
                           value: model.existingPath,
                           onUpdate: (value) => LocalModelsMessage.UpdatedExistingPath({ value }),
                         })
+                          .attr("dir", "ltr")
                           .class("text-xs")
                           .attr(
                             "aria-label",

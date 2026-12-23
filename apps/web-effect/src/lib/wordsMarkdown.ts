@@ -1064,6 +1064,7 @@ function codeBlockFrame(
     );
     const titleName = document.createElement("span");
     titleName.className = "truncate";
+    titleName.dir = "ltr";
     titleName.textContent = title;
     language.append(icon, titleName);
   } else if (iconStyle === null) {

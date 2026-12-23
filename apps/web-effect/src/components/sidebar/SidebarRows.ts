@@ -1164,7 +1164,7 @@ function rowItem<Msg>(
                   "class",
                   "size-3 shrink-0 text-icon-muted",
                 ),
-              h.span.class("min-w-0 truncate").children(thread.branch),
+              h.span.attr("dir", "ltr").class("min-w-0 truncate").children(thread.branch),
             );
     }
     case "terminals":

@@ -1190,6 +1190,7 @@ export function AppView(
               activeThread,
               draftThreadRoute: model.route._tag === "Draft" || model.route._tag === "NewThread",
               primaryEnvironmentId: primaryId,
+              providerFallbacks: newThreadFallbacks(model),
               palette: model.palette,
               projects: rows.projects,
               threads: rows.threads,
@@ -1692,7 +1693,16 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
         return home === null ? null : newThread(route, home);
       }
       const search = promptLinkSearch({ prompt, repo, pr, provider, model: linkModel });
-      const ready = model.connectionStatus === "live";
+      // apps/web decides once every reachable shell is live; the provider rule also needs each
+      // connected machine's config.
+      const ready =
+        model.connectionStatus === "live" &&
+        model.shellsBootstrapped &&
+        model.environments.every(
+          (entry) =>
+            (entry.connectionPhase ?? entry.phase) !== "connected" ||
+            model.serverConfigs.has(entry.environmentId),
+        );
       return NewThreadLinkView(h, {
         // Each link decides once, after the shells arrive.
         key: `prompt-link:${search}:${ready}`,
@@ -1709,6 +1719,7 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
               ? [entry.environmentId]
               : [],
           ),
+          providerFallbacks: newThreadFallbacks(model),
           fallbackModels: model.environments.flatMap(({ environmentId }) => {
             const first =
               environmentId === primaryId

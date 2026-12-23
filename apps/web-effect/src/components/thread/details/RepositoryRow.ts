@@ -348,6 +348,7 @@ export const RepositoryRow = Html.component({
                   .attr("dir", textDirection(props.name))
                   .children(props.name),
                 h.span
+                  .attr("dir", "ltr")
                   .class("min-w-0 flex-1 truncate font-normal text-muted-foreground")
                   .children(detail),
                 summary?.isRepository === true &&

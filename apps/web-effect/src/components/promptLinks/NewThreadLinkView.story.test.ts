@@ -20,6 +20,7 @@ it.effect("Clone uses a newly paired server, the only one that can clone, as app
       threads: [],
       scratchEnvironmentId: null,
       cloneEnvironmentIds: [paired],
+      providerFallbacks: [],
       fallbackModels: [],
       locale: "en",
     });

@@ -106,8 +106,8 @@ export const DetailsPullRequestCard = Html.component({
       const breakdown = Option.getOrNull(AsyncResult.value(h.queries.breakdown));
       const line = (glyph: View.Content<never>, body: View.Content<never>) =>
         h.div.class("flex min-w-0 items-center gap-2").children(glyph, body);
-      const text = (content: string) =>
-        h.div.class("min-w-0 truncate text-foreground/75").children(content);
+      const text = (content: string, dir?: "ltr") =>
+        h.div.attr("dir", dir).class("min-w-0 truncate text-foreground/75").children(content);
       return h.div
         .attr("data-thread-details-pr-card", "")
         .class("flex min-w-0 max-w-80 flex-col gap-2 px-1 py-2 text-left")
@@ -132,7 +132,7 @@ export const DetailsPullRequestCard = Html.component({
               ),
               line(
                 LucideIcon(h, GitBranch, { size: 12 }).attr("class", "size-3 shrink-0"),
-                text(`${detail.baseBranch} ← ${detail.headBranch}`),
+                text(`${detail.baseBranch} ← ${detail.headBranch}`, "ltr"),
               ),
               detail.state === "open" && checks !== null
                 ? line(

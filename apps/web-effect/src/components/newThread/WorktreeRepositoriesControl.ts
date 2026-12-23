@@ -39,6 +39,8 @@ function menuSearchInput<Msg>(
     readonly label: string;
     readonly placeholder: string;
     readonly autoFocus: boolean;
+    /** A branch name reads left to right; a filter follows what is typed. */
+    readonly dir?: "ltr" | undefined;
   },
 ) {
   return h.label.class("block min-w-0 shrink-0 cursor-text px-2 pt-1.5 pb-1").children(
@@ -58,7 +60,7 @@ function menuSearchInput<Msg>(
           .attr("autocomplete", "off")
           .attr("spellcheck", "false")
           .attr("autofocus", options.autoFocus ? "" : undefined)
-          .attr("dir", textDirection(options.value) ?? "auto")
+          .attr("dir", options.dir ?? textDirection(options.value) ?? "auto")
           .class(
             "h-7.5 w-full min-w-0 bg-transparent pl-5 font-sans text-sm leading-7.5 text-foreground outline-none placeholder:text-placeholder sm:h-6.5 sm:leading-6.5",
           )
@@ -221,6 +223,7 @@ export const WorktreeRepositoriesControl = <Msg>(
                       label: m(msg("Base branch")),
                       placeholder: m(msg("Each repository's default branch")),
                       autoFocus: false,
+                      dir: "ltr",
                     }),
                   ),
               ],

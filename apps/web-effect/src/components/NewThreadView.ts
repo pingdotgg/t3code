@@ -4442,6 +4442,7 @@ export const NewThreadViewNoDeps = Html.component({
                   onUpdate: (query) => NewThreadMessage.UpdatedBranchQuery({ query }),
                 })
                   .attr("type", "search")
+                  .attr("dir", "ltr")
                   .attr("aria-label", m(msg("Search refs...")))
                   .attr("placeholder", m(msg("Search refs...")))
                   .attr("autofocus", ""),

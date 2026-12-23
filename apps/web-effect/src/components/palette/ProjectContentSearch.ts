@@ -144,6 +144,7 @@ export function ContentSearchResults<Msg>(
                           h.span.class("font-medium text-foreground").children(group.name),
                           group.directory !== "" &&
                             h.span
+                              .attr("dir", "ltr")
                               .class("min-w-0 truncate text-muted-foreground")
                               .children(group.directory),
                           h.span
@@ -179,6 +180,7 @@ export function ContentSearchResults<Msg>(
                                 .style({ width: lineNumberWidth })
                                 .children(String(match.line)),
                               h.span
+                                .attr("dir", "ltr")
                                 .class("min-w-0 flex-1 truncate whitespace-pre")
                                 .children(
                                   splitMatchedLine(

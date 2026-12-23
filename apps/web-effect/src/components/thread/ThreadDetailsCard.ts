@@ -2223,7 +2223,10 @@ function workspaceRow(h: H, m: M, worktreePath: string | null, isRepo: boolean) 
         "class",
         "-mx-px size-4.5 shrink-0 text-muted-foreground",
       ),
-      h.span.class("min-w-0 flex-1 truncate", LABEL).children(mode),
+      h.span
+        .attr("dir", worktreePath === null ? undefined : "ltr")
+        .class("min-w-0 flex-1 truncate", LABEL)
+        .children(mode),
     );
 }
 

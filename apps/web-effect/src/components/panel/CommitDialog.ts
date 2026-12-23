@@ -226,7 +226,10 @@ export const CommitDialog = CommitDialogDef.make({
                       h.span
                         .class("text-muted-foreground")
                         .children(m(msg({ context: "the folder Git actions run in" })`Folder`)),
-                      h.span.class("min-w-0 truncate font-medium").children(props.folderName),
+                      h.span
+                        .attr("dir", "ltr")
+                        .class("min-w-0 truncate font-medium")
+                        .children(props.folderName),
                       h.span
                         .class("text-muted-foreground")
                         .children(m(msg({ context: "git branch" })`Branch`)),

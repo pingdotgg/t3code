@@ -317,7 +317,7 @@ function VerdictRow(
                     .class("inline-flex min-w-0 items-center gap-1")
                     .children(
                       LucideIcon(h, FileCode2, { size: 12 }),
-                      h.span.class("truncate").children(comment.path),
+                      h.span.attr("dir", "ltr").class("truncate").children(comment.path),
                     )
                 : null,
             ),

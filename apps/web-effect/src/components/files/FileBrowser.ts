@@ -1211,6 +1211,7 @@ export const FileBrowserNoDeps = Html.component({
                   .ref(SearchInput)
                   // Native search inputs clear on Escape even during IME composition.
                   .attr("type", "text")
+                  .attr("dir", "ltr")
                   .attr("role", "searchbox")
                   .attr("spellcheck", "false")
                   .attr("name", "project-files-search")

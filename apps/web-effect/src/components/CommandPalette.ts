@@ -331,6 +331,10 @@ export const CommandPaletteProps = Schema.Struct({
   olderSettledCuts: Schema.optional(
     Schema.Array(Schema.Struct({ environmentId: EnvironmentId, cut: OlderSettledCut })),
   ),
+  /** Projects whose new threads open on another machine, which the project rows name. */
+  providerFallbacks: Schema.optional(
+    Schema.Array(Schema.Struct({ from: ScopedProjectRef, to: ScopedProjectRef })),
+  ),
 });
 export type CommandPaletteProps = typeof CommandPaletteProps.Type;
 
@@ -1687,6 +1691,7 @@ function buildGroups(
       ),
       portForwards: portForwardsOf(props, model, results),
       customFrontend: customFrontendSwitch,
+      providerFallbacks: props.providerFallbacks,
       threadGroupEnvironments: results.configs.flatMap(({ args, result }) =>
         AsyncResult.isSuccess(result) && result.value.settings.threadGroupsEnabled === true
           ? [args.environmentId]
@@ -2351,7 +2356,11 @@ function PaletteRow(
             : null,
         ],
         description: hasDescription
-          ? h.span.class("min-w-0 truncate text-xs text-muted-foreground/70").children(subtitle)
+          ? h.span
+              // A project's path reads left to right, as apps/web.
+              .attr("dir", item.descriptionBelow === true ? "ltr" : undefined)
+              .class("min-w-0 truncate text-xs text-muted-foreground/70")
+              .children(subtitle)
           : undefined,
       }),
       item.checked === true &&
@@ -3873,6 +3882,8 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                     .attr("type", "text")
                     .attr("placeholder", placeholder)
                     .attr("aria-label", m(msg("Command palette search")))
+                    // A typed path or file search reads left to right, as apps/web.
+                    .attr("dir", browse.browsing || model.submenu === "files" ? "ltr" : undefined)
                     .attr("role", "combobox")
                     .attr("aria-expanded", "true")
                     .attr("aria-controls", "command-palette-results")

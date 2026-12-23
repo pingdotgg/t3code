@@ -196,6 +196,7 @@ export function FileSearchResults<Msg>(
                         .class("text-right tabular-nums select-none text-muted-foreground/45")
                         .children(String(result.line)),
                       h.span
+                        .attr("dir", "ltr")
                         .class("line-clamp-3 break-words whitespace-pre-wrap text-muted-foreground")
                         .children(matchedLine(h, result.preview ?? "", matcher)),
                     ),

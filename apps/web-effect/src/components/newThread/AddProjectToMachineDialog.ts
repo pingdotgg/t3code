@@ -775,6 +775,7 @@ export const AddProjectToMachineDialog = Html.component({
             onUpdate: (query) => AddProjectToMachineMessage.UpdatedFileQuery({ query }),
           })
             .attr("type", "text")
+            .attr("dir", "ltr")
             .attr("role", "searchbox")
             .attr("enterkeyhint", "search")
             .attr("aria-label", m(msg("Search ignored files")))
@@ -932,6 +933,7 @@ export const AddProjectToMachineDialog = Html.component({
                       onUpdate: (value) => AddProjectToMachineMessage.UpdatedPath({ value }),
                     })
                       .attr("id", "add-project-to-machine-path")
+                      .attr("dir", "ltr")
                       .attr("spellcheck", "false")
                       .attr("autocomplete", "off"),
                   ),
