@@ -116,6 +116,23 @@ describe("add project shared logic", () => {
     }
   });
 
+  it("clones the repository from a GitLab README heading or home page link", () => {
+    for (const [pageUrl, repositoryUrl] of [
+      ["https://gitlab.com/gitlab-org/cli#installation", "https://gitlab.com/gitlab-org/cli"],
+      ["https://gitlab.com/gitlab-org/cli/?ref_type=heads", "https://gitlab.com/gitlab-org/cli"],
+      ["https://gitlab.com/group/sub/repo.git#usage", "https://gitlab.com/group/sub/repo.git"],
+      [
+        "https://alice:example@gitlab.example.test:8443/group/repo#usage",
+        "https://alice:example@gitlab.example.test:8443/group/repo",
+      ],
+      ["https://gitlab.com/group/repo", "https://gitlab.com/group/repo"],
+      ["https://gitlab.com/groups/group/-/epics/1", "https://gitlab.com/groups/group/-/epics/1"],
+      ["https://git.example.test/group/repo#usage", "https://git.example.test/group/repo#usage"],
+    ] as const) {
+      expect.soft(normalizePastedCloneUrl(pageUrl)).toBe(repositoryUrl);
+    }
+  });
+
   it("clones the repository from any page of a Bitbucket repository", () => {
     for (const page of [
       "src",
