@@ -72,6 +72,7 @@ import type {
   SourceControlProvider,
   SourceControlRefSelector,
 } from "@t3tools/source-control-core/server/SourceControlProvider";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as ServerConfig from "../config.ts";
@@ -974,6 +975,12 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(count("config --get branch.feature/turn-end.remote")).toBe(0);
       expect(count("config -z --get-all remote.origin.url")).toBe(0);
 
+      // Once the checkout is known to have a remote, status's own config read answers both.
+      yield* manager.invalidateLocalStatus(repoDir);
+      gitCommands.length = 0;
+      yield* manager.localStatus({ cwd: repoDir }, { includeBranchChanges: false });
+      expect(gitCommands.filter((args) => args.startsWith("config "))).toHaveLength(1);
+
       // The thread's PR backfill can reach the lookup before the status refresh does.
       const backfillCommands: string[] = [];
       const backfill = yield* makeManager({ gitCommands: backfillCommands });
@@ -1001,6 +1008,70 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         { freshGitState: true },
       );
       expect(count("config -z --get-all remote.origin.url")).toBe(1);
+    }),
+  );
+
+  it.effect("local status names the host of the branch a checkout switched to mid-refresh", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      yield* runGit(repoDir, ["remote", "add", "origin", "https://github.com/acme/app.git"]);
+      yield* runGit(repoDir, ["remote", "add", "fork", "https://gitlab.com/acme/app.git"]);
+      yield* runGit(repoDir, ["checkout", "-b", "base"]);
+      yield* runGit(repoDir, ["update-ref", "refs/remotes/fork/tracked", "HEAD"]);
+      yield* runGit(repoDir, ["branch", "topic"]);
+
+      // Runs git after status read the config and before it reads the checkout, as a terminal can.
+      const hostAfter = Effect.fnUntraced(function* (...args: string[]) {
+        const gitCommands: string[] = [];
+        let gated = false;
+        const gate = {
+          matches: (spawned: ReadonlyArray<string>) =>
+            gated && spawned.some((arg) => arg.includes("showuntrackedfiles")),
+          reached: yield* Deferred.make<void>(),
+          release: yield* Deferred.make<void>(),
+        };
+        const { manager } = yield* makeManager({ gitCommands, gitSpawnGate: gate });
+        yield* manager.localStatus({ cwd: repoDir });
+        yield* manager.invalidateLocalStatus(repoDir);
+        gated = true;
+        gitCommands.length = 0;
+        const inFlight = yield* Effect.forkChild(manager.localStatus({ cwd: repoDir }));
+        yield* Deferred.await(gate.reached);
+        yield* runGit(repoDir, args);
+        yield* Deferred.succeed(gate.release, undefined);
+        const host = (yield* Fiber.join(inFlight)).sourceControlProvider?.kind;
+        // The refresh read the hosting keys before the checkout moved, or this proves nothing.
+        expect(gitCommands[0]).toContain("showuntrackedfiles");
+        expect(gitCommands[0]).toContain("remote\\..*\\.url");
+        return host;
+      });
+
+      // Tracking a branch writes its remote into the repository's config.
+      expect(yield* hostAfter("switch", "--track", "fork/tracked")).toBe("gitlab");
+
+      // The global config can name a branch's remote too, in a file that did not exist before.
+      yield* runGit(repoDir, ["switch", "topic"]);
+      const hostEnv = yield* HostProcess.Environment;
+      const previousGlobal = hostEnv.GIT_CONFIG_GLOBAL;
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          if (previousGlobal === undefined) delete hostEnv.GIT_CONFIG_GLOBAL;
+          else hostEnv.GIT_CONFIG_GLOBAL = previousGlobal;
+        }),
+      );
+      hostEnv.GIT_CONFIG_GLOBAL = NodePath.join(
+        yield* makeTempDir("t3code-git-global-"),
+        "gitconfig",
+      );
+      expect(yield* hostAfter("config", "--global", "branch.topic.remote", "fork")).toBe("gitlab");
+      yield* runGit(repoDir, ["config", "--global", "--unset", "branch.topic.remote"]);
+
+      // An existing branch can gain its remote from a conditional include, with no file written.
+      yield* runGit(repoDir, ["switch", "base"]);
+      yield* runGit(repoDir, ["config", "includeIf.onbranch:topic.path", "topic.inc"]);
+      yield* runGit(repoDir, ["config", "--file", ".git/topic.inc", "branch.topic.remote", "fork"]);
+      expect(yield* hostAfter("switch", "topic")).toBe("gitlab");
     }),
   );
 

@@ -4775,6 +4775,82 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const { dev, ino, size, mtimeNs, ctimeNs } = NodeFS.statSync(file, { bigint: true });
     return { size, mtimeNs, key: `${dev}:${ino}:${size}:${mtimeNs}:${ctimeNs}` };
   };
+  // Global and system config can name a branch's remote or a remote's URL in every repository. Git
+  // names those files whether or not they exist yet; null when it cannot, and status's read is
+  // then never reused. A failed attempt is asked again.
+  let sharedConfigFiles: ReadonlyArray<string> | null | undefined;
+  const readSharedConfigFiles = (cwd: string) =>
+    Effect.forEach(
+      ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"],
+      (name) =>
+        executeGit("GitVcsDriver.statusDetails.configFiles", cwd, ["var", name], {
+          allowNonZeroExit: true,
+        }).pipe(
+          // Exits 1 when the source is disabled, such as with GIT_CONFIG_NOSYSTEM.
+          Effect.map((result) =>
+            result.exitCode === 0 || result.exitCode === 1
+              ? result.stdout.split("\n").filter((line) => line.length > 0)
+              : null,
+          ),
+        ),
+      { concurrency: "unbounded" },
+    ).pipe(
+      Effect.map(([global, system]) => {
+        const files = global && system ? [...global, ...system] : null;
+        // Git reads a relative path from each repository it runs in; a stat here would not.
+        return files?.every((file) => path.isAbsolute(file)) ? files : null;
+      }),
+    );
+  // Identifies every config file Git reads for a checkout, present or not.
+  const hostingConfigStamp = Effect.fnUntraced(function* (
+    cwd: string,
+    files: { readonly gitCommonDir: string; readonly gitDir: string },
+  ) {
+    if (sharedConfigFiles === undefined) {
+      const read = yield* readSharedConfigFiles(cwd).pipe(Effect.option);
+      if (Option.isNone(read)) return undefined;
+      sharedConfigFiles = read.value;
+    }
+    if (sharedConfigFiles === null) return undefined;
+    const stamps = yield* Effect.forEach(
+      [
+        path.join(files.gitCommonDir, "config"),
+        path.join(files.gitDir, "config.worktree"),
+        ...sharedConfigFiles,
+      ],
+      (file) =>
+        Effect.promise(() =>
+          NodeFS.promises.stat(file, { bigint: true }).then(
+            (stat) => `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`,
+            (error: NodeJS.ErrnoException) => (error.code === "ENOENT" ? "" : undefined),
+          ),
+        ),
+      { concurrency: "unbounded" },
+    );
+    return stamps.includes(undefined) ? undefined : stamps.join("\n");
+  });
+  // Status cwd to its checkout and the config stamp taken as its last status ended. The stamp is
+  // null where status's config read cannot carry the hosting keys (an include directive, or output
+  // past the cap). Kept here, not in the path caches, which Git actions clear during a turn.
+  const hostingConfigStamps = new Map<
+    string,
+    { readonly gitCommonDir: string; readonly gitDir: string; readonly stamp: string | null }
+  >();
+  const rememberHostingConfigStamp = (
+    cwdKey: string,
+    entry: {
+      readonly gitCommonDir: string;
+      readonly gitDir: string;
+      readonly stamp: string | null;
+    },
+  ) => {
+    hostingConfigStamps.delete(cwdKey);
+    if (hostingConfigStamps.size >= STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY) {
+      const oldest = hostingConfigStamps.keys().next().value;
+      if (oldest !== undefined) hostingConfigStamps.delete(oldest);
+    }
+    hostingConfigStamps.set(cwdKey, entry);
+  };
 
   const INDEX_REFRESH_SLOW_READ_MS = 200;
   // Only stat calls already take seconds over a drive mount, so wait until a read nears its timeout.
@@ -4969,22 +5045,52 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const hostEnv = yield* HostProcess.Environment;
     // Only `git config` honors `GIT_CONFIG`; `status` and `update-index` read the full config stack.
     const configEnv: NodeJS.ProcessEnv = { GIT_CONFIG: undefined };
+    let configRedirected = false;
     for (const key of Object.keys(hostEnv)) {
-      if (key.toUpperCase() === "GIT_CONFIG") configEnv[key] = undefined;
+      if (key.toUpperCase() !== "GIT_CONFIG") continue;
+      configEnv[key] = undefined;
+      configRedirected = true;
     }
+    // The hosting keys ride along only where the last refresh of this cwd found a remote and
+    // stamped its config, so every other read stays the short one.
+    const hostingCwdKey = normalizeRepositoryPathsCacheKey(cwd);
+    const hostingRecord =
+      options?.includeHostingConfig === true && !configRedirected
+        ? hostingConfigStamps.get(hostingCwdKey)
+        : undefined;
+    let readsHostingConfig = typeof hostingRecord?.stamp === "string";
+    const readHostingConfigSeparately = () => {
+      readsHostingConfig = false;
+      if (hostingRecord !== undefined) {
+        rememberHostingConfigStamp(hostingCwdKey, { ...hostingRecord, stamp: null });
+      }
+    };
+    const readConfig = Effect.suspend(() =>
+      executeGit(
+        "GitVcsDriver.statusDetails.config",
+        cwd,
+        [
+          "config",
+          "--null",
+          "--get-regexp",
+          `^(status\\.showuntrackedfiles|core\\.(trustctime|checkstat|fsmonitor|untrackedcache)${readsHostingConfig ? `|${GitVcsDriver.HOSTING_CONFIG_KEYS}|include\\.path|includeif\\..*\\.path` : ""})$`,
+        ],
+        { allowNonZeroExit: true, env: configEnv },
+      ),
+    );
     const [configResult, paths] = yield* Effect.all(
       [
-        executeGit(
-          "GitVcsDriver.statusDetails.config",
-          cwd,
-          [
-            "config",
-            "--null",
-            "--get-regexp",
-            "^(status\\.showuntrackedfiles|core\\.(trustctime|checkstat|fsmonitor|untrackedcache))$",
-          ],
-          { allowNonZeroExit: true, env: configEnv },
-        ).pipe(Effect.orElseSucceed(() => null)),
+        readConfig.pipe(
+          // Status still needs its own keys when the branch and remote entries pass the output cap.
+          Effect.catchIf(
+            (error) => readsHostingConfig && error.outputLength !== undefined,
+            () => {
+              readHostingConfigSeparately();
+              return readConfig;
+            },
+          ),
+          Effect.orElseSucceed(() => null),
+        ),
         readPaths(
           "--path-format=absolute",
           "--git-path",
@@ -5005,17 +5111,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const config = configResult?.exitCode === 0 ? configResult.stdout : "";
     // The last value of a key wins, as with `git config --get`. A valueless key reads as null and
     // an explicitly empty one as "", which Git treats as false.
-    const configValues = new Map(
-      config
-        .split("\0")
-        .filter(Boolean)
-        .map((entry) => {
-          const newline = entry.indexOf("\n");
-          return newline === -1
-            ? [entry, null]
-            : [entry.slice(0, newline), entry.slice(newline + 1)];
-        }),
-    );
+    const configValues = new Map<string, string | null>();
+    const hostingEntries: GitVcsDriver.GitConfigEntry[] = [];
+    for (const entry of GitVcsDriver.parseConfigEntries(config)) {
+      const [key, value] = entry;
+      if (key.startsWith("branch.") || key.startsWith("remote.")) hostingEntries.push(entry);
+      // An include can depend on the branch, and its file can change without the stamped ones.
+      else if (key.startsWith("include")) readHostingConfigSeparately();
+      else configValues.set(key, value);
+    }
     // Hidden untracked files could not be committed; `all` stays as configured.
     const untrackedFilesHidden = untrackedFilesHiddenByConfig(
       configValues.get("status.showuntrackedfiles")?.trim() || null,
@@ -5539,8 +5643,40 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
     files.sort((a, b) => a.path.localeCompare(b.path));
 
+    // The config was read before the checkout, and a checkout can write config as it moves HEAD.
+    // The entries stand only if no config file changed since the last status ended, which is
+    // before they were read. They are then what Git would answer now.
+    let hostingConfig: GitVcsDriver.GitHostingConfigRead | undefined;
+    if (options?.includeHostingConfig === true && !configRedirected) {
+      const current = hostingConfigStamps.get(hostingCwdKey);
+      if (!hasPrimaryRemote || repositoryPaths?.gitDir == null) {
+        hostingConfigStamps.delete(hostingCwdKey);
+      } else {
+        const { gitCommonDir, gitDir } = repositoryPaths;
+        const sameCheckout = (entry: typeof current) =>
+          entry?.gitCommonDir === gitCommonDir && entry.gitDir === gitDir;
+        if (!sameCheckout(current) || current?.stamp !== null) {
+          const stamp = yield* hostingConfigStamp(cwd, { gitCommonDir, gitDir });
+          if (
+            readsHostingConfig &&
+            configLookupOk &&
+            stamp !== undefined &&
+            stamp === hostingRecord?.stamp &&
+            sameCheckout(hostingRecord)
+          ) {
+            hostingConfig = { readAtMs: yield* Clock.currentTimeMillis, entries: hostingEntries };
+          }
+          if (stamp === undefined) hostingConfigStamps.delete(hostingCwdKey);
+          else if (!sameCheckout(current) || stamp !== current?.stamp) {
+            rememberHostingConfigStamp(hostingCwdKey, { gitCommonDir, gitDir, stamp });
+          }
+        }
+      }
+    }
+
     return {
       isRepo: true,
+      ...(hostingConfig ? { hostingConfig } : {}),
       hasOriginRemote: hasPrimaryRemote,
       isDefaultBranch,
       branch: refName,

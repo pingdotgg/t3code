@@ -121,6 +121,8 @@ export interface GitStatusDetails {
   aheadCount: number;
   behindCount: number;
   aheadOfDefaultCount: number;
+  /** Set only on request, and only when status's own config read still describes the checkout. */
+  hostingConfig?: GitHostingConfigRead;
 }
 
 export interface GitLocalStatusOptions {
@@ -130,7 +132,31 @@ export interface GitLocalStatusOptions {
   readonly includeNumstat?: boolean;
   /** Guards that act on a clean tree must not use the relaxed drive-mount check. */
   readonly fullStatCheck?: boolean;
+  /** Lets status read `HOSTING_CONFIG_KEYS` with its own settings, saving the caller a process. */
+  readonly includeHostingConfig?: boolean;
 }
+
+/** Pattern for the config keys that name a branch's remote and the remotes' URLs. */
+export const HOSTING_CONFIG_KEYS = "branch\\..*\\.remote|remote\\..*\\.url";
+
+/** A key and its value; a key without a value has null. */
+export type GitConfigEntry = readonly [key: string, value: string | null];
+
+/** Every `HOSTING_CONFIG_KEYS` entry in Git's order, and when they were last known current. */
+export interface GitHostingConfigRead {
+  readonly readAtMs: number;
+  readonly entries: ReadonlyArray<GitConfigEntry>;
+}
+
+/** Parses the output of `git config --null --get-regexp`. */
+export const parseConfigEntries = (stdout: string): ReadonlyArray<GitConfigEntry> =>
+  stdout
+    .split("\0")
+    .filter(Boolean)
+    .map((entry) => {
+      const newline = entry.indexOf("\n");
+      return newline === -1 ? [entry, null] : [entry.slice(0, newline), entry.slice(newline + 1)];
+    });
 
 export interface GitRemoteStatusDetails {
   isRepo: boolean;
