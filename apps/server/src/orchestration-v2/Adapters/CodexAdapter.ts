@@ -10381,6 +10381,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           unloadThread: Effect.fn("CodexAdapter.unloadThread")(
             function* (unloadInput) {
               const nativeThreadId = yield* getNativeThreadId(unloadInput.providerThread);
+              // Detach finds no running turn to stop while a retry starts, and Force stop can
+              // unload one thread while the shared session stays alive.
+              const retry = turnContinuations.get(nativeThreadId);
+              if (retry?.context.turnRetryPending !== undefined) {
+                yield* Deferred.fail(retry.stop, retryStopped);
+                yield* Deferred.fail(retry.unloaded, retryStopped);
+                yield* Deferred.await(retry.context.turnRetryPending);
+              }
               sessionApprovals.delete(nativeThreadId);
               // Another writer can take an unloaded thread, so its goal is no longer T3's to pause.
               restartLoads.delete(nativeThreadId);
@@ -10414,27 +10422,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 const closing = yield* unsubscribeNativeThread(nativeThreadId);
                 if (unloadInput.awaitClosed === true) yield* Deferred.await(closing);
               }
-              // No turn/completed arrives for an unloaded thread, so a Stop Codex never
-              // confirmed would otherwise keep its turn open for the life of the session.
+              // No turn/completed arrives for an unloaded thread, so a turn left open here
+              // would stay open for the life of the session.
               yield* endOrphanTurn(nativeThreadId);
-              // Force stop can unload one thread while the shared session stays alive.
-              // A stopped start can no longer register on this attachment.
-              const retry = turnContinuations.get(nativeThreadId);
-              if (
-                retry?.context.turnRetryPending !== undefined &&
-                Deferred.isDoneUnsafe(retry.stop)
-              ) {
-                yield* Deferred.fail(retry.unloaded, retryStopped);
-                yield* Deferred.await(retry.context.turnRetryPending);
-              }
-              const interrupting = yield* Ref.get(interruptingNativeTurns);
               const completedAt = yield* DateTime.now;
               for (const context of (yield* Ref.get(activeTurns)).values()) {
-                if (
-                  context.providerThread.id !== unloadInput.providerThread.id ||
-                  !interrupting.has(context.nativeTurnId)
-                )
-                  continue;
+                if (context.providerThread.id !== unloadInput.providerThread.id) continue;
                 yield* finalizeCodexTurn({
                   context,
                   nativeTurnId: context.nativeTurnId,

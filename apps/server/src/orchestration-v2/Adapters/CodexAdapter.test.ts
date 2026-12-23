@@ -4056,7 +4056,7 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect.each(["during-backoff", "during-retried-turn"] as const)(
+  it.effect.each(["during-backoff", "during-retried-turn", "unloaded-while-starting"] as const)(
     "stops a capacity retry cleanly (%s)",
     (phase) =>
       Effect.gen(function* () {
@@ -4084,6 +4084,10 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
                   yield* Deferred.succeed(retriedStarted, undefined);
                 }
               }),
+            onRequest: (method, _params, _ctrl, fallback) =>
+              phase === "unloaded-while-starting" && attempts === 1 && method === "turn/start"
+                ? Deferred.succeed(retriedStarted, undefined).pipe(Effect.andThen(Effect.never))
+                : fallback(),
             onTurnInterrupt: ({ threadId, turnId, controller }) =>
               controller.completeTurn({ threadId, turnId, status: "interrupted" }),
           },
@@ -4100,7 +4104,9 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
         } else {
           yield* TestClock.adjust("2 seconds");
           yield* Deferred.await(retriedStarted);
-          yield* turn.interrupt({ providerTurnId });
+          yield* phase === "unloaded-while-starting"
+            ? harness.session.unloadThread!({ providerThread: thread.currentProviderThread() })
+            : turn.interrupt({ providerTurnId });
         }
         assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
