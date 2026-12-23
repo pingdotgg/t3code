@@ -140,23 +140,35 @@ export const layer: Layer.Layer<
         const excludePaths = nested?.get(target.id);
         return excludePaths === undefined ? {} : { excludePaths };
       };
+      // Checked before the files are read: work that ends in between can still have edited them.
+      // An agent that was stopped or failed can even edit after its run ended.
+      const agentIdle =
+        run.status === "completed" &&
+        !sideChat &&
+        (yield* projections
+          .getThreadRecords(input.threadId, ["providerThreads", "turnItems"], {
+            turnItemTypes: [...EXECUTION_TURN_ITEM_TYPES],
+            turnItemStatuses: ["pending", "running", "waiting"],
+            providerThreadsWithPendingBackgroundTasksOnly: true,
+          })
+          .pipe(
+            Effect.map(
+              ({ providerThreads, turnItems }) =>
+                turnItems.length === 0 && providerThreads.length === 0,
+            ),
+          ));
+      const turnStarts = yield* checkpoints.takeTurnStarts({
+        rootScopeId: scope.id,
+        ordinalWithinScope: run.ordinal,
+      });
+      const startOf = (target: OrchestrationV2CheckpointScope) => {
+        const turnStart = turnStarts.get(target.id);
+        return turnStart === undefined ? {} : { turnStart };
+      };
       // Each scope is checked on its own, so a retried capture fills only what is missing.
       const captureRoot = Effect.gen(function* () {
         // Materializing a baseline waits on the folder's lock before the capture does.
         const capturesBeforeLock = yield* checkpoints.capturesSoFar(scope.cwd);
-        // Checked before the files are read: work that ends in between can still have edited them.
-        // An agent that was stopped or failed can even edit after its run ended.
-        const { providerThreads, turnItems } = yield* projections.getThreadRecords(
-          input.threadId,
-          ["providerThreads", "turnItems"],
-          {
-            turnItemTypes: [...EXECUTION_TURN_ITEM_TYPES],
-            turnItemStatuses: ["pending", "running", "waiting"],
-            providerThreadsWithPendingBackgroundTasksOnly: true,
-          },
-        );
-        const agentIdle =
-          run.status === "completed" && turnItems.length === 0 && providerThreads.length === 0;
         const threadStartCheckpoint =
           baselineOrdinalWithinScope === 0 || isPreserved(0) ? null : yield* materializeBaseline(0);
         const baselineCheckpoint = isPreserved(baselineOrdinalWithinScope)
@@ -171,8 +183,8 @@ export const layer: Layer.Layer<
           capturedAt,
           forceMissing: sideChat,
           capturesBeforeLock,
-          agentIdle,
           ...excluded(scope),
+          ...startOf(scope),
         });
         return { threadStartCheckpoint, baselineCheckpoint, checkpoint };
       });
@@ -208,6 +220,7 @@ export const layer: Layer.Layer<
           baselineCapturedAt: run.requestedAt,
           baselineRecorded: context.repositoryScopesWithBaseline.includes(target.id),
           ...excluded(target),
+          ...startOf(target),
         });
         // Only a repository with something to show is recorded, so the rest cost no events,
         // rows or bytes on the wire.
@@ -226,6 +239,15 @@ export const layer: Layer.Layer<
           ],
           { concurrency: 2 },
         );
+      if (agentIdle) {
+        yield* checkpoints.noteIdle({
+          rootScope: scope,
+          ordinalWithinScope: run.ordinal,
+          folders: [...(checkpoint.status === "ready" ? [scope] : []), ...repositoryScopes].map(
+            (folder) => ({ scope: folder, ...excluded(folder) }),
+          ),
+        });
+      }
       const commandId = CommandId.make(`command:effect:checkpoint.capture:${run.id}`);
       const checkpointEvent = (payload: OrchestrationV2Checkpoint) =>
         Effect.map(ids.allocate.event({ threadId: input.threadId, commandId }), (id) => ({

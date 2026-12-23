@@ -1731,7 +1731,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 env: commitEnv,
                 indexConfig,
               });
-        if (input.startsTurn && claimed === undefined) return null;
+        // Without a kept index to follow, a sparse or ignored folder would be staged in full.
+        if (input.startsTurn && captureIndex === undefined) return null;
         const previousTree = claimed?.tree;
         if (headExists && previousTree === undefined) {
           const reusedIndex = yield* Effect.gen(function* () {

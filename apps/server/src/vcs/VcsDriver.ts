@@ -136,9 +136,8 @@ export interface VcsCheckpointOps {
   ) => Effect.Effect<boolean, VcsError>;
   /**
    * Snapshots a folder edited since `previousCheckpointRef`, as the start of the turn that ends at
-   * `checkpointRef`. Returns the commit, which no ref holds, or null when nothing changed or the
-   * last capture kept no index to reuse. A sparse checkout never keeps one. Submodules get no
-   * start of their own.
+   * `checkpointRef`. Returns the commit, which no ref holds, or null when nothing changed, and
+   * for a sparse checkout or an ignored folder. Submodules get no start of their own.
    */
   readonly captureTurnStart: (
     input: Omit<VcsCaptureCheckpointInput, "turnStart" | "onStagingTimeout"> & {

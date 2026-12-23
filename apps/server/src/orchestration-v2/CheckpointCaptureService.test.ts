@@ -1162,6 +1162,25 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         );
         assert.include(wholeThread.repositories?.[0]?.diff, "b/README.md");
         assert.include(wholeThread.repositories?.[0]?.diff, "b/src/main.ts");
+
+        // Edited by hand between turns: `api` was committed, `docs` was not.
+        yield* thread.write(`${root}/api/README.md`, "# by hand\n");
+        yield* thread.write(`${root}/docs/README.md`, "# by hand\n");
+        assert.deepEqual(yield* thread.turn(3, Effect.void), [
+          missingRoot(0, false),
+          missingRoot(3, true),
+        ]);
+        // The turn commits its own file together with one written by hand before it.
+        yield* thread.write(`${root}/web/README.md`, "# by hand\n");
+        const committed = yield* thread.turn(
+          4,
+          Effect.gen(function* () {
+            yield* thread.write(`${root}/web/src/main.ts`, "export {};\n");
+            yield* thread.git(`${root}/web`, "add", ".");
+            yield* thread.git(`${root}/web`, "commit", "-m", "both");
+          }),
+        );
+        assert.deepInclude(committed, ready("web", 4, ["src/main.ts"]));
       }),
     ),
   );
@@ -1203,6 +1222,20 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           turnDiff.repositories?.map((repository) => repository.relativePath),
           ["vendor/lib"],
         );
+
+        const repositoryDiffs = (fromTurnCount: number, toTurnCount: number) =>
+          thread.diffs
+            .getTurnDiff({ threadId: thread.threadId, fromTurnCount, toTurnCount })
+            .pipe(Effect.map(({ repositories }) => (repositories ?? []).map(({ diff }) => diff)));
+        yield* thread.write(`${clone}/README.md`, "# by hand\n");
+        yield* thread.turn(2, Effect.void);
+        assert.deepEqual(yield* repositoryDiffs(1, 2), []);
+        // A file edited both before and during the turn shows only the turn's edit.
+        yield* thread.write(`${clone}/README.md`, "# by hand again\n");
+        yield* thread.turn(3, thread.write(`${clone}/README.md`, "# third\n"));
+        const [third] = yield* repositoryDiffs(2, 3);
+        assert.include(third, "-# by hand again");
+        assert.include(third, "+# third");
       }),
     ),
   );
