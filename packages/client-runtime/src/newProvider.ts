@@ -275,14 +275,20 @@ function newProviderDenial(
   policy: ManagedPolicySummary | undefined,
   { key, driverKind }: Pick<NewProviderOption, "key" | "driverKind">,
 ): Msg | string | null {
-  const denial = managedProviderEnableDenial(policy, driverKind);
-  if (denial !== undefined) return denial;
+  const denial = managedProviderEnableDenial(policy, driverKind) ?? managedInstanceDenial(policy);
+  if (denial !== null) return denial;
   return policy !== undefined &&
     key === CHATGPT_KEY &&
     managedInstanceLocks(policy, driverKind)?.configKeys.has("setupMode")
     ? msg`Managed by ${{ organization: policy.organization }}.`
     : null;
 }
+
+/** Set when the policy owns the instance, or every instance when no ID is given. */
+const managedInstanceDenial = (policy: ManagedPolicySummary | undefined, instanceId = "") =>
+  policy !== undefined && isManagedSettingPath(policy, `providerInstances.${instanceId}`)
+    ? msg`Managed by ${{ organization: policy.organization }}.`
+    : null;
 
 /** Why a provider can't be added on a connected environment, or null when it can. */
 function newProviderLock(
@@ -487,10 +493,8 @@ export function addProviderTo(
   ) => Promise<AtomCommandResult<unknown, unknown>>,
 ): Promise<EnvironmentWriteOutcome<ProvidersEnvironment>> {
   return writeToEnvironments(environments, async ({ environmentId, config }) => {
-    const policy = config?.managedPolicy;
-    if (policy && isManagedSettingPath(policy, `providerInstances.${instanceId}`)) {
-      return { refused: msg`Managed by ${{ organization: policy.organization }}.` };
-    }
+    const denial = managedInstanceDenial(config?.managedPolicy, instanceId);
+    if (denial !== null) return { refused: denial };
     if (currentInstances(environmentId)?.[instanceId] !== undefined) {
       return { refused: msg`An instance named '${{ id: instanceId }}' already exists.` };
     }
