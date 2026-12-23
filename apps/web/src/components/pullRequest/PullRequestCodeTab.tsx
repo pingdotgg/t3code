@@ -1945,7 +1945,14 @@ function PullRequestCodeTab({
     }
     answeredRevealNonce.current = revealRequest.nonce;
     const { path, at } = revealRequest;
-    revealFile(path, at && { start: at.line, end: at.line, side: toViewerSide(at.side) });
+    revealFile(
+      path,
+      at && {
+        start: at.start,
+        end: at.end,
+        side: toViewerSide(at.side === "old" ? "left" : "right"),
+      },
+    );
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the code view to a requested file once loaded, or pages forward until it arrives
   useEffect(() => {

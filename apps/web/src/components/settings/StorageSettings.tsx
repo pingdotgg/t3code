@@ -15,10 +15,14 @@ import {
   isAtomCommandInterrupted,
   atomCommandFailureMessage,
 } from "@t3tools/client-runtime/state/runtime";
-import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
+import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import { formatBytes } from "../../lib/formatBytes";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
+import { useAnyEnvironmentHiding, useEnvironmentThreadRefs } from "../../state/entities";
+import { orchestrationEnvironment } from "../../state/orchestration";
+import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
+import { environmentThreadShells } from "../../state/threads";
 import { useThreadTitle } from "../../state/threadTitles";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -365,12 +369,19 @@ function CleanupResults({
 }) {
   const gt = useGT();
   const locale = useFormattingLocale();
-  const { snapshots, isLoading } = useArchivedThreadSnapshots([environmentId]);
-  const archivedIds = new Set(
-    snapshots.flatMap(({ snapshot }) => snapshot.threads.map((thread) => thread.id)),
-  );
-  // An archived thread's page only redirects home, so its name is not a link.
-  const opens = (threadId: ThreadId) => !isLoading && !archivedIds.has(threadId);
+  const archived = useEnvironmentQuery(
+    orchestrationEnvironment.archivedShellSnapshot({ environmentId, input: {} }),
+  ).data?.threads;
+  const loadedThreadRefs = useEnvironmentThreadRefs(environmentId);
+  const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
+  const hidingAnywhere = useAnyEnvironmentHiding();
+  const loadedIds = new Set(loadedThreadRefs.map((ref) => ref.threadId));
+  const archivedIds = archived && new Set(archived.map((thread) => thread.id));
+  // The page of an archived or tag-hidden thread only redirects home, so its name is not a link.
+  const opens = (id: ThreadId) =>
+    (loadedIds.has(id) || archivedIds?.has(id) === false) &&
+    visibleLinkedThreads([{ id }], environmentId, loadedThreadRefs, hiddenKeys, hidingAnywhere)
+      .length > 0;
   return (
     <>
       {report.entries.map((entry, index) => {

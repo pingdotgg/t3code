@@ -111,6 +111,7 @@ import {
 import { PullRequestReactionBar } from "./PullRequestReactions";
 import { isGitLabApprovalWithdrawal } from "@t3tools/client-runtime/pull-request-activity-filter";
 import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
+import { reviewThreadDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import { PullRequestResolveThreadButton } from "./PullRequestResolveThreadButton";
 import { PullRequestConversationGhost } from "./PullRequestGhosts";
 import { sectionCollapseAnchorScrollTop } from "./pullRequestSummaryScroll.logic";
@@ -203,12 +204,7 @@ function CommentLocation({
               tone="muted"
               className="min-w-0 shrink"
               aria-label={gt`Open ${{ path: label }} in Code`}
-              onClick={() =>
-                onOpenFile(
-                  path,
-                  thread?.line ? { line: thread.line, side: thread.side } : undefined,
-                )
-              }
+              onClick={() => onOpenFile(path, thread && reviewThreadDiffFocus(thread))}
             />
           ) : (
             <span className="flex min-w-0" />

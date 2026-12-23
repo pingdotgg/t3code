@@ -9,6 +9,7 @@ import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
+import { Platform } from "nitro-ui-core";
 import { View } from "nitro-ui-renderer";
 
 import { m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
@@ -181,6 +182,15 @@ export function PullRequestDiffScreen() {
     () => guideFocusedRows(data.rows, target?.id, params.focus).map((row) => row.id),
     [data.rows, target?.id, params.focus],
   );
+  // Android counts only the rows it draws, iOS every row.
+  const countedRows =
+    Platform.OS === "android"
+      ? data.rows.filter((row) => row.kind === "file" || !collapsedIds.includes(row.fileId ?? ""))
+      : data.rows;
+  const focusIndex =
+    focusedRowIds.length === 0 ? -1 : countedRows.findIndex((row) => row.id === focusedRowIds[0]);
+  // Native scrolls to its first row again whenever rows change, so it is dropped once shown.
+  const [focusShown, setFocusShown] = useState(false);
 
   const loadMoreNearEnd = (fileId: string | null) => {
     const index = data.files.findIndex((file) => file.id === fileId);
@@ -309,11 +319,13 @@ export function PullRequestDiffScreen() {
           collapsedFileIds={collapsedIds}
           selectedRowIds={focusedRowIds}
           viewedFileIds={viewedIds}
-          initialFileId={target?.id ?? ""}
+          initialFileId={focusIndex >= 0 ? "" : (target?.id ?? "")}
+          initialRowIndex={focusShown ? -1 : focusIndex}
           wordWrap={wordWrap}
           handle={handle}
           onVisibleFileChange={(fileId) => {
             if (fileId !== null) setSelectedFileId(fileId);
+            if (focusIndex >= 0 && fileId === target?.id) setFocusShown(true);
             loadMoreNearEnd(fileId);
           }}
           onToggleFile={(fileId) =>

@@ -1235,7 +1235,7 @@ type PullRequestFileRouteProps = StaticScreenProps<
   PullRequestDiffParams & {
     readonly path: string;
     readonly replacingDraftId?: string;
-    readonly focus?: GuideDiffFocus;
+    readonly focus?: GuideDiffFocus | undefined;
   }
 >;
 
