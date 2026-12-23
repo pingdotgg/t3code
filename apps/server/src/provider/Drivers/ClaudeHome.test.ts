@@ -13,6 +13,7 @@ import {
   mergeClaudeProcessEnvironment,
   resolveClaudeHomePath,
 } from "./ClaudeHome.ts";
+import { readClaudeSettingsEnv } from "./ClaudeSkills.ts";
 
 it.layer(NodeServices.layer)("ClaudeHome", (it) => {
   describe("Claude home resolution", () => {
@@ -156,6 +157,48 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
         );
         expect(
           (yield* mergeClaudeProcessEnvironment(config, undefined, host)).CLAUDE_CODE_ENTRYPOINT,
+        ).toBeUndefined();
+      }),
+  );
+
+  it.effect(
+    "keeps a settings file's other env values when its ANTHROPIC_API_KEY is not a string",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const homePath = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-home-" });
+        const config = { homePath, enabled: true };
+        const settingsPath = path.join(homePath, "settings.json");
+
+        yield* fileSystem.writeFileString(
+          settingsPath,
+          JSON.stringify({
+            env: {
+              ANTHROPIC_API_KEY: 123,
+              ANTHROPIC_BASE_URL: "https://gateway.example",
+              CLAUDE_CODE_ENTRYPOINT: "custom",
+            },
+          }),
+        );
+        expect((yield* readClaudeSettingsEnv(config, undefined, {})).ANTHROPIC_BASE_URL).toBe(
+          "https://gateway.example",
+        );
+        expect(
+          (yield* mergeClaudeProcessEnvironment(config, undefined, {})).CLAUDE_CODE_ENTRYPOINT,
+        ).toBe("custom");
+
+        // A key that is not a string is not API-key auth; one in the process env still is.
+        yield* fileSystem.writeFileString(
+          settingsPath,
+          JSON.stringify({ env: { ANTHROPIC_API_KEY: 123 } }),
+        );
+        expect(
+          (yield* mergeClaudeProcessEnvironment(config, undefined, {})).CLAUDE_CODE_ENTRYPOINT,
+        ).toBe("t3-code");
+        expect(
+          (yield* mergeClaudeProcessEnvironment(config, undefined, { ANTHROPIC_API_KEY: "k" }))
+            .CLAUDE_CODE_ENTRYPOINT,
         ).toBeUndefined();
       }),
   );

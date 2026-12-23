@@ -93,13 +93,14 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
   const settingsEnv = config.enabled
     ? yield* readClaudeSettingsEnv(config, undefined, environment)
     : {};
+  // Settings are read as written; a key that is not a string is not API-key auth.
+  const settingsApiKey =
+    typeof settingsEnv.ANTHROPIC_API_KEY === "string" ? settingsEnv.ANTHROPIC_API_KEY : undefined;
   const entrypoint =
     settingsEnv.CLAUDE_CODE_ENTRYPOINT ||
     environment.CLAUDE_CODE_ENTRYPOINT ||
     // Subscriber API credits reject unknown entrypoints; API-key auth keeps the SDK default.
-    ((settingsEnv.ANTHROPIC_API_KEY ?? environment.ANTHROPIC_API_KEY)?.trim()
-      ? undefined
-      : "t3-code");
+    ((settingsApiKey ?? environment.ANTHROPIC_API_KEY)?.trim() ? undefined : "t3-code");
   return entrypoint === undefined
     ? environment
     : { ...environment, CLAUDE_CODE_ENTRYPOINT: entrypoint };
