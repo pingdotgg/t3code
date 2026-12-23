@@ -171,19 +171,19 @@ it("lets Tab and Shift+Tab leave the screen while input is unavailable", async (
   await expect.element(screen.getByRole("button", { name: "Before" })).toHaveFocus();
 });
 
-it("opens no stream to a phone that may run this browser until its model is known", async () => {
+it("opens no stream to a phone this browser cannot rule out as its own", async () => {
   using input = setup();
   const requests = vi.spyOn(globalThis, "fetch");
   const userAgent = vi
     .spyOn(navigator, "userAgent", "get")
     .mockReturnValue("Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/156.0.0.0");
-  let answer!: (values: { model: string }) => void;
+  let deny!: (reason: Error) => void;
   Object.defineProperty(navigator, "userAgentData", {
     configurable: true,
     value: {
       getHighEntropyValues: () =>
-        new Promise((resolve) => {
-          answer = resolve;
+        new Promise((_resolve, reject) => {
+          deny = reject;
         }),
     },
   });
@@ -203,8 +203,9 @@ it("opens no stream to a phone that may run this browser until its model is know
     );
     await expect.element(screen.getByText("Connecting video…")).toBeVisible();
     expect(requests).not.toHaveBeenCalled();
-    await act(async () => answer({ model: "Pixel 7" }));
-    await expect.element(screen.getByText(/looks like the device you're using/)).toBeVisible();
+    // No model is not another model: the phone may still be the one running this browser.
+    await act(async () => deny(new Error("denied")));
+    await expect.element(screen.getByText(/may be the device you're using/)).toBeVisible();
     expect(requests).not.toHaveBeenCalled();
     await screen.getByRole("button", { name: "Mirror anyway" }).click();
     await expect.poll(() => requests.mock.calls.length).toBeGreaterThan(0);

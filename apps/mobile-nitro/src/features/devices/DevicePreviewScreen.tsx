@@ -301,7 +301,7 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
           <Text fontSize={14} color={theme.muted} textAlign="center" numberOfLines={0}>
             {m(
               msg(
-                "This looks like the device you're using. Mirroring it here sends its screen and your touches back into this app, which can freeze it.",
+                "This may be the device you're using. Mirroring it here sends its screen and your touches back into this app, which can freeze it.",
               ),
             )}
           </Text>

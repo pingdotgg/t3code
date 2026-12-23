@@ -8,7 +8,11 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNod
 import { cn } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
 import { renewDeviceHubAccess, useDeviceHubAccess } from "~/state/device";
-import { canBeOwnDevice, knownOwnDeviceKey } from "@t3tools/client-runtime/device/own-device";
+import {
+  androidViewerIdentity,
+  canBeOwnDevice,
+  knownOwnDeviceKey,
+} from "@t3tools/client-runtime/device/own-device";
 import { resolveDeviceShape } from "@t3tools/client-runtime/device/shape-profile";
 import { deviceKeyboard, deviceModel } from "./deviceModels";
 import { fitDeviceFrame } from "./deviceFrameLayout";
@@ -135,7 +139,7 @@ export function DeviceStreamView(props: {
     ownDeviceKey,
     deviceKey,
     checkingOwn ? undefined : props.listedDevice,
-    { platform, names: () => [ownModel] },
+    { platform, identity: () => androidViewerIdentity(ownModel) },
   );
   if (knownOwnKey !== ownDeviceKey) setOwnDeviceKey(knownOwnKey);
   const ownDevice = knownOwnKey === deviceKey && mirroredOwnKey !== deviceKey;
@@ -531,7 +535,7 @@ export function DeviceStreamView(props: {
               stage="stream"
               message={
                 ownDevice
-                  ? gt`This looks like the device you're using. Mirroring it here sends its screen and your touches back into this app, which can freeze it.`
+                  ? gt`This may be the device you're using. Mirroring it here sends its screen and your touches back into this app, which can freeze it.`
                   : status === "error"
                     ? (detail ?? gt`Stream failed.`)
                     : gt`Connecting video…`

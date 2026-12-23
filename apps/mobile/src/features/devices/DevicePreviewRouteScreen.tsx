@@ -308,7 +308,7 @@ export function DevicePreviewScreen({
       {preview && ownDevice && focused && foreground ? (
         <View className="flex-1 items-center justify-center gap-4 px-6">
           <AppText className="text-center text-sm text-foreground-muted">
-            {gt`This looks like the device you're using. Mirroring it here sends its screen and your touches back into this app, which can freeze it.`}
+            {gt`This may be the device you're using. Mirroring it here sends its screen and your touches back into this app, which can freeze it.`}
           </AppText>
           <View className="items-center">
             <Button

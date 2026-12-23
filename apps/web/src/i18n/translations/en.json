@@ -5545,7 +5545,7 @@
   "92c853549ed35b31": "Show 3D phone",
   "7eb3083321307c22": ["Input disconnected (", ["detail"], "), reconnecting…"],
   "5225ad17156cd5c7": "Input disconnected, reconnecting…",
-  "67935c5f269f2d39": "This looks like the device you're using. Mirroring it here sends its screen and your touches back into this app, which can freeze it.",
+  "eb36ee4921c7e18c": "This may be the device you're using. Mirroring it here sends its screen and your touches back into this app, which can freeze it.",
   "2b998f08a74ca924": "Stream failed.",
   "a9c9ac8d192e9ac8": "Connecting video…",
   "5a0a2b331e23188f": "Flat",

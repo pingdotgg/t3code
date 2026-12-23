@@ -2,17 +2,33 @@ import type { DeviceSummary } from "@t3tools/contracts";
 
 type ListedDevice = Pick<DeviceSummary, "platform" | "physical" | "name">;
 
-/** The client's own device. `names` is read only for a listed device that could be it. */
+/** What a client knows of the device it runs on. */
+export interface ViewerIdentity {
+  /** False in a simulator or emulator. */
+  readonly physical: boolean;
+  /** Android: its model. iOS: the name of the simulator the client runs in. */
+  readonly names: ReadonlyArray<string | null | undefined>;
+}
+
+/** The client's own device. `identity` is read only for a listed device that could be it. */
 export interface ViewerDevice {
   readonly platform: string;
-  /** Android: the model of a physical device. iOS: the name of the simulator the client runs in. */
-  readonly names: () => ReadonlyArray<string | null | undefined>;
+  /** Null when the client cannot tell which device it runs on. */
+  readonly identity: () => ViewerIdentity | null;
+}
+
+/** An Android client's identity from its model; Android Studio's emulator images name theirs. */
+export function androidViewerIdentity(model: string | null | undefined): ViewerIdentity | null {
+  const name = model?.trim().toLowerCase();
+  if (!name) return null;
+  const emulator =
+    name.startsWith("sdk_") || name.includes("emulator") || name.includes("android sdk built for");
+  return { physical: !emulator, names: [model] };
 }
 
 /**
- * Whether a listed device could be the one a client on `viewerPlatform` runs on. Hosts list a
- * client's own device only as a physical Android device or an iOS simulator: listed physical
- * iPhones are pool devices, and an Android emulator is listed by a name the app cannot read.
+ * Whether a listed device could be the one a client on `viewerPlatform` runs on. A listed
+ * physical iPhone never is: those are pool devices.
  */
 export function canBeOwnDevice(
   device: ListedDevice | undefined,
@@ -21,19 +37,24 @@ export function canBeOwnDevice(
   return (
     device !== undefined &&
     device.platform === viewerPlatform &&
-    device.physical === (device.platform === "android")
+    !(device.platform === "ios" && device.physical)
   );
 }
 
 /**
- * Whether a listed device is the one the viewer runs on. Hosts name a physical Android device by
- * its model, alone or after the manufacturer, and a simulator by its own name. Two devices of one
- * model or name match too, so a match is something to warn about, not to forbid.
+ * Whether a listed device may be the viewer's own: a reason to warn, not to forbid. Hosts name a
+ * physical Android device by its model and a simulator by its own name. A viewer that cannot rule
+ * itself out matches too: one that does not know its device, and an Android emulator looking at
+ * an emulator, which hosts list by a name no app can read.
  */
 export function isOwnDevice(device: ListedDevice | undefined, viewer: ViewerDevice): boolean {
   if (!canBeOwnDevice(device, viewer.platform)) return false;
+  const identity = viewer.identity();
+  if (!identity) return true;
+  if (identity.physical !== device.physical) return false;
+  if (device.platform === "android" && !device.physical) return true;
   const listed = device.name.trim().toLowerCase();
-  return viewer.names().some((name) => {
+  return identity.names.some((name) => {
     const own = name?.trim().toLowerCase();
     if (!own) return false;
     return listed === own || (device.platform === "android" && listed.endsWith(` ${own}`));

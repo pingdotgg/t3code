@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   androidModelFromUserAgent,
+  androidViewerIdentity,
   canBeOwnDevice,
   isOwnDevice,
   knownOwnDeviceKey,
@@ -15,9 +16,17 @@ const REDUCED_ANDROID =
 const IPHONE =
   "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148";
 
-const pixel7 = { platform: "android", names: () => ["Pixel 7"] };
-const simulator = { platform: "ios", names: () => ["iPhone 18 Pro"] };
+const pixel7 = { platform: "android", identity: () => androidViewerIdentity("Pixel 7") };
+const emulator = {
+  platform: "android",
+  identity: () => androidViewerIdentity("sdk_gphone64_arm64"),
+};
+const simulator = {
+  platform: "ios",
+  identity: () => ({ physical: false, names: ["iPhone 18 Pro"] }),
+};
 const phone = (name: string) => ({ platform: "android", physical: true, name }) as const;
+const avd = (name: string) => ({ platform: "android", physical: false, name }) as const;
 const sim = (name: string) => ({ platform: "ios", physical: false, name }) as const;
 
 describe("own device", () => {
@@ -28,21 +37,40 @@ describe("own device", () => {
     expect(isOwnDevice(phone("Google Pixel 7 Pro"), pixel7)).toBe(false);
     expect(isOwnDevice(phone("Google Pixel 17"), pixel7)).toBe(false);
     expect(isOwnDevice(undefined, pixel7)).toBe(false);
-    expect(isOwnDevice(phone("Google Pixel 7"), { platform: "android", names: () => [null] })).toBe(
-      false,
-    );
   });
 
   it("matches the simulator the viewer runs in, and not another one", () => {
     expect(isOwnDevice(sim("iPhone 18 Pro"), simulator)).toBe(true);
     expect(isOwnDevice(sim("iPhone 18 Pro Max"), simulator)).toBe(false);
     expect(isOwnDevice(sim("iPad Pro 13-inch (M5)"), simulator)).toBe(false);
+    expect(
+      isOwnDevice(sim("iPhone 18 Pro"), {
+        platform: "ios",
+        identity: () => ({ physical: true, names: ["iPhone 18 Pro"] }),
+      }),
+    ).toBe(false);
   });
 
-  it("reads the viewer's names only for a device that could be it", () => {
+  it("cannot rule out an emulator for a viewer that runs in one", () => {
+    expect(androidViewerIdentity("sdk_gphone64_arm64")?.physical).toBe(false);
+    expect(androidViewerIdentity("Android SDK built for x86")?.physical).toBe(false);
+    expect(androidViewerIdentity("Pixel 7")?.physical).toBe(true);
+    expect(isOwnDevice(avd("Pixel_7_API_35"), emulator)).toBe(true);
+    expect(isOwnDevice(phone("Google Pixel 7"), emulator)).toBe(false);
+    expect(isOwnDevice(avd("Pixel_7_API_35"), pixel7)).toBe(false);
+  });
+
+  it("cannot rule out any device for a viewer that does not know its own", () => {
+    const unknown = { platform: "android", identity: () => androidViewerIdentity(null) };
+    expect(isOwnDevice(phone("Google Pixel 7"), unknown)).toBe(true);
+    expect(isOwnDevice(avd("Pixel_7_API_35"), unknown)).toBe(true);
+    expect(isOwnDevice(sim("iPhone 18 Pro"), unknown)).toBe(false);
+  });
+
+  it("reads the viewer's identity only for a device that could be it", () => {
     const unread = {
       platform: "ios",
-      names: (): never => {
+      identity: (): never => {
         throw new Error("read");
       },
     };
@@ -50,9 +78,6 @@ describe("own device", () => {
     expect(isOwnDevice({ platform: "ios", physical: true, name: "iPhone 18 Pro" }, unread)).toBe(
       false,
     );
-    expect(
-      canBeOwnDevice({ platform: "android", physical: false, name: "Pixel_9" }, "android"),
-    ).toBe(false);
     expect(canBeOwnDevice(phone("Google Pixel 7"), "web")).toBe(false);
   });
 
