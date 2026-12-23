@@ -657,15 +657,16 @@ type CommandItem = Extract<OrchestrationV2TurnItem, { type: "command_execution" 
 // Open rows re-render with the same item; each one is searched for a restore once.
 const commandOutputTexts = new WeakMap<CommandItem, string>();
 
-/** Index of an ESC 8 or CSI u that no ESC 7 or CSI s precedes, or -1. */
-function unsavedCursorRestore(output: string): number {
-  const dec = output.indexOf("\u001b8");
-  const sco = output.indexOf("\u001b[u");
-  const restore = dec === -1 || (sco !== -1 && sco < dec) ? sco : dec;
-  if (restore === -1) return -1;
-  const saved =
-    output.lastIndexOf("\u001b7", restore) !== -1 || output.lastIndexOf("\u001b[s", restore) !== -1;
-  return saved ? -1 : restore;
+/**
+ * Whether the output has an ESC 8 or CSI u and no ESC 7 or CSI s anywhere. A save after the
+ * restore counts too: stored output can lose its start, and with it the save of a paired redraw.
+ */
+function hasUnsavedCursorRestore(output: string): boolean {
+  return (
+    (output.includes("\u001b8") || output.includes("\u001b[u")) &&
+    !output.includes("\u001b7") &&
+    !output.includes("\u001b[s")
+  );
 }
 
 /**
@@ -676,7 +677,7 @@ function commandOutputText(item: CommandItem): string {
   let text = commandOutputTexts.get(item);
   if (text === undefined) {
     text = commandItemOutput(item) ?? "";
-    if (unsavedCursorRestore(text) !== -1) {
+    if (hasUnsavedCursorRestore(text)) {
       const replayed = normalizeTerminalOutput(
         text,
         Math.max(TERMINAL_OUTPUT_TAIL_CHARS, 8 * text.length),

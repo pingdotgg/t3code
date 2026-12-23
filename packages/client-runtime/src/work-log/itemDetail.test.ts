@@ -410,6 +410,8 @@ it("replays stored command output only for a cursor restore with nothing saved",
   // A status line drawn with save, absolute row, restore must not overwrite log rows.
   const paired = "pkg1\n\u001b7\u001b[1;1fProgress\u001b8pkg2\n";
   expect(turnItemOutputText(command(paired))).toBe(paired);
+  // Stored output can lose its start, leaving a restore ahead of the saves that pair the rest.
+  expect(turnItemOutputText(command(`\u001b8${paired}`))).toBe(`\u001b8${paired}`);
 });
 
 describe("file search output text", () => {
