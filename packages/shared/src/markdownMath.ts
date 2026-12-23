@@ -86,6 +86,61 @@ export function markdownMathRanges(source: string, tree?: Root) {
   return ranges;
 }
 
+/** `($/mo) to ($`: both dollars follow `(` and the first unit closes in between, on one line. */
+function isUnitPair(source: string, start: number, end: number): boolean {
+  if (source[start - 1] !== "(" || source[end - 1] !== "(") return false;
+  const between = source.slice(start, end);
+  return between.includes(")") && !/[\r\n]/.test(between);
+}
+
+/**
+ * md4c, which the mobile apps render replies with, pairs the `$` of `($/mo) to ($/mo)` as math.
+ * Escapes the dollars this parser reads as text there, so such units show as they do on web. Only
+ * text holding such a pair is parsed.
+ */
+export function markdownWithNativeDollarUnits(markdown: string): string {
+  let previous = markdown.indexOf("$");
+  for (;;) {
+    const next = previous === -1 ? -1 : markdown.indexOf("$", previous + 1);
+    if (next === -1) return markdown;
+    if (isUnitPair(markdown, previous, next)) break;
+    previous = next;
+  }
+  // Remark positions start after the optional byte order mark.
+  const bom = markdown.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const source = markdown.slice(bom.length);
+  const units = new Set<number>();
+  const visit = (node: Root | Root["children"][number], dollars: number[]) => {
+    if (node.type === "link" || node.type === "linkReference") return;
+    if (node.type === "text") {
+      const start = node.position?.start.offset;
+      if (start === undefined) return;
+      for (const { 0: match, index } of source
+        .slice(start, node.position?.end.offset)
+        .matchAll(/\\.|\$/gsu))
+        if (match === "$") dollars.push(start + index);
+    } else if ("children" in node) {
+      const leaf =
+        node.type === "paragraph" || node.type === "heading" || node.type === "tableCell";
+      const own = leaf ? [] : dollars;
+      for (const child of node.children) visit(child, own);
+      if (!leaf) return;
+      own.forEach((end, index) => {
+        const start = own[index - 1];
+        if (start !== undefined && isUnitPair(source, start, end)) units.add(start).add(end);
+      });
+    }
+  };
+  visit(parseMarkdownWithMath(source), []);
+  let escaped = bom;
+  let cursor = 0;
+  for (const offset of units) {
+    escaped += `${source.slice(cursor, offset)}\\`;
+    cursor = offset;
+  }
+  return escaped + source.slice(cursor);
+}
+
 /** Messages without these characters skip math parsing entirely. */
 export function mayContainMath(text: string): boolean {
   return (

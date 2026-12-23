@@ -16,6 +16,7 @@ import {
   markdownWithNativeAutolinks as wrapNativeAutolinks,
   mayShareUnfinishedHtmlTag,
 } from "@t3tools/shared/markdownNativeAutolinks";
+import { markdownWithNativeDollarUnits } from "@t3tools/shared/markdownMath";
 import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
 
 // apps/mobile's useEnrichedLinkVariants pill geometry.
@@ -1025,7 +1026,9 @@ function wholePreparedMarkdown(
 ) {
   const markdown = markdownWithHtmlImages(text);
   return markdownWithMultilineFileLinks(
-    nativeAutolinks ? markdownWithNativeAutolinks(markdown) : markdown,
+    nativeAutolinks
+      ? markdownWithNativeDollarUnits(markdownWithNativeAutolinks(markdown))
+      : markdown,
     windowsDrivePaths,
   );
 }
@@ -1033,7 +1036,10 @@ function wholePreparedMarkdown(
 function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: boolean) {
   const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
   const prepared = (block: string) =>
-    multilineFileLinks(nativeAutolinks ? wrapNativeAutolinks(block) : block, fileLink);
+    multilineFileLinks(
+      nativeAutolinks ? markdownWithNativeDollarUnits(wrapNativeAutolinks(block)) : block,
+      fileLink,
+    );
   const fold = createMarkdownBlockFold(
     // An `<img>` is rewritten with the link definitions of the whole document.
     (source) => {
@@ -1068,9 +1074,9 @@ const preparedByOptions = new Map<string, (text: string) => string>();
 
 /**
  * The Markdown the native view is given: HTML images as Markdown images, multiline file paths as
- * links, and bare URLs as `<url>` where the renderer parses with md4c (`nativeAutolinks`). A
- * reply's finished blocks are prepared once, so while it streams each update prepares only the
- * block still being written.
+ * links, and where the renderer parses with md4c (`nativeAutolinks`), bare URLs as `<url>` and
+ * dollar units escaped. A reply's finished blocks are prepared once, so while it streams each
+ * update prepares only the block still being written.
  */
 export function preparedMarkdown(
   text: string,

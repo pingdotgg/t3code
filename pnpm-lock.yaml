@@ -469,7 +469,7 @@ patchedDependencies:
   micromark-core-commonmark@2.0.3: 994374df12c668885e1550ae4fd1be3c59b67419c196855b63e4dab9d862a1f8
   micromark-extension-gfm-footnote@2.1.0: 100f6dd7c59d9a24d7ff3547d34c608984e588f86a94a8464e7b1699cdbe71e2
   micromark-extension-gfm-table@2.1.1: 9ad23a530e45d9f83cba1da8654fe16d5af8b59d5c73d5c7a7c91fd25b9be1d8
-  micromark-extension-llm-math@3.1.0: ee5008c21ab7add85ea0c4620e538f5441196f8edc852a762f2c3b1b08906919
+  micromark-extension-llm-math@3.1.0: 12a8092bd804d39856ab01063c44a210c75021a0c2ea4294d9b3b39f452be659
   micromark@4.0.2: cb79edde7eca83bbcaaafb6ceb7b044b81b987314cde4910823b15257ecada67
   nitro-ui-bundler@0.6.1: a551ae293bb32cf2aef5361ecdf9dad3bc8bfe325b29265652c47e6e06c7d22d
   nitro-ui-cli@0.6.1: 09b0db0e69af859c6ad78f54552a1ecc40fa8926872911db771d02298eba1fcc
@@ -26297,7 +26297,7 @@ snapshots:
       micromark-util-combine-extensions: 2.0.1
       micromark-util-types: 2.0.2
 
-  micromark-extension-llm-math@3.1.0(patch_hash=ee5008c21ab7add85ea0c4620e538f5441196f8edc852a762f2c3b1b08906919):
+  micromark-extension-llm-math@3.1.0(patch_hash=12a8092bd804d39856ab01063c44a210c75021a0c2ea4294d9b3b39f452be659):
     dependencies:
       '@types/katex': 0.16.8
       devlop: 1.1.0
@@ -28076,7 +28076,7 @@ snapshots:
     dependencies:
       '@types/mdast': 4.0.4
       mdast-util-math: 3.0.0(patch_hash=afe6b2c89e1eaddfd3c90cf2723f12c9a17d513e65beff51653781486013251c)(supports-color@8.1.1)
-      micromark-extension-math: micromark-extension-llm-math@3.1.0(patch_hash=ee5008c21ab7add85ea0c4620e538f5441196f8edc852a762f2c3b1b08906919)
+      micromark-extension-math: micromark-extension-llm-math@3.1.0(patch_hash=12a8092bd804d39856ab01063c44a210c75021a0c2ea4294d9b3b39f452be659)
       unified: 11.0.5
     transitivePeerDependencies:
       - supports-color

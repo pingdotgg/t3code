@@ -34,6 +34,16 @@ it("keeps artifact tasks read-only without changing links or code examples", () 
   ).toBe("- ☐ [Plan](https://example.com)\n  - ☑ Done" + example);
 });
 
+it("escapes dollar units in parentheses where md4c would pair them, and nothing else", () => {
+  expect(preparedMarkdown("Price ($/mo) versus cost ($/mo), `($) to ($)`.", true)).toBe(
+    "Price (\\$/mo) versus cost (\\$/mo), `($) to ($)`.",
+  );
+  const formulas = "See ($P = |v)(v|$) and ($x$) to ($y$).";
+  expect(preparedMarkdown(formulas, true)).toBe(formulas);
+  const units = "from ($) to ($)";
+  expect(preparedMarkdown(units, false)).toBe(units);
+});
+
 describe("markdownWithNativeAutolinks", () => {
   it("wraps bare URLs whose host md4c rejects, like a preview-branch `--` host", () => {
     expect(
