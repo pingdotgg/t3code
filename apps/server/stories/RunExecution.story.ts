@@ -299,6 +299,43 @@ describe("Spec: Run Execution", () => {
     },
   );
 
+  it.effect("delivers a delegated result in the kept session's mode during background work", () => {
+    const fixedMode = Story.make({
+      name: "run-execution-runtime-mode-delegated-result",
+      providers: {
+        codex: {
+          capabilities: {
+            sessions: {
+              supportsMultipleProviderThreadsPerSession: false,
+              supportsRuntimeModeSwitchInSession: false,
+            },
+          },
+          hasPendingBackgroundWork: Effect.succeed(true),
+        },
+      },
+    });
+    const parent = Thread.ref("runtime-mode-delegate-parent");
+    const child = Thread.ref("runtime-mode-delegate-child");
+    return fixedMode(
+      Story.runningTurn(parent, "delegate and build"),
+      Story.when(Thread.delegate(parent, "review", { as: child, completionWake: "always" })),
+      Story.turnStarts(child, /review/),
+      Story.when(Thread.setRuntimeMode(parent, "approval-required")),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(Provider.assistantMessage(child, "looks good")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.call(Provider.startTurn, { threadId: parent, runtimeMode: "full-access" }),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(parent)),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.runs(parent, ["completed", "completed"]),
+      Story.projection(parent, (p) => {
+        assert.equal(p.thread.runtimeMode, "approval-required");
+        assert.equal(p.attempts.at(-1)?.startedModes?.runtimeMode, "full-access");
+      }),
+    );
+  });
+
   describe("paragraph streaming", () => {
     const paragraphs = Story.make({
       name: "run-execution-paragraphs",

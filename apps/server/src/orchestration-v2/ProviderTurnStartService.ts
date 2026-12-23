@@ -28,6 +28,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   classifyCodexManagedError,
   isCodexRejectedAudioInput,
@@ -1554,15 +1555,30 @@ export const layer: Layer.Layer<
         });
         return;
       }
-      // The provider's own wake finishes what an earlier turn started, in the session that holds it.
-      const wakeRuntimeMode =
-        message !== undefined && isBufferedProviderNotification(message)
-          ? yield* providerSessions.fixedRuntimeMode(providerSessionId)
-          : undefined;
+      // A mode changed during a turn waits while its session still runs work. What the server or
+      // provider delivers meanwhile, and a restart of the turn itself, runs in the session's mode.
+      const fixedRuntimeMode = yield* providerSessions.fixedRuntimeMode(providerSessionId);
+      let keptRuntimeMode: RuntimeMode | undefined;
+      if (
+        fixedRuntimeMode !== undefined &&
+        fixedRuntimeMode !== resolvedPolicy.success.runtimeMode &&
+        (message?.notification !== undefined ||
+          message?.delegatedCompletion !== undefined ||
+          attempt.reason !== "initial")
+      ) {
+        const live = yield* providerSessions.get(providerSessionId, { touchActivity: false });
+        const pendingWork = Option.getOrUndefined(live)?.hasPendingBackgroundWork;
+        // A wake's buffered output lives in the session, even when no probe reports it.
+        const keepsSession =
+          (message !== undefined && isBufferedProviderNotification(message)) ||
+          (pendingWork !== undefined &&
+            (yield* pendingWork.pipe(Effect.catchCause(() => Effect.succeed(true)))));
+        if (keepsSession) keptRuntimeMode = fixedRuntimeMode;
+      }
       const resolvedRuntimePolicy =
-        wakeRuntimeMode === undefined
+        keptRuntimeMode === undefined
           ? resolvedPolicy.success
-          : { ...resolvedPolicy.success, runtimeMode: wakeRuntimeMode };
+          : { ...resolvedPolicy.success, runtimeMode: keptRuntimeMode };
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       const existingSessionProjection = projection.providerSessions.find(
         (candidate) => candidate.id === providerSessionId,
@@ -3158,7 +3174,7 @@ export const layer: Layer.Layer<
         status: "running",
         startedAt: now,
         startedModes: {
-          runtimeMode: projection.thread.runtimeMode,
+          runtimeMode: keptRuntimeMode ?? projection.thread.runtimeMode,
           interactionMode: projection.thread.interactionMode,
         },
       };
