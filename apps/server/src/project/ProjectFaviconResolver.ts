@@ -17,6 +17,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+import * as ProjectFileReads from "./ProjectFileReads.ts";
 import * as T3ProjectFileLoader from "./T3ProjectFileLoader.ts";
 
 const FAVICON_CACHE_CAPACITY = 512;
@@ -433,6 +434,7 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
   const projectFileLoader = yield* T3ProjectFileLoader.T3ProjectFileLoader;
+  const projectFileReads = yield* ProjectFileReads.ProjectFileReads;
 
   const resolveIconHref = (href: string, sourceFile: string): ReadonlyArray<string> => {
     // `data:`, `https:` and `//host` icons name no project file, and a long data URL fails `stat`.
@@ -535,9 +537,12 @@ const make = Effect.gen(function* () {
       return null;
     }
     const source = yield* optionOnMissing(
-      fileSystem.open(sourcePath.absolutePath, { flag: "r" }).pipe(
-        Effect.flatMap((file) => file.readAlloc(ICON_SOURCE_SCAN_BYTES)),
-        Effect.scoped,
+      projectFileReads.limit(
+        projectCwd,
+        fileSystem.open(sourcePath.absolutePath, { flag: "r" }).pipe(
+          Effect.flatMap((file) => file.readAlloc(ICON_SOURCE_SCAN_BYTES)),
+          Effect.scoped,
+        ),
       ),
     ).pipe(
       Effect.mapError(
@@ -599,7 +604,10 @@ const make = Effect.gen(function* () {
       }
     }
 
-    const projectFile = yield* projectFileLoader.load(projectCwd);
+    const projectFile = yield* projectFileReads.limit(
+      projectCwd,
+      projectFileLoader.load(projectCwd),
+    );
     if (Option.isSome(projectFile) && projectFile.value.iconPath !== undefined) {
       const existing = yield* findExistingFile(
         projectCwd,
@@ -688,4 +696,7 @@ const make = Effect.gen(function* () {
   return ProjectFaviconResolver.of({ resolvePath, invalidate });
 });
 
-export const layer = Layer.effect(ProjectFaviconResolver, make);
+// Merged, not hidden: serving an icon reads its bytes within the same limit.
+export const layer = Layer.effect(ProjectFaviconResolver, make).pipe(
+  Layer.provideMerge(ProjectFileReads.layer),
+);
