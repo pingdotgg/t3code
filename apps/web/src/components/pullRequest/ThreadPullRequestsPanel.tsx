@@ -332,9 +332,9 @@ function LinkRowImpl({
                           size: stack.size,
                         })
                       : gt(
-                          "{size} {terms, select, mr {merge requests} cr {change requests} other {pull requests}} chained by base branch.",
+                          "{count, plural, one {{count} {terms, select, mr {merge requests} cr {change requests} other {pull requests}} chained by base branch.} other {{count} {terms, select, mr {merge requests} cr {change requests} other {pull requests}} chained by base branch.}}",
                           {
-                            size: stack.size,
+                            count: stack.size,
                             terms: changeRequestTermKind(linkHost.changeRequest),
                           },
                         )
