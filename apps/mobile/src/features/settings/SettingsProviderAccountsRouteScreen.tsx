@@ -17,6 +17,7 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 import { Pressable, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
+import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -177,6 +178,7 @@ function ProviderAccount({
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
   const [draft, setDraft] = useState({ id: "", values: {} as Record<string, string> });
   const state = auth.data;
   const interaction = state?.interaction;
@@ -312,6 +314,18 @@ function ProviderAccount({
     : [];
   function startSignIn(methodId?: string) {
     void run(() => start(methodId ? { environmentId, input: { instanceId, methodId } } : target));
+  }
+  async function withSignInUrl(use: (link: string) => Promise<boolean>, failure: string) {
+    if (!url) return false;
+    if (
+      interaction?.type === "browser" &&
+      interaction.requiresConsent &&
+      !(await send({ type: "browser", action: "accept" }))
+    )
+      return false;
+    const used = await use(url).catch(() => false);
+    setError(used ? null : failure);
+    return used;
   }
   function signOut() {
     Dialog.alert(
@@ -459,20 +473,44 @@ function ProviderAccount({
         </View>
         {trailing}
       </View>
-      {interaction?.type === "deviceCode" ||
-      interaction?.type === "terminal" ||
+      {interaction?.type === "deviceCode" ? (
+        <Text selectable className="px-4 pb-3 text-foreground">
+          <T>
+            Enter code <Var>{interaction.userCode}</Var> on the sign-in page.
+          </T>
+        </Text>
+      ) : null}
+      {url ? (
+        <>
+          <SettingsActionRow
+            icon="globe"
+            label={gt`Open sign-in page`}
+            disabled={disabled}
+            onPress={() => {
+              void withSignInUrl(
+                (link) => tryOpenExternalUrl(link, "provider-auth"),
+                gt`Could not open the sign-in page.`,
+              );
+            }}
+          />
+          <SettingsActionRow
+            icon={copiedUrl === url ? "checkmark" : "doc.on.doc"}
+            label={copiedUrl === url ? gt`Copied` : gt`Copy link`}
+            disabled={disabled}
+            onPress={() => {
+              void withSignInUrl(tryCopyTextWithHaptic, gt`Could not copy`).then((copied) => {
+                if (copied) setCopiedUrl(url);
+              });
+            }}
+          />
+        </>
+      ) : null}
+      {interaction?.type === "terminal" ||
       interaction?.type === "credentials" ||
       showCallback ||
       error ||
       auth.error ? (
         <View className="gap-2 px-4 pb-3">
-          {interaction?.type === "deviceCode" ? (
-            <Text selectable className="text-foreground">
-              <T>
-                Enter code <Var>{interaction.userCode}</Var> on the sign-in page.
-              </T>
-            </Text>
-          ) : null}
           {interaction?.type === "terminal" ? (
             <>
               <ScrollView className="max-h-64" nestedScrollEnabled>
@@ -539,25 +577,6 @@ function ProviderAccount({
             </Text>
           ) : null}
         </View>
-      ) : null}
-      {url ? (
-        <SettingsActionRow
-          icon="globe"
-          label={gt`Open sign-in page`}
-          disabled={disabled}
-          onPress={() => {
-            void (async () => {
-              if (
-                interaction?.type === "browser" &&
-                interaction.requiresConsent &&
-                !(await send({ type: "browser", action: "accept" }))
-              )
-                return;
-              if (!(await tryOpenExternalUrl(url, "provider-auth")))
-                setError(gt`Could not open the sign-in page.`);
-            })().catch(() => setError(gt`Could not open the sign-in page.`));
-          }}
-        />
       ) : null}
     </View>
   );

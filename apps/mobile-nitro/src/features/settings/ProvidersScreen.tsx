@@ -23,6 +23,7 @@ import { Text, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 
 import { environmentPresentations } from "../../state/environments.ts";
+import { copyText, openUrl } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
@@ -140,6 +141,7 @@ function ProviderAccount(props: {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [consented, setConsented] = useState<string | null>(null);
+  const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
   const [values, setValues] = useState<{
     readonly id: string;
     readonly fields: Record<string, string>;
@@ -287,9 +289,19 @@ function ProviderAccount(props: {
       ) : null}
       {url !== null && !needsConsent ? (
         <>
-          <View layout={{ marginLeft: 18, marginRight: 18, marginBottom: 10 }}>
-            <OpenLink url={url} label={m(msg("Open sign-in page"))} />
-          </View>
+          <ActionRow
+            icon="globe"
+            title={m(msg("Open sign-in page"))}
+            onPress={() => openUrl(url)}
+          />
+          <ActionRow
+            icon={copiedUrl === url ? "checkmark" : "doc.on.doc"}
+            title={copiedUrl === url ? m(msg("Copied")) : m(msg("Copy link"))}
+            onPress={() => {
+              copyText(url);
+              setCopiedUrl(url);
+            }}
+          />
         </>
       ) : null}
       {needsConsent ? (
