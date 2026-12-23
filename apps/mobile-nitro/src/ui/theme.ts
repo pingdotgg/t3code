@@ -319,12 +319,14 @@ function projectMonogramColor(title: string): ProjectIconColor {
   return ProjectIconColor.literals[index] ?? "blue";
 }
 
+/** A project chip's colours; `opacity` fades the chip's tint along with a dimmed row. */
 export function projectChipColors(
   title: string,
   color?: ProjectIconColor,
+  opacity = 1,
 ): { background: string; foreground: string } {
   const foreground = PROJECT_ICON_COLORS[color ?? projectMonogramColor(title)];
-  return { background: colorWithAlpha(foreground, 0x26 / 255), foreground };
+  return { background: colorWithAlpha(foreground, Math.round(0x26 * opacity) / 255), foreground };
 }
 
 const alphaColors = new Map<number, Map<string, string>>();
