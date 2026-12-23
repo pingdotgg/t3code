@@ -30,7 +30,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { AuthAccessWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { type M, T, useGT, useMessages } from "gt-react";
+import { type M, useGT, useMessages } from "gt-react";
 import {
   BotIcon,
   GlobeIcon,
@@ -416,6 +416,40 @@ const deviceRevokeRun =
         };
   };
 
+const sessionRevokeRun =
+  (
+    place: AccessPlace,
+    copy: {
+      readonly m: M;
+      readonly title: string;
+      readonly retry: string;
+      readonly denied: string;
+      readonly unknown: string;
+    },
+  ): RevokeStep["run"] =>
+  async () => {
+    const { environmentId, label } = place.environment;
+    const failed = (message: string): RevokeStep => ({
+      title: copy.title,
+      message,
+      confirm: copy.retry,
+      failed: true,
+      run: sessionRevokeRun(place, copy),
+    });
+    if (!readEnvironmentScope(environmentId, AuthAccessWriteScope)) return failed(copy.denied);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      authEnvironment.revokeClient,
+      { environmentId, input: { sessionId: place.sessions[0]!.sessionId } },
+      { reportFailure: false },
+    );
+    if (result._tag === "Success") return null;
+    const reason = isAtomCommandInterrupted(result)
+      ? null
+      : accessFailureMessage(squashAtomCommandFailure(result), label, copy.m);
+    return failed(reason ?? copy.unknown);
+  };
+
 function ClientDetails(props: {
   readonly clientKey: string;
   readonly access: ReturnType<typeof useAccessClients>;
@@ -466,39 +500,18 @@ function ClientDetails(props: {
     });
   };
   const revokeSession = (place: AccessPlace) => {
-    const { environmentId, label } = place.environment;
-    const { sessionId } = place.sessions[0]!;
-    const run = async (): Promise<RevokeStep | null> => {
-      const failed = (message: string): RevokeStep => ({
-        title: gt`Could not revoke client access`,
-        message,
-        confirm: gt`Try again`,
-        failed: true,
-        run,
-      });
-      if (!readEnvironmentScope(environmentId, AuthAccessWriteScope)) {
-        return failed(gt`This connection does not have permission to manage access.`);
-      }
-      const result = await runAtomCommand(
-        appAtomRegistry,
-        authEnvironment.revokeClient,
-        { environmentId, input: { sessionId } },
-        { reportFailure: false },
-      );
-      if (result._tag === "Success") return null;
-      return failed(
-        (isAtomCommandInterrupted(result)
-          ? null
-          : accessFailureMessage(squashAtomCommandFailure(result), label, m)) ??
-          gt`The action could not be completed. Try again.`,
-      );
-    };
     setStep({
       step: {
         ...sessionRevocationCopy(place, row.places.length - 1, formatDate, m),
         confirm: gt`Revoke`,
         failed: false,
-        run,
+        run: sessionRevokeRun(place, {
+          m,
+          title: gt`Could not revoke client access`,
+          retry: gt`Try again`,
+          denied: gt`This connection does not have permission to manage access.`,
+          unknown: gt`The action could not be completed. Try again.`,
+        }),
       },
       last: row.places.length === 1,
     });
@@ -527,40 +540,13 @@ function ClientDetails(props: {
                   ? () => revokeOn({ ...revocation, locked: [], unknown: [] }, [environment])
                   : undefined;
             return (
-              <div
+              <PlaceRow
                 key={sessions[0]?.sessionId ?? environment.environmentId}
-                className="flex items-center gap-3 px-3 py-3 sm:px-4"
-              >
-                <EnvironmentMachineIcon
-                  aria-hidden
-                  kind={environment.machine}
-                  className="size-4 shrink-0 text-muted-foreground"
-                />
-                <div className="min-w-0 flex-1">
-                  <p
-                    className="truncate text-sm font-medium"
-                    dir={textDirection(environment.label)}
-                  >
-                    {environment.label}
-                  </p>
-                  <p className="wrap-anywhere text-xs text-muted-foreground">
-                    {accessPlaceDetails(place, row.kind, formatDate, m)}
-                  </p>
-                </div>
-                <span className="shrink-0 text-xs text-muted-foreground">
-                  {accessPlaceLabel(place, nowMs, m)}
-                </span>
-                {revoke === undefined ? null : (
-                  <Button
-                    size="xs"
-                    variant="destructive-outline"
-                    aria-label={gt`Revoke on ${{ environment: environment.label }}`}
-                    onClick={revoke}
-                  >
-                    <T>Revoke</T>
-                  </Button>
-                )}
-              </div>
+                environment={environment}
+                details={accessPlaceDetails(place, row.kind, formatDate, m)}
+                state={accessPlaceLabel(place, nowMs, m)}
+                onRevoke={revoke}
+              />
             );
           })}
         </SettingsGroup>
@@ -580,6 +566,42 @@ function ClientDetails(props: {
       ) : null}
       <RevokeDialog step={step} onStep={setStep} onDone={props.onClose} />
     </>
+  );
+}
+
+function PlaceRow(props: {
+  readonly environment: AccessEnvironment;
+  readonly details: string;
+  readonly state: string;
+  readonly onRevoke: (() => void) | undefined;
+}) {
+  const gt = useGT();
+  const { environment } = props;
+  return (
+    <div className="flex items-center gap-3 px-3 py-3 sm:px-4">
+      <EnvironmentMachineIcon
+        aria-hidden
+        kind={environment.machine}
+        className="size-4 shrink-0 text-muted-foreground"
+      />
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-medium" dir={textDirection(environment.label)}>
+          {environment.label}
+        </p>
+        <p className="wrap-anywhere text-xs text-muted-foreground">{props.details}</p>
+      </div>
+      <span className="shrink-0 text-xs text-muted-foreground">{props.state}</span>
+      {props.onRevoke === undefined ? null : (
+        <Button
+          size="xs"
+          variant="destructive-outline"
+          aria-label={gt`Revoke on ${{ environment: environment.label }}`}
+          onClick={props.onRevoke}
+        >
+          {gt`Revoke`}
+        </Button>
+      )}
+    </div>
   );
 }
 
