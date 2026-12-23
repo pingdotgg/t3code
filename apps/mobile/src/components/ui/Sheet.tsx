@@ -33,9 +33,10 @@ export function Sheet(props: SheetProps) {
   const containerStyle = useResolveClassNames("bg-sheet");
   const { colors } = useControlTheme();
   const screenId = useId();
-  const [isOpen, setIsOpen] = useState(true);
+  const [kept, setKept] = useState(true);
+  const isOpen = kept && props.open !== false;
   const close = () => {
-    if (!props.dismissDisabled) setIsOpen(false);
+    if (!props.dismissDisabled) setKept(false);
   };
   const confirmDiscard = useConfirmDiscard();
 
@@ -56,11 +57,12 @@ export function Sheet(props: SheetProps) {
       prefersGrabberVisible
       preventNativeDismiss={props.dismissDisabled || props.unsaved}
       onNativeDismissPrevented={
-        props.dismissDisabled ? undefined : () => confirmDiscard(() => setIsOpen(false))
+        props.dismissDisabled ? undefined : () => confirmDiscard(() => setKept(false))
       }
       // The header holds the close button, so the Duo needs no rail inside this sheet.
       prefersHorizontalBars
       nativeContainerStyle={containerStyle}
+      onDidAppear={props.onShown}
       onDismiss={props.onClose}
       onNativeDismiss={props.onClose}
     >
