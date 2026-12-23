@@ -15,6 +15,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Mac from "effect/crypto/Mac";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -149,13 +150,6 @@ function parsePreferences(value: string): RelayAgentAwarenessPreferences | null 
   return Option.getOrNull(decodeRelayAgentAwarenessPreferencesJson(value));
 }
 
-function isSameContent(
-  left: RelayAgentActivityAggregateState | null,
-  right: RelayAgentActivityAggregateState | null,
-): boolean {
-  return JSON.stringify(left) === JSON.stringify(right);
-}
-
 function aggregateNeedsAttention(aggregate: RelayAgentActivityAggregateState): boolean {
   return aggregate.activities.some(
     (row) => row.phase === "waiting_for_approval" || row.phase === "waiting_for_input",
@@ -171,7 +165,7 @@ function shouldUpdateLiveActivity(input: {
   if (!input.previousAggregate) {
     return true;
   }
-  if (isSameContent(input.previousAggregate, input.nextAggregate)) {
+  if (Equal.equals(input.previousAggregate, input.nextAggregate)) {
     return false;
   }
   if (input.previousAggregate.activeCount !== input.nextAggregate.activeCount) {
@@ -696,7 +690,7 @@ const make = Effect.gen(function* () {
     }
     if (
       isSilentUpdate &&
-      isSameContent(parseAggregate(currentTarget.last_aggregate_json), aggregate)
+      Equal.equals(parseAggregate(currentTarget.last_aggregate_json), aggregate)
     ) {
       return duplicateJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
