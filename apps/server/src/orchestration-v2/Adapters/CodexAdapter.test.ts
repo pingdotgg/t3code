@@ -419,7 +419,30 @@ describe("CodexAdapter native protocol logging", () => {
           '{"method":"thread/event","params":{"http_headers":{"Authorization":"Bearer secret-codex-token"}}}\n',
       });
 
-      assert.equal(writes.length, 1);
+      yield* protocolLogger({
+        direction: "incoming",
+        stage: "decoded",
+        payload: {
+          id: 5,
+          result: {
+            config: {},
+            origins: {},
+            layers: [
+              {
+                name: { type: "project", dotCodexFolder: "/repo/.codex" },
+                version: "sha256:project",
+                config: { mcp_servers: { probe: { args: ["--api-key", "secret-layer-arg"] } } },
+                disabledReason: "Project is not trusted",
+              },
+            ],
+          },
+        },
+      });
+
+      assert.equal(writes.length, 2);
+      const layersWrite = JSON.stringify(writes[1]?.event);
+      assert.notInclude(layersWrite, "secret-layer-arg");
+      assert.include(layersWrite, "Project is not trusted");
       assert.equal(writes[0]?.threadId, threadId);
       assert.deepEqual(writes[0]?.event, {
         provider: "codex",
@@ -2844,6 +2867,45 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
           item.type === "system_notice" ? [`${item.title}\n${item.message}`] : [],
         );
       assert.isTrue(notices.some((notice) => notice.includes("Test hook warning")));
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #15140 Codex skips an untrusted project's config without telling the user
+  it.effect("tells the user why Codex skipped the project's config", () =>
+    Effect.gen(function* () {
+      const disabledReason =
+        "To load project-local config, hooks, and exec policies, add /workspace as a trusted project in /tmp/codex-home/config.toml.";
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "codex-untrusted-project-config",
+        client: {
+          onRequest: (method, params, _controller, fallback) =>
+            method === "config/read"
+              ? Effect.succeed({
+                  config: {},
+                  origins: {},
+                  layers: (params as { readonly includeLayers?: boolean }).includeLayers
+                    ? [
+                        {
+                          name: { type: "project", dotCodexFolder: "/workspace/.codex" },
+                          version: "sha256:project",
+                          config: { mcp_servers: { probe: { command: "probe" } } },
+                          disabledReason,
+                        },
+                      ]
+                    : null,
+                })
+              : fallback(),
+        },
+      });
+      yield* thread.turn("work");
+      yield* thread.turn("work");
+      const messages = harness
+        .turnItems()
+        .flatMap((item) => (item.type === "system_notice" ? [item.message] : []));
+      assert.lengthOf(
+        messages.filter((message) => message.includes(disabledReason)),
+        1,
+      );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

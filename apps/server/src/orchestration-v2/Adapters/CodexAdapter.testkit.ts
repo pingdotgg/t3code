@@ -76,6 +76,13 @@ function withCodexReplayChildMetadata(
   );
   return {
     ...client,
+    // Recordings predate the background read of the config's layers.
+    request: (method, params) =>
+      method === "config/read" &&
+      Predicate.hasProperty(params, "includeLayers") &&
+      params.includeLayers
+        ? Effect.succeed({ config: {}, origins: {} } as never)
+        : client.request(method, params),
     raw: {
       ...client.raw,
       request: (method, params) =>

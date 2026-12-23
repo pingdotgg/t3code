@@ -1873,6 +1873,22 @@ const NO_CODEX_MCP_SERVER_NAMES: CodexMcpServerNames = {
   defaultCompactLimit: false,
 };
 
+/** Why Codex skipped the project's own config. An empty layer is a `.codex` folder with no settings. */
+function codexSkippedProjectConfig(
+  layers: CodexSchema.V2ConfigReadResponse["layers"],
+): ReadonlyArray<string> {
+  const reasons = (layers ?? []).flatMap(({ name, config, disabledReason }) =>
+    name.type === "project" &&
+    disabledReason &&
+    config !== null &&
+    typeof config === "object" &&
+    Object.keys(config).length > 0
+      ? [disabledReason]
+      : [],
+  );
+  return [...new Set(reasons)];
+}
+
 /** Names of the MCP servers in a `config/read` config. */
 function codexMcpServerNames(config: {
   readonly mcp_servers?: unknown;
@@ -2253,10 +2269,19 @@ function redactCodexProtocolValue(value: unknown): unknown {
       key,
       isSensitiveCodexProtocolKey(key)
         ? "[REDACTED]"
-        : isVariableMap(key, nested)
-          ? Object.fromEntries(Object.keys(nested).map((name) => [name, "[REDACTED]"]))
-          : redactCodexProtocolValue(nested),
+        : key === "layers" && Array.isArray(nested)
+          ? nested.map(omitConfigLayerBody)
+          : isVariableMap(key, nested)
+            ? Object.fromEntries(Object.keys(nested).map((name) => [name, "[REDACTED]"]))
+            : redactCodexProtocolValue(nested),
     ]),
+  );
+}
+
+// A `config/read` layer holds settings Codex may have skipped, such as an MCP server's secret args.
+function omitConfigLayerBody(layer: unknown): unknown {
+  return redactCodexProtocolValue(
+    typeof layer === "object" && layer !== null ? { ...layer, config: "[OMITTED]" } : layer,
   );
 }
 
@@ -3288,6 +3313,34 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           }).pipe(Effect.withSpan("CodexAdapter.completeProviderRetry"));
         });
 
+        /** The cwd each native thread's project config was last checked in. */
+        const projectConfigCheckedCwds = new Map<string, string | null>();
+        const reportSkippedProjectConfig = Effect.fn("CodexAdapter.reportSkippedProjectConfig")(
+          function* (context: ActiveCodexTurnContext, nativeThreadId: string) {
+            const { cwd } = context.input.runtimePolicy;
+            if (projectConfigCheckedCwds.get(nativeThreadId) === cwd) return;
+            projectConfigCheckedCwds.set(nativeThreadId, cwd);
+            const { layers } = yield* client
+              .request("config/read", { cwd, includeLayers: true })
+              .pipe(Effect.timeout(CODEX_APP_SERVER_REQUEST_DEADLINE));
+            const reasons = codexSkippedProjectConfig(layers);
+            if (reasons.length === 0) return;
+            if ((yield* Ref.get(activeTurns)).get(context.nativeTurnId) !== context) {
+              // The turn ended first, so the next one reports it.
+              projectConfigCheckedCwds.delete(nativeThreadId);
+              return;
+            }
+            yield* emitSystemNotice(
+              context,
+              `project-config-skipped:${context.providerTurnId}`,
+              "Project config skipped",
+              `Codex skipped this project's .codex/config.toml, including any MCP servers in it. ${reasons.join(" ")}`,
+              "warning",
+            );
+          },
+          Effect.catch(() => Effect.logDebug("Codex config layers read failed.")),
+        );
+
         const registerRootTurn = Effect.fn("CodexAdapter.registerRootTurn")(function* (input: {
           readonly turnInput: ProviderAdapter.ProviderAdapterTurnInput;
           readonly hasPrompt?: boolean;
@@ -3402,7 +3455,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             yield* watchProviderRetry(context, continuation.retry);
           }
           yield* rememberRootProviderThread(input.turnInput.providerThread);
-          if (nativeThreadId != null) yield* reportMcpStartup(nativeThreadId);
+          if (nativeThreadId != null) {
+            yield* reportMcpStartup(nativeThreadId);
+            // In the background, so no turn waits for a notice few projects need.
+            yield* reportSkippedProjectConfig(context, nativeThreadId).pipe(
+              Effect.forkIn(scope, { startImmediately: true }),
+            );
+          }
           return context;
         });
 
