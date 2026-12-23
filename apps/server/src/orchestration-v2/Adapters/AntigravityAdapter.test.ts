@@ -3357,6 +3357,29 @@ describe("AntigravityAdapter session system prompt", () => {
         assert.isUndefined(agy.controller().attachedInput().sessionMeta?.(agyInit("1.5.1")));
       }).pipe(Effect.provide(layerSession)),
   );
+
+  // agy's compaction keeps only the start of each past prompt; agy 1.6.3 kept about 1,100 bytes.
+  it.effect("keeps a short request within the part of the prompt agy's compaction retains", () =>
+    Effect.gen(function* () {
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const agy = yield* openAgyHarness({ agentVersion: "1.6.3" });
+      yield* mcpSessions.set({
+        environmentId: EnvironmentId.make("env-antigravity-compaction"),
+        threadId: agy.threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-antigravity-compaction"),
+        providerInstanceId: agy.instanceId,
+        endpoint: "http://127.0.0.1:3773/mcp",
+        authorizationHeader: "Bearer antigravity-compaction-token",
+        browserToolsAvailable: true,
+      });
+      yield* agy.thread.turn("Keep SENTINEL_A in the output");
+      const sent = (agy.controller().prompts()[0]?.prompt ?? [])
+        .map((block) => (block.type === "text" ? block.text : ""))
+        .join("\n");
+      const retained = Buffer.from(sent).subarray(0, 1_100).toString();
+      assert.include(retained, "Keep SENTINEL_A in the output");
+    }).pipe(Effect.provide(layerSession)),
+  );
 });
 
 describe("AntigravityAdapter update_steps checklist", () => {
