@@ -159,6 +159,43 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
     );
   });
 
+  it.effect(
+    "rewinds natively when the released session was stored before the provider could",
+    () => {
+      const t1 = Thread.ref("rollback-outdated-capability");
+      const checkpointing = {
+        ...CodexProviderCapabilities.checkpointing,
+        providerCanRollbackConversation: false,
+      };
+      return Story.make({
+        name: "rollback-outdated-capability",
+        providers: { codex: { capabilities: { checkpointing }, idleTimeoutMs: 60_000 } },
+      })(
+        Story.runningTurn(t1, "Kept"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.when(Thread.send(t1, "Discarded")),
+        Story.turnStarts(t1, "Discarded"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.advance("2 minutes"),
+        Story.projection(t1, ({ providerSessions }) => {
+          assert.isFalse(
+            providerSessions[0]?.capabilities.checkpointing.providerCanRollbackConversation,
+          );
+          // The server update: the adapter now declares native rollback, the stored row does not.
+          checkpointing.providerCanRollbackConversation = true;
+        }),
+
+        Story.when(Thread.rollback(t1, 1, { restoreFiles: false })),
+        Story.call(Provider.rollbackThread, { threadId: t1 }),
+        Story.succeed(Provider.rollbackThread),
+        Story.runs(t1, ["completed", "rolled_back"]),
+        Story.projection(t1, ({ providerThreads }) => {
+          assert.isNotNull(providerThreads[0]?.nativeThreadRef);
+        }),
+      );
+    },
+  );
+
   it.effect("signs out the rewound provider, not the one used before it", () => {
     const t1 = Thread.ref("rollback-then-sign-out");
     const agent = {

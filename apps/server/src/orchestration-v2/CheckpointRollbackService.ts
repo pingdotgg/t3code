@@ -39,6 +39,7 @@ import { ProjectionStoreV2 } from "./ProjectionStore.ts";
 import { GIT_INDEX_LOCKED_DETAIL } from "../vcs/VcsProcess.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { RuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -121,6 +122,7 @@ export const layer: Layer.Layer<
   | EventSinkV2
   | IdAllocator.IdAllocatorV2
   | ProjectionStoreV2
+  | ProviderAdapterRegistryV2
   | ProviderSessionManagerV2
   | RuntimePolicyV2
   | FileSystem.FileSystem
@@ -138,6 +140,7 @@ export const layer: Layer.Layer<
     const eventSink = yield* EventSinkV2;
     const ids = yield* IdAllocator.IdAllocatorV2;
     const projections = yield* ProjectionStoreV2;
+    const providerAdapters = yield* ProviderAdapterRegistryV2;
     const sessions = yield* ProviderSessionManagerV2;
     const runtimePolicy = yield* RuntimePolicyV2;
     const fileSystem = yield* FileSystem.FileSystem;
@@ -442,9 +445,11 @@ export const layer: Layer.Layer<
       });
       const existingSession = context.providerSession;
       // A provider that cannot truncate drops its session on rollback, so a released one stays closed.
+      // The stored session row can predate an update that changed what the provider supports.
       const dropsReleasedSession =
-        existingSession?.capabilities.checkpointing.providerCanRollbackConversation === false &&
-        !(yield* sessions.isLive(providerThread.providerSessionId));
+        !(yield* sessions.isLive(providerThread.providerSessionId)) &&
+        !(yield* (yield* providerAdapters.get(modelSelection.instanceId)).getCapabilities())
+          .checkpointing.providerCanRollbackConversation;
       if (dropsReleasedSession) yield* ensureProviderCanOpen;
       const session = dropsReleasedSession
         ? undefined
