@@ -1128,6 +1128,18 @@ export const layer: Layer.Layer<
         )
           ? firstHandoff
           : undefined;
+      // A server stopped before sending the recovery summary queues its run again, and the fresh
+      // native session it opened resumes empty.
+      const isUnsentRecovery = (handoff: OrchestrationV2ContextHandoff) =>
+        handoff.delivery === undefined &&
+        handoff.strategy === "full_thread_summary" &&
+        handoff.fromProviderThreadIds.includes(handoff.toProviderThreadId) &&
+        !projection.runs.some(
+          (source) =>
+            source.status === "rolled_back" &&
+            source.ordinal >= handoff.coveredRunOrdinals.from &&
+            source.ordinal <= handoff.coveredRunOrdinals.to,
+        );
       const isPendingForRun = (handoff: OrchestrationV2ContextHandoff, anyProviderThread = false) =>
         handoff.status === "ready" &&
         (handoff.targetRunId === run.id ||
@@ -1155,7 +1167,8 @@ export const layer: Layer.Layer<
                   (source.status === "completed" &&
                     handoff.delivery === undefined &&
                     // Slash command turns defer history to the next turn.
-                    slashCommandMessageIds.has(source.userMessageId))),
+                    slashCommandMessageIds.has(source.userMessageId)) ||
+                  (source.status === "queued" && isUnsentRecovery(handoff))),
             )));
       const isSideChatHandoff = (handoff: OrchestrationV2ContextHandoff) =>
         projection.thread.lineage.sideChat === true &&
