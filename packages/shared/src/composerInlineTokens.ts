@@ -376,7 +376,7 @@ export function collectComposerInlineTokens(
   return resolved;
 }
 
-/** Filters out items overlapping any `[start, end)` range in `excluded` in O((N + M) log M). */
+/** Items that overlap none of the `excluded` ranges, in their original order. */
 export function excludeOverlappingRanges<
   T extends { readonly start: number; readonly end: number },
 >(

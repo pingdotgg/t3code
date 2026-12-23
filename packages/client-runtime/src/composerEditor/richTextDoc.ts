@@ -2012,28 +2012,23 @@ export function skillChipReplacements(
     const atom = atomJsonForSegment(segment, chips);
     const type = atom && schema.nodes[atom.type];
     if (!atom || !type) continue;
-    // Runs are emitted in non-decreasing markdown offset order, so advance a cursor once.
+    // Segments and runs are both contiguous in Markdown order, so only this run can hold the token.
     while (runIndex < map.runs.length) {
-      const candidate = map.runs[runIndex]!;
-      if (candidate.mdStart + candidate.mdLen > start) break;
+      const { mdStart, mdLen } = map.runs[runIndex]!;
+      if (mdStart + mdLen > start) break;
       runIndex += 1;
     }
+    const run = map.runs[runIndex];
     // Only text needs converting; an existing chip is a token run.
-    let run: RichRun | undefined;
-    for (let index = runIndex; index < map.runs.length; index += 1) {
-      const candidate = map.runs[index]!;
-      if (candidate.mdStart > start) break;
-      if (
-        candidate.kind === "text" &&
-        candidate.nodeName !== "codeBlock" &&
-        start >= candidate.mdStart + candidate.openLen &&
-        end <= candidate.mdStart + candidate.openLen + candidate.docLen
-      ) {
-        run = candidate;
-        break;
-      }
+    if (
+      !run ||
+      run.kind !== "text" ||
+      run.nodeName === "codeBlock" ||
+      start < run.mdStart + run.openLen ||
+      end > run.mdStart + run.openLen + run.docLen
+    ) {
+      continue;
     }
-    if (!run) continue;
     const from = run.pmPos + (start - run.mdStart - run.openLen);
     replacements.push({
       from,
