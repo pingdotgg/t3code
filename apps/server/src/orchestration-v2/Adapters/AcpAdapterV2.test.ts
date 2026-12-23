@@ -3669,12 +3669,15 @@ describe("AcpAdapterV2", () => {
           now: yield* DateTime.now,
         }),
       );
-      const items = Array.from(
+      const events = Array.from(
         yield* runtime.events.pipe(
           Stream.takeUntil((event) => event.type === "turn.terminal"),
           Stream.runCollect,
         ),
-      ).flatMap((event) => (event.type === "turn_item.updated" ? [event.turnItem] : []));
+      );
+      const items = events.flatMap((event) =>
+        event.type === "turn_item.updated" ? [event.turnItem] : [],
+      );
       for (const toolCallId of ["root-write", "child-write"]) {
         const writes = items.filter((item) => item.nativeItemRef?.nativeId?.endsWith(toolCallId));
         assert.isAtLeast(writes.length, chunks / 10, toolCallId);
@@ -3686,13 +3689,19 @@ describe("AcpAdapterV2", () => {
         ["ticker", "tick"],
         ["text-ticker", "tock"],
       ] as const) {
-        const ticks = items.filter((item) => item.nativeItemRef?.nativeId?.endsWith(toolCallId));
-        for (let tick = 1; tick <= 5; tick++) {
-          assert.isTrue(
-            ticks.some((item) => JSON.stringify(item).includes(`${word} ${tick}`)),
-            `${word} ${tick} must persist`,
-          );
-        }
+        // A running command's output is sent live, each rewrite replacing the last.
+        const item = items.find((item) => item.nativeItemRef?.nativeId?.endsWith(toolCallId));
+        assert.deepEqual(
+          events.flatMap((event) =>
+            event.type === "command_output.delta" && event.itemId === item?.id
+              ? [{ chunk: event.chunk, replace: event.replace }]
+              : [],
+          ),
+          Array.from({ length: 5 }, (_, index) => ({
+            chunk: `${word} ${index + 1}`,
+            replace: index === 0 ? undefined : true,
+          })),
+        );
       }
     }).pipe(Effect.provide(layerTest)),
   );
@@ -3750,6 +3759,12 @@ describe("AcpAdapterV2", () => {
                       toolCallId: "shell",
                       content: output(index + 1),
                     })),
+                    // A tool call update replaces the content, so it may also rewrite it.
+                    {
+                      sessionUpdate: "tool_call_update",
+                      toolCallId: "shell",
+                      content: [{ type: "content", content: { type: "text", text: "redrawn\n" } }],
+                    },
                     {
                       sessionUpdate: "tool_call_update",
                       toolCallId: "shell",
@@ -3792,15 +3807,32 @@ describe("AcpAdapterV2", () => {
           now: yield* DateTime.now,
         }),
       );
-      const snapshots = Array.from(
+      const events = Array.from(
         yield* runtime.events.pipe(
           Stream.takeUntil((event) => event.type === "turn.terminal"),
           Stream.runCollect,
         ),
-      ).flatMap((event) =>
+      );
+      const snapshots = events.flatMap((event) =>
         event.type === "turn_item.updated" && event.turnItem.nativeItemRef?.nativeId === "shell"
           ? [event.turnItem]
           : [],
+      );
+      const deltas = events.flatMap((event) =>
+        event.type === "command_output.delta" ? [event] : [],
+      );
+      // The live channel carries what the skipped snapshots held, each chunk once.
+      assert.deepEqual(
+        deltas.map((delta) => delta.itemId),
+        deltas.map(() => snapshots[0]!.id),
+      );
+      assert.deepEqual(
+        deltas.slice(0, chunks).map((delta) => delta.chunk),
+        lines,
+      );
+      assert.deepEqual(
+        deltas.slice(chunks).map(({ chunk, replace }) => ({ chunk, replace })),
+        [{ chunk: "redrawn\n", replace: true }],
       );
       assert.equal(snapshots.at(-1)?.status, "completed");
       assert.include(JSON.stringify(snapshots.at(-1)), `line ${chunks}\\n`);

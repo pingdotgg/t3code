@@ -2138,6 +2138,8 @@ interface ActiveAcpTurn {
   /** Tools the agent failed after Stop; later updates keep them interrupted. */
   readonly stoppedToolCallIds: Set<string>;
   readonly toolUpdatesSkipped: Map<string, number>;
+  /** Running commands by tool call: the stored command line and the output sent live so far. */
+  readonly liveCommands: Map<string, { readonly input: string; readonly sent: string }>;
   readonly toolStartedAt: Map<string, DateTime.Utc>;
   readonly subagents: Map<string, ActiveAcpSubagent>;
   readonly subagentsBySessionId: Map<string, ActiveAcpSubagent>;
@@ -2715,24 +2717,29 @@ const ACP_STOP_CONFIRM_TIMEOUT_MS = 10_000;
 const TOOL_UPDATE_PERSIST_EVERY = 10;
 
 // Agents can resend whole calls while streaming arguments.
-function shouldPersistToolUpdate(
+// "output" means the visible output is the only reason to store this update.
+function toolUpdatePersistence(
   context: Pick<ActiveAcpTurn, "toolUpdatesSkipped">,
   key: string,
   previous: AcpToolCallState | undefined,
   next: AcpToolCallState,
   reportedStatus: AcpToolCallState["status"],
-): boolean {
+): "skip" | "output" | "store" {
   const skipped = context.toolUpdatesSkipped.get(key) ?? 0;
-  const persist =
+  const persistence =
     reportedStatus === "completed" ||
     reportedStatus === "failed" ||
     previous === undefined ||
     previous.status !== next.status ||
-    previous.title !== next.title ||
-    toolCallVisibleOutputChanged(previous, next) ||
-    skipped + 1 >= TOOL_UPDATE_PERSIST_EVERY;
-  context.toolUpdatesSkipped.set(key, persist ? 0 : skipped + 1);
-  return persist;
+    previous.title !== next.title
+      ? "store"
+      : toolCallVisibleOutputChanged(previous, next)
+        ? "output"
+        : skipped + 1 >= TOOL_UPDATE_PERSIST_EVERY
+          ? "store"
+          : "skip";
+  context.toolUpdatesSkipped.set(key, persistence === "skip" ? skipped + 1 : 0);
+  return persistence;
 }
 
 export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
@@ -4930,7 +4937,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           context.tools.set(key, merged);
           if (
             projectedStatus === undefined &&
-            !shouldPersistToolUpdate(context, key, previous, merged, merged.status)
+            toolUpdatePersistence(context, key, previous, merged, merged.status) === "skip"
           )
             return;
           const mcpIdentity = extractMcpToolCallIdentity(merged, {
@@ -6751,19 +6758,23 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               return;
             }
           }
-          if (
-            stoppedStatus === undefined &&
-            !shouldPersistToolUpdate(
-              context,
-              toolCall.toolCallId,
-              previous,
-              toolCall,
-              merged.status,
-            )
-          ) {
+          const persistence =
+            stoppedStatus === undefined
+              ? toolUpdatePersistence(
+                  context,
+                  toolCall.toolCallId,
+                  previous,
+                  toolCall,
+                  merged.status,
+                )
+              : "store";
+          if (persistence === "skip") {
             yield* rearmDeferredFinalize(context);
             return;
           }
+          // New output of a running command goes out live; storing it would grow with every chunk.
+          const liveCommand =
+            persistence === "output" ? context.liveCommands.get(toolCall.toolCallId) : undefined;
           const status =
             stoppedStatus ??
             (flavor.isCancelledToolCall === undefined
@@ -6787,7 +6798,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           context.toolStartedAt.set(toolCall.toolCallId, startedAt);
           const completedAt = completedAtForStatus(status, now);
           const title = toolCall.title ?? null;
-          yield* emitProviderEvent({
+          const emitNode = emitProviderEvent({
             type: "node.updated",
             driver,
             node: {
@@ -6808,6 +6819,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               completedAt,
             },
           });
+          if (liveCommand === undefined) yield* emitNode;
 
           const base = {
             id: turnItemId,
@@ -7042,6 +7054,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               input,
               ...(output === undefined ? {} : { output }),
             };
+            context.liveCommands.delete(toolCall.toolCallId);
+            if (liveCommand !== undefined) yield* emitNode;
             yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem });
             yield* rearmDeferredFinalize(context);
             return;
@@ -7067,6 +7081,30 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               inputVariant,
             });
           }
+          if (turnItem.type === "command_execution" && turnItem.status === "running") {
+            const output = turnItem.output ?? "";
+            const sent = context.liveCommands.get(toolCall.toolCallId)?.sent ?? "";
+            if (output !== sent) {
+              // ACP updates replace the content, so an agent may also rewrite what it sent.
+              const appended = output.startsWith(sent);
+              yield* emitProviderEvent({
+                type: "command_output.delta",
+                driver,
+                threadId: turnItem.threadId,
+                itemId: turnItem.id,
+                chunk: appended ? output.slice(sent.length) : output,
+                ...(appended ? {} : { replace: true }),
+              });
+            }
+            context.liveCommands.set(toolCall.toolCallId, { input: turnItem.input, sent: output });
+            if (liveCommand?.input === turnItem.input) {
+              yield* rearmDeferredFinalize(context);
+              return;
+            }
+          } else {
+            context.liveCommands.delete(toolCall.toolCallId);
+          }
+          if (liveCommand !== undefined) yield* emitNode;
           yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem });
           if (
             projectedStatus === undefined &&
@@ -12426,6 +12464,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               attemptedInputRecoveryKeys: new Set(),
               stoppedToolCallIds: new Set(),
               toolUpdatesSkipped: new Map(),
+              liveCommands: new Map(),
               toolStartedAt: new Map(),
               subagents: new Map(),
               subagentsBySessionId: new Map(),

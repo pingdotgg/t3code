@@ -197,6 +197,8 @@ export const ProviderAdapterV2Event = Schema.Union([
     threadId: ThreadId,
     itemId: TurnItemId,
     chunk: Schema.String,
+    /** The chunk is the whole output so far, replacing what earlier deltas built. */
+    replace: Schema.optionalKey(Schema.Boolean),
   }),
   /** Unpersisted predicted next prompt; arrives after the run's root terminal. */
   Schema.Struct({

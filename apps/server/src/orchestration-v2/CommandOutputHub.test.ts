@@ -177,6 +177,30 @@ const takeFrame = (frames: Queue.Queue<OrchestrationV2CommandOutputFrame | "ende
 const layer = it.layer(layerTest);
 
 layer("CommandOutputHub", (it) => {
+  it.effect("a replacing chunk starts the tail over for open and late subscribers", () =>
+    Effect.gen(function* () {
+      const hub = yield* CommandOutputHub.CommandOutputHub;
+      const threadId = yield* seedThread;
+      yield* writeCommandItem(threadId, { status: "running" });
+      yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "first draft\n" });
+
+      const frames = yield* subscribeFrames(threadId);
+      let client = applyFrame(EMPTY_TERMINAL_OUTPUT, yield* takeFrame(frames));
+      assert.equal(client.text, "first draft\n");
+
+      yield* TestClock.adjust("1 second");
+      yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "redrawn\n", replace: true });
+      const replaced = yield* takeFrame(frames);
+      assert.equal(replaced.kind, "replace");
+      assert.isTrue(replaced.running);
+      client = applyFrame(client, replaced);
+      assert.equal(client.text, "redrawn\n");
+
+      const late = yield* takeFrame(yield* subscribeFrames(threadId));
+      assert.equal(applyFrame(EMPTY_TERMINAL_OUTPUT, late).text, "redrawn\n");
+    }),
+  );
+
   it.effect(
     "a late subscriber gets the running tail, then live appends, then the final output",
     () =>
