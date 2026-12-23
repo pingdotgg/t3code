@@ -190,7 +190,9 @@ const fromRemote = (cause: OrchestratorMcpFailure) =>
       ? "Update T3 Code on the other machine before moving a No project thread."
       : refusesArgument(cause, "subagentBranches")
         ? "Update T3 Code on the other machine before moving a thread with subagent branches."
-        : cause.message,
+        : refusesArgument(cause, "sideChats")
+          ? "Update T3 Code on the other machine before moving a thread with side chats."
+          : cause.message,
     cause,
   });
 
@@ -943,30 +945,21 @@ const make = Effect.gen(function* () {
             scratch === undefined ? args : { ...args, scratch },
           ),
         );
-      // An older machine there knows neither argument: the thread still moves, without them.
-      const optional = {
-        ...(thread.group ? { group: thread.group } : {}),
-        ...(sideChats.length === 0 ? {} : { sideChats }),
-      };
-      const sendImport = importWith({ ...importArgs, ...optional }).pipe(
-        Effect.catchIf(
-          (error) =>
-            (optional.group !== undefined && refusesArgument(error, "group")) ||
-            (optional.sideChats !== undefined && refusesArgument(error, "sideChats")),
-          (error) =>
-            refusesArgument(error, "subagentBranches")
-              ? Effect.fail(error)
-              : importWith({
-                  ...importArgs,
-                  ...(optional.group === undefined || refusesArgument(error, "group")
-                    ? {}
-                    : { group: optional.group }),
-                  ...(optional.sideChats === undefined || refusesArgument(error, "sideChats")
-                    ? {}
-                    : { sideChats: optional.sideChats }),
-                }),
-        ),
-      );
+      // An older machine there moves the thread without its group, but never without its
+      // side chats: that refusal ends the move and leaves the thread here.
+      const moving = sideChats.length === 0 ? importArgs : { ...importArgs, sideChats };
+      const group = thread.group;
+      const sendImport = group
+        ? importWith({ ...moving, group }).pipe(
+            Effect.catchIf(
+              (error) =>
+                refusesArgument(error, "group") &&
+                !refusesArgument(error, "subagentBranches") &&
+                !refusesArgument(error, "sideChats"),
+              () => importWith(moving),
+            ),
+          )
+        : importWith(moving);
       // Older importers treated a failed shell lookup as absence. Their workspace
       // refusals need an independent read of this exact move before releasing the source.
       const importThere = sendImport.pipe(

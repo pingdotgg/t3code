@@ -302,6 +302,8 @@ const makeLaptop = (
   taskFolder?: TaskFolder,
   // Runs after each settle reads a thread's turns, before it acts on them.
   afterSettleReadsTurns?: Effect.Effect<void>,
+  // The other machine runs a version that does not know these import arguments.
+  unknownImportArguments: ReadonlyArray<string> = [],
 ) =>
   Effect.gen(function* () {
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
@@ -320,39 +322,67 @@ const makeLaptop = (
       Layer.provideMerge(NodeServices.layer),
       Layer.build,
     );
+    const refusedByOlderPeer = (input: object) => {
+      const unknown = unknownImportArguments.filter((name) => name in input);
+      return unknown.length === 0
+        ? Effect.void
+        : Effect.fail(
+            new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: `Invalid parameters for tool 't3_thread_import': Unknown argument${
+                unknown.length === 1 ? "" : "s"
+              } ${unknown.map((name) => `"${name}"`).join(", ")}. Accepted arguments: "source".`,
+            }),
+          );
+    };
     const forwarding =
-      lostImportReplies === undefined
-        ? PeerForwarding.layer
-        : Layer.effect(
+      unknownImportArguments.length > 0
+        ? Layer.effect(
             PeerForwarding.PeerForwarding,
             Effect.gen(function* () {
               const peer = yield* PeerForwarding.PeerForwarding;
               return PeerForwarding.PeerForwarding.of({
                 ...peer,
                 call: (scope, tool, environmentId, input) =>
-                  peer.call(scope, tool, environmentId, input).pipe(
-                    Effect.tap(() =>
-                      tool.name === "t3_thread_import"
-                        ? Ref.getAndUpdate(lostImportReplies, (count) =>
-                            Math.max(0, count - 1),
-                          ).pipe(
-                            Effect.flatMap((count) =>
-                              count > 0
-                                ? Effect.fail(
-                                    new OrchestratorMcpFailure({
-                                      code: "orchestration_error",
-                                      message: "The linked environment stopped answering.",
-                                    }),
-                                  )
-                                : Effect.void,
-                            ),
-                          )
-                        : Effect.void,
-                    ),
-                  ),
+                  (tool.name === "t3_thread_import"
+                    ? refusedByOlderPeer(input as object)
+                    : Effect.void
+                  ).pipe(Effect.andThen(peer.call(scope, tool, environmentId, input))),
               });
             }),
-          ).pipe(Layer.provide(PeerForwarding.layer));
+          ).pipe(Layer.provide(PeerForwarding.layer))
+        : lostImportReplies === undefined
+          ? PeerForwarding.layer
+          : Layer.effect(
+              PeerForwarding.PeerForwarding,
+              Effect.gen(function* () {
+                const peer = yield* PeerForwarding.PeerForwarding;
+                return PeerForwarding.PeerForwarding.of({
+                  ...peer,
+                  call: (scope, tool, environmentId, input) =>
+                    peer.call(scope, tool, environmentId, input).pipe(
+                      Effect.tap(() =>
+                        tool.name === "t3_thread_import"
+                          ? Ref.getAndUpdate(lostImportReplies, (count) =>
+                              Math.max(0, count - 1),
+                            ).pipe(
+                              Effect.flatMap((count) =>
+                                count > 0
+                                  ? Effect.fail(
+                                      new OrchestratorMcpFailure({
+                                        code: "orchestration_error",
+                                        message: "The linked environment stopped answering.",
+                                      }),
+                                    )
+                                  : Effect.void,
+                              ),
+                            )
+                          : Effect.void,
+                      ),
+                    ),
+                });
+              }),
+            ).pipe(Layer.provide(PeerForwarding.layer));
     const handoffGit =
       pauseFirstPack === undefined
         ? HandoffGit.layer
@@ -938,6 +968,52 @@ it.live("a moved side chat keeps its own mode and still knows its parent", () =>
         targetThreadId: moved.threadId,
         sourcePoint: { type: "latest_stable" },
       });
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a machine that cannot take side chats refuses the move instead of dropping them", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(
+        laptopRepo,
+        turns,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        ["group", "sideChats"],
+      );
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      yield* a.orchestrator.dispatch({
+        type: "thread.fork",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:side-chat:fork"),
+        sourceThreadId: threadId,
+        targetThreadId: ThreadId.make("thread:laptop-side-chat"),
+        sourcePoint: { type: "latest_stable" },
+        title: "Side question",
+        sideChat: true,
+      });
+
+      const failed = yield* a.handoff
+        .start({ threadId, environmentId: box.environmentId })
+        .pipe(Effect.flip);
+      expect(failed.message).toBe(
+        "Update T3 Code on the other machine before moving a thread with side chats.",
+      );
+      const here = yield* a.orchestrator.getThreadProjection(threadId);
+      expect(here.thread.handoff).toMatchObject({ state: "failed" });
+      // Nothing arrived there, not even the thread on its own.
+      expect((yield* b.orchestrator.getShellSnapshot()).threads).toEqual([]);
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
