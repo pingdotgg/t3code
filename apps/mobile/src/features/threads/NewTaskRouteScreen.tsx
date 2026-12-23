@@ -35,6 +35,7 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { useProjects, useServerConfigs, useThreadShells } from "../../state/entities";
+import { readNewThreadProject } from "../../state/new-thread-project";
 import { projectEnvironment } from "../../state/projects";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -365,7 +366,7 @@ function NewTaskChooserScreen({ route }: StaticScreenProps<NewTaskRouteParams | 
 
   function chooseProject(project: EnvironmentProject): void {
     cancelPendingScratch();
-    void selectProject(project);
+    void selectProject(environmentId === null ? readNewThreadProject(project) : project);
   }
 
   async function startScratch(): Promise<void> {
@@ -435,7 +436,7 @@ function NewTaskChooserScreen({ route }: StaticScreenProps<NewTaskRouteParams | 
         onSearchTextChange={setSearchText}
       />
 
-      <ScreenContent>
+      <ScreenContent avoidsKeyboard>
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
           showsVerticalScrollIndicator={false}

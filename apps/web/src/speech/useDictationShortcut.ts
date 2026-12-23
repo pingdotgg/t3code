@@ -101,13 +101,15 @@ function inOtherShortcutTarget(targets: ShortcutTargets, id: symbol, event: Even
 }
 
 // An open drawer, menu or find bar that does not host this editor dismisses on Escape first.
-// Find bars only take Escape from their own chat pane and focus context, as useChatShortcuts
-// does, and the stash drawer only from the targets it handles.
+// Every find bar takes Escape from inside it; the thread find bar also takes it from its own
+// chat pane and focus context, as useChatShortcuts does, and the stash drawer only from the
+// targets it handles.
 function openLayerOutside(
   target: Element,
   own: HTMLElement | null | undefined,
   modelPickerOpen: boolean,
 ) {
+  if (target.closest('[role="search"]')) return true;
   const doc = target.ownerDocument;
   const pane = target.closest("[data-side-chat-pane]");
   const findTakesEscape = threadFindTakesEscape({
@@ -195,6 +197,13 @@ export function useDictationShortcut(input: ShortcutInput) {
     targetsByWindow.set(view, targets);
     targets.set(id.current, () => current.current);
 
+    let composingIn: EventTarget | null = null;
+    const onCompositionStart = (event: CompositionEvent) => {
+      composingIn = event.target;
+    };
+    const onCompositionEnd = () => {
+      composingIn = null;
+    };
     const onKeyDown = (event: KeyboardEvent) => {
       if (!ownsShortcut(targets, id.current, view)) return;
       if (event.isComposing || event.keyCode === 229) return;
@@ -216,8 +225,10 @@ export function useDictationShortcut(input: ShortcutInput) {
             ? speech
             : backgroundVoiceInput();
         if (!recording) return;
-        event.preventDefault();
         event.stopImmediatePropagation();
+        // Some browsers drop isComposing on an Escape the input method still owns.
+        if (event.target === composingIn) return;
+        event.preventDefault();
         recording.cancel();
         cancelHold();
         return;
@@ -268,10 +279,14 @@ export function useDictationShortcut(input: ShortcutInput) {
       keyup: relay,
       blur: releaseHoldOnBlur,
     });
+    view.addEventListener("compositionstart", onCompositionStart, true);
+    view.addEventListener("compositionend", onCompositionEnd, true);
     view.addEventListener("keydown", onKeyDown, true);
     return () => {
       targets.delete(id.current);
       unsubscribe?.();
+      view.removeEventListener("compositionstart", onCompositionStart, true);
+      view.removeEventListener("compositionend", onCompositionEnd, true);
       view.removeEventListener("keydown", onKeyDown, true);
     };
   }, [mode, subscribeKeys, view]);
