@@ -151,7 +151,6 @@ jobs:
             /apps/marketing/package.json
             !/apps/docs/*
             /apps/docs/package.json
-            !/assets/dev/
             !/assets/nightly/
             !/docs/*
             /docs/README.md
