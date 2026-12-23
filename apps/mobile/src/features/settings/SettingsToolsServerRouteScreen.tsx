@@ -64,10 +64,9 @@ export function SettingsToolsServerRouteScreen({
   const insets = useSafeAreaInsets();
   const tools = useTools();
   const row = tools.rows.find((entry) => entry.key === route.params.serverKey);
-  // Keeps the page drawn while it slides away after Remove.
-  const [last, setLast] = useState(row);
-  if (row !== undefined && row !== last) setLast(row);
-  const shown = row ?? last;
+  // Keeps the title while the page slides away after Remove.
+  const [name, setName] = useState(row?.name);
+  if (row !== undefined && row.name !== name) setName(row.name);
   const [form, setForm] = useState<McpServerForm | null>(null);
   const openServer = (serverKey: string) => {
     if (serverKey !== route.params.serverKey) {
@@ -76,7 +75,7 @@ export function SettingsToolsServerRouteScreen({
   };
   const signIn = useAddedServerSignIn(tools.rows, openServer);
   return (
-    <SettingsScreen title={shown?.name ?? gt`MCP server`}>
+    <SettingsScreen title={name ?? gt`MCP server`}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}

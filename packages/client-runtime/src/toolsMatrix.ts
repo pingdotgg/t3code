@@ -31,7 +31,6 @@ import {
   type MatrixRow,
   type MatrixState,
   matrixState,
-  needsAttention,
   type RefusedWrite,
   sortMatrixRows,
   writeToEnvironments,
@@ -1133,7 +1132,9 @@ export function toolFormTargets(
 ) {
   const eligible = toolFormEnvironments(mode, environments).filter(
     ({ environmentId }) =>
-      !saved.has(environmentId) && (mode.kind !== "edit" || opened.includes(environmentId)),
+      !saved.has(environmentId) &&
+      !saving.has(environmentId) &&
+      (mode.kind !== "edit" || opened.includes(environmentId)),
   );
   return {
     listed: environments.filter(
@@ -1307,5 +1308,3 @@ export const toolsLoading = (environments: ReadonlyArray<ToolsEnvironment>) =>
         (gateway.data === null && gateway.failure === null) ||
         (canManage && agents.data === null && agents.failure === null)),
   );
-
-export const rowNeedsAttention = (row: ToolRow) => [...row.states.values()].some(needsAttention);
