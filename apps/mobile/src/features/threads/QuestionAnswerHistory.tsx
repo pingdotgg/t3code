@@ -1,7 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { UserInputAttachments } from "@t3tools/contracts/providerPolicy";
 import { Image } from "expo-image";
-import { Image as RNImage, Pressable, useWindowDimensions, View } from "react-native";
+import { Image as RNImage, Platform, Pressable, useWindowDimensions, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import type {
   getQuestionAnswerHistory,
@@ -11,7 +11,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { assetImageSource } from "../../lib/assetImageSource";
 import { contextChipIcon, contextChipPresentation } from "../../lib/composerChipPresentation";
 import { contextChipIconSource } from "../../lib/contextChipIconSource";
-import { useContextChipColor } from "../../native/useEnrichedLinkVariants";
+import { useContextChipTextStyle } from "../../native/useEnrichedLinkVariants";
 import { useAssetUrl } from "../../state/assets";
 import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
 
@@ -23,18 +23,18 @@ const SECRET_CHIP_ICON = contextChipIconSource(
 function SavedSecretChip(props: { name: string }) {
   const { fontScale } = useWindowDimensions();
   const iconSize = useScaledTextRole("footnote").fontSize * fontScale;
-  const color = useContextChipColor("secret");
+  const textStyle = useContextChipTextStyle("secret");
   return (
-    <Text className="font-t3-medium" style={{ color }}>
+    <Text style={textStyle}>
       <RNImage
         accessible={false}
         source={SECRET_CHIP_ICON}
         style={{
           width: iconSize,
           height: iconSize,
-          tintColor: color,
-          // Inline images stand on the baseline; this centers them on the capitals.
-          transform: [{ translateY: iconSize * 0.15 }],
+          tintColor: textStyle.color,
+          // Android stands inline images on the baseline; iOS already centers them on the capitals.
+          transform: Platform.OS === "android" ? [{ translateY: iconSize * 0.15 }] : undefined,
         }}
       />
       {`\u00a0${props.name}`}

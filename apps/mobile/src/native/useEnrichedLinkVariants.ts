@@ -120,14 +120,15 @@ function presentation(
     : undefined;
 }
 
-/** A context chip's color on the thread canvas, for chips drawn outside markdown. */
-export function useContextChipColor(kind: string) {
+/** The text style a context chip has in a message, for chips drawn outside markdown. */
+export function useContextChipTextStyle(kind: string) {
   const theme = useUniwindTheme();
-  return contextChipAccent(
-    contextChipPresentation(kind).accent,
-    theme,
-    theme["--color-foreground"],
-  );
+  const { fontFamilies } = useAppearancePreferences();
+  const { accent } = contextChipPresentation(kind);
+  return {
+    color: contextChipAccent(accent, theme, theme["--color-foreground"]),
+    fontFamily: fontFamilies.medium,
+  };
 }
 
 export function useEnrichedLinkVariants(
