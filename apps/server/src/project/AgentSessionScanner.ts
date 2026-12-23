@@ -95,7 +95,7 @@ const MAX_METADATA_RECORDS_PER_SOURCE = 100_000;
 const MAX_METADATA_RECORDS_PER_TRANSCRIPT = 1_000;
 const RECENT_THREAD_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 // Screenshot-heavy transcripts can pass 8 GiB; select fields while streaming to avoid allocating payloads.
-// The byte limits below bound read time, not memory, which MAX_IMPORT_HISTORY_BYTES bounds.
+// The transcript and import byte limits bound read time; the history and record limits bound memory.
 const MAX_IMPORTED_TRANSCRIPT_BYTES = 32 * 1024 * 1024 * 1024;
 const MAX_IMPORTED_MESSAGES = 200;
 const MAX_IMPORT_HISTORY_BYTES = 32 * 1024 * 1024;
@@ -1597,7 +1597,7 @@ export const make = Effect.gen(function* () {
     filePath: string,
     expected: ReturnType<typeof transcriptIdentity>,
     source: AgentSessionSource,
-    decompressionBudget: { bytesRemaining: number },
+    readBudget: { bytesRemaining: number },
     prefix?: { readonly endByteOffset: number; readonly historyBytes: number },
   ) {
     const compressed = isCompressedTranscript(filePath);
@@ -1605,7 +1605,7 @@ export const make = Effect.gen(function* () {
     const readBytes =
       prefix?.endByteOffset ??
       (compressed
-        ? Math.min(MAX_IMPORTED_TRANSCRIPT_BYTES, decompressionBudget.bytesRemaining)
+        ? Math.min(MAX_IMPORTED_TRANSCRIPT_BYTES, readBudget.bytesRemaining)
         : expected.size);
     if ((!compressed && readBytes > expected.size) || readBytes > MAX_IMPORTED_TRANSCRIPT_BYTES) {
       return null;
@@ -1690,7 +1690,7 @@ export const make = Effect.gen(function* () {
               }
 
               bytesRead += next.value.byteLength;
-              if (compressed) decompressionBudget.bytesRemaining -= next.value.byteLength;
+              readBudget.bytesRemaining -= next.value.byteLength;
               const withinBudget = yield* Effect.try({
                 try: () => {
                   let start = 0;
@@ -2529,7 +2529,7 @@ export const make = Effect.gen(function* () {
     );
     const importedSessions = new Set<string>();
     const codexThreadNamesByHome = new Map<string, ReadonlyMap<string, string>>();
-    let bytesRemaining = MAX_IMPORT_BYTES;
+    const importBudget = { bytesRemaining: MAX_IMPORT_BYTES };
     const decompressionBudget = { bytesRemaining: MAX_IMPORT_BYTES };
     let transcriptsRemaining = MAX_IMPORT_TRANSCRIPTS;
     const codexRolloutPaths = new Map<ProviderInstanceId, ReadonlyMap<string, string>>();
@@ -2588,21 +2588,16 @@ export const make = Effect.gen(function* () {
           ? undefined
           : yield* codexRolloutPath(providerInstanceId, homePath, base.thread_id);
         if (filePath === undefined) return null;
-        const compressed = isCompressedTranscript(filePath);
-        if (
-          base.end_byte_offset > (compressed ? decompressionBudget.bytesRemaining : bytesRemaining)
-        ) {
-          return "limit";
-        }
+        const readBudget = isCompressedTranscript(filePath) ? decompressionBudget : importBudget;
+        if (base.end_byte_offset > readBudget.bytesRemaining) return "limit";
         visited.add(base.thread_id);
         const stats = yield* statOption(filePath);
         if (Option.isNone(stats) || stats.value.type !== "File") return null;
-        if (!compressed) bytesRemaining -= base.end_byte_offset;
         const inherited = yield* readTranscript(
           filePath,
           transcriptIdentity(filePath, stats.value),
           "codex",
-          decompressionBudget,
+          readBudget,
           { endByteOffset: base.end_byte_offset, historyBytes },
         );
         if (inherited === null || inherited === "limit") return inherited;
@@ -2627,7 +2622,10 @@ export const make = Effect.gen(function* () {
           const completed = completedByFile.get(
             `${candidate.providerInstanceId}\0${transcript.filePath}`,
           );
-          if (completed === undefined && (transcriptsRemaining === 0 || bytesRemaining === 0)) {
+          if (
+            completed === undefined &&
+            (transcriptsRemaining === 0 || importBudget.bytesRemaining === 0)
+          ) {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped", reason: "limit" });
           }
           const stats = yield* statOption(transcript.filePath);
@@ -2648,21 +2646,21 @@ export const make = Effect.gen(function* () {
               source: completedSource,
             });
           }
+          const compressed = isCompressedTranscript(transcript.filePath);
           if (
             transcriptsRemaining === 0 ||
             identity.size > MAX_IMPORTED_TRANSCRIPT_BYTES ||
-            identity.size > bytesRemaining ||
-            (isCompressedTranscript(transcript.filePath) &&
-              decompressionBudget.bytesRemaining === 0)
+            identity.size > importBudget.bytesRemaining ||
+            (compressed && decompressionBudget.bytesRemaining === 0)
           ) {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped", reason: "limit" });
           }
-          bytesRemaining -= identity.size;
+          if (compressed) importBudget.bytesRemaining -= identity.size;
           const snapshot = yield* readTranscript(
             transcript.filePath,
             identity,
             candidate.source,
-            decompressionBudget,
+            compressed ? decompressionBudget : importBudget,
           );
           if (snapshot === "limit") {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped", reason: "limit" });
@@ -2702,9 +2700,7 @@ export const make = Effect.gen(function* () {
               providerInstanceId: candidate.providerInstanceId,
               fallbackSessionId: path.basename(
                 transcript.filePath,
-                isCompressedTranscript(transcript.filePath)
-                  ? COMPRESSED_TRANSCRIPT_SUFFIX
-                  : ".jsonl",
+                compressed ? COMPRESSED_TRANSCRIPT_SUFFIX : ".jsonl",
               ),
               lastActiveAtMs: transcript.mtimeMs,
             },
