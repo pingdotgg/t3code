@@ -72,6 +72,20 @@ describe("applyUsageLimitsUpdate", () => {
       windows: [{ ...session, usedPercent: 55 }, weekly],
     });
   });
+
+  it("shows streamed windows after a failed probe once an update carries them all", () => {
+    const failed = { checkedAt, windows: [], unavailable: { reason: "probeFailed" as const } };
+    const update = { windows: [session, weekly] };
+    const sparse = applyUsageLimitsUpdate({ previous: failed, checkedAt, update });
+    expect(sparse?.unavailable).toEqual(failed.unavailable);
+    expect(
+      applyUsageLimitsUpdate({
+        previous: sparse,
+        checkedAt,
+        update: { ...update, clearsProbeFailure: true },
+      }),
+    ).toEqual(published);
+  });
 });
 
 describe("resolveUsageLimitsAfterProbe", () => {

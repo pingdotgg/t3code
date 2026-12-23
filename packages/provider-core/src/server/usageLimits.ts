@@ -1,5 +1,4 @@
 import type {
-  ProviderUsageLimitsUpdate,
   ServerProvider,
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
@@ -7,6 +6,8 @@ import type {
 import { planUsageWindows } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+
+import type { ProviderUsageLimitsReport } from "./snapshot.ts";
 
 const WINDOW_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
   session: 0,
@@ -96,7 +97,7 @@ export function usageReports(provider: ServerProvider): UsageReport[] {
 
 export function applyUsageLimitsUpdate(input: {
   readonly previous: ServerProviderUsageLimits | undefined;
-  readonly update: ProviderUsageLimitsUpdate;
+  readonly update: Pick<ProviderUsageLimitsReport, "windows" | "clearsProbeFailure">;
   readonly checkedAt: string;
 }): ServerProviderUsageLimits | undefined {
   const { previous, update } = input;
@@ -124,11 +125,14 @@ export function applyUsageLimitsUpdate(input: {
       changed = true;
     }
   }
-  if (!changed && previous !== undefined) {
+  const unavailable = update.clearsProbeFailure
+    ? undefined
+    : previous === undefined
+      ? { reason: "probeFailed" as const }
+      : previous.unavailable;
+  if (!changed && previous !== undefined && unavailable === previous.unavailable) {
     return previous;
   }
-  const unavailable =
-    previous === undefined ? { reason: "probeFailed" as const } : previous.unavailable;
   const limits = makeUsageLimits({ checkedAt: input.checkedAt, windows: merged.values() });
   const probe = previous && probes.get(previous.windows);
   probes.set(limits.windows, probe === undefined ? (previous ?? null) : probe);

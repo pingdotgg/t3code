@@ -1,9 +1,6 @@
 import type { SDKControlGetUsageResponse, SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk";
-import type {
-  ProviderUsageLimitsUpdate,
-  ServerProviderUsageLimits,
-  ServerProviderUsageWindow,
-} from "@t3tools/contracts";
+import type { ServerProviderUsageLimits, ServerProviderUsageWindow } from "@t3tools/contracts";
+import type { ProviderUsageLimitsReport } from "@t3tools/provider-core/server/snapshot";
 import { claudeScopedWindowId } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -38,6 +35,11 @@ const SpendMoney = Schema.Struct({
 });
 const decodeSpendBudget = Schema.decodeUnknownOption(
   Schema.Struct({ enabled: Schema.Boolean, used: SpendMoney, limit: SpendMoney }),
+);
+
+// Below its warning threshold the CLI streams readings only in `unifiedWindows`, which the SDK does not type.
+const decodeUnifiedWindow = Schema.decodeUnknownOption(
+  Schema.Struct({ utilization: Schema.Finite, resetsAt: Schema.optional(Schema.Number) }),
 );
 
 export interface ClaudeScopedLimitNames {
@@ -149,36 +151,55 @@ function makeWindow(
 }
 
 /** Stream utilization is 0-1. Drop unnamed overage buckets until probed to avoid unreconcilable rows. */
+function streamedWindow(
+  type: string,
+  utilization: number,
+  resetsAtSeconds: number | undefined,
+  names: ClaudeScopedLimitNames,
+): ServerProviderUsageWindow | undefined {
+  const usedPercent = utilization * 100;
+  const resetsAt = isoFromEpochSeconds(resetsAtSeconds);
+  if (type in WINDOWS) return makeWindow(type, usedPercent, resetsAt);
+  return type === OVERAGE_INCLUDED_EVENT_TYPE && names.overageIncluded
+    ? scopedWindow(names.overageIncluded, usedPercent, resetsAt)
+    : undefined;
+}
+
 export function claudeRateLimitEventToUpdate(
   info: SDKRateLimitInfo,
   names: ClaudeScopedLimitNames,
-): ProviderUsageLimitsUpdate | undefined {
-  const type: string | undefined = info.rateLimitType;
-  if (!type || typeof info.utilization !== "number") {
-    return undefined;
+): Pick<ProviderUsageLimitsReport, "windows" | "clearsProbeFailure"> | undefined {
+  const windows = new Map<string, ServerProviderUsageWindow>();
+  const unified = (info as { readonly unifiedWindows?: Record<string, unknown> }).unifiedWindows;
+  for (const type of [...Object.keys(WINDOWS), OVERAGE_INCLUDED_EVENT_TYPE]) {
+    const reading = Option.getOrUndefined(decodeUnifiedWindow(unified?.[type]));
+    const window = reading && streamedWindow(type, reading.utilization, reading.resetsAt, names);
+    if (window) windows.set(window.id, window);
   }
-  const usedPercent = info.utilization * 100;
-  const resetsAt = isoFromEpochSeconds(info.resetsAt);
-  if (type in WINDOWS) {
-    return { windows: [makeWindow(type, usedPercent, resetsAt)] };
+  const clearsProbeFailure = windows.size > 0;
+  // The event's own reading describes this response, so it wins over the shared snapshot.
+  if (info.rateLimitType && typeof info.utilization === "number") {
+    const window = streamedWindow(info.rateLimitType, info.utilization, info.resetsAt, names);
+    if (window) windows.set(window.id, window);
   }
-  if (type === OVERAGE_INCLUDED_EVENT_TYPE && names.overageIncluded) {
-    return { windows: [scopedWindow(names.overageIncluded, usedPercent, resetsAt)] };
-  }
-  return undefined;
+  if (windows.size === 0) return undefined;
+  return { windows: [...windows.values()], ...(clearsProbeFailure ? { clearsProbeFailure } : {}) };
 }
 
 /** get_usage percentages are already 0-100. */
 export function claudeUsageResponseToLimits(input: {
-  readonly response: Pick<SDKControlGetUsageResponse, "rate_limits_available" | "rate_limits">;
+  readonly response: Pick<SDKControlGetUsageResponse, "rate_limits_available" | "rate_limits"> &
+    Partial<Pick<SDKControlGetUsageResponse, "subscription_type">>;
   readonly checkedAt: string;
 }): { readonly limits: ServerProviderUsageLimits; readonly names: ClaudeScopedLimitNames } {
   const { response, checkedAt } = input;
   if (!response.rate_limits_available || !response.rate_limits) {
+    // A subscription login whose token lacks `user:profile` also answers rate_limits_available: false.
+    const hasPlanLimits = response.rate_limits_available || Boolean(response.subscription_type);
     return {
       limits: makeUnavailableUsageLimits({
         checkedAt,
-        reason: response.rate_limits_available ? "probeFailed" : "unsupported",
+        reason: hasPlanLimits ? "probeFailed" : "unsupported",
       }),
       names: { overageIncluded: undefined },
     };
