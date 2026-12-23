@@ -392,46 +392,55 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         current.input.logicalProjectEnvironments.find(
           (candidate) => candidate.environmentId === balancedTo,
         )?.projectId;
-      // With no machine to pick, the draft starts where it is, as it does without Auto.
-      const projectRef =
+      const here = scopeProjectRef(originalDraft.environmentId, originalDraft.projectId);
+      // With no machine to pick, or one that drops out before the draft is there, the thread
+      // starts where the draft is, as it does without Auto.
+      const destinations =
         balancedTo !== null && balancedProjectId != null
-          ? scopeProjectRef(balancedTo, balancedProjectId)
-          : scopeProjectRef(originalDraft.environmentId, originalDraft.projectId);
-      const moved = changesProject(originalDraft, projectRef);
-      const workspace = moved ? await readDestinationWorkspace(originalDraft, projectRef) : {};
-      const isWorktree = (workspace.envMode ?? originalDraft.envMode) === "worktree";
-      const branch =
-        isWorktree && (moved || originalDraft.branch === null)
-          ? await readWorktreeBase(projectRef, originalDraft.branch)
-          : moved
-            ? null
-            : originalDraft.branch;
-      const latest = readCurrentRouting();
-      // A project cloned just now may not be listed yet; the clone itself resolved it.
-      if (
-        !latest ||
-        (moved &&
+          ? [scopeProjectRef(balancedTo, balancedProjectId), here]
+          : [here];
+      for (const projectRef of destinations) {
+        const moved = changesProject(originalDraft, projectRef);
+        const workspace = moved ? await readDestinationWorkspace(originalDraft, projectRef) : {};
+        const isWorktree = (workspace.envMode ?? originalDraft.envMode) === "worktree";
+        const branch =
+          isWorktree && (moved || originalDraft.branch === null)
+            ? await readWorktreeBase(projectRef, originalDraft.branch)
+            : moved
+              ? null
+              : originalDraft.branch;
+        const latest = readCurrentRouting();
+        if (!latest) return false;
+        // A project cloned just now may not be listed yet; the clone itself resolved it.
+        if (
+          moved &&
           cloned === undefined &&
-          !latest.input.logicalProjectEnvironments.some(
-            (candidate) =>
-              candidate.environmentId === projectRef.environmentId &&
-              candidate.projectId === projectRef.projectId,
-          ))
-      )
-        return false;
+          !(
+            latest.loadBalancingCandidates.includes(projectRef.environmentId) &&
+            latest.input.logicalProjectEnvironments.some(
+              (candidate) =>
+                candidate.environmentId === projectRef.environmentId &&
+                candidate.projectId === projectRef.projectId,
+            )
+          )
+        )
+          continue;
 
-      carryFanoutSelections(originalDraft, projectRef.environmentId);
-      // The send must read the target project's composer and provider context after retargeting.
-      flushSync(() =>
-        setDraftThreadContext(draftId, {
-          projectRef,
-          environmentSelection: "auto",
-          loadBalancedEnvironmentId: projectRef.environmentId,
-          ...workspace,
-          branch,
-        }),
-      );
-      return true;
+        carryFanoutSelections(originalDraft, projectRef.environmentId);
+        // The send must read the target project's composer and provider context after retargeting.
+        flushSync(() =>
+          setDraftThreadContext(draftId, {
+            projectRef,
+            environmentSelection: "auto",
+            loadBalancedEnvironmentId: projectRef.environmentId,
+            ...workspace,
+            // The picker may have filled an empty base meanwhile.
+            branch: moved ? branch : (getDraftSession(draftId)?.branch ?? branch),
+          }),
+        );
+        return true;
+      }
+      return false;
     });
   };
   const environmentChangeScope = `${draftId ?? ""}:${activeProjectKey ?? ""}`;

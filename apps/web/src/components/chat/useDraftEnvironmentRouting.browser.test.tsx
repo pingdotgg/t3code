@@ -563,6 +563,25 @@ it("still sends a fresh draft whose base arrives while Auto chooses", async () =
   });
   await screen.getByRole("button", { name: "Send" }).click();
   await expect.poll(() => prepared.mock.calls).toEqual([[true]]);
+  expect(store.getDraftSession(draftId)?.branch).toBe("main");
+});
+
+it("still sends when the picked machine drops out while its branches are read", async () => {
+  const { a, b, draftId, input, store } = fanoutSetup();
+  store.setDraftThreadContext(draftId, {
+    environmentSelection: "auto",
+    loadBalancedEnvironmentId: a,
+    workspaceExplicit: true,
+  });
+  const auto = { ...input, draftThread: store.getDraftSession(draftId) };
+  const prepared = vi.fn<NonNullable<HarnessProps["onPrepared"]>>();
+  await using screen = await render(<Harness input={auto} onPrepared={prepared} />);
+  resources.beforeRefs.mockImplementation(() =>
+    screen.rerender(<Harness input={withOfflineMachine(auto, b)} onPrepared={prepared} />),
+  );
+  await screen.getByRole("button", { name: "Send" }).click();
+  await expect.poll(() => prepared.mock.calls).toEqual([[true]]);
+  expect(store.getDraftSession(draftId)).toMatchObject({ environmentId: a, branch: "main" });
 });
 
 it("sends work that needs a Mac to a Mac", async () => {
