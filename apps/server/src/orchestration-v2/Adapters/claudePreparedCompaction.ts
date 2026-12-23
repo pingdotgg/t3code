@@ -28,10 +28,12 @@ const startsWithTaskNotification = (value: unknown) =>
   typeof value === "string" && value.startsWith(TASK_NOTIFICATION);
 
 // Claude's own report on an inherited background task, written into the copy on resume.
+// Its "This conversation is a copy" notice has isMeta and no promptSource.
 const isTaskNotificationEntry = (entry: Entry) =>
   field(entry, "type") === "user" &&
   field(field(entry, "origin"), "kind") === "task-notification" &&
-  field(entry, "promptSource") === "system" &&
+  (field(entry, "promptSource") === "system" ||
+    (field(entry, "promptSource") === undefined && field(entry, "isMeta") === true)) &&
   field(entry, "queueTranscriptOnly") === true &&
   startsWithTaskNotification(field(field(entry, "message"), "content"));
 
