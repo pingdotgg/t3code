@@ -1823,6 +1823,7 @@ export function PullRequestDetailPanel({
                   reference={reference}
                   url={detail.url}
                   threadRef={null}
+                  repositoryEnvironments={pickableEnvironments}
                 />
               ) : null}
               {!nativeStack && supportsStackActions && nativeStackQuery.error ? (
