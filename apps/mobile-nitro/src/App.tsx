@@ -172,7 +172,7 @@ export function App() {
       if (state === "active") void restoreUnsentNewChats();
       else {
         void flushComposerDrafts();
-        savedUserInputDrafts.save();
+        void savedUserInputDrafts.save();
       }
     });
     const stopShortcuts = installAppShortcuts();

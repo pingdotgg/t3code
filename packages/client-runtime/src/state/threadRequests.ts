@@ -527,9 +527,13 @@ export function makeThreadRequestsResolvedAnnouncer(
   return (runtimeRequests: ReadonlyArray<AnnouncedRuntimeRequest>) => {
     if (announced !== null && runtimeRequests === lastRuntimeRequests) return;
     lastRuntimeRequests = runtimeRequests;
-    const pendingRequestIds = runtimeRequests.flatMap((request) =>
-      request.status === "pending" ? [request.id] : [],
-    );
+    const pendingRequestIds: RuntimeRequestId[] = [];
+    const pendingUserInputRequestIds: RuntimeRequestId[] = [];
+    for (const request of runtimeRequests) {
+      if (request.status !== "pending") continue;
+      pendingRequestIds.push(request.id);
+      if (request.kind === "user_input") pendingUserInputRequestIds.push(request.id);
+    }
     const pending = new Set(pendingRequestIds);
     const resolvedSome = announced === null || [...announced].some((id) => !pending.has(id));
     announced = pending;
@@ -541,9 +545,7 @@ export function makeThreadRequestsResolvedAnnouncer(
       environmentId,
       threadId,
       pendingRequestIds,
-      pendingUserInputRequestIds: runtimeRequests.flatMap((request) =>
-        request.status === "pending" && request.kind === "user_input" ? [request.id] : [],
-      ),
+      pendingUserInputRequestIds,
       unansweredRequestIds,
     });
   };

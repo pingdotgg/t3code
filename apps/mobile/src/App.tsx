@@ -260,7 +260,7 @@ function installForegroundReturns(): () => void {
   let backgrounded = AppState.currentState === "background";
   const subscription = AppState.addEventListener("change", (state) => {
     // Android stops timers in the background, so answers are saved from this event.
-    if (state !== "active") savedUserInputDrafts.save();
+    if (state !== "active") void savedUserInputDrafts.save();
     if (state === "background") backgrounded = true;
     if (state !== "active" || !backgrounded) return;
     backgrounded = false;

@@ -27,8 +27,8 @@ export const savedPendingUserInputDrafts = makeSavedUserInputDrafts({
 if (typeof window !== "undefined") {
   // A phone browser can discard a hidden tab without unloading it.
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") savedPendingUserInputDrafts.save();
+    if (document.visibilityState === "hidden") void savedPendingUserInputDrafts.save();
   });
-  window.addEventListener("pagehide", savedPendingUserInputDrafts.save);
-  window.addEventListener("beforeunload", savedPendingUserInputDrafts.save);
+  window.addEventListener("pagehide", () => void savedPendingUserInputDrafts.save());
+  window.addEventListener("beforeunload", () => void savedPendingUserInputDrafts.save());
 }

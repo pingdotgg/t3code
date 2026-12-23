@@ -223,6 +223,37 @@ describe("makeSavedUserInputDrafts", () => {
     expect(storage.reads).toBe(0);
   });
 
+  it("resolves a save once its write is done, and says when it failed", async () => {
+    const storage = makeStorage();
+    let fail = false;
+    let state: UserInputDraftState = { answers: {} };
+    const saved = makeSavedUserInputDrafts({
+      read: () => Promise.resolve(storage.text),
+      write: async (text) => {
+        if (fail) throw new Error("disk full");
+        storage.text = text;
+      },
+      get: () => state,
+      set: (next) => {
+        state = next;
+      },
+    });
+    state = { answers: { [key]: { why: { customAnswer: "first" } } } };
+    const first = saved.save();
+    // An edit during the write is written by the save that waits for it.
+    state = { answers: { [key]: { why: { customAnswer: "second" } } } };
+    expect(await saved.save()).toBe(true);
+    expect(await first).toBe(true);
+    expect(storage.text).toContain("second");
+
+    fail = true;
+    state = { answers: { [key]: { why: { customAnswer: "third" } } } };
+    expect(await saved.save()).toBe(false);
+    fail = false;
+    expect(await saved.save()).toBe(true);
+    expect(storage.text).toContain("third");
+  });
+
   it("forgets a removed environment's answers and keeps the others", () => {
     const storage = makeStorage();
     const client = makeClient(storage);

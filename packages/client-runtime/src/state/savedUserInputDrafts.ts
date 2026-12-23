@@ -108,7 +108,8 @@ export function makeSavedUserInputDrafts(options: SavedUserInputDraftsOptions) {
   // Saved entries no thread has claimed yet. Undefined until the first read.
   let unclaimed: Saved | undefined;
   let reading = false;
-  let writing = false;
+  // The write in flight, resolving to whether it succeeded.
+  let writing: Promise<boolean> | undefined;
   // What storage is known to hold, as the objects memory has for it. A save writes only the
   // questions that differ, so it never puts an answer another window changed back to this one's.
   let synced: {
@@ -232,83 +233,95 @@ export function makeSavedUserInputDrafts(options: SavedUserInputDraftsOptions) {
     },
   );
 
+  /**
+   * Writes the answers changed since the last save, synchronously when storage is. Resolves to
+   * false when the write failed. Costs two comparisons when nothing changed.
+   */
+  const save = (): Promise<boolean> => {
+    // Edits made while a write runs are written by another save after it.
+    if (writing !== undefined) return writing.then(() => save());
+    const current = options.get();
+    if (!staleInStorage && isClean(current)) return Promise.resolve(true);
+    let finish = (_succeeded: boolean) => {};
+    const result = new Promise<boolean>((resolve) => {
+      finish = resolve;
+    });
+    writing = result;
+    const hadStale = staleInStorage;
+    staleInStorage = false;
+    const indexes = current.questionIndex ?? {};
+    const before = synced;
+    // A copy, so entries claimed while the write runs can be told from the ones written.
+    synced = { answers: { ...before.answers }, questionIndex: { ...before.questionIndex } };
+    rewrite(
+      (stored) => {
+        let changed = false;
+        for (const key of Object.keys(before.answers)) {
+          if (Object.hasOwn(current.answers, key) || !Object.hasOwn(stored.answers, key)) continue;
+          delete stored.answers[key];
+          changed = true;
+        }
+        for (const [key, drafts] of Object.entries(current.answers)) {
+          const base = before.answers[key] ?? {};
+          const request: Record<string, SavedAnswer> = { ...stored.answers[key] };
+          let edited = false;
+          // Only the questions edited here, so another window's newer answers are kept.
+          for (const questionId of new Set([...Object.keys(base), ...Object.keys(drafts)])) {
+            const draft = drafts[questionId];
+            if (draft === base[questionId]) continue;
+            const answer = draft && savedAnswer(draft);
+            if (answer) request[questionId] = answer;
+            else delete request[questionId];
+            edited = true;
+          }
+          if (!edited) continue;
+          // Re-inserted last, so the bound drops the requests edited longest ago.
+          delete stored.answers[key];
+          if (Object.keys(request).length > 0) stored.answers[key] = request;
+          changed = true;
+        }
+        for (const key of new Set([
+          ...Object.keys(before.questionIndex),
+          ...Object.keys(indexes),
+        ])) {
+          const index = indexes[key] ?? 0;
+          if (Object.hasOwn(indexes, key) && index === (before.questionIndex[key] ?? 0)) continue;
+          if (index === (stored.questionIndex[key] ?? 0)) continue;
+          delete stored.questionIndex[key];
+          if (index > 0) stored.questionIndex[key] = index;
+          changed = true;
+        }
+        return changed;
+      },
+      (succeeded) => {
+        writing = undefined;
+        finish(succeeded);
+        if (!succeeded) {
+          staleInStorage = hadStale;
+          return;
+        }
+        clean = current;
+        const answers: typeof synced.answers = {};
+        const questionIndex: typeof synced.questionIndex = {};
+        for (const key of Object.keys(synced.answers)) {
+          if (!Object.hasOwn(before.answers, key)) answers[key] = synced.answers[key]!;
+        }
+        for (const key of Object.keys(synced.questionIndex)) {
+          if (!Object.hasOwn(before.questionIndex, key)) {
+            questionIndex[key] = synced.questionIndex[key]!;
+          }
+        }
+        synced = {
+          answers: { ...answers, ...current.answers },
+          questionIndex: { ...questionIndex, ...indexes },
+        };
+      },
+    );
+    return result;
+  };
+
   return {
-    /** Writes the answers when they changed since the last save. Costs two comparisons when not. */
-    save(): void {
-      const current = options.get();
-      if (writing || (!staleInStorage && isClean(current))) return;
-      writing = true;
-      const hadStale = staleInStorage;
-      staleInStorage = false;
-      const indexes = current.questionIndex ?? {};
-      const before = synced;
-      // A copy, so entries claimed while the write runs can be told from the ones written.
-      synced = { answers: { ...before.answers }, questionIndex: { ...before.questionIndex } };
-      rewrite(
-        (stored) => {
-          let changed = false;
-          for (const key of Object.keys(before.answers)) {
-            if (Object.hasOwn(current.answers, key) || !Object.hasOwn(stored.answers, key))
-              continue;
-            delete stored.answers[key];
-            changed = true;
-          }
-          for (const [key, drafts] of Object.entries(current.answers)) {
-            const base = before.answers[key] ?? {};
-            const request: Record<string, SavedAnswer> = { ...stored.answers[key] };
-            let edited = false;
-            // Only the questions edited here, so another window's newer answers are kept.
-            for (const questionId of new Set([...Object.keys(base), ...Object.keys(drafts)])) {
-              const draft = drafts[questionId];
-              if (draft === base[questionId]) continue;
-              const answer = draft && savedAnswer(draft);
-              if (answer) request[questionId] = answer;
-              else delete request[questionId];
-              edited = true;
-            }
-            if (!edited) continue;
-            // Re-inserted last, so the bound drops the requests edited longest ago.
-            delete stored.answers[key];
-            if (Object.keys(request).length > 0) stored.answers[key] = request;
-            changed = true;
-          }
-          for (const key of new Set([
-            ...Object.keys(before.questionIndex),
-            ...Object.keys(indexes),
-          ])) {
-            const index = indexes[key] ?? 0;
-            if (Object.hasOwn(indexes, key) && index === (before.questionIndex[key] ?? 0)) continue;
-            if (index === (stored.questionIndex[key] ?? 0)) continue;
-            delete stored.questionIndex[key];
-            if (index > 0) stored.questionIndex[key] = index;
-            changed = true;
-          }
-          return changed;
-        },
-        (succeeded) => {
-          writing = false;
-          if (!succeeded) {
-            staleInStorage = hadStale;
-            return;
-          }
-          clean = current;
-          const answers: typeof synced.answers = {};
-          const questionIndex: typeof synced.questionIndex = {};
-          for (const key of Object.keys(synced.answers)) {
-            if (!Object.hasOwn(before.answers, key)) answers[key] = synced.answers[key]!;
-          }
-          for (const key of Object.keys(synced.questionIndex)) {
-            if (!Object.hasOwn(before.questionIndex, key)) {
-              questionIndex[key] = synced.questionIndex[key]!;
-            }
-          }
-          synced = {
-            answers: { ...answers, ...current.answers },
-            questionIndex: { ...questionIndex, ...indexes },
-          };
-        },
-      );
-    },
+    save,
 
     /** Forgets a removed environment's answers, in memory and in storage. */
     removeEnvironment(environmentId: EnvironmentId): void {
