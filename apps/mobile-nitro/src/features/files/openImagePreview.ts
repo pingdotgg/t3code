@@ -4,12 +4,16 @@ import type { View } from "nitro-ui-renderer/hybrids";
 
 import type { DetailRoutes } from "../../routes.ts";
 import { readAssetUrlState, watchAssetUrlState } from "../../state/assets.ts";
-import { storedAssetImage } from "../../ui/assetImages.ts";
+import { confirmStoredAssetImage, storedAssetImage } from "../../ui/assetImages.ts";
+import type { StoredImage } from "../../ui/storedImage.ts";
 import { presentImageViewer, updateImageViewer } from "../../ui/uikit.ts";
 
 type ImagePreviewParams = DetailRoutes["ImagePreview"];
 
 let presentation = 0;
+
+const immediateUrl = (stored: StoredImage | undefined) =>
+  stored === undefined || stored.mutable ? "" : stored.url;
 
 /**
  * Opens images full screen. iOS presents apps/mobile's native gallery, which grows out of
@@ -48,7 +52,8 @@ export function openImagePreview(
     items.map((item, index) => {
       const source = sources[index] ?? undefined;
       return {
-        url: "url" in item ? item.url : (stored[index]?.url ?? ""),
+        // A file that can change on the host arrives once a new mint confirms its revision.
+        url: "url" in item ? item.url : immediateUrl(stored[index]),
         title: item.title,
         ...(source === undefined ? {} : { source }),
       };
@@ -75,10 +80,12 @@ export function openImagePreview(
       );
     const file = stored[index];
     if (file === undefined) return watch();
-    // The page has its file and needs no URL, unless the system emptied the cache folder since
-    // the file was last read. The native page takes a URL once loading the file has failed.
-    void file.isGone().then((gone) => {
-      if (gone && presentation === token) watch();
+    // The page needs no URL with its file. Without it, a page that waits takes the first URL,
+    // and one whose file has left the disk takes a URL once loading the file has failed.
+    void confirmStoredAssetImage(params.environmentId, item.resource, file).then((url) => {
+      if (presentation !== token) return;
+      if (url === null) watch();
+      else if (file.mutable) updateImageViewer(index, url);
     });
   });
 }

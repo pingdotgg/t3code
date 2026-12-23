@@ -166,17 +166,39 @@ export async function refreshAssetUrl(
   environmentId: EnvironmentId,
   resource: AssetResource,
 ): Promise<string | null> {
+  return (await refreshAssetUrlState(environmentId, resource))?.url ?? null;
+}
+
+/**
+ * {@link refreshAssetUrl} with what the server knows of the file. With `timeoutMs`, null once
+ * that has passed; the mint still reaches every reader of the URL when it answers.
+ */
+export async function refreshAssetUrlState(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+  timeoutMs?: number,
+) {
   const connectionAtom = environmentSession.preparedConnectionValueAtom(environmentId);
   if (appAtomRegistry.get(connectionAtom)._tag === "None") return null;
   const atom = assetEnvironment.createUrl({ environmentId, input: { resource } });
-  const result = await executeAtomQuery(appAtomRegistry, atom, {
+  const query = executeAtomQuery(appAtomRegistry, atom, {
     label: atom.label?.[0] ?? "asset url",
     refresh: true,
     reportFailure: false,
   });
-  if (result._tag === "Failure") return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const result = await (timeoutMs === undefined
+    ? query
+    : Promise.race([
+        query,
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => resolve(null), timeoutMs);
+        }),
+      ]));
+  clearTimeout(timer);
+  if (result === null || result._tag === "Failure") return null;
   const connection = appAtomRegistry.get(connectionAtom);
   if (connection._tag === "None") return null;
   const state = assetUrlStateFromResult(result, connection.value.httpBaseUrl);
-  return state._tag === "Success" ? state.url : null;
+  return state._tag === "Success" ? state : null;
 }

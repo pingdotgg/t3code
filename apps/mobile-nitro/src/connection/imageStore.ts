@@ -25,21 +25,25 @@ export const isImage = (bytes: ArrayBuffer) =>
 export function createImageStore(files: ImageStoreBackend) {
   const newer = new Map<EnvironmentId, { readonly folder: 0 | 1; bytes: number }>();
   const clears = new Map<EnvironmentId, number>();
-  // The path of each file this run has read or written, by key, so that asking for one reads
-  // nothing. A path stays until its folder is emptied or the file is found gone.
-  const paths = new Map<EnvironmentId, Map<string, string>>();
+  // The path of each file this run has read or written, by key and per folder, so that asking
+  // for one reads nothing. A path stays until its folder is emptied or the file is found gone.
+  const paths = new Map<EnvironmentId, readonly [Map<string, string>, Map<string, string>]>();
   let queue = Promise.resolve();
 
   const imagesPath = (environmentId: EnvironmentId) =>
     `${encodeURIComponent(environmentId)}/images`;
 
-  const remember = (environmentId: EnvironmentId, key: string, path: string) => {
+  const remember = (environmentId: EnvironmentId, folder: number, key: string, path: string) => {
     let known = paths.get(environmentId);
     if (known === undefined) {
-      known = new Map();
+      known = [new Map(), new Map()];
       paths.set(environmentId, known);
     }
-    known.set(key, path);
+    known[folder]?.set(key, path);
+  };
+
+  const forget = (environmentId: EnvironmentId, key: string) => {
+    for (const known of paths.get(environmentId) ?? []) known.delete(key);
   };
 
   const read = async (environmentId: EnvironmentId, key: string, name: string) => {
@@ -47,11 +51,11 @@ export function createImageStore(files: ImageStoreBackend) {
       const path = `${imagesPath(environmentId)}/${folder}/${name}`;
       const bytes = await files.readFile(path).catch(() => undefined);
       if (bytes !== undefined && isImage(bytes)) {
-        remember(environmentId, key, path);
+        remember(environmentId, folder, key, path);
         return bytes;
       }
     }
-    paths.get(environmentId)?.delete(key);
+    forget(environmentId, key);
     return undefined;
   };
 
@@ -70,11 +74,7 @@ export function createImageStore(files: ImageStoreBackend) {
     }
     if (target.bytes + bytes.byteLength > MAX_FOLDER_BYTES) {
       const folder = target.folder === 0 ? 1 : 0;
-      const emptied = `${path}/${folder}/`;
-      const known = paths.get(environmentId);
-      for (const [storedKey, stored] of known ?? []) {
-        if (stored.startsWith(emptied)) known?.delete(storedKey);
-      }
+      paths.get(environmentId)?.[folder].clear();
       await files.removeFiles(`${path}/${folder}`);
       await files.writeFile(`${path}/newer`, new Uint8Array([folder]).buffer);
       target = { folder, bytes: 0 };
@@ -82,7 +82,7 @@ export function createImageStore(files: ImageStoreBackend) {
     newer.set(environmentId, target);
     await files.writeFile(`${path}/${target.folder}/${name}`, bytes);
     target.bytes += bytes.byteLength;
-    remember(environmentId, key, `${path}/${target.folder}/${name}`);
+    remember(environmentId, target.folder, key, `${path}/${target.folder}/${name}`);
   };
 
   return {
@@ -121,14 +121,14 @@ export function createImageStore(files: ImageStoreBackend) {
       environmentId: EnvironmentId,
       key: string,
     ): { readonly url: string; readonly isGone: () => Promise<boolean> } | undefined => {
-      const path = paths.get(environmentId)?.get(key);
+      const known = paths.get(environmentId);
+      const path = known?.[0].get(key) ?? known?.[1].get(key);
       if (path === undefined) return undefined;
       return {
         url: files.fileUrl(path),
         isGone: async () => {
           if ((await files.filesSize(path).catch(() => 0)) > 0) return false;
-          const known = paths.get(environmentId);
-          if (known?.get(key) === path) known.delete(key);
+          forget(environmentId, key);
           return true;
         },
       };

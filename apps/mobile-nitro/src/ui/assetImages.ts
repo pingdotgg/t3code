@@ -10,7 +10,9 @@ import { isImage } from "../connection/imageStore.ts";
 import { useInspectorPane } from "../navigation/splitView.ts";
 import { environmentCatalog } from "../state/environmentCatalog.ts";
 import { appAtomRegistry } from "../state/registry.ts";
+import { refreshAssetUrlState } from "../state/assets.ts";
 import { downloadImage, imageLoaderFor } from "./RemoteImage.tsx";
+import { confirmStoredImage, type StoredImage } from "./storedImage.ts";
 
 // Below this, images stay after their last view, so that they come back at once.
 const MAX_BYTES_IN_MEMORY = 64 * 1024 * 1024;
@@ -103,19 +105,39 @@ function assetImage(environmentId: EnvironmentId, key: string, url: string): Ass
   return image;
 }
 
+// Past this the socket is slower than the download that the stored file would save.
+const CONFIRM_TIMEOUT_MS = 1_000;
+
 /**
  * The file that a thread's image left on the phone, for a full-screen viewer to load in place of
- * downloading the original a second time. Only for the revision `state` names, and answered from
- * memory: opening an image waits for nothing. See `imageStore.storedFile` for `isGone`.
+ * downloading the original a second time. For the revision `state` names, and answered from
+ * memory. `confirmStoredAssetImage` says whether the viewer may load it.
  */
 export function storedAssetImage(
   environmentId: EnvironmentId,
   resource: AssetResource,
   state: AssetUrlState,
-) {
+): StoredImage | undefined {
   if (state._tag !== "Success") return undefined;
   const key = assetImageCacheKey(environmentId, resource, state.fileRevision);
-  return key === undefined ? undefined : imageStore.storedFile(environmentId, key);
+  const file = key === undefined ? undefined : imageStore.storedFile(environmentId, key);
+  if (key === undefined || file === undefined) return undefined;
+  // Without a revision such a file has no key at all.
+  return { ...file, key, mutable: assetImageCacheKey(environmentId, resource) === undefined };
+}
+
+/** {@link confirmStoredImage} against the environment: one new mint for a file that can change. */
+export function confirmStoredAssetImage(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+  stored: StoredImage,
+): Promise<string | null> {
+  return confirmStoredImage(stored, async () => {
+    const fresh = await refreshAssetUrlState(environmentId, resource, CONFIRM_TIMEOUT_MS);
+    return fresh === null
+      ? undefined
+      : assetImageCacheKey(environmentId, resource, fresh.fileRevision);
+  });
 }
 
 function holdImage(image: AssetImage) {
