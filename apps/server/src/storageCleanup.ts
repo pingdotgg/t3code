@@ -1339,19 +1339,13 @@ const make = Effect.gen(function* () {
           file,
           "--includes",
           "--get-regexp",
-          "^(core\\.(fsmonitor|worktree)|filter\\..*|extensions\\.partialclone|remote\\..*\\.promisor)$",
+          "^(core\\.(fsmonitor|worktree)|filter\\..*|extensions\\.partialclone|remote\\..*\\.(promisor|partialclonefilter))$",
         ]);
         if (settings.exitCode === 0) return `${name} has Git settings that prevent a safe check`;
         if (settings.exitCode !== 1) return "contains a nested Git repository";
       }
-      for (const [file, reason] of [
-        [".gitmodules", "has submodules"],
-        [".git/modules", "has submodules"],
-        // A paused rebase can hold a stash that no ref names.
-        [".git/rebase-merge", "has a rebase in progress"],
-        [".git/rebase-apply", "has a rebase in progress"],
-      ] as const)
-        if (yield* fs.exists(path.join(cwd, file))) return `${name} ${reason}`;
+      for (const modules of [".gitmodules", ".git/modules"])
+        if (yield* fs.exists(path.join(cwd, modules))) return `${name} has submodules`;
       // With a broken .git, Git answers for a repository further up; the path shows that.
       const worktrees = (yield* inspect(["worktree", "list", "--porcelain"])).stdout
         .split("\n")
@@ -1364,6 +1358,8 @@ const make = Effect.gen(function* () {
       const unpushed = yield* inspect(UNPUSHED_COMMIT_ARGS);
       if (unpushed.exitCode !== 0 || unpushed.stdout.trim() !== "")
         return `${name} has commits not on a remote-tracking ref`;
+      if ((yield* branchChanged(cwd, undefined)) !== false)
+        return `${name} has a merge, rebase or bisect in progress`;
       const changes = yield* localChangesReason(cwd, rules);
       return changes === null ? null : `${name} ${changes}`;
     },
