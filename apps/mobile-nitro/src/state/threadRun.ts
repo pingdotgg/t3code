@@ -13,7 +13,7 @@ import {
   deriveThreadRuntime,
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
-import { runStopRequested } from "@t3tools/client-runtime/state/thread-workflows";
+import type { ThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   type ChatAttachment,
   type ComposerContextRecord,
@@ -108,20 +108,19 @@ export function useThreadRunControls(ref: ThreadRef): ThreadRunControls {
     interruptibleRunId: threadRuntimeHasInterruptibleRun(runtime)
       ? (runtime?.activeRunId ?? null)
       : null,
-    canSteer: workflow?.canPromoteToSteer === true && !controls.stopRequested,
+    canSteer: canSteerRun(workflow),
     canResume: canResumeThread(controls, controls.resumableRunId, workflow?.isHeld === true),
     queuedCount,
   };
 }
 
+function canSteerRun(workflow: ThreadQueueWorkflowState | null): boolean {
+  return workflow?.canPromoteToSteer === true && !workflow.stopRequested;
+}
+
 /** `useThreadRunControls().canSteer` outside React, for sends that bypass the composer. */
 export function readThreadCanSteer(ref: ThreadRef): boolean {
-  const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(ref));
-  if (thread === null) return false;
-  const runtime = deriveThreadRuntime(thread.projection);
-  const activeRunId = threadRuntimeIsActive(runtime) ? (runtime?.activeRunId ?? null) : null;
-  const workflow = appAtomRegistry.get(environmentThreadDetails.queueWorkflowAtom(ref));
-  return workflow?.canPromoteToSteer === true && !runStopRequested(thread.projection, activeRunId);
+  return canSteerRun(appAtomRegistry.get(environmentThreadDetails.queueWorkflowAtom(ref)));
 }
 
 /** Arms the iOS Live Activity for work just started on `ref`, titled from its shell and project. */

@@ -51,6 +51,8 @@ export interface ThreadQueueWorkflowState {
   readonly queuedRuns: ReadonlyArray<QueuedThreadRun>;
   readonly isHeld: boolean;
   readonly canPromoteToSteer: boolean;
+  /** Stop has reached the active run, so the server rejects a steer into it. */
+  readonly stopRequested: boolean;
   /** The active run is a compaction, so promoting a queued message stops it instead of steering. */
   readonly promoteSkipsCompaction: boolean;
   readonly canSendNow: boolean;
@@ -215,7 +217,7 @@ export function deriveThreadQueueWorkflowState(
     projection.providerTurns.some(
       (turn) => turn.runAttemptId === activeRun.activeAttemptId && turn.status === "running",
     );
-  const stopRequested = runStopRequested(projection, activeRun?.id) && !promoteSkipsCompaction;
+  const stopRequested = runStopRequested(projection, activeRun?.id);
   const queuedRuns = copySorted(
     getUserQueuedThreadRuns(projection),
     (left, right) =>
@@ -229,7 +231,10 @@ export function deriveThreadQueueWorkflowState(
       text: message?.context?.guest?.text ?? message?.text ?? resolve(msg("Queued message")),
       attachments: message?.attachments ?? [],
       messageId: run.userMessageId,
-      stopBlocksPromotion: stopRequested && !(message !== undefined && isSlashCommand(message)),
+      stopBlocksPromotion:
+        stopRequested &&
+        !promoteSkipsCompaction &&
+        !(message !== undefined && isSlashCommand(message)),
       startsOwnTurn: run.freshContext === true || run.outputSchema !== undefined,
       ...(message?.context ? { context: message.context } : {}),
       ...(message ? { message } : {}),
@@ -249,6 +254,7 @@ export function deriveThreadQueueWorkflowState(
       ((activeRun?.status === "preparing" || activeRun?.status === "starting") &&
         (capabilities === undefined || canSteer)) ||
       (hasSteerableProviderTurn && canSteer),
+    stopRequested,
     promoteSkipsCompaction,
   };
 }

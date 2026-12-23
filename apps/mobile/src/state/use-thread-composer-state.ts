@@ -378,7 +378,7 @@ export function useThreadComposerState(input: {
   const canSteerActiveTurn =
     queueWorkflow?.canPromoteToSteer === true &&
     !compactionBlocksSteer &&
-    controls?.stopRequested !== true;
+    !queueWorkflow.stopRequested;
   // A stop or a restart holds the queue, completion wakes included, until it
   // is resumed; the queue sheet lists only the user's own messages.
   const queueHeld = queueWorkflow?.isHeld === true;

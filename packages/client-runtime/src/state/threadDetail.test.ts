@@ -156,7 +156,7 @@ it("exposes a thread sync error as data and clears it on recovery", () => {
   }
 });
 
-describe("lastVisitedAtAtom", () => {
+describe("webDetailShellAtom", () => {
   it("follows a visit mark the quiet thread holds through", () => {
     const projection = withItem(assistant);
     const state = Atom.make(
@@ -166,7 +166,7 @@ describe("lastVisitedAtAtom", () => {
     const ref = { environmentId: EnvironmentId.make("env"), threadId: v2ThreadId };
     const registry = AtomRegistry.make();
     const unmountQuiet = registry.mount(details.quietThreadAtom(ref));
-    const unmountVisit = registry.mount(details.lastVisitedAtAtom(ref));
+    const unmountVisit = registry.mount(details.webDetailShellAtom(ref));
     const quietBefore = registry.get(details.quietThreadAtom(ref));
 
     const visited = { ...projection, thread: { ...projection.thread, lastVisitedAt: later } };
@@ -176,7 +176,7 @@ describe("lastVisitedAtAtom", () => {
     );
 
     expect(registry.get(details.quietThreadAtom(ref))).toBe(quietBefore);
-    expect(registry.get(details.lastVisitedAtAtom(ref))).toBe(later);
+    expect(registry.get(details.webDetailShellAtom(ref))?.source.lastVisitedAt).toBe(later);
     unmountQuiet();
     unmountVisit();
     registry.dispose();
@@ -1139,6 +1139,7 @@ it("holds thread controls through tool calls and matches fresh ones at every tra
   registry.mount(details.hasCompactableUserMessageAtom(ref));
   registry.mount(details.messageLoadedAtom(ref, "Fix it"));
   registry.mount(details.detailShellAtom(ref));
+  registry.mount(details.webDetailShellAtom(ref));
   const shell = () => registry.get(details.detailShellAtom(ref));
   let projection = initial;
   const show = (next: OrchestrationV2ThreadProjection | null) => {
@@ -1169,12 +1170,14 @@ it("holds thread controls through tool calls and matches fresh ones at every tra
   expect(working?.activity?.starting).toBeNull();
   const workingBase = registry.get(details.controlsAtom(ref));
   const workingShell = shell();
+  const workingWebShell = registry.get(details.webDetailShellAtom(ref));
   expect(workingShell?.runtime?.status).toBe("running");
   expect(update(tool("a", "completed"))).toBe(working);
   expect(update(tool("b", "running"))).toBe(working);
   expect(update(tool("b", "completed"))).toBe(working);
   expect(registry.get(details.controlsAtom(ref))).toBe(workingBase);
   expect(shell()).toBe(workingShell);
+  expect(registry.get(details.webDetailShellAtom(ref))).toBe(workingWebShell);
 
   expect(
     update(item("compaction", { type: "compaction", status: "running", ordinal: 3 }))?.compaction,
@@ -1182,10 +1185,8 @@ it("holds thread controls through tool calls and matches fresh ones at every tra
   expect(
     update(item("compaction", { type: "compaction", status: "completed", ordinal: 3 }))?.compaction,
   ).toEqual({ commandActive: false, running: false });
-  expect(
-    update(item("stop", { type: "run_interrupt_request", status: "running", ordinal: 4 }))
-      ?.stopRequested,
-  ).toBe(true);
+  update(item("stop", { type: "run_interrupt_request", status: "running", ordinal: 4 }));
+  expect(registry.get(details.queueWorkflowAtom(ref))?.stopRequested).toBe(true);
   update({ ...v2MessageRow("Fix it", 5).item, runId });
   expect(read(details, registry)).toMatchObject({ compactable: true, loaded: true });
 
