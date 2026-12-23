@@ -312,6 +312,16 @@ function limit(account: Account, now: number, until = now) {
   });
 }
 
+// The login may be another account now. Starts resume slowly in case it is out of quota too.
+function dropHoldsBefore(account: Account, signedInAt: number, now: number) {
+  let dropped = account.quota !== undefined && account.quota.at < signedInAt;
+  if (dropped) delete account.quota;
+  for (const [id, { at }] of account.modelResets) {
+    if (at < signedInAt) dropped = account.modelResets.delete(id);
+  }
+  if (dropped) limit(account, now);
+}
+
 function modelBlocked({ modelResets }: Account, model: string | undefined) {
   return (
     model &&
@@ -482,10 +492,15 @@ const make = Effect.gen(function* () {
   const accountSnapshots = Effect.fn("DelegateLaunches.accountSnapshots")(function* (
     snapshots: readonly ServerProvider[],
   ) {
-    const sources = new Map<ProviderInstanceId, { key: string; provider: ServerProvider }>();
+    const sources = new Map<
+      ProviderInstanceId,
+      { key: string; provider: ServerProvider; signedInAt: number }
+    >();
     for (const snapshot of snapshots) {
       const { key, provider } = yield* accountKey(snapshot.instanceId, snapshot);
-      sources.set(snapshot.instanceId, { key, provider: provider ?? snapshot });
+      const instance = yield* instances.getInstance(snapshot.instanceId);
+      const signedInAt = (yield* instance?.snapshot.signedInAt ?? Effect.undefined) ?? 0;
+      sources.set(snapshot.instanceId, { key, provider: provider ?? snapshot, signedInAt });
     }
     const latest = new Map<string, UsageReport[]>();
     for (const report of sources.values().flatMap(({ provider }) => usageReports(provider))) {
@@ -635,6 +650,11 @@ const make = Effect.gen(function* () {
               delete account.quota;
               account.pressure = transition(account.pressure, now, { type: "quota-opened" });
             }
+          }
+          // Last, so a reading that shows the new login is full has already renewed its hold.
+          for (const { key, signedInAt } of sources.values()) {
+            const account = accounts.get(key);
+            if (account) dropHoldsBefore(account, signedInAt, now);
           }
           yield* signal;
         }),
@@ -895,9 +915,13 @@ const make = Effect.gen(function* () {
       const snapshots = providers ? yield* providers.getProviders : [];
       const { latest, sources } = yield* accountSnapshots(snapshots);
       const source = sources.get(instanceId) ?? (yield* accountKey(instanceId));
+      const signedInAt = sources.get(instanceId)?.signedInAt ?? 0;
+      // A late refusal of the previous login.
+      if (at < signedInAt) return yield* signal;
       const key = launchKey(source.key, restoring ? item.model : context?.model);
       const current = latest.get(key);
       const account = accountFor(key);
+      dropHoldsBefore(account, signedInAt, now);
       for (const report of current ?? []) updateLogin(account, report);
       const auth = account.login?.auth ?? source.provider?.auth;
       const retryLogin = !restoring && item.status === "running" ? auth : undefined;

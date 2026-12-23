@@ -387,6 +387,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     ),
   );
   let lastUsageReadAt: number | undefined;
+  // The login changes before sign-in ends, but a start released in between would be refused.
+  let loginChangedAt: number | undefined;
+  let signedInAt: number | undefined;
   // Session starts whose account change has not yet published its cleared limits. A read that
   // fails before then would keep the previous account's windows, so reads wait for it.
   let pendingAccountClears = 0;
@@ -851,6 +854,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     snapshot: {
       ...managed,
       getSnapshot,
+      signedInAt: Effect.sync(() => signedInAt),
       // A revoked grant clears limits without a health check, which can hang. Each read launches
       // agy, so only a user's refresh skips the interval, and it joins a read already running.
       refreshUsage: Effect.fn("AntigravityProvider.requestUsage")(function* ({
@@ -869,7 +873,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     onAvailableCommands,
     // The new sign-in may be another account. Clear and republish its limits so a failed read
     // cannot fall back to them; the session start then reads the new account's limits.
-    onSignedIn: resetUsage.pipe(
+    onSignedIn: Clock.currentTimeMillis.pipe(
+      Effect.tap((now) => Effect.sync(() => void (loginChangedAt = now))),
+      Effect.andThen(resetUsage),
       Effect.andThen(
         SubscriptionRef.update(metadata, (state) => {
           const { usageLimits: _previousAccount, ...draft } = state.draft;
@@ -884,6 +890,15 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       ),
       Effect.asVoid,
     ),
+    // Publishes, so delegated starts held by the previous login's limit are checked again.
+    onSignInFinished: Effect.gen(function* () {
+      signedInAt = loginChangedAt;
+      const checkedAt = DateTime.formatIso(yield* DateTime.now);
+      yield* SubscriptionRef.update(metadata, (state) => ({
+        ...state,
+        draft: { ...state.draft, checkedAt },
+      }));
+    }),
     onSignedOut: clearAccountMetadata(),
     onAuthRequired: clearAccountMetadata(),
     snapshotForCwd,
