@@ -744,6 +744,8 @@ describe("chunked Markdown footnotes", () => {
       "1. > [^3]: a\n   > ```\n> real [^1]\n   > ~~~",
       ["1"],
     ],
+    ["nested quoted code after a tab", ">\t> ~~~\n> > ~~~\n> > real [^1]", ["1"]],
+    ["stray backticks after quoted code", "> ```\na ``` b\n> real [^1] ```", ["1"]],
     ["quoted indented code", ">\t\t<!--\n> ~~~\n> a [^2]\n> ~~~\n> real [^1]", ["1"]],
   ])("matches inline footnote boundaries: %s", (_name, body, refs) => {
     const filler = "filler paragraph text.\n\n".repeat(10);

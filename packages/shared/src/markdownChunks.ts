@@ -66,7 +66,8 @@ const BLANK_LINE = /^[ \t]*\r?$/;
 // A tab after `>` is left in the content, so tab-indented quote lines never count as headings.
 const QUOTE_MARKERS = /^(?: {0,3}> ?)+/;
 const INDENTED_CODE = /^(?: {4}| {0,3}\t)/;
-const QUOTED_RAW_OPEN = /^ {0,3}(?:<|\$\$|\\\[)/;
+// Quoted raw HTML or math, or a nested `>` that a tab kept out of QUOTE_MARKERS.
+const QUOTED_RAW_OPEN = /^ {0,3}(?:[<>]|\$\$|\\\[)/;
 const QUOTED_FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*\r?$/;
 const QUOTED_BLANK_LINE = /^(?: {0,3}>)+[ \t]*\r?$/;
 const closesAtBlankLine = (next: string) => BLANK_LINE.test(next);
@@ -1907,6 +1908,12 @@ function splitMarkdownBlocks(
           quotedFenceUnsure ||= listContentIndent !== Infinity;
           // Deeper `>` markers inside a quoted fence are code, not a nested quote.
           const inQuotedFence = quotedFence !== undefined && depth >= quotedFence.depth;
+          // With the quoted code dropped, stray backticks outside it could pair up around a real ref.
+          quotedFenceUnsure ||=
+            !inQuotedFence &&
+            line.includes("`") &&
+            (line.includes("```") || line.split(/`+/).length % 2 === 0) &&
+            !FENCE_OPEN.test(quoted === undefined ? line : quotedLine);
           if (quotedFence && inQuotedFence) {
             const closer = QUOTED_FENCE_CLOSE.exec(quotedLine)?.[1];
             if (
