@@ -102,6 +102,12 @@ export declare class T3Platform extends HybridObject {
    */
   readCacheFileSync(path: string): string | undefined;
 
+  /**
+   * The file URL of the directory that cache paths are relative to, ending in a slash. A native
+   * view loads a cache file from it without the file passing through JS. Reads no file.
+   */
+  cacheDirectoryUrl(): string;
+
   /** Writes the cache file at `path` atomically, creating its directories. Off the main thread. */
   writeCacheFile(path: string, contents: string): Promise<void>;
   /**

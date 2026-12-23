@@ -95,6 +95,22 @@ export function useImageAssetUrlState(
   return useShownAssetUrl(environmentId, resource).state;
 }
 
+/** `useAssetUrlState` outside React, as it is now. */
+export function readAssetUrlState(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+): AssetUrlState {
+  const connection = appAtomRegistry.get(
+    environmentSession.preparedConnectionValueAtom(environmentId),
+  );
+  return assetUrlStateFromResult(
+    appAtomRegistry.get(
+      assetEnvironment.createUrl({ environmentId, input: { resource } }),
+    ) as Parameters<typeof assetUrlStateFromResult>[0],
+    connection._tag === "Some" ? connection.value.httpBaseUrl : null,
+  );
+}
+
 /**
  * `useAssetUrlState` outside React: `onChange` gets each state until the returned stop runs, so a
  * URL refused while offline arrives once the host reconnects.
@@ -106,15 +122,7 @@ export function watchAssetUrlState(
 ): () => void {
   const atom = assetEnvironment.createUrl({ environmentId, input: { resource } });
   const connectionAtom = environmentSession.preparedConnectionValueAtom(environmentId);
-  const emit = () => {
-    const connection = appAtomRegistry.get(connectionAtom);
-    onChange(
-      assetUrlStateFromResult(
-        appAtomRegistry.get(atom) as Parameters<typeof assetUrlStateFromResult>[0],
-        connection._tag === "Some" ? connection.value.httpBaseUrl : null,
-      ),
-    );
-  };
+  const emit = () => onChange(readAssetUrlState(environmentId, resource));
   const stopUrl = appAtomRegistry.subscribe(atom, emit);
   const stopConnection = appAtomRegistry.subscribe(connectionAtom, emit, { immediate: true });
   return () => {

@@ -9,6 +9,8 @@ export interface ImageStoreBackend {
   readonly removeFiles: (path: string) => Promise<void>;
   readonly filesSize: (path: string) => Promise<number>;
   readonly fileName: (key: string) => string;
+  /** The file URL of `path`, for a native view to load. Reads nothing. */
+  readonly fileUrl: (path: string) => string;
 }
 
 /** Not so for the page of a proxy, or a file that lost its content when the phone lost power. */
@@ -23,22 +25,42 @@ export const isImage = (bytes: ArrayBuffer) =>
 export function createImageStore(files: ImageStoreBackend) {
   const newer = new Map<EnvironmentId, { readonly folder: 0 | 1; bytes: number }>();
   const clears = new Map<EnvironmentId, number>();
+  // The path of each file this run has read or written, by key, so that asking for one reads
+  // nothing. A path stays until its folder is emptied or the file is found gone.
+  const paths = new Map<EnvironmentId, Map<string, string>>();
   let queue = Promise.resolve();
 
   const imagesPath = (environmentId: EnvironmentId) =>
     `${encodeURIComponent(environmentId)}/images`;
 
-  const read = async (environmentId: EnvironmentId, name: string) => {
-    for (const folder of [0, 1]) {
-      const bytes = await files
-        .readFile(`${imagesPath(environmentId)}/${folder}/${name}`)
-        .catch(() => undefined);
-      if (bytes !== undefined && isImage(bytes)) return bytes;
+  const remember = (environmentId: EnvironmentId, key: string, path: string) => {
+    let known = paths.get(environmentId);
+    if (known === undefined) {
+      known = new Map();
+      paths.set(environmentId, known);
     }
+    known.set(key, path);
+  };
+
+  const read = async (environmentId: EnvironmentId, key: string, name: string) => {
+    for (const folder of [0, 1]) {
+      const path = `${imagesPath(environmentId)}/${folder}/${name}`;
+      const bytes = await files.readFile(path).catch(() => undefined);
+      if (bytes !== undefined && isImage(bytes)) {
+        remember(environmentId, key, path);
+        return bytes;
+      }
+    }
+    paths.get(environmentId)?.delete(key);
     return undefined;
   };
 
-  const write = async (environmentId: EnvironmentId, name: string, bytes: ArrayBuffer) => {
+  const write = async (
+    environmentId: EnvironmentId,
+    key: string,
+    name: string,
+    bytes: ArrayBuffer,
+  ) => {
     const path = imagesPath(environmentId);
     let target = newer.get(environmentId);
     if (target === undefined) {
@@ -48,6 +70,11 @@ export function createImageStore(files: ImageStoreBackend) {
     }
     if (target.bytes + bytes.byteLength > MAX_FOLDER_BYTES) {
       const folder = target.folder === 0 ? 1 : 0;
+      const emptied = `${path}/${folder}/`;
+      const known = paths.get(environmentId);
+      for (const [storedKey, stored] of known ?? []) {
+        if (stored.startsWith(emptied)) known?.delete(storedKey);
+      }
       await files.removeFiles(`${path}/${folder}`);
       await files.writeFile(`${path}/newer`, new Uint8Array([folder]).buffer);
       target = { folder, bytes: 0 };
@@ -55,6 +82,7 @@ export function createImageStore(files: ImageStoreBackend) {
     newer.set(environmentId, target);
     await files.writeFile(`${path}/${target.folder}/${name}`, bytes);
     target.bytes += bytes.byteLength;
+    remember(environmentId, key, `${path}/${target.folder}/${name}`);
   };
 
   return {
@@ -70,25 +98,49 @@ export function createImageStore(files: ImageStoreBackend) {
     ): Promise<ArrayBuffer> => {
       const clear = clears.get(environmentId);
       const name = files.fileName(key);
-      const stored = await read(environmentId, name);
+      const stored = await read(environmentId, key, name);
       if (stored !== undefined) return stored;
       const bytes = await download();
       if (bytes.byteLength <= MAX_FOLDER_BYTES && isImage(bytes)) {
         queue = queue
           .then(() =>
             clears.get(environmentId) === clear && mayStay()
-              ? write(environmentId, name, bytes)
+              ? write(environmentId, key, name, bytes)
               : undefined,
           )
           .catch(() => undefined);
       }
       return bytes;
     },
+    /**
+     * The stored file of `key` when this run has read or written it, as a URL that a native view
+     * loads in place of a download. Answers from memory, so the file may have left the disk since:
+     * `isGone` reads the disk for that, and is for after the view has its source.
+     */
+    storedFile: (
+      environmentId: EnvironmentId,
+      key: string,
+    ): { readonly url: string; readonly isGone: () => Promise<boolean> } | undefined => {
+      const path = paths.get(environmentId)?.get(key);
+      if (path === undefined) return undefined;
+      return {
+        url: files.fileUrl(path),
+        isGone: async () => {
+          if ((await files.filesSize(path).catch(() => 0)) > 0) return false;
+          const known = paths.get(environmentId);
+          if (known?.get(key) === path) known.delete(key);
+          return true;
+        },
+      };
+    },
     /** Resolves once every write before it is done, so that the files can be deleted. */
     clearEnvironment: (environmentId: EnvironmentId): Promise<void> => {
       clears.set(environmentId, (clears.get(environmentId) ?? 0) + 1);
+      paths.delete(environmentId);
       queue = queue.then(() => {
         newer.delete(environmentId);
+        // A write that was under way when the clear was asked for has remembered its file.
+        paths.delete(environmentId);
       });
       return queue;
     },

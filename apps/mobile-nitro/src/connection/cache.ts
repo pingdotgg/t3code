@@ -282,6 +282,8 @@ const sharedQueryStore = createEnvironmentQueryStore({
 
 export const queryStoreLayer = Layer.succeed(EnvironmentQueryStore, sharedQueryStore.store);
 
+let cacheDirectoryUrl: string | undefined;
+
 export const imageStore = createImageStore({
   readFile: (path) => t3Platform().readCacheFileBytes(path),
   writeFile: (path, bytes) => t3Platform().writeCacheFileBytes(path, bytes),
@@ -291,6 +293,9 @@ export const imageStore = createImageStore({
     Hex.encode(
       new Uint8Array(t3Platform().digest("SHA-256", toArrayBuffer(new TextEncoder().encode(key)))),
     ),
+  fileUrl: (path) =>
+    (cacheDirectoryUrl ??= t3Platform().cacheDirectoryUrl()) +
+    path.split("/").map(encodeURIComponent).join("/"),
 });
 
 /** Bytes the environment's cached files take on disk; 0 when it has none or the read fails. */

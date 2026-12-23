@@ -15,6 +15,9 @@ import type { useMediaActions } from "../../state/mediaActions";
 const harness = vi.hoisted(() => ({
   refreshAssetUrl:
     vi.fn<(environmentId: string, resource: { url: string }) => Promise<string | null>>(),
+  // The revision the last mint reported, and the one the refresh in the test reports.
+  mintedRevision: undefined as string | undefined,
+  refreshedRevision: undefined as string | undefined,
   alert: vi.fn(),
   share: vi.fn<typeof downloadAndShareAttachment>(),
   download: vi.fn<typeof downloadAttachmentForPreview>(),
@@ -23,8 +26,22 @@ const harness = vi.hoisted(() => ({
   presentationFinished: false,
 }));
 
+vi.mock("../../lib/cachedAssetImage", () => ({
+  cachedAssetImage: (_environmentId: string, _resource: unknown, revision?: string) =>
+    revision === undefined
+      ? null
+      : { key: revision, uri: Promise.resolve(`file:///cache/${revision}`) },
+}));
+vi.mock("@t3tools/client-runtime/state/asset-image-cache-key", () => ({
+  assetImageCacheKey: (_environmentId: string, _resource: unknown, revision?: string) => revision,
+}));
 vi.mock("../../state/assets", () => ({
   refreshAssetUrl: harness.refreshAssetUrl,
+  mintedAssetFileRevision: () => harness.mintedRevision,
+  refreshAssetUrlState: (environmentId: string, resource: { url: string }) =>
+    harness
+      .refreshAssetUrl(environmentId, resource)
+      .then((url) => (url === null ? null : { url, fileRevision: harness.refreshedRevision })),
   useRefreshAssetUrl: (environmentId: string, resource: { url: string }) => () =>
     harness.refreshAssetUrl(environmentId, resource),
 }));
@@ -291,4 +308,25 @@ it("loads a workspace PDF when retried after reconnecting through a new address"
   )!;
   await act(async () => retry.click());
   expect(preview.container.textContent).toBe("Project manual");
+});
+
+it("opens the original an inline image stored, unless the file has changed since", async () => {
+  harness.refreshAssetUrl.mockImplementation(async () => "https://signed.test/a.png");
+  const selected = image("https://github.com/a.png");
+  try {
+    harness.mintedRevision = "1";
+    harness.refreshedRevision = "1";
+    {
+      await using _preview = await openGallery(selected, [selected], true);
+      expect(harness.previews.at(-1)).toMatchObject({ images: [{ uri: "file:///cache/1" }] });
+    }
+    harness.refreshedRevision = "2";
+    await using _preview = await openGallery(selected, [selected], true);
+    expect(harness.previews.at(-1)).toMatchObject({
+      images: [{ uri: "https://signed.test/a.png" }],
+    });
+  } finally {
+    harness.mintedRevision = undefined;
+    harness.refreshedRevision = undefined;
+  }
 });

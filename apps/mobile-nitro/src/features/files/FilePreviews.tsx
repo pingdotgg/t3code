@@ -11,7 +11,8 @@ import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { platformFetch } from "../../platform/globals.ts";
 import { openUrl, randomUUID, t3Platform } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrl } from "../../state/assets.ts";
+import { useImageAssetUrlState } from "../../state/assets.ts";
+import { storedAssetImage } from "../../ui/assetImages.ts";
 import { Button } from "../../ui/Button.tsx";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { ImageGalleryView } from "../../ui/ImageGalleryView.tsx";
@@ -37,7 +38,10 @@ export type ImageGalleryItem = {
 } & ({ readonly url: string } | { readonly resource: AssetResource });
 
 /** A pinch-to-zoom image fitted to the screen below the navigation bar. */
-export function FittedImage(props: { readonly url: string | null }) {
+export function FittedImage(props: {
+  /** What the view loads: a signed URL, or the file of an image that is already on the phone. */
+  readonly url: string | null;
+}) {
   const insets = useSafeArea("left", "right", "top");
   const bottomInset = useBottomInset();
   return (
@@ -480,13 +484,53 @@ export function ImagePreviewScreen() {
   );
 }
 
+interface ViewerImage {
+  /** The signed URL, which the menu shares and opens. */
+  readonly url: string;
+  /** What the viewer loads: the file the thread stored for this revision, else `url`. */
+  readonly source: string;
+  readonly stored: ReturnType<typeof storedAssetImage>;
+}
+
+/**
+ * An image for the Android viewer, null while it has no URL. The source is chosen once per URL:
+ * the view starts over when its source changes, which would undo the user's zoom and pan.
+ */
+function useViewerImage(environmentId: EnvironmentId, resource: AssetResource): ViewerImage | null {
+  const state = useImageAssetUrlState(environmentId, resource);
+  const [chosen, setChosen] = useState<ViewerImage | null>(null);
+  let image = state._tag === "Success" ? chosen : null;
+  if (state._tag === "Success" && chosen?.url !== state.url) {
+    const stored = storedAssetImage(environmentId, resource, state);
+    image = { url: state.url, source: stored?.url ?? state.url, stored };
+    setChosen(image);
+  }
+  // The system may have emptied the cache folder since the file was read; only then is the URL loaded.
+  useEffect(() => {
+    const stored = image?.stored;
+    if (image === null || stored === undefined) return;
+    let current = true;
+    void stored.isGone().then((gone) => {
+      if (!gone || !current) return;
+      setChosen((now) =>
+        now === image ? { url: image.url, source: image.url, stored: undefined } : now,
+      );
+    });
+    return () => {
+      current = false;
+    };
+  }, [image]);
+  return image;
+}
+
 function AssetImagePreview(props: {
   readonly environmentId: EnvironmentId;
   readonly title: string;
   readonly resource: AssetResource;
 }) {
+  const image = useViewerImage(props.environmentId, props.resource);
   return (
-    <ImagePreview title={props.title} url={useAssetUrl(props.environmentId, props.resource)} />
+    <ImagePreview title={props.title} url={image?.url ?? null} source={image?.source ?? null} />
   );
 }
 
@@ -527,7 +571,12 @@ export function MediaMenu(props: {
   );
 }
 
-function ImagePreview(params: { readonly title: string; readonly url: string | null }) {
+function ImagePreview(params: {
+  readonly title: string;
+  readonly url: string | null;
+  /** What the viewer loads when it is not `url`. */
+  readonly source?: string | null;
+}) {
   const theme = useTheme();
   const m = useMessages();
   const { url } = params;
@@ -543,7 +592,7 @@ function ImagePreview(params: { readonly title: string; readonly url: string | n
           }),
         }}
       />
-      <FittedImage url={url} />
+      <FittedImage url={params.source ?? url} />
     </View>
   );
 }
@@ -552,13 +601,15 @@ function ResolvedGalleryItemUrl(props: {
   readonly environmentId: EnvironmentId;
   readonly index: number;
   readonly resource: AssetResource;
-  readonly onResolved: (index: number, url: string | null) => void;
+  readonly onResolved: (index: number, url: string | null, source: string | null) => void;
 }) {
-  const signed = useAssetUrl(props.environmentId, props.resource);
+  const image = useViewerImage(props.environmentId, props.resource);
+  const url = image?.url ?? null;
+  const source = image?.source ?? null;
   const { index, onResolved } = props;
   useEffect(() => {
-    onResolved(index, signed);
-  }, [index, onResolved, signed]);
+    onResolved(index, url, source);
+  }, [index, onResolved, url, source]);
   return null;
 }
 
@@ -576,13 +627,17 @@ function GalleryPreview(props: {
   const [resolvedUrls, setResolvedUrls] = useState<Array<string | null>>(() =>
     props.items.map((item) => ("url" in item ? item.url : null)),
   );
-  const handleResolved = useCallback((index: number, url: string | null) => {
-    setResolvedUrls((prev) => {
-      if (prev[index] === url) return prev;
+  // What each page loads, which for an image already on the phone is its file, not its URL.
+  const [sources, setSources] = useState(resolvedUrls);
+  const handleResolved = useCallback((index: number, url: string | null, source: string | null) => {
+    const put = (value: string | null) => (prev: Array<string | null>) => {
+      if (prev[index] === value) return prev;
       const next = [...prev];
-      next[index] = url;
+      next[index] = value;
       return next;
-    });
+    };
+    setResolvedUrls(put(url));
+    setSources(put(source));
   }, []);
 
   const currentItem = props.items[page] ?? props.items[0];
@@ -631,7 +686,7 @@ function GalleryPreview(props: {
         }}
       >
         <ImageGalleryView
-          urls={resolvedUrls.map((url) => url ?? "")}
+          urls={sources.map((source) => source ?? "")}
           initialIndex={clampedInitial}
           onPageChange={setPage}
           layout={{ flex: 1 }}

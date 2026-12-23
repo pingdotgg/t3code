@@ -95,10 +95,12 @@ describe("createImageStore", () => {
         },
         filesSize: async (path) =>
           [...files].reduce(
-            (size, [file, bytes]) => (file.startsWith(`${path}/`) ? size + bytes.byteLength : size),
+            (size, [file, bytes]) =>
+              file === path || file.startsWith(`${path}/`) ? size + bytes.byteLength : size,
             0,
           ),
         fileName: (key) => `${key}.image`,
+        fileUrl: (path) => `file:///cache/${path}`,
       });
       const clear = () => store.clearEnvironment(environmentId);
       const load = async (key: string, meanwhile = () => {}, mayStay = () => true) => {
@@ -115,11 +117,37 @@ describe("createImageStore", () => {
         // Resolves once every write before it is done.
         await store.clearEnvironment(EnvironmentId.make("env-b"));
       };
-      return { load, clear };
+      const storedFile = (key: string) => store.storedFile(environmentId, key);
+      return { load, clear, storedFile };
     };
+    const purge = () => files.clear();
     const stored = () => [...files.keys()].flatMap((file) => /(\w+)\.image$/.exec(file)?.[1] ?? []);
-    return { open, stored, downloads: () => downloads };
+    return { open, stored, purge, downloads: () => downloads };
   }
+
+  it("names the file of an image it has read or written, until the file is gone", async () => {
+    const { open, purge } = setup(1);
+    const first = open();
+    expect(first.storedFile("a")).toBeUndefined();
+    await first.load("a");
+    expect(first.storedFile("a")?.url).toBe("file:///cache/env-a/images/0/a.image");
+
+    // A new app run knows nothing until the thread has read the file again.
+    const second = open();
+    expect(second.storedFile("a")).toBeUndefined();
+    await second.load("a");
+    const file = second.storedFile("a");
+    expect(await file?.isGone()).toBe(false);
+    expect(second.storedFile("a")?.url).toBe(file?.url);
+
+    purge();
+    expect(await file?.isGone()).toBe(true);
+    expect(second.storedFile("a")).toBeUndefined();
+
+    await second.load("b");
+    await second.clear();
+    expect(second.storedFile("b")).toBeUndefined();
+  });
 
   it("stores no download of an environment that was cleared or removed meanwhile", async () => {
     const { open, stored, downloads } = setup(1);
@@ -145,10 +173,16 @@ describe("createImageStore", () => {
 
   it("keeps the newest images within its limit, also after an app start", async () => {
     const { open, stored } = setup(10);
-    const { load } = open();
+    const { load, storedFile } = open();
     for (const key of "abcdefghijkl") await load(key);
     // Both folders are full now, and only the older one may be emptied.
     await open().load("m");
     expect(stored().sort().join("")).toBe("ghijklm");
+
+    // A file in a folder that is emptied is no longer named.
+    await load("n");
+    expect(stored().sort().join("")).toBe("ghijkln");
+    expect(storedFile("a")).toBeUndefined();
+    expect(storedFile("g")).toBeDefined();
   });
 });

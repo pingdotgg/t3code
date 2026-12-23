@@ -16,7 +16,9 @@ import {
 } from "../../lib/attachmentDownload";
 import { usePreviewPresentation } from "../../lib/previewPresentation";
 import { translatableError } from "@t3tools/client-runtime/errors";
-import { refreshAssetUrl } from "../../state/assets";
+import { assetImageCacheKey } from "@t3tools/client-runtime/state/asset-image-cache-key";
+import { cachedAssetImage } from "../../lib/cachedAssetImage";
+import { mintedAssetFileRevision, refreshAssetUrlState } from "../../state/assets";
 import {
   filePreviewGallery,
   filePreviewKey,
@@ -80,24 +82,38 @@ async function resolvePreviewUri(
       });
     });
   }
+  // The original an inline image already downloaded is looked up while the URL is minted, so the
+  // lookup delays nothing. It is used only when the mint reports the revision it was stored under.
+  const cached =
+    item.kind === "image"
+      ? cachedAssetImage(
+          item.environmentId,
+          item.resource,
+          mintedAssetFileRevision(item.environmentId, item.resource),
+        )
+      : null;
   // Refresh expired URLs before handing them to Quick Look or ACTION_VIEW, which retain them.
-  const url = await refreshAssetUrl(item.environmentId, item.resource, signal)
-    .then((value) => {
-      if (!value) throw translatableError(msg("Reconnect to this environment and try again."));
-      return value;
+  const url = await refreshAssetUrlState(item.environmentId, item.resource, signal)
+    .then((state) => {
+      if (!state) throw translatableError(msg("Reconnect to this environment and try again."));
+      const remote = state.url + (item.srcFragment ?? "");
+      return cached !== null &&
+        cached.key === assetImageCacheKey(item.environmentId, item.resource, state.fileRevision)
+        ? cached.uri.then((stored) => stored ?? remote)
+        : remote;
     })
     .catch((error: unknown) => {
       // The server cannot fetch this host (an older release, or the host turned off), so the
       // inline image loaded it directly; the preview does the same.
       if (item.resource._tag === SOURCE_CONTROL_MEDIA_ASSET && isUnproxiedMediaError(error)) {
-        return item.resource.url;
+        return item.resource.url + (item.srcFragment ?? "");
       }
       throw new PreviewResolutionError({
         cause: error,
         fallbackMessage: remotePreviewFailureMessage(error, m),
       });
     });
-  return { uri: url + (item.srcFragment ?? "") };
+  return { uri: url };
 }
 
 // Shares from the unresolved item so remote URLs refresh and draft files take their own lease.

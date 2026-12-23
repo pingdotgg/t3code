@@ -169,6 +169,34 @@ export async function refreshAssetUrl(
   resource: AssetResource,
   signal?: AbortSignal,
 ): Promise<string | null> {
+  return (await refreshAssetUrlState(environmentId, resource, signal))?.url ?? null;
+}
+
+/**
+ * The file revision of the URL last minted for `resource`, under which an inline image showing
+ * it is cached. Undefined before a mint has answered.
+ */
+export function mintedAssetFileRevision(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+): string | undefined {
+  if (
+    appAtomRegistry.get(environmentSession.preparedConnectionValueAtom(environmentId))._tag ===
+    "None"
+  )
+    return undefined;
+  const result = appAtomRegistry.get(
+    assetEnvironment.createUrl({ environmentId, input: { resource } }),
+  );
+  return result._tag === "Success" ? result.value.fileRevision : undefined;
+}
+
+/** {@link refreshAssetUrl} with what the server knows of the file. */
+export async function refreshAssetUrlState(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+  signal?: AbortSignal,
+) {
   const connectionAtom = environmentSession.preparedConnectionValueAtom(environmentId);
   if (appAtomRegistry.get(connectionAtom)._tag === "None") return null;
   const atom = assetEnvironment.createUrl({ environmentId, input: { resource } });
@@ -183,7 +211,7 @@ export async function refreshAssetUrl(
   const connection = appAtomRegistry.get(connectionAtom);
   if (connection._tag === "None") return null;
   const state = assetUrlStateFromResult(result, connection.value.httpBaseUrl);
-  return state._tag === "Success" ? state.url : null;
+  return state._tag === "Success" ? state : null;
 }
 
 export interface AuthorizedAssetUrl {

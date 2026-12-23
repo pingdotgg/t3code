@@ -103,6 +103,21 @@ function assetImage(environmentId: EnvironmentId, key: string, url: string): Ass
   return image;
 }
 
+/**
+ * The file that a thread's image left on the phone, for a full-screen viewer to load in place of
+ * downloading the original a second time. Only for the revision `state` names, and answered from
+ * memory: opening an image waits for nothing. See `imageStore.storedFile` for `isGone`.
+ */
+export function storedAssetImage(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+  state: AssetUrlState,
+) {
+  if (state._tag !== "Success") return undefined;
+  const key = assetImageCacheKey(environmentId, resource, state.fileRevision);
+  return key === undefined ? undefined : imageStore.storedFile(environmentId, key);
+}
+
 function holdImage(image: AssetImage) {
   image.views += 1;
   return () => {

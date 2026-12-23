@@ -165,9 +165,12 @@ final class T3NativeImageViewer: NSObject {
         if isNearCurrent(index) { decode(index) }
       } catch {
         guard !finished, !Task.isCancelled else { return }
-        if let next = pendingUrls.removeValue(forKey: index) { urls[index] = next }
+        let next = pendingUrls.removeValue(forKey: index)
+        if let next { urls[index] = next }
         failedLoads.insert(index)
         controller?.setFailed(at: index, retryable: true)
+        // A stored file that has left the disk is no failed download: its URL loads unasked.
+        if url.isFileURL, next != nil { Task { @MainActor [self] in load(index, retry: true) } }
       }
     }
   }

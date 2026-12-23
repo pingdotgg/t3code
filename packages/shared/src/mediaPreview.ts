@@ -56,6 +56,30 @@ const IMAGE_MIME_TYPE_BY_EXTENSION = new Map([
   [".webp", "image/webp"],
 ]);
 
+/**
+ * Whether a file starts as one of the raster formats an image preview draws. A reader that has
+ * only the bytes, and neither a name nor a served type, can show these. An SVG is not one: it
+ * is text, which is told apart by its name or type.
+ */
+export function isRasterImagePreviewBytes(bytes: Uint8Array): boolean {
+  const startsWith = (signature: readonly number[], offset = 0) =>
+    signature.every((byte, index) => bytes[offset + index] === byte);
+  return (
+    // PNG and APNG, JPEG, GIF, BMP, ICO, TIFF in both byte orders
+    startsWith([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) ||
+    startsWith([0xff, 0xd8, 0xff]) ||
+    startsWith([0x47, 0x49, 0x46, 0x38]) ||
+    startsWith([0x42, 0x4d]) ||
+    startsWith([0x00, 0x00, 0x01, 0x00]) ||
+    startsWith([0x49, 0x49, 0x2a, 0x00]) ||
+    startsWith([0x4d, 0x4d, 0x00, 0x2a]) ||
+    // WebP: RIFF....WEBP
+    (startsWith([0x52, 0x49, 0x46, 0x46]) && startsWith([0x57, 0x45, 0x42, 0x50], 8)) ||
+    // HEIC, HEIF and AVIF: an ISO media file opens with its `ftyp` box
+    startsWith([0x66, 0x74, 0x79, 0x70], 4)
+  );
+}
+
 const AUDIO_MIME_TYPE_BY_EXTENSION = new Map([
   [".mp3", "audio/mpeg"],
   [".wav", "audio/wav"],

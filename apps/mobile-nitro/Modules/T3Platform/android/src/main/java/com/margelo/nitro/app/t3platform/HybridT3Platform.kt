@@ -209,6 +209,9 @@ class HybridT3Platform : HybridT3PlatformSpec() {
   override fun readCacheFileSync(path: String): String? =
     runCatching { cacheFile(path).takeIf(File::isFile)?.readText(Charsets.UTF_8) }.getOrNull()
 
+  override fun cacheDirectoryUrl(): String =
+    Uri.fromFile(File(AndroidHost.context.cacheDir, "t3code")).toString().trimEnd('/') + "/"
+
   override fun copyCacheFile(path: String, destination: String): Promise<String> =
     Promise.async {
       val copy = cacheFile(path).copyTo(cacheFile(destination))

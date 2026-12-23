@@ -147,6 +147,10 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     try? String(contentsOf: try Self.cacheURL(path), encoding: .utf8)
   }
 
+  func cacheDirectoryUrl() throws -> String {
+    try Self.cacheDirectory().absoluteString
+  }
+
   func writeCacheFile(path: String, contents: String) throws -> any Promise<Void> {
     return .async { try Self.writeCacheData(path, Data(contents.utf8)) }
   }
@@ -480,10 +484,13 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     guard !components.isEmpty, !components.contains(where: { $0 == ".." || $0 == "." }) else {
       throw RuntimeError("Invalid cache path \(path)")
     }
-    let base = try FileManager.default
+    return components.reduce(try cacheDirectory()) { $0.appendingPathComponent(String($1)) }
+  }
+
+  private static func cacheDirectory() throws -> URL {
+    try FileManager.default
       .url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
       .appendingPathComponent("t3code", isDirectory: true)
-    return components.reduce(base) { $0.appendingPathComponent(String($1)) }
   }
 
   private static func query(_ key: String) -> [String: Any] {
