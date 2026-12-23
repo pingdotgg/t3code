@@ -1,10 +1,15 @@
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 
-import { markdownDestinationHostPath } from "./markdownLinks.ts";
+import { decodeMarkdownString, markdownDestinationHostPath } from "./markdownLinks.ts";
 import { markdownWithAngledPaths } from "./markdownPathSpaces.ts";
 import { chatMarkdownImageSources } from "./markdownPipeline.ts";
-import { isUncPath, isWindowsDrivePath, normalizeProjectPathForComparison } from "./path.ts";
+import {
+  isUncPath,
+  isWindowsAbsolutePath,
+  isWindowsDrivePath,
+  normalizeProjectPathForComparison,
+} from "./path.ts";
 
 const parser = unified().use(remarkParse);
 
@@ -53,9 +58,13 @@ export function appendGeneratedImageEmbeds(reply: string, savedPaths: Iterable<s
   // as text.
   const saved = Array.from(savedPaths);
   const keys = new Set(saved.map(normalizeProjectPathForComparison));
-  const text = markdownWithAngledPaths(reply, (path) =>
-    keys.has(normalizeProjectPathForComparison(markdownDestinationHostPath(path) ?? path)),
-  );
+  const text = markdownWithAngledPaths(reply, (authored) => {
+    // Entities and escapes, as the parser reads them. A Windows `\` is never an escape.
+    const path = decodeMarkdownString(
+      isWindowsAbsolutePath(authored) ? authored.replaceAll("\\", "\\\\") : authored,
+    );
+    return keys.has(normalizeProjectPathForComparison(markdownDestinationHostPath(path) ?? path));
+  });
   const shown = new Set(
     chatMarkdownImageSources(text).flatMap((source) => {
       const path = markdownDestinationHostPath(source);
