@@ -233,7 +233,7 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
           ),
         ),
 
-        Story.expect("a job completed before the table switch is not sent again", ({ ctx }) =>
+        Story.expect("a job claimed before the table switch is not sent again", ({ ctx }) =>
           Effect.gen(function* () {
             const createdAt = DateTime.formatIso(yield* DateTime.now);
             yield* Effect.promise(() =>
@@ -242,48 +242,15 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
                 createdAt,
                 kind: "push_notification",
                 sourceJobId: "legacy-job",
-                apnsStatus: 200,
               }),
             );
-            const claim = yield* ctx.run(
+            const claimed = yield* ctx.run(
               Effect.flatMap(DeliveryAttempts.DeliveryAttempts, (a) =>
                 a.claimSourceJob("legacy-job"),
               ),
             );
-            expect(claim).toBe("completed");
+            expect(claimed).toBe(false);
           }),
-        ),
-
-        // DeliveryAttempts claim lease prevents duplicate claims while live and reclaims after 10m expiry.
-        Story.expect("claim lease blocks while active", ({ ctx }) =>
-          Effect.gen(function* () {
-            const first = yield* ctx.run(
-              Effect.flatMap(DeliveryAttempts.DeliveryAttempts, (a) =>
-                a.claimSourceJob("claim-reclaim-1"),
-              ),
-            );
-            const second = yield* ctx.run(
-              Effect.flatMap(DeliveryAttempts.DeliveryAttempts, (a) =>
-                a.claimSourceJob("claim-reclaim-1"),
-              ),
-            );
-            expect(first).toBe("claimed");
-            expect(second).toBe("in_flight");
-          }),
-        ),
-        Story.advance("11 minutes"),
-        Story.expect("expired claim lease is reclaimed", ({ ctx }) =>
-          ctx
-            .run(
-              Effect.flatMap(DeliveryAttempts.DeliveryAttempts, (a) =>
-                a.claimSourceJob("claim-reclaim-1"),
-              ),
-            )
-            .pipe(
-              Effect.map((reclaimed) => {
-                expect(reclaimed).toBe("claimed");
-              }),
-            ),
         ),
       );
     },
@@ -346,7 +313,7 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
       Story.ok(),
       Story.drainApns(),
       expectAlerts("the registration replay is silent", []),
-      Story.expect("only the alerting delivery stored a claim, in both tables", ({ ctx }) =>
+      Story.expect("each claim is in both tables", ({ ctx }) =>
         Effect.promise(() =>
           Promise.all([
             ctx.db.select().from(RelaySchema.relayDeliveryClaims),
@@ -354,14 +321,14 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
           ]),
         ).pipe(
           Effect.map(([claims, legacyClaims]) => {
-            expect(claims).toHaveLength(1);
-            expect(legacyClaims.map((row) => row.sourceJobId)).toEqual([claims[0]?.sourceJobId]);
+            expect(claims.length).toBeGreaterThan(0);
+            expect(legacyClaims.map((row) => row.sourceJobId).toSorted()).toEqual(
+              claims.map((row) => row.sourceJobId).toSorted(),
+            );
           }),
         ),
       ),
 
-      // Silent and alerting jobs queued at the same instant: the silent one reads rows that already
-      // hold the question, and must leave its alert to the other job.
       Story.advance("1 second"),
       Story.External.clearRecorded("apns"),
       Story.Host.publishActivity(box, "older"),

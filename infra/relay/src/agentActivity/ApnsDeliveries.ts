@@ -94,21 +94,9 @@ type ChosenDelivery = ChosenLiveActivityDelivery | ChosenPushNotificationDeliver
 export type ApnsDeliveryError =
   | ApnsDeliveryQueue.ApnsDeliveryQueueError
   | ApnsDeliveryJobVerificationError
-  | ApnsDeliveryJobClaimInFlight
   | DeliveryAttempts.DeliveryAttemptRecordPersistenceError
   | LiveActivities.LiveActivityTargetListPersistenceError
   | LiveActivities.LiveActivityDeliveryMarkPersistenceError;
-
-export class ApnsDeliveryJobClaimInFlight extends Schema.TaggedError<ApnsDeliveryJobClaimInFlight>()(
-  "ApnsDeliveryJobClaimInFlight",
-  {
-    sourceJobId: Schema.String,
-  },
-) {
-  override get message(): string {
-    return `APNs delivery job '${this.sourceJobId}' is already in flight`;
-  }
-}
 
 export class ApnsDeliveryTransportError extends Schema.TaggedError<ApnsDeliveryTransportError>()(
   "ApnsDeliveryTransportError",
@@ -519,18 +507,17 @@ const make = Effect.gen(function* () {
   const apns = yield* Apns.ApnsClient;
   const activityRows = yield* AgentActivityRows.AgentActivityRows;
 
-  const currentAggregate = Effect.fnUntraced(function* (userId: string) {
+  const userHasContentToShow = Effect.fnUntraced(function* (userId: string) {
     const now = yield* DateTime.now;
-    return makeAggregateState({
-      activeStates: yield* activityRows.listForUser({ userId }),
-      terminalState: null,
-      nowMs: now.epochMilliseconds,
-    });
-  });
-
-  const userHasContentToShow = (userId: string) =>
-    currentAggregate(userId).pipe(
-      Effect.map((aggregate) => aggregate !== null),
+    return yield* activityRows.listForUser({ userId }).pipe(
+      Effect.map(
+        (activeStates) =>
+          makeAggregateState({
+            activeStates,
+            terminalState: null,
+            nowMs: now.epochMilliseconds,
+          }) !== null,
+      ),
       // Keep the card on persistence failures; a later sweep can retry.
       Effect.catch((error) =>
         Effect.logWarning("Content recheck failed; keeping the card", { error }).pipe(
@@ -538,38 +525,6 @@ const make = Effect.gen(function* () {
         ),
       ),
     );
-
-  /**
-   * What a silent update should paint now, or null to leave the card alone. Reading the current
-   * rows instead of the job's snapshot makes repeated, late, and reordered jobs harmless.
-   */
-  const silentUpdateContent = Effect.fnUntraced(function* (input: {
-    readonly target: LiveActivities.TargetRow;
-    readonly queuedAggregate: RelayAgentActivityAggregateState | null;
-    readonly nowMs: number;
-  }) {
-    const nextAggregate = yield* currentAggregate(input.target.user_id).pipe(
-      Effect.catch((error) =>
-        Effect.logWarning("Content recheck failed; skipping silent update", { error }).pipe(
-          Effect.as(null),
-        ),
-      ),
-    );
-    const previousAggregate = parseAggregate(input.target.last_aggregate_json);
-    if (nextAggregate === null || Equal.equals(previousAggregate, nextAggregate)) return null;
-    // Without a baseline an owed alert cannot be recognized, so newer rows wait for their own job.
-    if (previousAggregate === null) {
-      return Equal.equals(input.queuedAggregate, nextAggregate) ? nextAggregate : null;
-    }
-    const preferences = parsePreferences(input.target.preferences_json);
-    const transition = { previousAggregate, nextAggregate, preferences };
-    // Painting a row that still owes an alert would make it look already seen.
-    const owesAlert =
-      preferences?.notificationsEnabled === true &&
-      (alertForAttentionTransition(transition) ??
-        alertForNewlyTerminal({ ...transition, nowMs: input.nowMs, includeUnobserved: true })) !==
-        null;
-    return owesAlert ? null : nextAggregate;
   });
 
   const stateIdentityIsCurrent = Effect.fnUntraced(function* (input: {
@@ -686,7 +641,7 @@ const make = Effect.gen(function* () {
     });
     let deliveryTarget = input.target;
     const now = yield* DateTime.now;
-    let aggregate =
+    const aggregate =
       input.aggregate === null ? null : sanitizeAgentActivityAggregateState(input.aggregate);
     let alert = input.alert ?? null;
     const recoverTransportError = (cause: Apns.ApnsError) =>
@@ -698,19 +653,8 @@ const make = Effect.gen(function* () {
         },
         cause,
       );
-    // Claims cost several writes, and silent updates are most deliveries. They need none, because
-    // they paint the current rows whichever job arrives.
-    const isSilentUpdate = input.kind === "live_activity_update" && alert === null;
-    yield* Effect.annotateCurrentSpan({ "relay.delivery.silent": isSilentUpdate });
-    const claim = isSilentUpdate ? "claimed" : yield* attempts.claimSourceJob(input.sourceJobId);
-    const completeJob = isSilentUpdate
-      ? Effect.void
-      : attempts.completeSourceJob(input.sourceJobId);
-    if (claim === "completed") {
+    if (!(yield* attempts.claimSourceJob(input.sourceJobId))) {
       return duplicateJobResult({ deviceId: input.target.device_id, kind: input.kind });
-    }
-    if (claim === "in_flight") {
-      return yield* new ApnsDeliveryJobClaimInFlight({ sourceJobId: input.sourceJobId });
     }
     const currentTarget = yield* currentSignedJobTarget({
       target: input.target,
@@ -718,18 +662,7 @@ const make = Effect.gen(function* () {
       token: input.token,
     });
     if (!currentTarget) {
-      yield* completeJob;
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
-    }
-    if (isSilentUpdate) {
-      aggregate = yield* silentUpdateContent({
-        target: currentTarget,
-        queuedAggregate: aggregate,
-        nowMs: now.epochMilliseconds,
-      });
-      if (aggregate === null) {
-        return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
-      }
     }
     deliveryTarget = currentTarget;
     if (alert) {
@@ -767,14 +700,12 @@ const make = Effect.gen(function* () {
               : null));
     }
     if (
-      !isSilentUpdate &&
       aggregate !== null &&
       !(yield* aggregateRowsAreCurrent({
         userId: input.target.user_id,
         aggregate,
       }))
     ) {
-      yield* completeJob;
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     // A contentless end must not retire a card that newer work now owns. An
@@ -785,7 +716,6 @@ const make = Effect.gen(function* () {
       parsePreferences(currentTarget.preferences_json)?.liveActivitiesEnabled !== false &&
       (yield* userHasContentToShow(input.target.user_id))
     ) {
-      yield* completeJob;
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     const { epochSeconds, iso, request } = makeLiveActivityDeliveryRequest(
@@ -822,7 +752,6 @@ const make = Effect.gen(function* () {
         invalidatedAt: iso,
       });
     }
-    yield* completeJob;
     return {
       deviceId: input.target.device_id,
       kind: input.kind,
@@ -872,16 +801,11 @@ const make = Effect.gen(function* () {
         },
         cause,
       );
-    const claim = yield* attempts.claimSourceJob(input.sourceJobId);
-    const completeJob = attempts.completeSourceJob(input.sourceJobId);
-    if (claim === "completed") {
+    if (!(yield* attempts.claimSourceJob(input.sourceJobId))) {
       return duplicateJobResult({
         deviceId: input.target.device_id,
         kind: "push_notification",
       });
-    }
-    if (claim === "in_flight") {
-      return yield* new ApnsDeliveryJobClaimInFlight({ sourceJobId: input.sourceJobId });
     }
     const currentTarget = yield* currentSignedJobTarget({
       target: input.target,
@@ -889,7 +813,6 @@ const make = Effect.gen(function* () {
       token: input.token,
     });
     if (!currentTarget) {
-      yield* completeJob;
       return staleJobResult({
         deviceId: input.target.device_id,
         kind: "push_notification",
@@ -901,7 +824,6 @@ const make = Effect.gen(function* () {
         notification,
       }))
     ) {
-      yield* completeJob;
       return staleJobResult({
         deviceId: input.target.device_id,
         kind: "push_notification",
@@ -920,7 +842,6 @@ const make = Effect.gen(function* () {
           })
         : preferences?.notificationsEnabled === true;
     if (!alertAllowed) {
-      yield* completeJob;
       return staleJobResult({ deviceId: input.target.device_id, kind: "push_notification" });
     }
     const result = yield* apns
@@ -944,7 +865,6 @@ const make = Effect.gen(function* () {
         invalidatedAt: DateTime.formatIso(now),
       });
     }
-    yield* completeJob;
     return {
       deviceId: input.target.device_id,
       kind: "push_notification" as const,

@@ -2,7 +2,7 @@
   "type": "diff",
   "version": "9",
   "dialect": "postgres",
-  "id": "522ec548-b55f-4e40-90b3-00c8ee94bfdc",
+  "id": "13f3a5bb-d924-494b-91c3-eeec361b5214",
   "prevIds": ["d6bfc09f-e879-4d70-8adc-6969ed1bfa7f"],
   "footprints": [
     {
@@ -54,22 +54,6 @@
         "type": "varchar(64)",
         "typeSchema": null,
         "notNull": true,
-        "dimensions": 0,
-        "default": null,
-        "generated": null,
-        "identity": null,
-        "entityType": "columns"
-      }
-    },
-    {
-      "op": "create",
-      "row": {
-        "schema": "public",
-        "table": "relay_delivery_claims",
-        "name": "completed_at",
-        "type": "varchar(64)",
-        "typeSchema": null,
-        "notNull": false,
         "dimensions": 0,
         "default": null,
         "generated": null,
