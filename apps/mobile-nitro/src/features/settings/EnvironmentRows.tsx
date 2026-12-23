@@ -47,7 +47,7 @@ import {
   connectionState,
   environmentStatusText,
   phaseColor,
-  useRelayRegistration,
+  useRemovedFromAccount,
 } from "./environmentStatus.ts";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
 
@@ -302,14 +302,14 @@ function useConnectionStatus(presentation: EnvironmentPresentation) {
   const environmentId = presentation.entry.target.environmentId;
   const m = useMessages();
   const state = connectionState(useAtomValue(environmentCatalog.stateAtom(environmentId)));
-  const relayRegistration = useRelayRegistration(environmentId);
+  const removedFromAccount = useRemovedFromAccount(presentation, state);
   const phase = presentation.connection.phase;
   const unsupported = phase === "unsupported";
   const enabled = presentation.entry.enabled && !unsupported;
   return {
     unsupported,
     enabled,
-    diagnosis: connectionDiagnosis(presentation, state, relayRegistration, m),
+    diagnosis: connectionDiagnosis(presentation, state, removedFromAccount, m),
     canRetry: hasSavedBearerRoute(presentation.entry),
     dotPhase: enabled || unsupported ? phase : ("available" as const),
   };

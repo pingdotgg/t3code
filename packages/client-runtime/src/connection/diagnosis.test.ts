@@ -1,4 +1,8 @@
-import { EnvironmentAuthInvalidError, EnvironmentScopeRequiredError } from "@t3tools/contracts";
+import {
+  EnvironmentAuthInvalidError,
+  EnvironmentId,
+  EnvironmentScopeRequiredError,
+} from "@t3tools/contracts";
 import {
   RelayEnvironmentConnectNotAuthorizedError,
   RelayEnvironmentEndpointUnavailableError,
@@ -6,7 +10,8 @@ import {
 } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 
-import { presentConnectionDiagnosis } from "./diagnosis.ts";
+import { BearerConnectionProfile, type ConnectionRoute } from "./catalog.ts";
+import { failsOnlyThroughConnect, presentConnectionDiagnosis } from "./diagnosis.ts";
 import {
   mapManagedRelayError,
   mapRemoteDpopEnvironmentError,
@@ -14,10 +19,15 @@ import {
 } from "./errors.ts";
 import {
   AVAILABLE_CONNECTION_STATE,
+  BearerConnectionTarget,
+  ConnectionTransientError,
+  RelayConnectionTarget,
   type ConnectionAttemptError,
   type SupervisorConnectionState,
 } from "./model.ts";
+import { entryWithRoutes } from "./routes.ts";
 import { ManagedRelayRequestFailedError } from "../relay/managedRelay.ts";
+import * as Option from "effect/Option";
 
 const backoff = (lastFailure: ConnectionAttemptError): SupervisorConnectionState => ({
   ...AVAILABLE_CONNECTION_STATE,
@@ -69,7 +79,7 @@ describe("presentConnectionDiagnosis", () => {
   });
 
   it("offers local removal once the T3 Connect account no longer lists the host", () => {
-    const state = backoff(
+    const notLinked = backoff(
       fromRelay(
         new RelayEnvironmentConnectNotAuthorizedError({
           code: "environment_connect_not_authorized",
@@ -78,18 +88,57 @@ describe("presentConnectionDiagnosis", () => {
         }),
       ),
     );
-    const present = (relayRegistration: "registered" | "unregistered" | "unknown") =>
-      presentConnectionDiagnosis({ hostLabel: "Mac mini", state, via: "relay", relayRegistration });
-
-    expect(present("unregistered")?.headline).toBe(
-      "Mac mini was removed from your T3 Connect account",
+    // A route learned over T3 Connect that does not answer outranks the relay's refusal.
+    const learnedRouteDown = backoff(
+      new ConnectionTransientError({ reason: "network", detail: "fetch failed", via: "direct" }),
     );
-    expect(present("unregistered")?.steps).toEqual([
-      "If you no longer use Mac mini, remove it from this device.",
-      "To use it again, on Mac mini, open Settings > Sharing & access and turn T3 Connect on.",
-    ]);
+    for (const state of [notLinked, learnedRouteDown]) {
+      const diagnosis = presentConnectionDiagnosis({
+        hostLabel: "Mac mini",
+        state,
+        via: "direct",
+        removedFromAccount: true,
+      });
+      expect(diagnosis?.headline).toBe("Mac mini was removed from your T3 Connect account");
+      expect(diagnosis?.steps).toEqual([
+        "If you no longer use Mac mini, remove it from this device.",
+        "To use it again, on Mac mini, open Settings > Sharing & access and turn T3 Connect on.",
+      ]);
+    }
     // A listing that has not answered proves nothing about the link.
-    expect(present("unknown")?.headline).toBe("Mac mini is not linked to your T3 Connect account");
+    expect(diagnose(notLinked)?.headline).toBe("Mac mini is not linked to your T3 Connect account");
+  });
+
+  it("reads the account listing only for a failing host saved through T3 Connect", () => {
+    const environmentId = EnvironmentId.make("environment-1");
+    const relay: ConnectionRoute = {
+      target: new RelayConnectionTarget({ environmentId, label: "Mac mini" }),
+      profile: Option.none(),
+    };
+    const bearer = (authorization?: "t3-connect"): ConnectionRoute => ({
+      target: new BearerConnectionTarget({ environmentId, label: "Mac mini", connectionId: "lan" }),
+      profile: Option.some(
+        new BearerConnectionProfile({
+          connectionId: "lan",
+          environmentId,
+          label: "Mac mini",
+          httpBaseUrl: "http://192.168.1.10:3773/",
+          wsBaseUrl: "ws://192.168.1.10:3773/",
+          ...(authorization === undefined ? {} : { learned: true, authorization }),
+        }),
+      ),
+    });
+    const entry = (...routes: ReadonlyArray<ConnectionRoute>) =>
+      entryWithRoutes({ ...relay, enabled: true }, routes);
+    const failing = backoff(
+      new ConnectionTransientError({ reason: "network", detail: "fetch failed" }),
+    );
+
+    expect(failsOnlyThroughConnect(entry(relay), failing)).toBe(true);
+    expect(failsOnlyThroughConnect(entry(relay, bearer("t3-connect")), failing)).toBe(true);
+    // A pairing made by hand still reaches the host without the account.
+    expect(failsOnlyThroughConnect(entry(relay, bearer()), failing)).toBe(false);
+    expect(failsOnlyThroughConnect(entry(relay), AVAILABLE_CONNECTION_STATE)).toBe(false);
   });
 
   it("stops at T3 Connect when this device cannot reach the relay", () => {

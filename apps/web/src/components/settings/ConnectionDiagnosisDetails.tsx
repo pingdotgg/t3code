@@ -5,6 +5,7 @@ import {
   type ConnectionDiagnosis,
   connectionDiagnosisText,
   connectionRoutes,
+  failsOnlyThroughConnect,
   hasRelayRoute,
   presentConnectionDiagnosis,
 } from "@t3tools/client-runtime/connection";
@@ -51,7 +52,9 @@ export function useConnectionDiagnosis(environment: EnvironmentPresentation) {
             via: relayOnly ? "relay" : "direct",
             // With a direct route as well, the relay's health says nothing about the route in use.
             relayStatus: relayOnly ? Option.getOrNull(relayStatus ?? Option.none()) : null,
-            relayRegistration: Discovery.relayEnvironmentRegistration(discovery, environmentId),
+            removedFromAccount:
+              failsOnlyThroughConnect(environment.entry, state) &&
+              Discovery.relayEnvironmentRegistration(discovery, environmentId) === "unregistered",
             clientVersion: APP_VERSION,
             serverVersion: environment.serverConfig?.environment.serverVersion,
           },

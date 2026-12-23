@@ -6,12 +6,11 @@ import {
   connectionStatusText,
   type EnvironmentConnectionPresentation,
   type EnvironmentPresentation,
+  failsOnlyThroughConnect,
   hasRelayRoute,
   presentConnectionDiagnosis,
 } from "@t3tools/client-runtime/connection";
 import type { SupervisorConnectionState } from "@t3tools/client-runtime/connection";
-import { Discovery } from "@t3tools/client-runtime/relay";
-import type { EnvironmentId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 
@@ -57,10 +56,17 @@ export function connectionState(
   return AsyncResult.getOrElse(result, () => AVAILABLE_CONNECTION_STATE);
 }
 
-/** Whether the T3 Connect account still lists the environment, for `connectionDiagnosis`. */
-export function useRelayRegistration(environmentId: EnvironmentId) {
-  return useAtomValue(relayEnvironmentDiscovery.stateValueAtom, (discovery) =>
-    Discovery.relayEnvironmentRegistration(discovery, environmentId),
+/** For `connectionDiagnosis`. Reads the account listing only for a row it can explain. */
+export function useRemovedFromAccount(
+  presentation: EnvironmentPresentation | null,
+  state: SupervisorConnectionState,
+): boolean {
+  return useAtomValue(
+    relayEnvironmentDiscovery.removedFromAccountAtom(
+      presentation !== null && failsOnlyThroughConnect(presentation.entry, state)
+        ? presentation.entry.target.environmentId
+        : null,
+    ),
   );
 }
 
@@ -68,7 +74,7 @@ export function useRelayRegistration(environmentId: EnvironmentId) {
 export function connectionDiagnosis(
   presentation: EnvironmentPresentation | null,
   state: SupervisorConnectionState,
-  relayRegistration: Discovery.RelayEnvironmentRegistration,
+  removedFromAccount: boolean,
   resolve: MessageResolver,
 ): ConnectionDiagnosis | null {
   if (presentation === null || !presentation.entry.enabled) return null;
@@ -81,7 +87,7 @@ export function connectionDiagnosis(
       hostLabel: presentation.entry.target.label,
       state,
       via: relayOnly ? "relay" : "direct",
-      relayRegistration,
+      removedFromAccount,
       clientVersion: t3Platform().appVersion(),
       serverVersion: presentation.serverConfig?.environment.serverVersion,
     },

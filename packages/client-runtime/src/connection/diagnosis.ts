@@ -11,8 +11,9 @@ import type {
   ConnectionHop,
   SupervisorConnectionState,
 } from "./model.ts";
+import type { ConnectionCatalogEntry } from "./catalog.ts";
 import { presentConnectionState } from "./presentation.ts";
-import type { RelayEnvironmentRegistration } from "../relay/discovery.ts";
+import { connectionRoutes, isRelayLearnedRoute } from "./routes.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -45,8 +46,8 @@ export interface ConnectionDiagnosisInput {
     RelayEnvironmentStatusResponse,
     "status" | "endpointFailure" | "endpointStatus" | "offlineReason"
   > | null;
-  /** Whether the T3 Connect account still lists this environment. */
-  readonly relayRegistration?: RelayEnvironmentRegistration | undefined;
+  /** The T3 Connect account stopped listing an environment that `failsOnlyThroughConnect`. */
+  readonly removedFromAccount?: boolean | undefined;
   readonly clientVersion?: string | undefined;
   readonly serverVersion?: string | null | undefined;
 }
@@ -81,13 +82,13 @@ function locate(input: ConnectionDiagnosisInput): Located | null {
   if (failure?.reason === "session-pending" && failure.failureCause === undefined) {
     return { hop: "device", cause: "session_pending" };
   }
+  // The last failure can come from a route learned over T3 Connect, which outranks the relay's
+  // refusal, so the account listing decides and not the failure's cause.
+  if (failure !== null && input.removedFromAccount === true) {
+    return { hop: "relay", cause: "deregistered" };
+  }
   if (failure?.hop !== undefined) {
-    const deregistered =
-      failure.failureCause === "not_linked" && input.relayRegistration === "unregistered";
-    return {
-      hop: failure.hop,
-      cause: deregistered ? "deregistered" : (failure.failureCause ?? null),
-    };
+    return { hop: failure.hop, cause: failure.failureCause ?? null };
   }
   if (failure !== null) {
     const unreachable =
@@ -449,6 +450,22 @@ function hopLabel(hop: ConnectionHop, host: string, resolve: M): string {
     case "server":
       return resolve(msg`T3 Code on ${{ host }}`);
   }
+}
+
+/**
+ * A failing environment that only T3 Connect can explain: every saved route is the T3 Connect
+ * route or one learned over it. Only then does the account listing say why it fails.
+ */
+export function failsOnlyThroughConnect(
+  entry: ConnectionCatalogEntry,
+  state: SupervisorConnectionState,
+): boolean {
+  return (
+    state.lastFailure !== null &&
+    connectionRoutes(entry).every(
+      (route) => route.target._tag === "RelayConnectionTarget" || isRelayLearnedRoute(route),
+    )
+  );
 }
 
 /**

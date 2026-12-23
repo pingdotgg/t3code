@@ -23,6 +23,22 @@ export function createRelayEnvironmentDiscoveryAtoms<R, E>(
       () => RelayEnvironmentDiscovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
     ),
   ).pipe(Atom.withLabel("relay-environment-discovery-value"));
+  const notRemovedAtom = Atom.make(false);
+  /**
+   * Whether the account stopped listing an environment. Pass null for a row that does not need
+   * the answer, so it subscribes to nothing; a refresh in progress reads as still listed.
+   */
+  const removedFromAccountAtom = Atom.family((environmentId: string | null) =>
+    environmentId === null
+      ? notRemovedAtom
+      : Atom.make(
+          (get) =>
+            RelayEnvironmentDiscovery.relayEnvironmentRegistration(
+              get(stateValueAtom),
+              environmentId,
+            ) === "unregistered",
+        ),
+  );
   const refresh = createRuntimeCommand(runtime, {
     label: "relay-environment-discovery:refresh",
     concurrency: { mode: "singleFlight", key: () => "refresh" },
@@ -44,6 +60,7 @@ export function createRelayEnvironmentDiscoveryAtoms<R, E>(
   return {
     stateAtom,
     stateValueAtom,
+    removedFromAccountAtom,
     refresh,
     refreshAfterMutation,
   };

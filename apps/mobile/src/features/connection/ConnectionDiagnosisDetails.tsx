@@ -5,11 +5,11 @@ import {
   type ConnectionDiagnosis,
   connectionDiagnosisText,
   connectionRoutes,
+  failsOnlyThroughConnect,
   hasRelayRoute,
   presentConnectionDiagnosis,
   type EnvironmentPresentation,
 } from "@t3tools/client-runtime/connection";
-import { Discovery } from "@t3tools/client-runtime/relay";
 import type { EnvironmentId } from "@t3tools/contracts";
 import Constants from "expo-constants";
 import { AsyncResult } from "effect/reactivity";
@@ -35,8 +35,12 @@ export function useConnectionDiagnosis(
     useAtomValue(environmentCatalog.stateAtom(environmentId)),
     () => AVAILABLE_CONNECTION_STATE,
   );
-  const relayRegistration = useAtomValue(relayEnvironmentDiscovery.stateValueAtom, (discovery) =>
-    Discovery.relayEnvironmentRegistration(discovery, environmentId),
+  const removedFromAccount = useAtomValue(
+    relayEnvironmentDiscovery.removedFromAccountAtom(
+      presentation !== null && failsOnlyThroughConnect(presentation.entry, state)
+        ? environmentId
+        : null,
+    ),
   );
   if (presentation === null || !presentation.entry.enabled) return { diagnosis: null, state };
   const phase = presentation.connection.phase;
@@ -48,7 +52,7 @@ export function useConnectionDiagnosis(
       hostLabel: presentation.entry.target.label,
       state,
       via: relayOnly ? "relay" : "direct",
-      relayRegistration,
+      removedFromAccount,
       clientVersion: Constants.expoConfig?.version,
       serverVersion: presentation.serverConfig?.environment.serverVersion,
     },
