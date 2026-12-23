@@ -310,9 +310,7 @@ function OpenCommandPaletteContent() {
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const threads = useAtomValue(paletteThreadShellsAtom);
   const draft = useAtomValue(newChatDraftAtom);
-  const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) =>
-    prefs.labsWarningAccepted ? prefs.boringSidebarEnabled : null,
-  );
+  const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.boringSidebarEnabled);
 
   const selection = useAtomValue(selectionAtom);
   const inputRef = useRef<TextInputRef | null>(null);
@@ -510,22 +508,20 @@ function OpenCommandPaletteContent() {
       });
     }
 
-    if (boringSidebarEnabled !== null) {
-      actions.push({
-        key: "toggleBoringSidebar",
-        kind: "action",
-        title: boringSidebarEnabled
-          ? m(msg("Turn off boring sidebar"))
-          : m(msg("Turn on boring sidebar")),
-        searchTerms: [
-          "toggle boring sidebar",
-          "group by project",
-          "project folders",
-          m(msg("Boring sidebar (group by project)")),
-        ],
-        run: () => void savePreferences({ boringSidebarEnabled: !boringSidebarEnabled }),
-      });
-    }
+    actions.push({
+      key: "toggleBoringSidebar",
+      kind: "action",
+      title: boringSidebarEnabled
+        ? m(msg("Turn off boring sidebar"))
+        : m(msg("Turn on boring sidebar")),
+      searchTerms: [
+        "toggle boring sidebar",
+        "group by project",
+        "project folders",
+        m(msg("Boring sidebar (group by project)")),
+      ],
+      run: () => void savePreferences({ boringSidebarEnabled: !boringSidebarEnabled }),
+    });
 
     if (canTriage && triageEnvironmentId !== null) {
       const label = labelByEnvironmentId.get(triageEnvironmentId);
