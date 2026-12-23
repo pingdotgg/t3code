@@ -273,7 +273,6 @@ export function SavedViewsMenu<Preferences extends Stored, Stored, Encoded>({
                 </Label>
                 <Input
                   id={inputId}
-                  dir="auto"
                   autoFocus
                   value={editor?.name ?? ""}
                   maxLength={SAVED_VIEW_NAME_MAX_LENGTH}

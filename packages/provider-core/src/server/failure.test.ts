@@ -136,14 +136,20 @@ it("preserves actionable T3 errors wrapped by turn startup", () => {
   );
 });
 
-it("tells the user to sign in only when an ACP agent answers auth_required", () => {
+it("explains ACP sign-in and MCP startup failures without exposing agent details", () => {
   const providerSessionId = ProviderSessionId.make("provider-session:private-id");
-  const sessionOpenFailure = (code: number) => ({
+  const sessionOpenFailure = (code: number, details?: string, method = "session/new") => ({
     _tag: "ProviderSessionOpenError",
     cause: new ProviderAdapter.ProviderAdapterOpenSessionError({
       driver: ProviderDriverKind.make("acpRegistry"),
       providerSessionId,
-      cause: Cause.fail({ _tag: "AcpRequestError", code, errorMessage: "Private agent text" }),
+      cause: Cause.fail({
+        _tag: "AcpRequestError",
+        method,
+        code,
+        errorMessage: "Private agent text",
+        data: { details },
+      }),
     }),
   });
 
@@ -152,6 +158,19 @@ it("tells the user to sign in only when an ACP agent answers auth_required", () 
     "The provider needs you to sign in. Sign in from its provider settings or with its own CLI or app, then retry the turn.",
   );
   assert.isUndefined(knownProviderFailureMessage(sessionOpenFailure(-32603)));
+  assert.isUndefined(knownProviderFailureMessage(sessionOpenFailure(-32603, "fetch failed")));
+  const details = "MCP private-name initialize failed: HTTP 401: private details";
+  for (const method of ["session/new", "session/load", "session/resume", "session/fork"]) {
+    assert.equal(
+      makeProviderFailure({
+        cause: Cause.fail(sessionOpenFailure(-32603, details, method)),
+      }).message,
+      "The agent could not initialize an MCP server. Check the agent's MCP server settings and reconnect.",
+    );
+  }
+  assert.isUndefined(
+    knownProviderFailureMessage(sessionOpenFailure(-32603, details, "session/prompt")),
+  );
 });
 
 it("surfaces Codex managed requirements rejections for simple and compound policy variants", () => {
