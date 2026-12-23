@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { Mount } from "effect/ui";
 
-import { isElementOfAnyWindow } from "./ownerWindow.ts";
+import { isElementOfAnyWindow, isShadowRootOfAnyWindow } from "./ownerWindow.ts";
 
 // apps/web's useBroadcastMode: with Broadcast mode on, detected emails, IP addresses, keys and
 // amounts paint as grey bars, and `data-broadcast-private` / `data-broadcast-field` hide what a
@@ -94,7 +94,7 @@ const sensitive = new RegExp(
 export function maskBroadcastText(doc: Document) {
   const view = doc.defaultView;
   if (!view) return;
-  const { ShadowRoot, StaticRange } = view;
+  const { StaticRange } = view;
   const registry = view.CSS.highlights;
   const mask = registry && new view.Highlight();
   if (mask) {
@@ -150,7 +150,7 @@ export function maskBroadcastText(doc: Document) {
             });
             mask.add(range);
             const parent =
-              part.node.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
+              part.node.parentElement ?? (isShadowRootOfAnyWindow(root) ? root.host : null);
             // An editor re-renders a node whose attributes change, which would mask it again forever.
             const owner = parent?.closest("[contenteditable]:not([contenteditable=false])")
               ? null
