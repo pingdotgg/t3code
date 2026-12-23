@@ -1628,7 +1628,10 @@ export const layerOrchestratorToolkit = servedToolkitRegistration(
   OrchestratorHandlers.layer,
 ).pipe(Layer.provide(OrchestratorMcpService.layer), Layer.provide(ThreadMetadataMcpService.layer));
 
-export const layerThreadToolkit = servedToolkitRegistration(ThreadToolkit, ThreadHandlers.layer);
+export const layerThreadToolkit = servedToolkitRegistration(
+  ThreadToolkit,
+  ThreadHandlers.layer,
+).pipe(Layer.provide(OrchestratorMcpService.layer));
 const layerWorkflowToolkit = servedToolkitRegistration(WorkflowToolkit, WorkflowHandlers.layer);
 
 export const layerMessageToolkit = servedToolkitRegistration(MessageToolkit, MessageHandlers.layer);

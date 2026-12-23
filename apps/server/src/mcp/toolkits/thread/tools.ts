@@ -29,11 +29,11 @@ import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
-import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 
 const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
   description:
@@ -188,7 +188,7 @@ const ThreadConfigureTool = Tool.make("t3_thread_configure", {
   dependencies: [
     ...commandTool.dependencies,
     ProviderRegistry.ProviderRegistry,
-    ProjectService.ProjectService,
+    OrchestratorMcpService.OrchestratorMcpService,
   ],
 }).annotate(Tool.Destructive, true);
 
