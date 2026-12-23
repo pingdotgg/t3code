@@ -46,6 +46,12 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     DispatchQueue.main.async { MainActor.assumeIsolated { Self.sheets.last?.dismiss() } }
   }
 
+  func setOnSheetDismissPrevented(listener: (any Callback<(), Void>)?) throws {
+    DispatchQueue.main.async {
+      MainActor.assumeIsolated { Self.sheets.last?.onDismissPrevented = listener }
+    }
+  }
+
   func installComposeTab(
     title: String, systemImage: String, selectedSystemImages: [String],
     onPress: any Callback<(), Void>
@@ -707,6 +713,7 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
   private let onSearchTextChanged: any Callback<(String), Void>
   private let onDismiss: any Callback<(), Void>
   private let onClosed: (SheetController) -> Void
+  var onDismissPrevented: (any Callback<(), Void>)?
   /// The searchable picker: a rail and a list that scroll on their own, over pinned options.
   private let hasIndependentLists: Bool
 
@@ -847,6 +854,14 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
 
   func updateSearchResults(for searchController: UISearchController) {
     onSearchTextChanged.callAndForget((searchController.searchBar.text ?? ""))
+  }
+
+  func presentationControllerShouldDismiss(_ presentationController: UIPresentationController) -> Bool {
+    onDismissPrevented == nil
+  }
+
+  func presentationControllerDidAttemptToDismiss(_ presentationController: UIPresentationController) {
+    onDismissPrevented?.callAndForget(())
   }
 
   func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {

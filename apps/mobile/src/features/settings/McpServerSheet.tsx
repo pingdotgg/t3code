@@ -4,6 +4,7 @@ import {
   draftProblem,
   draftProblemCopy,
   draftProblemSection,
+  hasDraftEdits,
   initialDraft,
   isBlankVariable,
   keepsSavedValue,
@@ -149,6 +150,7 @@ export function McpServerSheet(props: {
       }
       fullHeight
       dismissDisabled={saving}
+      unsaved={hasDraftEdits(mode, draft)}
       confirm={{
         label: mode.kind === "edit" ? gt`Save` : gt`Add server`,
         disabled: removed,

@@ -328,6 +328,7 @@ function LinkRequestSheet(props: {
       onClose={props.onClose}
       // An answer that lands after a close would still link, and would close a reopened sheet.
       dismissDisabled={busy}
+      unsaved={pairingCode.trim() !== "" || address.trim() !== (item.url ?? "").trim()}
     >
       <ScrollView
         nestedScrollEnabled

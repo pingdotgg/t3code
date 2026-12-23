@@ -126,7 +126,12 @@ export function ComposerAddSecretSheet(props: {
   };
 
   return (
-    <Sheet title={gt`Add a secret`} onClose={props.onClose} dismissDisabled={saving}>
+    <Sheet
+      title={gt`Add a secret`}
+      onClose={props.onClose}
+      dismissDisabled={saving}
+      unsaved={value.trim() !== "" || reference.trim() !== "" || trimmedName !== ""}
+    >
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="always"

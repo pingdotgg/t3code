@@ -52,6 +52,10 @@ final class HybridModalScreen: HybridModalScreenSpec {
     container.onDismiss = listener
   }
 
+  func setOnDismissPrevented(listener: (any Callback<(), Void>)?) throws {
+    container.onDismissPrevented = listener
+  }
+
   func dismiss() throws {
     container.dismissShowingSnapshot()
   }
@@ -95,6 +99,7 @@ private final class ModalScreenController: UIViewController, UIAdaptivePresentat
   var presentation = "formSheet"
   var detentFractions: [Double] = []
   var onDismiss: (any Callback<(), Void>)?
+  var onDismissPrevented: (any Callback<(), Void>)?
   /// False once JS dismisses it, so a presentation still waiting for the presenter never runs.
   var wantsPresented = false
 
@@ -234,6 +239,14 @@ private final class ModalScreenController: UIViewController, UIAdaptivePresentat
       !presenting.isBeingDismissed
     else { return }
     presenting.dismiss(animated: true)
+  }
+
+  func presentationControllerShouldDismiss(_ presentationController: UIPresentationController) -> Bool {
+    onDismissPrevented == nil
+  }
+
+  func presentationControllerDidAttemptToDismiss(_ presentationController: UIPresentationController) {
+    onDismissPrevented?.callAndForget(())
   }
 
   func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {

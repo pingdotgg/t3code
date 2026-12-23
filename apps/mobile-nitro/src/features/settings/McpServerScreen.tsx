@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   draftProblemCopy,
   draftProblemSection,
+  hasDraftEdits,
   keepsSavedValue,
   newVariableDraft,
   VARIABLE_REFERENCE_HINT,
@@ -15,13 +16,14 @@ import { View } from "nitro-ui-renderer";
 import { useEffect, useState } from "react";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import type { SheetDismissNavigation } from "../../navigation/createSheetStackNavigator.tsx";
 import type { SettingsRoutes } from "../../routes.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { dismissKeyboard } from "../../ui/uikit.ts";
+import { dismissKeyboard, useRouteDiscardGuard } from "../../ui/uikit.ts";
 import { ActionRow, ChoiceRow, FieldRow, SettingsPage, ToggleRow } from "./controls.tsx";
 import {
   closeMcpServerEditor,
@@ -55,7 +57,7 @@ export function McpServerScreen() {
 function McpServerForm({ editor }: { readonly editor: Editor }) {
   const m = useMessages();
   const theme = useTheme();
-  const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
+  const navigation = useNavigation<StackNavigationProp<SettingsRoutes> & SheetDismissNavigation>();
   const { id, mode, draft, saving } = editor;
   const names = useServerNames(editor);
   const [failure, setFailure] = useState<string | null>(null);
@@ -66,6 +68,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
   if (!removed && mode.kind === "edit" && !names.includes(mode.name)) setRemoved(true);
   const problem = editor.attempted ? editorProblem(editor, names) : undefined;
   useEffect(() => () => closeMcpServerEditor(id), [id]);
+  useRouteDiscardGuard(navigation, hasDraftEdits(mode, draft));
 
   const update = (patch: Partial<McpServerDraft>) => updateMcpServerDraft(id, () => patch);
   const updateOauth = (patch: Partial<McpServerDraft["oauth"]>) =>

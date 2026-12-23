@@ -9,6 +9,7 @@ import { formSheetDetents } from "../../native/sheet-surface";
 import { NativeHeader, NativeScreen } from "../../native/ThemedScreenStack";
 import { AppActivityIndicator } from "./AppActivityIndicator";
 import { SheetOpenContext } from "./SheetOpenContext";
+import { useConfirmDiscard } from "./useConfirmDiscard";
 
 const HEADER_SCROLL_EDGE_EFFECTS = nativeHeaderScrollEdgeEffects(Platform.OS, Platform.Version);
 
@@ -36,6 +37,7 @@ export function Sheet(props: SheetProps) {
   const close = () => {
     if (!props.dismissDisabled) setIsOpen(false);
   };
+  const confirmDiscard = useConfirmDiscard();
 
   const { confirm, page } = props;
   const closeItem = {
@@ -52,7 +54,10 @@ export function Sheet(props: SheetProps) {
       isOpen={isOpen}
       detents={props.fullHeight ? [1] : formSheetDetents(0.5, 0.9)}
       prefersGrabberVisible
-      preventNativeDismiss={props.dismissDisabled}
+      preventNativeDismiss={props.dismissDisabled || props.unsaved}
+      onNativeDismissPrevented={
+        props.dismissDisabled ? undefined : () => confirmDiscard(() => setIsOpen(false))
+      }
       // The header holds the close button, so the Duo needs no rail inside this sheet.
       prefersHorizontalBars
       nativeContainerStyle={containerStyle}

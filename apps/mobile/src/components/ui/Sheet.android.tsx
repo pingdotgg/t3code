@@ -8,6 +8,7 @@ import { BottomSheetContext } from "./BottomSheetContext";
 import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 import { ScreenContent } from "./ScreenContent";
 import { SheetOpenContext } from "./SheetOpenContext";
+import { useConfirmDiscard } from "./useConfirmDiscard";
 import type { SheetProps } from "./Sheet.types";
 export type { SheetProps } from "./Sheet.types";
 
@@ -15,6 +16,7 @@ export function Sheet(props: SheetProps) {
   const containerStyle = useResolveClassNames("bg-header");
   const gt = useGT();
   const [isOpen, setIsOpen] = useState(true);
+  const confirmDiscard = useConfirmDiscard();
   const { confirm, page } = props;
   const close = props.dismissDisabled ? undefined : () => setIsOpen(false);
   return (
@@ -23,8 +25,11 @@ export function Sheet(props: SheetProps) {
       detents={props.fullHeight ? [0.9] : [0.5, 0.9]}
       prefersGrabberVisible={false}
       // Back and a swipe leave the pushed page first.
-      preventNativeDismiss={props.dismissDisabled || page !== undefined}
-      onNativeDismissPrevented={page?.onBack}
+      preventNativeDismiss={props.dismissDisabled || props.unsaved || page !== undefined}
+      onNativeDismissPrevented={
+        page?.onBack ??
+        (props.dismissDisabled ? undefined : () => confirmDiscard(() => setIsOpen(false)))
+      }
       nativeContainerStyle={containerStyle}
       onDismiss={props.onClose}
       onNativeDismiss={props.onClose}

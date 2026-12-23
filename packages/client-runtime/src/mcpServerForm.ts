@@ -125,6 +125,18 @@ export const keepsSavedValue = (variable: McpVariableDraft) =>
 export const isBlankVariable = (variable: McpVariableDraft) =>
   variable.savedAs === undefined && variable.name.trim() === "" && variable.value === "";
 
+/** Whether closing the form would lose something entered in it. */
+export function hasDraftEdits(mode: McpServerFormMode, draft: McpServerDraft): boolean {
+  const entered = ({ kind: _, variables, ...fields }: McpServerDraft) =>
+    JSON.stringify([
+      fields,
+      variables
+        .filter((variable) => !isBlankVariable(variable))
+        .map(({ name, value, sensitive }) => [name, value, sensitive]),
+    ]);
+  return entered(draft) !== entered(initialDraft(mode));
+}
+
 export type McpServerDraftProblem =
   | { readonly field: "name"; readonly reason: "invalid" | "taken" }
   | { readonly field: "command" | "url"; readonly reason: "missing" | "invalid" }

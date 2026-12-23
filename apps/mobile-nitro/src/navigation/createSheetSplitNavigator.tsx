@@ -44,6 +44,7 @@ import {
   isPresentedOptions,
   type Presentation,
   PresentedGroup,
+  type SheetDismissOptions,
   useViewControllerSize,
 } from "./createSheetStackNavigator.tsx";
 import {
@@ -71,7 +72,7 @@ import {
   unregisterTabSplitController,
 } from "./splitView.ts";
 
-export interface SheetSplitNavigationOptions extends SplitNavigationOptions {
+export interface SheetSplitNavigationOptions extends SplitNavigationOptions, SheetDismissOptions {
   readonly presentation?: Presentation;
   /** A sheet's heights as fractions of the largest, smallest first; 1 is full height. */
   readonly sheetDetents?: readonly number[];
@@ -763,12 +764,15 @@ function SheetSplitNavigator({
             const root = routes[0];
             if (root === undefined) return null;
             const options = descriptors[root.key]?.options ?? {};
+            const { onDismissPrevented } = options;
+            const dismiss = () => dismissGroup(root.key);
             return (
               <PresentedGroup
                 key={root.key}
                 presentation={options.presentation ?? "formSheet"}
                 detents={options.sheetDetents ?? []}
-                onDismiss={() => dismissGroup(root.key)}
+                onDismiss={dismiss}
+                onDismissPrevented={onDismissPrevented && (() => onDismissPrevented(dismiss))}
               >
                 {sheetStackOf(routes)}
               </PresentedGroup>

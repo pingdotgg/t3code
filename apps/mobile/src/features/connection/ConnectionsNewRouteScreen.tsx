@@ -100,7 +100,10 @@ function PairingForm({
   const insets = useSafeAreaInsets();
   const [initialPairing] = useState(() => parsePairingUrl(routePairingUrl || connectionPairingUrl));
   const [hostInput, setHostInput] = useState(linked?.host ?? initialPairing.host);
-  const [codeInput, setCodeInput] = useState(initialPairing.code);
+  // A code kept from another machine's form must not be sent to the linked one.
+  const [codeInput, setCodeInput] = useState(
+    linked && linked.host !== initialPairing.host ? "" : initialPairing.code,
+  );
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   // The user's own edit or submit dismisses the dev auto-connect report.
@@ -138,19 +141,22 @@ function PairingForm({
     setOwnAttempt(true);
   };
 
+  // Kept outside the form, as a scanned link is: Android's routed sheet can't refuse a stray tap.
+  const changeInputs = (host: string, code: string) => {
+    setHostInput(host);
+    setCodeInput(code);
+    onChangeConnectionPairingUrl(buildPairingUrl(host, code));
+  };
+
   const handleHostChange = (value: string) => {
     const pairing = parsePairingUrl(value);
-    if (pairing.code) {
-      setHostInput(pairing.host);
-      setCodeInput(pairing.code);
-    } else {
-      setHostInput(value);
-    }
+    if (pairing.code) changeInputs(pairing.host, pairing.code);
+    else changeInputs(value, codeInput);
     clearError();
   };
 
   const handleCodeChange = (value: string) => {
-    setCodeInput(value);
+    changeInputs(hostInput, value);
     clearError();
   };
 

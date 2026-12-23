@@ -54,6 +54,14 @@ private constructor(
     onDismiss = listener
   }
 
+  internal var onDismissPrevented: (() -> Unit)? = null
+    private set
+
+  override fun setOnDismissPrevented(listener: Callback<() -> Unit>?) {
+    onDismissPrevented = listener?.let { { it.callAndForget() } }
+    (dialogFragment?.dialog as? GuardedSheetDialog)?.onDismissPrevented = onDismissPrevented
+  }
+
   override fun dismiss() {
     wantsPresented = false
     mainHandler.post {
@@ -141,6 +149,11 @@ private constructor(
 class SheetModalFragment : BottomSheetDialogFragment() {
   var owner: HybridModalScreen? = null
   private lateinit var contentContainer: FragmentContainerView
+
+  override fun onCreateDialog(savedInstanceState: Bundle?): Dialog =
+    GuardedSheetDialog(requireContext(), theme).apply {
+      onDismissPrevented = owner?.onDismissPrevented
+    }
 
   // The app's palette arrives from JS after the sheet is up again in a new Activity, and when the
   // theme changes under an open sheet; the surface and handle strip follow it.

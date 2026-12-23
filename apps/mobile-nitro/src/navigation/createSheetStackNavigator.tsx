@@ -25,6 +25,16 @@ import {
 /** How a route appears: pushed (`card`, the default), or presented over the routes before it. */
 export type Presentation = "card" | "formSheet" | "pageSheet" | "fullScreenModal";
 
+export interface SheetDismissOptions {
+  /** While set, a sheet stays open when the user taps outside or swipes; `dismiss` closes it. */
+  readonly onDismissPrevented?: ((dismiss: () => void) => void) | undefined;
+}
+
+/** The navigation prop of a presented route, whose options the library's own type lacks. */
+export interface SheetDismissNavigation {
+  readonly setOptions: (options: SheetDismissOptions) => void;
+}
+
 export interface SheetStackNavigationOptions extends Omit<StackNavigationOptions, "presentation"> {
   readonly presentation?: Presentation;
   /** A sheet's heights as fractions of the largest, smallest first; 1 is full height. */
@@ -36,6 +46,7 @@ interface ModalHostProps extends SharedViewProps {
   readonly presentation: string;
   readonly detents: number[];
   readonly onDismiss: () => void;
+  readonly onDismissPrevented: (() => void) | undefined;
 }
 
 declare module "nitro-ui-renderer" {
@@ -54,6 +65,9 @@ const ModalHost = registerView("ModalScreen", (props) => props.modal, {
   },
   onDismiss: (view, listener) => {
     view.setOnDismiss(listener);
+  },
+  onDismissPrevented: (view, listener) => {
+    view.setOnDismissPrevented(listener);
   },
 });
 
@@ -90,6 +104,7 @@ export function PresentedGroup(props: {
   readonly presentation: Presentation | "inspectorSheet";
   readonly detents: readonly number[];
   readonly onDismiss: () => void;
+  readonly onDismissPrevented?: (() => void) | undefined;
   readonly children: ReactNode;
 }) {
   const [modal] = useState(() => new ModalScreen());
@@ -103,6 +118,7 @@ export function PresentedGroup(props: {
       presentation={props.presentation}
       detents={[...props.detents]}
       onDismiss={props.onDismiss}
+      onDismissPrevented={props.onDismissPrevented}
       layout={{ position: "absolute", top: 0, left: 0, width: size.width, height: size.height }}
     >
       <ViewControllerContext.Provider value={modal.viewController}>
