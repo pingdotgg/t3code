@@ -2540,7 +2540,8 @@ export default function ChatView(props: ChatViewProps) {
     runtimeMode: RuntimeMode;
     interactionMode: ProviderInteractionMode;
   }): Promise<AtomCommandResult<void, unknown>> => {
-    if (!serverThread) {
+    // The server refuses the turn on an archived thread, so its saved branch and modes stay.
+    if (!serverThread || serverThread.archivedAt !== null) {
       return AsyncResult.success(undefined);
     }
 
