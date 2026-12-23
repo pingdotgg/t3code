@@ -1,6 +1,10 @@
 import type { ThreadStructure, ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
 import { mSource, msg, plural, part } from "gt-react";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
+import {
+  getProjectionArrayReplacementIndex,
+  recordProjectionArrayReplacement,
+} from "@t3tools/client-runtime/state/orchestration-v2-projection";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -1038,7 +1042,13 @@ function reuseTimelineEntries(
     OrchestrationV2ProjectedTurnItem
   >();
   const changedItems: OrchestrationV2ProjectedTurnItem[] = [];
-  for (let index = 0; index < before.visibleTurnItems.length; index += 1) {
+  // A streamed update usually names the one item it replaced.
+  const replacedIndex = getProjectionArrayReplacementIndex(
+    before.visibleTurnItems,
+    input.visibleTurnItems,
+  );
+  const end = replacedIndex === undefined ? before.visibleTurnItems.length : replacedIndex + 1;
+  for (let index = replacedIndex ?? 0; index < end; index += 1) {
     const previousItem = before.visibleTurnItems[index]!;
     const item = input.visibleTurnItems[index]!;
     if (item === previousItem) continue;
@@ -1073,13 +1083,9 @@ function reuseTimelineEntries(
   if (replacements.size === 0 && rederivedEntries.size === 0 && !appended) {
     return previous.entries;
   }
-  let rederivedCount = 0;
-  const entries = previous.entries.map((entry): TimelineEntry => {
+  const patchEntry = (entry: TimelineEntry): TimelineEntry => {
     const rederivedEntry = rederivedEntries.get(entry.id);
-    if (rederivedEntry !== undefined) {
-      rederivedCount += 1;
-      return rederivedEntry;
-    }
+    if (rederivedEntry !== undefined) return rederivedEntry;
     const row =
       entry.kind === "message" && entry.projectedItem !== undefined
         ? replacements.get(entry.projectedItem)
@@ -1094,6 +1100,24 @@ function reuseTimelineEntries(
         updatedAt: DateTime.formatIso(row.item.updatedAt),
       },
     };
+  };
+  if (replacedIndex !== undefined) {
+    // One item has at most one entry here, and a streaming one is near the end.
+    for (let index = previous.entries.length - 1; index >= 0; index -= 1) {
+      const entry = previous.entries[index]!;
+      const patched = patchEntry(entry);
+      if (patched === entry) continue;
+      const entries = previous.entries.slice();
+      entries[index] = patched;
+      recordProjectionArrayReplacement(previous.entries, entries, index);
+      return entries;
+    }
+    return rederivedEntries.size === 0 ? previous.entries : null;
+  }
+  let rederivedCount = 0;
+  const entries = previous.entries.map((entry) => {
+    if (rederivedEntries.has(entry.id)) rederivedCount += 1;
+    return patchEntry(entry);
   });
   if (rederivedCount !== rederivedEntries.size) return null;
   if (appended) {

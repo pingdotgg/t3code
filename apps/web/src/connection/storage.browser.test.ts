@@ -1,7 +1,8 @@
 import { Persistence } from "@t3tools/client-runtime/platform";
 import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "@effect/vitest";
+import { THREAD_CACHE_LIMITS } from "@t3tools/client-runtime/platform/thread-cache-ledger";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -42,5 +43,63 @@ describe("IndexedDB thread cache", () => {
       expect(yield* sequenceAfter(13)).toEqual(Option.some(13));
       yield* cache.clear(environmentId);
     }).pipe(Effect.provide(ConnectionStorage.layer)),
+  );
+
+  it.effect("the first save after an upgrade keeps older threads that fit and drops the rest", () =>
+    Effect.gen(function* () {
+      const cache = yield* Persistence.EnvironmentCacheStore;
+      const environmentId = EnvironmentId.make("thread-cache-bound");
+      const projection = makeThreadProjectionFixture();
+      const save = (id: string) => {
+        const thread = { ...projection.thread, id: ThreadId.make(id) };
+        return cache.saveThread(environmentId, {
+          snapshotSequence: 1,
+          projection: { ...projection, thread },
+        });
+      };
+      const isReadable = (id: string) =>
+        Effect.map(cache.loadThread(environmentId, ThreadId.make(id)), Option.isSome);
+      const database = yield* Effect.acquireRelease(
+        Effect.promise(async () => {
+          const request = indexedDB.open("t3code:connection-runtime");
+          await new Promise((resolve) => request.addEventListener("success", resolve));
+          return request.result;
+        }),
+        (opened) => Effect.sync(() => opened.close()),
+      );
+      // Leaves the store as a version without the ledger does.
+      const change = (run: (store: IDBObjectStore) => void) =>
+        Effect.promise(async () => {
+          const transaction = database.transaction("thread", "readwrite");
+          run(transaction.objectStore("thread"));
+          await new Promise((resolve) => transaction.addEventListener("complete", resolve));
+        });
+      const forgetLedger = change((store) => store.delete(`${environmentId}:\u0000ledger`));
+
+      yield* save("a");
+      yield* save("b");
+      yield* forgetLedger;
+      yield* save("b");
+      expect([yield* isReadable("a"), yield* isReadable("b")]).toEqual([true, true]);
+
+      const megabytes = THREAD_CACHE_LIMITS.bytes / 1024 / 1024;
+      yield* change((store) => {
+        for (let index = 0; index < megabytes + 8; index += 1) {
+          const gzip = new Uint8Array(1024 * 1024);
+          store.put({ head: "", gzip }, `${environmentId}:old-${String(index).padStart(2, "0")}`);
+        }
+      });
+      yield* forgetLedger;
+      yield* save("b");
+      const oldThreads = yield* Effect.promise(async () => {
+        const keys = IDBKeyRange.bound(`${environmentId}:old-`, `${environmentId}:old-\uffff`);
+        const count = database.transaction("thread").objectStore("thread").count(keys);
+        await new Promise((resolve) => count.addEventListener("success", resolve));
+        return count.result;
+      });
+      expect(oldThreads).toBe(megabytes - 1);
+      expect([yield* isReadable("a"), yield* isReadable("b")]).toEqual([true, true]);
+      yield* cache.clear(environmentId);
+    }).pipe(Effect.scoped, Effect.provide(ConnectionStorage.layer)),
   );
 });

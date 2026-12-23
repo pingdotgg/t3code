@@ -1,3 +1,4 @@
+import { replaceProjectionArrayItem } from "@t3tools/client-runtime/state/orchestration-v2-projection";
 import {
   ThreadId,
   CheckpointRef,
@@ -2307,7 +2308,11 @@ describe("streaming v2 row projection", () => {
     for (const row of previous.rows) Object.freeze(row);
     const timelineInput = {
       ...initial.timelineInput,
-      visibleTurnItems: updateText(initial.visibleTurnItems, after),
+      visibleTurnItems: replaceProjectionArrayItem(
+        initial.visibleTurnItems,
+        initial.visibleTurnItems.length - 1,
+        updateText(initial.visibleTurnItems, after).at(-1)!,
+      ),
     };
     const timeline = deriveTimelineEntriesFromVisibleTurnItemsWithState(
       timelineInput,
@@ -2328,6 +2333,11 @@ describe("streaming v2 row projection", () => {
         timelineEntries: deriveTimelineEntriesFromVisibleTurnItems(timelineInput),
       }),
     );
+    const stable = computeStableMessagesTimelineRows(previous.rows, {
+      byId: new Map(),
+      result: [],
+    });
+    expect(computeStableMessagesTimelineRows(next.rows, stable).result).toEqual(next.rows);
     for (const [index, row] of previous.rows.entries()) {
       if (
         (row.kind === "message" || row.kind === "assistant-meta") &&
@@ -2593,6 +2603,43 @@ describe("streaming v2 row projection", () => {
           if (!holdsItem) expect(projection.rows[index]).toBe(row);
         }
       }
+
+      // An update that names its item leaves the rows before it unread, however long the history.
+      let historyReads = 0;
+      const [first, ...rest] = projection.rows;
+      const watched = Object.defineProperty({ ...first! }, "kind", {
+        get: () => {
+          historyReads += 1;
+          return first!.kind;
+        },
+      });
+      const itemIndex = timelineInput.visibleTurnItems.findIndex(
+        (row) => row.item.id === source.streamingItemId,
+      );
+      const next = deriveTimelineEntriesFromVisibleTurnItemsWithState(
+        {
+          visibleTurnItems: replaceProjectionArrayItem(
+            timelineInput.visibleTurnItems,
+            itemIndex,
+            withStreamedText(
+              timelineInput.visibleTurnItems,
+              source.streamingItemId,
+              "Let me check the tests first",
+              source.time(23),
+            )[itemIndex]!,
+          ),
+          optimisticMessages: [],
+        },
+        timeline,
+      );
+      const patched = deriveMessagesTimelineRowsWithState(rowsInput(next.entries), {
+        ...projection,
+        rows: [watched, ...rest],
+      });
+      expect(historyReads).toBe(0);
+      expect(patched.rows.slice(1)).toEqual(
+        deriveMessagesTimelineRows(rowsInput(next.entries)).slice(1),
+      );
     },
   );
 

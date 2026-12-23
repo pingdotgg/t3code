@@ -9,6 +9,7 @@ import {
   worktreeSetupAgentStarted,
   worktreeSetupSettledTurn,
 } from "@t3tools/client-runtime/worktree-setup";
+import { getProjectionArrayReplacementIndex } from "@t3tools/client-runtime/state/orchestration-v2-projection";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
   isLiveSubagentTurnItem,
@@ -778,6 +779,8 @@ type MessagesTimelineRowContent =
 export interface StableMessagesTimelineRowsState {
   byId: ReadonlyMap<string, number>;
   result: MessagesTimelineRow[];
+  /** The rows `result` was made from. */
+  source?: MessagesTimelineRow[];
 }
 
 function workGroupId(timelineEntryId: string): string {
@@ -3143,6 +3146,13 @@ function sameCheckpointSummaries(
   return true;
 }
 
+// Which rows a patch replaced, for exactly this pair of arrays. Both keys are weak, so the
+// record keeps no streaming history alive.
+const patchedRowIndexes = new WeakMap<
+  MessagesTimelineRow[],
+  WeakMap<MessagesTimelineRow[], ReadonlyArray<number>>
+>();
+
 function replaceStreamingMessageRows(
   input: MessagesTimelineRowsInput,
   previous: MessagesTimelineRowsProjection,
@@ -3186,7 +3196,9 @@ function replaceStreamingMessageRows(
   const replacements = new Map<ChatMessage, Extract<TimelineEntry, { kind: "message" }>>();
   const thoughts = new Map<string, WorkLogEntry>();
   const plans = new Map<string, ProposedPlan>();
-  for (let index = 0; index < timelineEntries.length; index += 1) {
+  const replacedIndex = getProjectionArrayReplacementIndex(previousEntries, timelineEntries);
+  const end = replacedIndex === undefined ? timelineEntries.length : replacedIndex + 1;
+  for (let index = replacedIndex ?? 0; index < end; index += 1) {
     const entry = timelineEntries[index]!;
     const previousEntry = previousEntries[index]!;
     if (entry === previousEntry) continue;
@@ -3253,7 +3265,7 @@ function replaceStreamingMessageRows(
     return patched;
   };
   const patchedLiveThoughtIds = new Set<string>();
-  const rows = previous.rows.map((row): MessagesTimelineRow => {
+  const patchRow = (row: MessagesTimelineRow): MessagesTimelineRow => {
     if (row.kind === "proposed-plan") {
       const proposedPlan = plans.get(row.id);
       return proposedPlan ? { ...row, proposedPlan } : row;
@@ -3284,10 +3296,28 @@ function replaceStreamingMessageRows(
           ...(entry.projectedItem === undefined ? {} : { projectedItem: entry.projectedItem }),
         }
       : row;
-  });
+  };
+  const changedIndexes: number[] = [];
+  const rows = previous.rows.slice();
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const row = rows[index]!;
+    const patched = patchRow(row);
+    if (patched === row) continue;
+    rows[index] = patched;
+    changedIndexes.push(index);
+    // One changed entry has no row before its own. An answer's meta row and the expanded
+    // group of a live row come after it.
+    if (replacedIndex !== undefined && row.kind !== "assistant-meta" && row.kind !== "work") break;
+  }
   // Only a live row holds thinking without deriving a label from its text. Settled
   // groups, folded turns, and work toggles summarize it, so they need the full rebuild.
   for (const id of thoughts.keys()) if (!patchedLiveThoughtIds.has(id)) return null;
+  let patches = patchedRowIndexes.get(previous.rows);
+  if (patches === undefined) {
+    patches = new WeakMap();
+    patchedRowIndexes.set(previous.rows, patches);
+  }
+  patches.set(rows, changedIndexes);
   return rows;
 }
 
@@ -3337,6 +3367,16 @@ export function computeStableMessagesTimelineRows(
   rows: MessagesTimelineRow[],
   previous: StableMessagesTimelineRowsState,
 ): StableMessagesTimelineRowsState {
+  const patched = previous.source && patchedRowIndexes.get(previous.source)?.get(rows);
+  if (patched) {
+    const changed = patched.filter(
+      (index) => !isRowUnchanged(previous.result[index]!, rows[index]!),
+    );
+    if (changed.length === 0) return { ...previous, source: rows };
+    const result = previous.result.slice();
+    for (const index of changed) result[index] = rows[index]!;
+    return { byId: previous.byId, result, source: rows };
+  }
   const sameOrder =
     rows.length === previous.byId.size &&
     rows.every((row, index) => row.id === previous.result[index]?.id);
@@ -3350,7 +3390,7 @@ export function computeStableMessagesTimelineRows(
     anyChanged ||= previous.result[index] !== stable;
     return stable;
   });
-  return anyChanged ? { byId: rebuiltIndex ?? previous.byId, result } : previous;
+  return anyChanged ? { byId: rebuiltIndex ?? previous.byId, result, source: rows } : previous;
 }
 
 // Reused entries keep their references; only redecoded or rebuilt entries need deep equality.

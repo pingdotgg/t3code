@@ -25,6 +25,11 @@ import {
   makeThreadCacheWriteOrder,
   storedThreadIsOlderThan,
 } from "@t3tools/client-runtime/platform";
+import {
+  recordThreadCacheSave,
+  THREAD_CACHE_LIMITS,
+  ThreadCacheLedger,
+} from "@t3tools/client-runtime/platform/thread-cache-ledger";
 import { TokenStore } from "@t3tools/client-runtime/authorization";
 import { getMessages, msg } from "gt-react";
 import { translatableDetail, translatableMessage } from "@t3tools/client-runtime/errors";
@@ -94,9 +99,12 @@ const isStoredQuery = Schema.is(
  * A saved thread whose text is gzipped. `head` repeats the start of that text, up to the
  * projection, so a save can compare sequences inside its transaction.
  */
-const isPackedThread = Schema.is(
-  Schema.Struct({ head: Schema.String, gzip: Schema.instanceOf(Uint8Array<ArrayBuffer>) }),
-);
+const PackedThread = Schema.Struct({
+  head: Schema.String,
+  gzip: Schema.instanceOf(Uint8Array<ArrayBuffer>),
+});
+const isPackedThread = Schema.is(PackedThread);
+const isThreadCacheLedger = Schema.is(ThreadCacheLedger);
 const isQueryBatch = Schema.is(Schema.Struct({ rows: Schema.Number, bytes: Schema.Number }));
 const ConnectionCatalogDocumentJson = Schema.fromJsonString(ConnectionCatalogDocument);
 const decodeConnectionCatalogDocument = Schema.decodeUnknownEffect(ConnectionCatalogDocumentJson);
@@ -340,35 +348,120 @@ function writeDatabaseValueOnConnection(
   }).pipe(Effect.withSpan("web.connectionStorage.writeDatabaseValue"));
 }
 
-// The read and the write share a transaction, so another tab cannot write between them.
-function replaceDatabaseValueOnConnection(
-  database: IDBDatabase,
-  storeName: string,
-  key: IDBValidKey,
-  value: unknown,
-  replaces: (stored: unknown) => boolean,
-) {
-  return Effect.callback<boolean, ConnectionTransientError>((resume) => {
+interface MeasuredThreads {
+  readonly ledger: ThreadCacheLedger;
+  /** The first key that did not fit; it and those after it have no measured size. */
+  readonly unfit: string | undefined;
+}
+
+/**
+ * Lists the threads saved before the ledger. Sizes are known only by loading each one, so this
+ * stops at the cache limits, and it only reads, so threads can open meanwhile.
+ */
+function measureSavedThreads(database: IDBDatabase, environmentId: EnvironmentId, savedAt: number) {
+  return Effect.callback<MeasuredThreads, ConnectionTransientError>((resume) => {
     try {
-      const transaction = database.transaction(storeName, "readwrite");
-      const store = transaction.objectStore(storeName);
-      let wrote = false;
+      const ledger: Array<ThreadCacheLedger[number]> = [];
+      let total = 0;
+      const request = database
+        .transaction(THREAD_STORE_NAME, "readonly")
+        .objectStore(THREAD_STORE_NAME)
+        .openCursor(environmentThreadKeys(environmentId));
+      request.addEventListener("error", () => {
+        resume(catalogFailure("read", request.error, msg("Unknown IndexedDB read error")));
+      });
+      request.addEventListener("success", () => {
+        const cursor = request.result;
+        if (cursor === null) {
+          resume(Effect.succeed({ ledger, unfit: undefined }));
+          return;
+        }
+        const key = String(cursor.key);
+        if (key !== threadLedgerKey(environmentId)) {
+          const stored: unknown = cursor.value;
+          const bytes = isPackedThread(stored)
+            ? packedThreadBytes(stored)
+            : typeof stored === "string"
+              ? stored.length
+              : 0;
+          total += bytes;
+          if (ledger.length === THREAD_CACHE_LIMITS.rows || total > THREAD_CACHE_LIMITS.bytes) {
+            resume(Effect.succeed({ ledger, unfit: key }));
+            return;
+          }
+          ledger.push({ key, savedAt, bytes });
+        }
+        cursor.continue();
+      });
+    } catch (cause) {
+      resume(Effect.fail(catalogError("read", cause)));
+    }
+  }).pipe(Effect.withSpan("web.connectionStorage.measureSavedThreads"));
+}
+
+/**
+ * Saves a thread and deletes the oldest ones past the cache limits, or does nothing when
+ * `replaces` rejects the stored copy. One transaction covers the ledger and both reads, so
+ * another tab cannot write between them. Without a ledger it writes nothing and answers
+ * "unmeasured" until it is given the `measured` threads.
+ */
+function saveThreadOnConnection(
+  database: IDBDatabase,
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  payload: typeof PackedThread.Type,
+  savedAt: number,
+  replaces: ((stored: unknown) => boolean) | undefined,
+  measured?: MeasuredThreads,
+) {
+  return Effect.callback<boolean | "unmeasured", ConnectionTransientError>((resume) => {
+    try {
+      const transaction = database.transaction(THREAD_STORE_NAME, "readwrite");
+      const store = transaction.objectStore(THREAD_STORE_NAME);
+      const key = threadCacheKey(environmentId, threadId);
+      const ledgerKey = threadLedgerKey(environmentId);
+      let wrote: boolean | "unmeasured" = false;
       transaction.addEventListener("abort", () => {
         resume(catalogFailure("write", transaction.error, msg("Unknown IndexedDB write error")));
       });
       transaction.addEventListener("complete", () => {
         resume(Effect.succeed(wrote));
       });
-      const read = store.get(key);
-      read.addEventListener("success", () => {
-        if (!replaces(read.result)) return;
-        store.put(value, key);
-        wrote = true;
+      const write = () => {
+        const read = store.get(ledgerKey);
+        read.addEventListener("success", () => {
+          const stored = isThreadCacheLedger(read.result) ? read.result : undefined;
+          const saved = stored ?? measured?.ledger;
+          if (saved === undefined) {
+            wrote = "unmeasured";
+            return;
+          }
+          if (stored === undefined && measured?.unfit !== undefined) {
+            store.delete(environmentThreadKeys(environmentId, measured.unfit));
+          }
+          wrote = true;
+          store.put(payload, key);
+          const { ledger, evicted } = recordThreadCacheSave(saved, {
+            key,
+            savedAt,
+            bytes: packedThreadBytes(payload),
+          });
+          store.put(ledger, ledgerKey);
+          for (const evictedKey of evicted) store.delete(evictedKey);
+        });
+      };
+      if (replaces === undefined) {
+        write();
+        return;
+      }
+      const stored = store.get(key);
+      stored.addEventListener("success", () => {
+        if (replaces(stored.result)) write();
       });
     } catch (cause) {
       resume(Effect.fail(catalogError("write", cause)));
     }
-  }).pipe(Effect.withSpan("web.connectionStorage.replaceDatabaseValue"));
+  }).pipe(Effect.withSpan("web.connectionStorage.saveThread"));
 }
 
 function removeDatabaseValueOnConnection(
@@ -552,6 +645,18 @@ const packThread = Effect.fn("web.connectionStorage.packThread")(function* (text
 
 function threadCacheKey(environmentId: EnvironmentId, threadId: ThreadId) {
   return `${environmentId}:${threadId}`;
+}
+
+function threadLedgerKey(environmentId: EnvironmentId) {
+  return `${environmentId}:\u0000ledger`;
+}
+
+function environmentThreadKeys(environmentId: EnvironmentId, from = `${environmentId}:`) {
+  return IDBKeyRange.bound(from, `${environmentId}:\uffff`);
+}
+
+function packedThreadBytes(thread: typeof PackedThread.Type) {
+  return thread.head.length + thread.gzip.byteLength;
 }
 
 function queryCacheKey(environmentId: EnvironmentId, key: string) {
@@ -842,6 +947,31 @@ export const layer = Layer.effectContext(
         Effect.flatMap((text) => Effect.transposeOption(Option.map(text, packThread))),
       );
     const threadWriteOrder = makeThreadCacheWriteOrder();
+    const saveThreadRecord = (
+      environmentId: EnvironmentId,
+      threadId: ThreadId,
+      payload: typeof PackedThread.Type,
+      replaces?: (stored: unknown) => boolean,
+    ) =>
+      Effect.flatMap(Clock.currentTimeMillis, (now) =>
+        withDatabase(database, (opened) => {
+          const save = (measured?: MeasuredThreads) =>
+            saveThreadOnConnection(
+              opened,
+              environmentId,
+              threadId,
+              payload,
+              now,
+              replaces,
+              measured,
+            );
+          return Effect.gen(function* () {
+            const wrote = yield* save();
+            if (wrote !== "unmeasured") return wrote;
+            return (yield* save(yield* measureSavedThreads(opened, environmentId, now))) === true;
+          });
+        }),
+      );
 
     const targetStore = Persistence.ConnectionTargetStore.of({
       list: catalog.read.pipe(
@@ -1119,7 +1249,7 @@ export const layer = Layer.effectContext(
               // An older copy of a thread now too large to keep would paint stale on reopen.
               yield* Option.match(encoded, {
                 onNone: () => removeDatabaseValue(database, THREAD_STORE_NAME, key),
-                onSome: (payload) => writeDatabaseValue(database, THREAD_STORE_NAME, key, payload),
+                onSome: (payload) => saveThreadRecord(environmentId, threadId, payload),
               });
             }),
           );
@@ -1140,19 +1270,16 @@ export const layer = Layer.effectContext(
             snapshot,
           }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
           if (Option.isNone(encoded)) return false;
-          return yield* withDatabase(database, (opened) =>
-            replaceDatabaseValueOnConnection(
-              opened,
-              THREAD_STORE_NAME,
-              threadCacheKey(environmentId, threadId),
-              encoded.value,
-              (stored) =>
-                wanted() &&
-                storedThreadIsOlderThan(
-                  isPackedThread(stored) ? stored.head : stored,
-                  snapshot.snapshotSequence,
-                ),
-            ),
+          return yield* saveThreadRecord(
+            environmentId,
+            threadId,
+            encoded.value,
+            (stored) =>
+              wanted() &&
+              storedThreadIsOlderThan(
+                isPackedThread(stored) ? stored.head : stored,
+                snapshot.snapshotSequence,
+              ),
           );
         },
         Effect.mapError((cause) =>
