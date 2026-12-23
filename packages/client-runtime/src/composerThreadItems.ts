@@ -210,7 +210,7 @@ export function matchComposerBrowserTabItems(
   return input.tabs
     .map((tab) => {
       const record = browserTabContextRecord(tab);
-      return { record, address: withoutScheme(record.url ?? "").replace(/\/$/u, "") };
+      return { record, address: withoutScheme(record.url ?? "") };
     })
     .filter(
       ({ record, address }) =>
@@ -222,6 +222,6 @@ export function matchComposerBrowserTabItems(
       type: "browser-tab",
       record,
       label: record.label,
-      description: address || resolve(msg("Browser tab")),
+      description: address.replace(/\/$/u, "") || resolve(msg("Browser tab")),
     }));
 }

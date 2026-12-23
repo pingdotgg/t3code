@@ -22,7 +22,7 @@ export function BrowserTabContextChip(props: {
           data-markdown-copy={props.copyMarkdown}
         >
           <Globe2Icon />
-          <ContextChipLabel>{label}</ContextChipLabel>
+          <ContextChipLabel dir="auto">{label}</ContextChipLabel>
         </ContextChip>
       }
       label={url ?? gt`Browser tab`}

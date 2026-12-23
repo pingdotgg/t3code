@@ -183,7 +183,7 @@ export interface RightPanelTabsProps {
   onCopyFilePath: (relativePath: string) => void;
   onDuplicateBrowser?: (surface: RightPanelSurface) => void;
   /** Unset where the panel sits beside no composer. */
-  onAddBrowserTabsToChat?: (tabs: ReadonlyArray<BrowserTabContextRecord>) => void;
+  onAddBrowserTabsToChat?: ((tabs: ReadonlyArray<BrowserTabContextRecord>) => void) | undefined;
   onAddBrowser: () => void;
   /** Keep separate from the DOM click handler so a MouseEvent cannot become a profile id. */
   onAddBrowserInProfile: (profileId: string) => void;

@@ -4925,7 +4925,7 @@ export default function ChatView(props: ChatViewProps) {
           onAddBrowser={() => createBrowserSurface()}
           onAddBrowserInProfile={createBrowserSurfaceStable}
           onDuplicateBrowser={duplicateBrowserSurfaceStable}
-          onAddBrowserTabsToChat={addBrowserTabsToChatStable}
+          onAddBrowserTabsToChat={composerMounted ? addBrowserTabsToChatStable : undefined}
           onAddTerminal={addTerminalSurfaceStable}
           onAddDiff={addDiffSurfaceStable}
           onAddFiles={addFilesSurfaceStable}

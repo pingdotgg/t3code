@@ -4470,9 +4470,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       });
       return;
     }
+    // Inserting focuses the editor itself; focusing sooner restores the text from before the insert.
     addComposerDraftTargetContexts(composerDraftTarget, tabs);
     if (isComposerCollapsedMobile) expandMobileComposerStable();
-    else focusComposer();
   });
 
   const onComposerMentionDragLeaveCapture = (event: React.DragEvent<HTMLFormElement>) => {
