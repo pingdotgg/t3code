@@ -176,6 +176,27 @@ it.effect("falls back on HTTP 403 without suppressing other reads", () => {
   }).pipe(Effect.provide(layer));
 });
 
+it.effect.each([
+  { status: 429, retryAfter: "120", retryAt: 120_000 },
+  { status: 429, retryAfter: undefined, retryAt: undefined },
+  { status: 503, retryAfter: "120", retryAt: 120_000 },
+])(
+  "fails a read throttled with HTTP $status and Retry-After $retryAfter",
+  ({ status, retryAfter, retryAt }) => {
+    const { layer, read } = setup({
+      respond: () =>
+        new Response(null, {
+          status,
+          headers: retryAfter === undefined ? {} : { "retry-after": retryAfter },
+        }),
+    });
+    return Effect.gen(function* () {
+      const error = yield* Effect.flip(read(ACME));
+      expect(error).toMatchObject({ _tag: "AzureDevOpsRestRateLimitError", status, retryAt });
+    }).pipe(Effect.provide(layer));
+  },
+);
+
 it.effect("does not ask az for a token again soon after it could not issue one", () => {
   const { run, execute, layer, read } = setup({
     respond: () => ok({}),

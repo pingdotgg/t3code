@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, vi } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -12,7 +12,10 @@ import {
   type PullRequestCheckStatus,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { PullRequestCheckoutRemote } from "@t3tools/source-control-core/server/PullRequestProvider";
+import {
+  PullRequestCheckoutRemote,
+  type PullRequestProviderError,
+} from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 
 import * as AzureDevOpsCli from "./AzureDevOpsCli.ts";
@@ -305,6 +308,87 @@ describe("getChangeRequest", () => {
       }).pipe(Effect.provide(cliLayer));
     },
   );
+
+  it.effect.each([
+    "/labels",
+    "/iterations",
+    "/changes",
+    "/policy/evaluations",
+    "/threads",
+  ] as const)("pauses instead of running az when Azure throttles %s", (throttled) => {
+    const run = vi.fn();
+    const organization = "https://dev.azure.com/acme";
+    const pullRequest = {
+      pullRequestId: 7,
+      title: "Add the page",
+      status: "active",
+      sourceRefName: "refs/heads/feat/page",
+      targetRefName: "refs/heads/main",
+      creationDate: "2026-07-01T00:00:00Z",
+      repository: {
+        name: "web",
+        url: `${organization}/platform/_apis/git/repositories/web`,
+        webUrl: `${organization}/platform/_git/web`,
+        project: { id: "4f1c7c0e-0000-4000-8000-000000000001", name: "platform" },
+      },
+    };
+    const iteration = {
+      id: 1,
+      sourceRefCommit: { commitId: "a".repeat(40) },
+      commonRefCommit: { commitId: "b".repeat(40) },
+    };
+    const http = HttpClient.make((request, url) =>
+      Effect.sync(() =>
+        HttpClientResponse.fromWeb(
+          request,
+          url.pathname.endsWith(throttled)
+            ? new Response(null, { status: 429, headers: { "retry-after": "120" } })
+            : Response.json(
+                url.pathname.endsWith("/pullrequests/7")
+                  ? pullRequest
+                  : { value: url.pathname.endsWith("/iterations") ? [iteration] : [] },
+              ),
+        ),
+      ),
+    );
+    const cliLayer = AzureDevOpsPullRequestCli.layer.pipe(
+      Layer.provide(AzureDevOpsRest.layer),
+      Layer.provide(AzureDevOpsCli.layer),
+      Layer.provide(AzureDevOpsCredentials.layer),
+      Layer.provide(
+        TestSourceControlHost.layer({
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            sourceControlHosts: {
+              "azure-devops": { tokens: { "dev.azure.com/acme": "acme-pat" } },
+            },
+          },
+          process: { run },
+        }),
+      ),
+      Layer.provide(Layer.succeed(HttpClient.HttpClient, http)),
+      Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
+      Layer.provide(Layer.succeed(HostProcess.Environment, { AZURE_EXTENSION_DIR: "/ext" })),
+      Layer.provide(NodeServices.layer),
+    );
+    return Effect.gen(function* () {
+      const provider = yield* make;
+      const input = { cwd: "/w", repository: "platform/web", host: "dev.azure.com", number: 7 };
+      const read: Effect.Effect<object, PullRequestProviderError> =
+        throttled === "/threads"
+          ? provider.getChangeRequestActivity(input)
+          : provider.getChangeRequest(input);
+      const error = yield* read.pipe(
+        Effect.provideService(
+          PullRequestCheckoutRemote,
+          "git@ssh.dev.azure.com:v3/acme/platform/web",
+        ),
+        Effect.flip,
+      );
+      expect(error).toMatchObject({ reason: "rate-limited", retryAt: 120_000 });
+      expect(run).not.toHaveBeenCalled();
+    }).pipe(Effect.provide(cliLayer));
+  });
 
   it.effect(
     "reads the pull request once for overlapping detail and conversation, then its diff",

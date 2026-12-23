@@ -13,6 +13,7 @@ import * as NodePath from "node:path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
+import { retryAtFromHeader } from "@t3tools/source-control-core/server/SourceControlRateLimit";
 
 import * as AzureDevOpsCredentials from "./AzureDevOpsCredentials.ts";
 import { isAzureDevOpsServicesUrl } from "./azureDevOpsPullRequestJson.ts";
@@ -45,11 +46,27 @@ interface HeldToken {
   readonly accountGeneration: number;
 }
 
+export class AzureDevOpsRestRateLimitError extends Schema.TaggedError<AzureDevOpsRestRateLimitError>()(
+  "AzureDevOpsRestRateLimitError",
+  {
+    status: Schema.Int,
+    /** When the request may be sent again, in epoch milliseconds. */
+    retryAt: Schema.optional(Schema.Number),
+  },
+) {
+  get detail(): string {
+    return "Azure DevOps API rate limit exceeded.";
+  }
+
+  override get message(): string {
+    return `Azure DevOps answered HTTP ${this.status}: ${this.detail}`;
+  }
+}
+
 /**
- * Reads Azure DevOps REST resources over HTTP with the Entra token `az login` holds, so a read costs
- * one request instead of one `az` process. Every read answers `None` when that path is unavailable
- * (no token, an organization that refuses it, any failed response), and the caller reads through
- * `az` instead, which keeps its credential rules and its error reporting.
+ * Reads over HTTP with the token `az login` holds, without starting `az`. `None` means this path is
+ * unavailable and the caller reads through `az`, which keeps its credential rules and errors. A
+ * throttled read fails instead, since `az` would send it again to an organization asking for a pause.
  */
 export class AzureDevOpsRest extends Context.Service<
   AzureDevOpsRest,
@@ -61,7 +78,7 @@ export class AzureDevOpsRest extends Context.Service<
       readonly maxOutputBytes: number;
       /** Defaults to 7.1; some resources, such as connection data, exist only as previews. */
       readonly apiVersion?: string;
-    }) => Effect.Effect<Option.Option<string>>;
+    }) => Effect.Effect<Option.Option<string>, AzureDevOpsRestRateLimitError>;
   }
 >()("@t3tools/source-control-azure-devops/server/AzureDevOpsRest") {}
 
@@ -210,35 +227,35 @@ const make = Effect.gen(function* () {
         HttpClientRequest.acceptJson,
       );
       return yield* httpClient.execute(request).pipe(
-        Effect.flatMap((response) => {
-          const json = (response.headers["content-type"] ?? "").includes("application/json");
-          // A refused credential answers 401, or 203 with a sign-in page.
-          if (response.status === 401 || (response.status < 300 && !json)) {
-            return Clock.currentTimeMillis.pipe(
-              Effect.map((at) => {
-                if (
-                  credential.kind === "pat" ||
-                  (credential.bearer.accountGeneration === accountGeneration &&
-                    credential.bearer.generation === held?.generation)
-                ) {
-                  refusals.set(organization, { until: at + ORGANIZATION_RETRY_MS, by: refusedBy });
-                }
-                return Option.none<string>();
-              }),
-            );
-          }
-          if (response.status < 200 || response.status >= 300) {
-            return Effect.succeedNone;
-          }
-          return collectUint8StreamText({
-            stream: response.stream,
-            maxBytes: input.maxOutputBytes,
-          }).pipe(
-            Effect.map((body) =>
-              body.truncated || body.invalidUtf8 ? Option.none<string>() : Option.some(body.text),
-            ),
-          );
-        }),
+        Effect.flatMap(
+          Effect.fnUntraced(function* (response) {
+            const json = (response.headers["content-type"] ?? "").includes("application/json");
+            const at = yield* Clock.currentTimeMillis;
+            // A refused credential answers 401, or 203 with a sign-in page.
+            if (response.status === 401 || (response.status < 300 && !json)) {
+              if (
+                credential.kind === "pat" ||
+                (credential.bearer.accountGeneration === accountGeneration &&
+                  credential.bearer.generation === held?.generation)
+              ) {
+                refusals.set(organization, { until: at + ORGANIZATION_RETRY_MS, by: refusedBy });
+              }
+              return Option.none<string>();
+            }
+            if (response.status < 200 || response.status >= 300) {
+              const retryAt = retryAtFromHeader(response.headers["retry-after"], at);
+              if (response.status !== 429 && retryAt === undefined) return Option.none<string>();
+              return yield* new AzureDevOpsRestRateLimitError({ status: response.status, retryAt });
+            }
+            const body = yield* collectUint8StreamText({
+              stream: response.stream,
+              maxBytes: input.maxOutputBytes,
+            });
+            return body.truncated || body.invalidUtf8
+              ? Option.none<string>()
+              : Option.some(body.text);
+          }),
+        ),
         Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
         Effect.scoped,
         // Only a successful bearer response needs to check for an account change.
@@ -252,7 +269,10 @@ const make = Effect.gen(function* () {
           }),
         ),
         Effect.timeoutOrElse({ duration: REQUEST_TIMEOUT_MS, orElse: () => Effect.succeedNone }),
-        Effect.orElseSucceed(() => Option.none<string>()),
+        Effect.catchIf(
+          (error) => error._tag !== "AzureDevOpsRestRateLimitError",
+          () => Effect.succeedNone,
+        ),
       );
     },
   );

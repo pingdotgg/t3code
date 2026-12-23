@@ -140,9 +140,19 @@ function azureDevOpsProviderFailure(
   // the saved token. Its own detail says to fix the secret provider.
   if (error._tag === "AzureDevOpsSavedTokenUnreadableError") return { reason: "failed" };
   if (error._tag === "AzureDevOpsCliRateLimitError") return { reason: "rate-limited" };
+  if (error._tag === "AzureDevOpsRestRateLimitError") {
+    return {
+      reason: "rate-limited",
+      ...(error.retryAt === undefined ? {} : { retryAt: error.retryAt }),
+    };
+  }
   if (error._tag === "AzureDevOpsPullRequestNotFoundError") return { reason: "not-found" };
   return { reason: "failed" };
 }
+
+/** Throttling fails even a read the page can do without, so polling pauses. */
+const isNotRateLimit = (error: AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCliError) =>
+  azureDevOpsProviderFailure(error).reason !== "rate-limited";
 
 function toChangeRequest(pullRequest: AzureDevOpsPullRequest): ProviderChangeRequest {
   return {
@@ -470,7 +480,7 @@ export const make = Effect.gen(function* () {
         // Undefined keeps the last known state; null would claim no checks exist.
         const checksState = yield* readPolicies(input, pullRequest).pipe(
           Effect.map(({ checks }) => rollupCheckStatuses(checks.map((check) => check.status))),
-          Effect.orElseSucceed(() => undefined),
+          Effect.catchIf(isNotRateLimit, () => Effect.undefined),
         );
         return {
           ...toSummary(pullRequest),
@@ -488,7 +498,7 @@ export const make = Effect.gen(function* () {
           location === null
             ? Effect.succeed({ headSha: undefined, changedFiles: 0 })
             : cli.listIterations({ cwd: input.cwd, location, number: input.number }).pipe(
-                Effect.orElseSucceed(() => []),
+                Effect.catchIf(isNotRateLimit, () => Effect.succeed([])),
                 Effect.flatMap((iterations) => {
                   // The trial merge's lastMergeSourceCommit can lag behind a new source push.
                   const headSha = iterations.at(-1)?.headCommit;
@@ -500,7 +510,9 @@ export const make = Effect.gen(function* () {
                     iterations,
                   }).pipe(
                     Effect.map((listed) => ({ headSha, changedFiles: listed.changes.length })),
-                    Effect.orElseSucceed(() => ({ headSha, changedFiles: 0 })),
+                    Effect.catchIf(isNotRateLimit, () =>
+                      Effect.succeed({ headSha, changedFiles: 0 }),
+                    ),
                   );
                 }),
               );
@@ -509,13 +521,12 @@ export const make = Effect.gen(function* () {
             ? Effect.succeed(pullRequest.labels)
             : cli
                 .listLabels({ cwd: input.cwd, location, number: input.number })
-                .pipe(Effect.orElseSucceed(() => pullRequest.labels));
+                .pipe(Effect.catchIf(isNotRateLimit, () => Effect.succeed(pullRequest.labels)));
+        const readKnownPolicies = readPolicies(input, pullRequest).pipe(
+          Effect.catchIf(isNotRateLimit, () => Effect.undefined),
+        );
         const [{ headSha, changedFiles }, policies, labels] = yield* Effect.all(
-          [
-            readIterationsAndChanges,
-            readPolicies(input, pullRequest).pipe(Effect.orElseSucceed(() => undefined)),
-            readLabels,
-          ],
+          [readIterationsAndChanges, readKnownPolicies, readLabels],
           { concurrency: 3 },
         );
         // Unread policies hide nothing: Azure still refuses a merge type its policy forbids.
@@ -561,7 +572,10 @@ export const make = Effect.gen(function* () {
                 })
                 .pipe(
                   Effect.map((comments) => ({ comments, truncated: false })),
-                  Effect.orElseSucceed(() => ({ comments: [], truncated: true })),
+                  Effect.catchIf(isNotRateLimit, () =>
+                    Effect.succeed({ comments: [], truncated: true }),
+                  ),
+                  Effect.mapError(fail("getChangeRequestActivity")),
                 )
           ).pipe(
             Effect.map((conversation): ProviderChangeRequestActivity => ({

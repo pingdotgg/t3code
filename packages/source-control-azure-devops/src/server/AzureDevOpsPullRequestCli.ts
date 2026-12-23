@@ -113,6 +113,7 @@ export class AzureDevOpsReviewerNameError extends Schema.TaggedError<AzureDevOps
 
 export type AzureDevOpsPullRequestCliError =
   | AzureDevOpsCli.AzureDevOpsCliError
+  | AzureDevOpsRest.AzureDevOpsRestRateLimitError
   | AzureDevOpsPullRequestReadError
   | AzureDevOpsPullRequestIncompleteError
   | AzureDevOpsReviewerNameError
@@ -375,7 +376,7 @@ const make = Effect.gen(function* () {
   const readRest = Effect.fnUntraced(function* <A>(
     input: Parameters<AzureDevOpsRest.AzureDevOpsRest["Service"]["getJson"]>[0],
     decode: (raw: string) => Result.Result<A, unknown>,
-  ): Effect.fn.Return<Option.Option<A>> {
+  ): Effect.fn.Return<Option.Option<A>, AzureDevOpsRest.AzureDevOpsRestRateLimitError> {
     const body = yield* rest.getJson(input);
     if (Option.isNone(body)) return Option.none();
     const decoded = decode(body.value.trim());
@@ -665,7 +666,13 @@ const make = Effect.gen(function* () {
             }),
           ),
         );
-      }).pipe(Effect.option);
+      }).pipe(
+        Effect.asSome,
+        Effect.catchIf(
+          (error) => error._tag !== "AzureDevOpsRestRateLimitError",
+          () => Effect.succeedNone,
+        ),
+      );
       if (Option.isSome(viaRest)) return viaRest.value;
     }
 
