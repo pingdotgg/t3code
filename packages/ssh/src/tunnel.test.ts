@@ -1468,7 +1468,10 @@ const canBind = (port) =>
           Effect.orElseSucceed(() => [...launchedPids]),
           Effect.map((pids) => {
             for (const pid of pids) {
-              if (isAlive(pid)) process.kill(pid, "SIGKILL");
+              // A PID can be listed twice or already be exiting, so it may vanish before the signal.
+              try {
+                process.kill(pid, "SIGKILL");
+              } catch {}
             }
           }),
         ),
