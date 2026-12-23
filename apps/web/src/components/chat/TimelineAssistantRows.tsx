@@ -55,6 +55,8 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
     <ForkDraftCardScope
       key={row.message.id}
       messageId={row.message.id}
+      runId={row.message.runId}
+      position={row.projectedItem?.position ?? 0}
       itemId={row.projectedItem?.item.id}
       text={text}
       streaming={Boolean(row.message.streaming)}

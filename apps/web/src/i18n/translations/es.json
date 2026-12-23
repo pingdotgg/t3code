@@ -24172,5 +24172,5 @@
   "4e87d6dc34d45032": "Descartar",
   "92f004903063d712": "Enviar",
   "6e99f22ef270c5b7": "Borradores editables",
-  "8879892acdd57ceb": "Edita un borrador en el chat y pulsa Enviar o ⌘↵ (Ctrl+Enter en otros sistemas) para que el agente lo publique tal cual. Pulsa Esc para deshacer los cambios o Descartar para ocultarlo. Si hay varios borradores en una respuesta, marca los que quieras y pulsa Enviar selección para enviarlos en un solo turno."
+  "abc256cda90739a4": "Edita un borrador en el chat y pulsa Enviar o ⌘↵ (Ctrl+Enter en otros sistemas) para que el agente lo publique tal cual. Pulsa Esc para deshacer los cambios o Descartar para ocultarlo. Marca borradores individuales o pulsa Seleccionar todo para el último turno y luego pulsa Enviar selección."
 }

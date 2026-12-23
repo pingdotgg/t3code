@@ -24280,5 +24280,5 @@
   "4e87d6dc34d45032": "Ignorer",
   "92f004903063d712": "Envoyer",
   "6e99f22ef270c5b7": "Brouillons modifiables",
-  "8879892acdd57ceb": "Modifiez un brouillon dans le chat et appuyez sur Envoyer ou ⌘↵ (Ctrl+Entrée ailleurs) pour que l’agent le publie tel quel. Appuyez sur Échap pour annuler les modifications ou sur Ignorer pour le masquer. Si une réponse contient plusieurs brouillons, cochez ceux à envoyer et cliquez sur Envoyer la sélection pour les envoyer en un seul tour."
+  "abc256cda90739a4": "Modifiez un brouillon dans le chat et appuyez sur Envoyer ou ⌘↵ (Ctrl+Entrée ailleurs) pour que l’agent le publie tel quel. Appuyez sur Échap pour annuler les modifications ou sur Ignorer pour le masquer. Cochez des brouillons ou cliquez sur Tout sélectionner pour le dernier tour, puis sur Envoyer la sélection."
 }

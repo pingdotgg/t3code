@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { type ReactNode, use, useState } from "react";
+import { createContext, type ReactNode, use, useState } from "react";
 
 import { useQuietThreadVisibleTurnItems } from "../../state/entities";
 import { Button } from "../ui/button";
@@ -12,18 +12,66 @@ import {
   scanDraftFenceLabels,
   type SelectedDraft,
 } from "./forkDraftCard.logic";
-import { TimelineRowCtx } from "./timelineRowContext";
+import {
+  TimelineRowCtx,
+  TimelineRowActivityCtx,
+  type TimelineRowActivityState,
+} from "./timelineRowContext";
 
 const locallySentDrafts = new Map<string, ReadonlyMap<string, string>>();
 
+interface BatchDraft extends SelectedDraft {
+  readonly messageId: string;
+  readonly runId: string | null;
+  readonly threadKey: string;
+  readonly position: number;
+  readonly checked: boolean;
+  readonly markSent: (draft: SelectedDraft) => void;
+}
+
+function useDraftBatch() {
+  const [drafts, setDrafts] = useState<readonly BatchDraft[]>([]);
+  const [sending, setSending] = useState(false);
+  return { drafts, setDrafts, sending, setSending };
+}
+
+const DraftTurnContext = createContext<{
+  runId: string | null;
+  threadKey: string;
+  batch: ReturnType<typeof useDraftBatch>;
+} | null>(null);
+
+export function ForkDraftTurn({
+  activity,
+  threadKey,
+  children,
+}: {
+  activity: TimelineRowActivityState;
+  threadKey: string;
+  children: ReactNode;
+}) {
+  const batch = useDraftBatch();
+  return (
+    <TimelineRowActivityCtx value={activity}>
+      <DraftTurnContext value={{ runId: activity.latestRunId, threadKey, batch }}>
+        {children}
+      </DraftTurnContext>
+    </TimelineRowActivityCtx>
+  );
+}
+
 export function ForkDraftCardScope({
   messageId,
+  runId,
+  position,
   itemId,
   text,
   streaming,
   children,
 }: {
   messageId: string;
+  runId: string | null;
+  position: number;
   itemId: string | undefined;
   text: string;
   streaming: boolean;
@@ -33,8 +81,12 @@ export function ForkDraftCardScope({
   const gt = useGT();
   const sendAppMessage = ctx.canOperateThread ? ctx.onSendAppMessage : undefined;
   const labels = !streaming && /[~`][ \t]*draft/i.test(text) ? scanDraftFenceLabels(text) : [];
-  const [selection, setSelected] = useState<readonly SelectedDraft[]>([]);
-  const [sending, setSending] = useState(false);
+  const turn = labels.length > 0 && runId !== null ? use(DraftTurnContext) : null;
+  const latest = turn?.runId === runId && turn.threadKey === ctx.routeThreadKey;
+  const local = useDraftBatch();
+  const { drafts: cards, setDrafts, sending, setSending } = latest ? turn.batch : local;
+  const threadKey = ctx.routeThreadKey;
+  const drafts = cards.filter((card) => card.threadKey === threadKey && card.runId === runId);
   const [sent, setSent] = useState(() => locallySentDrafts.get(messageId));
 
   const items = useQuietThreadVisibleTurnItems(labels.length > 0 ? ctx.threadRef : null);
@@ -54,28 +106,39 @@ export function ForkDraftCardScope({
       sameLabelCount: labels.filter((other) => other === label).length,
       laterUserTexts,
     });
-  const selected = selection.filter((draft) => sentText(draft) === null);
-
+  const markSent = (draft: SelectedDraft) => {
+    const next = new Map(locallySentDrafts.get(messageId));
+    next.set(draft.id, draft.body);
+    locallySentDrafts.set(messageId, next);
+    setSent(next);
+  };
+  const mount = (draft: SelectedDraft) => {
+    setDrafts((current) => [
+      ...current,
+      { ...draft, position, messageId, runId, threadKey, markSent, checked: false },
+    ]);
+    return () => setDrafts((current) => current.filter((item) => item.id !== draft.id));
+  };
+  const selected = drafts.filter((draft) => draft.checked);
+  const allSelected = drafts.every((draft) => draft.checked || !draft.body);
+  const toggleAll = () => {
+    setDrafts(drafts.map((draft) => ({ ...draft, checked: !allSelected && Boolean(draft.body) })));
+  };
   const select = (draft: SelectedDraft, checked: boolean) => {
-    setSelected((current) => {
-      const rest = current.filter((item) => item.id !== draft.id);
-      return checked ? [...rest, draft] : rest;
-    });
+    setDrafts((current) =>
+      current.map((item) => (item.id === draft.id ? { ...item, body: draft.body, checked } : item)),
+    );
   };
   const send = (single?: SelectedDraft) => {
-    const drafts = single ? [single] : selected;
-    if (!sendAppMessage || sending || !drafts.length || drafts.some((draft) => !draft.body)) return;
+    const batch = single ? [{ ...single, markSent }] : selected;
+    if (!sendAppMessage || sending || !batch.length || batch.some((draft) => !draft.body)) return;
     const prompt = single
       ? buildDraftSendText(single.label, single.body)
-      : buildDraftBatchText(drafts);
+      : buildDraftBatchText(batch);
     setSending(true);
     void sendAppMessage(prompt, true)
       .then(() => {
-        const next = new Map(locallySentDrafts.get(messageId));
-        for (const draft of drafts) next.set(draft.id, draft.body);
-        locallySentDrafts.set(messageId, next);
-        setSent(next);
-        setSelected((current) => current.filter((draft) => !next.has(draft.id)));
+        for (const draft of batch) draft.markSent(draft);
       })
       .catch((cause: unknown) => {
         toastManager.add({
@@ -91,7 +154,16 @@ export function ForkDraftCardScope({
     <DraftCardScopeContext
       value={{
         messageId,
-        multiple: labels.length > 1,
+        multiple: labels.length > 1 || drafts.length > 1 || selected.length > 0,
+        mount,
+        latest,
+        showBatch:
+          drafts.length > 0 &&
+          drafts.reduce((last, draft) => (draft.position >= last.position ? draft : last))
+            .messageId === messageId,
+        toggleAll:
+          latest && drafts.length > 1 && drafts.some((draft) => draft.body) ? toggleAll : null,
+        allSelected,
         streaming,
         send: sendAppMessage ? send : null,
         selected,
@@ -108,16 +180,25 @@ export function ForkDraftCardScope({
 export function ForkDraftBatchAction() {
   const scope = use(DraftCardScopeContext);
   const gt = useGT();
-  if (!scope?.send || scope.selected.length === 0) return null;
+  if (!scope?.send || !scope.showBatch || (!scope.toggleAll && !scope.selected.length)) return null;
   return (
-    <div className="flex justify-end">
-      <Button
-        size="sm"
-        disabled={scope.sending || scope.selected.some((draft) => !draft.body)}
-        onClick={() => scope.send?.()}
-      >
-        {gt`Send selected (${{ count: scope.selected.length }})`}
-      </Button>
+    <div className="flex flex-wrap items-center gap-2">
+      {scope.toggleAll ? (
+        <Button size="sm" variant="outline" disabled={scope.sending} onClick={scope.toggleAll}>
+          {scope.allSelected ? gt`Select none` : gt`Select all`}
+        </Button>
+      ) : null}
+      {scope.selected.length ? (
+        <div className="ms-auto">
+          <Button
+            size="sm"
+            disabled={scope.sending || scope.selected.some((draft) => !draft.body)}
+            onClick={() => scope.send?.()}
+          >
+            {gt`Send selected (${{ count: scope.selected.length }})`}
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }

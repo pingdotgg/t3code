@@ -24005,5 +24005,5 @@
   "4e87d6dc34d45032": "Kassera",
   "92f004903063d712": "Skicka",
   "6e99f22ef270c5b7": "Redigerbara utkast",
-  "8879892acdd57ceb": "Redigera ett utkast i chatten och tryck på Skicka eller ⌘↵ (Ctrl+Enter på andra system) så publicerar agenten det som det står. Tryck på Esc för att ångra ändringarna eller på Kassera för att dölja utkastet. Om ett svar innehåller flera utkast markerar du de du vill ha och klickar på Skicka markerade för att skicka dem i samma tur."
+  "abc256cda90739a4": "Redigera ett utkast i chatten och tryck på Skicka eller ⌘↵ (Ctrl+Enter på andra system) så publicerar agenten det som det står. Tryck på Esc för att ångra ändringarna eller på Kassera för att dölja utkastet. Markera enskilda utkast eller klicka på Markera allt i den senaste turen och sedan på Skicka markerade."
 }

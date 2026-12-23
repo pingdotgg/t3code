@@ -219,10 +219,10 @@ function work(id: string, entry: Record<string, unknown>): Entry {
   } as Entry;
 }
 
-function v2Item(type: string, fields: Record<string, unknown>) {
+function v2Item(type: string, fields: Record<string, unknown>, position = 0) {
   const id = (fields.id as string | undefined) ?? type;
   return {
-    position: 0,
+    position,
     visibility: "local",
     sourceThreadId: "thread-1",
     sourceItemId: id,
@@ -3006,4 +3006,47 @@ it("restores timeline minimap interactivity after mouse release in a thread pop-
   await vi.waitFor(() => {
     expect(rail.className).toContain("pointer-events-auto");
   });
+});
+
+it("selects only the latest turn’s editable drafts and sends their current text in order", async () => {
+  const older = RunId.make("older");
+  const latest = RunId.make("latest");
+  const send = vi.fn(async () => {});
+  const reply = (id: string, runId: RunId, position: number, ...bodies: string[]): Entry =>
+    ({
+      ...message(
+        bodies.map((body) => `\`\`\`draft Team\n${body}\n\`\`\``).join("\n\n"),
+        { role: "assistant", runId },
+        id,
+      ),
+      projectedItem: v2Item("assistant_message", { id, runId, phase: "final_answer" }, position),
+    }) as Entry;
+  await using screen = await renderTimeline(
+    [
+      reply("old", older, 1, "Old one", "Old two"),
+      reply("a", latest, 2, "First"),
+      reply("b", latest, 3, "Second", "Third", "Fourth"),
+    ],
+    {
+      canOperateThread: true,
+      onSendAppMessage: send,
+      latestRun: {
+        runId: latest,
+        status: "completed",
+        startedAt: CREATED_AT,
+        completedAt: CREATED_AT,
+      },
+    },
+  );
+  const editors = page.getByRole("textbox", { name: "Draft text" });
+  await editors.nth(2).fill("Revised first");
+  await editors.nth(4).fill(" ");
+  await screen.getByRole("button", { name: "Discard", exact: true }).nth(5).click();
+  await screen.getByRole("button", { name: "Select all", exact: true }).click();
+  expect(send).not.toHaveBeenCalled();
+  await screen.getByRole("button", { name: "Send selected (2)" }).click();
+  expect(send).toHaveBeenCalledExactlyOnceWith(
+    expect.stringMatching(/Revised first[\s\S]*Second/),
+    true,
+  );
 });

@@ -66,6 +66,7 @@ export function buildDraftSendText(label: string | null, body: string): string {
 
 export interface SelectedDraft extends DraftFence {
   readonly original: string;
+  readonly position?: number;
   readonly offset: number;
   readonly id: string;
   readonly body: string;
@@ -73,7 +74,7 @@ export interface SelectedDraft extends DraftFence {
 
 export function buildDraftBatchText(drafts: readonly SelectedDraft[]): string {
   const blocks = drafts
-    .toSorted((a, b) => a.offset - b.offset)
+    .toSorted((a, b) => (a.position ?? 0) - (b.position ?? 0) || a.offset - b.offset)
     .map(({ id, label, body }) => formatDraft(`Draft ${id}.`, label, body));
   return [BATCH_PREAMBLE, ...blocks].join("\n\n");
 }

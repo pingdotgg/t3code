@@ -4,6 +4,7 @@ import { useGT } from "gt-react";
 import { CheckIcon, PencilLineIcon } from "lucide-react";
 import { createContext, type ReactNode, use, useRef, useState } from "react";
 
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -13,6 +14,11 @@ import { type SelectedDraft, normalizeDraftText } from "./forkDraftCard.logic";
 export interface DraftCardScope {
   readonly messageId: string;
   readonly multiple: boolean;
+  readonly latest: boolean;
+  readonly showBatch: boolean;
+  readonly toggleAll: (() => void) | null;
+  readonly allSelected: boolean;
+  readonly mount: (draft: SelectedDraft) => () => void;
   readonly streaming: boolean;
   readonly send: ((draft?: SelectedDraft) => void) | null;
   readonly selected: readonly SelectedDraft[];
@@ -78,9 +84,12 @@ function DraftCard({
   };
 
   const draft = { id, label, body, offset, original };
+  const register = useStableCallback((element: HTMLDivElement | null) => {
+    if (element) return scope.mount(draft);
+  });
   const edit = (value: string) => {
     setText(value);
-    if (selected) scope.select({ ...draft, body: normalizeDraftText(value) }, true);
+    scope.select({ ...draft, body: normalizeDraftText(value) }, Boolean(selected));
   };
   const send = () => {
     if (!scope.send || sending || !body) return;
@@ -88,7 +97,6 @@ function DraftCard({
     scope.send(draft);
   };
   const setDiscardedState = (next: boolean) => {
-    if (next && selected) scope.select(draft, false);
     if (next) discardedDrafts.add(id);
     else discardedDrafts.delete(id);
     keepFocus();
@@ -108,7 +116,11 @@ function DraftCard({
         </div>
       ) : (
         <div className="my-[0.65rem] overflow-hidden rounded-lg border border-border bg-card text-start has-focus-visible:border-ring">
-          <div className="flex min-h-8 items-center gap-2 border-b border-border px-3 py-1 text-xs">
+          <div
+            key={scope.latest ? "turn" : "message"}
+            ref={scope.send && sent === null && Number.isFinite(offset) ? register : undefined}
+            className="flex min-h-8 items-center gap-2 border-b border-border px-3 py-1 text-xs"
+          >
             {scope.send && scope.multiple && sent === null && Number.isFinite(offset) ? (
               <Checkbox
                 aria-label={label ? gt`Select draft for ${{ label }}` : gt`Select draft`}

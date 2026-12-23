@@ -25865,5 +25865,5 @@
   "4e87d6dc34d45032": "Odrzuć",
   "92f004903063d712": "Wyślij",
   "6e99f22ef270c5b7": "Edytowalne szkice",
-  "8879892acdd57ceb": "Edytuj szkic na czacie i naciśnij Wyślij lub ⌘↵ (na innych systemach Ctrl+Enter), aby agent opublikował go bez zmian. Esc cofa zmiany, a Odrzuć ukrywa szkic. Jeśli odpowiedź zawiera kilka szkiców, zaznacz wybrane i kliknij Wyślij wybrane, aby wysłać je w jednej turze."
+  "abc256cda90739a4": "Edytuj szkic na czacie i naciśnij Wyślij lub ⌘↵ (na innych systemach Ctrl+Enter), aby agent opublikował go bez zmian. Esc cofa zmiany, a Odrzuć ukrywa szkic. Zaznacz pojedyncze szkice lub kliknij „Zaznacz wszystko” w ostatniej turze, a następnie „Wyślij wybrane”."
 }
