@@ -3,7 +3,6 @@ import {
   type ConnectionCatalogDocument as ConnectionCatalogDocumentType,
   EMPTY_CONNECTION_CATALOG_DOCUMENT,
   ORCHESTRATION_CACHE_SCHEMA_VERSION,
-  StoredOrchestrationShellSnapshot,
   decodeOrDiscardOrchestrationCache,
   lastConnectedRoutesFromCatalog,
   putRemoteDpopTokenInCatalog,
@@ -18,6 +17,7 @@ import {
   replaceCatalogValue,
   Persistence,
   ThreadTriageOutboxStore,
+  decodeStoredShellRows,
   makeServerConfigReuse,
   makeStoredShellSnapshotEncoder,
   decodeStoredThreadSnapshot,
@@ -72,8 +72,6 @@ const QUERY_MAX_AGE_MS = 30 * 24 * 60 * 60_000;
 const QUERY_PRUNE_BATCH_ROWS = 32;
 const QUERY_PRUNE_BATCH_BYTES = 1024 * 1024;
 const CATALOG_KEY = "document";
-const StoredShellSnapshot = StoredOrchestrationShellSnapshot;
-const StoredShellSnapshotJson = Schema.fromJsonString(StoredShellSnapshot);
 const StoredServerConfig = Schema.Struct({
   schemaVersion: Schema.Literal(1),
   environmentId: EnvironmentId,
@@ -101,7 +99,9 @@ const isQueryBatch = Schema.is(Schema.Struct({ rows: Schema.Number, bytes: Schem
 const ConnectionCatalogDocumentJson = Schema.fromJsonString(ConnectionCatalogDocument);
 const decodeConnectionCatalogDocument = Schema.decodeUnknownEffect(ConnectionCatalogDocumentJson);
 const encodeConnectionCatalogDocument = Schema.encodeEffect(ConnectionCatalogDocumentJson);
-const decodeStoredShellSnapshot = Schema.decodeUnknownEffect(StoredShellSnapshotJson);
+const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+const decodeStoredShellSnapshot = (raw: string) =>
+  decodeJson(raw).pipe(Effect.flatMap(decodeStoredShellRows));
 const decodeStoredServerConfig = Schema.decodeUnknownEffect(StoredServerConfigJson);
 const encodeStoredServerConfig = Schema.encodeEffect(StoredServerConfigJson);
 const decodeStoredVcsRefs = Schema.decodeUnknownEffect(StoredVcsRefsJson);
@@ -531,6 +531,23 @@ const unpackThread = (gzip: Uint8Array<ArrayBuffer>) =>
     catch: (cause) => persistenceError("load-thread", cause),
   });
 
+// In steps, because Chromium compresses a whole page in one main-thread task.
+const packThread = Effect.fn("web.connectionStorage.packThread")(function* (text: string) {
+  const { readable, writable } = new CompressionStream("gzip");
+  const writer = writable.getWriter();
+  const gzip = new Response(readable).arrayBuffer();
+  const bytes = new TextEncoder().encode(text);
+  for (let start = 0; start < bytes.length; start += 65_536) {
+    yield* Effect.promise(() => writer.write(bytes.subarray(start, start + 65_536)));
+    yield* yieldToBrowserTask;
+  }
+  yield* Effect.promise(() => writer.close());
+  return {
+    head: text.slice(0, text.indexOf('"projection":')),
+    gzip: new Uint8Array(yield* Effect.promise(() => gzip)),
+  };
+});
+
 function threadCacheKey(environmentId: EnvironmentId, threadId: ThreadId) {
   return `${environmentId}:${threadId}`;
 }
@@ -814,10 +831,14 @@ export const layer = Layer.effectContext(
     const encodeStoredShellSnapshot = makeStoredShellSnapshotEncoder({
       yieldToHost: yieldToBrowserTask,
     });
-    const encodeStoredThreadSnapshot = makeStoredThreadSnapshotEncoder({
+    const encodeThreadText = makeStoredThreadSnapshotEncoder({
       format: "full",
       yieldToHost: yieldToBrowserTask,
     });
+    const encodeStoredThreadSnapshot = (stored: Parameters<typeof encodeThreadText>[0]) =>
+      encodeThreadText(stored).pipe(
+        Effect.flatMap((text) => Effect.transposeOption(Option.map(text, packThread))),
+      );
     const threadWriteOrder = makeThreadCacheWriteOrder();
 
     const targetStore = Persistence.ConnectionTargetStore.of({
