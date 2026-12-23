@@ -3023,38 +3023,46 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           if (openInput.reportLaunch === true) {
             yield* emitStartupPhase("launch");
           }
-          const sdkSession = yield* runner
-            .open({
-              operation: openInput.operation,
-              ...(openInput.agentId === undefined ? {} : { agentId: openInput.agentId }),
-              storeCwd,
-              options,
-              threadId: openInput.threadId,
-              providerSessionId: input.providerSessionId,
-            })
-            .pipe(
-              // The SDK session lives until this session closes it, not until the caller's scope ends.
-              Scope.provide(sessionScope),
-              Effect.mapError(classifyCursorRejection(openInput.modelSelection, platform)),
-              Effect.onError(() => emitStartupPhase(undefined)),
-            );
-          const next = {
-            nativeThreadId: sdkSession.agentId,
-            storeCwd,
-            session: sdkSession,
-            modelSelection: openInput.modelSelection,
-          } satisfies CursorLiveAgent;
-          yield* Ref.set(liveAgent, next);
-          // Closed only now: the last agent to close ends the shared worker, and with it any detached
-          // server the agent started, which nothing reports.
-          if (existing !== null) yield* existing.session.close.pipe(Effect.ignore);
-          if (sdkSession.ended !== undefined) {
-            yield* sdkSession.ended.pipe(
-              Effect.andThen(reportAgentGone),
-              Effect.forkIn(sessionScope),
-            );
-          }
-          return next;
+          // Only the open can be interrupted. Later, the new agent or the old one would never be
+          // closed and would keep the shared worker running.
+          return yield* Effect.uninterruptibleMask((restore) =>
+            Effect.gen(function* () {
+              const sdkSession = yield* restore(
+                runner
+                  .open({
+                    operation: openInput.operation,
+                    ...(openInput.agentId === undefined ? {} : { agentId: openInput.agentId }),
+                    storeCwd,
+                    options,
+                    threadId: openInput.threadId,
+                    providerSessionId: input.providerSessionId,
+                  })
+                  .pipe(
+                    // The SDK session lives until this session closes it, not until the caller's scope ends.
+                    Scope.provide(sessionScope),
+                    Effect.mapError(classifyCursorRejection(openInput.modelSelection, platform)),
+                    Effect.onError(() => emitStartupPhase(undefined)),
+                  ),
+              );
+              const next = {
+                nativeThreadId: sdkSession.agentId,
+                storeCwd,
+                session: sdkSession,
+                modelSelection: openInput.modelSelection,
+              } satisfies CursorLiveAgent;
+              yield* Ref.set(liveAgent, next);
+              // Closed only now: the last agent to close ends the shared worker, and with it any detached
+              // server the agent started, which nothing reports.
+              if (existing !== null) yield* existing.session.close.pipe(Effect.ignore);
+              if (sdkSession.ended !== undefined) {
+                yield* sdkSession.ended.pipe(
+                  Effect.andThen(reportAgentGone),
+                  Effect.forkIn(sessionScope),
+                );
+              }
+              return next;
+            }),
+          );
         });
 
         // Coalesce bursts of steers without keeping stale plugin permissions for the whole session.
