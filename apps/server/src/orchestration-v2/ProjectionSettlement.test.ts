@@ -92,6 +92,7 @@ const createRun = Effect.fn(function* (
   threadId: ThreadId,
   status: OrchestrationV2Run["status"] = "completed",
   ordinal = 1,
+  overrides: Partial<OrchestrationV2Run> = {},
 ) {
   const store = yield* ProjectionStore.ProjectionStoreV2;
   const runId = RunId.make(`run:${threadId}:${ordinal}`);
@@ -116,6 +117,7 @@ const createRun = Effect.fn(function* (
       completedAt: ["completed", "rolled_back", "failed"].includes(status) ? old : null,
       checkpointId: null,
       contextHandoffId: null,
+      ...overrides,
     },
   });
   return runId;
@@ -370,6 +372,47 @@ it.effect(
         "ProjectionStoreThreadNotFoundError",
       );
     }).pipe(Effect.provide(layerSql)),
+);
+
+// regression: #18386
+it.effect("sql: a run with blocked tool calls holds settlement behind a held queued run", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const denied = yield* createThread("denied");
+    const deniedRun = yield* createRun(denied, "completed", 1, { permissionDenied: true });
+    const held = yield* createThread("denied-held-successor");
+    const heldBehind = yield* createRun(held, "completed", 1, { permissionDenied: true });
+    yield* createRun(held, "queued", 2, { queueHeld: true });
+    const answered = yield* createThread("denied-answered");
+    yield* createRun(answered, "completed", 1, { permissionDenied: true });
+    const answer = yield* createRun(answered, "completed", 2);
+
+    const candidates = yield* store.getSettlementCandidates();
+    const settles = (threadId: ThreadId) =>
+      ThreadSettlementService.resolveAutoSettlementAt({
+        thread: candidates.find((thread) => thread.id === threadId)!,
+        pullRequest: null,
+        nowMs: DateTime.toEpochMillis(now),
+        autoSettleAfterDays: 7,
+        autoSettleOnMerge: false,
+      }) !== null;
+    assert.deepEqual([denied, held, answered].map(settles), [false, false, true]);
+
+    const { threads } = yield* store.getShellSnapshot({ location: "active" });
+    for (const [threadId, runId, permissionDenied] of [
+      [denied, deniedRun, true],
+      [held, heldBehind, true],
+      [answered, answer, false],
+    ] as const) {
+      const memory = ProjectionStore.threadShellFromProjection(
+        yield* store.getThreadProjection(threadId),
+      );
+      for (const shell of [threads.find((thread) => thread.id === threadId)!, memory]) {
+        assert.equal(shell.latestRunId, runId);
+        assert.equal(shell.latestRunPermissionDenied, permissionDenied);
+      }
+    }
+  }).pipe(Effect.provide(layerSql)),
 );
 
 const pullRequestLink = (number: number) => ({

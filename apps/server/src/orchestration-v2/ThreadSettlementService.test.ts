@@ -96,6 +96,15 @@ function persistedLink(
 }
 
 describe("isAutoSettlementCandidate", () => {
+  it("holds a thread with blocked tool calls unless its outcome goes to a parent", () => {
+    const denied = shell({ status: "completed", latestRunPermissionDenied: true });
+    const lineage = { ...denied.lineage, relationshipToParent: "subagent" as const };
+    expect(ThreadSettlementService.isAutoSettlementCandidate(denied, NOW_MS)).toBe(false);
+    expect(ThreadSettlementService.isAutoSettlementCandidate({ ...denied, lineage }, NOW_MS)).toBe(
+      true,
+    );
+  });
+
   it("settles a thread whose only background work is a command left running", () => {
     expect(
       ThreadSettlementService.isAutoSettlementCandidate(

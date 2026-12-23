@@ -527,16 +527,31 @@ export function isThreadWokeUnseen(input: {
  * failure, since the shell's updatedAt also moves on renames. A failed run without a
  * completion time, from older data, is dated by its start.
  */
-export function hasUnseenRunFailure(
-  thread: Pick<EnvironmentThreadShell, "latestRun"> & {
-    readonly lastVisitedAt?: string | null | undefined;
+export function hasUnseenRunFailure(thread: UnseenRunInput): boolean {
+  return thread.latestRun?.status === "failed" && hasUnseenRunEnd(thread);
+}
+
+/** The provider blocked tool calls in the latest run, and the user has not opened it since. */
+export function hasUnseenPermissionDenial(
+  thread: UnseenRunInput & {
+    readonly source?:
+      | Pick<EnvironmentThreadShell["source"], "latestRunPermissionDenied">
+      | undefined;
   },
 ): boolean {
+  return thread.source?.latestRunPermissionDenied === true && hasUnseenRunEnd(thread);
+}
+
+type UnseenRunInput = Pick<EnvironmentThreadShell, "latestRun"> & {
+  readonly lastVisitedAt?: string | null | undefined;
+};
+
+function hasUnseenRunEnd(thread: UnseenRunInput): boolean {
   const run = thread.latestRun;
-  if (run?.status !== "failed") return false;
+  if (run === null) return false;
   if (!thread.lastVisitedAt) return true;
-  const failedAtMs = Date.parse(run.completedAt ?? run.startedAt ?? run.requestedAt ?? "");
+  const endedAtMs = Date.parse(run.completedAt ?? run.startedAt ?? run.requestedAt ?? "");
   const lastVisitedAtMs = Date.parse(thread.lastVisitedAt);
-  if (Number.isNaN(failedAtMs) || Number.isNaN(lastVisitedAtMs)) return true;
-  return failedAtMs > lastVisitedAtMs;
+  if (Number.isNaN(endedAtMs) || Number.isNaN(lastVisitedAtMs)) return true;
+  return endedAtMs > lastVisitedAtMs;
 }
