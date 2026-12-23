@@ -1,5 +1,5 @@
 import { ensureDeviceDirectory } from "./DeviceDirectory.ts";
-import { DeviceOperationError } from "@t3tools/contracts";
+import { DeviceOperationError } from "@t3tools/contracts/device";
 import * as Digest from "effect/crypto/Digest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -7,7 +7,9 @@ import * as Hex from "effect/encoding/Hex";
 import * as Schema from "effect/Schema";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import type { AgentDaemonEndpoint } from "./DeviceHost.ts";
 
