@@ -1,9 +1,6 @@
-import {
-  isCompactionCommandMessage,
-  type RunId,
-  type ThreadGuestMessage,
-  type ThreadGuestShare,
-} from "@t3tools/contracts";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadGuestMessage, ThreadGuestShare } from "@t3tools/contracts/guestShare";
+import { isCompactionCommandMessage } from "@t3tools/contracts/orchestrationV2";
 import {
   isAsyncFeedMessage,
   LIVE_ACTIVITY_ROW_ID,

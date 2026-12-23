@@ -72,12 +72,9 @@ import {
   resolveSidebarRowLayout,
   withoutSidebarRowItem,
 } from "@t3tools/client-runtime/thread-row-layout";
-import {
-  type EnvironmentId,
-  type EnvironmentMachineKind,
-  type ProjectId,
-  THREAD_JUMP_KEYBINDING_COMMANDS,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts/keybindings";
 import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
 import { msg } from "gt-i18n";
 import {
@@ -259,6 +256,9 @@ type Rows = {
   };
   empty: { readonly title: string; readonly detail: string };
 };
+
+// An iOS bottom toolbar also takes touches about 20 points above itself, which covered the shelf header there.
+const LIST_END_GAP = Platform.OS === "ios" ? 38 : 16;
 
 const SHELF_PREFERENCE = {
   working: "threadListWorkingShelfExpanded",
@@ -1391,7 +1391,7 @@ function ChatsContent() {
     ...(Platform.OS === "ios" && mightFitShelves ? ["top" as const] : []),
   ).top;
   const bottomInset = useBottomInset();
-  const listBottomPadding = useListBottomPadding(16, noticeClearance);
+  const listBottomPadding = useListBottomPadding(LIST_END_GAP, noticeClearance);
   const listHeight =
     height -
     listBottomPadding -

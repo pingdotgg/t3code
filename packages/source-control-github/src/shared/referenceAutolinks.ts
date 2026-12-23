@@ -44,7 +44,9 @@ export function gitHubReferenceAutolinks(
         kind: "commit",
       });
     } else if (mention) {
-      if (!mention.includes("/") && text.startsWith("[bot]", match.index + matched.length))
+      const end = match.index + matched.length;
+      // As on GitHub, `@pytest.mark`, `@angular/*` and `x[bot]@users.noreply.github.com` name no user.
+      if (!mention.includes("/") && /^(?:\[bot\]|\/|\.\w)/u.test(text.slice(end, end + 5)))
         continue;
       const [organization, team] = mention.split("/");
       links.push({
