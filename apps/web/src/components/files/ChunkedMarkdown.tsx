@@ -12,6 +12,7 @@ import {
   renderedMarkdownFragmentId,
   SANITIZED_FRAGMENT_PREFIX,
 } from "~/components/chat/markdownFragments";
+import { LongTableContext } from "~/components/chat/MarkdownTable";
 import { Spinner } from "~/components/ui/spinner";
 import { useClientSettings } from "~/hooks/useSettings";
 import { serverEnvironment } from "~/state/server";
@@ -45,22 +46,34 @@ import {
   type MarkdownFootnotes,
   type MarkdownFootnotesSection,
   prepareMarkdownChunk,
+  withMarkdownDefinitions,
 } from "@t3tools/shared/markdownChunks";
 
 const ESTIMATED_LINE_PX = 24;
 const FOOTNOTE_TARGET_ID = /^fn-\d+$/;
 const FOOTNOTE_REF_ID = /^fnref-(\d+)(?:-(\d+))?$/;
 
-const CHUNK_FOOTNOTES_OMIT: MarkdownExtensions = { footnotes: "omit" };
-const CHUNK_FOOTNOTES_OMIT_SEEDED: MarkdownExtensions = { footnotes: "omit-seeded" };
 const CHUNK_FOOTNOTES_ONLY: MarkdownExtensions = { footnotes: "only" };
 
 const NO_EXTENSIONS: MarkdownExtensions = {};
 
-function chunkExtensions(footnotesMode: "omit" | "omit-seeded" | undefined) {
-  if (footnotesMode === "omit-seeded") return CHUNK_FOOTNOTES_OMIT_SEEDED;
-  if (footnotesMode === "omit") return CHUNK_FOOTNOTES_OMIT;
-  return undefined;
+// Renderers cache by the extensions object, so equal ones must be the same object.
+const chunkExtensionsByKey = new Map<string, MarkdownExtensions>();
+
+function chunkExtensions(chunk: MarkdownChunk, footnotes: "omit" | "omit-seeded" | undefined) {
+  const { table, tablePart: part } = chunk;
+  if (!footnotes && !part) return undefined;
+  const rulerRows = table?.ruler.length ?? 0;
+  const key = `${footnotes}\0${part}\0${rulerRows}`;
+  let extensions = chunkExtensionsByKey.get(key);
+  if (!extensions) {
+    extensions = {
+      ...(footnotes && { footnotes }),
+      ...(part && { tablePart: { part, rulerRows } }),
+    };
+    chunkExtensionsByKey.set(key, extensions);
+  }
+  return extensions;
 }
 
 interface LinkBase {
@@ -163,6 +176,7 @@ export function renderedMarkdownText(
     if (node.type !== "element" && node.type !== "root") return;
     const tag = node.type === "element" ? node.tagName : "";
     if (tag === "svg") return;
+    if (node.type === "element" && node.properties.dataThreadFindIgnore != null) return;
     // Text only screen readers get, such as the footnotes heading, is not shown, so find skips it.
     const className = node.type === "element" ? node.properties.className : undefined;
     if (Array.isArray(className) && className.includes("sr-only")) {
@@ -515,7 +529,7 @@ export function ChunkedMarkdown(props: {
       text = item.chunk.text;
     } else {
       const prepared = prepareMarkdownChunk(
-        item.chunk.text,
+        item.chunk,
         item.index,
         props.definitions,
         props.footnotes,
@@ -524,7 +538,7 @@ export function ChunkedMarkdown(props: {
         maskMarkdownFrontmatter(prepared.text),
         math,
         linkBase,
-        chunkExtensions(prepared.footnotesMode),
+        chunkExtensions(item.chunk, prepared.footnotesMode),
       );
     }
     findTextByPiece.set(piece, text);
@@ -535,7 +549,7 @@ export function ChunkedMarkdown(props: {
     let fragments = fragmentsByPiece.get(item.chunk);
     if (fragments) return fragments;
     const { text, footnotesMode } = prepareMarkdownChunk(
-      item.chunk.text,
+      item.chunk,
       item.index,
       props.definitions,
       props.footnotes,
@@ -546,7 +560,7 @@ export function ChunkedMarkdown(props: {
         breaks: false,
         escapeHtml: false,
         insights: false,
-        extensions: chunkExtensions(footnotesMode) ?? NO_EXTENSIONS,
+        extensions: chunkExtensions(item.chunk, footnotesMode) ?? NO_EXTENSIONS,
       }),
     );
     fragmentsByPiece.set(item.chunk, fragments);
@@ -710,7 +724,7 @@ export function ChunkedMarkdown(props: {
           if (item.chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) {
             return (
               <div className="pb-5" data-markdown-find-row={item.index}>
-                {/* One block this long (a huge fence or HTML block) is too slow to parse. */}
+                {/* One block this long (a huge fence, list or HTML block) is too slow to parse. */}
                 <pre className="mx-auto max-w-4xl overflow-x-auto px-6 font-mono text-xs whitespace-pre">
                   {item.chunk.text}
                 </pre>
@@ -718,13 +732,17 @@ export function ChunkedMarkdown(props: {
             );
           }
           const prepared = prepareMarkdownChunk(
-            item.chunk.text,
+            item.chunk,
             item.index,
             props.definitions,
             props.footnotes,
           );
-          return (
-            <div className="pb-5" data-markdown-find-row={item.index}>
+          const { table, tablePart } = item.chunk;
+          const preview = (
+            <div
+              className={tablePart === "first" || tablePart === "middle" ? undefined : "pb-5"}
+              data-markdown-find-row={item.index}
+            >
               <FileMarkdownPreview
                 text={prepared.text}
                 cwd={props.cwd}
@@ -732,7 +750,7 @@ export function ChunkedMarkdown(props: {
                 threadRef={props.threadRef}
                 workspaceMutationId={props.workspaceMutationId}
                 className="mx-auto max-w-4xl px-6"
-                extensions={chunkExtensions(prepared.footnotesMode)}
+                extensions={chunkExtensions(item.chunk, prepared.footnotesMode)}
                 onTaskListChange={
                   onTaskListChange &&
                   ((input) =>
@@ -743,6 +761,35 @@ export function ChunkedMarkdown(props: {
                 }
               />
             </div>
+          );
+          if (!table) return preview;
+          const source = withMarkdownDefinitions(table.source, props.definitions);
+          return (
+            <LongTableContext
+              value={{
+                table,
+                parse: () =>
+                  wordsHast(source, {
+                    math,
+                    breaks: false,
+                    escapeHtml: false,
+                    insights: false,
+                    extensions: NO_EXTENSIONS,
+                  }),
+                render: () => (
+                  <FileMarkdownPreview
+                    text={source}
+                    cwd={props.cwd}
+                    relativePath={props.relativePath}
+                    threadRef={props.threadRef}
+                    workspaceMutationId={props.workspaceMutationId}
+                    className=""
+                  />
+                ),
+              }}
+            >
+              {preview}
+            </LongTableContext>
           );
         }}
       />

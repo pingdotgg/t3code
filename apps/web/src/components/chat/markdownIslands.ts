@@ -124,6 +124,10 @@ function serialize(node: ElementContent, inSvg = false): string {
   return `${html}</${node.tagName}>`;
 }
 
+/** A whole tree as static HTML, with none of the parts that components add. */
+export const hastToHtml = (tree: Root) =>
+  tree.children.map((node) => serialize(node as ElementContent)).join("");
+
 /** React props for an element, converted as hast-util-to-jsx-runtime converts them. */
 function shallowProps(node: Element, components: Partial<Components>): Record<string, unknown> {
   const element = toJsxRuntime(

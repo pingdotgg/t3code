@@ -76,7 +76,7 @@ const chunkFragments = (markdown: string) => {
     mathHtmlBlocks: true,
   });
   return chunks.map((chunk, index) => {
-    const { text } = prepareMarkdownChunk(chunk.text, index, definitions, footnotes);
+    const { text } = prepareMarkdownChunk(chunk, index, definitions, footnotes);
     return { index, fragments: collectChunkFragments(fragmentHast(maskMarkdownFrontmatter(text))) };
   });
 };

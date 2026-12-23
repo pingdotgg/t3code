@@ -10,6 +10,7 @@ import { View } from "react-native";
 import { LegendList } from "@legendapp/list/react-native";
 import {
   LARGE_MARKDOWN_CHUNK_MAX_CHARS,
+  markdownChunkSource,
   splitMarkdown,
   withMarkdownDefinitions,
 } from "@t3tools/shared/markdownChunks";
@@ -306,7 +307,7 @@ export function FileMarkdownPreview(props: {
         ItemSeparatorComponent={ChunkSeparator}
         renderItem={({ item }) => (
           <View className="mx-auto w-full max-w-[760px]">
-            {renderMarkdown(withMarkdownDefinitions(item.text, definitions))}
+            {renderMarkdown(withMarkdownDefinitions(markdownChunkSource(item), definitions))}
           </View>
         )}
       />

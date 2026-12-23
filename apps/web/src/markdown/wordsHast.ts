@@ -21,6 +21,7 @@ import {
 } from "@t3tools/shared/markdownGithubAlerts";
 import { parseUrl } from "@t3tools/shared/url";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
+import type { MarkdownTablePart } from "@t3tools/shared/markdownChunks";
 import { absoluteFilePathMatches, literalFileLinkLabel } from "@t3tools/shared/markdownLinks";
 import {
   rehypeNormalizeLocalFileLinks,
@@ -71,6 +72,8 @@ export interface MarkdownExtensions {
    * - `"only"` keeps only the `<section data-footnotes>` element.
    */
   readonly footnotes?: "omit" | "omit-seeded" | "only";
+  /** A piece of a long table, whose ruler rows (and repeated header) only size the columns. */
+  readonly tablePart?: { readonly part: MarkdownTablePart; readonly rulerRows: number };
 }
 
 export interface WordsHastOptions {
@@ -1895,6 +1898,44 @@ function applyFootnoteMode(hast: Root, mode: NonNullable<MarkdownExtensions["foo
   hast.children = kept;
 }
 
+const TABLE_RULER = { dataTableRuler: "", dataThreadFindIgnore: "", ariaHidden: "true" };
+
+function markTablePart(
+  hast: Root,
+  { part, rulerRows }: NonNullable<MarkdownExtensions["tablePart"]>,
+) {
+  const tables: Element[] = [];
+  const visit = (node: Root | Element) => {
+    for (const child of node.children) {
+      if (child.type !== "element") continue;
+      if (child.tagName === "table") tables.push(child);
+      else visit(child);
+    }
+  };
+  visit(hast);
+  const table = part === "first" ? tables.at(-1) : tables[0];
+  const section = (name: string) =>
+    table?.children.find(
+      (child): child is Element => child.type === "element" && child.tagName === name,
+    );
+  const body = section("tbody");
+  if (!table || !body) return;
+  const rows = body.children.filter((child) => child.type === "element");
+  const ruler = new Set<ElementContent>(
+    part === "first" ? rows.slice(-rulerRows) : rows.slice(0, rulerRows),
+  );
+  body.children = body.children.filter((child) => !ruler.has(child));
+  table.properties.dataTablePart = part;
+  table.children.push({
+    type: "element",
+    tagName: "tbody",
+    properties: { ...TABLE_RULER },
+    children: [...ruler],
+  });
+  const head = section("thead");
+  if (head && part !== "first") Object.assign(head.properties, TABLE_RULER);
+}
+
 /** ChatMarkdown's sanitized hast for `text`, rendered by Words. */
 export function wordsHast(markdown: string, options: WordsHastOptions): Root {
   const { extensions } = options;
@@ -1967,6 +2008,7 @@ export function wordsHast(markdown: string, options: WordsHastOptions): Root {
   addHeadingIds(hast);
   addTextDirection(hast as never);
   groupChipPunctuation(hast as never);
+  if (extensions.tablePart) markTablePart(hast, extensions.tablePart);
   return hast;
 }
 

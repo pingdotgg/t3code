@@ -10,6 +10,7 @@ import { unified } from "unified";
 import {
   buildMarkdownFootnotesSection,
   findFootnoteRefChunkIndex,
+  joinMarkdownChunks,
   LARGE_MARKDOWN_CHUNK_MAX_CHARS,
   prepareMarkdownChunk,
   splitMarkdown,
@@ -264,6 +265,48 @@ describe("splitMarkdown", () => {
     expect(
       splitLargeMarkdown([...outer, "", "after"].join("\n")).map((chunk) => chunk.text.slice(0, 5)),
     ).toEqual(["<deta", "after"]);
+  });
+
+  it.each(["\n", "\r\n"])("cuts a long table between rows (%j)", (eol) => {
+    const head = ["| Issue[^n] | Problem |", "| --- | --- |", ""].join(eol);
+    const rows = Array.from(
+      { length: 1000 },
+      (_, i) => `| #${i} | ${"long ".repeat(20)}a\\|b[^n] |`,
+    );
+    rows[700] = "| #700 | averyveryverylongwordthatwidensthecolumn |";
+    const source = head + rows.join(eol) + eol;
+    const text = ["## Tier A", "", `${source}${eol}After`, "", "[^n]: Note"].join(eol);
+    const { chunks, definitions, footnotes } = splitMarkdown(text, undefined, {
+      tablePieceChars: 16 * 1024,
+    });
+    expect(joinMarkdownChunks(chunks)).toBe(text);
+    const parts = chunks.filter((chunk) => chunk.table);
+    expect(parts.map((chunk) => chunk.tablePart)).toEqual([
+      "first",
+      ...Array.from({ length: parts.length - 2 }, () => "middle"),
+      "last",
+    ]);
+    const processor = unified().use(remarkParse).use(remarkGfm).use(remarkRehype);
+    let bodyRows = 0;
+    for (const [index, chunk] of parts.entries()) {
+      expect(chunk.text.length).toBeLessThan(17 * 1024);
+      expect(chunk.table).toMatchObject({ source, head });
+      expect(chunk.table!.ruler.join()).toContain("averyveryverylongword");
+      const prepared = prepareMarkdownChunk(chunk, index, definitions, footnotes);
+      expect(prepared.text.slice(prepared.offsetShift).startsWith(chunk.text)).toBe(true);
+      const html = toHtml(processor.runSync(processor.parse(prepared.text)));
+      expect(html.match(/<table>/g)).toHaveLength(1);
+      bodyRows += html.match(/<tr>/g)!.length - 1 - chunk.table!.ruler.length;
+      expect(footnotes?.chunkRefs[index]).toHaveLength(chunk.text.match(/\[\^n\]/g)!.length);
+    }
+    expect(bodyRows).toBe(rows.length);
+
+    // Without the option, and inside a wrapper, a table stays whole until it is too large to render.
+    expect(splitMarkdown(text.slice(0, 100 * 1024)).chunks).toHaveLength(1);
+    const wrapped = `<details>\n\n${head}${rows.slice(0, 600).join(eol)}\n\n</details>`;
+    expect(splitMarkdown(wrapped, undefined, { tablePieceChars: 16 * 1024 }).chunks).toHaveLength(
+      1,
+    );
   });
 
   it("waits for the target size before cutting", () => {
@@ -527,7 +570,7 @@ describe("chunked Markdown footnotes", () => {
     expect(secondRefChunk).toBeGreaterThan(0);
 
     const preparedFirst = prepareMarkdownChunk(
-      chunks[firstRefChunk]!.text,
+      chunks[firstRefChunk]!,
       firstRefChunk,
       definitions,
       footnotes,
@@ -535,7 +578,7 @@ describe("chunked Markdown footnotes", () => {
     expect(preparedFirst.footnotesMode).toBe("omit");
 
     const preparedSecond = prepareMarkdownChunk(
-      chunks[secondRefChunk]!.text,
+      chunks[secondRefChunk]!,
       secondRefChunk,
       definitions,
       footnotes,
@@ -597,7 +640,7 @@ describe("chunked Markdown footnotes", () => {
     const taskChunkIndex = chunks.findIndex((chunk) => chunk.text.includes("- [ ] task"));
     expect(taskChunkIndex).toBeGreaterThan(0);
     const prepared = prepareMarkdownChunk(
-      chunks[taskChunkIndex]!.text,
+      chunks[taskChunkIndex]!,
       taskChunkIndex,
       definitions,
       footnotes,

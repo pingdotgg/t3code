@@ -1633,6 +1633,21 @@ function cloneWithListMarkers(range: Range, container: Element): void {
   }
 }
 
+/** File previews show a long table as several, with hidden rows; it copies as the one it is. */
+function joinTableParts(container: Element): void {
+  for (const ruler of container.querySelectorAll("[data-table-ruler]")) ruler.remove();
+  let previous: Element | undefined;
+  for (const table of container.querySelectorAll("table")) {
+    const part = table.getAttribute("data-table-part");
+    if (previous && (part === "middle" || part === "last")) {
+      previous.append(...table.childNodes);
+      (table.closest(".chat-markdown-table-container") ?? table).remove();
+    } else {
+      previous = table;
+    }
+  }
+}
+
 export function chatMarkdownClipboardPayload(
   selection: Selection,
 ): MarkdownClipboardPayload | null {
@@ -1643,6 +1658,7 @@ export function chatMarkdownClipboardPayload(
     if (range.collapsed) continue;
     const container = document.createElement("div");
     cloneWithListMarkers(range, container);
+    joinTableParts(container);
     // The indentation typed at a line start only shows; pasted, it would turn lines into code.
     for (const indentation of container.querySelectorAll("[data-leading-whitespace]")) {
       indentation.remove();

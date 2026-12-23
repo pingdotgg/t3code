@@ -2614,6 +2614,35 @@ code {
   border-bottom: 1px solid color-mix(in srgb, var(--contrast-border) 60%, transparent);
 }
 
+/* A long table's parts sit in separate rows of the file preview, and touch. */
+.chat-markdown
+  .chat-markdown-table-container:is(
+    [data-long-table-part="first"],
+    [data-long-table-part="middle"]
+  ) {
+  margin-bottom: 0;
+}
+
+.chat-markdown
+  .chat-markdown-table-container:is(
+    [data-long-table-part="middle"],
+    [data-long-table-part="last"]
+  ) {
+  margin-top: 0;
+}
+
+/* Rows that only size a long table's columns: collapsed rows still count toward column widths.
+   The zero heights cover browsers that keep a collapsed row's space. */
+.chat-markdown [data-table-ruler] {
+  visibility: collapse;
+}
+
+.chat-markdown [data-table-ruler] :is(th, td) {
+  padding-block: 0;
+  border: 0;
+  line-height: 0;
+}
+
 /* Caps a long path, URL, or chip at 24rem; text past the cap wraps. */
 .chat-markdown :is(th, td) {
   max-width: 24rem;

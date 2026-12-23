@@ -123,7 +123,7 @@ import { FileBreadcrumbs } from "./FileBreadcrumbs";
 import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
 import { createPositionMemory, PreviewPositionKey, previewPositionKey } from "./previewPosition";
-import { splitMarkdown } from "@t3tools/shared/markdownChunks";
+import { MARKDOWN_TABLE_PIECE_CHARS, splitMarkdown } from "@t3tools/shared/markdownChunks";
 import {
   type FileCommentAnnotationEntry,
   type FileCommentAnnotationGroup,
@@ -1514,7 +1514,11 @@ function RenderedMarkdownSurface({
 
   return (
     <ChunkedMarkdown
-      {...splitMarkdown(contents, undefined, { math, mathHtmlBlocks: true })}
+      {...splitMarkdown(contents, undefined, {
+        math,
+        mathHtmlBlocks: true,
+        tablePieceChars: MARKDOWN_TABLE_PIECE_CHARS,
+      })}
       cwd={cwd}
       relativePath={relativePath}
       threadRef={threadRef}
