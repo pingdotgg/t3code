@@ -1,4 +1,5 @@
-import { EnvironmentId, SOURCE_CONTROL_MEDIA_ASSET, ThreadId } from "@t3tools/contracts";
+import { SOURCE_CONTROL_MEDIA_ASSET } from "@t3tools/contracts/assets";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { decodeDataImageUri, decodeInlineSvgDataUrl } from "../../ui/dataImageUri.ts";
@@ -204,10 +205,15 @@ describe("buildMessageImageGallery", () => {
 });
 
 describe("data image URI decoding", () => {
-  it("decodes base64 raster data URIs and percent-encoded SVG data URIs", () => {
+  it("decodes base64 and percent-encoded raster data URIs and percent-encoded SVG data URIs", () => {
     const bytes = decodeDataImageUri("data:image/png;base64,SGVsbG8=");
     expect(bytes).not.toBeNull();
     expect(new TextDecoder().decode(new Uint8Array(bytes!))).toBe("Hello");
+
+    const png = decodeDataImageUri("data:image/png,%89PNG%0D%0A%1A%0A#frag");
+    expect(Array.from(new Uint8Array(png!))).toEqual([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    ]);
 
     const svg = decodeInlineSvgDataUrl(
       "data:image/svg+xml,%3Csvg%20width%3D%2210%22%20height%3D%2210%22%2F%3E",

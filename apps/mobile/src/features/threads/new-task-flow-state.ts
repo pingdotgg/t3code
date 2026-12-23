@@ -1,7 +1,7 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import type { EnvironmentShellStatus } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 
 import type { WorkspaceSelections } from "../../persistence/mobile-preferences";
 import { scopedProjectKey } from "../../lib/scopedEntities";
@@ -103,7 +103,8 @@ export function resolveRouteDraft(input: {
   if (routeDraftId === undefined || (bound && input.flow.draftKey !== routeDraftId)) {
     return { kind: "none" };
   }
-  if (!input.draftsLoaded) return { kind: "pending" };
+  // A draft created in this flow already lives in memory, even before disk hydration.
+  if (!bound && !input.draftsLoaded) return { kind: "pending" };
   if (!isNewTaskDraftKey(routeDraftId) || stamp === undefined) {
     return bound ? { kind: "none" } : { kind: "missing" };
   }
