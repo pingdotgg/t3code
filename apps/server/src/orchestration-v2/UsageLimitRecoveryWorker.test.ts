@@ -311,9 +311,9 @@ it.effect.each([
 
       yield* hitLimit(runs[1]!);
       yield* read(1);
-      yield* TestClock.adjust("3 hours");
+      yield* TestClock.setTime(Date.parse(resetAt) - 1);
       assert.lengthOf((yield* getThread).runs, 2);
-      yield* TestClock.adjust("1 hour");
+      yield* TestClock.adjust("6 seconds");
       assert.lengthOf((yield* getThread).runs, 3);
     }).pipe(Effect.provide(layerTest));
   }),
