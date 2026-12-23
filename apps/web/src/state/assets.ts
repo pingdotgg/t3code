@@ -2,9 +2,9 @@ import type { ProjectFaviconTarget } from "@t3tools/client-runtime/project-favic
 import {
   createAssetEnvironmentAtoms,
   createProjectFaviconUrlAtomFamily,
-  projectFaviconResource,
 } from "@t3tools/client-runtime/state/assets";
-import { Atom } from "effect/reactivity";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -31,9 +31,8 @@ export const assetEnvironment = createAssetEnvironmentAtoms(
 );
 
 export const projectFaviconUrlAtom = createProjectFaviconUrlAtomFamily({
+  runtime: connectionAtomRuntime,
   imageCache: projectFaviconCache,
-  createUrl: assetEnvironment.createUrl,
-  preparedConnection: environmentSession.preparedConnectionValueAtom,
   projectClones: environmentProjectClonesAtom,
 });
 
@@ -42,10 +41,7 @@ export const projectFaviconUrlAtom = createProjectFaviconUrlAtomFamily({
  * otherwise reuse that path's cached URL, which says "missing" if the file did not exist then.
  */
 export function refreshProjectFaviconUrl(target: ProjectFaviconTarget) {
-  appAtomRegistry.refresh(
-    assetEnvironment.createUrl({
-      environmentId: target.environmentId,
-      input: { resource: projectFaviconResource(target.cwd, target.faviconPath) },
-    }),
-  );
+  void runAtomCommand(appAtomRegistry, projectFaviconUrlAtom.refresh, target, {
+    reportFailure: false,
+  });
 }

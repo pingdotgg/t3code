@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
-import { isSameSchedule, nextScheduledRunAt } from "./Schedule.ts";
+import { isSameSchedule, nextScheduledRunAt, rezonedFixedTimeSlot } from "./Schedule.ts";
 
 describe("scheduled task schedule calculation", () => {
   it("skips to the next matching fixed-time weekday", () => {
@@ -45,6 +45,47 @@ describe("scheduled task schedule calculation", () => {
       DateTime.makeZonedUnsafe(from, { timeZone: "America/New_York" }),
     );
     expect(next ? DateTime.formatIso(next) : null).toBe(expected);
+  });
+
+  it("keeps an interval on the cadence of the slot that was due", () => {
+    const hourly = { type: "interval", everyMs: 3_600_000 } as const;
+    const dueAt = DateTime.makeUnsafe("2026-07-01T09:00:00.000Z");
+    const at = (iso: string) =>
+      DateTime.formatIso(
+        nextScheduledRunAt(hourly, DateTime.makeUnsafe(iso), dueAt) ?? DateTime.makeUnsafe(0),
+      );
+    // A run that started late still leads to the next whole slot.
+    expect(at("2026-07-01T09:00:02.000Z")).toBe("2026-07-01T10:00:00.000Z");
+    // After a long delay, slots that already passed are skipped, not run back to back.
+    expect(at("2026-07-01T11:30:00.000Z")).toBe("2026-07-01T12:00:00.000Z");
+    // A slot still ahead, such as one saved by an edit during the run, is kept.
+    expect(at("2026-07-01T08:59:00.000Z")).toBe("2026-07-01T09:00:00.000Z");
+  });
+
+  it.each([
+    // The next Monday slot, saved in UTC+8, moves an hour later for UTC+7 instead of adding a run.
+    { saved: "2026-12-13T23:30:00.000Z", zone: "Asia/Bangkok", moved: "2026-12-14T00:30:00.000Z" },
+    { saved: "2026-12-14T00:30:00.000Z", zone: "Asia/Shanghai", moved: "2026-12-13T23:30:00.000Z" },
+    // No Monday 07:30 is near a slot saved in UTC-8, so the saved slot stands.
+    { saved: "2026-12-14T15:30:00.000Z", zone: "Asia/Tokyo", moved: null },
+    { saved: "2026-12-13T23:30:00.000Z", zone: "Asia/Shanghai", moved: null },
+  ])("moves a slot saved at $saved to the nearest one in $zone", ({ saved, zone, moved }) => {
+    const slot = rezonedFixedTimeSlot(
+      { type: "fixed_time", timeOfDay: "07:30", weekdays: [1] },
+      DateTime.makeUnsafe(saved),
+      DateTime.makeZonedUnsafe("2026-12-12T00:00:00.000Z", { timeZone: zone }),
+    );
+    expect(slot ? DateTime.formatIso(slot) : null).toBe(moved);
+  });
+
+  it("does not schedule a day again when the zone moves west after that day's run", () => {
+    // Monday's 07:30 ran in UTC+8; at 06:45 Monday in UTC+7 the saved slot is Tuesday's.
+    const slot = rezonedFixedTimeSlot(
+      { type: "fixed_time", timeOfDay: "07:30" },
+      DateTime.makeUnsafe("2026-12-14T23:30:00.000Z"),
+      DateTime.makeZonedUnsafe("2026-12-13T23:45:00.000Z", { timeZone: "Asia/Bangkok" }),
+    );
+    expect(slot ? DateTime.formatIso(slot) : null).toBe("2026-12-15T00:30:00.000Z");
   });
 
   it("compares schedules structurally", () => {

@@ -6,11 +6,9 @@ import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
-import {
-  type ModelSelection,
-  repositoryGroupingKeyOf,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { trimMessageText } from "@t3tools/shared/model";
 import {
   buildNewThreadLink,
@@ -25,8 +23,7 @@ import { configuredHostedAppUrl } from "~/hostedPairing";
 import { draftModelSelectionApplies } from "~/lib/chatThreadActions";
 
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { getMessages, msg } from "gt-react";
 
 /** A shareable link to a prompt on the hosted app, or null when the prompt cannot fit in one. */
 export function promptLinkFor(
@@ -81,6 +78,7 @@ export function composerPromptLink(input: {
 }
 
 export async function copyPromptLink(link: string): Promise<void> {
+  const m = await getMessages();
   try {
     await writeTextToClipboard(link);
   } catch (error) {

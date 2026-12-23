@@ -1,13 +1,10 @@
-import {
-  CommandId,
-  MessageId,
-  type ModelSelection,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2StoredEvent,
-  ProjectId,
-  ProviderInstanceId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, MessageId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2StoredEvent,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -49,10 +46,14 @@ const QUIET_TURNS = 16;
 
 export interface StoryOptions extends Pick<
   ProviderReplayHarness.ProviderReplayLayerOptions,
-  "threadGroupsEnabled" | "continueThreadsAfterServerUpdate" | "responseStreamingMode"
+  | "threadGroupsEnabled"
+  | "continueThreadsAfterServerUpdate"
+  | "responseStreamingMode"
+  | "wrapProjectionStore"
 > {
   readonly name?: string;
   readonly defaultModel?: ModelSelection;
+  readonly settings?: { readonly backgroundCompactionEnabled?: boolean };
 }
 
 export interface StoryRunner<Key extends string> {
@@ -75,6 +76,7 @@ const run = Effect.fn("Story.run")(function* (
     name,
     defaultModel,
     providers,
+    settings,
     ...harnessOptions
   }: StoryOptions & {
     readonly providers: ReadonlyArray<readonly [string, StubAdapter.StoryProviderConfig]>;
@@ -113,6 +115,7 @@ const run = Effect.fn("Story.run")(function* (
           databaseLayer: layerDatabase,
           runEffectWorker: false,
           settings: {
+            ...settings,
             providerInstances: Object.fromEntries(
               adapters.map(({ instanceId, driver }) => [instanceId, { driver, enabled: true }]),
             ),

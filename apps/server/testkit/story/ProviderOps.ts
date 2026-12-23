@@ -1,18 +1,19 @@
 import type {
   MessageId,
-  ModelSelection,
-  OrchestrationV2ProviderThread,
-  ProviderApprovalDecision,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
-  ProviderUserInputAnswers,
   RunId,
   RuntimeRequestId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  ProviderApprovalDecision,
+  ProviderUserInputAnswers,
+} from "@t3tools/contracts/providerPolicy";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 interface CallViewBase {
@@ -27,6 +28,8 @@ interface OpenSessionCallView extends CallViewBase {
   readonly cwd: string | null;
 }
 
+interface EnsureThreadCallView extends CallViewBase {}
+
 interface ResumeThreadCallView extends CallViewBase {
   readonly providerThreadId: ProviderThreadId;
   readonly nativeThreadId: string | undefined;
@@ -40,6 +43,7 @@ export interface StartTurnCallView extends CallViewBase {
   readonly runId: RunId;
   readonly messageId: MessageId;
   readonly text: string;
+  readonly attachments: ReadonlyArray<string>;
   readonly model: string;
   readonly cwd: string | null;
   readonly providerThreadId: ProviderThreadId;
@@ -58,6 +62,7 @@ export interface SteerTurnCallView extends CallViewBase {
   readonly providerTurnId: ProviderTurnId;
   readonly messageId: MessageId;
   readonly text: string;
+  readonly requeuedIfUnread: boolean;
   readonly raw: ProviderAdapter.ProviderAdapterSteerInput;
 }
 
@@ -112,6 +117,7 @@ export interface UnloadThreadCallView extends CallViewBase {
 /** Per operation: what the story sees of a call, and what it may answer it with (`never` = nothing). */
 export interface ProviderOpSpec {
   readonly openSession: { readonly view: OpenSessionCallView; readonly reply: never };
+  readonly ensureThread: { readonly view: EnsureThreadCallView; readonly reply: never };
   readonly resumeThread: { readonly view: ResumeThreadCallView; readonly reply: never };
   readonly resumeTurn: { readonly view: ResumeTurnCallView; readonly reply: never };
   readonly startTurn: { readonly view: StartTurnCallView; readonly reply: never };
@@ -173,6 +179,7 @@ export const makeProviderOps = (instanceId?: ProviderInstanceId): ProviderOps =>
   });
   return {
     openSession: op("openSession"),
+    ensureThread: op("ensureThread"),
     resumeThread: op("resumeThread"),
     resumeTurn: op("resumeTurn"),
     startTurn: op("startTurn"),
@@ -242,6 +249,15 @@ export const openSessionError =
     new ProviderAdapter.ProviderAdapterOpenSessionError({
       driver: call.driver,
       providerSessionId: call.providerSessionId,
+      cause,
+    });
+
+export const ensureThreadError =
+  (cause: unknown) =>
+  (call: EnsureThreadCallView): ProviderAdapter.ProviderAdapterEnsureThreadError =>
+    new ProviderAdapter.ProviderAdapterEnsureThreadError({
+      driver: call.driver,
+      threadId: call.threadId,
       cause,
     });
 

@@ -7,6 +7,7 @@ Run OpenCode **1.14.19+** or **OpenCode 2.0.18+** in T3 Code. Install and authen
 T3 Code detects your installed version automatically. OpenCode 1.x has **Limited support**.
 
 - OpenCode 2 ships as a separate package (`@opencode/cli`, e.g. `npm install -g @opencode/cli`). T3 Code's update button upgrades your installed package without switching 1.x to 2.x.
+- When you steer an active turn in OpenCode 2, T3 asks OpenCode to move blocking shell commands and eligible Code Mode scripts to the background. OpenCode can then read your message while the work continues. Queuing a message leaves the work in the foreground.
 - Do not run 1.x and 2.x side by side on the same machine—OpenCode 2 converts the shared database on first run. Existing 1.x threads continue on 2.x.
 
 ## Local or external server

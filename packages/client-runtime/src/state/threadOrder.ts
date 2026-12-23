@@ -1,5 +1,5 @@
-import type { EnvironmentId } from "@t3tools/contracts";
-import { mFallback, msg, type M } from "gt-i18n";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { mSource, msg, type M } from "gt-i18n";
 
 import type { EnvironmentThreadShell } from "./models.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
@@ -230,7 +230,6 @@ export function computeThreadMoveAvailability(input: {
   keysById.forEach((key, id) => {
     if (key != null && !indexById.has(id)) reservedKeys.add(key);
   });
-  // Swaps affect at most two positions; precomputed totals allow constant-size availability checks.
   const midpoints = new Map<string, string | null>();
   const fastPathKey = (beforeKey: string | null, afterKey: string | null): string | null => {
     const memoKey = `${beforeKey ?? ""}\u0000${afterKey ?? ""}`;
@@ -253,31 +252,21 @@ export function computeThreadMoveAvailability(input: {
     baselineWrites += 1;
     if (!writableRow[position]) baselineUnwritableWrites += 1;
   }
-  const rewriteViable = (index: number): boolean => {
+  const rewriteViable = (from: number, to: number): boolean => {
     let writes = baselineWrites;
     let unwritableWrites = baselineUnwritableWrites;
-    for (const position of [index, index + 1]) {
-      const other = position === index ? index + 1 : index;
+    for (let position = Math.min(from, to); position <= Math.max(from, to); position += 1) {
+      const source = position === to ? from : position + (from < to ? 1 : -1);
       if (currentKeys[position] !== spreadKeys[position]) {
         writes -= 1;
         if (!writableRow[position]) unwritableWrites -= 1;
       }
-      if (currentKeys[other] !== spreadKeys[position]) {
+      if (currentKeys[source] !== spreadKeys[position]) {
         writes += 1;
-        if (!writableRow[other]) unwritableWrites += 1;
+        if (!writableRow[source]) unwritableWrites += 1;
       }
     }
     return writes > 0 && unwritableWrites === 0;
-  };
-  // Steps over a group write other rows, so they are planned in full; groups are few.
-  const grouped = rows.some((row) => row.group);
-  let planGroupStep: ReturnType<typeof createThreadMovePlanner> | undefined;
-  const groupStepAvailable = (movedId: string, index: number, direction: "up" | "down") => {
-    if (!grouped) return null;
-    const step = resolveStep(rows, movedId, direction, index);
-    if (step !== null && step.movedId === movedId && step.destination === direction) return null;
-    planGroupStep ??= createThreadMovePlanner(input);
-    return planGroupStep(movedId, direction) !== null;
   };
   for (const row of rows) {
     const movedId = rowId(row);
@@ -291,26 +280,30 @@ export function computeThreadMoveAvailability(input: {
       result.set(movedId, denied);
       continue;
     }
-    const adjacentAvailable = (towardUp: boolean): boolean => {
-      const viaGroup = groupStepAvailable(movedId, index, towardUp ? "up" : "down");
-      if (viaGroup !== null) return viaGroup;
-      const shifted = index + (towardUp ? -1 : 1);
-      if (shifted < 0 || shifted >= orderedIds.length) return false;
-      const beforeIndex = towardUp ? index - 2 : index + 1;
-      const afterIndex = towardUp ? index - 1 : index + 2;
-      const beforeId = beforeIndex < 0 ? null : (orderedIds[beforeIndex] ?? null);
-      const afterId = afterIndex >= orderedIds.length ? null : (orderedIds[afterIndex] ?? null);
-      const beforeKey = beforeId === null ? null : (keysById.get(beforeId) ?? null);
-      const afterKey = afterId === null ? null : (keysById.get(afterId) ?? null);
-      if ((beforeId === null || beforeKey != null) && (afterId === null || afterKey != null)) {
-        const key = fastPathKey(beforeKey, afterKey);
-        if (key !== null) return true;
+    const available = (direction: "up" | "down"): boolean => {
+      const step = resolveStep(rows, movedId, direction, index);
+      if (!step) return false;
+      const from = indexById.get(step.movedId)!;
+      const to =
+        typeof step.destination === "string"
+          ? from + (step.destination === "up" ? -1 : 1)
+          : indexById.get(step.destination.targetId!)!;
+      const before = to < from ? to - 1 : to;
+      const after = to < from ? to : to + 1;
+      const beforeKey = currentKeys[before] ?? null;
+      const afterKey = currentKeys[after] ?? null;
+      if (
+        (before < 0 || beforeKey !== null) &&
+        (after >= rows.length || afterKey !== null) &&
+        fastPathKey(beforeKey, afterKey) !== null
+      ) {
+        return writableRow[from]!;
       }
-      return rewriteViable(Math.min(index, shifted));
+      return rewriteViable(from, to);
     };
     result.set(movedId, {
-      canMoveUp: adjacentAvailable(true),
-      canMoveDown: adjacentAvailable(false),
+      canMoveUp: available("up"),
+      canMoveDown: available("down"),
     });
   }
   return result;
@@ -391,7 +384,7 @@ export type ThreadDragSection = "pinned" | "active" | "snoozed" | "settled";
 export function threadDragAction(
   source: ThreadDragSection,
   destination: ThreadDragSection,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   if (destination === "snoozed") return null;
   if (destination === "settled")

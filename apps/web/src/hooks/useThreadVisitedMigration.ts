@@ -1,7 +1,7 @@
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { AtomRegistry } from "effect/reactivity";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { environmentThreadShells, threadEnvironment } from "../state/threads";
 import { useUiStateStore } from "../uiStateStore";
@@ -13,8 +13,15 @@ import { useUiStateStore } from "../uiStateStore";
  */
 export function startThreadVisitedMigration(registry: AtomRegistry.AtomRegistry): () => void {
   const migratedThreadKeys = new Set<string>();
+  let previous: ReadonlyArray<EnvironmentThreadShell> = [];
   const migrate = (threads: ReadonlyArray<EnvironmentThreadShell>) => {
-    for (const thread of threads) {
+    // Shells are immutable. A row unchanged in place has already been checked; the key
+    // set still handles reorders, remote environments and shells recreated on reconnect.
+    const prior = previous;
+    previous = threads;
+    for (let index = 0; index < threads.length; index++) {
+      const thread = threads[index]!;
+      if (thread === prior[index]) continue;
       // An established server watermark may be deliberately older after Mark unread.
       if (thread.lastVisitedAt !== null) continue;
       const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));

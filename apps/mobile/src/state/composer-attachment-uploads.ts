@@ -1,13 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import {
   attachmentUploadError,
   createAttachmentUploadRegistry,
 } from "@t3tools/client-runtime/state/attachment-uploads";
 import { verifyPersistedAttachmentUpload } from "@t3tools/client-runtime/state/attachments";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { uploadComposerAttachment } from "../lib/attachmentUpload";
 import { retainComposerAttachmentFileForPreview } from "../lib/composerAttachmentPreviewRetention";
@@ -85,6 +87,8 @@ export function composerAttachmentUploadRequests(input: {
   /** Every environment the client knows, so a draft key never resolves to a shorter connected prefix. */
   readonly knownEnvironmentIds: Iterable<EnvironmentId>;
   readonly connectedEnvironmentIds: ReadonlySet<EnvironmentId>;
+  /** Their running uploads go on. */
+  readonly disconnectedEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly operableEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly serverConfigs: ReadonlyMap<
     EnvironmentId,
@@ -96,13 +100,15 @@ export function composerAttachmentUploadRequests(input: {
     environmentId: EnvironmentId | null,
     attachments: ReadonlyArray<DraftComposerAttachment>,
   ): ReadonlyArray<ComposerAttachmentUploadRequest> =>
-    environmentId === null ||
-    !input.connectedEnvironmentIds.has(environmentId) ||
-    !input.operableEnvironmentIds.has(environmentId)
+    environmentId === null
       ? []
       : attachments
-          .filter((attachment) =>
-            canUploadComposerAttachment(attachment, input.serverConfigs.get(environmentId)),
+          .filter(
+            (attachment) =>
+              input.disconnectedEnvironmentIds.has(environmentId) ||
+              (input.connectedEnvironmentIds.has(environmentId) &&
+                input.operableEnvironmentIds.has(environmentId) &&
+                canUploadComposerAttachment(attachment, input.serverConfigs.get(environmentId))),
           )
           .map((attachment) => ({ environmentId, attachment }));
   return [
@@ -190,15 +196,23 @@ const composerAttachmentUploadRequestsAtom = Atom.make((get) => {
       operableEnvironmentIds.add(environmentId);
     }
   }
-  return composerAttachmentUploadRequests({
+  // A switched off environment is "available" and stops its uploads.
+  const disconnected = new Set(
+    environments
+      .filter(({ connectionState }) => !["connected", "available"].includes(connectionState))
+      .map((environment) => environment.environmentId),
+  );
+  const requests = composerAttachmentUploadRequests({
     drafts: get(composerDraftUploadSourcesAtom),
     queuedMessagesByThreadKey: get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
     editingQueuedMessageIds: get(editingQueuedMessageIdsAtom),
     knownEnvironmentIds: environments.map((environment) => environment.environmentId),
     connectedEnvironmentIds: new Set(connected.map((environment) => environment.environmentId)),
+    disconnectedEnvironmentIds: disconnected,
     operableEnvironmentIds,
     serverConfigs: get(environmentServerConfigsAtom),
   });
+  return { requests, disconnected };
 }).pipe(Atom.withLabel("mobile:composer-attachment-upload-requests"));
 
 /** Saves a finished upload's id on every draft and queued message holding the attachment. */
@@ -247,6 +261,10 @@ const createComposerUploadRegistry = () =>
     key: (request) => composerAttachmentUploadKey(request.environmentId, request.attachment.id),
     environmentId: (request) => request.environmentId,
     concurrencyPerEnvironment: 3,
+    address: ({ environmentId }) =>
+      Option.getOrUndefined(
+        appAtomRegistry.get(environmentSession.preparedConnectionValueAtom(environmentId)),
+      )?.httpBaseUrl,
     onChange: (states) => appAtomRegistry.set(composerAttachmentUploadsAtom, states),
     // The file stays on disk while its upload reads it, even if its draft lets go meanwhile.
     upload: ({ environmentId, attachment }, reportProgress) =>
@@ -296,15 +314,18 @@ export const uploadComposerAttachmentShared = Effect.fn("ComposerAttachments.upl
  * operable. The queue follows the requests atom for its whole lifetime.
  */
 export function createComposerAttachmentUploadWorker(
-  requestsAtom: Atom.Atom<
-    ReadonlyArray<ComposerAttachmentUploadRequest>
-  > = composerAttachmentUploadRequestsAtom,
+  requestsAtom: Atom.Atom<{
+    readonly requests: ReadonlyArray<ComposerAttachmentUploadRequest>;
+    readonly disconnected: ReadonlySet<EnvironmentId>;
+  }> = composerAttachmentUploadRequestsAtom,
 ) {
   ensureComposerDraftsLoaded();
   const queue = composerAttachmentUploads();
-  const unsubscribe = appAtomRegistry.subscribe(requestsAtom, (requests) => queue.sync(requests), {
-    immediate: true,
-  });
+  const unsubscribe = appAtomRegistry.subscribe(
+    requestsAtom,
+    ({ requests, disconnected }) => queue.sync(requests, disconnected),
+    { immediate: true },
+  );
   return {
     queue,
     dispose: () => {

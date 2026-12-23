@@ -9,7 +9,8 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Tracer from "effect/Tracer";
-import { HttpServerRequest, HttpTraceContext } from "effect/http";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpTraceContext from "effect/http/HttpTraceContext";
 
 export const traceRelayRequest = <A, E, R>(
   effect: Effect.Effect<A, E, R>,

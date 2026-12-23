@@ -12,12 +12,16 @@ import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { HttpClient, HttpClientRequest } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
-import { CURSOR_ORIGIN_GIT_HOST } from "../shared/definition.ts";
+import {
+  CURSOR_ORIGIN_GIT_HOST,
+  CURSOR_ORIGIN_REPOSITORY_PAGE_PATH,
+} from "../shared/definition.ts";
 import { retryAtFromHeader } from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import type { SourceControlProviderContext } from "@t3tools/source-control-core/server/SourceControlProvider";
@@ -91,8 +95,6 @@ export function originRepositoryPath(repository: string): string {
   return `/v1/origin/repos/${repository.split("/").map(encodeURIComponent).join("/")}`;
 }
 
-const ORIGIN_WEB_REPOSITORY_PATH = /^\/codebase\/([^/]+\/[^/]+?)(?:\/(?:tree|blob)\/.+)?\/?$/u;
-
 const INVALID_REPOSITORY_SEGMENT = /[\s:@?#\\]/u;
 
 function normalizeOriginRepositoryPath(path: string): string | null {
@@ -132,7 +134,7 @@ export function parseOriginRepository(input: string): string | null {
     ) {
       return null;
     }
-    const webPath = ORIGIN_WEB_REPOSITORY_PATH.exec(url.pathname)?.[1];
+    const webPath = CURSOR_ORIGIN_REPOSITORY_PAGE_PATH.exec(url.pathname)?.[1];
     return webPath === undefined ? null : normalizeOriginRepositoryPath(webPath);
   }
   return normalizeOriginRepositoryPath(trimmed);
@@ -319,6 +321,7 @@ const make = Effect.gen(function* () {
   let tokenExpiresAt = 0;
   let viewerAccount: string | null = null;
   let viewerExpiresAt = 0;
+  let sessionEpoch = 0;
   const currentToken = (cwd: string) =>
     tokenLock.withPermits(1)(
       Effect.gen(function* () {
@@ -353,6 +356,8 @@ const make = Effect.gen(function* () {
         if (token !== null && Result.isSuccess(token) && token.success === refused) {
           token = null;
           viewerAccount = null;
+          viewerExpiresAt = 0;
+          sessionEpoch += 1;
         }
       }),
     );
@@ -463,27 +468,29 @@ const make = Effect.gen(function* () {
     if (viewerAccount !== null && viewerExpiresAt > (yield* Clock.currentTimeMillis))
       return viewerAccount;
     yield* Effect.forkIn(warmUp(cwd), scope);
-    return yield* authStatus(cwd).pipe(
-      Effect.flatMap((status) => {
-        const account = originAccount(status);
-        if (account === null)
-          return Effect.fail(
-            new OriginCliError({
-              operation: "viewer",
-              cwd,
-              reason: "unauthenticated",
-              detail: UNAUTHENTICATED_DETAIL,
-            }),
-          );
-        viewerAccount = account;
-        return Clock.currentTimeMillis.pipe(
-          Effect.map((now) => {
-            viewerExpiresAt = now + SESSION_TTL_MS;
-            return account;
-          }),
-        );
-      }),
-    );
+    // Callers cache the returned account too. Retry once if a 401 invalidated this read.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const epoch = sessionEpoch;
+      const account = originAccount(yield* authStatus(cwd));
+      const now = yield* Clock.currentTimeMillis;
+      if (sessionEpoch !== epoch) continue;
+      if (account === null)
+        return yield* new OriginCliError({
+          operation: "viewer",
+          cwd,
+          reason: "unauthenticated",
+          detail: UNAUTHENTICATED_DETAIL,
+        });
+      viewerAccount = account;
+      viewerExpiresAt = now + SESSION_TTL_MS;
+      return account;
+    }
+    return yield* new OriginCliError({
+      operation: "viewer",
+      cwd,
+      reason: "failed",
+      detail: "The Cursor Origin session changed. Retry the request.",
+    });
   });
 
   const resolveRepository: OriginCli["Service"]["resolveRepository"] = Effect.fn(

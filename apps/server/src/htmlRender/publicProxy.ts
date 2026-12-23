@@ -1,15 +1,9 @@
 import * as NodeDnsPromises from "node:dns/promises";
 import * as NodeNet from "node:net";
-import * as NodeOS from "node:os";
+import type * as NodeOS from "node:os";
 
-import * as Context from "effect/Context";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
-
-export const NetworkInterfaces = Context.Reference<
-  () => ReturnType<typeof NodeOS.networkInterfaces>
->("t3/htmlRender/publicProxy/NetworkInterfaces", {
-  defaultValue: () => NodeOS.networkInterfaces,
-});
 
 const LOCAL_ADDRESSES = new NodeNet.BlockList();
 for (const [network, prefix] of [
@@ -148,7 +142,7 @@ const readRequest = (data: Buffer) => {
 
 /** Covers requests Chrome's Local Network Access misses, including speculation prefetches. */
 export const publicProxy = Effect.gen(function* () {
-  const networkInterfaces = yield* NetworkInterfaces;
+  const networkInterfaces = yield* HostProcess.NetworkInterfaces;
   return yield* Effect.acquireRelease(
     Effect.callback<
       {
