@@ -1,4 +1,4 @@
-import type { OrchestrationV2Subagent } from "@t3tools/contracts";
+import type { OrchestrationV2Subagent } from "@t3tools/contracts/orchestrationV2";
 
 /** Whether a finished remote task still has to be stopped there. */
 export const owesStopThere = (task: OrchestrationV2Subagent) =>

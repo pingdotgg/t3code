@@ -1,77 +1,27 @@
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import {
+  type PlanId,
+  type GuestShareId,
+  type ProviderThreadId,
+  type ProviderTurnId,
+  type RunAttemptId,
+  RunId,
+  MessageId,
+  RuntimeRequestId,
+  CheckpointScopeId,
+  CheckpointId,
+  EnvironmentId,
+  ThreadId,
+  TurnItemId,
+  NodeId,
+  ProjectId,
+} from "@t3tools/contracts/baseSchemas";
+import { pendingGuestMessageCount } from "@t3tools/contracts/guestShare";
+import {
   isIntermediateCheckpointBaseline,
   isOrchestrationV2WorkActive,
   findProviderHandoffAtRewindBoundary,
   applyOrchestrationV2ThreadVisit,
-  pendingGuestMessageCount,
-  ProviderRequestKind,
-} from "@t3tools/contracts";
-import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
-import { projectTurnItemForWire } from "./WireProjection.ts";
-import * as Digest from "effect/crypto/Digest";
-import * as Stream from "effect/Stream";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import { HANDOFF_COMMAND_OUTPUT_CHARS } from "@t3tools/provider-core/server/handoffBudget";
-import { makeThreadFind } from "./ThreadFind.ts";
-import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
-import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
-import { truncatedCommandNotificationPrefix } from "@t3tools/shared/toolActivity";
-import type {
-  OrchestrationV2ThreadLinkMetadata,
-  OrchestrationV2SearchThreadInput,
-  OrchestrationV2SearchThreadResult,
-  OrchestrationV2ThreadHistoryPage,
-} from "@t3tools/contracts";
-import {
-  latestRootProviderFailure,
-  latestUnheldRun,
-  refusedContinuationRetryAt,
-  runRanAfter,
-  threadErrorSummary,
-  usageLimitRunPresentedAsLatest,
-} from "@t3tools/shared/orchestrationV2ThreadError";
-import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
-import {
-  anchorsModelSwitch,
-  isModelSwitchCandidate,
-  isShownUserMessageItem,
-} from "./modelSwitch.ts";
-import type {
-  OrchestrationV2AppThread,
-  OrchestrationV2Checkpoint,
-  OrchestrationV2CheckpointScope,
-  OrchestrationV2ExecutionNode,
-  OrchestrationV2PlanArtifact,
-  OrchestrationV2PendingBackgroundTask,
-  OrchestrationV2PendingRuntimeRequestSummary,
-  PlanId,
-  OrchestrationV2ConversationMessage,
-  OrchestrationV2ContextHandoff,
-  OrchestrationV2ContextTransfer,
-  OrchestrationV2DelegatedCompletionTaskDeliveryState,
-  OrchestrationV2DomainEvent,
-  OrchestrationV2StoredEvent,
-  OrchestrationV2OlderSettledCount,
-  OrchestrationV2OlderSettledCursor,
-  OrchestrationV2ProjectedTurnItem,
-  OrchestrationV2ProviderThread,
-  OrchestrationV2ProviderTurn,
-  OrchestrationV2Run,
-  OrchestrationV2RunAttempt,
-  OrchestrationV2RuntimeRequest,
-  OrchestrationV2Subagent,
-  OrchestrationV2ThreadShellSnapshot,
-  OrchestrationV2ShellThreadStatus,
-  OrchestrationV2ThreadShell,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2TurnItem,
-  GuestShareId,
-  ProviderThreadId,
-  ProviderTurnId,
-  RunAttemptId,
-} from "@t3tools/contracts";
-import {
   IDLE_COMPACTION_TEXT,
   idleCompactionOf,
   isProviderNativeSubagentThread,
@@ -96,18 +46,64 @@ import {
   OrchestrationV2TurnItemJson as OrchestrationV2TurnItemJsonSchema,
   ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
   orchestrationV2RunWorkStartedAt,
-  RunId,
-  MessageId,
-  RuntimeRequestId,
-  CheckpointScopeId,
-  CheckpointId,
-  EnvironmentId,
-  ThreadId,
-  TurnItemId,
-  NodeId,
-  ProjectId,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+  type OrchestrationV2ThreadLinkMetadata,
+  type OrchestrationV2SearchThreadInput,
+  type OrchestrationV2SearchThreadResult,
+  type OrchestrationV2ThreadHistoryPage,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2Checkpoint,
+  type OrchestrationV2CheckpointScope,
+  type OrchestrationV2ExecutionNode,
+  type OrchestrationV2PlanArtifact,
+  type OrchestrationV2PendingBackgroundTask,
+  type OrchestrationV2PendingRuntimeRequestSummary,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2ContextHandoff,
+  type OrchestrationV2ContextTransfer,
+  type OrchestrationV2DelegatedCompletionTaskDeliveryState,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2StoredEvent,
+  type OrchestrationV2OlderSettledCount,
+  type OrchestrationV2OlderSettledCursor,
+  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
+  type OrchestrationV2Run,
+  type OrchestrationV2RunAttempt,
+  type OrchestrationV2RuntimeRequest,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadShellSnapshot,
+  type OrchestrationV2ShellThreadStatus,
+  type OrchestrationV2ThreadShell,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderRequestKind } from "@t3tools/contracts/providerPolicy";
+import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
+import { projectTurnItemForWire } from "./WireProjection.ts";
+import * as Digest from "effect/crypto/Digest";
+import * as Stream from "effect/Stream";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { HANDOFF_COMMAND_OUTPUT_CHARS } from "@t3tools/provider-core/server/handoffBudget";
+import { makeThreadFind } from "./ThreadFind.ts";
+import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
+import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
+import { truncatedCommandNotificationPrefix } from "@t3tools/shared/toolActivity";
+import {
+  latestRootProviderFailure,
+  latestUnheldRun,
+  refusedContinuationRetryAt,
+  runRanAfter,
+  threadErrorSummary,
+  usageLimitRunPresentedAsLatest,
+} from "@t3tools/shared/orchestrationV2ThreadError";
+import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
+import {
+  anchorsModelSwitch,
+  isModelSwitchCandidate,
+  isShownUserMessageItem,
+} from "./modelSwitch.ts";
 import {
   createOrchestrationV2TurnItemVisibility,
   withPreviousProviderTurnUsage,
