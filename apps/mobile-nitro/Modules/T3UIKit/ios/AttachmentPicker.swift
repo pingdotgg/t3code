@@ -247,7 +247,8 @@ private enum AttachmentPicker {
     let maxEdge = options.maxImageEdge
     let fitsBytes = keepsFormat && Double(fileSize(file)) <= options.maxImageBytes
     let downscalable = mimeType == "image/png" || mimeType == "image/jpeg"
-    if fitsBytes && (!downscalable || (longest <= maxEdge && !isTruncatedJpeg(file))) {
+    let fits = !downscalable || longest <= maxEdge
+    if fitsBytes && fits && !(mimeType == "image/jpeg" && isTruncatedJpeg(file)) {
       return FittedImage(
         url: file, name: name, mimeType: mimeType, width: size.width, height: size.height)
     }

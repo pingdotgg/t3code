@@ -1,4 +1,8 @@
-import { fitImageAttachmentSize } from "@t3tools/client-runtime/image-attachment-size";
+import {
+  endsWithJpegEndMarker,
+  fitImageAttachmentSize,
+  isTruncatedJpeg,
+} from "@t3tools/client-runtime/image-attachment-size";
 import {
   IMAGE_DIMENSIONS_HEADER_BYTES,
   readImageDimensions,
@@ -241,6 +245,19 @@ export const encodeCanvasOnThisThread: EncodeCanvas = async (
   }
   return blob?.type === mimeType ? blob : null;
 };
+
+/** A readable header is not proof: a truncated file keeps its dimensions but fails to decode. */
+export async function isCompleteImage(file: Blob): Promise<boolean> {
+  try {
+    (await createImageBitmap(file)).close();
+    // Firefox draws a cut-off JPEG that providers reject.
+    if (file.type !== "image/jpeg") return true;
+    if (endsWithJpegEndMarker(new Uint8Array(await file.slice(-2).arrayBuffer()))) return true;
+    return !isTruncatedJpeg(new Uint8Array(await file.arrayBuffer()));
+  } catch {
+    return false;
+  }
+}
 
 /** `null` when the image already fits, or the browser cannot draw or encode it. */
 export async function fitImageToMaxEdge(

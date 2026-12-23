@@ -350,6 +350,22 @@ describe("attachment max edge", () => {
     },
   );
 
+  it("refuses a cut-off JPEG that the browser still draws", async () => {
+    stubDecoder({ width: 1220, height: 659 });
+    const cutOff = [...jpegHeader(1220, 659), ...new Array<number>(9).fill(0), 0xff, 0xda, 0, 2, 1];
+    const jpeg = (bytes: number[]) =>
+      new File([new Uint8Array(bytes)], "crop.jpg", { type: "image/jpeg" });
+
+    expect(await prepareImageForAttachment(jpeg(cutOff), 1024)).toEqual({
+      ok: false,
+      reason: "unreadable",
+    });
+    expect(await prepareImageForAttachment(jpeg([...cutOff, 0xff, 0xd9]), 1024)).toMatchObject({
+      ok: true,
+      recompressed: false,
+    });
+  });
+
   it("keeps images over 2000px untouched when resizing is disabled", async () => {
     const { canvases } = stubDecoder({ width: 3024, height: 4032 });
     const original = image(pngHeader(3024, 4032), "tall.png", "image/png");

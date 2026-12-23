@@ -16,6 +16,7 @@ import {
   fitImageToMaxEdge,
   iccProfileIsDisplayP3,
   type ImageSize,
+  isCompleteImage,
   MAX_IMAGE_METADATA_BYTES,
   readImageColorSpace,
   renderThumbnail,
@@ -520,17 +521,10 @@ async function fitImageFileToMaxEdge(
   }
 }
 
-/** A readable header is not proof: a truncated file keeps its dimensions but fails to decode. */
-async function isDecodableImage(file: File): Promise<boolean> {
+async function isSendableImage(file: File): Promise<boolean> {
   if (typeof createImageBitmap !== "function") return true;
-  try {
-    const inWorker = await runInImageWorker({ kind: "decode", file });
-    if (inWorker) return inWorker.value;
-    (await createImageBitmap(file)).close();
-    return true;
-  } catch {
-    return false;
-  }
+  const inWorker = await runInImageWorker({ kind: "decode", file });
+  return inWorker ? inWorker.value : isCompleteImage(file);
 }
 
 export async function compressImageToByteLimit(
@@ -545,7 +539,7 @@ export async function compressImageToByteLimit(
     return { ok: true, file: fitted.file, recompressed: true, imageSize: fitted.imageSize };
   }
   if (!fitted && file.size <= maxBytes) {
-    return (await isDecodableImage(file))
+    return (await isSendableImage(file))
       ? { ok: true, file, recompressed: false }
       : { ok: false, reason: "unreadable" };
   }

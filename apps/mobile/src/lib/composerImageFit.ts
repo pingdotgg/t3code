@@ -43,24 +43,12 @@ interface ImageFileBytes {
   readonly isTruncatedJpeg: () => Promise<boolean>;
 }
 
-async function isTruncatedJpegFile(uri: string): Promise<boolean> {
-  const { File, FileMode } = await import("expo-file-system");
-  const file = new File(uri);
-  const reader = file.open(FileMode.ReadOnly);
-  try {
-    reader.offset = Math.max(0, (reader.size ?? 0) - 2);
-    if (endsWithJpegEndMarker(await reader.readBytes(2))) return false;
-  } finally {
-    reader.close();
-  }
-  return isTruncatedJpegBase64(await file.base64());
-}
-
-async function readLocalImageHeaderBytes(uri: string): Promise<Uint8Array | null> {
+async function readLocalImageBytes(uri: string): Promise<ImageFileBytes | null> {
   if (!uri.startsWith("file:")) return null;
   try {
     const { File, FileMode } = await import("expo-file-system");
-    const reader = new File(uri).open(FileMode.ReadOnly);
+    const file = new File(uri);
+    const reader = file.open(FileMode.ReadOnly);
     try {
       const bytes = new Uint8Array(IMAGE_DIMENSIONS_HEADER_READ_BYTES);
       let total = 0;
@@ -70,7 +58,17 @@ async function readLocalImageHeaderBytes(uri: string): Promise<Uint8Array | null
         bytes.set(chunk, total);
         total += chunk.byteLength;
       }
-      return bytes.subarray(0, total);
+      const header = bytes.subarray(0, total);
+      let tail = header;
+      if (total === bytes.byteLength && header[0] === 0xff) {
+        reader.offset = Math.max(0, (reader.size ?? 0) - 2);
+        tail = await reader.readBytes(2);
+      }
+      const complete = endsWithJpegEndMarker(tail);
+      return {
+        header,
+        isTruncatedJpeg: async () => !complete && isTruncatedJpegBase64(await file.base64()),
+      };
     } finally {
       reader.close();
     }
@@ -201,8 +199,8 @@ export async function fitComposerImage(image: {
 
 async function readImageFileBytes(uri: string): Promise<ImageFileBytes | null> {
   try {
-    const header = await readLocalImageHeaderBytes(uri);
-    if (header !== null) return { header, isTruncatedJpeg: () => isTruncatedJpegFile(uri) };
+    const local = await readLocalImageBytes(uri);
+    if (local !== null) return local;
     const { File } = await import("expo-file-system");
     const base64 = await new File(uri).base64();
     return {

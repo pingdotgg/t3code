@@ -2,6 +2,7 @@ import {
   encodeCanvasOnThisThread,
   fitImageToMaxEdge,
   type ImageSize,
+  isCompleteImage,
   renderThumbnail,
 } from "./imageCanvas";
 
@@ -63,10 +64,7 @@ async function run(task: ImageWorkerTask): Promise<ImageWorkerResults[ImageWorke
       return blob ? readAsDataUrl(blob) : null;
     }
     case "decode":
-      return createImageBitmap(task.file).then(
-        (bitmap) => (bitmap.close(), true),
-        () => false,
-      );
+      return isCompleteImage(task.file);
   }
 }
 
