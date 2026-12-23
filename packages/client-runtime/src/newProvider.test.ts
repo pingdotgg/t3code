@@ -98,6 +98,24 @@ describe("new provider", () => {
     expect(view(form, mac)).toMatchObject({ sent: null, problems: [id] });
     form = toggleNewProviderEnvironment(form, mac.environmentId);
     expect(view(form, mac).problems).toEqual([]);
+
+    const mini = environment("mini");
+    form = toggleNewProviderEnvironment(form, mac.environmentId);
+    const { sent } = view(form, mac);
+    const reference = { _tag: "SecretReference", provider: "vault", reference: "op://a/b" };
+    const draft = {
+      ...sent!,
+      instance: { ...sent!.instance, config: { serverPassword: reference } },
+    };
+    const choice = settleFormSave(
+      form.choice,
+      draft,
+      new Set(),
+      { saved: [mac], failed: [] },
+      sameSentProvider,
+    );
+    form = toggleNewProviderEnvironment({ ...form, choice }, mini.environmentId);
+    expect(view(form, mac, mini).targets).toMatchObject({ chosen: [], stuck: true });
   });
 
   it("retries only what is missing with the same ID, and counts a write whose reply was lost", () => {
@@ -125,6 +143,12 @@ describe("new provider", () => {
     const partly = view(form, environment("mac", saved), mini);
     expect(partly.sent).toEqual(sent);
     expect(partly.targets).toMatchObject({ chosen: [{ label: "mini" }], complete: false });
+    // The locked fields say what the others will get.
+    expect(partly.draft.label).toBe("Side");
+    const other = { [sent.instanceId]: { ...sent.instance, config: { homePath: "~/.other" } } };
+    expect(view(form, environment("mac", saved), environment("mini", other)).targets.complete).toBe(
+      false,
+    );
     expect(view(form, environment("mac", saved), environment("mini", saved)).targets).toMatchObject(
       { chosen: [], complete: true, landed: true },
     );

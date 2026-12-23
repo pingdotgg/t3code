@@ -7639,6 +7639,7 @@
   "1353c99d1abbf66b": ["En instans med namnet '", ["id"], "' finns redan."],
   "169e08ba80f5ac2b": "Den här sessionen kan visa leverantörer men inte ändra deras inställningar.",
   "f2d17df44c89ca5c": [["provider"], " är inte installerat. Du kan installera det när du loggar in."],
+  "6f09460a39aa7994": "Uppgifterna använder en hemlighet från en annan miljö. Lägg till leverantören här separat.",
   "b32fc56bbecf4451": [["provider"], "-arbetsyta"],
   "a9985abc10c7d5b5": "Körbar fil krävs.",
   "6d514bae93eaa6c6": "Välj en ACP eller konfigurera en manuellt.",

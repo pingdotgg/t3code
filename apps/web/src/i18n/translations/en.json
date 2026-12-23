@@ -7367,6 +7367,7 @@
   "1353c99d1abbf66b": ["An instance named '", ["id"], "' already exists."],
   "169e08ba80f5ac2b": "This session can view providers but can't change their settings.",
   "f2d17df44c89ca5c": [["provider"], " isn't installed. You can install it when you sign in."],
+  "6f09460a39aa7994": "The details use a secret of another environment. Add the provider here separately.",
   "b32fc56bbecf4451": [["provider"], " Workspace"],
   "a9985abc10c7d5b5": "Executable is required.",
   "6d514bae93eaa6c6": "Select an ACP or configure one manually.",

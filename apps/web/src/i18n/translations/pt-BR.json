@@ -7859,6 +7859,7 @@
   "1353c99d1abbf66b": ["Já existe uma instância chamada '", ["id"], "'."],
   "169e08ba80f5ac2b": "Esta sessão pode ver os provedores, mas não pode alterar as configurações deles.",
   "f2d17df44c89ca5c": [["provider"], " não está instalado. Você pode instalá-lo ao entrar."],
+  "6f09460a39aa7994": "Os detalhes usam um segredo de outro ambiente. Adicione o provedor aqui separadamente.",
   "b32fc56bbecf4451": ["Workspace do ", ["provider"]],
   "a9985abc10c7d5b5": "O executável é obrigatório.",
   "6d514bae93eaa6c6": "Selecione um ACP ou configure um manualmente.",
