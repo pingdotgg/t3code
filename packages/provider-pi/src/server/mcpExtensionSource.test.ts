@@ -307,27 +307,40 @@ describe("Pi MCP tool exposure", () => {
     assert.notInclude(bridge.getActiveTools(), "mcp__t3_code__delegate_task");
     const alias = "mcp__t3_code__preview_snapshot";
     assert.include(bridge.getActiveTools(), alias);
+    // Pi's own search loads the optional tool on the gateway, so its alias stays as it was.
     await bridge.handlers.get("model_select")!(event, gatewayContext);
-    assert.notInclude(bridge.getActiveTools(), alias);
+    assert.notInclude(bridge.declaredTools(), "mcp__t3-code__preview_snapshot");
+    assert.include(bridge.getActiveTools(), alias);
     // Pi projects historical additions and removals through the current loadout.
+    bridge.restoreActiveTools([...bridge.getActiveTools(), "mcp__t3-code__preview_snapshot"]);
     assert.deepEqual(bridge.projectDeclarations([alias, "mcp__t3-code__preview_snapshot"]), [
       "mcp__t3-code__preview_snapshot",
     ]);
-    bridge.restoreActiveTools(["read", "mcp__t3-code__task_status"]);
-    await bridge.handlers.get("session_tree")!(event, gatewayContext);
-    assert.deepEqual(bridge.getActiveTools(), [
+
+    // A replacement search cannot load a T3 tool, whatever name it is active under.
+    const replaced = await loadMcpBridge({
+      modern: true,
+      toolSearchAvailable: true,
+      toolSearchReplaced: true,
+      unnamedTools: ["fixture_tool"],
+      allowsTool: (name) => name !== "mcp__t3-code__delegate_task",
+      activatesOnRegistration: true,
+    });
+    await replaced.handlers.get("session_start")!(event, gatewayContext);
+    replaced.restoreActiveTools(["read", "tool_search", "mcp__t3-code__task_status"]);
+    await replaced.handlers.get("session_tree")!(event, gatewayContext);
+    assert.deepEqual(replaced.getActiveTools(), [
       "read",
-      "mcp__t3-code__task_status",
       "tool_search",
+      "mcp__t3-code__task_status",
       "mcp__t3-code__orchestrator_capabilities",
       "mcp__t3-code__preview_snapshot",
+      "mcp__t3-code__fixture_tool",
     ]);
-    await bridge.handlers.get("model_select")!(event, discoveryContext);
-    assert.equal(
-      bridge.tools.find((tool) => tool.name === "mcp__t3-code__preview_snapshot")?.exposure,
-      "deferred",
+    assert.notInclude(
+      (await replaced.handlers.get("before_agent_start")!(event, gatewayContext))!.systemPrompt,
+      "`tool_search` first",
     );
-    assert.include(bridge.getActiveTools(), "mcp__t3-code__preview_snapshot");
   });
 
   it("declares on completion gateways only the T3 tools the model has read the name of", async () => {
@@ -348,9 +361,12 @@ describe("Pi MCP tool exposure", () => {
       bridge.handlers.get("before_agent_start")!({ systemPrompt: "", prompt } as never, ctx);
 
     await bridge.handlers.get("model_select")!({ systemPrompt: "" }, gatewayContext);
-    // The guidance names `preview_*`, and no fixture tool.
-    assert.include(bridge.declaredTools(), "mcp__t3-code__preview_snapshot");
-    assert.deepEqual(undeclared(), unnamedTools);
+    // Not even the tools T3's guidance names: the model loads those with the search.
+    assert.deepEqual(bridge.declaredTools(), [
+      "mcp__t3-code__orchestrator_capabilities",
+      "mcp__t3-code__delegate_task",
+      "mcp__t3-code__task_status",
+    ]);
 
     // "Try the name once" loses the call on a gateway that drops undeclared calls.
     const gatewayPrompt = (await start("hello"))!.systemPrompt;

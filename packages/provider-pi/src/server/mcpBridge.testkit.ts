@@ -65,6 +65,8 @@ export async function loadMcpBridge(
     readonly result?: unknown;
     readonly toolSearchAvailable?: boolean;
     readonly toolSearchDisabled?: boolean;
+    // An extension's own tool_search, which cannot find T3's tools.
+    readonly toolSearchReplaced?: boolean;
     // Optional T3 tools that no guidance names.
     readonly unnamedTools?: ReadonlyArray<string>;
     readonly descriptions?: Readonly<Record<string, string>>;
@@ -175,7 +177,14 @@ export async function loadMcpBridge(
         ...(options.toolSearchAvailable &&
         !options.toolSearchDisabled &&
         (options.allowsTool?.("tool_search") ?? true)
-          ? [{ name: "tool_search", sourceInfo: { path: "builtin:tool-search" } }]
+          ? [
+              {
+                name: "tool_search",
+                sourceInfo: {
+                  path: options.toolSearchReplaced ? "/user/search.ts" : "builtin:tool-search",
+                },
+              },
+            ]
           : []),
       ],
       ...(options.modern

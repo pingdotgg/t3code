@@ -783,7 +783,6 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
         catalog: typeof catalog;
         descriptions: ReadonlyMap<string, string>;
         references: Map<string, ReadonlyArray<string>>;
-        guidance?: ReadonlyArray<string>;
       }
     | undefined;
   const catalogIndex = () => {
@@ -825,19 +824,6 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     }
     return [...all];
   };
-  // What the model reads before its first call: T3's guidance and the direct tools' descriptions.
-  const toolsNamedInGuidance = () =>
-    (catalogIndex().guidance ??= withReferencedTools([
-      ...[...directTools].map((name) => "mcp__t3-code__" + name),
-      ...toolsNamedIn(
-        [
-          piMcpConfig.ORCHESTRATION_INSTRUCTIONS,
-          piMcpConfig.DELEGATE_ONLY_INSTRUCTIONS,
-          piMcpConfig.PULL_REQUEST_LINKING_INSTRUCTIONS,
-          piMcpConfig.BROWSER_INSTRUCTIONS,
-        ].join("\n"),
-      ),
-    ]));
   // Whether a completion gateway's unnamed tools wait for tool_search instead of being declared.
   let searchLoadsGatewayTools = false;
   // A result may list the whole catalog: keep the first names it gives, as tool_search does.
@@ -898,16 +884,16 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       pi.setActiveTools([...current, "tool_search"]);
       current = pi.getActiveTools();
     }
-    // Declare the tools the guidance names, including after tree restores. tool_search declares
-    // the rest before the model can call them; without it, declare every T3 tool.
-    // Pi still applies --tools/--exclude-tools to this active loadout.
+    // Pi's own tool_search declares a T3 tool before the model can call it; a replacement
+    // searches its own catalog. Without Pi's, declare every T3 tool, including after tree
+    // restores. Pi still applies --tools/--exclude-tools to this active loadout.
     const isGateway = ctx?.model?.api === "openai-completions";
     const wasLoading = searchLoadsGatewayTools;
-    searchLoadsGatewayTools = isGateway && current.includes("tool_search");
+    searchLoadsGatewayTools = isGateway && hasToolSearch && current.includes("tool_search");
     const required = !isGateway
       ? []
       : searchLoadsGatewayTools
-        ? toolsNamedInGuidance()
+        ? [...directTools].map((name) => "mcp__t3-code__" + name)
         : catalog.map((tool) => "mcp__t3-code__" + tool.name);
     const missing = required.filter((name) => !current.includes(name));
     if (missing.length > 0) pi.setActiveTools([...current, ...missing]);
