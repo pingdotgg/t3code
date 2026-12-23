@@ -1,16 +1,14 @@
-import * as Clock from "effect/Clock";
-import * as Duration from "effect/Duration";
-import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
-import * as Ref from "effect/Ref";
-import * as Schema from "effect/Schema";
 import * as EffectAcpSchema from "effect-acp/compat";
-import * as EffectAcpSchemaV1 from "effect-acp/schema-v1";
 import {
   deriveToolActivityPresentation,
   mergeToolActivityData,
 } from "@t3tools/shared/toolActivity";
 import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
+import {
+  acpChangedPathsOfToolCall,
+  mergeAcpChangedPaths,
+  type AcpChangedPaths,
+} from "./clientPolicy.ts";
 import type {
   OrchestrationV2ProviderThreadNativeMetadata,
   ThreadTokenUsageSnapshot,
@@ -21,20 +19,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-// Modes were removed from ACP v2, so the v1 wire schema is the source of truth.
-const isSessionModelState = Schema.is(EffectAcpSchema.SessionModelState);
-const isSessionModeState = Schema.is(EffectAcpSchemaV1.SessionModeState);
-
-export interface AcpSessionMode {
-  readonly id: string;
-  readonly name: string;
-  readonly description?: string;
-}
-
-export interface AcpSessionModeState {
-  readonly currentModeId: string;
-  readonly availableModes: ReadonlyArray<AcpSessionMode>;
-}
+import {
+  parseSessionModeState,
+  type AcpSessionMode,
+  type AcpSessionModeState,
+  type AcpSessionSetupResponse,
+} from "./sessionConfig.ts";
+export { parseSessionModeState, type AcpSessionMode, type AcpSessionModeState };
 
 export interface AcpToolCallState {
   readonly toolCallId: string;
@@ -44,6 +35,13 @@ export interface AcpToolCallState {
   readonly command?: string;
   readonly detail?: string;
   readonly data: Record<string, unknown>;
+  /**
+   * Every path any notification of this call named, as sent, or unknown; absent when none did.
+   * It only grows: `data.locations` is what the tool card shows and a later update replaces it.
+   */
+  readonly changedPaths?: AcpChangedPaths;
+  /** Full verbatim command kept in memory for ID-only approval cards while `data.rawInput` stays bounded. */
+  readonly approvalCommand?: string;
 }
 
 export interface AcpAgentTerminalState {
@@ -61,19 +59,12 @@ type AcpAgentTerminalUpdate = Extract<
   { readonly sessionUpdate: "terminal_update" | "terminal_output_chunk" }
 >;
 
-const MAX_ACP_TERMINAL_OUTPUT_BYTES = 16 * 1024 * 1024;
-const ACP_TERMINAL_OUTPUT_TRIM_BYTES = 1024 * 1024;
-const MAX_ACP_TERMINAL_FRAME_BYTES = MAX_ACP_TERMINAL_OUTPUT_BYTES;
-
-function isBase64DataCode(code: number): boolean {
-  return (
-    (code >= 65 && code <= 90) ||
-    (code >= 97 && code <= 122) ||
-    (code >= 48 && code <= 57) ||
-    code === 43 ||
-    code === 47
-  );
-}
+// CommandOutputHub reads the last 256 KiB; retain more so its display cut stays unchanged.
+export const MAX_AGENT_TERMINAL_OUTPUT_CHARS = 320 * 1024;
+// A UTF-16 code unit is at most 3 UTF-8 bytes, so the post-trim floor still holds the projected tail.
+const MAX_ACP_TERMINAL_OUTPUT_BYTES = 4 * MAX_AGENT_TERMINAL_OUTPUT_CHARS;
+const ACP_TERMINAL_OUTPUT_TRIM_BYTES = 256 * 1024;
+const MAX_ACP_TERMINAL_FRAME_BYTES = 16 * 1024 * 1024;
 
 function decodeBase64TerminalFrame(encoded: string): Uint8Array | undefined {
   if (encoded.length > Math.ceil(MAX_ACP_TERMINAL_FRAME_BYTES / 3) * 4) {
@@ -89,9 +80,7 @@ function decodeBase64TerminalFrame(encoded: string): Uint8Array | undefined {
   ) {
     return undefined;
   }
-  for (let index = 0; index < dataLength; index += 1) {
-    if (!isBase64DataCode(encoded.charCodeAt(index))) return undefined;
-  }
+  if (/[^A-Za-z0-9+/]/.test(encoded.slice(0, dataLength))) return undefined;
   const decoded = Buffer.from(encoded, "base64");
   return decoded.byteLength <= MAX_ACP_TERMINAL_FRAME_BYTES ? decoded : undefined;
 }
@@ -139,6 +128,11 @@ function appendTerminalOutput(
   const combinedBytes = outputBytes + Buffer.byteLength(text, "utf8");
   const excess = combinedBytes - MAX_ACP_TERMINAL_OUTPUT_BYTES;
   if (excess <= 0) return { output: combined, outputBytes: combinedBytes };
+  // Bytes equal code units only for ASCII, where every unit is one byte.
+  if (combinedBytes === combined.length) {
+    const start = excess + ACP_TERMINAL_OUTPUT_TRIM_BYTES;
+    return { output: combined.slice(start), outputBytes: combinedBytes - start };
+  }
   let start = 0;
   let dropped = 0;
   while (dropped < excess + ACP_TERMINAL_OUTPUT_TRIM_BYTES) {
@@ -236,31 +230,8 @@ export interface AcpPermissionRequest {
 
 export type AcpParsedSessionEvent =
   | {
-      readonly _tag: "ModeChanged";
-      readonly modeId: string;
-    }
-  | {
-      readonly _tag: "AvailableCommandsUpdated";
-      readonly availableCommands: ReadonlyArray<EffectAcpSchema.AvailableCommand>;
-      readonly rawPayload: unknown;
-    }
-  | {
-      readonly _tag: "ConfigOptionsUpdated";
-      readonly configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>;
-      readonly rawPayload: unknown;
-    }
-  | {
-      readonly _tag: "AssistantItemStarted";
-      readonly itemId: string;
-    }
-  | {
-      readonly _tag: "AssistantItemCompleted";
-      readonly itemId: string;
-    }
-  | {
       readonly _tag: "PlanUpdated";
       readonly payload: AcpPlanUpdate;
-      readonly rawPayload: unknown;
     }
   | {
       readonly _tag: "ToolCallUpdated";
@@ -268,38 +239,22 @@ export type AcpParsedSessionEvent =
       readonly rawPayload: unknown;
     }
   | {
-      readonly _tag: "ContentDelta";
-      readonly itemId?: string;
-      readonly messageId?: string;
-      readonly text: string;
-      readonly rawPayload: unknown;
-    }
-  | {
-      readonly _tag: "ThoughtDelta";
-      readonly text: string;
-      readonly rawPayload: unknown;
-    }
-  | {
       readonly _tag: "UsageUpdated";
       readonly usage: ThreadTokenUsageSnapshot;
-      readonly rawPayload: unknown;
     }
   | {
       readonly _tag: "SessionInfoUpdated";
       readonly metadata: OrchestrationV2ProviderThreadNativeMetadata;
-      readonly rawPayload: unknown;
     }
   | {
       readonly _tag: "NoticeReceived";
       readonly severity: string;
       readonly title: string;
       readonly description?: string;
-      readonly rawPayload: unknown;
     }
   | {
       readonly _tag: "UnknownUpdate";
       readonly updateType: string;
-      readonly rawPayload: unknown;
     };
 
 const boundedContentMetadata = (value: string | null | undefined, maximumLength: number): string =>
@@ -307,7 +262,8 @@ const boundedContentMetadata = (value: string | null | undefined, maximumLength:
 
 const MAX_ACP_CONTENT_TEXT_LENGTH = 65_536;
 
-const boundedContentText = (value: string): string => value.slice(0, MAX_ACP_CONTENT_TEXT_LENGTH);
+export const boundedContentText = (value: string): string =>
+  value.slice(0, MAX_ACP_CONTENT_TEXT_LENGTH);
 
 const boundedContentUri = (value: string | null | undefined): string => {
   const uri = boundedContentMetadata(value, 4_096);
@@ -390,12 +346,6 @@ function sanitizeAcpToolCallContent(
   });
 }
 
-type AcpSessionSetupResponse =
-  | EffectAcpSchema.ForkSessionResponse
-  | EffectAcpSchema.LoadSessionResponse
-  | EffectAcpSchema.NewSessionResponse
-  | EffectAcpSchema.ResumeSessionResponse;
-
 type AcpToolCallUpdate = Extract<
   EffectAcpSchema.SessionNotification["update"],
   { readonly sessionUpdate: "tool_call" | "tool_call_update" }
@@ -445,54 +395,6 @@ export function collectSessionConfigOptionValues(
   );
 }
 
-export function parseSessionModeState(
-  sessionResponse: AcpSessionSetupResponse,
-): AcpSessionModeState | undefined {
-  const modeConfig = sessionResponse.configOptions?.find(
-    (option) => option.category === "mode" && option.type === "select",
-  );
-  const modes =
-    sessionResponse.modes ??
-    (modeConfig?.type === "select"
-      ? {
-          currentModeId: modeConfig.currentValue,
-          availableModes: modeConfig.options
-            .flatMap((option) => ("options" in option ? option.options : [option]))
-            .map((option) => ({
-              id: option.value,
-              name: option.name,
-              description: option.description,
-            })),
-        }
-      : undefined);
-  if (!modes) return undefined;
-  const currentModeId = modes.currentModeId.trim();
-  if (!currentModeId) {
-    return undefined;
-  }
-  const availableModes: Array<AcpSessionMode> = [];
-  for (const mode of modes.availableModes) {
-    const id = mode.id.trim();
-    const name = mode.name.trim();
-    if (!id || !name) {
-      continue;
-    }
-    const description = mode.description?.trim() || undefined;
-    availableModes.push(
-      description !== undefined
-        ? ({ id, name, description } satisfies AcpSessionMode)
-        : ({ id, name } satisfies AcpSessionMode),
-    );
-  }
-  if (availableModes.length === 0) {
-    return undefined;
-  }
-  return {
-    currentModeId,
-    availableModes,
-  };
-}
-
 function normalizePlanStepStatus(
   raw: unknown,
 ): "pending" | "inProgress" | "completed" | "cancelled" {
@@ -529,9 +431,10 @@ function normalizeToolCallStatus(
   }
 }
 
-function normalizeCommandValue(value: unknown): string | undefined {
+// `verbatim` keeps each string as the agent sent it. An approval shows that text, edges included.
+function normalizeCommandValue(value: unknown, verbatim = false): string | undefined {
   if (typeof value === "string" && value.trim().length > 0) {
-    return value.trim();
+    return verbatim ? value : value.trim();
   }
   if (!Array.isArray(value)) {
     return undefined;
@@ -541,33 +444,35 @@ function normalizeCommandValue(value: unknown): string | undefined {
     if (typeof entry === "string") {
       const part = entry.trim();
       if (part.length > 0) {
-        parts.push(part);
+        parts.push(verbatim ? entry : part);
       }
     }
   }
   return parts.length > 0 ? parts.join(" ") : undefined;
 }
 
-function extractCommandFromTitle(title: string | undefined): string | undefined {
+function extractCommandFromTitle(title: string | undefined, verbatim = false): string | undefined {
   if (!title) {
     return undefined;
   }
-  const match = /`([^`]+)`/.exec(title);
-  return match?.[1]?.trim() || undefined;
+  const command = /`([^`]+)`/.exec(title)?.[1];
+  if (!command?.trim()) return undefined;
+  return verbatim ? command : command.trim();
 }
 
 function extractToolCallCommand(
   rawInput: unknown,
   title: string | undefined,
   kind: string | undefined,
+  verbatim = false,
 ): string | undefined {
   if (isRecord(rawInput)) {
-    const directCommand = normalizeCommandValue(rawInput.command);
+    const directCommand = normalizeCommandValue(rawInput.command, verbatim);
     if (directCommand) {
       return directCommand;
     }
     const executable = typeof rawInput.executable === "string" ? rawInput.executable.trim() : "";
-    const args = normalizeCommandValue(rawInput.args);
+    const args = normalizeCommandValue(rawInput.args, verbatim);
     if (executable && args) {
       return `${executable} ${args}`;
     }
@@ -579,15 +484,14 @@ function extractToolCallCommand(
   if (kind !== "execute") {
     return undefined;
   }
-  return extractCommandFromTitle(title);
+  return extractCommandFromTitle(title, verbatim);
 }
 
 function filePathFromToolValue(value: unknown): string | undefined {
   if (typeof value !== "string") {
     return undefined;
   }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
+  return value.trim().length > 0 ? value : undefined;
 }
 
 function locationsFromToolCallInput(input: {
@@ -648,12 +552,22 @@ function locationsFromToolCallInput(input: {
 const TOOL_CALL_CONTENT_MAX_CHARS = 8_000;
 const TOOL_CALL_CONTENT_TRUNCATION_MARKER = "[Earlier output truncated]\n\n";
 
-function boundToolCallOutputText(text: string): string {
-  if (text.length <= TOOL_CALL_CONTENT_MAX_CHARS) {
-    return text;
+/** The tail to keep, or undefined when the text fits or an adapter already bounded it. */
+function retainedToolCallOutputTail(text: string): string | undefined {
+  if (
+    text.length <= TOOL_CALL_CONTENT_MAX_CHARS ||
+    (text.startsWith(TOOL_CALL_CONTENT_TRUNCATION_MARKER) &&
+      text.length <= TOOL_CALL_CONTENT_MAX_CHARS + TOOL_CALL_CONTENT_TRUNCATION_MARKER.length)
+  ) {
+    return undefined;
   }
-  const tail = text.slice(text.length - TOOL_CALL_CONTENT_MAX_CHARS);
-  return `${TOOL_CALL_CONTENT_TRUNCATION_MARKER}${tail}`;
+  // A tail starting inside a surrogate pair is invalid Unicode.
+  return text.slice(-TOOL_CALL_CONTENT_MAX_CHARS).replace(/^[\uDC00-\uDFFF]/u, "");
+}
+
+function boundToolCallOutputText(text: string): string {
+  const tail = retainedToolCallOutputTail(text);
+  return tail === undefined ? text : `${TOOL_CALL_CONTENT_TRUNCATION_MARKER}${tail}`;
 }
 
 const RAW_OUTPUT_TEXT_FIELDS = ["content", "stdout", "stderr", "output"] as const;
@@ -726,13 +640,12 @@ function extractTextContentFromToolCallContent(
     return { text: undefined, content: boundToolCallContentEntries(content) };
   }
   const joined = chunks.join("\n");
-  if (joined.length <= TOOL_CALL_CONTENT_MAX_CHARS) {
+  const tail = retainedToolCallOutputTail(joined);
+  if (tail === undefined) {
     return { text: joined, content: boundToolCallContentEntries(content) };
   }
-  const bounded = boundToolCallOutputText(joined);
-  const tail = joined.slice(joined.length - TOOL_CALL_CONTENT_MAX_CHARS);
   return {
-    text: bounded,
+    text: `${TOOL_CALL_CONTENT_TRUNCATION_MARKER}${tail}`,
     content: distributeRetainedTailAcrossContent(content, tail),
   };
 }
@@ -811,6 +724,8 @@ function canonicalItemTypeFromAcpToolKind(kind: string | undefined): ToolLifecyc
   }
 }
 
+const TOOL_FALLBACK_SUMMARY = "Tool";
+
 function makeToolCallState(
   input: {
     readonly toolCallId: string;
@@ -842,6 +757,19 @@ function makeToolCallState(
       ? title
       : undefined;
   const data: Record<string, unknown> = { toolCallId };
+  // ACP v2 clears a field set to null; mergeToolCallState consumes these markers.
+  const clearable = {
+    name: input.name,
+    title: input.title,
+    kind: input.kind,
+    status: input.status,
+    content: input.content,
+    rawInput: input.rawInput,
+    meta: input._meta,
+  };
+  for (const [key, value] of Object.entries(clearable)) {
+    if (value === null) data[key] = null;
+  }
   if (input.name != null) data.name = input.name;
   if (kind) {
     data.kind = kind;
@@ -886,19 +814,29 @@ function makeToolCallState(
         title,
         detail: fallbackDetail,
         data,
-        fallbackSummary: title ?? "Tool",
+        fallbackSummary: title ?? TOOL_FALLBACK_SUMMARY,
       })
     : undefined;
+  // A titleless update omits an unchanged title; the generic fallback must not replace it.
+  const presentationTitle =
+    title === undefined && presentation?.summary === TOOL_FALLBACK_SUMMARY
+      ? undefined
+      : presentation?.summary;
   const status = normalizeToolCallStatus(input.status, options?.fallbackStatus);
   return {
     toolCallId,
     ...(kind ? { kind } : {}),
-    ...(presentation?.summary ? { title: presentation.summary } : {}),
+    ...(presentationTitle ? { title: presentationTitle } : {}),
     ...(status ? { status } : {}),
     ...(command ? { command } : {}),
     ...(presentation?.detail ? { detail: presentation.detail } : {}),
     data,
+    ...changedPathsField(acpChangedPathsOfToolCall(input)),
   };
+}
+
+function changedPathsField(changedPaths: AcpChangedPaths): Pick<AcpToolCallState, "changedPaths"> {
+  return changedPaths === "unknown" || changedPaths.length > 0 ? { changedPaths } : {};
 }
 
 function parseTypedToolCallState(
@@ -929,11 +867,16 @@ export function mergeToolCallState(
   next: AcpToolCallState,
 ): AcpToolCallState {
   const nextKind = next.kind ?? (typeof next.data.kind === "string" ? next.data.kind : undefined);
-  const kind = nextKind ?? previous?.kind;
-  const title = next.title ?? previous?.title;
-  const status = next.status ?? previous?.status;
+  const kind = next.data.kind === null ? nextKind : (nextKind ?? previous?.kind);
+  const title = next.data.title === null ? next.title : (next.title ?? previous?.title);
+  const status = next.data.status === null ? next.status : (next.status ?? previous?.status);
   const command = next.command ?? previous?.command;
   const detail = next.detail ?? previous?.detail;
+  const approvalCommand =
+    next.data.rawInput === null ||
+    (next.data.rawInput !== undefined && !isEmptyRecord(next.data.rawInput))
+      ? next.approvalCommand
+      : (next.approvalCommand ?? previous?.approvalCommand);
   const data = mergeToolActivityData(previous?.data, next.data) ?? next.data;
   return {
     toolCallId: next.toolCallId,
@@ -942,58 +885,10 @@ export function mergeToolCallState(
     ...(status ? { status } : {}),
     ...(command ? { command } : {}),
     ...(detail ? { detail } : {}),
+    ...(approvalCommand ? { approvalCommand } : {}),
     data,
+    ...changedPathsField(mergeAcpChangedPaths(previous?.changedPaths, next.changedPaths)),
   };
-}
-
-// Bounded terminal tails still shift on each redraw; coalesce those updates.
-const TOOL_CALL_UPDATE_MIN_DETAIL_GROWTH_CHARS = 256;
-const TOOL_CALL_UPDATE_COALESCE_LIMIT = 10;
-
-export interface AcpToolCallEmitDecisionInput {
-  readonly previous: AcpToolCallState | undefined;
-  readonly next: AcpToolCallState;
-  readonly lastEmittedDetailLength: number | undefined;
-  readonly skippedSinceEmit: number;
-}
-
-export interface AcpToolCallEmitDecision {
-  readonly emit: boolean;
-  readonly skippedSinceEmit: number;
-}
-
-function toolCallOutputUnchanged(previous: AcpToolCallState, next: AcpToolCallState): boolean {
-  return (
-    previous.data.content === next.data.content && previous.data.rawOutput === next.data.rawOutput
-  );
-}
-
-// Command detail is static; measure stdout in content/rawOutput to detect progress.
-export function toolCallProgressLength(state: AcpToolCallState): number {
-  let contentChars = 0;
-  const content = state.data.content;
-  if (Array.isArray(content)) {
-    for (const entry of content) {
-      if (!isRecord(entry)) {
-        continue;
-      }
-      const text = toolCallContentText(entry as EffectAcpSchema.ToolCallContent);
-      if (text) {
-        contentChars += text.length;
-      }
-    }
-  }
-  let rawOutputChars = 0;
-  const rawOutput = state.data.rawOutput;
-  if (isRecord(rawOutput)) {
-    for (const field of RAW_OUTPUT_TEXT_FIELDS) {
-      const value = rawOutput[field];
-      if (typeof value === "string") {
-        rawOutputChars += value.length;
-      }
-    }
-  }
-  return Math.max(state.detail?.length ?? 0, contentChars, rawOutputChars);
 }
 
 function toolCallContentTexts(state: AcpToolCallState): string {
@@ -1006,38 +901,23 @@ function toolCallContentTexts(state: AcpToolCallState): string {
     .join("\u0000");
 }
 
+function toolCallLocationsChanged(previous: AcpToolCallState, next: AcpToolCallState): boolean {
+  const before = previous.data.locations;
+  const after = next.data.locations;
+  return before !== after && JSON.stringify(before) !== JSON.stringify(after);
+}
+
 export function toolCallVisibleOutputChanged(
   previous: AcpToolCallState,
   next: AcpToolCallState,
 ): boolean {
   return (
     previous.detail !== next.detail ||
+    toolCallLocationsChanged(previous, next) ||
     toolCallContentTexts(previous) !== toolCallContentTexts(next) ||
-    JSON.stringify(previous.data.rawOutput) !== JSON.stringify(next.data.rawOutput)
+    (previous.data.rawOutput !== next.data.rawOutput &&
+      JSON.stringify(previous.data.rawOutput) !== JSON.stringify(next.data.rawOutput))
   );
-}
-
-export function decideToolCallUpdateEmission(
-  input: AcpToolCallEmitDecisionInput,
-): AcpToolCallEmitDecision {
-  const { previous, next, lastEmittedDetailLength, skippedSinceEmit } = input;
-  if (next.status === "completed" || next.status === "failed") {
-    return { emit: true, skippedSinceEmit: 0 };
-  }
-  if (previous === undefined || previous.title !== next.title || previous.status !== next.status) {
-    return { emit: true, skippedSinceEmit: 0 };
-  }
-  if (previous.detail === next.detail && toolCallOutputUnchanged(previous, next)) {
-    return { emit: false, skippedSinceEmit };
-  }
-  const progressLength = toolCallProgressLength(next);
-  const grewMeaningfully =
-    lastEmittedDetailLength === undefined ||
-    Math.abs(progressLength - lastEmittedDetailLength) >= TOOL_CALL_UPDATE_MIN_DETAIL_GROWTH_CHARS;
-  if (grewMeaningfully || skippedSinceEmit + 1 >= TOOL_CALL_UPDATE_COALESCE_LIMIT) {
-    return { emit: true, skippedSinceEmit: 0 };
-  }
-  return { emit: false, skippedSinceEmit: skippedSinceEmit + 1 };
 }
 
 export interface AcpMcpToolCallIdentity {
@@ -1046,7 +926,8 @@ export interface AcpMcpToolCallIdentity {
   readonly input?: Record<string, unknown>;
 }
 
-const ACP_MCP_FALLBACK_CALL = /(?:^|[\s"'=])acp-mcp-call[\s"']+([A-Za-z0-9_.-]+)(?:\s+(.+?))?\s*$/u;
+const ACP_MCP_FALLBACK_CALL = /(?:^|[\s"'=])acp-mcp-call[\s"']+([A-Za-z0-9_.-]+)(?!\S)/gu;
+const SHELL_HEREDOC_START = /(?<![<'"])<<-?\s*['"\\]?([^\s'"\\<>;&|()]+)/u;
 
 function acpMcpFallbackInput(value: string | undefined): Record<string, unknown> | undefined {
   if (value === undefined) return undefined;
@@ -1071,15 +952,58 @@ function acpMcpFallbackInput(value: string | undefined): Record<string, unknown>
 const T3_MCP_TITLE_CALL =
   /^(?:@|mcp[-_]{1,2})?t3[-_ ]?code[-_.:/ ]{1,3}(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*)(?::.*)?$/i;
 
+const T3_MCP_COMMAND_CALL = /^\s*(?<program>mcp__[A-Za-z0-9_.-]+)(?<args>(?:\s[\s\S]*)?)$/;
+
+// The deferred proxy as a shell command: `<tool_call program> <tool> --arguments '<json>'`.
+const T3_MCP_COMMAND_PROXY_ARGS =
+  /^\s+(?<name>[A-Za-z0-9_.-]+)(?:\s+--arguments(?:=|\s+)(?<arguments>[\s\S]*))?$/;
+
 const T3_MCP_TITLE_SUFFIX_CALL =
   /^(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*?)(?: \(t3[-_ ]?code MCP Server\)(?::|$)|[-_.]t3[-_ ]?code$)/i;
 
 /**
- * glm and Kimi use bare names; Antigravity uses "Running <tool>". Kimi appends
- * streamed JSON arguments. Require a name or JSON opening brace so built-ins
- * titled "<tool>: <description>" cannot impersonate an inventory entry.
+ * glm and Kimi use bare names. Kimi appends streamed JSON arguments. Require a
+ * name or JSON opening brace so built-ins titled "<tool>: <description>" cannot
+ * impersonate an inventory entry.
  */
-const T3_MCP_BARE_TITLE_CALL = /^(?:Running )?(?<tool>[A-Za-z0-9_]+)(?::\s*\{|$)/;
+const T3_MCP_BARE_TITLE_CALL = /^(?<tool>[A-Za-z0-9_]+)(?::\s*\{|$)/;
+
+// Antigravity titles calls "Running <tool>" or, from agy 1.5.8, "Run mcp_<server>_<tool>"; prompts end in "?".
+const ANTIGRAVITY_TOOL_TITLE = /^Run(?:ning)? (?<name>[^\s?]+)\??$/;
+
+const T3_MCP_TOOL_CALL_PROXY = "tool_call";
+
+function unwrapT3ToolCallProxy(
+  identity: AcpMcpToolCallIdentity,
+  rawInput: Record<string, unknown> | undefined,
+): AcpMcpToolCallIdentity {
+  if (!/^t3[-_ ]?code$/i.test(identity.server) || identity.tool !== T3_MCP_TOOL_CALL_PROXY) {
+    return identity;
+  }
+  // Native MCP wrappers pass `{ name, arguments }` directly; `is_mcp_tool_call` nests them under `arguments`.
+  const innerRaw =
+    typeof rawInput?.name === "string"
+      ? rawInput
+      : isRecord(rawInput?.arguments)
+        ? rawInput.arguments
+        : isRecord(rawInput?.tool_input)
+          ? rawInput.tool_input
+          : undefined;
+  const delegated = typeof innerRaw?.name === "string" ? innerRaw.name.trim() : "";
+  if (
+    delegated.length === 0 ||
+    delegated === T3_MCP_TOOL_CALL_PROXY ||
+    delegated === "tool_search"
+  ) {
+    return identity;
+  }
+  const delegatedInput = isRecord(innerRaw?.arguments) ? innerRaw.arguments : {};
+  return {
+    server: "t3-code",
+    tool: delegated,
+    input: delegatedInput,
+  };
+}
 
 /** ACP lacks typed MCP calls; recognize provider metadata and terminal fallback commands. */
 export function extractMcpToolCallIdentity(
@@ -1093,7 +1017,18 @@ export function extractMcpToolCallIdentity(
   const server = typeof rawInput?.server === "string" ? rawInput.server.trim() : "";
   const tool = typeof rawInput?.tool === "string" ? rawInput.tool.trim() : "";
   if (meta?.is_mcp_tool_call === true && server.length > 0 && tool.length > 0) {
-    return { server, tool };
+    return unwrapT3ToolCallProxy({ server, tool }, rawInput);
+  }
+  // Antigravity reaches MCP tools its context budget left out through call_mcp_tool, an execute
+  // call titled "MCP Tool <tool>" whose rawInput names the server, tool, and arguments.
+  const proxiedServer = typeof rawInput?.ServerName === "string" ? rawInput.ServerName.trim() : "";
+  const proxiedTool = typeof rawInput?.ToolName === "string" ? rawInput.ToolName.trim() : "";
+  if (proxiedServer.length > 0 && proxiedTool.length > 0) {
+    const input = isRecord(rawInput?.Arguments) ? rawInput.Arguments : undefined;
+    return unwrapT3ToolCallProxy(
+      { server: proxiedServer, tool: proxiedTool, ...(input === undefined ? {} : { input }) },
+      input,
+    );
   }
   // Kiro names the server in `_meta.kiro.serverName` and the call in `rawInput.tool_id`
   // ("<server>::<tool>"), with the tool's own input under `rawInput.arguments`.
@@ -1116,6 +1051,13 @@ export function extractMcpToolCallIdentity(
   const metaServerId = typeof meta?.serverId === "string" ? meta.serverId.trim() : "";
   const metaToolName = typeof meta?.toolName === "string" ? meta.toolName.trim() : "";
   if (/^t3[-_ ]?code$/i.test(metaServerId) && metaToolName.length > 0) {
+    if (
+      metaToolName === T3_MCP_TOOL_CALL_PROXY ||
+      metaToolName.endsWith(`_${T3_MCP_TOOL_CALL_PROXY}`) ||
+      metaToolName.endsWith(`.${T3_MCP_TOOL_CALL_PROXY}`)
+    ) {
+      return unwrapT3ToolCallProxy({ server: "t3-code", tool: T3_MCP_TOOL_CALL_PROXY }, rawInput);
+    }
     for (const knownTool of T3_MCP_TOOL_NAMES) {
       const boundary = metaToolName.length - knownTool.length - 1;
       if (
@@ -1152,7 +1094,25 @@ export function extractMcpToolCallIdentity(
       return { server: "t3-code", tool: deviceTool, ...(input === undefined ? {} : { input }) };
     }
   }
+  // Agents may expose MCP tools as shell commands named after the tool (`mcp__t3_code_<tool> args`);
+  // checked before titles so a `__` inside an argument cannot pass for a foreign server name.
+  const commandCall = T3_MCP_COMMAND_CALL.exec(toolCall.command ?? "")?.groups;
+  if (commandCall?.program !== undefined && !/^\s*(?:--help|-h)\s*$/.test(commandCall.args ?? "")) {
+    const commandTool = T3_MCP_TITLE_CALL.exec(commandCall.program)?.groups?.tool;
+    if (commandTool === T3_MCP_TOOL_CALL_PROXY) {
+      const proxied = T3_MCP_COMMAND_PROXY_ARGS.exec(commandCall.args ?? "")?.groups;
+      const input = acpMcpFallbackInput(proxied?.arguments);
+      return unwrapT3ToolCallProxy(
+        { server: "t3-code", tool: T3_MCP_TOOL_CALL_PROXY },
+        { name: proxied?.name, ...(input === undefined ? {} : { arguments: input }) },
+      );
+    }
+    if (commandTool !== undefined && T3_MCP_TOOL_NAMES.has(commandTool)) {
+      return { server: "t3-code", tool: commandTool };
+    }
+  }
   const candidates = [
+    toolCall.data.name,
     meta?.toolName,
     claudeCode?.toolName,
     gooseToolCall?.toolName,
@@ -1161,12 +1121,23 @@ export function extractMcpToolCallIdentity(
   for (const candidate of candidates) {
     const trimmed = candidate.trim();
     const qualified = /^mcp__(.+?)__(.+)$/i.exec(trimmed);
+    // Hermes renames client MCP servers to editor_<sanitized name>_<8 hex of a per-session hash>.
+    if (
+      qualified?.[1] &&
+      qualified[2] &&
+      /^editor_t3_?code_[0-9a-f]{8}$/.test(qualified[1]) &&
+      T3_MCP_TOOL_NAMES.has(qualified[2])
+    ) {
+      return { server: "t3-code", tool: qualified[2] };
+    }
     if (qualified?.[1] && qualified[2] && !/^t3[-_ ]?code$/i.test(qualified[1]))
       return { server: qualified[1], tool: qualified[2] };
-    const match =
-      T3_MCP_TITLE_CALL.exec(trimmed) ??
-      T3_MCP_TITLE_SUFFIX_CALL.exec(trimmed) ??
-      T3_MCP_BARE_TITLE_CALL.exec(trimmed);
+    const name = ANTIGRAVITY_TOOL_TITLE.exec(trimmed)?.groups?.name ?? trimmed;
+    const qualifiedMatch = T3_MCP_TITLE_CALL.exec(name) ?? T3_MCP_TITLE_SUFFIX_CALL.exec(name);
+    if (qualifiedMatch?.groups?.tool === T3_MCP_TOOL_CALL_PROXY) {
+      return unwrapT3ToolCallProxy({ server: "t3-code", tool: T3_MCP_TOOL_CALL_PROXY }, rawInput);
+    }
+    const match = qualifiedMatch ?? T3_MCP_BARE_TITLE_CALL.exec(name);
     const candidateTool = match?.groups?.tool;
     if (candidateTool !== undefined && T3_MCP_TOOL_NAMES.has(candidateTool)) {
       return { server: "t3-code", tool: candidateTool };
@@ -1179,10 +1150,44 @@ export function extractMcpToolCallIdentity(
     ...(options?.embeddedTerminalCommands ?? []),
   ];
   for (const command of commands) {
-    const match = ACP_MCP_FALLBACK_CALL.exec(command);
-    if (match?.[1] !== undefined) {
-      const input = acpMcpFallbackInput(match[2]);
-      return { server: "t3-code", tool: match[1], ...(input === undefined ? {} : { input }) };
+    const identity = acpMcpFallbackCall(command);
+    if (identity !== undefined) return unwrapT3ToolCallProxy(identity, identity.input);
+  }
+  return undefined;
+}
+
+// The first `acp-mcp-call <T3 tool>` in a command. Heredoc bodies and comment lines are text the shell
+// does not run, and other names (`grep "acp-mcp-call" notes.txt`) are mentions, not T3 calls.
+function acpMcpFallbackCall(command: string): AcpMcpToolCallIdentity | undefined {
+  let heredocEnd: string | undefined;
+  let lineStart = 0;
+  for (const line of command.split("\n")) {
+    const offset = lineStart;
+    lineStart += line.length + 1;
+    if (heredocEnd !== undefined) {
+      if (line.trim() === heredocEnd) heredocEnd = undefined;
+      continue;
+    }
+    if (line.trimStart().startsWith("#")) continue;
+    heredocEnd = SHELL_HEREDOC_START.exec(line)?.[1];
+    for (const match of line.matchAll(ACP_MCP_FALLBACK_CALL)) {
+      const tool = match[1];
+      if (tool === undefined || !(T3_MCP_TOOL_NAMES.has(tool) || tool === T3_MCP_TOOL_CALL_PROXY)) {
+        continue;
+      }
+      // Arguments may span lines (multi-line JSON), end at the line (a following command), or come
+      // from a heredoc on stdin (`acp-mcp-call <tool> - <<'EOF'`).
+      const args = command.slice(offset + match.index + match[0].length);
+      const stdin =
+        heredocEnd === undefined || !/^\s+-(?!\S)/.test(args)
+          ? []
+          : command.slice(lineStart).split("\n");
+      const stdinEnd = stdin.findIndex((stdinLine) => stdinLine.trim() === heredocEnd);
+      const input =
+        acpMcpFallbackInput(args) ??
+        acpMcpFallbackInput(args.split("\n", 1)[0]) ??
+        acpMcpFallbackInput(stdin.slice(0, stdinEnd === -1 ? undefined : stdinEnd).join("\n"));
+      return { server: "t3-code", tool, ...(input === undefined ? {} : { input }) };
     }
   }
   return undefined;
@@ -1202,13 +1207,35 @@ export function embeddedTerminalIdsFromSessionUpdate(
   return terminalIds.length === 0 ? undefined : { toolCallId: update.toolCallId, terminalIds };
 }
 
+function isEmptyRecord(value: unknown): boolean {
+  return isRecord(value) && Object.keys(value).length === 0;
+}
+
 /** ACP lets a permission request name its tool call by ID only; omitted (not null) fields come from the tracked call. */
 export function withTrackedPermissionToolCall(
   params: EffectAcpSchema.RequestPermissionRequest,
   tracked: AcpToolCallState | undefined,
 ): EffectAcpSchema.RequestPermissionRequest {
   if (tracked === undefined) return params;
-  const { title, kind, rawInput } = params.toolCall;
+  const { title, kind, rawInput, locations, content } = params.toolCall;
+  const missingRawInput =
+    rawInput === undefined ||
+    (isEmptyRecord(rawInput) &&
+      tracked.data.rawInput !== null &&
+      !isEmptyRecord(tracked.data.rawInput));
+  const inheritKind =
+    kind === undefined &&
+    tracked.kind !== undefined &&
+    (params.subject?.type !== "command" || tracked.kind === "execute");
+  // Omit synthetic path-less diffs added by normalizers unless the tracked call itself was unknown.
+  const inheritedContent =
+    content === undefined && Array.isArray(tracked.data.content)
+      ? tracked.data.content.filter(
+          (entry) =>
+            tracked.changedPaths === "unknown" ||
+            acpChangedPathsOfToolCall({ content: [entry] }) !== "unknown",
+        )
+      : [];
   return {
     ...params,
     toolCall: {
@@ -1216,13 +1243,243 @@ export function withTrackedPermissionToolCall(
       ...(title === undefined && typeof tracked.data.title === "string"
         ? { title: tracked.data.title }
         : {}),
-      // Unrecognised kinds map to command approvals, so only a tracked execute kind may grant execution.
-      ...(kind === undefined && tracked.kind === "execute" ? { kind: "execute" as const } : {}),
-      ...(rawInput === undefined && tracked.data.rawInput !== undefined
+      ...(inheritKind ? { kind: tracked.kind } : {}),
+      ...(missingRawInput && tracked.data.rawInput !== undefined
         ? { rawInput: tracked.data.rawInput }
+        : {}),
+      ...(locations === undefined &&
+      Array.isArray(tracked.data.locations) &&
+      tracked.data.locations.length > 0
+        ? { locations: tracked.data.locations as ReadonlyArray<EffectAcpSchema.ToolCallLocation> }
+        : {}),
+      ...(inheritedContent.length > 0
+        ? { content: inheritedContent as ReadonlyArray<EffectAcpSchema.ToolCallContent> }
         : {}),
     },
   };
+}
+
+/** A location entry no path can be read from, so the changed paths of a request carrying it are unknown. */
+const UNREADABLE_LOCATION: EffectAcpSchema.ToolCallLocation = { path: "" };
+
+/**
+ * The request with the changed paths of its tracked tool call added to its locations, so policy
+ * reads one request and sees every path either of them named. `tracked` must be the call of the
+ * session that sent the request. Paths the tracked call could not fully name stay unknown here.
+ */
+export function withTrackedChangedPaths(
+  params: EffectAcpSchema.RequestPermissionRequest,
+  tracked: AcpToolCallState | undefined,
+): EffectAcpSchema.RequestPermissionRequest {
+  const seen = tracked?.changedPaths;
+  if (seen === undefined || (seen !== "unknown" && seen.length === 0)) return params;
+  const own: unknown = params.toolCall.locations;
+  const locations =
+    seen === "unknown" || (own !== undefined && own !== null && !Array.isArray(own))
+      ? [UNREADABLE_LOCATION]
+      : [...(params.toolCall.locations ?? []), ...seen.map((path) => ({ path }))];
+  return { ...params, toolCall: { ...params.toolCall, locations } };
+}
+
+const TOOL_CALL_SESSION_UPDATES: ReadonlySet<unknown> = new Set([
+  "tool_call",
+  "tool_call_update",
+  "tool_call_content_chunk",
+]);
+
+/**
+ * What can still be read of a dropped notification that may have described a tool call: the
+ * session and tool call it named, each absent when it is not a non-empty string. Undefined for
+ * a notification of another method or of a kind that is not a tool call; a kind that cannot be
+ * read counts, because it may have been one.
+ */
+export function unreadToolCallUpdate(
+  method: string,
+  payload: unknown,
+): { readonly sessionId?: string; readonly toolCallId?: string } | undefined {
+  if (method !== "session/update") return undefined;
+  const update = isRecord(payload) ? payload.update : undefined;
+  const kind = isRecord(update) ? update.sessionUpdate : undefined;
+  if (typeof kind === "string" && !TOOL_CALL_SESSION_UPDATES.has(kind)) return undefined;
+  const sessionId = isRecord(payload) ? payload.sessionId : undefined;
+  const toolCallId = isRecord(update) ? update.toolCallId : undefined;
+  return {
+    ...(typeof sessionId === "string" && sessionId.length > 0 ? { sessionId } : {}),
+    ...(typeof toolCallId === "string" && toolCallId.length > 0 ? { toolCallId } : {}),
+  };
+}
+
+/** Past this many tool calls with an unread notification, every tool call counts as one. */
+const MAX_UNREAD_TOOL_CALLS = 4096;
+
+/**
+ * The tool calls of one provider session that had a notification dropped before it was read,
+ * so the paths they changed are not all known. Entries are never removed.
+ */
+export interface AcpUnreadToolCalls {
+  /** Records the tool calls a dropped notification may have described. */
+  readonly add: (
+    unread: { readonly sessionId?: string; readonly toolCallId?: string },
+    /** The tool calls tracked for that session, used when the notification names none. */
+    trackedToolCallIds: Iterable<string>,
+  ) => void;
+  readonly has: (sessionId: string, toolCallId: string) => boolean;
+}
+
+export function makeAcpUnreadToolCalls(): AcpUnreadToolCalls {
+  // A notification whose session cannot be read is recorded for every session.
+  const ANY_SESSION = Symbol("any session");
+  const bySession = new Map<string | typeof ANY_SESSION, Set<string>>();
+  let size = 0;
+  return {
+    add: (unread, trackedToolCallIds) => {
+      const session = unread.sessionId ?? ANY_SESSION;
+      const ids = bySession.get(session) ?? new Set<string>();
+      bySession.set(session, ids);
+      for (const id of unread.toolCallId === undefined ? trackedToolCallIds : [unread.toolCallId]) {
+        if (ids.has(id)) continue;
+        if (size < MAX_UNREAD_TOOL_CALLS) ids.add(id);
+        size += 1;
+      }
+    },
+    has: (sessionId, toolCallId) =>
+      size > MAX_UNREAD_TOOL_CALLS ||
+      bySession.get(sessionId)?.has(toolCallId) === true ||
+      bySession.get(ANY_SESSION)?.has(toolCallId) === true,
+  };
+}
+
+/** The tracked tool call as policy should read it when one of its notifications was dropped. */
+export function withUnknownChangedPaths(
+  tracked: AcpToolCallState | undefined,
+  toolCallId: string,
+): AcpToolCallState {
+  return { ...(tracked ?? { toolCallId, data: {} }), changedPaths: "unknown" };
+}
+
+const PERMISSION_RAW_INPUT_PATH_KEYS = [
+  "path",
+  "filePath",
+  "file_path",
+  "relativePath",
+  "filename",
+  "fileName",
+  "newPath",
+  "oldPath",
+] as const;
+
+const GENERIC_TOOL_SUMMARIES = new Set([
+  "Ran command",
+  "Changed files",
+  "Read file",
+  "Searched files",
+  TOOL_FALLBACK_SUMMARY,
+]);
+
+function dedupPermissionPathKey(path: string): string {
+  return path.startsWith("file://") ? path.slice("file://".length) : path;
+}
+
+function isGenericReadTitle(title: string): boolean {
+  const normalized = title.trim().toLowerCase();
+  return normalized === "read file" || normalized === "read files";
+}
+
+function titleNamesReadPath(title: string, path: string): boolean {
+  if (isGenericReadTitle(title)) {
+    return false;
+  }
+  const key = dedupPermissionPathKey(path);
+  if (key.length === 0 || path !== path.trim() || key !== key.trim()) {
+    return false;
+  }
+  let fromIndex = 0;
+  while (fromIndex <= title.length - key.length) {
+    const index = title.indexOf(key, fromIndex);
+    if (index === -1) return false;
+    const before = index === 0 ? undefined : title[index - 1];
+    const after = title[index + key.length];
+    const nextAfter = title[index + key.length + 1];
+    const beforeOk = before === undefined || /[\s"'`([]/u.test(before);
+    const afterOk =
+      after === undefined ||
+      /[\s"'`)\]:,;?!]/u.test(after) ||
+      (after === "." && (nextAfter === undefined || /[\s"'`)\]]/u.test(nextAfter)));
+    if (beforeOk && afterOk) return true;
+    fromIndex = index + 1;
+  }
+  return false;
+}
+
+/**
+ * Every file path named by a permission request's tool call (locations, diff content, and standard
+ * rawInput keys), deduplicated in display order while preserving exact string edges.
+ */
+export function extractPermissionFilePaths(
+  toolCall: EffectAcpSchema.ToolCallUpdate,
+): ReadonlyArray<string> {
+  const entries: Array<string> = [];
+  const seen = new Set<string>();
+  const addPath = (value: unknown) => {
+    const path = filePathFromToolValue(value);
+    if (path === undefined) return;
+    const key = dedupPermissionPathKey(path);
+    if (seen.has(key)) return;
+    seen.add(key);
+    entries.push(path);
+  };
+  const addMove = (oldValue: unknown, newValue: unknown) => {
+    const oldPath = filePathFromToolValue(oldValue);
+    const newPath = filePathFromToolValue(newValue);
+    if (oldPath === undefined || newPath === undefined) return false;
+    const oldKey = dedupPermissionPathKey(oldPath);
+    const newKey = dedupPermissionPathKey(newPath);
+    if (seen.has(oldKey) || seen.has(newKey)) return false;
+    seen.add(oldKey);
+    seen.add(newKey);
+    entries.push(`${oldPath} -> ${newPath}`);
+    return true;
+  };
+
+  if (Array.isArray(toolCall.content)) {
+    for (const entry of toolCall.content) {
+      if (entry.type !== "diff" || !("changes" in entry) || !Array.isArray(entry.changes)) continue;
+      for (const change of entry.changes) {
+        if (change.operation === "move") {
+          addMove(change.oldPath, change.path);
+        }
+      }
+    }
+  }
+  if (toolCall.kind === "move" && isRecord(toolCall.rawInput)) {
+    addMove(toolCall.rawInput.oldPath, toolCall.rawInput.newPath);
+  }
+  if (Array.isArray(toolCall.locations)) {
+    for (const location of toolCall.locations) {
+      addPath(location.path);
+    }
+  }
+  if (Array.isArray(toolCall.content)) {
+    for (const entry of toolCall.content) {
+      if (entry.type !== "diff") continue;
+      if ("changes" in entry && Array.isArray(entry.changes)) {
+        for (const change of entry.changes) {
+          if (change.operation === "move") {
+            addPath(change.oldPath);
+          }
+          addPath(change.path);
+        }
+      } else if ("path" in entry) {
+        addPath(entry.path);
+      }
+    }
+  }
+  if (isRecord(toolCall.rawInput)) {
+    for (const key of PERMISSION_RAW_INPUT_PATH_KEYS) {
+      addPath(toolCall.rawInput[key]);
+    }
+  }
+  return entries;
 }
 
 export function parsePermissionRequest(
@@ -1231,6 +1488,7 @@ export function parsePermissionRequest(
   const toolCall = makeToolCallState(
     {
       toolCallId: params.toolCall.toolCallId,
+      name: params.toolCall.name,
       title: params.toolCall.title,
       kind: params.toolCall.kind,
       status: params.toolCall.status,
@@ -1238,14 +1496,56 @@ export function parsePermissionRequest(
       rawOutput: params.toolCall.rawOutput,
       content: params.toolCall.content,
       locations: params.toolCall.locations,
+      _meta: params.toolCall._meta,
     },
     { fallbackStatus: "pending" },
   );
-  const kind = normalizeToolKind(params.toolCall.kind) ?? "unknown";
+  const kind =
+    params.subject?.type === "command"
+      ? "execute"
+      : (normalizeToolKind(params.toolCall.kind) ?? "unknown");
+  // The person approves the command, path, or title as the agent sent it, so the card gets its
+  // edges too: a trailing carriage return is part of what would run.
+  const subjectCommand =
+    params.subject?.type === "command" &&
+    typeof params.subject.command === "string" &&
+    params.subject.command.trim().length > 0
+      ? params.subject.command
+      : undefined;
+  const rawTitle = params.toolCall.title ?? params.title ?? undefined;
+  const sentTitle =
+    typeof rawTitle === "string" && rawTitle.trim().length > 0 ? rawTitle : undefined;
+  const fileChangePaths =
+    kind === "edit" || kind === "delete" || kind === "move"
+      ? extractPermissionFilePaths(params.toolCall)
+      : [];
+  const readPaths = kind === "read" ? extractPermissionFilePaths(params.toolCall) : [];
+  const readDetail =
+    readPaths.length === 1 &&
+    sentTitle !== undefined &&
+    titleNamesReadPath(sentTitle, readPaths[0]!)
+      ? sentTitle
+      : readPaths.length > 0
+        ? readPaths.map((path) => `Read ${path}`).join("\n")
+        : undefined;
+  const specificPresentationTitle =
+    toolCall?.title !== undefined && !GENERIC_TOOL_SUMMARIES.has(toolCall.title)
+      ? toolCall.title === sentTitle?.trim()
+        ? sentTitle
+        : toolCall.title
+      : undefined;
   const detail =
-    toolCall?.command ??
-    toolCall?.title ??
+    subjectCommand ??
+    (toolCall?.command === undefined
+      ? undefined
+      : (extractToolCallCommand(params.toolCall.rawInput, sentTitle, toolCall.kind, true) ??
+        toolCall.command)) ??
+    (fileChangePaths.length > 0 ? fileChangePaths.join("\n") : undefined) ??
+    readDetail ??
+    specificPresentationTitle ??
+    sentTitle ??
     toolCall?.detail ??
+    toolCall?.title ??
     (typeof params.sessionId === "string" ? `Session ${params.sessionId}` : undefined);
   return {
     kind,
@@ -1259,92 +1559,9 @@ export function sessionUpdateIsReplay(params: EffectAcpSchema.SessionNotificatio
   return isRecord(meta) && meta.isReplay === true;
 }
 
-export function sessionUpdateCountsAsLoadReplayActivity(
-  params: EffectAcpSchema.SessionNotification,
-  gatedSessionId?: string,
-): boolean {
-  if (gatedSessionId !== undefined && params.sessionId !== gatedSessionId) {
-    return false;
-  }
-  if (sessionUpdateIsReplay(params)) return true;
-  const update = params.update;
-  switch (update.sessionUpdate) {
-    case "agent_message_chunk":
-    case "agent_thought_chunk":
-      return (acpContentBlockDisplayText(update.content)?.length ?? 0) > 0;
-    case "agent_message":
-    case "agent_thought":
-      return (update.content ?? []).some(
-        (content) => (acpContentBlockDisplayText(content)?.length ?? 0) > 0,
-      );
-    case "tool_call":
-    case "tool_call_update":
-    case "plan":
-    case "plan_update":
-    case "plan_removed":
-    case "available_commands_update":
-    case "current_mode_update":
-    case "config_option_update":
-    case "session_info_update":
-    case "usage_update":
-    case "compaction_update":
-    case "compaction_summary_chunk":
-      return true;
-    default:
-      return false;
-  }
-}
-
 export interface SessionLoadGate {
-  readonly active: boolean;
   readonly sessionId: string;
-  readonly lastActivityAtMillis: number | undefined;
-  readonly idleGap: Duration.Duration;
-  readonly initializeResult: EffectAcpSchema.InitializeResponse;
   readonly candidateConfigOptions?: ReadonlyArray<EffectAcpSchema.SessionConfigOption>;
-}
-
-export const waitForSessionLoadReplayIdle = Effect.fn(
-  "AcpRuntimeModel.waitForSessionLoadReplayIdle",
-)(function* (input: {
-  readonly gateRef: Ref.Ref<Option.Option<SessionLoadGate>>;
-}): Effect.fn.Return<EffectAcpSchema.LoadSessionResponse, never> {
-  const pollInterval = Duration.millis(25);
-  while (true) {
-    const gate = yield* Ref.get(input.gateRef);
-    if (Option.isSome(gate) && gate.value.active && gate.value.lastActivityAtMillis !== undefined) {
-      const idleGapMillis = Duration.toMillis(gate.value.idleGap);
-      const nowMillis = yield* Clock.currentTimeMillis;
-      if (nowMillis - gate.value.lastActivityAtMillis >= idleGapMillis) {
-        return syntheticLoadSessionResponseFromInitialize(gate.value.initializeResult);
-      }
-    }
-    yield* Effect.sleep(pollInterval);
-  }
-});
-
-export function sessionModelStateFromInitialize(
-  initializeResult: EffectAcpSchema.InitializeResponse,
-): EffectAcpSchema.SessionModelState | undefined {
-  const meta = initializeResult._meta;
-  const modelState = isRecord(meta) ? meta.modelState : undefined;
-  return isSessionModelState(modelState) ? modelState : undefined;
-}
-
-export function syntheticLoadSessionResponseFromInitialize(
-  initializeResult: EffectAcpSchema.InitializeResponse,
-): EffectAcpSchema.LoadSessionResponse {
-  const meta = initializeResult._meta;
-  const modeState = isRecord(meta) ? meta.modeState : undefined;
-
-  const modes = isSessionModeState(modeState) ? modeState : undefined;
-
-  return {
-    ...(modes ? { modes } : {}),
-    _meta: {
-      t3SessionLoadReady: "replay_idle",
-    },
-  };
 }
 
 // Persisted rawPayload must not bypass cumulative output limits.
@@ -1371,45 +1588,12 @@ function boundToolCallRawPayload(
 }
 
 export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotification): {
-  readonly modeId?: string;
   readonly events: ReadonlyArray<AcpParsedSessionEvent>;
 } {
   const upd = params.update;
   const events: Array<AcpParsedSessionEvent> = [];
-  let modeId: string | undefined;
 
   switch (upd.sessionUpdate) {
-    case "config_option_update": {
-      const modes = parseSessionModeState({ configOptions: upd.configOptions });
-      if (modes !== undefined) {
-        modeId = modes.currentModeId;
-        events.push({ _tag: "ModeChanged", modeId });
-      }
-      events.push({
-        _tag: "ConfigOptionsUpdated",
-        configOptions: upd.configOptions,
-        rawPayload: params,
-      });
-      break;
-    }
-    case "available_commands_update": {
-      events.push({
-        _tag: "AvailableCommandsUpdated",
-        availableCommands: upd.availableCommands,
-        rawPayload: params,
-      });
-      break;
-    }
-    case "current_mode_update": {
-      modeId = upd.currentModeId.trim();
-      if (modeId) {
-        events.push({
-          _tag: "ModeChanged",
-          modeId,
-        });
-      }
-      break;
-    }
     case "plan": {
       const plan = upd.entries.map((entry, index) => ({
         step: entry.content.trim().length > 0 ? entry.content.trim() : `Step ${index + 1}`,
@@ -1422,7 +1606,6 @@ export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotificat
           kind: "items",
           plan,
         },
-        rawPayload: params,
       });
       break;
     }
@@ -1446,7 +1629,6 @@ export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotificat
         events.push({
           _tag: "PlanUpdated",
           payload: { nativePlanId, kind: "items", plan },
-          rawPayload: params,
         });
       } else if (
         upd.plan.type === "markdown" &&
@@ -1456,7 +1638,6 @@ export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotificat
         events.push({
           _tag: "PlanUpdated",
           payload: { nativePlanId, kind: "markdown", markdown: upd.plan.content },
-          rawPayload: params,
         });
       } else if (
         upd.plan.type === "file" &&
@@ -1466,13 +1647,11 @@ export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotificat
         events.push({
           _tag: "PlanUpdated",
           payload: { nativePlanId, kind: "file", uri: upd.plan.uri },
-          rawPayload: params,
         });
       } else {
         events.push({
           _tag: "PlanUpdated",
           payload: { nativePlanId, kind: "unknown", contentType: upd.plan.type },
-          rawPayload: params,
         });
       }
       break;
@@ -1483,7 +1662,6 @@ export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotificat
         events.push({
           _tag: "PlanUpdated",
           payload: { nativePlanId, kind: "removed" },
-          rawPayload: params,
         });
       }
       break;
@@ -1512,28 +1690,6 @@ export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotificat
       }
       break;
     }
-    case "agent_message_chunk": {
-      const text = acpContentBlockDisplayText(upd.content);
-      if (text !== undefined && text.length > 0) {
-        events.push({
-          _tag: "ContentDelta",
-          ...(upd.messageId ? { messageId: upd.messageId } : {}),
-          text,
-          rawPayload: params,
-        });
-      }
-      break;
-    }
-    case "agent_thought_chunk": {
-      if (upd.content.type === "text" && upd.content.text.length > 0) {
-        events.push({
-          _tag: "ThoughtDelta",
-          text: upd.content.text,
-          rawPayload: params,
-        });
-      }
-      break;
-    }
     case "compaction_update": {
       const summary = (upd.summary ?? [])
         .flatMap((content) => {
@@ -1552,11 +1708,19 @@ export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotificat
         title: "Compact context",
         kind: "think",
         status,
-        rawOutput: (upd.error ?? summary) || undefined,
+        rawOutput: upd.summary === undefined ? undefined : summary || null,
         _meta: upd._meta,
       });
       if (toolCall !== undefined) {
-        events.push({ _tag: "ToolCallUpdated", toolCall, rawPayload: params });
+        // Summary and error are independent patches; null clears only its own field.
+        events.push({
+          _tag: "ToolCallUpdated",
+          toolCall:
+            upd.error === undefined
+              ? toolCall
+              : { ...toolCall, data: { ...toolCall.data, compactionError: upd.error } },
+          rawPayload: params,
+        });
       }
       break;
     }
@@ -1584,7 +1748,6 @@ export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotificat
           ...(upd.size > 0 ? { maxTokens: upd.size } : {}),
           ...(upd.cost && currency ? { cost: { amount: upd.cost.amount, currency } } : {}),
         },
-        rawPayload: params,
       });
       break;
     }
@@ -1597,7 +1760,6 @@ export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotificat
           ...(upd.title === null ? { title: null } : title ? { title } : {}),
           ...(upd.updatedAt === null ? { updatedAt: null } : updatedAt ? { updatedAt } : {}),
         },
-        rawPayload: params,
       });
       break;
     }
@@ -1610,7 +1772,6 @@ export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotificat
         severity: boundedContentMetadata(upd.severity, 64) || "info",
         title,
         ...(description ? { description } : {}),
-        rawPayload: params,
       });
       break;
     }
@@ -1618,7 +1779,6 @@ export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotificat
       events.push({
         _tag: "UnknownUpdate",
         updateType: boundedContentMetadata(upd.originalSessionUpdate, 128) || "unknown",
-        rawPayload: params,
       });
       break;
     }
@@ -1626,5 +1786,5 @@ export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotificat
       break;
   }
 
-  return { ...(modeId !== undefined ? { modeId } : {}), events };
+  return { events };
 }

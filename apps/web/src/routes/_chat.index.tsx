@@ -1,17 +1,21 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
+import { readNewThreadProjectRef } from "../lib/newThreadProject";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
+import { deadlineAfter } from "@t3tools/client-runtime/clock";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
+import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { isElectron } from "../env";
 import { NoProjectsHero } from "../components/NoProjectsHero";
-import { sortScopedProjectsForSidebar } from "../components/Sidebar.logic";
 import { Button } from "../components/ui/button";
 import { HostedEmptyState } from "../components/HostedEmptyState";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
 import { SidebarInset } from "../components/ui/sidebar";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
+import { pickHomeProject } from "../homeDraft";
+import { useDeadlinePassed } from "../hooks/useDeadline";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import {
   readProject,
@@ -19,7 +23,14 @@ import {
   useProjects,
   useVisibleThreadShells,
 } from "../state/entities";
-import { useEnvironments } from "../state/environments";
+import {
+  useConnectedEnvironmentIds,
+  useEnvironments,
+  usePrimaryEnvironment,
+} from "../state/environments";
+import { expectsPrimaryEnvironment, useEnvironmentShellHasSnapshot } from "../state/shell";
+
+const PRIMARY_STARTUP_TIMEOUT_MS = 5_000;
 
 function ChatIndexRouteView() {
   const { authGateState } = Route.useRouteContext();
@@ -37,6 +48,9 @@ function IndexDraftLanding() {
   const projects = useProjects();
   const threads = useVisibleThreadShells();
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
+  const primary = usePrimaryEnvironment();
+  const primaryHasSnapshot = useEnvironmentShellHasSnapshot(primary?.environmentId ?? null);
+  const connected = useConnectedEnvironmentIds();
   const handleNewThread = useNewThreadHandler();
   const router = useRouter();
   // Read at effect time; this page can stay mounted while the router is already navigating away.
@@ -44,12 +58,25 @@ function IndexDraftLanding() {
   const startedAttemptRef = useRef<number | null>(null);
   const [startState, setStartState] = useState({ failed: false, retryRequest: 0 });
 
-  const mostRecentProject =
-    sortScopedProjectsForSidebar(
-      projects.filter((project) => project.archivedAt == null),
-      threads,
-      "updated_at",
-    )[0] ?? null;
+  // A linked machine's cache can beat primary discovery. Bound the wait in case
+  // discovery fails before the primary even has a connection state.
+  const [deadline] = useState(() => deadlineAfter(PRIMARY_STARTUP_TIMEOUT_MS));
+  const phase = primary?.connection.phase ?? "available";
+  const starting = phase === "available" || phase === "connecting";
+  const waitingForPrimary =
+    !bootstrapped &&
+    !primaryHasSnapshot &&
+    (starting || phase === "connected") &&
+    expectsPrimaryEnvironment();
+  const timedOut = useDeadlinePassed(waitingForPrimary ? deadline : null);
+
+  const homeProject = pickHomeProject({
+    projects,
+    threads,
+    connectedEnvironmentIds: connected,
+    primary,
+  });
+  const mostRecentProject = waitingForPrimary && !timedOut ? null : homeProject;
   const attempt = startState.retryRequest;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a draft thread in the most recent project and navigates to it while still on the index
@@ -63,7 +90,7 @@ function IndexDraftLanding() {
       return;
     }
     startedAttemptRef.current = attempt;
-    void handleNewThread(projectRef, { replace: true })
+    void handleNewThread(readNewThreadProjectRef(projectRef), { replace: true })
       .then((opened) => {
         if (opened === null) {
           setStartState((state) => ({ ...state, retryRequest: state.retryRequest + 1 }));
@@ -91,7 +118,8 @@ function IndexDraftLanding() {
 }
 
 function DraftStartError({ onRetry }: { readonly onRetry: () => void }) {
-  const contentArea = workspaceAreaProps("home", 1, "Home");
+  const gt = useGT();
+  const contentArea = workspaceAreaProps("home", 1, gt({ context: "the home screen" })`Home`);
   return (
     <SidebarInset
       {...contentArea}
@@ -101,14 +129,16 @@ function DraftStartError({ onRetry }: { readonly onRetry: () => void }) {
       {isElectron ? <WorkspacePageHeader electron /> : null}
       <Empty className="flex-1">
         <EmptyHeader className="max-w-md">
-          <EmptyTitle>Couldn’t start a new thread</EmptyTitle>
+          <EmptyTitle>
+            <T>Couldn’t start a new thread</T>
+          </EmptyTitle>
           <EmptyDescription>
-            The project is still available. Try opening the draft again.
+            <T>The project is still available. Try opening the draft again.</T>
           </EmptyDescription>
           <div className="mt-5 flex justify-center">
             <Button size="sm" onClick={onRetry}>
               <RefreshIcon size="md" />
-              Try again
+              <T>Try again</T>
             </Button>
           </div>
         </EmptyHeader>

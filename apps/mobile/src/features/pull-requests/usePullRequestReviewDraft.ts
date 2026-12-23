@@ -1,17 +1,17 @@
 import { useAtomValue } from "@effect/atom-react";
+import { getMessages, msg } from "gt-react-native";
 import { useEffect } from "react";
 import { AppState } from "react-native";
 import * as Atom from "effect/reactivity/Atom";
-import * as Schema from "effect/Schema";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { writeFileAtomically } from "../../lib/atomic-file";
 import { SerializedAsyncQueue } from "../../lib/serialized-async-queue";
 import {
+  decodeReviewDrafts,
   EMPTY_REVIEW_DRAFT,
-  ReviewDraftDocument,
   pullRequestReviewKey,
   type ReviewDraft,
-} from "./pullRequestReviewDrafts";
+} from "@t3tools/client-runtime/pull-request-review-drafts";
 import type { PullRequestParams } from "./usePullRequestDiff";
 
 const state = Atom.make<{
@@ -19,7 +19,6 @@ const state = Atom.make<{
   ready: boolean;
   error: string | null;
 }>({ drafts: {}, ready: false, error: null }).pipe(Atom.keepAlive);
-const decodeDocument = Schema.decodeUnknownSync(ReviewDraftDocument);
 const queue = new SerializedAsyncQueue();
 let loading: Promise<void> | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -35,13 +34,15 @@ function load() {
   loading = (async () => {
     try {
       const file = await draftFile();
-      const drafts = file.exists ? decodeDocument(JSON.parse(await file.text())).drafts : {};
+      const drafts = decodeReviewDrafts(file.exists ? await file.text() : undefined);
       savedDrafts = drafts;
       appAtomRegistry.set(state, { drafts, ready: true, error: null });
     } catch {
       appAtomRegistry.set(state, {
         ...appAtomRegistry.get(state),
-        error: "Could not restore review drafts. Reopen this screen to retry.",
+        error: (await getMessages())(
+          msg("Could not restore review drafts. Reopen this screen to retry."),
+        ),
       });
       loading = null;
     }
@@ -51,9 +52,10 @@ function load() {
 async function persist() {
   if (timer) clearTimeout(timer);
   timer = null;
-  await queue.run(async () => {
+  return queue.run(async () => {
     const current = appAtomRegistry.get(state);
-    if (!current.ready || current.drafts === savedDrafts) return;
+    if (!current.ready) return false;
+    if (current.drafts === savedDrafts) return true;
     try {
       const drafts = Object.fromEntries(
         Object.entries(current.drafts).filter(
@@ -64,11 +66,15 @@ async function persist() {
       savedDrafts = current.drafts;
       if (appAtomRegistry.get(state).error)
         appAtomRegistry.set(state, { ...appAtomRegistry.get(state), error: null });
+      return true;
     } catch {
       appAtomRegistry.set(state, {
         ...appAtomRegistry.get(state),
-        error: "Drafts are kept in this session, but could not be saved on this device.",
+        error: (await getMessages())(
+          msg("Drafts are kept in this session, but could not be saved on this device."),
+        ),
       });
+      return false;
     }
   });
 }

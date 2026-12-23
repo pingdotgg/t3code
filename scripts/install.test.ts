@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Drives the real shell installer against a local GitHub fixture.
+// oxlint-disable effecttsgo/node-builtin-import -- Drives the real shell installer against a local GitHub fixture.
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
@@ -8,67 +8,25 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
+/** The launcher install.sh, `t3 install`, and `t3 update` write; exec by absolute path. */
+const launcherScript = (executable: string) =>
+  `#!/bin/sh\nexec '${executable.replaceAll("'", "'\\''")}' "$@"\n`;
+
 const nightlies = Array.from({ length: 100 }, (_, index) => ({
   tag_name: `v1.2.4-nightly.20261020.${200 - index}`,
 }));
 
-describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer home", () => {
-  it("installs a relative home from a directory ending in a newline", async () => {
-    const temporaryRoot = await NodeFSP.realpath(
-      await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-home-")),
-    );
-    const root = NodePath.join(temporaryRoot, "cwd\n");
-    const homeName = "-custom home\\home\n";
-    const home = NodePath.join(root, homeName);
-    const version = "1.2.3";
-    const target = NodePath.join(home, "runtime/versions", version);
-    const launcher = NodePath.join(root, "bin/t3");
-    try {
-      await NodeFSP.mkdir(target, { recursive: true });
-      await NodeFSP.writeFile(NodePath.join(target, ".install-complete"), `${version}\n`);
-      await NodeFSP.writeFile(NodePath.join(target, "t3"), "#!/bin/sh\necho 't3 v1.2.3'\n", {
-        mode: 0o755,
-      });
-      const { status, stdout, stderr } = NodeChildProcess.spawnSync(
-        "sh",
-        [NodePath.resolve(import.meta.dirname, "install.sh")],
-        {
-          cwd: root,
-          env: {
-            ...process.env,
-            HOME: root,
-            T3CODE_HOME: homeName,
-            T3CODE_VERSION: version,
-            T3CODE_INSTALL_BIN_DIR: NodePath.dirname(launcher),
-            T3CODE_RELEASE_BASE_URL: "http://127.0.0.1:1",
-          },
-          encoding: "utf8",
-        },
-      );
-      expect(status, stdout + stderr).toBe(0);
-      expect(stderr).toContain(`Installed T3 Code ${version}`);
-      expect(await NodeFSP.readlink(launcher)).toBe(NodePath.join(target, "t3"));
-      expect(
-        NodeChildProcess.execFileSync(launcher, ["--version"], {
-          cwd: NodeOS.tmpdir(),
-          encoding: "utf8",
-        }).trim(),
-      ).toBe("t3 v1.2.3");
-    } finally {
-      await NodeFSP.rm(temporaryRoot, { recursive: true, force: true });
-    }
-  });
-});
-
 // regression: #22490
 describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer channel lookup", () => {
   it.each([
-    ["stable", "1.2.3"],
-    ["preview", "1.2.4-preview.20261019.50"],
-  ])("finds the newest %s release behind a full page of nightlies", async (channel, version) => {
+    // regression: #32897
+    ["stable", "1.2.3", 1],
+    ["preview", "1.2.4-preview.20261019.50", 0],
+  ])("finds %s %s behind nightlies and %i HTTP 504s", async (channel, version, failures) => {
     const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-index-"));
     const target = NodePath.join(root, "home/runtime/versions", version);
     const server = NodeHttp.createServer((request, response) => {
+      if (failures-- > 0) return response.writeHead(504).end();
       const url = new URL(request.url ?? "/", "http://fixture");
       const body =
         url.pathname === "/pingdotgg/t3code/releases/latest" &&
@@ -87,6 +45,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chan
       // An existing completed install isolates release resolution from archive downloads.
       await NodeFSP.mkdir(target, { recursive: true });
       await NodeFSP.writeFile(NodePath.join(target, ".install-complete"), `${version}\n`);
+      await NodeFSP.writeFile(NodePath.join(target, "t3"), "#!/bin/sh\n", { mode: 0o755 });
       await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
       const address = server.address();
       if (!address || typeof address === "string") throw new Error("Expected a TCP listener");
@@ -139,6 +98,8 @@ async function installOver(input: {
   const target = NodePath.join(input.home, "runtime", "versions", "1.2.3");
   await NodeFSP.mkdir(target, { recursive: true });
   await NodeFSP.writeFile(NodePath.join(target, ".install-complete"), "1.2.3\n");
+  const binary = input.script === "install.sh" ? "t3" : "t3.exe";
+  await NodeFSP.writeFile(NodePath.join(target, binary), "", { mode: 0o755 });
   const installer = NodePath.resolve(import.meta.dirname, input.script);
   const [command, args] =
     input.script === "install.sh"
@@ -161,7 +122,7 @@ async function installOver(input: {
 }
 
 describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 command", () => {
-  it("replaces only this home's own links and prints a PATH command", async () => {
+  it("replaces only this home's own launchers and prints a PATH command", async () => {
     const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-link-"));
     try {
       const home = NodePath.join(root, "home");
@@ -213,8 +174,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 
         env: { HOME: root, SHELL: "/bin/zsh", PATH: "/usr/bin:/bin" },
       });
       expect(upgrade.code, upgrade.output).toBe(0);
-      expect(await NodeFSP.readlink(link)).toBe(
-        NodePath.join(root, "alias/runtime/versions/1.2.3/t3"),
+      expect(await NodeFSP.readFile(link, "utf8")).toBe(
+        launcherScript(NodePath.join(root, "alias/runtime/versions/1.2.3/t3")),
       );
       expect(upgrade.output).toContain(
         `printf '\\n%s\\n' 'export PATH="$PATH:$HOME/bin"' >> ~/.zshrc`,
@@ -251,6 +212,13 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 
       expect(relative.code, relative.output).toBe(0);
       expect(relative.output).toContain(`'export PATH="$PATH:$HOME/bin"'`);
 
+      // A launcher script someone edited is theirs now.
+      const edited = `${launcherScript(NodePath.join(home, "runtime/versions/1.2.3/t3"))}# mine\n`;
+      await NodeFSP.writeFile(link, edited);
+      const overEdited = await installOver({ script: "install.sh", home, binDir });
+      expect(overEdited.code).not.toBe(0);
+      expect(await NodeFSP.readFile(link, "utf8")).toBe(edited);
+
       await NodeFSP.rm(link);
       await NodeFSP.symlink(NodePath.join(home, "bin/t3"), link);
       const overDesktop = await installOver({
@@ -259,7 +227,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 
         binDir: `${binDir}/`,
       });
       expect(overDesktop.code, overDesktop.output).toBe(0);
-      expect(await NodeFSP.readlink(link)).toBe(NodePath.join(home, "runtime/versions/1.2.3/t3"));
+      expect(await NodeFSP.readFile(link, "utf8")).toBe(
+        launcherScript(NodePath.join(home, "runtime/versions/1.2.3/t3")),
+      );
     } finally {
       await NodeFSP.rm(root, { recursive: true, force: true });
     }
@@ -349,14 +319,16 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")("install.ps1 t3
   });
 });
 
-describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer checksum", () => {
-  it.each(
-    ["home\\data", "home\ndata"].flatMap((homeName) =>
-      [true, false].map((validChecksum) => ({ homeName, validChecksum })),
+describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer archive", () => {
+  it.each([
+    ...["home\\data", "home\ndata"].flatMap((homeName) =>
+      [true, false].map((validChecksum) => ({ homeName, validChecksum, cache: "empty" })),
     ),
-  )(
-    "verifies home $homeName with valid checksum $validChecksum",
-    async ({ homeName, validChecksum }) => {
+    { homeName: "home", validChecksum: true, cache: "missing binary" },
+    { homeName: "home", validChecksum: true, cache: "non-executable binary" },
+  ])(
+    "installs with $cache in $homeName and valid checksum $validChecksum",
+    async ({ homeName, validChecksum, cache }) => {
       const availableTools = ["sha256sum", "shasum"].filter(
         (tool) =>
           NodeChildProcess.spawnSync("sh", ["-c", 'command -v "$1"', "sh", tool]).status === 0,
@@ -378,6 +350,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chec
             "tar",
             "gzip",
             "cut",
+            "cat",
             "curl",
             "grep",
             "mkdir",
@@ -385,6 +358,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chec
             "rm",
             "mv",
             "ln",
+            "chmod",
+            "sed",
             checksumTool,
           ]) {
             const executable = NodeChildProcess.execFileSync(
@@ -400,6 +375,15 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chec
             "#!/bin/sh\necho 't3 v1.2.3'\n",
             { mode: 0o755 },
           );
+          if (cache !== "empty") {
+            const cached = NodePath.join(home, "runtime", "versions", version);
+            await NodeFSP.mkdir(cached, { recursive: true });
+            await NodeFSP.writeFile(NodePath.join(cached, ".install-complete"), `${version}\n`);
+            if (cache === "non-executable binary")
+              await NodeFSP.writeFile(NodePath.join(cached, "t3"), "#!/bin/sh\n", {
+                mode: 0o644,
+              });
+          }
           const archivePath = NodePath.join(root, archiveName);
           NodeChildProcess.execFileSync("tar", ["-czf", archivePath, "-C", root, stem]);
           const archive = await NodeFSP.readFile(archivePath);

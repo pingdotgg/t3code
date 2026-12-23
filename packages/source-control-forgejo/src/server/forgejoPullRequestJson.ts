@@ -12,7 +12,7 @@ import type {
 } from "@t3tools/contracts";
 import type { ProviderChangeRequest } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { dedupeChecks } from "@t3tools/source-control-core/server/pullRequestChecks";
-import { forgejoHeadBranch } from "./forgejoPullRequests.ts";
+import { forgejoHeadBranch, isForgejoWipTitle } from "./forgejoPullRequests.ts";
 
 export const ForgejoUser = Schema.Struct({
   login: Schema.String,
@@ -32,6 +32,7 @@ export const ForgejoRepository = Schema.Struct({
   allow_merge_commits: Schema.optional(Schema.Boolean),
   allow_squash_merge: Schema.optional(Schema.Boolean),
   allow_rebase: Schema.optional(Schema.Boolean),
+  allow_fast_forward_only_merge: Schema.optional(Schema.Boolean),
   allow_rebase_update: Schema.optional(Schema.Boolean),
   default_delete_branch_after_merge: Schema.optional(Schema.Boolean),
 });
@@ -60,13 +61,32 @@ export const ForgejoPullRequest = Schema.Struct({
   updated_at: Schema.String,
   closed_at: Schema.NullOr(Schema.String),
   merged_at: Schema.NullOr(Schema.String),
+  merge_commit_sha: Schema.optional(Schema.NullOr(Schema.String)),
+  merged_by: Schema.optional(Schema.NullOr(ForgejoUser)),
   additions: Schema.optional(Schema.NullOr(Schema.Int)),
   deletions: Schema.optional(Schema.NullOr(Schema.Int)),
   changed_files: Schema.optional(Schema.NullOr(Schema.Int)),
   comments: Schema.optional(Schema.Int),
   labels: Schema.NullOr(Schema.Array(ForgejoLabel)),
-  requested_reviewers: Schema.optional(Schema.NullOr(Schema.Array(ForgejoUser))),
+  // Forgejo emits null entries in requested_reviewers when a reviewer account cannot be resolved.
+  requested_reviewers: Schema.optional(Schema.NullOr(Schema.Array(Schema.NullOr(ForgejoUser)))),
 });
+export const ForgejoTimelineEvent = Schema.Struct({ type: Schema.String });
+
+/**
+ * Forgejo's pull request reply never says whether auto-merge is scheduled; only the timeline
+ * records each schedule and cancellation, so the latest of the two decides.
+ */
+export function forgejoAutoMergeScheduled(
+  events: ReadonlyArray<typeof ForgejoTimelineEvent.Type>,
+): boolean {
+  for (let index = events.length - 1; index >= 0; index--) {
+    const type = events[index]?.type;
+    if (type === "pull_scheduled_merge") return true;
+    if (type === "pull_cancel_scheduled_merge") return false;
+  }
+  return false;
+}
 export const ForgejoComment = Schema.Struct({
   id: Schema.Int,
   body: Schema.String,
@@ -99,6 +119,9 @@ export const ForgejoCommit = Schema.Struct({
   author: Schema.NullOr(ForgejoUser),
   commit: Schema.Struct({
     message: Schema.String,
+    author: Schema.optional(
+      Schema.NullOr(Schema.Struct({ name: Schema.optional(Schema.NullOr(Schema.String)) })),
+    ),
     committer: Schema.Struct({ date: Schema.String }),
   }),
   parents: Schema.Array(Schema.Struct({ sha: Schema.String })),
@@ -137,7 +160,7 @@ export function forgejoChangeRequest(pr: typeof ForgejoPullRequest.Type) {
     baseBranch: pr.base.ref,
     headRepositoryNameWithOwner: pr.head.repo?.full_name ?? null,
     state: pr.merged ? "merged" : pr.state === "closed" ? "closed" : "open",
-    isDraft: pr.draft ?? /^(?:\[WIP\]|WIP:)/i.test(pr.title),
+    isDraft: pr.draft ?? isForgejoWipTitle(pr.title),
     // A false value also covers drafts and unfinished or failed conflict checks.
     mergeability: pr.mergeable === true ? "mergeable" : "unknown",
     additions: pr.additions ?? 0,
@@ -146,8 +169,14 @@ export function forgejoChangeRequest(pr: typeof ForgejoPullRequest.Type) {
     updatedAt: toIsoUtc(pr.updated_at),
     closedAt: pr.closed_at === null ? null : toIsoUtc(pr.closed_at),
     mergedAt: pr.merged_at === null ? null : toIsoUtc(pr.merged_at),
-    reviewRequestLogins: (pr.requested_reviewers ?? []).map((user) => user.login),
-    labels: (pr.labels ?? []).map((label) => ({ name: label.name, color: label.color ?? null })),
+    reviewRequestLogins: (pr.requested_reviewers ?? []).flatMap((user) =>
+      user === null ? [] : [user.login],
+    ),
+    labels: (pr.labels ?? []).map((label) => ({
+      name: label.name,
+      color: label.color ?? null,
+      description: label.description || null,
+    })),
   } satisfies ProviderChangeRequest;
 }
 
@@ -204,7 +233,10 @@ export function forgejoReviewThread(
 }
 
 export function forgejoCommit(commit: typeof ForgejoCommit.Type): PullRequestCommit {
-  const author = forgejoActor(commit.author);
+  const signature = commit.commit.author?.name?.trim();
+  const author =
+    forgejoActor(commit.author) ??
+    (signature ? { login: signature, name: signature, avatarUrl: null } : null);
   return {
     oid: commit.sha,
     messageHeadline: commit.commit.message.split("\n")[0] ?? "",

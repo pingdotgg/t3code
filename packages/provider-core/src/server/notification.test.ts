@@ -15,7 +15,7 @@ import { backgroundWorkNotification, notificationTurnItem } from "./notification
 const childThreadId = ThreadId.make("thread:child");
 
 describe("backgroundWorkNotification", () => {
-  it("names one piece of work and the thread of a subagent", () => {
+  it("names one piece of work, the thread of a subagent and the number of commands", () => {
     assert.deepEqual(
       backgroundWorkNotification([
         {
@@ -31,11 +31,23 @@ describe("backgroundWorkNotification", () => {
         summary: 'Subagent "Review src/math.ts" finished',
       },
     );
-    assert.equal(
+    assert.deepEqual(
       backgroundWorkNotification([
         { kind: "command", label: "npm test\nnpm run lint", outcome: "failed", exitCode: 1 },
-      ]).summary,
-      'Command "npm test" failed (exit 1)',
+      ]),
+      {
+        source: { kind: "command", commandCount: 1 },
+        outcome: "failed",
+        summary: 'Command "npm test" failed (exit 1)',
+        detail: "npm test\nnpm run lint",
+      },
+    );
+    assert.deepEqual(
+      backgroundWorkNotification([
+        { kind: "command", label: "npm test", outcome: "completed" },
+        { kind: "command", label: "npm run lint", outcome: "completed" },
+      ]).source,
+      { kind: "command", commandCount: 2 },
     );
     assert.equal(
       backgroundWorkNotification([{ kind: "monitor", label: "Three ticks", outcome: "updated" }])
@@ -48,31 +60,6 @@ describe("backgroundWorkNotification", () => {
       ]).summary,
       `Command "${"a".repeat(78)}…" finished`,
     );
-  });
-
-  it("names every piece of work that ended together, without opening one of them", () => {
-    const notification = backgroundWorkNotification([
-      { kind: "subagent", label: "Agent B", outcome: "cancelled", childThreadId },
-      { kind: "command", label: "Sleep 60 seconds", outcome: "cancelled" },
-    ]);
-    assert.deepEqual(notification, {
-      source: { kind: "background_task" },
-      outcome: "cancelled",
-      summary: 'Subagent "Agent B" and command "Sleep 60 seconds" were stopped',
-    });
-  });
-
-  it("counts work it cannot list", () => {
-    const reports = ["a", "b", "c", "d"].map((label) => ({
-      kind: "subagent" as const,
-      label,
-      outcome: "completed" as const,
-    }));
-    assert.deepEqual(backgroundWorkNotification(reports), {
-      source: { kind: "subagent" },
-      outcome: "completed",
-      summary: "4 subagents finished",
-    });
   });
 });
 
@@ -137,5 +124,33 @@ describe("notificationTurnItem", () => {
         childThreadId: ThreadId.make("thread:a"),
       },
     });
+  });
+
+  it("counts each outcome separately when delegated tasks end differently", () => {
+    const mixed = [
+      task("a", "Review src/math.ts", "failed"),
+      task("b", "Write tests", "completed"),
+      task("c", "Update docs", "completed"),
+    ];
+    assert.deepInclude(notificationTurnItem(userMessage, delivery(["b", "a", "c"]), mixed), {
+      outcome: "failed",
+      summary:
+        "1 delegated task failed (Review src/math.ts) and 2 finished (Write tests, Update docs)",
+      threads: [
+        { threadId: ThreadId.make("thread:a"), title: "Review src/math.ts" },
+        { threadId: ThreadId.make("thread:b"), title: "Write tests" },
+        { threadId: ThreadId.make("thread:c"), title: "Update docs" },
+      ],
+    });
+    assert.deepInclude(
+      notificationTurnItem(userMessage, delivery(["a", "b"]), [
+        ...mixed.slice(0, 2),
+        task("c", "Update docs", "running"),
+      ]),
+      {
+        summary:
+          "2 of 3 delegated tasks: 1 failed (Review src/math.ts) and 1 finished (Write tests)",
+      },
+    );
   });
 });

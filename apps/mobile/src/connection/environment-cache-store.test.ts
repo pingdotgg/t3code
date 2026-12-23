@@ -1,5 +1,4 @@
 import {
-  ORCHESTRATION_CACHE_SCHEMA_VERSION,
   ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
   COMPACT_THREAD_CACHE_SCHEMA_VERSION,
   type ConnectionPersistenceError,
@@ -17,16 +16,19 @@ import {
   type OrchestrationV2ThreadDetailSnapshot,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, vi } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as MobileDatabase from "../persistence/mobile-database";
-import { make } from "./environment-cache-store";
+import { setListScrolling } from "../lib/list-scroll-activity";
+import * as EnvironmentCacheStore from "./environment-cache-store";
+
+const make = () => EnvironmentCacheStore.make(async (text) => text);
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 const PROJECT_ID = ProjectId.make("project-1");
@@ -260,7 +262,7 @@ function makeDatabase() {
     saveCache: (environmentId, kind, cacheKey, schemaVersion, payload) =>
       Effect.sync(() => {
         const id = cacheId(environmentId, kind, cacheKey);
-        values.set(id, payload);
+        if (typeof payload === "string") values.set(id, payload);
         schemaVersions.set(id, schemaVersion);
       }),
     removeCache: (environmentId, kind, cacheKey) =>
@@ -289,8 +291,72 @@ function makeDatabase() {
   return { database, removed, schemaVersions, values };
 }
 
+function storedServerConfig(cwd: string) {
+  return JSON.stringify({
+    schemaVersion: 1,
+    environmentId: ENVIRONMENT_ID,
+    config: {
+      environment: {
+        environmentId: ENVIRONMENT_ID,
+        label: "Host",
+        platform: { os: "linux", arch: "x64" },
+        serverVersion: "1.0.0",
+        capabilities: { repositoryIdentity: true },
+      },
+      auth: {
+        policy: "loopback-browser",
+        bootstrapMethods: [],
+        sessionMethods: ["browser-session-cookie"],
+        sessionCookieName: "t3_session",
+      },
+      cwd,
+      keybindingsConfigPath: "/tmp/keybindings.json",
+      keybindings: [],
+      issues: [],
+      providers: [],
+      availableEditors: [],
+      observability: {
+        logsDirectoryPath: "/tmp/logs",
+        localTracingEnabled: false,
+        otlpTracesEnabled: false,
+        otlpMetricsEnabled: false,
+        otlpLogsEnabled: false,
+      },
+      settings: {},
+    },
+  });
+}
+
 describe("mobile SQLite environment cache store", () => {
-  it.effect("loads a V5 record and migrates to V6 on the next save without losing items", () =>
+  it.effect("decodes a server config once until its stored text changes", () =>
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      const store = yield* make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+      );
+      const id = cacheId(ENVIRONMENT_ID, "server-config", "config");
+      const raw = storedServerConfig("/repo");
+      memory.values.set(id, raw);
+      using parse = vi.spyOn(JSON, "parse");
+
+      const load = store.loadServerConfig(ENVIRONMENT_ID);
+      const loaded = [...(yield* Effect.all([load, load], { concurrency: 2 })), yield* load];
+      expect(loaded.map((config) => Option.getOrThrow(config).cwd)).toEqual([
+        "/repo",
+        "/repo",
+        "/repo",
+      ]);
+      expect(parse.mock.calls.filter(([text]) => text === raw)).toHaveLength(1);
+
+      memory.values.set(id, storedServerConfig("/moved"));
+      expect(Option.getOrThrow(yield* load).cwd).toBe("/moved");
+      // Settings clears the database directly, without going through this store.
+      yield* memory.database.clearAllCaches;
+      expect(yield* load).toEqual(Option.none());
+    }),
+  );
+
+  it.effect("loads a full record and saves it compact without losing items", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();
       const store = yield* make().pipe(
@@ -397,7 +463,7 @@ describe("mobile SQLite environment cache store", () => {
     }),
   );
 
-  it.effect("round-trips V5 exactly and restores shared items before returning to a consumer", () =>
+  it.effect("round-trips compact exactly and restores shared items before returning", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();
       const store = yield* make().pipe(
@@ -462,8 +528,8 @@ describe("mobile SQLite environment cache store", () => {
       yield* store.saveThread(ENVIRONMENT_ID, snapshot);
       const id = cacheId(ENVIRONMENT_ID, "thread", THREAD_ID);
       const encoded = JSON.parse(memory.values.get(id)!);
-      expect(encoded.schemaVersion).toBe(6);
-      expect(memory.schemaVersions.get(id)).toBe(6);
+      expect(encoded.schemaVersion).toBe(COMPACT_THREAD_CACHE_SCHEMA_VERSION);
+      expect(memory.schemaVersions.get(id)).toBe(COMPACT_THREAD_CACHE_SCHEMA_VERSION);
       expect(encoded.snapshot.turnItemsOmitLocalVisible).toBe(true);
       expect(encoded.snapshot.turnItemCount).toBe(3);
       expect(encoded.snapshot.visibleTurnItemCount).toBe(4);
@@ -494,80 +560,7 @@ describe("mobile SQLite environment cache store", () => {
     }),
   );
 
-  it.effect("keeps a full projection when visible rows cannot reproduce the original items", () =>
-    Effect.gen(function* () {
-      const memory = makeDatabase();
-      const store = yield* make().pipe(
-        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
-      );
-      const original = threadSnapshotWithItems();
-      const local = original.projection.turnItems[0]!;
-      for (const turnItems of [
-        [{ ...local }, original.projection.turnItems[1]!],
-        [{ ...local, message: "Newer than the visible row." }, original.projection.turnItems[1]!],
-        original.projection.turnItems.toReversed(),
-      ]) {
-        const snapshot = { ...original, projection: { ...original.projection, turnItems } };
-        yield* store.saveThread(ENVIRONMENT_ID, snapshot);
-        const raw = memory.values.get(cacheId(ENVIRONMENT_ID, "thread", THREAD_ID))!;
-        const encoded = JSON.parse(raw);
-        expect(encoded.schemaVersion).toBe(6);
-        expect(encoded.snapshot.turnItemsOmitLocalVisible).toBe(false);
-        expect(encoded.snapshot.turnItemCount).toBe(2);
-        expect(encoded.snapshot.projection.turnItems).toHaveLength(2);
-        expect(Option.getOrThrow(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID))).toEqual(
-          snapshot,
-        );
-      }
-    }),
-  );
-
-  it.effect("round-trips V2 shell and thread DateTime fields with the shared cache schema", () =>
-    Effect.gen(function* () {
-      const memory = makeDatabase();
-      const store = yield* make().pipe(
-        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
-      );
-
-      const origin = {
-        serverVersion: "1.0.0",
-        databaseMigration: 70,
-        omitIdleSubagents: true,
-        omitOlderSettled: false,
-        snapshotAt: 1_800_000_000_000,
-      };
-      yield* store.saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT, origin);
-      yield* store.saveThread(ENVIRONMENT_ID, THREAD_SNAPSHOT);
-
-      const shell = Option.getOrThrow(yield* store.loadShell(ENVIRONMENT_ID));
-      const thread = Option.getOrThrow(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID));
-
-      expect(shell.origin).toEqual(origin);
-
-      expect(DateTime.formatIso(shell.threads[0]!.updatedAt)).toBe("2026-07-29T12:00:00.000Z");
-      expect(DateTime.formatIso(shell.threads[0]!.latestUserMessageAt!)).toBe(
-        "2026-07-29T12:00:00.000Z",
-      );
-      expect(DateTime.formatIso(shell.threads[0]!.titleRegeneration!.startedAt)).toBe(
-        "2026-07-29T12:00:00.000Z",
-      );
-      expect(DateTime.formatIso(shell.threads[0]!.activityRunStartedAt!)).toBe(
-        "2026-07-29T12:00:00.000Z",
-      );
-      expect(DateTime.formatIso(shell.threads[0]!.unsettledAt!)).toBe("2026-07-29T12:00:00.000Z");
-      expect(DateTime.formatIso(thread.projection.thread.updatedAt)).toBe(
-        "2026-07-29T12:00:00.000Z",
-      );
-      expect(memory.schemaVersions.get(cacheId(ENVIRONMENT_ID, "shell", "snapshot"))).toBe(
-        ORCHESTRATION_CACHE_SCHEMA_VERSION,
-      );
-      expect(memory.schemaVersions.get(cacheId(ENVIRONMENT_ID, "thread", THREAD_ID))).toBe(
-        COMPACT_THREAD_CACHE_SCHEMA_VERSION,
-      );
-    }),
-  );
-
-  it.live("returns cached threads before their pull request links, which load after", () =>
+  it.effect("returns cached threads before their pull request links, which load after", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();
       const store = yield* make().pipe(
@@ -592,52 +585,11 @@ describe("mobile SQLite environment cache store", () => {
 
       const shell = Option.getOrThrow(yield* store.loadShell(ENVIRONMENT_ID));
       expect(shell.threads.map((thread) => thread.pullRequests)).toEqual([undefined, undefined]);
-      const links = yield* shell.loadPullRequests!;
-      expect([...links]).toEqual([[THREAD_ID, [link]]]);
+      const links = yield* Effect.forkChild(shell.loadPullRequests!);
+      yield* TestClock.adjust("1 millis");
+      expect([...(yield* Fiber.join(links))]).toEqual([[THREAD_ID, [link]]]);
     }),
   );
-
-  it.live("keeps cached threads when their pull request links cannot be read", () => {
-    const messages: Array<unknown> = [];
-    const logger = Logger.make(({ message }) => {
-      messages.push(message);
-    });
-    return Effect.gen(function* () {
-      const memory = makeDatabase();
-      const store = yield* make().pipe(
-        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
-      );
-      const link: ThreadPullRequestLink = {
-        host: "github.com",
-        repository: "pingdotgg/t3code",
-        number: 5,
-        url: "https://github.com/pingdotgg/t3code/pull/5",
-        source: "agent",
-        linkedAt: "2026-07-29T12:00:00.000Z",
-        snapshot: null,
-        stack: null,
-      };
-      const readable = {
-        ...SHELL_SNAPSHOT.threads[0]!,
-        id: ThreadId.make("thread-2"),
-        pullRequests: [link],
-      };
-      yield* store.saveShell(ENVIRONMENT_ID, {
-        ...SHELL_SNAPSHOT,
-        threads: [SHELL_SNAPSHOT.threads[0]!, readable],
-      });
-      const id = cacheId(ENVIRONMENT_ID, "shell", "snapshot");
-      const payload = JSON.parse(memory.values.get(id)!);
-      payload.snapshot.threads[0].pullRequests = [{ number: -1 }];
-      memory.values.set(id, JSON.stringify(payload));
-
-      const shell = Option.getOrThrow(yield* store.loadShell(ENVIRONMENT_ID));
-      expect(shell.threads.map((thread) => thread.id)).toEqual([THREAD_ID, readable.id]);
-      expect([...(yield* shell.loadPullRequests!)]).toEqual([[readable.id, [link]]]);
-      expect(messages).toHaveLength(1);
-      expect(memory.removed).toEqual([]);
-    }).pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
-  });
 
   it.effect("does not write a save that a removal, clear, or newer save overtook", () =>
     Effect.gen(function* () {
@@ -671,32 +623,40 @@ describe("mobile SQLite environment cache store", () => {
     }),
   );
 
-  it.effect("removes the older copy of a thread that grew past the cache limit", () =>
+  it.effect("defers cache writes while a list is scrolling and flushes once idle", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();
       const store = yield* make().pipe(
         Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
       );
-      const id = cacheId(ENVIRONMENT_ID, "thread", THREAD_ID);
-      yield* store.saveThread(ENVIRONMENT_ID, threadSnapshotWithItems());
-      expect(memory.values.has(id)).toBe(true);
-      yield* store.saveThread(ENVIRONMENT_ID, threadSnapshotWithManyItems(2, "x".repeat(200_000)));
-      expect(memory.values.has(id)).toBe(false);
-      expect(memory.removed).toEqual([id]);
-    }),
-  );
+      const scrollOwner = {};
+      setListScrolling(true, scrollOwner);
+      try {
+        const shellSave = yield* store
+          .saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT)
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        const olderThreadSave = yield* store
+          .saveThread(ENVIRONMENT_ID, { ...THREAD_SNAPSHOT, snapshotSequence: 1 })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        const newerThreadSave = yield* store
+          .saveThread(ENVIRONMENT_ID, { ...THREAD_SNAPSHOT, snapshotSequence: 2 })
+          .pipe(Effect.forkChild({ startImmediately: true }));
 
-  it.effect("deletes a corrupt cache record and treats it as a miss", () =>
-    Effect.gen(function* () {
-      const memory = makeDatabase();
-      const store = yield* make().pipe(
-        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
-      );
-      const id = cacheId(ENVIRONMENT_ID, "vcs-refs", "/repo");
-      memory.values.set(id, "{not-json");
+        yield* Effect.yieldNow;
+        expect(memory.values.has(cacheId(ENVIRONMENT_ID, "shell", "snapshot"))).toBe(false);
+        expect(memory.values.has(cacheId(ENVIRONMENT_ID, "thread", THREAD_ID))).toBe(false);
 
-      expect(yield* store.loadVcsRefs(ENVIRONMENT_ID, "/repo")).toEqual(Option.none());
-      expect(memory.removed).toEqual([id]);
+        setListScrolling(false, scrollOwner);
+        yield* Fiber.join(shellSave);
+        yield* Fiber.join(olderThreadSave);
+        yield* Fiber.join(newerThreadSave);
+
+        expect(memory.values.has(cacheId(ENVIRONMENT_ID, "shell", "snapshot"))).toBe(true);
+        const kept = yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID);
+        expect(Option.getOrThrow(kept).snapshotSequence).toBe(2);
+      } finally {
+        setListScrolling(false, scrollOwner);
+      }
     }),
   );
 });

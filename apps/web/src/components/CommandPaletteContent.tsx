@@ -1,22 +1,21 @@
+import { T } from "gt-react";
 import { ArrowDownIcon, ArrowUpIcon } from "lucide-react";
-import { type ComponentProps, type ReactNode, type RefObject } from "react";
+import { type ComponentProps, type ReactNode, type RefObject, useRef } from "react";
 
 import { Command, CommandFooter, CommandInput, CommandPanel } from "./ui/command";
 import { Kbd, KbdGroup } from "./ui/kbd";
 
 /**
- * A view replacing another inside an open dialog mounts with focus on the body,
- * left there by the removed input. Claim it so typing cannot reach the composer
- * behind the modal. On first open the dialog's own initial focus handles it.
+ * Keeps typing out of the composer behind the modal: a view that replaces another
+ * mounts with focus on the body, and enabling or disabling the input moves focus
+ * between it and the dialog. Focus the user put on another control stays there.
  */
-function claimFocusInOpenDialog(input: HTMLInputElement) {
+function claimFocusInOpenDialog(input: HTMLInputElement, disabled: boolean, isMount: boolean) {
   const active = input.ownerDocument.activeElement;
-  if (
-    active === null ||
-    active === input.ownerDocument.body ||
-    input.closest('[role="dialog"]')?.contains(active)
-  ) {
-    input.focus();
+  const dialog = input.closest<HTMLElement>('[role="dialog"]');
+  const onShell = !active || active === input.ownerDocument.body || active === dialog;
+  if (onShell || active === input || (isMount && dialog?.contains(active))) {
+    (disabled ? dialog : input)?.focus();
   }
 }
 
@@ -53,7 +52,7 @@ type CommandPaletteContentProps = Omit<ComponentProps<typeof Command>, "children
 
 export function CommandPaletteContent({
   children,
-  escapeLabel = "Close",
+  escapeLabel,
   footerActionLabel,
   footerTrailing,
   inputAccessory,
@@ -64,6 +63,8 @@ export function CommandPaletteContent({
   testId,
   ...commandProps
 }: CommandPaletteContentProps) {
+  const inputDisabled = Boolean(inputProps.disabled);
+  const mountedInputRef = useRef<HTMLInputElement | null>(null);
   return (
     <div className="contents" data-testid={testId}>
       <Command {...commandProps}>
@@ -73,8 +74,10 @@ export function CommandPaletteContent({
             {...inputProps}
             ref={(input) => {
               if (!input) return;
+              const isMount = mountedInputRef.current !== input;
+              mountedInputRef.current = input;
               restorePendingSelection(input, pendingSelectionRef);
-              claimFocusInOpenDialog(input);
+              claimFocusInOpenDialog(input, inputDisabled || input.disabled, isMount);
             }}
           />
           {inputAccessory}
@@ -91,7 +94,7 @@ export function CommandPaletteContent({
           {children}
         </CommandPanel>
         <CommandFooter className="max-sm:flex-col max-sm:items-start">
-          <div className="flex items-center gap-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
             <KbdGroup>
               <Kbd>
                 <ArrowUpIcon />
@@ -99,7 +102,9 @@ export function CommandPaletteContent({
               <Kbd>
                 <ArrowDownIcon />
               </Kbd>
-              <span>Navigate</span>
+              <span>
+                <T>Navigate</T>
+              </span>
             </KbdGroup>
             {footerActionLabel !== undefined ? (
               <KbdGroup>
@@ -110,12 +115,14 @@ export function CommandPaletteContent({
             {showBackHint ? (
               <KbdGroup>
                 <Kbd>Backspace</Kbd>
-                <span>Back</span>
+                <span>
+                  <T>Back</T>
+                </span>
               </KbdGroup>
             ) : null}
             <KbdGroup>
               <Kbd>Esc</Kbd>
-              <span>{escapeLabel}</span>
+              <span>{escapeLabel ?? <T>Close</T>}</span>
             </KbdGroup>
           </div>
           {footerTrailing}
