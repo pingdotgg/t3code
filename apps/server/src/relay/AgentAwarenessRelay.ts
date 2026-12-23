@@ -1,12 +1,11 @@
 import { makeForegroundWorkTracker } from "../orchestration-v2/foregroundWork.ts";
 import type { AgentAwarenessThread } from "../orchestration-v2/ProjectionStore.ts";
+import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   isListedThreadLineage,
-  ThreadId,
-  type EnvironmentId,
   type OrchestrationV2DomainEvent,
-  type Project,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { Project } from "@t3tools/contracts/project";
 import {
   RelayApi,
   RelayAgentActivityPublishRateLimitedError,
@@ -732,10 +731,13 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       threadShell !== null &&
       !isListedThreadLineage(threadShell.lineage) &&
       !relayMayHoldRow &&
-      !heldOutcomeRunIds.has(threadId) &&
+      (!heldOutcomeRunIds.has(threadId) || threadShell.activeRunId !== null) &&
       !hasSideChatResult(environmentId, threadShell)
     ) {
       // Subagents and unfinished side chats have no relay rows to clear; per-event tombstones would needlessly redeliver user aggregates.
+      // A side chat that resumes during the hold drops the result the relay never saw.
+      publishConfirmDeadlines.delete(threadId);
+      heldOutcomeRunIds.delete(threadId);
       return;
     }
     const thread =
@@ -769,7 +771,9 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     if (
       publishedStateByThread.get(threadId) === publishIdentity &&
       !heartbeatDue &&
-      !(snapshot.state === null && hasHeldOutcome)
+      // After an earlier clear, a held outcome still has to alert and a result the relay may
+      // hold still has to clear.
+      !(snapshot.state === null && (hasHeldOutcome || pendingRemovals.has(threadId)))
     ) {
       // Clear moot deadlines so later transient nulls cannot skip their deferral window.
       publishConfirmDeadlines.delete(threadId);
@@ -790,7 +794,14 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       snapshot.state === null ||
       snapshot.state.phase === "completed" ||
       snapshot.state.phase === "failed";
-    const requiresConfirmation = snapshot.state === null || snapshot.state?.phase === "completed";
+    // A running side chat publishes nothing, so its old result clears at once: the relay alerts
+    // only on a move into a result, and a quick next run would otherwise stay silent.
+    const sideChatResumed =
+      Option.isSome(thread) &&
+      thread.value.lineage.sideChat === true &&
+      thread.value.activeRunId !== null;
+    const requiresConfirmation =
+      snapshot.state === null ? !sideChatResumed : snapshot.state.phase === "completed";
     if (isTerminalOrRemoved && relayMayHoldRow) yield* setPendingRemoval(threadId, true);
     if (!requiresConfirmation) publishConfirmDeadlines.delete(threadId);
     if (terminal) heldOutcomeRunIds.set(threadId, threadShell?.latestRunId ?? null);
@@ -890,6 +901,8 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       heartbeatDue && projectedState !== null
         ? { ...projectedState, updatedAt: DateTime.formatIso(yield* DateTime.now) }
         : projectedState;
+    // The relay may keep a result even if its answer is lost, so the next run still clears it.
+    if (isTerminalOrRemoved && state !== null) yield* setPendingRemoval(threadId, true);
     yield* publishState({
       projectId: snapshot.projectId,
       state,

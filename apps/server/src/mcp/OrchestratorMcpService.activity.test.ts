@@ -5,22 +5,24 @@ import {
   EventId,
   MessageId,
   NodeId,
-  type OrchestrationV2Run,
-  type OrchestrationV2ServerCommand,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ThreadShell,
-  type OrchestrationV2TurnItem,
-  OrchestratorMcpThreadReadResult,
   ProjectId,
-  ProviderInstanceId,
   RunAttemptId,
   RunId,
-  SECRET_REQUEST_UNSAVED_NOTE,
   ThreadId,
-  type ThreadPullRequestLink,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Run,
+  OrchestrationV2ServerCommand,
+  OrchestrationV2ShellSnapshot,
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadShell,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { OrchestratorMcpThreadReadResult } from "@t3tools/contracts/orchestratorMcp";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SECRET_REQUEST_UNSAVED_NOTE } from "@t3tools/contracts/secretRequest";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   expandAssistantCitationsForProvider,
   serializeAssistantCitation,
