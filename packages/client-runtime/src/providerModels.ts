@@ -392,7 +392,7 @@ export function providerModelLocks(input: {
     : msg("This connection lacks permission to change settings on the selected environment.");
   return {
     /** Hiding and ordering. */
-    lists: project ?? settings ?? managed("providerModelPreferences"),
+    lists: project ?? settings ?? managed(`providerModelPreferences.${description.row.instanceId}`),
     favorites: project ?? settings ?? managed("favorites"),
     customModels:
       project ??
