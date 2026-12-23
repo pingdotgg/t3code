@@ -10381,6 +10381,21 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           unloadThread: Effect.fn("CodexAdapter.unloadThread")(
             function* (unloadInput) {
               const nativeThreadId = yield* getNativeThreadId(unloadInput.providerThread);
+              const endTurns = Effect.gen(function* () {
+                const completedAt = yield* DateTime.now;
+                for (const context of (yield* Ref.get(activeTurns)).values()) {
+                  if (context.providerThread.id !== unloadInput.providerThread.id) continue;
+                  yield* finalizeCodexTurn({
+                    context,
+                    nativeTurnId: context.nativeTurnId,
+                    status: "interrupted",
+                    completedAt,
+                  });
+                }
+              });
+              // A waiting retry must not start while the unload is in flight. It can still claim its
+              // turn before this ends it, so the check for a starting retry comes after.
+              yield* endTurns;
               // Detach finds no running turn to stop while a retry starts, and Force stop can
               // unload one thread while the shared session stays alive.
               const retry = turnContinuations.get(nativeThreadId);
@@ -10388,6 +10403,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 yield* Deferred.fail(retry.stop, retryStopped);
                 yield* Deferred.fail(retry.unloaded, retryStopped);
                 yield* Deferred.await(retry.context.turnRetryPending);
+                // Codex may have accepted the retry before it could be stopped.
+                yield* endTurns;
               }
               sessionApprovals.delete(nativeThreadId);
               // Another writer can take an unloaded thread, so its goal is no longer T3's to pause.
@@ -10425,16 +10442,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               // No turn/completed arrives for an unloaded thread, so a turn left open here
               // would stay open for the life of the session.
               yield* endOrphanTurn(nativeThreadId);
-              const completedAt = yield* DateTime.now;
-              for (const context of (yield* Ref.get(activeTurns)).values()) {
-                if (context.providerThread.id !== unloadInput.providerThread.id) continue;
-                yield* finalizeCodexTurn({
-                  context,
-                  nativeTurnId: context.nativeTurnId,
-                  status: "interrupted",
-                  completedAt,
-                });
-              }
+              yield* endTurns;
             },
             (effect, unloadInput) =>
               effect.pipe(

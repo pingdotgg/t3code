@@ -4056,7 +4056,7 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect.each(["during-backoff", "during-retried-turn", "unloaded-while-starting"] as const)(
+  it.effect.each(["during-backoff", "during-retried-turn", "unload-wait", "unload-start"] as const)(
     "stops a capacity retry cleanly (%s)",
     (phase) =>
       Effect.gen(function* () {
@@ -4084,10 +4084,16 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
                   yield* Deferred.succeed(retriedStarted, undefined);
                 }
               }),
-            onRequest: (method, _params, _ctrl, fallback) =>
-              phase === "unloaded-while-starting" && attempts === 1 && method === "turn/start"
-                ? Deferred.succeed(retriedStarted, undefined).pipe(Effect.andThen(Effect.never))
-                : fallback(),
+            onRequest: (method, _params, _ctrl, fallback) => {
+              if (phase.startsWith("unload") && attempts === 1 && method === "turn/start")
+                return Deferred.succeed(retriedStarted, undefined).pipe(
+                  Effect.andThen(Effect.never),
+                );
+              // The wait runs out while Codex is still unloading the thread.
+              return phase === "unload-wait" && method === "thread/unsubscribe"
+                ? TestClock.adjust("5 seconds").pipe(Effect.andThen(fallback()))
+                : fallback();
+            },
             onTurnInterrupt: ({ threadId, turnId, controller }) =>
               controller.completeTurn({ threadId, turnId, status: "interrupted" }),
           },
@@ -4098,15 +4104,16 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
           (event) => event.turnItem.type === "error" && event.turnItem.status === "running",
         );
         const providerTurnId = retryEvent.turnItem.providerTurnId!;
-        if (phase === "during-backoff") {
-          yield* turn.interrupt({ providerTurnId });
+        const stop = phase.startsWith("unload")
+          ? harness.session.unloadThread!({ providerThread: thread.currentProviderThread() })
+          : turn.interrupt({ providerTurnId });
+        if (phase === "during-backoff" || phase === "unload-wait") {
+          yield* stop;
           yield* TestClock.adjust("2 seconds");
         } else {
           yield* TestClock.adjust("2 seconds");
           yield* Deferred.await(retriedStarted);
-          yield* phase === "unloaded-while-starting"
-            ? harness.session.unloadThread!({ providerThread: thread.currentProviderThread() })
-            : turn.interrupt({ providerTurnId });
+          yield* stop;
         }
         assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
