@@ -1,8 +1,31 @@
 diff --git a/dist/loadClerkJsScript.js b/dist/loadClerkJsScript.js
-index d5c9b8992d0950a5a981036b035c2591306a5c8e..060d1f8011bda531f3297b63f429e09750eef344 100644
+index d5c9b8992d0950a5a981036b035c2591306a5c8e..b1f09339417dafcff8e1a9257f9d746fdee18607 100644
 --- a/dist/loadClerkJsScript.js
 +++ b/dist/loadClerkJsScript.js
-@@ -116,16 +116,19 @@ const loadClerkUIScript = async (opts) => {
+@@ -85,16 +85,18 @@ const loadClerkJSScript = async (opts) => {
+ 	} catch {
+ 		existingScript.remove();
+ 	}
+-	const loadPromise = waitForPredicateWithTimeout(timeout, isClerkProperlyLoaded, rejectWith());
+-	require_loadScript.loadScript(scriptUrl, {
++	// T3 Code: as in loadClerkUIScript below, settle on the script's own load or error.
++	return require_loadScript.loadScript(scriptUrl, {
+ 		async: true,
+ 		crossOrigin: "anonymous",
+ 		nonce: opts.nonce,
+ 		beforeLoad: applyAttributesToScript(buildClerkJSScriptAttributes(opts))
+-	}).catch((error) => {
++	}).then(() => {
++		if (!isClerkProperlyLoaded()) throw rejectWith();
++		return null;
++	}, (error) => {
+ 		throw rejectWith(error);
+ 	});
+-	return loadPromise;
+ };
+ const loadClerkUIScript = async (opts) => {
+ 	const timeout = opts?.scriptLoadTimeout ?? 15e3;
+@@ -116,16 +118,19 @@ const loadClerkUIScript = async (opts) => {
  	} catch {
  		existingScript.remove();
  	}
@@ -27,10 +50,33 @@ index d5c9b8992d0950a5a981036b035c2591306a5c8e..060d1f8011bda531f3297b63f429e097
  const clerkJSScriptUrl = (opts) => {
  	const { __internal_clerkJSUrl, __internal_clerkJSVersion, proxyUrl, domain, publishableKey } = opts;
 diff --git a/dist/loadClerkJsScript.mjs b/dist/loadClerkJsScript.mjs
-index 22755924f53e1b9f0ef8c10ed23ba1f8ce92b4bb..ed0588c706f9b7835273da91105f951b1e13b056 100644
+index 22755924f53e1b9f0ef8c10ed23ba1f8ce92b4bb..f7006ec49d92d9878606a6b58409e2b143f5188e 100644
 --- a/dist/loadClerkJsScript.mjs
 +++ b/dist/loadClerkJsScript.mjs
-@@ -114,16 +114,19 @@ const loadClerkUIScript = async (opts) => {
+@@ -83,16 +83,18 @@ const loadClerkJSScript = async (opts) => {
+ 	} catch {
+ 		existingScript.remove();
+ 	}
+-	const loadPromise = waitForPredicateWithTimeout(timeout, isClerkProperlyLoaded, rejectWith());
+-	loadScript(scriptUrl, {
++	// T3 Code: as in loadClerkUIScript below, settle on the script's own load or error.
++	return loadScript(scriptUrl, {
+ 		async: true,
+ 		crossOrigin: "anonymous",
+ 		nonce: opts.nonce,
+ 		beforeLoad: applyAttributesToScript(buildClerkJSScriptAttributes(opts))
+-	}).catch((error) => {
++	}).then(() => {
++		if (!isClerkProperlyLoaded()) throw rejectWith();
++		return null;
++	}, (error) => {
+ 		throw rejectWith(error);
+ 	});
+-	return loadPromise;
+ };
+ const loadClerkUIScript = async (opts) => {
+ 	const timeout = opts?.scriptLoadTimeout ?? 15e3;
+@@ -114,16 +116,19 @@ const loadClerkUIScript = async (opts) => {
  	} catch {
  		existingScript.remove();
  	}

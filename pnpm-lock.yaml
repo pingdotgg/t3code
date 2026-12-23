@@ -414,7 +414,7 @@ pnpmfileChecksum: sha256-G0L7+qfid3Wo9BlLIlMyF/+fqBnAnqHKSe0HlWAtlg8=
 patchedDependencies:
   '@alchemy.run/test@2.0.0-beta.85': 29c0539ea71d9cc372f0b16558640599beb9bc609605feb2a493da268d72713e
   '@clerk/expo-native-components@1.1.3': a9b5006674a044e9d5007b0100de6e6cb32a61589b6e564974afa759cca092df
-  '@clerk/shared@4.53.3': 8909465d24aa1d544d3da3c3e4704f896c640c99df16f47b957cd9f908d7eb64
+  '@clerk/shared@4.53.3': 43505d5a99b12478f8551cb0a245fc8e184dd99fc837bc5e7e3690a83e42deef
   '@cursor/sdk@1.5.5': 555fbe36fdc91b00f3d97ea9b4815b4b72a60a627e5d338c001ebdf6d2b872f9
   '@effect/platform-node-shared@4.2.0': 393050df0c8016bd28dd54bd330bd658ad48bc1a7b0fc25c007d772fc430f987
   '@effect/vitest@4.2.0': ad2db0b4df808cf52800fb8320afbf7b7a008b16c9c5e3d19c97c489581b20c0
@@ -16081,7 +16081,7 @@ snapshots:
 
   '@clerk/backend@3.39.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
     dependencies:
-      '@clerk/shared': 4.53.3(patch_hash=8909465d24aa1d544d3da3c3e4704f896c640c99df16f47b957cd9f908d7eb64)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      '@clerk/shared': 4.53.3(patch_hash=43505d5a99b12478f8551cb0a245fc8e184dd99fc837bc5e7e3690a83e42deef)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       standardwebhooks: 1.0.0
     transitivePeerDependencies:
       - react
@@ -16089,7 +16089,7 @@ snapshots:
 
   '@clerk/clerk-js@6.50.4(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
     dependencies:
-      '@clerk/shared': 4.53.3(patch_hash=8909465d24aa1d544d3da3c3e4704f896c640c99df16f47b957cd9f908d7eb64)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      '@clerk/shared': 4.53.3(patch_hash=43505d5a99b12478f8551cb0a245fc8e184dd99fc837bc5e7e3690a83e42deef)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@stripe/stripe-js': 5.6.0
       '@swc/helpers': 0.5.21
       '@tanstack/query-core': 5.102.8
@@ -16126,7 +16126,7 @@ snapshots:
     dependencies:
       '@clerk/clerk-js': 6.50.4(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@clerk/react': 6.22.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
-      '@clerk/shared': 4.53.3(patch_hash=8909465d24aa1d544d3da3c3e4704f896c640c99df16f47b957cd9f908d7eb64)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      '@clerk/shared': 4.53.3(patch_hash=43505d5a99b12478f8551cb0a245fc8e184dd99fc837bc5e7e3690a83e42deef)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       electron: 44.10.1(supports-color@8.1.1)
       react: 19.3.0
     optionalDependencies:
@@ -16152,7 +16152,7 @@ snapshots:
     dependencies:
       '@clerk/clerk-js': 6.50.4(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@clerk/react': 6.22.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
-      '@clerk/shared': 4.53.3(patch_hash=8909465d24aa1d544d3da3c3e4704f896c640c99df16f47b957cd9f908d7eb64)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      '@clerk/shared': 4.53.3(patch_hash=43505d5a99b12478f8551cb0a245fc8e184dd99fc837bc5e7e3690a83e42deef)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       base-64: 1.0.0
       expo: 58.0.26(21442c6c0c06fd7f99a2e39b76bd3d1b)
       react: 19.3.0
@@ -16178,7 +16178,7 @@ snapshots:
 
   '@clerk/mosaic@0.21.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
     dependencies:
-      '@clerk/shared': 4.53.3(patch_hash=8909465d24aa1d544d3da3c3e4704f896c640c99df16f47b957cd9f908d7eb64)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      '@clerk/shared': 4.53.3(patch_hash=43505d5a99b12478f8551cb0a245fc8e184dd99fc837bc5e7e3690a83e42deef)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@floating-ui/react': 0.27.20(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       react: 19.3.0
       react-dom: 19.3.0(react@19.3.0)
@@ -16186,11 +16186,11 @@ snapshots:
   '@clerk/react@6.22.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
     dependencies:
       '@clerk/mosaic': 0.21.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
-      '@clerk/shared': 4.53.3(patch_hash=8909465d24aa1d544d3da3c3e4704f896c640c99df16f47b957cd9f908d7eb64)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      '@clerk/shared': 4.53.3(patch_hash=43505d5a99b12478f8551cb0a245fc8e184dd99fc837bc5e7e3690a83e42deef)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       react: 19.3.0
       react-dom: 19.3.0(react@19.3.0)
 
-  '@clerk/shared@4.53.3(patch_hash=8909465d24aa1d544d3da3c3e4704f896c640c99df16f47b957cd9f908d7eb64)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
+  '@clerk/shared@4.53.3(patch_hash=43505d5a99b12478f8551cb0a245fc8e184dd99fc837bc5e7e3690a83e42deef)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
     dependencies:
       '@tanstack/query-core': 5.102.8
       dequal: 2.0.3

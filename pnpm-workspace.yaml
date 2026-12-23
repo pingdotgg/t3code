@@ -334,8 +334,8 @@ patchedDependencies:
   # knip --cache reuses a config file's result while the config is unchanged, even after a file it
   # imports changes, so warm runs report stale setup files. Config files are loaded on every run.
   knip@6.53.0: patches/knip@6.53.0.patch
-  # Its Clerk UI loader gave up 15 s after it started, even while the script was only queued, and
-  # Clerk cached that failure, leaving T3 Connect sign-in stuck loading; it now waits for the script.
+  # Its clerk-js and Clerk UI loaders gave up 15 s after they started, even while the script was only
+  # queued, and Clerk kept that failure, leaving T3 Connect sign-in stuck; they now wait for the script.
   "@clerk/shared@4.53.3": patches/@clerk__shared@4.53.3.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
