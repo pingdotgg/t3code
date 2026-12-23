@@ -4,7 +4,7 @@ import type {
   FileDiffMetadata,
   SelectionSide,
 } from "@pierre/diffs";
-import { useEffect, useState } from "react";
+import { useEffect, useReducer, useState } from "react";
 
 interface FileRevealHandle {
   getInstance():
@@ -60,7 +60,7 @@ const REVEAL_CONTEXT_LINES = 10;
  * positioned once it does. A reveal belongs to the diff it was asked of, so a viewer remounted for
  * another diff scope, which no longer holds the file, drops it.
  */
-export function createCodeViewFileReveal() {
+export function createCodeViewFileReveal(commit?: () => void) {
   let viewer: FileRevealHandle | null = null;
   let detachedInstance: object | undefined;
   let pending: {
@@ -168,7 +168,10 @@ export function createCodeViewFileReveal() {
     },
     request(fileKey: string, range?: SelectedLineRange) {
       pending = { id: fileKey, ...(range ? { range } : {}) };
-      flush();
+      // The viewer commits pending React state while it draws a scroll, then restores the position
+      // from before it, so the selection that comes with a range has to commit first.
+      if (range && commit) commit();
+      else flush();
     },
     /** The user scrolled; a reveal still being positioned must not pull them back. */
     cancel() {
@@ -179,8 +182,9 @@ export function createCodeViewFileReveal() {
 }
 
 export function useCodeViewFileReveal() {
-  const [reveal] = useState(createCodeViewFileReveal);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the viewer calls `flush` only after drawing a file on screen, so a requested file that loads off screen is positioned here
+  const [, commit] = useReducer((count: number) => count + 1, 0);
+  const [reveal] = useState(() => createCodeViewFileReveal(commit));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the viewer calls `flush` only after drawing a file on screen, so a requested range, or a file that loads off screen, is positioned here
   useEffect(() => reveal.flush());
   return reveal;
 }
