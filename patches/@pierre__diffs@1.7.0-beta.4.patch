@@ -848,11 +848,14 @@ index 22d85aa225..b71def2f2a 100644
  		this.ranges.length = 0;
 +		this.paintCost = 0;
  		this.currentRange = void 0;
-@@ -59,2 +61,7 @@ var SearchHighlighter = class SearchHighlighter {
+@@ -59,2 +61,10 @@ var SearchHighlighter = class SearchHighlighter {
  	paintLine(row, matches) {
-+		// Chromium's work per highlight grows with its line: 300 on a line of 100,000 characters
-+		// take 0.4 s, and thousands on a longer one hang the window. Past that, paint the current one.
-+		const cost = matches.length * row.textContent.length;
-+		if (this.paintCost + cost > 1e7) matches = matches.filter((match) => match.current);
-+		else this.paintCost += cost;
++		// Chromium's work per highlight grows with the length of an unwrapped line: 300 on 100,000
++		// characters take 0.4 s, and thousands hang the window. Then only the current one is painted.
++		if (row.closest("[data-overflow=scroll]") != null) {
++			// Lines of 1,000 characters or more are not tokenized: their first element is the whole line.
++			const cost = matches.length * (row.firstElementChild ?? row).textContent.length;
++			if (this.paintCost + cost > 1e7) matches = matches.filter((match) => match.current);
++			else this.paintCost += cost;
++		}
  		const document = row.ownerDocument;
