@@ -140,10 +140,7 @@ interface LastRead {
   readonly fingerprint: string;
   readonly inFlight: boolean;
   readonly mergeability: PullRequestDetail["mergeability"];
-  /**
-   * The last fingerprint's answer; `settling` when that was an unknown left unread. Keep both: a
-   * full read clears `settling`, so once one has an answer the next unknown is skipped again.
-   */
+  /** The last fingerprint's answer; `settling` when it turned unknown and that was left unread. */
   readonly seenMergeability: ProviderChangeRequestWatchFingerprint["mergeability"];
   readonly settling: boolean;
   readonly pendingChecks?: string;
@@ -225,16 +222,19 @@ const checksFingerprint = (checks: PullRequestDetail["checks"]) =>
     .join("\n");
 
 /**
- * A host still working mergeability out gets until the next pass to settle, but no longer: a busy
- * base branch can leave every fingerprint unknown.
+ * A host that starts recomputing gets one pass to settle, then one read: a busy base branch can
+ * leave every fingerprint unknown. A reported conflict is read at once, since the gap may be the
+ * only time it shows as resolved, and the next conflict is news only after that.
  */
 const mergeabilityMoved = (
   last: LastRead,
   { mergeability }: ProviderChangeRequestWatchFingerprint,
-) =>
-  mergeability === "unknown"
-    ? last.settling
+) => {
+  if (mergeability === last.seenMergeability) return last.settling;
+  return mergeability === "unknown"
+    ? last.mergeability === "conflicting"
     : mergeability !== undefined && mergeability !== last.mergeability;
+};
 
 function planRead(
   group: WatchGroup,
@@ -725,7 +725,8 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     if (!plan.detail) {
       if (last && fingerprint !== null) {
         const seenMergeability = fingerprint.mergeability;
-        const settling = seenMergeability === "unknown";
+        const settling =
+          seenMergeability === "unknown" && last.seenMergeability !== seenMergeability;
         lastReads.set(group.key, { ...last, seenMergeability, settling });
       }
       return;

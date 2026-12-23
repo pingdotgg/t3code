@@ -1471,8 +1471,10 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         { fingerprint: "unknown", detail: "unknown", reads: 2, alerts: [] },
         { fingerprint: "unknown", detail: "conflicting", reads: 3, alerts: [conflict] },
         { fingerprint: "conflicting", detail: "conflicting", reads: 3, alerts: [conflict] },
-        { fingerprint: "unknown", detail: "unknown", reads: 3, alerts: [conflict] },
-        { fingerprint: "mergeable", detail: "mergeable", reads: 4, alerts: [conflict] },
+        // The conflict is gone only while the host recomputes, and one read of that is enough.
+        { fingerprint: "unknown", detail: "mergeable", reads: 4, alerts: [conflict] },
+        { fingerprint: "unknown", detail: "mergeable", reads: 4, alerts: [conflict] },
+        { fingerprint: "unknown", detail: "mergeable", reads: 4, alerts: [conflict] },
         {
           fingerprint: "conflicting",
           detail: "conflicting",
