@@ -55,6 +55,7 @@ const Entry = Schema.Union([
   Schema.Struct({
     ...Identity,
     type: Schema.Literals(["compaction", "branch_summary"]),
+    fromHook: Schema.optional(Schema.Unknown),
     usage: Usage,
   }),
 ]);
@@ -79,8 +80,9 @@ function parseRecord(parsed: unknown, state: typeof PiScanState.Type): readonly 
     state.faux = source.provider === PI_FAUX_PROVIDER;
   }
   if ("provider" in source && source.provider === PI_FAUX_PROVIDER) return [];
-  // Tool results still count: a tool can call a real model while the session is faux.
-  if ((entry.type === "compaction" || entry.type === "branch_summary") && state.faux) return [];
+  // Tools and extension summaries (`fromHook`) can call a real model while faux is selected.
+  const isSummary = entry.type === "compaction" || entry.type === "branch_summary";
+  if (isSummary && state.faux && entry.fromHook !== true) return [];
   const timestampMs = parseTimestampMs(entry.timestamp);
   if (timestampMs === null) return [];
   const usage = source.usage;
@@ -135,6 +137,7 @@ export const piUsageFormat: TranscriptUsageFormat<typeof PiScanState.Type> = {
     provider: true,
     model: true,
     usage: true,
+    fromHook: true,
     message: { role: true, provider: true, model: true, responseModel: true, usage: true },
   },
   usageMarkers: ['"usage"', '"session"', '"model_change"'],

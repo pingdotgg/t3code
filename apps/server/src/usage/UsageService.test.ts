@@ -1019,6 +1019,7 @@ describe("UsageService", () => {
               { ...fauxAssistant, padding: "x".repeat(9 * 1024 * 1024) },
               summary("compaction", "faux-compaction"),
               summary("branch_summary", "faux-branch"),
+              { ...summary("compaction", "extension-in-faux-session"), fromHook: true },
               {
                 type: "message",
                 id: "real-tool-in-faux-session",
@@ -1055,11 +1056,11 @@ describe("UsageService", () => {
           const pi = first.buckets.filter((bucket) => bucket.provider === "pi");
           assert.strictEqual(
             pi.reduce((total, bucket) => total + bucket.costUsd, 0),
-            49,
+            50,
           );
           assert.strictEqual(
             pi.reduce((total, bucket) => total + totalTokens(bucket.totals), 0),
-            418,
+            456,
           );
           assert.deepStrictEqual(pi.map((bucket) => bucket.model).sort(), [
             "Tools/summaries",
@@ -1114,7 +1115,7 @@ describe("UsageService", () => {
             grown.buckets
               .filter((bucket) => bucket.provider === "pi")
               .reduce((total, bucket) => total + bucket.costUsd, 0),
-            50,
+            51,
           );
           yield* service.awaitPersisted;
           const restarted = yield* UsageService.make;
