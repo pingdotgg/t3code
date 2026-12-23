@@ -8,7 +8,19 @@ import { cn } from "~/lib/utils";
 const buttonClassNames =
   "relative flex size-(--cell-size) text-base sm:text-sm items-center justify-center rounded-lg text-foreground not-in-data-selected:hover:bg-accent disabled:pointer-events-none disabled:opacity-64 [&_svg:not([class*='opacity-'])]:opacity-80 [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0";
 
+function resolvedLocale(locale: string | undefined) {
+  return new Intl.DateTimeFormat(locale).resolvedOptions().locale;
+}
+
+function languageOf(locale: string) {
+  return new Intl.Locale(locale).language;
+}
+
 const defaultComponents = {
+  // The visible month follows the formatting locale, which can differ from the calendar's `lang`.
+  CaptionLabel: (props: React.ComponentProps<"span">): React.ReactElement => (
+    <span {...props} lang={resolvedLocale(useFormattingLocale())} />
+  ),
   Chevron: ({
     className,
     orientation,
@@ -77,14 +89,17 @@ export function Calendar({
   const lang = useLocale();
   const locale = useFormattingLocale();
   const localized = localizedFormatters(locale, timeZone);
-  const weekday = new Intl.DateTimeFormat(locale, { weekday: "long", timeZone });
-  const fullDate = new Intl.DateTimeFormat(locale, {
+  // "System" formats with the host locale, which packaged desktop pins to en-US whatever the catalog.
+  const hostLocale = resolvedLocale(locale);
+  const labelLocale = languageOf(hostLocale) === languageOf(lang) ? hostLocale : lang;
+  const weekday = new Intl.DateTimeFormat(labelLocale, { weekday: "long", timeZone });
+  const fullDate = new Intl.DateTimeFormat(labelLocale, {
     dateStyle: "full",
     calendar: "gregory",
     timeZone,
   });
   const labels: Partial<Labels> = {
-    labelGrid: localized.formatCaption,
+    labelGrid: localizedFormatters(labelLocale, timeZone).formatCaption,
     labelNav: () => gt`Calendar`,
     labelPrevious: () => gt`Previous month`,
     labelNext: () => gt`Next month`,
