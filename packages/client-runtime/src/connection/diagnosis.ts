@@ -382,6 +382,7 @@ function helpSection(
     case "tunnel_pending":
       return "the-hosts-tunnel-is-offline";
     case "server_error":
+      return "t3-code-on-the-host-returned-an-error";
     case "origin_unreachable":
     case "invalid_response":
       return "the-tunnel-works-but-t3-code-does-not-answer";

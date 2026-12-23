@@ -26,9 +26,17 @@ T3 Connect could not reach the host's tunnel (host is asleep/offline, T3 Code is
 
 ## The tunnel works, but T3 Code does not answer
 
-The tunnel is up, but T3 Code didn't respond on `127.0.0.1` (crashed, starting up, port changed, or `T3CODE_HOST` bound only a non-loopback IP). If the message says T3 Code returned an error, it did respond but couldn't complete the request.
+The tunnel is up, but T3 Code didn't respond on `127.0.0.1` (crashed, starting up, port changed, or `T3CODE_HOST` bound only a non-loopback IP).
 
 Restart T3 Code on the host (`t3 service restart` for a background service) and run `t3 connect status`.
+
+## T3 Code on the host returned an error
+
+The host answered but couldn't complete the request. A full disk on the host is one cause.
+
+1. Check that the host has free disk space.
+2. Restart T3 Code on the host (`t3 service restart` for a background service).
+3. If it keeps failing, copy the diagnostics from **Details** and look for the trace ID in T3 Code's log on the host.
 
 ## The T3 Connect address does not resolve or answer
 
