@@ -3014,10 +3014,15 @@ describe("AcpAdapter", () => {
                 rawInput: { command: "run c" },
                 content: [{ type: "terminal", terminalId: "c" }],
               }),
+              u.tc("third", "Run e", "execute", "in_progress", {
+                rawInput: { command: "run e" },
+                content: [{ type: "terminal", terminalId: "e" }],
+              }),
               u.term("b", { output: out("bee"), exitStatus: { exitCode: 0 } }),
               u.term("a", { output: out("done"), exitStatus: { exitCode: 0 } }),
               u.term("c", { output: out("done"), exitStatus: { exitCode: 0 } }),
               u.term("d", { output: out("bee"), exitStatus: { exitCode: 0 } }),
+              u.term("e", { output: out("done"), exitStatus: { exitCode: 0 } }),
               u.term("solo", {
                 command: "echo done",
                 output: out("done"),
@@ -3036,8 +3041,17 @@ describe("AcpAdapter", () => {
                   { type: "terminal", terminalId: "b" },
                 ],
               }),
+              // The shown text moves to `content` once `rawOutput` is cleared.
+              u.tcu("third", {
+                rawOutput: null,
+                content: [
+                  { type: "terminal", terminalId: "e" },
+                  { type: "content", content: { type: "text", text: "done" } },
+                ],
+              }),
               u.termChunk("a", "!"),
               u.termChunk("c", "!"),
+              u.termChunk("e", "!"),
               u.term("a", { output: { data: "b2s-" } }),
               u.termChunk("a", "?"),
               u.term("solo", { cwd: "/tmp" }),
@@ -3056,7 +3070,9 @@ describe("AcpAdapter", () => {
       const shared = last("run both");
       const solo = last("echo done");
       const second = last("run c");
+      const third = last("run e");
       assert.equal(second?.type === "command_execution" ? second.output : undefined, "done!");
+      assert.equal(third?.type === "command_execution" ? third.output : undefined, "done!");
       assert.equal(shared?.type === "command_execution" ? shared.output : undefined, "done!?");
       assert.equal(solo?.type === "command_execution" ? solo.output : undefined, "done!");
       assert.equal(solo?.status, "completed");

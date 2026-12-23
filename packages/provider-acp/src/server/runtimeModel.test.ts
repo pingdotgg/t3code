@@ -1221,6 +1221,14 @@ describe("AcpRuntimeModel", () => {
     });
     expect(terminals.get("running")?.output).toBe("live");
     expect(terminals.get("299")?.output).toBe("done");
+    terminals.update("292", {
+      sessionUpdate: "terminal_output_chunk",
+      terminalId: "292",
+      data: Buffer.from("!").toString("base64"),
+    });
+    finish("300");
+    expect(terminals.get("292")?.output).toBe("");
+    expect(terminals.get("293")?.output).toBe("done");
 
     const unrecoverable = terminals.update("old", {
       sessionUpdate: "terminal_update",

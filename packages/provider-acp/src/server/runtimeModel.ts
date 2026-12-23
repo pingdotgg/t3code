@@ -260,13 +260,14 @@ export function makeAcpAgentTerminals() {
       }
       const next = applyAcpAgentTerminalUpdate(previous, update);
       if (!outputKnown) incomplete.add(next);
-      recent.delete(key);
       history.delete(key);
       if (next.exitStatus === undefined) {
+        recent.delete(key);
         active.set(key, next);
         return { state: next, outputKnown };
       }
       active.delete(key);
+      // Setting an existing key keeps its place, so a late patch does not reorder exits.
       recent.set(key, { terminalId: update.terminalId, state: next });
       if (recent.size > MAX_RECENT_TERMINALS) {
         const [oldest, entry] = recent.entries().next().value!;

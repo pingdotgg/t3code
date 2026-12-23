@@ -6422,6 +6422,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           return textFromUnknown(toolCall.data.rawOutput) ?? "";
         };
 
+        // Projection falls back to `content` when `rawOutput` is empty, so recovery must too.
+        const toolDisplayedOutput = (toolCall: AcpToolCallState): string =>
+          toolOutputText(toolCall) || (textFromUnknown(toolCall.data.content) ?? "");
+
         const setToolOutputText = (toolCall: AcpToolCallState, text: string): AcpToolCallState => ({
           ...toolCall,
           data: {
@@ -8168,7 +8172,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               if (context?.nativeThreadId !== notification.sessionId) return undefined;
               if (embeddedToolCallIds === undefined || embeddedToolCallIds.size === 0) {
                 const tool = context.tools.get(syntheticId);
-                return tool === undefined ? undefined : toolOutputText(tool);
+                return tool === undefined ? undefined : toolDisplayedOutput(tool);
               }
               for (const toolCallId of embeddedToolCallIds) {
                 const tool = context.tools.get(toolCallId);
@@ -8182,7 +8186,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     tool.data.rawOutput !== null &&
                     projectedOutputTerminal.get(tool.data.rawOutput) === terminalKey)
                 )
-                  return toolOutputText(tool);
+                  return toolDisplayedOutput(tool);
               }
               return undefined;
             },
