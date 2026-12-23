@@ -9165,6 +9165,7 @@
   "4da9ab93c5161448": "Pausar grabación",
   "69ec1271f1d3fabd": "Reproducir grabación",
   "ff2669e4562b9ec4": "Posición de reproducción de la grabación",
+  "49c5e715b09877f2": ["Velocidad de reproducción: ", ["speed"], "×"],
   "0be6b2546df12f66": "Detener",
   "7dbd7e8943e8931f": "Abriendo micrófono…",
   "efa31f38b611e912": "No se pudo reproducir esta grabación. Vuelve a grabar.",

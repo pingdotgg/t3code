@@ -8637,6 +8637,7 @@
   "4da9ab93c5161448": "Pause recording",
   "69ec1271f1d3fabd": "Play recording",
   "ff2669e4562b9ec4": "Recording playback position",
+  "49c5e715b09877f2": ["Playback speed: ", ["speed"], "×"],
   "0be6b2546df12f66": "Stop",
   "7dbd7e8943e8931f": "Opening microphone…",
   "efa31f38b611e912": "Could not play this recording. Try recording again.",

@@ -270,7 +270,10 @@ function AttachmentContent(props: {
               media={{ name: attachment.name, mimeType: attachment.mimeType }}
             />
           ) : viewer === "audio" ? (
-            <AudioFilePreview url={props.localAudioUrl ?? url} />
+            <AudioFilePreview
+              url={props.localAudioUrl ?? url}
+              voice={voiceMessageDuration(attachment) !== null}
+            />
           ) : viewer === "epub" ? (
             <EpubFilePreview url={url} name={attachment.name} />
           ) : viewer === "html" ? (

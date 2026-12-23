@@ -1,3 +1,7 @@
+import {
+  nextVoicePlaybackRate,
+  type VoicePlaybackRate,
+} from "@t3tools/client-runtime/voice-playback";
 import { msg } from "gt-i18n";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -27,6 +31,7 @@ const INITIAL_STATUS: AudioPlayerStatus = {
 export function AudioFilePreview(props: {
   readonly url: string | null;
   readonly onRetry?: () => void;
+  readonly voice?: boolean;
 }) {
   const [attempt, setAttempt] = useState(0);
   const file = useUnloadedAssetUrl(props.url);
@@ -35,6 +40,7 @@ export function AudioFilePreview(props: {
       key={`${file.url ?? ""}:${attempt}`}
       url={file.url}
       onLoaded={file.setLoaded}
+      voice={props.voice === true}
       onRetry={() => {
         setAttempt((value) => value + 1);
         props.onRetry?.();
@@ -46,6 +52,7 @@ export function AudioFilePreview(props: {
 function AudioFilePreviewSession(props: {
   readonly url: string | null;
   readonly onLoaded: (loaded: boolean) => void;
+  readonly voice: boolean;
   readonly onRetry: () => void;
 }) {
   const theme = useTheme();
@@ -53,6 +60,7 @@ function AudioFilePreviewSession(props: {
   const foreground = useAppForeground();
   const playerRef = useRef<ReturnType<typeof createAudioPlayer> | null>(null);
   const [status, setStatus] = useState<AudioPlayerStatus>(INITIAL_STATUS);
+  const [rate, setRate] = useState<VoicePlaybackRate>(1);
   const handleStatus = useEffectEvent((next: AudioPlayerStatus) => {
     setStatus(next);
     props.onLoaded(next.isLoaded && !next.error);
@@ -144,6 +152,22 @@ function AudioFilePreviewSession(props: {
         />
         <Button label="+15s" tone="text" disabled={!status.isLoaded} onPress={() => seekBy(15)} />
       </View>
+
+      {props.voice && !status.error ? (
+        <View layout={{ alignItems: "center" }}>
+          <Button
+            label={m(msg("Playback speed")) + " · " + rate + "×"}
+            compact
+            tone="secondary"
+            disabled={!status.isLoaded}
+            onPress={() => {
+              const next = nextVoicePlaybackRate(rate);
+              playerRef.current?.setPlaybackRate(next);
+              setRate(next);
+            }}
+          />
+        </View>
+      ) : null}
 
       {status.error ? (
         <View layout={{ alignItems: "center", gap: 12 }}>

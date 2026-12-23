@@ -8909,6 +8909,7 @@
   "4da9ab93c5161448": "Pausa inspelningen",
   "69ec1271f1d3fabd": "Spela upp inspelningen",
   "ff2669e4562b9ec4": "Uppspelningsposition för inspelningen",
+  "49c5e715b09877f2": ["Uppspelningshastighet: ", ["speed"], "×"],
   "0be6b2546df12f66": "Stoppa",
   "7dbd7e8943e8931f": "Öppnar mikrofonen…",
   "efa31f38b611e912": "Kunde inte spela upp inspelningen. Försök spela in igen.",

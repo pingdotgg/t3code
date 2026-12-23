@@ -11,6 +11,7 @@ import kotlin.math.max
 class HybridAudioPlayer : HybridAudioPlayerSpec() {
   private val mainHandler = Handler(Looper.getMainLooper())
   private var player: MediaPlayer? = null
+  private var playbackRate: Float? = null
   private var isLoaded = false
   private var didJustFinish = false
   private var errorMessage = ""
@@ -65,12 +66,32 @@ class HybridAudioPlayer : HybridAudioPlayerSpec() {
     }
   }
 
+  // Android starts a paused MediaPlayer when given non-zero playback parameters.
+  private fun applyRate(mp: MediaPlayer) {
+    val rate = playbackRate ?: return
+    runCatching {
+      mp.playbackParams = mp.playbackParams.setSpeed(rate).setPitch(1f)
+    }.onFailure {
+      errorMessage = it.message ?: "Unsupported playback speed."
+      emitStatus()
+    }
+  }
+
+  override fun setPlaybackRate(rate: Double) {
+    if (rate !in 0.5..2.0) return
+    mainHandler.post {
+      playbackRate = rate.toFloat()
+      val mp = player ?: return@post
+      if (isLoaded && runCatching { mp.isPlaying }.getOrDefault(false)) applyRate(mp)
+    }
+  }
+
   override fun play() {
     mainHandler.post {
       val mp = player ?: return@post
       if (!isLoaded) return@post
       didJustFinish = false
-      runCatching { mp.start() }
+      runCatching { mp.start() }.onSuccess { applyRate(mp) }
       mainHandler.removeCallbacks(ticker)
       mainHandler.postDelayed(ticker, 250L)
       emitStatus()

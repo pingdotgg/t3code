@@ -1,6 +1,10 @@
 import { LoaderCircleIcon, PauseIcon, PlayIcon, XIcon, TriangleAlertIcon } from "lucide-react";
 import { useGT } from "gt-react";
 import { createContext, useContext, useRef, useState } from "react";
+import {
+  nextVoicePlaybackRate,
+  type VoicePlaybackRate,
+} from "@t3tools/client-runtime/voice-playback";
 import { audioMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -119,6 +123,7 @@ function AudioChip(props: AudioPreviewProps) {
   const ready = readySrc === src;
   const [duration, setDuration] = useState(0);
   const [elapsed, setElapsed] = useState(0);
+  const [rate, setRate] = useState<VoicePlaybackRate>(1);
   const audioRef = useStableCallback((element: HTMLAudioElement | null) => {
     audio.current = element;
     if (element)
@@ -156,6 +161,10 @@ function AudioChip(props: AudioPreviewProps) {
         src={src}
         aria-label={props.name}
         onLoadedMetadata={(event) => {
+          if (props.voice) {
+            event.currentTarget.defaultPlaybackRate = rate;
+            event.currentTarget.playbackRate = rate;
+          }
           setReadySrc(src);
           const value = event.currentTarget.duration;
           setDuration(Number.isFinite(value) ? value : 0);
@@ -193,9 +202,9 @@ function AudioChip(props: AudioPreviewProps) {
         className={cn(
           "inline-flex max-w-full items-center gap-2.5 rounded-full align-middle font-medium select-none",
           bubble
-            ? "w-60 bg-message-action py-2 pr-4 pl-2 text-message-action-foreground"
+            ? "w-72 bg-message-action py-2 pr-2.5 pl-2 text-message-action-foreground"
             : remove
-              ? "mx-1 w-60 bg-info/10 py-1 pr-1.5 pl-1 text-info-foreground"
+              ? "mx-1 w-72 bg-info/10 py-1 pr-1.5 pl-1 text-info-foreground"
               : "w-full min-w-48 max-w-72",
         )}
       >
@@ -276,6 +285,26 @@ function AudioChip(props: AudioPreviewProps) {
           className="shrink-0 cursor-pointer rounded-sm text-xs tabular-nums"
         >
           {props.failed ? gt`Unavailable` : audioTime(Math.max(1, Math.round(total - position)))}
+        </button>
+        <button
+          type="button"
+          aria-label={gt`Playback speed: ${{ speed: String(rate) }}×`}
+          disabled={props.failed}
+          onClick={() => {
+            const next = nextVoicePlaybackRate(rate);
+            const element = audio.current;
+            if (element) {
+              element.defaultPlaybackRate = next;
+              element.playbackRate = next;
+            }
+            setRate(next);
+          }}
+          className={cn(
+            "h-7 w-11 shrink-0 cursor-pointer rounded-full text-xs font-semibold tabular-nums focus-visible:outline-2",
+            bubble ? "bg-black/20 hover:bg-black/30" : "bg-info/15 hover:bg-info/25",
+          )}
+        >
+          {rate}×
         </button>
         {remove && (
           <button

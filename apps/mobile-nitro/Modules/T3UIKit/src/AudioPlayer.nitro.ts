@@ -17,6 +17,8 @@ export interface AudioPlayerStatus {
 export declare class AudioPlayer extends HybridObject {
   public constructor();
   load(url: string): void;
+  /** A positive speed multiplier. Changing it while paused must not start playback. */
+  setPlaybackRate(rate: number): void;
   play(): void;
   pause(): void;
   seek(seconds: number): void;

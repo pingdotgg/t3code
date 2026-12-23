@@ -5,6 +5,7 @@ internal import NitroModules
 
 final class HybridAudioPlayer: HybridAudioPlayerSpec {
   private var player: AVPlayer?
+  private var playbackRate: Float = 1
   private var timeObserver: Any?
   private var statusObservation: NSKeyValueObservation?
   private var rateObservation: NSKeyValueObservation?
@@ -20,6 +21,18 @@ final class HybridAudioPlayer: HybridAudioPlayerSpec {
   func load(url: String) throws {
     DispatchQueue.main.async { [weak self] in
       self?.loadOnMain(url)
+    }
+  }
+
+  func setPlaybackRate(rate: Double) throws {
+    guard rate.isFinite, (0.5...2).contains(rate) else { return }
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.playbackRate = Float(rate)
+      self.player?.defaultRate = self.playbackRate
+      if let player = self.player, player.rate != 0 {
+        player.rate = self.playbackRate
+      }
     }
   }
 
@@ -70,7 +83,9 @@ final class HybridAudioPlayer: HybridAudioPlayerSpec {
     cleanup()
     guard !urlString.isEmpty, let url = URL(string: urlString) else { return }
     let item = AVPlayerItem(url: url)
+    item.audioTimePitchAlgorithm = .timeDomain
     let newPlayer = AVPlayer(playerItem: item)
+    newPlayer.defaultRate = playbackRate
     player = newPlayer
 
     statusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in

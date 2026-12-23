@@ -1,3 +1,7 @@
+import {
+  nextVoicePlaybackRate,
+  type VoicePlaybackRate,
+} from "@t3tools/client-runtime/voice-playback";
 import { RegistryContext, useAtomMount } from "@effect/atom-react";
 import { useIsFocused } from "@react-navigation/native";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
@@ -74,6 +78,8 @@ function timestamp(seconds: number) {
 const VOICE_BLUE = "#087AFF";
 
 function VoiceMessage(props: {
+  readonly rate?: VoicePlaybackRate;
+  readonly onSpeed?: () => void;
   readonly duration: number;
   readonly currentTime?: number;
   readonly progress?: number;
@@ -86,6 +92,7 @@ function VoiceMessage(props: {
 }) {
   const gt = useGT();
   const progress = props.progress ?? 0;
+  const rate = props.rate ?? 1;
   const name = gt`Audio`;
   const toggleLabel = props.playing
     ? gt`Pause audio`
@@ -138,11 +145,25 @@ function VoiceMessage(props: {
         accessibilityValue={{ text: timestamp(props.duration) }}
         onPress={props.onOpen ?? props.onToggle}
         onLongPress={props.onLongPress}
-        className="h-full justify-center pl-2 pr-4 active:opacity-70"
+        className="h-full justify-center px-2 active:opacity-70"
       >
         <Text className="font-t3-medium text-sm tabular-nums text-white" numberOfLines={1}>
           {timestamp(progress > 0 && progress < 1 ? (props.currentTime ?? 0) : props.duration)}
         </Text>
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={gt`Playback speed: ${{ speed: String(rate) }}×`}
+        onPress={props.onSpeed}
+        disabled={!props.onSpeed || props.failed}
+        onLongPress={props.onLongPress}
+        className="h-full justify-center pe-2 active:opacity-70"
+      >
+        <View className="h-7 min-w-11 items-center justify-center rounded-full bg-black/20 px-1">
+          <Text className="font-t3-bold text-xs tabular-nums text-white" numberOfLines={1}>
+            {`\u2066${rate}×\u2069`}
+          </Text>
+        </View>
       </Pressable>
     </View>
   );
@@ -163,6 +184,14 @@ function InlineAudio(
   // An empty source keeps native buffering off until the user explicitly plays.
   const player = usePlaybackAudioPlayer(null);
   const status = useAudioPlayerStatus(player);
+  const [rate, setRate] = useState<VoicePlaybackRate>(1);
+  const requestedRate = useRef<VoicePlaybackRate>(1);
+  const changeRate = () => {
+    const next = nextVoicePlaybackRate(requestedRate.current);
+    requestedRate.current = next;
+    if (status.isLoaded && !status.error) player.setPlaybackRate(next);
+    setRate(next);
+  };
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
   const active = useRef(true);
@@ -281,7 +310,13 @@ function InlineAudio(
         }
         if (!isCurrentRequest() || AppState.currentState !== "active") return;
         await activateAudioSession(token);
-        if (isCurrentRequest() && AppState.currentState === "active") player.play();
+        if (isCurrentRequest() && AppState.currentState === "active") {
+          if (props.voiceDuration != null) {
+            player.shouldCorrectPitch = true;
+            player.setPlaybackRate(requestedRate.current);
+          }
+          player.play();
+        }
       })
       .catch(() => {
         if (isCurrentRequest()) {
@@ -307,6 +342,8 @@ function InlineAudio(
     return (
       <VoiceMessage
         duration={status.duration || props.voiceDuration}
+        rate={rate}
+        onSpeed={changeRate}
         currentTime={status.currentTime}
         progress={progress}
         playing={playing}
