@@ -213,6 +213,11 @@ const encodeV2EventJson = Schema.encodeEffect(OrchestrationV2DomainEventJson);
 const decodeV2StoredEventHeader = Schema.decodeUnknownEffect(
   OrchestrationV2StoredEvent.mapFields(({ event: _event, ...fields }) => fields),
 );
+// Lets ProjectionStore save an event it projects right after the append without encoding it again.
+const encodedEventPayloads = new WeakMap<OrchestrationV2DomainEvent, string>();
+export const readEncodedEventPayloadJson = (event: OrchestrationV2DomainEvent) =>
+  encodedEventPayloads.get(event);
+
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -551,7 +556,10 @@ const makeEventStore = Effect.gen(function* () {
         input.commandId !== undefined
           ? sql`INDEXED BY idx_orch_events_command_id`
           : input.onlyAgentEvents === true
-            ? sql``
+            ? // Without stats SQLite walks every thread's events to find this one's.
+              input.threadId === undefined
+              ? sql``
+              : sql`INDEXED BY idx_orchestration_events_agent_stream_sequence`
             : sql`INDEXED BY idx_orchestration_events_application_high_water`
       }
       WHERE sequence > ${input.afterSequence}
@@ -600,6 +608,8 @@ const makeEventStore = Effect.gen(function* () {
       : yield* encodeV2EventJson(event);
     const hint = promptKey === undefined ? undefined : promptHints.get(promptKey);
     const payloadJson = yield* encodeJson(encoded.payload);
+    // SQL assigns the ordinal later, so this text would be missing it.
+    if (ordinal === undefined) encodedEventPayloads.set(event, payloadJson);
     // Deduplicate repeated progress prompts via anchor rows; pruning keeps anchors that retained rows reference.
     const storedPayload =
       hint !== undefined && subagent !== undefined
