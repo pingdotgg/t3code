@@ -53,8 +53,9 @@ const GENERATED_NAME =
   /(^zz_generated\.|\.generated\.|\.gen\.|\.(g|freezed)\.dart$|\.designer\.cs$|\.g(\.i)?\.cs$|\.pb\.(gw\.)?go$|\.(pb|grpc)\.swift$|\.pb(grpc|enum|json|server)?\.dart$|_pb2(_grpc)?\.pyi?$|_pb\.(js|ts|d\.ts)$|\.pb-c\.[ch]$|\.pb\.(cc|h)$|\.min\.(js|css)$|\.([cm]?js|jsx|d\.[cm]?ts|css)\.map$)/i;
 const GENERATED_DIRS = new Set(["__generated__", "_generated", "generated"]);
 
-const MOCK_NAME =
-  /(\.snap$|\.(approved|verified)\.(cs|csv|html|json|md|sql|txt|xml|ya?ml)$|\.(mocks?|fixtures?|stubs?|fakes?)\.[^.]+$)/i;
+const MOCK_NAME = /(\.snap$|\.(mocks?|fixtures?|stubs?|fakes?)\.[^.]+$)/i;
+// Verify and ApprovalTests snapshots. Case-sensitive: `Order.Approved.cs` is a C# partial class.
+const DOTNET_SNAPSHOT_NAME = /\.(approved|verified)\.(cs|csv|html|json|md|sql|txt|xml|ya?ml)$/;
 // Case-sensitive after the prefix: `MockClock.ts` is a mock, `Mockup.ts` is not.
 const MOCK_PREFIX = /^([Mm]ocks?|[Ff]ixtures?|[Ss]tubs?|[Ff]akes?)([-_.A-Z]|$)/;
 const MOCK_DIRS = new Set([
@@ -130,7 +131,13 @@ export function classifyChangedFile(path: string): ChangedFileKind {
   const inDir = (set: ReadonlySet<string>) => dirs.some((dir) => set.has(dir));
   if (GENERATED_FILES.has(name.toLowerCase()) || GENERATED_NAME.test(name) || inDir(GENERATED_DIRS))
     return "generated";
-  if (MOCK_NAME.test(name) || MOCK_PREFIX.test(name) || inDir(MOCK_DIRS)) return "mocks";
+  if (
+    MOCK_NAME.test(name) ||
+    DOTNET_SNAPSHOT_NAME.test(name) ||
+    MOCK_PREFIX.test(name) ||
+    inDir(MOCK_DIRS)
+  )
+    return "mocks";
   if (
     TEST_NAME.test(name) ||
     CLASS_TEST_NAME.test(name) ||
