@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 
+import { isPrivateNetworkHost } from "./hostClassification.ts";
 import { parseUrl } from "./url.ts";
 
 const PAIRING_TOKEN_PARAM = "token";
@@ -76,14 +77,19 @@ export type RemotePairingTargetError = typeof RemotePairingTargetError.Type;
 const hasSupportedRemoteBackendProtocol = (url: URL): boolean =>
   SUPPORTED_REMOTE_BACKEND_PROTOCOLS.has(url.protocol);
 
-const BARE_IP_LITERAL = /^(?:\[|(?:\d{1,3}\.){3}\d{1,3}(?:[:/?#]|$))/;
+// Bounded on purpose: the address is matched in place so a long pasted value is never scanned.
+const BARE_IP_LITERAL =
+  /^(\[[\da-fA-F:.]{2,45}\]|(?:\d{1,3}\.){3}\d{1,3})(?::(\d{1,5}))?(?:[/?#]|$)/;
 
 /**
- * Prefixes an address typed without a scheme. A server reached by IP address serves plain HTTP
- * (certificates name hosts), so only names default to HTTPS.
+ * Prefixes an address typed without a scheme. A server reached directly on a private network
+ * address serves plain HTTP unless it listens on 443; every other address defaults to HTTPS.
  */
-export const withDefaultRemoteScheme = (schemelessAddress: string): string =>
-  `${BARE_IP_LITERAL.test(schemelessAddress) ? "http" : "https"}://${schemelessAddress}`;
+export const withDefaultRemoteScheme = (schemelessAddress: string): string => {
+  const [, host, port] = BARE_IP_LITERAL.exec(schemelessAddress) ?? [];
+  const plainHttp = host !== undefined && Number(port) !== 443 && isPrivateNetworkHost(host);
+  return `${plainHttp ? "http" : "https"}://${schemelessAddress}`;
+};
 
 const normalizeRemoteBaseUrl = (
   rawValue: string,
