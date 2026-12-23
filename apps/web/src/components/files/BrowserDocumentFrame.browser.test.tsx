@@ -6,6 +6,11 @@ import {
 } from "@t3tools/shared/htmlRender";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  htmlRenderFormKey,
+  htmlRenderFormScript,
+  saveHtmlRenderFormMessage,
+} from "@t3tools/client-runtime/html-render-forms";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
@@ -495,6 +500,59 @@ describe("HtmlRenderFrame", () => {
         notes.filter((entry) => entry.source === shown).map((entry) => entry.note),
         "the reopened render lost the typed note",
       ).toContain("My answer");
+    });
+  });
+});
+
+describe("native form script", () => {
+  // Both mobile clients inject this into a WebView, which is destroyed with its row.
+  it("puts back what the reader entered when the page loads again", async () => {
+    const key = htmlRenderFormKey("local", "render-native-form");
+    const load = async () => {
+      const frame = document.createElement("iframe");
+      frame.title = "Native form";
+      frame.setAttribute("sandbox", "allow-scripts");
+      frame.srcdoc = `<!doctype html><body><label>Secret <input name="secret" type="password"></label>
+        <label>Note <textarea name="note"></textarea></label><input name="urgent" type="checkbox">
+        <select name="priority"><option>Normal</option><option>High</option></select>
+        <script>
+          window.ReactNativeWebView = { postMessage: (data) => parent.postMessage({ native: data }, "*") };
+          addEventListener("message", (event) => {
+            if (event.data !== "read-form") return;
+            const [secret, note, urgent, priority] = document.querySelectorAll("input,select,textarea");
+            parent.postMessage({ form: [secret.value, note.value, urgent.checked, priority.value] }, "*");
+          });
+          ${htmlRenderFormScript(key)}
+        </script></body>`;
+      const loaded = new Promise((resolve) => frame.addEventListener("load", resolve));
+      document.body.append(frame);
+      await loaded;
+      return frame;
+    };
+    let shown: unknown;
+    const onMessage = (event: MessageEvent) => {
+      if (typeof event.data?.native === "string") {
+        saveHtmlRenderFormMessage(key, JSON.parse(event.data.native));
+      } else if (Array.isArray(event.data?.form)) shown = event.data.form;
+    };
+    window.addEventListener("message", onMessage);
+    using _listener = { [Symbol.dispose]: () => window.removeEventListener("message", onMessage) };
+
+    const first = await load();
+    const fields = page.frameLocator(page.getByTitle("Native form"));
+    await fields.getByLabelText("Note").fill("My answer");
+    await fields.getByRole("checkbox").click();
+    await fields.getByRole("combobox").selectOptions("High");
+    await fields.getByLabelText("Secret").fill("hunter2");
+    await vi.waitFor(() => expect(htmlRenderFormScript(key)).toContain('"High"'));
+    expect(htmlRenderFormScript(key)).not.toContain("hunter2");
+    first.remove();
+
+    const second = await load();
+    using _frame = { [Symbol.dispose]: () => second.remove() };
+    await vi.waitFor(() => {
+      second.contentWindow?.postMessage("read-form", "*");
+      expect(shown).toEqual(["", "My answer", true, "High"]);
     });
   });
 });

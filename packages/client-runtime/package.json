@@ -32,6 +32,7 @@
     "./composer-model-mentions": "./src/composerModelMentions.ts",
     "./contract-labels": "./src/contractLabels.ts",
     "./mcp-server-form": "./src/mcpServerForm.ts",
+    "./html-render-forms": "./src/htmlRenderForms.ts",
     "./typed-text": "./src/typedText.ts",
     "./tools-settings": "./src/toolsSettings.ts",
     "./workflows": "./src/workflows.ts",

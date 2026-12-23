@@ -1,3 +1,8 @@
+import {
+  htmlRenderFormKey,
+  htmlRenderFormScript,
+  saveHtmlRenderFormMessage,
+} from "@t3tools/client-runtime/html-render-forms";
 import type { AssetResource, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
   htmlRenderFileName,
@@ -38,13 +43,15 @@ type Overflow = { readonly x: boolean; readonly y: boolean };
 
 const NO_OVERFLOW: Overflow = { x: false, y: false };
 
-function readOverflowMessage(data: string): Overflow | null {
-  let message: unknown;
+function parseMessage(data: string): unknown {
   try {
-    message = JSON.parse(data);
+    return JSON.parse(data);
   } catch {
     return null;
   }
+}
+
+function readOverflowMessage(message: unknown): Overflow | null {
   return typeof message === "object" &&
     message !== null &&
     "type" in message &&
@@ -74,9 +81,14 @@ function htmlRenderResource(attachmentId: string, title: string) {
 function HtmlRenderFrame(props: {
   readonly uri: string;
   readonly nested: boolean;
+  /** Names an inline page, so what the reader typed is put back when its row mounts again. */
+  readonly formKey?: string;
   readonly onLoad: () => void;
   readonly onLoadError?: () => void;
 }) {
+  const { formKey } = props;
+  const readFormScript = () => (formKey === undefined ? "" : htmlRenderFormScript(formKey));
+  const [formScript, setFormScript] = useState(readFormScript);
   const theme = useHtmlRenderTheme();
   const [initialTheme] = useState(theme);
   const [generation, setGeneration] = useState(0);
@@ -99,6 +111,7 @@ function HtmlRenderFrame(props: {
     shownTheme.current = null;
     setLoaded(false);
     setOverflow(NO_OVERFLOW);
+    setFormScript(readFormScript());
     setGeneration((value) => value + 1);
   };
   return (
@@ -117,7 +130,7 @@ function HtmlRenderFrame(props: {
         opensLinksExternally
         nested={props.nested}
         scrollEnabled={!props.nested || overflow.x || overflow.y}
-        {...(props.nested ? { injectedScript: OVERFLOW_SCRIPT } : {})}
+        {...(props.nested ? { injectedScript: OVERFLOW_SCRIPT + formScript } : {})}
         onAttach={(send) => {
           post.current = send;
           return () => {
@@ -133,7 +146,10 @@ function HtmlRenderFrame(props: {
         onLoadError={() => props.onLoadError?.()}
         onTerminate={restart}
         onMessage={(data) => {
-          const next = props.nested ? readOverflowMessage(data) : null;
+          if (!props.nested) return;
+          const message = parseMessage(data);
+          if (formKey !== undefined && saveHtmlRenderFormMessage(formKey, message)) return;
+          const next = readOverflowMessage(message);
           if (next !== null) setOverflow(next);
         }}
       />
@@ -285,6 +301,7 @@ export function TimelineHtmlRender(props: {
             key={page.key}
             uri={page.uri}
             nested
+            formKey={htmlRenderFormKey(props.environmentId, attachmentId)}
             onLoad={page.handleLoad}
             onLoadError={page.handleLoadError}
           />

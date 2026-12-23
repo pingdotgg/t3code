@@ -1,5 +1,10 @@
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useNavigation } from "@react-navigation/native";
+import {
+  htmlRenderFormKey,
+  htmlRenderFormScript,
+  saveHtmlRenderFormMessage,
+} from "@t3tools/client-runtime/html-render-forms";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
   HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
@@ -99,9 +104,14 @@ export function HtmlRenderWebView(props: {
   readonly uri: string;
   readonly title: string;
   readonly nested: boolean;
+  /** Names an inline page, so what the reader typed is put back when its row mounts again. */
+  readonly formKey?: string;
   readonly onLoad?: () => void;
   readonly onLoadError?: () => void;
 }) {
+  const { formKey } = props;
+  const readFormScript = () => (formKey === undefined ? "" : htmlRenderFormScript(formKey));
+  const [formScript, setFormScript] = useState(readFormScript);
   const theme = useHtmlRenderTheme();
   const openLink = useOpenPullRequest();
   const [initialTheme] = useState(theme);
@@ -128,6 +138,7 @@ export function HtmlRenderWebView(props: {
     shownTheme.current = null;
     setLoaded(false);
     setOverflow(NO_OVERFLOW);
+    setFormScript(readFormScript());
     setGeneration((value) => value + 1);
   };
   const cutLoad = useCutWebViewLoad(() => props.onLoadError?.());
@@ -183,12 +194,11 @@ export function HtmlRenderWebView(props: {
         onContentProcessDidTerminate={restart}
         onRenderProcessGone={restart}
         injectedJavaScript={
-          props.nested
-            ? OVERFLOW_SCRIPT + HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
-            : HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
+          (props.nested ? OVERFLOW_SCRIPT : "") + formScript + HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
         }
         onMessage={(event: WebViewMessageEvent) => {
           const message = parseMessage(event.nativeEvent.data);
+          if (formKey !== undefined && saveHtmlRenderFormMessage(formKey, message)) return;
           const image = imagePreviewSource(message);
           if (image !== null) {
             setPreview(image);
@@ -300,6 +310,7 @@ export function ThreadHtmlRender(props: {
             uri={uri}
             title={title}
             nested
+            formKey={htmlRenderFormKey(props.environmentId, attachmentId)}
             onLoadError={handleLoadError}
           />
         ) : failed || asset._tag === "Failure" ? (

@@ -17,11 +17,15 @@ import {
   FILE_PREVIEW_SCROLL_METHOD,
   FILE_PREVIEW_RESTORE_SCROLL_METHOD,
   FILE_PREVIEW_SCROLL_RESTORED_METHOD,
+  FORM_STATE_GLOBAL,
+  FORM_STATE_MAX_VALUE_LENGTH,
+  FORM_STATE_MESSAGE_TYPE,
 } from "./htmlRender/protocol.ts";
 import {
   base as baseCss,
   bootstrap,
   escape,
+  nativeFormState,
   nativeOpenImage,
   filePreviewScroll,
 } from "./htmlRender/assets.generated.ts";
@@ -506,6 +510,60 @@ function rootRule(theme: HtmlRenderTheme): string {
  * Inject this there and read its messages with `readHtmlRenderImageRequest`.
  */
 export const HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT = `${nativeOpenImage}true;`;
+
+/** A field's place among the page's fields, its tag, type and name, and what the reader entered. */
+export type HtmlRenderFormField = readonly [
+  index: number,
+  signature: string,
+  value: string | boolean | ReadonlyArray<string>,
+];
+
+const FORM_STATE_MAX_FIELDS = 200;
+
+/** The characters a saved field holds, for the host's cap on what it keeps. */
+export function htmlRenderFormFieldSize([, signature, value]: HtmlRenderFormField): number {
+  if (typeof value === "boolean") return signature.length + 1;
+  if (typeof value === "string") return signature.length + value.length;
+  return value.reduce((sum, item) => sum + item.length + 1, signature.length);
+}
+
+/**
+ * For a native WebView, which is destroyed with its row: inject this and keep the fields that
+ * `readHtmlRenderFormFields` reads from its messages. `saved` is put back into the page.
+ */
+export function htmlRenderNativeFormScript(saved: ReadonlyArray<HtmlRenderFormField>): string {
+  return `window.${FORM_STATE_GLOBAL}=${JSON.stringify(saved)};${nativeFormState}true;`;
+}
+
+/** The fields a page says the reader changed. Any page script can send these. */
+export function readHtmlRenderFormFields(
+  data: unknown,
+): ReadonlyArray<HtmlRenderFormField> | undefined {
+  if (typeof data !== "object" || data === null) return undefined;
+  const { type, fields } = data as Record<string, unknown>;
+  if (type !== FORM_STATE_MESSAGE_TYPE || !Array.isArray(fields)) return undefined;
+  const read: HtmlRenderFormField[] = [];
+  for (const field of fields.slice(0, FORM_STATE_MAX_FIELDS) as ReadonlyArray<unknown>) {
+    if (!Array.isArray(field)) continue;
+    const [index, signature, value] = field as ReadonlyArray<unknown>;
+    if (
+      typeof index !== "number" ||
+      !Number.isInteger(index) ||
+      index < 0 ||
+      typeof signature !== "string" ||
+      signature.length > 500
+    ) {
+      continue;
+    }
+    if (typeof value === "boolean") read.push([index, signature, value]);
+    else if (typeof value === "string") {
+      if (value.length <= FORM_STATE_MAX_VALUE_LENGTH) read.push([index, signature, value]);
+    } else if (Array.isArray(value) && value.every((item) => typeof item === "string")) {
+      read.push([index, signature, value as ReadonlyArray<string>]);
+    }
+  }
+  return read;
+}
 
 // The tag patterns below stop at the next `<` outside a quoted value, so matching stays linear in
 // the length of the document.

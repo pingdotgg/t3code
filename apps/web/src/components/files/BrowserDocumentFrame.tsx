@@ -41,6 +41,7 @@ import {
 } from "react";
 import { isElectron } from "~/env";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
+import { keepHtmlRenderFrame, takeKeptHtmlRenderFrame } from "./keptHtmlRenderFrames";
 import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
 import type { PdfViewState } from "./PdfViewer";
 
@@ -359,7 +360,8 @@ function FileDocument(props: {
 export function HtmlRenderDocument(props: {
   readonly src: string;
   readonly title: string;
-  readonly frameRef?: React.RefObject<HTMLIFrameElement | null>;
+  /** Called with the page's frame once it is in the document, and with null when it leaves. */
+  readonly onFrame?: (frame: HTMLIFrameElement | null) => void;
   readonly className?: string;
   readonly threadRef?: ScopedThreadRef | undefined;
   readonly onContentHeight?: (
@@ -373,15 +375,17 @@ export function HtmlRenderDocument(props: {
   readonly containScroll?: boolean | undefined;
   /** Reports fullscreen changes so virtualized rows can stay mounted. */
   readonly onFullscreenChange?: ((fullscreen: boolean) => void) | undefined;
+  /** Names the page, so one the reader used is shown again as they left it after a remount. */
+  readonly keepAliveKey?: string | undefined;
 }) {
   const theme = useHtmlRenderTheme();
-  const internalFrameRef = useRef<HTMLIFrameElement>(null);
-  const frameRef = props.frameRef ?? internalFrameRef;
+  const slotRef = useRef<HTMLDivElement>(null);
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  const publishFrame = useEffectEvent((frame: HTMLIFrameElement | null) => props.onFrame?.(frame));
   const [src] = useState(
     () =>
       `${props.src.split("#", 1)[0]}${htmlRenderThemeFragment(theme)}${props.containScroll ? HTML_RENDER_CONTAIN_SCROLL_FRAGMENT : ""}`,
   );
-  const [loaded, setLoaded] = useState(false);
   const progress = useRef({ hasHeight: false, hasLoaded: false });
   const report = (step: "hasHeight" | "hasLoaded") => {
     if (progress.current[step]) return;
@@ -391,7 +395,11 @@ export function HtmlRenderDocument(props: {
   const [expandedImage, setExpandedImage] = useState<ExpandedImagePreview | null>(null);
   const [followHeight] = useState(htmlRenderHeightFollower);
   const postTheme = () => {
-    frameRef.current?.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
+    const frame = frameRef.current;
+    if (!frame) return;
+    // Match the blank document's scheme to avoid dark-mode white flashes, then follow the app after load.
+    if (progress.current.hasLoaded) frame.style.colorScheme = theme.appearance;
+    frame.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts the current theme to the sandboxed iframe's window
   useEffect(postTheme, [theme]);
@@ -435,6 +443,69 @@ export function HtmlRenderDocument(props: {
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts allowed and blocked shortcuts to the sandboxed iframe's window
   useEffect(postShortcuts, [blocked, shortcuts]);
+  const onFrameLoad = useEffectEvent((frame: HTMLIFrameElement) => {
+    report("hasLoaded");
+    // A navigation can leave the frame element focused while keys still go to the old document.
+    if (props.onUnhandledEscape !== undefined && frame.ownerDocument.activeElement === frame) {
+      frame.contentWindow?.focus();
+    }
+    // Covers a theme change that landed while the page was loading.
+    postTheme();
+    postShortcuts();
+  });
+  const { keepAliveKey, title } = props;
+  const className = cn("border-0 scheme-light", props.className);
+  const loadEagerly = useEffectEvent(() => props.onUnhandledEscape !== undefined);
+  // React removes what it renders, so the frame is made by hand: one the reader used can then leave
+  // its row without reloading (see keptHtmlRenderFrames).
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- puts the page's frame, new or kept from an earlier mount, into its slot before the message listener attaches
+  useLayoutEffect(() => {
+    const slot = slotRef.current;
+    if (slot === null) return;
+    const keptFrame =
+      keepAliveKey === undefined ? null : takeKeptHtmlRenderFrame(keepAliveKey, slot);
+    // oxlint-disable-next-line react/iframe-missing-sandbox -- sandboxed below, before it gets a page
+    const frame = keptFrame ?? slot.ownerDocument.createElement("iframe");
+    if (keptFrame === null) {
+      // Never allow-same-origin: the opaque origin keeps the page out of the app's session.
+      frame.setAttribute("sandbox", "allow-scripts allow-forms");
+      frame.src = src;
+      // Lets a page's video or image viewer take the screen.
+      frame.allow = "fullscreen";
+      frame.loading = loadEagerly() ? "eager" : "lazy";
+      slot.append(frame);
+    } else {
+      progress.current.hasLoaded = true;
+    }
+    frameRef.current = frame;
+    publishFrame(frame);
+    const view = frame.ownerDocument.defaultView ?? window;
+    // The window loses focus to a frame the reader clicks or tabs into.
+    let used = keptFrame !== null;
+    const onBlur = () => {
+      if (frame.ownerDocument.activeElement === frame) used = true;
+    };
+    const onLoad = () => onFrameLoad(frame);
+    view.addEventListener("blur", onBlur);
+    frame.addEventListener("load", onLoad);
+    return () => {
+      view.removeEventListener("blur", onBlur);
+      frame.removeEventListener("load", onLoad);
+      frameRef.current = null;
+      publishFrame(null);
+      onBlur();
+      if (keepAliveKey === undefined || !used || !keepHtmlRenderFrame(keepAliveKey, frame)) {
+        frame.remove();
+      }
+    };
+  }, [keepAliveKey, src]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the frame is not rendered by React, so its attributes are set here
+  useLayoutEffect(() => {
+    const frame = frameRef.current;
+    if (frame === null) return;
+    frame.title = title;
+    frame.className = className;
+  }, [className, title]);
   // Pages can forge key/code pairs; reject pairs matching other bindings and require named keys to match the
   // shortcut.
   const isShortcut = useEffectEvent(
@@ -532,37 +603,10 @@ export function HtmlRenderDocument(props: {
     const view = frame.ownerDocument.defaultView ?? window;
     view.addEventListener("message", onMessage);
     return () => view.removeEventListener("message", onMessage);
-  }, [frameRef]);
+  }, []);
   return (
     <>
-      <iframe
-        ref={frameRef}
-        src={src}
-        title={props.title}
-        // Never allow-same-origin: the opaque origin keeps the page out of the app's session.
-        sandbox="allow-scripts allow-forms"
-        // Lets a page's video or image viewer take the screen.
-        allow="fullscreen"
-        loading={props.onUnhandledEscape === undefined ? "lazy" : "eager"}
-        onLoad={(event) => {
-          setLoaded(true);
-          report("hasLoaded");
-          const frame = event.currentTarget;
-          // A navigation can leave the frame element focused while keys still go to the old document.
-          if (
-            props.onUnhandledEscape !== undefined &&
-            frame.ownerDocument.activeElement === frame
-          ) {
-            frame.contentWindow?.focus();
-          }
-          // Covers a theme change that landed while the page was loading.
-          postTheme();
-          postShortcuts();
-        }}
-        // Match the blank document's scheme to avoid dark-mode white flashes, then follow the app after load.
-        className={cn("border-0 scheme-light", props.className)}
-        style={loaded ? { colorScheme: theme.appearance } : undefined}
-      />
+      <div ref={slotRef} className="contents" />
       {expandedImage !== null ? (
         <ExpandedImageDialog preview={expandedImage} onClose={() => setExpandedImage(null)} />
       ) : null}
