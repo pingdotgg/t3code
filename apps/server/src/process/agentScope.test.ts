@@ -500,10 +500,7 @@ describe("AgentScope service", () => {
         // The slice the agent itself would have used, which can fail on its own.
         const check = calls.findLast(([, verb]) => verb === "--scope")!;
         expect(sliceOf({ args: check })).toBe(ownedAgentSlice(stateDir));
-        expect(logged).toContainEqual([
-          expect.any(String),
-          { name: "t", threadId: "a", ...logs },
-        ]);
+        expect(logged).toContainEqual([expect.any(String), { name: "t", threadId: "a", ...logs }]);
         // Nothing may still answer for the thread's earlier, scoped agent.
         expect(yield* scope.oomKilled("a")).toBe(false);
         expect(yield* scope.kill("a")).toBe(false);
