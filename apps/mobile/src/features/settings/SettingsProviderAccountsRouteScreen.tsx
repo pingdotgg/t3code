@@ -218,8 +218,15 @@ export function ProviderAccount({
     !signedIn &&
     !auth.error &&
     state?.methods === undefined;
-  const installing = isInstallRunning(install.data);
   const operationId = install.data?.operationId;
+  // The agent's status trails its finished install, so the row waits for the next check.
+  const [checkedBefore, setCheckedBefore] = useState<string | null>(null);
+  if (isInstallRunning(install.data) && provider.checkedAt !== checkedBefore) {
+    setCheckedBefore(provider.checkedAt);
+  }
+  const installing =
+    isInstallRunning(install.data) ||
+    (install.data?.phase === "succeeded" && provider.checkedAt === checkedBefore);
   const needsExternalSetup =
     provider.installed &&
     !active &&

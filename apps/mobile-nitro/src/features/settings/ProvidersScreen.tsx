@@ -205,8 +205,15 @@ export function ProviderAccount(props: {
     ),
     () => null,
   );
-  const installing = isInstallRunning(install);
   const operationId = install?.operationId;
+  // The agent's status trails its finished install, so the row waits for the next check.
+  const [checkedBefore, setCheckedBefore] = useState<string | null>(null);
+  if (isInstallRunning(install) && provider.checkedAt !== checkedBefore) {
+    setCheckedBefore(provider.checkedAt);
+  }
+  const installing =
+    isInstallRunning(install) ||
+    (install?.phase === "succeeded" && provider.checkedAt === checkedBefore);
   const authError =
     authResult._tag === "Failure" ? m(msg("Could not read the sign-in state.")) : null;
   const [pending, setPending] = useState(false);

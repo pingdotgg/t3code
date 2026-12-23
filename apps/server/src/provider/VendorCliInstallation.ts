@@ -64,10 +64,7 @@ export interface VendorCliInstallInput {
   /** Finds a usable CLI, or fails. It runs before the script too, so a usable CLI is never reinstalled. */
   readonly verify?: Effect.Effect<VendorCliExecutable, VendorCliInstallationError>;
   readonly fallback?: VendorCliFallback;
-  /**
-   * Runs before the install reads as finished, so no client sees a finished install of a missing
-   * agent. The CLI works by then: a crash or a cancel in here still ends as succeeded.
-   */
+  /** Reports the new CLI. The install reads as finished only once this ends, fails, or times out. */
   readonly onInstalled?: Effect.Effect<void>;
 }
 
@@ -94,6 +91,7 @@ const DISPLAY_NAMES: Record<VendorCliInstallDriver, string> = {
 };
 const SCRIPT_TIMEOUT = "15 minutes";
 const VERSION_TIMEOUT = "30 seconds";
+const REPORT_TIMEOUT = "1 minute";
 const VERSION_PATTERN = /\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/u;
 
 const isTerminal = (state: ProviderInstallState) =>
@@ -308,7 +306,9 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
         const operationId = yield* random.uuidV4();
         const update = (patch: Partial<ProviderInstallState>) =>
           SubscriptionRef.update(state, (value) =>
-            value.operationId === operationId ? { ...value, ...patch } : value,
+            value.operationId === operationId && !isTerminal(value)
+              ? { ...value, ...patch }
+              : value,
           );
         // The fallback state this operation's result covers; any later change to it makes the
         // result stale. Read before each terminal state is published, so no change is missed.
@@ -317,10 +317,13 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
           if (input.fallback) fallbackSeen = yield* input.fallback.state;
           yield* update(patch);
         });
-        // Publishes the success. Set once the CLI works; from then on nothing changes the outcome.
-        let publish: Effect.Effect<void> | undefined;
-        const succeed = (executable: VendorCliExecutable) => {
-          publish = settle({
+        const onInstalled = (input.onInstalled ?? Effect.void).pipe(
+          Effect.timeout(REPORT_TIMEOUT),
+          Effect.ignoreCause({ log: true }),
+        );
+        const succeed = Effect.fnUntraced(function* (executable: VendorCliExecutable) {
+          yield* onInstalled;
+          yield* settle({
             phase: "succeeded",
             source: "local",
             executablePath: executable.executablePath,
@@ -328,7 +331,7 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
             version: executable.version,
             message: null,
           });
-        };
+        }, Effect.uninterruptible);
         const next: ProviderInstallState = {
           ...idle(driver),
           operationId,
@@ -366,19 +369,21 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
               const fallbackId = started.operationId;
               yield* mirror(started);
               if (fallbackId === null || isTerminal(started)) return;
-              yield* restore(
+              const watched = yield* restore(
                 fallback.changes.pipe(
                   Stream.filter((value) => value.operationId === fallbackId),
-                  Stream.takeUntil(isTerminal),
-                  Stream.runForEach((value) =>
-                    value.phase === "succeeded"
-                      ? Effect.sync(() => {
-                          publish = Effect.suspend(() => mirror(value));
-                        })
-                      : mirror(value),
-                  ),
+                  Stream.takeWhile((value) => !isTerminal(value)),
+                  Stream.runForEach(mirror),
                 ),
-              ).pipe(Effect.onInterrupt(() => fallback.cancel(fallbackId).pipe(Effect.ignore)));
+              ).pipe(
+                Effect.onInterrupt(() => fallback.cancel(fallbackId).pipe(Effect.ignore)),
+                Effect.exit,
+              );
+              // A cancel can arrive just after the fallback finished; its runtime is installed then.
+              const ended = yield* fallback.state;
+              if (ended.phase === "succeeded") yield* onInstalled;
+              yield* mirror(ended);
+              yield* watched;
             }),
           );
         });
@@ -400,7 +405,7 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
 
         const run = Effect.gen(function* () {
           const existing = yield* verify.pipe(Effect.option);
-          if (Option.isSome(existing)) return succeed(existing.value);
+          if (Option.isSome(existing)) return yield* succeed(existing.value);
           yield* update({ phase: "downloading", message: `Running the ${name} installer.` });
           const script = yield* runScript(driver, input.env).pipe(Effect.result);
           // OpenCode's Windows install is the only one that runs npm.
@@ -429,8 +434,13 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
             // Lookups remember a missing command for a while; the CLI exists now.
             (yield* CommandResolutionCache).clear();
             yield* update({ phase: "verifying", message: `Checking the new ${name} CLI.` });
-            const installed = yield* verify.pipe(Effect.result);
-            if (installed._tag === "Success") return succeed(installed.success);
+            // The script is done, so a cancel from here on only counts when its CLI does not work.
+            const installed = yield* verify.pipe(
+              Effect.tap(succeed),
+              Effect.uninterruptible,
+              Effect.result,
+            );
+            if (installed._tag === "Success") return;
             if (!input.fallback) return yield* installed.failure;
           } else if (!input.fallback) {
             return yield* scriptFailure;
@@ -444,19 +454,9 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
           yield* runFallback(input.fallback);
         });
 
-        // Uninterruptible outside `run`, so a working CLI and the bookkeeping always finish.
+        // Uninterruptible outside `run`, so the bookkeeping always finishes.
         const fiber = yield* Effect.forkIn(
           Effect.interruptible(run).pipe(
-            Effect.andThen(
-              Effect.suspend(() =>
-                publish
-                  ? Effect.interruptible(input.onInstalled ?? Effect.void).pipe(
-                      Effect.ignoreCause({ log: true }),
-                      Effect.andThen(publish),
-                    )
-                  : Effect.void,
-              ),
-            ),
             Effect.onError((cause) =>
               settle(
                 Cause.hasInterruptsOnly(cause)

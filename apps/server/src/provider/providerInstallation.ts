@@ -13,7 +13,6 @@ import type { VendorCliInstallDriver } from "@t3tools/shared/vendorCliInstall";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
@@ -129,7 +128,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
     start: vendorInstallation.start({
       driver,
       env,
-      onInstalled: reportInstalled(ProviderDriverKind.make(driver)),
+      onInstalled: refreshDriverInstances(ProviderDriverKind.make(driver)),
     }),
     cancel: (operationId) => vendorInstallation.cancel(driver, operationId),
     changes: vendorInstallation.changes(driver),
@@ -168,7 +167,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
         ),
       ),
       fallback: antigravityInstallation,
-      onInstalled: reportInstalled(ANTIGRAVITY),
+      onInstalled: refreshDriverInstances(ANTIGRAVITY),
     });
     return {
       ...managed,
@@ -330,35 +329,12 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
     },
   );
 
-  // The check runs in the service's scope, so cancelling the install does not stop it. Provider
-  // changes reach clients 200 ms late (PROVIDER_STATUS_DEBOUNCE_MS in ws.ts), and the wait lets
-  // the new status arrive before the finished install does.
-  const reportInstalled = (driver: ProviderDriverKind) =>
-    refreshDriverInstances(driver).pipe(
-      Effect.ignore({ log: true }),
-      Effect.forkIn(scope),
-      Effect.flatMap(Fiber.join),
-      Effect.andThen(Effect.sleep("500 millis")),
-    );
-
-  const succeededOnce = (changes: Stream.Stream<ProviderInstallState>) =>
-    changes.pipe(
-      Stream.filter((state) => state.operationId !== null && state.phase === "succeeded"),
-      Stream.changesWith((previous, next) => previous.operationId === next.operationId),
-    );
-
   // Watched for the server's lifetime: the provider update flow starts installs too, and one
-  // can finish while every client is disconnected. An operation is checked once.
-  yield* antigravityInstallation.changes.pipe(
-    succeededOnce,
-    Stream.runForEach(() => checkManagedRuntimeInstances().pipe(Effect.ignore({ log: true }))),
-    Effect.forkIn(scope),
-  );
-  // Model lists can take 90 seconds when Google is unreachable, so a script install does not wait
-  // for them. A managed fallback is already covered by the watch above.
-  yield* vendorInstallation.changes("antigravity").pipe(
-    succeededOnce,
-    Stream.filter((state) => state.source === "local"),
+  // can finish while every client is disconnected. An operation is checked once. Model lists
+  // can take 90 seconds, so this runs after the install reads as finished.
+  yield* antigravityRoute({}).changes.pipe(
+    Stream.filter((state) => state.operationId !== null && state.phase === "succeeded"),
+    Stream.changesWith((previous, next) => previous.operationId === next.operationId),
     Stream.runForEach(() => checkManagedRuntimeInstances().pipe(Effect.ignore({ log: true }))),
     Effect.forkIn(scope),
   );
