@@ -1,13 +1,19 @@
+import AVFoundation
 import AVKit
+import CoreMedia
 import UIKit
 
 final class T3NativeVideoPresentation: NSObject, AVPlayerViewControllerDelegate,
   UIAdaptivePresentationControllerDelegate {
   let identifier: String
   private let controller = AVPlayerViewController()
+  private let onPlaybackChange: (Bool) -> Void
   private let completion: (Error?) -> Void
-  private var itemObservation: NSKeyValueObservation?
-  private var playbackObservation: NSKeyValueObservation?
+  private let spinner = UIActivityIndicatorView(style: .large)
+  private var observations: [NSKeyValueObservation] = []
+  private var bufferObservation: NSKeyValueObservation?
+  private var didStartInitialPlayback = false
+  private var didNudgeInitialPlayback = false
   private var backgroundObserver: NSObjectProtocol?
   private var playbackError: Error?
   private var presented = false
@@ -31,6 +37,7 @@ final class T3NativeVideoPresentation: NSObject, AVPlayerViewControllerDelegate,
   init(identifier: String, url: URL, title: String,
        onPlaybackChange: @escaping (Bool) -> Void, completion: @escaping (Error?) -> Void) {
     self.identifier = identifier
+    self.onPlaybackChange = onPlaybackChange
     self.completion = completion
     super.init()
 
@@ -39,32 +46,112 @@ final class T3NativeVideoPresentation: NSObject, AVPlayerViewControllerDelegate,
     metadata.identifier = .commonIdentifierTitle
     metadata.value = title as NSString
     item.externalMetadata = [metadata]
-    controller.player = AVPlayer(playerItem: item)
-    playbackObservation = controller.player?.observe(\.timeControlStatus, options: [.new]) { player, _ in
-      // Waiting keeps the playback request alive through buffering and seeks.
-      if player.timeControlStatus != .waitingToPlayAtSpecifiedRate {
-        onPlaybackChange(player.timeControlStatus == .playing)
-      }
-    }
+    let player = AVPlayer(playerItem: item)
+    controller.player = player
     controller.delegate = self
     controller.overrideUserInterfaceStyle = .dark
     controller.allowsPictureInPicturePlayback = false
 
-    itemObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
-      guard item.status == .failed else { return }
-      DispatchQueue.main.async {
-        guard let self else { return }
-        self.playbackError = item.error ?? NSError(
-          domain: "T3NativeVideo",
-          code: 1,
-          userInfo: [NSLocalizedDescriptionKey: "This video couldn't be played on this device."]
-        )
-        self.dismiss()
+    controller.loadViewIfNeeded()
+    if let overlay = controller.contentOverlayView {
+      spinner.color = .white
+      spinner.isUserInteractionEnabled = false
+      spinner.hidesWhenStopped = true
+      spinner.translatesAutoresizingMaskIntoConstraints = false
+      overlay.addSubview(spinner)
+      NSLayoutConstraint.activate([
+        spinner.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
+        spinner.centerYAnchor.constraint(equalTo: overlay.centerYAnchor),
+      ])
+    }
+
+    observations = [
+      item.observe(\.status, options: [.initial, .new]) { [weak self] _, _ in
+        DispatchQueue.main.async { [weak self] in self?.updateStartup() }
+      },
+      player.observe(\.reasonForWaitingToPlay) { [weak self] _, _ in
+        DispatchQueue.main.async { [weak self] in self?.updateStartup() }
+      },
+      player.observe(\.timeControlStatus, options: [.old, .new]) { [weak self] _, change in
+        guard let status = change.newValue, status != change.oldValue else { return }
+        DispatchQueue.main.async { [weak self] in
+          guard let self, !self.finished else { return }
+          if status == .paused, self.controller.player?.currentItem?.status == .failed {
+            self.updateStartup()
+            return
+          }
+          // Waiting keeps the playback request alive through buffering and seeks.
+          if status != .waitingToPlayAtSpecifiedRate {
+            self.didStartInitialPlayback = true
+            self.onPlaybackChange(status == .playing)
+          }
+          self.updateStartup()
+        }
       }
+    ]
+    bufferObservation = item.observe(\.loadedTimeRanges) { [weak self] _, _ in
+      DispatchQueue.main.async { [weak self] in self?.updateStartup() }
     }
     backgroundObserver = NotificationCenter.default.addObserver(
       forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
-    ) { [weak self] _ in self?.controller.player?.pause() }
+    ) { [weak self] _ in
+      MainActor.assumeIsolated {
+        self?.didStartInitialPlayback = true
+        self?.controller.player?.pause()
+        self?.updateStartup()
+      }
+    }
+  }
+
+  private func updateStartup() {
+    guard !finished, !dismissRequested, let player = controller.player,
+      let item = player.currentItem else { return }
+    if item.status == .failed {
+      spinner.stopAnimating()
+      playbackError = item.error ?? NSError(
+        domain: "T3NativeVideo",
+        code: 1,
+        userInfo: [NSLocalizedDescriptionKey: "This video couldn't be played on this device."]
+      )
+      dismiss()
+      return
+    }
+    if player.timeControlStatus == .playing { didStartInitialPlayback = true }
+    // AVKit can display a black first frame long before playback starts.
+    let isBuffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+      || (item.status == .unknown && !didStartInitialPlayback)
+    if isBuffering {
+      spinner.startAnimating()
+    } else {
+      spinner.stopAnimating()
+    }
+    if didStartInitialPlayback || didNudgeInitialPlayback {
+      bufferObservation?.invalidate()
+      bufferObservation = nil
+      return
+    }
+    guard UIApplication.shared.applicationState == .active, item.status == .readyToPlay,
+      player.timeControlStatus == .waitingToPlayAtSpecifiedRate,
+      player.reasonForWaitingToPlay == .toMinimizeStalls else { return }
+
+    let duration = item.duration.seconds
+    let required = duration.isFinite && duration > 0 ? min(1.0, duration) : 1.0
+    guard contiguousBufferedSeconds(for: item) >= required else { return }
+    didNudgeInitialPlayback = true
+    player.playImmediately(atRate: 1.0)
+  }
+
+  private func contiguousBufferedSeconds(for item: AVPlayerItem) -> Double {
+    let start = item.currentTime().seconds
+    guard start.isFinite else { return 0 }
+    var end = start
+    for value in item.loadedTimeRanges {
+      let range = value.timeRangeValue
+      // Allow small presentation timestamp offsets, but not gaps after a seek.
+      if range.start.seconds > end + 0.05 { break }
+      end = max(end, range.end.seconds)
+    }
+    return end - start
   }
 
   func present(from presenter: UIViewController, sources: T3PresentationSources, sourceIdentifier: String) {
@@ -95,15 +182,26 @@ final class T3NativeVideoPresentation: NSObject, AVPlayerViewControllerDelegate,
       controller.perform(enterFullScreen, with: true, with: nil)
       controller.player?.play()
     } else {
+      guard presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil else {
+        playbackError = NSError(
+          domain: "T3NativeVideo",
+          code: 2,
+          userInfo: [NSLocalizedDescriptionKey: "The video preview is no longer available."]
+        )
+        finish()
+        return
+      }
       presenter.present(controller, animated: true) { [self] in
         presented = true
         if dismissRequested {
           dismiss()
-        } else if UIApplication.shared.applicationState == .active {
+        } else if !didStartInitialPlayback, controller.player?.timeControlStatus == .paused,
+          UIApplication.shared.applicationState == .active {
           controller.player?.play()
         }
       }
       controller.presentationController?.delegate = self
+      if UIApplication.shared.applicationState == .active { controller.player?.play() }
     }
   }
 
@@ -111,7 +209,10 @@ final class T3NativeVideoPresentation: NSObject, AVPlayerViewControllerDelegate,
     dismissRequested = true
     guard !finished else { return }
     guard presented else {
-      if embedded && fullScreenController == nil { finish() }
+      let neverPresented = embedded
+        ? fullScreenController == nil
+        : controller.presentingViewController == nil && !controller.isBeingPresented
+      if neverPresented { finish() }
       return
     }
     (fullScreenController ?? controller).dismiss(animated: true) { [self] in finish() }
@@ -155,8 +256,12 @@ final class T3NativeVideoPresentation: NSObject, AVPlayerViewControllerDelegate,
       controller.view.removeFromSuperview()
       controller.removeFromParent()
     }
-    itemObservation = nil
-    playbackObservation = nil
+    observations.forEach { $0.invalidate() }
+    observations.removeAll()
+    bufferObservation?.invalidate()
+    bufferObservation = nil
+    spinner.stopAnimating()
+    spinner.removeFromSuperview()
     controller.player = nil
     if let backgroundObserver { NotificationCenter.default.removeObserver(backgroundObserver) }
     backgroundObserver = nil

@@ -355,7 +355,12 @@ import { resolveThreadFeedFixedItemSize } from "./thread-feed-item-size";
 import { htmlRenderFrameHeight } from "@t3tools/shared/htmlRender";
 import { htmlRenderRowHeight, ThreadHtmlRender } from "./HtmlRenderWebView";
 import { ThreadMcpApp } from "./McpAppWebView";
-import { assetEnvironment, useAssetUrl, useRefreshAssetUrl } from "../../state/assets";
+import {
+  assetEnvironment,
+  startTapPlaybackAssetUrl,
+  useAssetUrl,
+  useRefreshAssetUrl,
+} from "../../state/assets";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import {
   environmentSession,
@@ -4119,6 +4124,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         typeof mediaPath === "string" &&
         readEnvironmentScope(props.environmentId, AuthFilesystemReadScope)
       ) {
+        const forgetPlaybackUrl =
+          media.kind === "video" && "resource" in media.source
+            ? startTapPlaybackAssetUrl(
+                media.source.environmentId,
+                media.source.resource,
+                request.signal,
+              )
+            : () => {};
         void executeAtomQuery(
           appAtomRegistry,
           projectEnvironment.fileMetadata({
@@ -4130,6 +4143,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           .then(async (result) => {
             if (request.signal.aborted) return;
             if (result._tag === "Success" && result.value?.kind === "directory") {
+              forgetPlaybackUrl();
               navigation.navigate("ThreadFile", {
                 environmentId: String(props.environmentId),
                 threadId: String(props.threadId),
@@ -4152,6 +4166,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                     ? resolveWorkspaceFilePath(props.workspaceRoot, target)
                     : target;
                 if (fullPath !== mediaPath) {
+                  forgetPlaybackUrl();
                   openMediaPreview(
                     retargetMarkdownMediaPreview(media, fullPath, props.workspaceRoot),
                   );

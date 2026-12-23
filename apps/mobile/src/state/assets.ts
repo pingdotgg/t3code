@@ -144,18 +144,18 @@ export function useRefreshAssetUrlSuccess(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
 ) {
-  const connection = usePreparedConnection(environmentId);
-  const httpBaseUrl = connection._tag === "Some" ? connection.value.httpBaseUrl : null;
   const createUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
     refresh: true,
     reportFailure: false,
   });
   return async () => {
-    if (environmentId === null || resource === null || httpBaseUrl === null) return null;
-    const state = assetUrlStateFromResult(
-      await createUrl({ environmentId, input: { resource } }),
-      httpBaseUrl,
-    );
+    if (environmentId === null || resource === null) return null;
+    const connectionAtom = environmentSession.preparedConnectionValueAtom(environmentId);
+    if (appAtomRegistry.get(connectionAtom)._tag === "None") return null;
+    const result = await createUrl({ environmentId, input: { resource } });
+    const connection = appAtomRegistry.get(connectionAtom);
+    if (connection._tag === "None") return null;
+    const state = assetUrlStateFromResult(result, connection.value.httpBaseUrl);
     return state._tag === "Success" ? state : null;
   };
 }
@@ -184,6 +184,40 @@ export async function refreshAssetUrl(
   if (connection._tag === "None") return null;
   const state = assetUrlStateFromResult(result, connection.value.httpBaseUrl);
   return state._tag === "Success" ? state.url : null;
+}
+
+const tapPlaybackUrls = new Map<string, Promise<string | null>>();
+const tapPlaybackKey = (environmentId: EnvironmentId, resource: AssetResource) =>
+  JSON.stringify([environmentId, resource]);
+
+/**
+ * Signs a video's URL at the tap that opens it, so signing overlaps the file lookup. The
+ * open that tap starts takes it once ({@link takeTapPlaybackAssetUrl}); every other
+ * playback still signs at Play, since a path can point at another file by then.
+ */
+export function startTapPlaybackAssetUrl(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+  signal: AbortSignal,
+): () => void {
+  const key = tapPlaybackKey(environmentId, resource);
+  const url = refreshAssetUrl(environmentId, resource, signal).catch(() => null);
+  tapPlaybackUrls.set(key, url);
+  const forget = () => {
+    if (tapPlaybackUrls.get(key) === url) tapPlaybackUrls.delete(key);
+  };
+  signal.addEventListener("abort", forget, { once: true });
+  return forget;
+}
+
+export function takeTapPlaybackAssetUrl(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+): Promise<string | null> | null {
+  const key = tapPlaybackKey(environmentId, resource);
+  const url = tapPlaybackUrls.get(key) ?? null;
+  tapPlaybackUrls.delete(key);
+  return url;
 }
 
 export interface AuthorizedAssetUrl {
