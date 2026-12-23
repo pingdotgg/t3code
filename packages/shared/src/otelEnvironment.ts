@@ -6,13 +6,12 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
+import type { OtlpEndpointSource, ServerTelemetryStatus } from "@t3tools/contracts/server";
 import {
   DEFAULT_TELEMETRY_TIER,
   isTelemetryTier,
-  type OtlpEndpointSource,
-  type ServerTelemetryStatus,
   type TelemetryTier,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 
 import { OtlpHeadersFromString, OtlpProtocol, type SignalExport } from "./observability.ts";
 
