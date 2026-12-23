@@ -15,11 +15,8 @@ import {
   type PreviewStreamViewport,
   previewStreamHostSetupMessage,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
-import type {
-  EnvironmentId,
-  PreviewStreamHostSetup,
-  PreviewViewportSetting,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PreviewStreamHostSetup, PreviewViewportSetting } from "@t3tools/contracts/preview";
 import {
   type ClipboardEvent,
   type FormEvent,

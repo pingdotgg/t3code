@@ -7,7 +7,10 @@ import {
   retainPendingPullRequestReactions,
   togglePullRequestReaction,
 } from "@t3tools/client-runtime/pull-request-reactions";
-import type { PullRequestReaction, PullRequestReactionContent } from "@t3tools/contracts";
+import type {
+  PullRequestReaction,
+  PullRequestReactionContent,
+} from "@t3tools/contracts/pullRequest";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { Text, View } from "nitro-ui-renderer";

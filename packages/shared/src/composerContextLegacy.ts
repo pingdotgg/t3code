@@ -1,11 +1,11 @@
 import {
   type ComposerContextId,
-  ComposerContextRecord,
   type ElementContextRecord,
   type PreviewAnnotationContextRecord,
-  ReviewCommentContextRecord,
   type TerminalContextRecord,
-} from "@t3tools/contracts";
+  ComposerContextRecord,
+  ReviewCommentContextRecord,
+} from "@t3tools/contracts/composerContext";
 import * as Schema from "effect/Schema";
 
 import {
