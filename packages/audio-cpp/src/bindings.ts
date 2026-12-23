@@ -37,6 +37,8 @@ export type AudioCppAlignedWord = {
   readonly word: string;
   readonly startSeconds: number;
   readonly endSeconds: number;
+  /** How sure the aligner is that the word is spoken there, from 0 to 1. */
+  readonly confidence: number;
 };
 
 export type AudioCppAligner = {
@@ -280,11 +282,13 @@ export function bindAudioCpp(koffi: typeof Koffi, libraryPath: string): AudioCpp
               const word: [string] = [""];
               const start: [number | bigint] = [0];
               const end: [number | bigint] = [0];
-              check(native.word(result[0], index, word, start, end, [0]), "word read");
+              const confidence: [number] = [0];
+              check(native.word(result[0], index, word, start, end, confidence), "word read");
               words.push({
                 word: word[0],
                 startSeconds: Number(start[0]) / audio.sampleRate,
                 endSeconds: Number(end[0]) / audio.sampleRate,
+                confidence: confidence[0],
               });
             }
             return words;

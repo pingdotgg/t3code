@@ -15,7 +15,10 @@ const silence = (seconds: number) => new Int16Array(Math.round(seconds * RATE));
 
 const setup = (options: {
   readonly installed: boolean;
-  readonly aligned?: ReadonlyArray<ReadonlyArray<readonly [string, number, number]> | Error>;
+  /** Each word's text, start and end, and its confidence when the aligner is not sure of it. */
+  readonly aligned?: ReadonlyArray<
+    ReadonlyArray<readonly [string, number, number, number?]> | Error
+  >;
 }) => {
   const responses = [...(options.aligned ?? [])];
   const align = vi.fn(
@@ -24,7 +27,12 @@ const setup = (options: {
         const response = responses.shift() ?? [];
         if (response instanceof Error) return Effect.die(response);
         return Effect.succeed(
-          response.map(([word, startSeconds, endSeconds]) => ({ word, startSeconds, endSeconds })),
+          response.map(([word, startSeconds, endSeconds, confidence = 0]) => ({
+            word,
+            startSeconds,
+            endSeconds,
+            confidence,
+          })),
         );
       }),
   );
@@ -89,10 +97,12 @@ it.effect("aligns each stretch once its audio is complete and spreads what it ca
     const first = { start: 0, end: 20 };
     const second = { start: 21, end: 30 };
     expect(
-      yield* collect(session.push({ pcm: silence(1), rate: RATE, startSeconds: 0, span: first })),
+      yield* collect(session.push({ pcm: silence(0.5), rate: RATE, startSeconds: 0, span: first })),
     ).toEqual([]);
     expect(
-      yield* collect(session.push({ pcm: silence(1.5), rate: RATE, startSeconds: 1, span: first })),
+      yield* collect(
+        session.push({ pcm: silence(0.9), rate: RATE, startSeconds: 0.5, span: first }),
+      ),
     ).toEqual([]);
     // The second stretch's audio arriving completes the first.
     const words = yield* collect(
@@ -111,7 +121,7 @@ it.effect("aligns each stretch once its audio is complete and spreads what it ca
       text_normalization: "pre_romanized",
       star_frequency: "segment",
     });
-    expect(request.audio.samples.length).toBe(2.5 * RATE);
+    expect(request.audio.samples.length).toBe(1.4 * RATE);
     expect(spoken(text, words)).toEqual(["Alpha", "beta", "25", "gamma."]);
     expect(words[0]!.startSeconds).toBeCloseTo(ENCODER_DELAY + 0.3, 6);
     expect(words[3]!.startSeconds).toBeCloseTo(ENCODER_DELAY + 1.6, 6);
@@ -127,38 +137,42 @@ it.effect("aligns each stretch once its audio is complete and spreads what it ca
   }).pipe(Effect.provide(fake.layer));
 });
 
-it.effect("times a long stretch's first words while its audio is still arriving", () => {
-  const heard = (count: number) =>
-    Array.from({ length: count }, (_, index) => ["word", index * 0.5, index * 0.5 + 0.4] as const);
-  const fake = setup({ installed: true, aligned: [heard(13), heard(11)] });
+it.effect("times a stretch's first words while its audio is still arriving", () => {
+  const heard = (count: number, unsure: ReadonlyArray<number> = []) =>
+    Array.from(
+      { length: count },
+      (_, index) =>
+        ["word", index * 0.3, index * 0.3 + 0.2, unsure.includes(index) ? -4 : 0] as const,
+    );
+  const fake = setup({ installed: true, aligned: [heard(6), heard(15, [1, 2]), heard(17)] });
   return Effect.gen(function* () {
     const aligner = yield* SpeechAligner.SpeechAligner;
     const text = Array.from({ length: 20 }, () => "word").join(" ");
     const span = { start: 0, end: text.length };
     const session = (yield* aligner.session(text, "en"))!;
-    expect(
-      yield* collect(session.push({ pcm: silence(7), rate: RATE, startSeconds: 0, span })),
-    ).toEqual([]);
+    // Two seconds of audio are given six words; those ending in its last second are left.
     const first = yield* collect(
-      session.push({ pcm: silence(3), rate: RATE, startSeconds: 7, span }),
+      session.push({ pcm: silence(2), rate: RATE, startSeconds: 0, span }),
     );
-    // Nine words are timed; the four after them are aligned along as a guard and timed later.
-    const window = fake.align.mock.calls[0]![0];
-    expect(window.text.split(" ")).toHaveLength(13);
-    expect(window.audio.samples.length).toBe(Math.ceil(64 * 0.12 * RATE));
-    expect(first.map((word) => word.start)).toEqual([0, 5, 10, 15, 20, 25, 30, 35, 40]);
-    expect(first[8]!.endSeconds).toBeCloseTo(ENCODER_DELAY + 4.4, 6);
+    expect(fake.align.mock.calls[0]![0].text.split(" ")).toHaveLength(6);
+    expect(fake.align.mock.calls[0]![0].audio.samples.length).toBe(2 * RATE);
+    expect(first.map((word) => word.start)).toEqual([0, 5, 10]);
+    expect(first[2]!.endSeconds).toBeCloseTo(ENCODER_DELAY + 0.8, 6);
 
-    // The rest is timed from the audio after the last timed word.
+    // Words the aligner is unsure of, and the one before them, wait for more audio.
+    expect(
+      yield* collect(session.push({ pcm: silence(3), rate: RATE, startSeconds: 2, span })),
+    ).toEqual([]);
+    expect(fake.align.mock.calls[1]![0].audio.samples.length).toBe(4.2 * RATE);
+
+    // The stretch's end times the rest from the audio after the last word kept.
     const rest = yield* collect(session.finish);
-    const remaining = fake.align.mock.calls[1]![0];
-    expect(remaining.text.split(" ")).toHaveLength(11);
-    expect(remaining.audio.samples.length).toBe(5.6 * RATE);
+    expect(fake.align.mock.calls[2]![0].text.split(" ")).toHaveLength(17);
+    expect(fake.align.mock.calls[2]![0].audio.samples.length).toBe(4.2 * RATE);
     expect(rest.map((word) => word.start)).toEqual(
-      Array.from({ length: 11 }, (_, index) => 45 + index * 5),
+      Array.from({ length: 17 }, (_, index) => 15 + index * 5),
     );
-    expect(rest[0]!.startSeconds).toBeCloseTo(ENCODER_DELAY + 4.4, 6);
-    expect(rest[1]!.startSeconds).toBeCloseTo(ENCODER_DELAY + 4.9, 6);
+    expect(rest[1]!.startSeconds).toBeCloseTo(ENCODER_DELAY + 0.8 + 0.3, 6);
   }).pipe(Effect.provide(fake.layer));
 });
 

@@ -47,22 +47,28 @@ export type AlignmentSession = {
 };
 
 // A cloud voice speaks up to 1,000 characters as one stretch, which would be timed only once all
-// of it has arrived and been aligned. A long stretch is timed a window of words at a time instead,
-// from the audio that is sure to hold them. The guard words after a window are aligned with it
-// and timed again with the next: they take the error where the audio and the text given end apart.
-const FIRST_WINDOW_CHARACTERS = 40;
-const WINDOW_CHARACTERS = 120;
-const GUARD_CHARACTERS = 20;
-// Until a window has measured the voice: slower than speech at the lowest speed setting.
-const SLOWEST_SECONDS_PER_CHARACTER = 0.12;
-const WINDOW_AUDIO_MARGIN = 1.25;
+// of it has arrived and been aligned. Its words are timed as its audio arrives instead: the audio
+// not yet timed is aligned to about the text it should hold, and the words the aligner is sure
+// of, clear of where that audio stops, are kept. The rest are timed again with more audio.
 
-type Window = {
-  /** Words the window times, then guard words, and the audio aligned to both. */
-  readonly count: number;
-  readonly guard: number;
-  readonly samples: number;
-};
+// The audio a stretch's first words are timed from, and what each later alignment waits for:
+// short enough to stay ahead of the voice, long enough that little audio is aligned twice.
+const WINDOW_FIRST_SECONDS = 1.5;
+const WINDOW_STEP_SECONDS = 3;
+const WINDOW_MAX_SECONDS = 10;
+// The last words before the audio stops may be cut short or stretched over what follows.
+const WINDOW_GUARD_SECONDS = 1;
+const WINDOW_GUARD_WORDS = 2;
+// How much text to give a voice not yet measured.
+const TYPICAL_SECONDS_PER_CHARACTER = 1 / 15;
+// The aligner's confidence is a log probability. Text the audio does not hold, as when numbers
+// take longer to say than to write, lands where it is not spoken, at a few units below zero for
+// word after word; a word that is spoken there rarely falls this low, and not with its neighbor.
+const UNSURE_CONFIDENCE = -1.5;
+// A word the aligner cannot spell, such as a number, is passed over as speech of any length, so
+// a word after it can land anywhere with confidence, more so a short one such as "ms". Words
+// after one are kept only as a run of this many, which holds them in place.
+const ANCHOR_WORDS = 3;
 
 type Stretch = {
   readonly span: SpeechSpan;
@@ -75,8 +81,8 @@ type Stretch = {
   /** Words already timed, and the samples before the first word that is not. */
   timed: number;
   consumed: number;
-  /** The next window; none once the words left are timed with the stretch's end. */
-  window: Window | undefined;
+  /** The samples that must be here before more words are timed ahead of the stretch's end. */
+  due: number;
 };
 
 export class SpeechAligner extends Context.Service<
@@ -150,37 +156,6 @@ const make = Effect.gen(function* () {
     const alignmentLanguage = code === "auto" ? "und" : code;
     let current: Stretch | undefined;
 
-    const windowOf = (stretch: Stretch): Window | undefined => {
-      const { words, spellings, timed } = stretch;
-      const first = words[timed];
-      if (!first) return undefined;
-      const size = timed === 0 ? FIRST_WINDOW_CHARACTERS : WINDOW_CHARACTERS;
-      const last = words.findIndex(
-        (word, index) => index >= timed && word.end - first.start >= size,
-      );
-      if (last < 0) return undefined;
-      const guard = words.findIndex(
-        (word, index) => index > last && word.end - words[last]!.end >= GUARD_CHARACTERS,
-      );
-      // Both need a word the aligner can place: the window to be timed, the guard to end it.
-      if (
-        guard < 0 ||
-        !spellings.slice(timed, last + 1).some(Boolean) ||
-        !spellings.slice(last + 1, guard + 1).some(Boolean)
-      )
-        return undefined;
-      const said = first.start - words[0]!.start;
-      const secondsPerCharacter =
-        stretch.consumed > 0 && said > 0
-          ? (stretch.consumed / stretch.rate / said) * WINDOW_AUDIO_MARGIN
-          : SLOWEST_SECONDS_PER_CHARACTER;
-      return {
-        count: last + 1 - timed,
-        guard: guard - last,
-        samples: Math.ceil((words[guard]!.end - first.start) * secondsPerCharacter * stretch.rate),
-      };
-    };
-
     /** Times the next `count` untimed words from the next `length` samples of untimed audio. */
     const timeWords = Effect.fnUntraced(function* (
       stretch: Stretch,
@@ -226,6 +201,8 @@ const make = Effect.gen(function* () {
       return {
         complete,
         startSeconds,
+        spelled,
+        aligned,
         words: timeSpanWords(
           text,
           words,
@@ -236,26 +213,83 @@ const make = Effect.gen(function* () {
       };
     });
 
-    // The windows whose audio is already here, one batch of words each, so the first is out
-    // before the later ones are aligned.
+    // Words whose audio is already here, a batch for each alignment, so the first words are out
+    // before later ones are aligned.
     const windows = (stretch: Stretch): Stream.Stream<ReadonlyArray<SpeechSynthesisWord>> =>
       Stream.suspend(() => {
-        const window = stretch.window;
-        if (!window || stretch.samples - stretch.consumed < window.samples) return Stream.empty;
+        const { rate, words, spellings, timed } = stretch;
+        const untimed = stretch.samples - stretch.consumed;
+        const first = words[timed];
+        if (!first || stretch.samples < stretch.due || untimed < WINDOW_FIRST_SECONDS * rate)
+          return Stream.empty;
+        const length = Math.min(untimed, WINDOW_MAX_SECONDS * rate);
+        const said = first.start - words[0]!.start;
+        const secondsPerCharacter =
+          stretch.consumed > 0 && said > 0
+            ? stretch.consumed / rate / said
+            : TYPICAL_SECONDS_PER_CHARACTER;
+        const characters = length / rate / secondsPerCharacter;
+        const beyond = words.findIndex(
+          (word, index) => index > timed && word.end - first.start > characters,
+        );
+        const count = (beyond < 0 ? words.length : beyond) - timed;
+        // Nothing the aligner can place, such as Chinese: the stretch's end spreads the words.
+        if (!spellings.slice(timed, timed + count).some(Boolean)) {
+          stretch.due = Infinity;
+          return Stream.empty;
+        }
+        if (count <= WINDOW_GUARD_WORDS) {
+          stretch.due = stretch.samples + WINDOW_FIRST_SECONDS * rate;
+          return Stream.empty;
+        }
         return Stream.fromEffect(
-          timeWords(stretch, window.count + window.guard, window.samples).pipe(
-            Effect.map(({ complete, startSeconds, words }) => {
-              // The stretch's end times whatever a failed window leaves.
-              if (!complete) {
-                stretch.window = undefined;
+          timeWords(stretch, count, length).pipe(
+            Effect.map((window) => {
+              if (!window.complete) {
+                stretch.due = Infinity;
                 return [];
               }
-              const timed = words.slice(0, window.count);
-              const cut = Math.round((timed.at(-1)!.endSeconds - startSeconds) * stretch.rate);
-              stretch.consumed += Math.min(Math.max(cut, 0), window.samples);
-              stretch.timed += window.count;
-              stretch.window = windowOf(stretch);
-              return timed;
+              const limit = window.startSeconds + length / rate - WINDOW_GUARD_SECONDS;
+              // Kept up to the last word the aligner placed surely and clear of the audio's end.
+              // It is unsure where a word falls low together with the next one, or as the last
+              // of the text; the word before that is dropped too, as it may have been pulled along.
+              let keep = 0;
+              let before = 0;
+              let next = 0;
+              let run = ANCHOR_WORDS;
+              // The last words given are held back: with too little text for the audio, they are
+              // the ones that land wrong.
+              for (let index = 0; index < count - WINDOW_GUARD_WORDS; index++) {
+                if (!window.spelled[index]) {
+                  run = 0;
+                  continue;
+                }
+                const unsure = (at: number) =>
+                  window.aligned[at] === undefined ||
+                  window.aligned[at].confidence < UNSURE_CONFIDENCE;
+                if (unsure(next) && unsure(next + 1)) {
+                  keep = before;
+                  break;
+                }
+                if (window.words[index]!.endSeconds > limit) break;
+                next++;
+                if (++run < ANCHOR_WORDS) continue;
+                before = keep;
+                keep = index + 1;
+              }
+              const kept = window.words.slice(0, keep);
+              const last = kept.at(-1);
+              if (!last) {
+                // Wait for more audio, unless this was all a window takes.
+                stretch.due =
+                  length < untimed ? Infinity : stretch.samples + WINDOW_FIRST_SECONDS * rate;
+                return [];
+              }
+              const heard = Math.round((last.endSeconds - window.startSeconds) * rate);
+              stretch.consumed += Math.min(Math.max(heard, 0), length);
+              stretch.timed += kept.length;
+              stretch.due = stretch.consumed + WINDOW_STEP_SECONDS * rate;
+              return kept;
             }),
           ),
         ).pipe(Stream.concat(windows(stretch)));
@@ -299,9 +333,8 @@ const make = Effect.gen(function* () {
             samples: 0,
             consumed: 0,
             timed: 0,
-            window: undefined,
+            due: 0,
           };
-          current.window = windowOf(current);
         }
         const stretch = current;
         stretch.parts.push(audio.pcm);

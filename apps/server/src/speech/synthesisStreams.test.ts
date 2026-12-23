@@ -420,10 +420,11 @@ it.live.each(["xai", "openrouter"] as const)(
       return new Response(
         new ReadableStream<Uint8Array>({
           async start(controller) {
-            // Two seconds of 24 kHz PCM a sentence; the reply's last one is still being spoken.
-            for (let index = 0; index < (ends ? count - 1 : count); index++)
+            // Two seconds of 24 kHz PCM a sentence; only the reply's first has arrived so far.
+            for (let index = 0; index < count; index++) {
               controller.enqueue(new Uint8Array(2 * 24_000 * 2));
-            if (ends) await unfinished.promise;
+              if (ends) await unfinished.promise;
+            }
             controller.close();
           },
         }),
@@ -449,6 +450,7 @@ it.live.each(["xai", "openrouter"] as const)(
               word,
               startSeconds: index * each,
               endSeconds: (index + 1) * each,
+              confidence: 0,
             }));
           }),
       }),
