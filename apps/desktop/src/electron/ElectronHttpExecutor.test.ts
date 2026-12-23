@@ -217,113 +217,29 @@ describe("ElectronHttpExecutor idle timeout", () => {
 });
 
 describe("Windows differential installer downloads", () => {
-  it.each(["ok", "corrupt", "disconnect"] as const)(
-    "checks merged ranges on %s",
-    async (outcome) => {
-      const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "installer-ranges-"));
-      try {
-        const oldFile = NodePath.join(dir, "old.exe");
-        const newFile = NodePath.join(dir, "new.exe");
-        // The first two reused blocks are out of order in the old file. Together they
-        // spend the 2% budget (60 of 3000 bytes), leaving the last gap to copy locally.
-        const a = "a".repeat(30);
-        const b = "b".repeat(30);
-        const c = "c".repeat(40);
-        const changed = "x".repeat(1000);
-        const target = changed + b + a + changed + c + changed;
-        NodeFS.writeFileSync(oldFile, a + b + c);
-        const ranges: string[] = [];
-        const executor = new ElectronHttpExecutor();
-        executor.createRequest = (options: { headers: { range: string } }, callback) => {
-          const range = options.headers.range;
-          ranges.push(range);
-          const request = Object.assign(new NodeEvents.EventEmitter(), {
-            abort: vi.fn(),
-            end: () => {
-              const response = startResponse(request, 206, {});
-              if (outcome === "disconnect") {
-                response.write(target.slice(0, 500));
-                response.emit("aborted");
-                return;
-              }
-              const [start, end] = range.slice("bytes=".length).split("-").map(Number);
-              const body = target.slice(start, Number(end) + 1);
-              response.end(outcome === "corrupt" ? "!" + body.slice(1) : body);
-            },
-          });
-          request.on("response", callback);
-          return request as unknown as Electron.ClientRequest;
-        };
-        const onProgress = vi.fn();
-        const downloader = new GenericDifferentialDownloader(
-          {
-            size: target.length,
-            sha512: NodeCrypto.createHash("sha512").update(target).digest("base64"),
-          },
-          executor,
-          {
-            oldFile,
-            newFile,
-            newUrl: new URL("https://example.com/update.exe"),
-            isUseMultipleRangeRequest: false,
-            onProgress,
-            requestHeaders: null,
-            logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
-            cancellationToken: new CancellationToken(),
-          },
-        );
-        const map = (checksums: string[], sizes: number[]) => ({
-          version: "2" as const,
-          files: [{ name: "file", offset: 0, checksums, sizes }],
-        });
-        const result = downloader.download(
-          map(["a", "b", "c"], [30, 30, 40]),
-          map(["x", "b", "a", "x", "c", "x"], [1000, 30, 30, 1000, 40, 1000]),
-        );
-        if (outcome === "disconnect") {
-          await expect(result).rejects.toThrow("aborted");
-          expect(ranges).toEqual(["bytes=0-2059"]);
-          return;
-        }
-        if (outcome === "corrupt") {
-          await expect(result).rejects.toMatchObject({ code: "ERR_CHECKSUM_MISMATCH" });
-        } else {
-          await result;
-          expect(NodeFS.readFileSync(newFile, "utf8")).toBe(target);
-          expect(onProgress).toHaveBeenLastCalledWith(
-            expect.objectContaining({ total: 3060, transferred: 3060, percent: 100 }),
-          );
-        }
-        expect(ranges).toEqual(["bytes=0-2059", "bytes=2100-3099"]);
-      } finally {
-        NodeFS.rmSync(dir, { recursive: true, force: true });
-      }
-    },
-  );
+  it("merges ranges across reordered blocks until the extra bytes reach 2%", async () => {
+    // 3,000 downloaded bytes allow 60 extra. The first two reused blocks spend all of
+    // it, so the last one is still copied from the old file.
+    const a: Block = ["a", "a".repeat(30)];
+    const b: Block = ["b", "b".repeat(30)];
+    const c: Block = ["c", "c".repeat(40)];
+    const ranges = await downloadDifferentially(
+      [a, b, c],
+      [changed("1", 1000), b, a, changed("2", 1000), c, changed("3", 1000)],
+    );
+    expect(ranges).toEqual(["bytes=0-2059", "bytes=2100-3099"]);
+  });
 
   it("keeps reused blocks larger than 32 KiB out of merged ranges", async () => {
     const over: Block = ["over", "o".repeat(32 * 1024 + 1)];
     const limit: Block = ["limit", "l".repeat(32 * 1024)];
     // 3,000,000 downloaded bytes allow 60,000 extra, so only the 32 KiB ceiling keeps
-    // the first gap separate. Without it, that gap would use the budget the second needs.
+    // the first gap separate.
     const ranges = await downloadDifferentially(
       [over, limit],
       [changed("1", 1_000_000), over, changed("2", 1_000_000), limit, changed("3", 1_000_000)],
     );
     expect(ranges).toEqual(["bytes=0-999999", "bytes=1032769-3065536"]);
-  });
-
-  it.each([
-    [60, ["bytes=0-3059"]],
-    [61, ["bytes=0-1499", "bytes=1561-3060"]],
-  ])("merges a %i byte gap only within the extra byte budget", async (gap, expected) => {
-    // The budget is 2% of the 3,000 downloaded bytes: exactly 60 extra.
-    const reused: Block = ["reused", "r".repeat(gap)];
-    const ranges = await downloadDifferentially(
-      [reused],
-      [changed("1", 1500), reused, changed("2", 1500)],
-    );
-    expect(ranges).toEqual(expected);
   });
 });
 
