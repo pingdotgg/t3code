@@ -511,6 +511,63 @@ describe("source file focus", () => {
   });
 });
 
+describe("source file line selection", () => {
+  it("selects the dragged line numbers in another window", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const frame = document.createElement("iframe");
+    frame.style.cssText = "width: 800px; height: 600px";
+    document.body.append(frame);
+    using _frame = { [Symbol.dispose]: () => frame.remove() };
+    const popout = frame.contentDocument!;
+    const { PointerEvent: PopoutPointerEvent } = frame.contentWindow as Window & typeof globalThis;
+    // A thread pop-out makes its nodes with the main window's document.
+    popout.createElement = document.createElement.bind(document);
+    const container = document.createElement("div");
+    container.style.cssText = "display: flex; height: 600px";
+    popout.body.append(container);
+
+    state.file = {
+      relativePath: "server.ts",
+      contents: "const a = 1;\nconst b = 2;\nconst c = 3;\n",
+      byteLength: 39,
+      truncated: false,
+    };
+    await using screen = await render(filePreview("server.ts"), { container });
+    const lineNumber = (line: number) =>
+      container
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector<HTMLElement>(`[data-column-number="${line}"]`);
+    await vi.waitFor(() => expect(lineNumber(3)).toBeTruthy());
+    const point = (type: string, line: number) => {
+      const cell = lineNumber(line)!;
+      const box = cell.getBoundingClientRect();
+      return act(() => {
+        cell.dispatchEvent(
+          new PopoutPointerEvent(type, {
+            bubbles: true,
+            cancelable: true,
+            composed: true,
+            pointerId: 1,
+            pointerType: "mouse",
+            clientX: box.x + box.width / 2,
+            clientY: box.y + box.height / 2,
+          }),
+        );
+      });
+    };
+    await point("pointerdown", 1);
+    await point("pointermove", 3);
+    await point("pointerup", 3);
+
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector("textarea")?.getAttribute("aria-label")).toBe(
+        "Comment on lines L1 to L3",
+      ),
+    );
+  });
+});
+
 describe("source file scroll", () => {
   it("returns a file tab to where it was scrolled after another file was shown", async () => {
     using _settings = setup();
