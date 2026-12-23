@@ -2,8 +2,10 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   draftProblemCopy,
   draftProblemSection,
+  EVERY_AGENT_NOTE,
   keepsSavedValue,
   newVariableDraft,
+  PROJECT_AGENTS_NOTE,
   STARTUP_HINT,
   STARTUP_LABEL,
   transportHasStoredSecrets,
@@ -184,7 +186,9 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
               ? m(msg("Every agent gets it from T3 Code. The agent's own config stays as it is."))
               : several
                 ? m(msg("Every agent on the environments you choose gets it."))
-                : m(msg("Every agent in this environment gets it.")),
+                : m(
+                    mode.kind === "edit" && mode.projectId ? PROJECT_AGENTS_NOTE : EVERY_AGENT_NOTE,
+                  ),
             ...(mode.kind === "copy" && transportHasStoredSecrets(mode.transport)
               ? [
                   m(
