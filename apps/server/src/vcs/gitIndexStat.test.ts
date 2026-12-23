@@ -151,6 +151,14 @@ describe.skipIf(!symlinksSupported)("restatIndex", () => {
       assert.isNull(restatIndex(parsed, stats, { verify: true, posixStat: true }));
       const restated = restatIndex(parsed, stats, { verify: true, posixStat: false });
       assert.deepStrictEqual(Buffer.from(restated!), Buffer.from(parsed.bytes));
+
+      // A build has to record the mtime of a symlink Git recreated within the same second.
+      const recreated = stats.map((stat) => ({ ...stat, mtimeNanoseconds: 100 }));
+      assert.isNull(restatIndex(parsed, recreated, { verify: true, posixStat: false }));
+      const rebuilt = restatIndex(parsed, recreated, { verify: false, posixStat: false })!;
+      assert.isNotNull(
+        restatIndex(parseIndex(rebuilt)!, recreated, { verify: true, posixStat: false }),
+      );
     }),
   );
 });
