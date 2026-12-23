@@ -118,31 +118,12 @@ interface PendingPiRequest {
 // MCP duplicates images in model content and CallToolResult; budget both plus bounded overhead.
 const MAX_PI_RECORD_CHARS =
   2 * MAX_TOOL_OUTPUT_IMAGES * MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH + 8 * 1024 * 1024;
-const DROPPED_HEADER_SCAN_CHARS = 4096;
 
-// Parse top-level fields before the oversized payload so a dropped response fails its request.
-function droppedPiResponse(prefix: string): PiRpcRecord | undefined {
-  let depth = 0,
-    inString = false,
-    escaped = false,
-    lastComma = -1;
-  for (let i = 0; i < prefix.length; i++) {
-    const ch = prefix[i];
-    if (inString) {
-      if (escaped) escaped = false;
-      else if (ch === "\\") escaped = true;
-      else if (ch === '"') inString = false;
-      continue;
-    }
-    if (ch === '"') inString = true;
-    else if (ch === "{" || ch === "[") depth++;
-    else if (ch === "}" || ch === "]") {
-      if (--depth <= 0) break;
-    } else if (ch === "," && depth === 1) lastComma = i;
-  }
-  if (lastComma <= 0) return undefined;
-  const record = parsePiRecord(`${prefix.slice(0, lastComma)}}`);
-  return record?.["type"] === "response" && typeof record["id"] === "string" ? record : undefined;
+const DROPPED_RECORD_HEAD_CHARS = 256;
+
+interface DroppedPiRecord {
+  readonly length: number;
+  readonly head: string;
 }
 
 function makeJsonlFramer() {
@@ -150,23 +131,17 @@ function makeJsonlFramer() {
   let dropping = false;
   return (chunk: string) => {
     const lines: string[] = [];
-    const dropped: Array<{ readonly recordLength: number; readonly response?: PiRpcRecord }> = [];
+    const dropped: DroppedPiRecord[] = [];
     let start = 0;
     while (start < chunk.length) {
       const newline = chunk.indexOf("\n", start);
       const end = newline < 0 ? chunk.length : newline;
       if (!dropping) {
         if (buffer.length + end - start > MAX_PI_RECORD_CHARS) {
-          const need = DROPPED_HEADER_SCAN_CHARS - buffer.length;
-          const prefix =
-            need <= 0
-              ? buffer.slice(0, DROPPED_HEADER_SCAN_CHARS)
-              : buffer + chunk.slice(start, Math.min(end, start + need));
-          const response = droppedPiResponse(prefix);
-          dropped.push({
-            recordLength: buffer.length + end - start,
-            ...(response === undefined ? {} : { response }),
-          });
+          const head =
+            buffer.slice(0, DROPPED_RECORD_HEAD_CHARS) +
+            chunk.slice(start, start + Math.max(0, DROPPED_RECORD_HEAD_CHARS - buffer.length));
+          dropped.push({ length: buffer.length + end - start, head });
           buffer = "";
           dropping = true;
         } else {
@@ -183,6 +158,13 @@ function makeJsonlFramer() {
     }
     return { lines, dropped };
   };
+}
+
+// Pi serializes responses as `{ id, type: "response", ... }`, so the id survives in a dropped record's head.
+const DROPPED_RESPONSE_ID = /^\{"id":"([^"\\]*)","type":"response"/;
+
+function droppedResponseId(record: DroppedPiRecord): string | undefined {
+  return DROPPED_RESPONSE_ID.exec(record.head)?.[1];
 }
 
 const UnknownFromJsonString = Schema.fromJsonString(Schema.Unknown);
@@ -336,6 +318,29 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
     yield* Queue.fail(events, error);
   });
 
+  // Reported before LF arrives so the request fails now instead of waiting out its timeout.
+  const routeDroppedRecords = Effect.fnUntraced(function* (
+    dropped: ReadonlyArray<DroppedPiRecord>,
+  ) {
+    for (const record of dropped) {
+      yield* Effect.logWarning("Dropping oversized pi stdout record.", {
+        recordLength: record.length,
+        maxRecordLength: MAX_PI_RECORD_CHARS,
+      });
+      const id = droppedResponseId(record);
+      const pending = id === undefined ? undefined : pendingRequests.get(id);
+      if (id === undefined || pending === undefined) continue;
+      pendingRequests.delete(id);
+      yield* Deferred.fail(
+        pending.deferred,
+        new PiRpcError({
+          operation: pending.operation,
+          detail: `response is larger than the ${MAX_PI_RECORD_CHARS}-character limit`,
+        }),
+      );
+    }
+  });
+
   const routeRecord =
     /* Protocol records and writes include streaming deltas; avoid a span per record. */
     Effect.fnUntraced(function* (record: PiRpcRecord) {
@@ -375,29 +380,6 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
     Effect.forkIn(scope),
   );
 
-  // Report the observed length and fail pending oversized responses before LF arrives.
-  const handleDroppedPiRecords = Effect.fnUntraced(function* (
-    dropped: ReadonlyArray<{ readonly recordLength: number; readonly response?: PiRpcRecord }>,
-  ) {
-    for (const { recordLength, response } of dropped) {
-      yield* Effect.logWarning("Dropping oversized pi stdout record.", {
-        recordLength,
-        maxRecordLength: MAX_PI_RECORD_CHARS,
-      });
-      const id = piRecordString(response, "id");
-      const pending = id === undefined ? undefined : pendingRequests.get(id);
-      if (id === undefined || pending === undefined) continue;
-      pendingRequests.delete(id);
-      yield* Deferred.fail(
-        pending.deferred,
-        new PiRpcError({
-          operation: piRecordString(response, "command") ?? pending.operation,
-          detail: `response exceeded maximum record size (${MAX_PI_RECORD_CHARS} chars)`,
-        }),
-      );
-    }
-  });
-
   yield* Effect.gen(function* () {
     const frame = makeJsonlFramer();
     yield* child.stdout.pipe(
@@ -405,7 +387,7 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
       Stream.runForEach((chunk) =>
         Effect.gen(function* () {
           const { lines, dropped } = frame(chunk);
-          yield* handleDroppedPiRecords(dropped);
+          yield* routeDroppedRecords(dropped);
           for (const line of lines) {
             const record = parsePiRecord(line);
             if (record === undefined) {
@@ -420,7 +402,7 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
       ),
     );
     const flushed = frame("\n");
-    yield* handleDroppedPiRecords(flushed.dropped);
+    yield* routeDroppedRecords(flushed.dropped);
     for (const line of flushed.lines) {
       const trailing = parsePiRecord(line);
       if (trailing !== undefined) yield* routeRecord(trailing);
@@ -498,7 +480,8 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
   ): Effect.fn.Return<unknown, PiRpcError | PiRpcTimeoutError> {
     const id = `t3-${nextRequestId++}`;
     const deferred = yield* Deferred.make<unknown, PiRpcError>();
-    pendingRequests.set(id, { operation: String(record["type"] ?? "request"), deferred });
+    const operation = String(record["type"] ?? "request");
+    pendingRequests.set(id, { operation, deferred });
     yield* send({ ...record, id }).pipe(
       Effect.tapError(() => Effect.sync(() => pendingRequests.delete(id))),
     );
@@ -508,7 +491,7 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
         orElse: () =>
           Effect.fail(
             new PiRpcTimeoutError({
-              operation: String(record["type"] ?? "request"),
+              operation,
               timeoutMs,
             }),
           ),
