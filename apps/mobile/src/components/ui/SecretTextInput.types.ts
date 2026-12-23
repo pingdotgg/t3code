@@ -12,7 +12,6 @@ export interface SecretTextInputProps {
   readonly editable: boolean;
   /** False shows the text with no eye toggle, for a value such as an email. Defaults to true. */
   readonly secret?: boolean;
-  readonly hasMultipleSecrets?: boolean;
   /** Drops the box, for a field inside a list row. */
   readonly plain?: boolean;
   /** "next" keeps the keyboard open for the following field. */

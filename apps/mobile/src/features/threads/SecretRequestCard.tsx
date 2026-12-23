@@ -110,7 +110,6 @@ function PendingSecretRequestForm(props: {
   });
   const inputs = secretRequestInputs(item, m);
   const multiple = item.fields !== undefined;
-  const hasMultipleSecrets = inputs.filter((input) => input.secret).length > 1;
   const configAtom = serverEnvironment.configValueAtom(props.environmentId);
   const supportsReferences = useAtomValue(
     configAtom,
@@ -261,7 +260,6 @@ function PendingSecretRequestForm(props: {
               // A single input is labelled by the card title.
               accessibilityLabel={multiple ? input.label : item.label}
               secret={input.secret}
-              hasMultipleSecrets={hasMultipleSecrets}
               onMount={(handle) => {
                 inputRefs.current[index] = handle;
               }}

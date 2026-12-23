@@ -355,7 +355,6 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
               !($0.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             } ?? false
         }
-        let hasMultipleSecrets = fields.filter { $0.secure }.count > 1
         for field in fields {
           alert.addTextField { textField in
             textField.placeholder = field.placeholder
@@ -367,9 +366,9 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
             textField.smartQuotesType = .no
             textField.smartDashesType = .no
             textField.smartInsertDeleteType = .no
-            // An empty content type lets iOS pair independent secrets as password and confirmation.
-            textField.textContentType =
-              field.secure && hasMultipleSecrets ? .oneTimeCode : UITextContentType(rawValue: "")
+            // With an empty type, iOS can pair two masked fields as a new password and its
+            // confirmation, and clear the first when the second's strong password prompt is dismissed.
+            textField.textContentType = field.secure ? .oneTimeCode : UITextContentType(rawValue: "")
             textField.addAction(validate, for: .editingChanged)
             guard field.secure else { return }
             let reveal = UIButton(type: .system)
