@@ -42,11 +42,28 @@ export function claudeScopedWindowId(displayName: string): string {
   return `${SCOPED_WINDOW_PREFIX}${scopeToken(displayName)}`;
 }
 
-/** A model-scoped weekly allowance blocks only its own model; an unknown model is not blocked. */
+/** Antigravity meters Gemini and third-party (Claude/GPT) models in separate pools. */
+export function antigravityModelPool(model: string): "gemini" | "3p" | undefined {
+  const family = model.toLowerCase().match(/^(gemini|claude|gpt)-/)?.[1];
+  return family === undefined ? undefined : family === "gemini" ? "gemini" : "3p";
+}
+
+/** The Antigravity pool a usage window or pool hold id meters. */
+export function antigravityWindowPool(id: string): string | undefined {
+  return /^(gemini|3p)-/.exec(id)?.[1];
+}
+
+/**
+ * A model-scoped weekly allowance blocks only its own model; an unknown model is not blocked.
+ * An Antigravity pool blocks only its own pool; a model outside both pools, such as a saved
+ * default alias, stays blocked by either.
+ */
 export function windowLimitsModel(
   window: Pick<ServerProviderUsageWindow, "id">,
   model: string | null,
 ): boolean {
+  const pool = antigravityWindowPool(window.id);
+  if (pool !== undefined) return model !== null && (antigravityModelPool(model) ?? pool) === pool;
   if (!window.id.startsWith(SCOPED_WINDOW_PREFIX)) return true;
   return model !== null && scopeToken(model).includes(window.id.slice(SCOPED_WINDOW_PREFIX.length));
 }

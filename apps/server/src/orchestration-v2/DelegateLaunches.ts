@@ -13,7 +13,11 @@ import {
   usageReports,
   workspaceUsage,
 } from "@t3tools/provider-core/server/usageLimits";
-import { exhaustedUsageWindow, windowLimitsModel } from "@t3tools/shared/usageLimits";
+import {
+  antigravityWindowPool,
+  exhaustedUsageWindow,
+  windowLimitsModel,
+} from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -241,14 +245,19 @@ function reconcileQuota(
     const confirmed =
       !provider.partial &&
       (!usageLimits.unavailable || (workspace && usageLimits.unavailable.reason === "unsupported"));
+    const pool = typeof model === "object" ? antigravityWindowPool(model.id) : undefined;
     const window =
       model === undefined
         ? exhaustedUsageWindow(provider, now, null)
-        : usageLimits.windows.find((candidate) =>
-            typeof model === "string"
-              ? !windowLimitsModel(candidate, null) && windowLimitsModel(candidate, model)
-              : candidate.id === model.id,
-          );
+        : usageLimits.windows
+            .filter((candidate) =>
+              typeof model === "string"
+                ? !windowLimitsModel(candidate, null) && windowLimitsModel(candidate, model)
+                : candidate.id === model.id ||
+                  (pool !== undefined && antigravityWindowPool(candidate.id) === pool),
+            )
+            // Antigravity reports a disabled window as unused beside its pool's exhausted one.
+            .toSorted((a, b) => b.usedPercent - a.usedPercent)[0];
     // A workspace lists its Go plan and all budgets. A gateway needs an explicit refill.
     if (model !== undefined && !window && !workspace) continue;
     if (confirmed) confirmedAt = Date.parse(usageLimits.checkedAt);

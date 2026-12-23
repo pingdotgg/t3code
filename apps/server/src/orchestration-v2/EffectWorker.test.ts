@@ -197,6 +197,51 @@ it.effect(
     ),
 );
 
+it.effect("an exhausted Antigravity Claude/GPT pool holds only that pool's subagents", () =>
+  Effect.gen(function* () {
+    const launches = yield* DelegateLaunches.DelegateLaunches;
+    const instance = ProviderInstanceId.make("antigravity");
+    const now = yield* DateTime.now;
+    const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 1 }));
+    yield* launches.observe(
+      instance,
+      {
+        id: TurnItemId.make("agy-3p-limit"),
+        providerThreadId,
+        startedAt: now,
+        updatedAt: now,
+        status: "failed",
+        failure: {
+          class: "usage_limit",
+          code: "RESOURCE_EXHAUSTED",
+          message: "You have reached your quota.",
+          retryable: true,
+          resetAt,
+        },
+      },
+      {
+        timedRetries: new Map(),
+        model: "claude-opus-5-5",
+        modelCooldown: { model: "claude-opus-5-5", resetAt, windowId: "3p-" },
+      },
+    );
+    const slot = { capacity: 4, release: Effect.void };
+    const launch = (attempt: string, model: string) =>
+      launches
+        .acquire(instance, threadId, RunAttemptId.make(attempt), slot, model)
+        .pipe(Effect.flatMap((admission) => admission.valid));
+    assert.isTrue(yield* launch("gemini", "gemini-4-neon").pipe(Effect.scoped));
+    const sonnet = yield* launch("sonnet", "claude-sonnet-5-5").pipe(Effect.forkScoped);
+    yield* TestClock.adjust("59 minutes");
+    assert.isUndefined(sonnet.pollUnsafe());
+    yield* TestClock.adjust("2 minutes");
+    assert.isTrue(yield* Fiber.join(sonnet));
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty))),
+  ),
+);
+
 const lockedIndexMessage =
   "Git's index is locked. Wait for other Git operations to finish, then try again.";
 const rollbackCheckpointId = CheckpointId.make("checkpoint:effect-worker-rollback");

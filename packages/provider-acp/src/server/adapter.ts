@@ -478,6 +478,12 @@ export interface AcpAdapterFlavor {
     readonly promptCapabilities: EffectAcpSchema.AgentCapabilities["promptCapabilities"];
   }) => Effect.Effect<ReadonlyArray<EffectAcpSchema.ContentBlock>, EffectAcpErrors.AcpError>;
   readonly promptFailure?: (cause: unknown) => OrchestrationV2ProviderFailure | undefined;
+  /** Limits a failed turn's hold to the models that share its quota instead of the whole account. */
+  readonly modelCooldownForFailure?: (input: {
+    readonly failure: OrchestrationV2ProviderFailure;
+    readonly model: string;
+    readonly appliedModel: string | undefined;
+  }) => { readonly resetAt: string; readonly windowId: string } | undefined;
   /** The flavor's runtime refuses a version the policy rates broken when it starts. */
   readonly checksVersionAtHandshake?: boolean;
   /**
@@ -10489,6 +10495,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               (followsAgentWorkState &&
                 rootSessionId !== null &&
                 hasWorkingDescendant(rootSessionId)));
+          const modelCooldown =
+            settledStatus === "failed" && failure && flavor.modelCooldownForFailure
+              ? flavor.modelCooldownForFailure({
+                  failure,
+                  model: executedModel ?? context.input.modelSelection.model,
+                  appliedModel: (yield* Ref.get(activeSessionSetup))?.sessionSetupResult.models
+                    ?.currentModelId,
+                })
+              : undefined;
           yield* emitProviderEvent(
             settledStatus === "failed"
               ? {
@@ -10504,6 +10519,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   status: settledStatus,
                   ...(childTurnsContinue ? { childTurnsContinue: true } : {}),
                   failure: failure ?? makeProviderFailure({ class: "provider_error" }),
+                  ...(modelCooldown && { modelCooldown }),
                   ...(context.providerRetry === undefined
                     ? {}
                     : {
