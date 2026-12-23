@@ -704,6 +704,7 @@ const SETTLE_AFTER_RUN_WAIT_MS = 24 * 60 * 60 * 1_000;
 const FORCE_STOP_REASON = "Force stopped by user";
 const FORCE_STOP_RELEASE_WAIT = "10 seconds";
 const isForceStopThreadError = Schema.is(OrchestrationV2ForceStopThreadError);
+const isRuntimeRequestId = Schema.is(RuntimeRequestId);
 
 const make = Effect.gen(function* () {
   const observe = yield* HistoryReads.HistoryReads;
@@ -1422,16 +1423,17 @@ const make = Effect.gen(function* () {
               messageRoles: ["user"],
               messageRunIds: laterRuns.map((run) => run.id),
             })).messages;
-      const answerRequestIds = laterMessages.flatMap((message) =>
-        message.id.startsWith("async-answer:")
-          ? [RuntimeRequestId.make(message.id.slice("async-answer:".length))]
-          : [],
-      );
-      const answeredRunByRequestId = new Map<RuntimeRequestId, RunId>();
+      // Clients choose message ids, so the suffix may not be a request id.
+      const answerRequestIds = laterMessages
+        .filter((message) => message.id.startsWith("async-answer:"))
+        .map((message) => message.id.slice("async-answer:".length))
+        .filter(isRuntimeRequestId);
+      const answeredRunByMessageId = new Map<string, RunId>();
       if (answerRequestIds.length > 0) {
         const { turnItems } = yield* getProjectThreadRecords(input, ["turnItems"], {
           turnItemRequestIds: answerRequestIds,
           turnItemTypes: ["user_input_request"],
+          turnItemStatuses: ["completed"],
         });
         const nodeIdsWithoutRun = turnItems.flatMap((item) =>
           item.type === "user_input_request" && item.runId === null && item.nodeId !== null
@@ -1452,7 +1454,8 @@ const make = Effect.gen(function* () {
           if (item.type !== "user_input_request") continue;
           const runId =
             item.runId ?? (item.nodeId === null ? undefined : nodeRunById.get(item.nodeId));
-          if (runId !== undefined) answeredRunByRequestId.set(item.requestId, runId);
+          if (runId !== undefined)
+            answeredRunByMessageId.set(`async-answer:${item.requestId}`, runId);
         }
       }
       const messagesByRun = Map.groupBy(laterMessages, (message) => message.runId);
@@ -1491,13 +1494,8 @@ const make = Effect.gen(function* () {
           }
           const sourceRunId = message.notification?.sourceRunId;
           if (sourceRunId !== undefined) return [sourceRunId];
-          if (message.id.startsWith("async-answer:")) {
-            const answeredRunId = answeredRunByRequestId.get(
-              RuntimeRequestId.make(message.id.slice("async-answer:".length)),
-            );
-            return answeredRunId === undefined ? [] : [answeredRunId];
-          }
-          return [];
+          const answeredRunId = answeredRunByMessageId.get(message.id);
+          return answeredRunId === undefined ? [] : [answeredRunId];
         });
         if (wakes.some((parentRunId) => !dropped.has(parentRunId))) continue;
         if (wakes.length > 0 || own.some((message) => message.notification === undefined))
@@ -1507,7 +1505,8 @@ const make = Effect.gen(function* () {
       const records = {
         ...all,
         runs: all.runs.filter((run) => kept(run.id)),
-        messages: all.messages.filter((message) => kept(message.runId)),
+        // A held answer keeps the wait open, and only its message tells it from a held wake.
+        messages: [...all.messages, ...laterMessages].filter((message) => kept(message.runId)),
         subagents: all.subagents.filter((task) => kept(task.runId)),
         providerThreads: all.providerThreads.map((thread) => ({
           ...thread,
