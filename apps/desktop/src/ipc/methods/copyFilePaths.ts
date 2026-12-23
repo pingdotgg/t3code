@@ -4,23 +4,23 @@ import * as NodePath from "node:path";
 
 import { isNetworkPath } from "@t3tools/shared/path";
 
-const MAX_FILE_NAME_BYTES = 255;
-
 /** One path segment this OS accepts. A remote environment chose the name, so it is untrusted. */
 export function copiedFileName(name: string, platform: NodeJS.Platform): string {
   const windows = platform === "win32";
-  const safe = windows
-    ? name
-        .replace(/[<>:"/\\|?*\p{Cc}]/gu, "_")
-        .replace(/^(?=(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$))/i, "_")
-    : name.replace(/[/\0]/g, "_");
+  // On Windows, one byte is left for the prefix below.
+  const maxBytes = windows ? 254 : 255;
+  const safe = name.replace(windows ? /[<>:"/\\|?*\p{Cc}]/gu : /[/\0]/g, "_");
   const extension = /\.[^.]{1,32}$/.exec(safe)?.[0] ?? "";
   const stem = Array.from(safe.slice(0, safe.length - extension.length));
-  while (Buffer.byteLength(stem.join("") + extension) > MAX_FILE_NAME_BYTES) stem.pop();
-  const short = stem.join("") + extension;
-  // Windows drops trailing dots and spaces when it creates the file.
-  const final = windows ? short.replace(/[. ]+$/, "") : short;
-  return /^\.{0,2}$/.test(final) ? "file" : final;
+  while (Buffer.byteLength(stem.join("") + extension) > maxBytes) stem.pop();
+  let short = stem.join("") + extension;
+  if (windows) {
+    // Windows drops trailing dots and spaces, and device names stay reserved with an extension.
+    short = short
+      .replace(/[. ]+$/, "")
+      .replace(/^(?=(?:con|prn|aux|nul|com\d|lpt\d) *(?:\.|$))/i, "_");
+  }
+  return /^\.{0,2}$/.test(short) ? "file" : short;
 }
 
 /**

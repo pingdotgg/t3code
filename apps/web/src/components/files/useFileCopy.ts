@@ -22,6 +22,7 @@ export async function copyFileToClipboard(
   const copy = ++latestCopy;
   let toast: string | undefined;
   const timer = setTimeout(() => {
+    if (copy !== latestCopy) return;
     toast = toastManager.add({ type: "loading", title: m(msg("Copying file…")) });
   }, 300);
   try {
