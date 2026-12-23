@@ -18789,6 +18789,71 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.isAtMost(fullSteps, trimmedSteps * 1.25);
       }),
   );
+
+  it.effect("threadTouch writes only updated_at and thread readers overlay it", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = ThreadId.make("thread:column-only-touch");
+      const createdAt = DateTime.makeUnsafe("2026-12-01T00:00:00.000Z");
+      const touchedAt = DateTime.makeUnsafe("2026-12-01T00:05:00.000Z");
+      yield* store.apply(
+        threadCreatedEvent("event:column-only-touch:create", makeThread(threadId, createdAt)),
+      );
+      const [before] = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
+      `;
+      const runId = RunId.make("run:column-only-touch");
+      const nodeId = NodeId.make("node:column-only-touch");
+      yield* store.apply({
+        id: EventId.make("event:column-only-touch:run"),
+        type: "run.created",
+        threadId,
+        runId,
+        nodeId,
+        occurredAt: touchedAt,
+        payload: {
+          id: runId,
+          threadId,
+          ordinal: 1,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          providerThreadId: null,
+          userMessageId: MessageId.make("message:column-only-touch"),
+          rootNodeId: nodeId,
+          activeAttemptId: null,
+          status: "running",
+          requestedAt: touchedAt,
+          startedAt: touchedAt,
+          completedAt: null,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      });
+      const [after] = yield* sql<{ readonly updated_at: string; readonly payload_json: string }>`
+        SELECT updated_at, payload_json FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
+      `;
+      const touchedIso = DateTime.formatIso(touchedAt);
+      assert.strictEqual(after?.updated_at, touchedIso);
+      assert.strictEqual(after?.payload_json, before?.payload_json);
+      assert.strictEqual(
+        DateTime.formatIso((yield* store.getThread(threadId)).updatedAt),
+        touchedIso,
+      );
+      assert.strictEqual(
+        DateTime.formatIso(
+          (yield* store.getShellSnapshot({ threadIds: [threadId] })).threads[0]!.updatedAt,
+        ),
+        touchedIso,
+      );
+      assert.strictEqual(
+        DateTime.formatIso(
+          (yield* store.getPullRequestSnapshot({ threadId })).threads[0]!.updatedAt,
+        ),
+        touchedIso,
+      );
+    }),
+  );
 });
 
 // A removed queue entry is hidden once an earlier run outlives it. The running run right before
