@@ -7824,6 +7824,34 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         ),
         [archivedThreadId],
       );
+
+      // A page can cut through a timestamp tie whose ids sort differently in SQLite and JS.
+      const childId = ThreadId.make("thread:sql-project-shell:a-Z");
+      for (const id of [childId, ThreadId.make("thread:sql-project-shell:side")]) {
+        yield* projectionStore.apply(
+          threadCreatedEvent(
+            `event:${id}:created`,
+            makeThread(id, DateTime.makeUnsafe(now), {
+              projectId,
+              lineage: {
+                parentThreadId: activeThreadId,
+                rootThreadId: activeThreadId,
+                relationshipToParent: id === childId ? "subagent" : "fork",
+                sideChat: id !== childId,
+              },
+            }),
+          ),
+        );
+      }
+      const expected = [activeThreadId, forkThreadId, childId].sort((a, b) => b.localeCompare(a));
+      for (let cursor = 0; cursor <= expected.length; cursor++) {
+        const page = yield* projectionStore.listActiveThreadPage({ projectId, cursor, limit: 1 });
+        assert.equal(page.total, expected.length);
+        assert.deepEqual(
+          page.threads.map(({ id }) => id),
+          expected.slice(cursor, cursor + 1),
+        );
+      }
     }),
   );
 
@@ -10993,7 +11021,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         recovery.runs.map((run) => run.id),
         [firstRunId, secondRunId],
       );
-      assert.lengthOf(statements, 2);
+      assert.lengthOf(statements, 1);
+      assert.include(statements[0]!, "orchestration_v2_projection_threads");
       for (const statement of statements.filter((query) => query.includes("turn_items"))) {
         const plan = (yield* sql.unsafe<{ readonly detail: string }>(
           `EXPLAIN QUERY PLAN ${statement}`,
