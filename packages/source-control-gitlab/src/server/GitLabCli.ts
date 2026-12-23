@@ -295,6 +295,7 @@ export interface GitLabRepositoryCloneUrls {
   readonly nameWithOwner: string;
   readonly url: string;
   readonly sshUrl: string;
+  readonly forkOf: string | null;
 }
 
 export class GitLabCli extends Context.Service<
@@ -372,6 +373,9 @@ const RawGitLabRepositoryCloneUrlsSchema = Schema.Struct({
   web_url: TrimmedNonEmptyString,
   http_url_to_repo: TrimmedNonEmptyString,
   ssh_url_to_repo: TrimmedNonEmptyString,
+  forked_from_project: Schema.optional(
+    Schema.NullOr(Schema.Struct({ path_with_namespace: TrimmedNonEmptyString })),
+  ),
 });
 
 const RawGitLabDefaultBranchSchema = Schema.Struct({
@@ -405,6 +409,7 @@ function normalizeRepositoryCloneUrls(
     nameWithOwner: raw.path_with_namespace,
     url: raw.web_url,
     sshUrl: raw.ssh_url_to_repo,
+    forkOf: raw.forked_from_project?.path_with_namespace ?? null,
   };
 }
 

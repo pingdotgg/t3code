@@ -359,12 +359,18 @@ const RepositorySchema = Schema.Struct({
   clone_url: Schema.String,
   ssh_url: Schema.String,
   default_branch: Schema.optional(Schema.NullOr(Schema.String)),
+  fork: Schema.optional(Schema.Boolean),
+  parent: Schema.optional(Schema.NullOr(Schema.Struct({ full_name: Schema.String }))),
 });
-const cloneUrls = (raw: typeof RepositorySchema.Type) => ({
-  nameWithOwner: raw.full_name,
-  url: raw.clone_url,
-  sshUrl: raw.ssh_url,
-});
+const cloneUrls = (raw: typeof RepositorySchema.Type) => {
+  const forkOf = raw.fork === false ? null : raw.parent?.full_name.trim() || undefined;
+  return {
+    nameWithOwner: raw.full_name,
+    url: raw.clone_url,
+    sshUrl: raw.ssh_url,
+    ...(forkOf === undefined ? {} : { forkOf }),
+  };
+};
 const repositoryPath = (repository: string) =>
   `repos/${repository.split("/").map(encodeURIComponent).join("/")}`;
 

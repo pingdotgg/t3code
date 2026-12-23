@@ -1543,13 +1543,16 @@ const make = Effect.gen(function* () {
         : (sourceControlDefinitions.parseChangeRequestUrl(changeRequest.url)?.link ?? null);
     const base = link?.host.toLowerCase() === project.host ? link.repository.toLowerCase() : null;
     const head = changeRequest?.headRepositoryNameWithOwner?.toLowerCase() ?? null;
-    const found =
-      (base === null
-        ? undefined
-        : onHost.find((candidate) => candidate.repository.toLowerCase() === base)) ??
-      (head === null
-        ? undefined
-        : onHost.find((candidate) => candidate.repository.toLowerCase() === head));
+    // One pass: the pull request's own repository wins over its head's.
+    let found: SupportedProject | undefined;
+    for (const candidate of onHost) {
+      const name = candidate.repository.toLowerCase();
+      if (name === base) {
+        found = candidate;
+        break;
+      }
+      if (name === head) found ??= candidate;
+    }
     return {
       ...(found === undefined
         ? named(requested ?? project.project, false)

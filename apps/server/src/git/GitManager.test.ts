@@ -5428,39 +5428,57 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
   it.effect.each([
     {
       case: "refuses a repository the host places in another fork network",
-      origin: "acme/unrelated",
+      origin: "https://github.com/acme/unrelated.git",
       lookups: { "acme/unrelated": null, "octocat/spoon": null },
       refused: true,
     },
     {
+      case: "refuses a repository whose relation the host does not report",
+      origin: "https://github.com/acme/unrelated.git",
+      lookups: { "acme/unrelated": undefined, "octocat/spoon": undefined },
+      refused: true,
+    },
+    {
+      case: "refuses a repository the host cannot read",
+      origin: "https://github.com/acme/unrelated.git",
+      lookups: {},
+      refused: true,
+    },
+    {
+      case: "refuses an unrelated repository on another host",
+      origin: "https://gitlab.com/acme/unrelated.git",
+      lookups: { "acme/unrelated": null, "octocat/spoon": null },
+      refused: true,
+    },
+    {
+      case: "allows a mirror with the same repository path on another host",
+      origin: "https://gitlab.com/octocat/spoon.git",
+      lookups: {},
+      refused: false,
+    },
+    {
       case: "allows a renamed fork whose only remote is the fork",
-      origin: "me/renamed-fork",
+      origin: "https://github.com/me/renamed-fork.git",
       lookups: { "me/renamed-fork": "octocat/spoon", "octocat/spoon": null },
       refused: false,
     },
     {
       case: "allows a remote that still has the repository's old name",
-      origin: "octocat/old-spoon",
+      origin: "https://github.com/octocat/old-spoon.git",
       lookups: { "octocat/old-spoon": null },
       renamedTo: "octocat/spoon",
-      refused: false,
-    },
-    {
-      case: "allows a checkout the host cannot place",
-      origin: "acme/unrelated",
-      lookups: {},
       refused: false,
     },
   ])("$case when preparing a pull request named by URL", (input) =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
       yield* initRepo(repoDir);
-      yield* runGit(repoDir, ["remote", "add", "origin", `https://github.com/${input.origin}.git`]);
+      yield* runGit(repoDir, ["remote", "add", "origin", input.origin]);
       // Tracked changes stop an allowed local checkout before it reaches the network.
-      NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "changed\n");
+      if (!input.refused) NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "changed\n");
       const url = "https://github.com/octocat/spoon/pull/7";
-      const { manager } = yield* makeManager({
-        remoteUrl: `https://github.com/${input.origin}.git`,
+      const { manager, providerCalls } = yield* makeManager({
+        remoteUrl: input.origin,
         providerScenario: {
           pullRequest: {
             number: 7,
@@ -5476,22 +5494,34 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           repositoryCloneUrls: Object.fromEntries(
             Object.entries(input.lookups).map(([repository, forkOf]) => [
               repository,
-              { url: repository, sshUrl: repository, forkOf },
+              { url: repository, sshUrl: repository, ...(forkOf === undefined ? {} : { forkOf }) },
             ]),
           ),
           ...(input.renamedTo === undefined ? {} : { renamedTo: input.renamedTo }),
         },
       });
 
-      const error = yield* preparePullRequestThread(manager, {
-        cwd: repoDir,
-        reference: url,
-        mode: "local",
-      }).pipe(Effect.flip);
+      const error = yield* Effect.forEach(["local", "worktree"] as const, (mode) =>
+        input.refused || mode === "local"
+          ? preparePullRequestThread(manager, { cwd: repoDir, reference: url, mode }).pipe(
+              Effect.flip,
+            )
+          : Effect.succeed(null),
+      ).pipe(Effect.map(([local]) => local));
 
-      expect(error.message).toContain(
+      expect(error?.message).toContain(
         input.refused ? "not a checkout of octocat/spoon" : "uncommitted changes",
       );
+      if (input.refused) {
+        // Nothing was fetched or written: no fork remote, no worktree, no checkout.
+        expect((yield* runGit(repoDir, ["remote"])).stdout.trim()).toBe("origin");
+        expect(
+          (yield* runGit(repoDir, ["worktree", "list"])).stdout.trim().split("\n"),
+        ).toHaveLength(1);
+        expect(providerCalls.some((call) => call.operation === "checkoutChangeRequest")).toBe(
+          false,
+        );
+      }
     }),
   );
 
