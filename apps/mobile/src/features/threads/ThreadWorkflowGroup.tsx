@@ -8,6 +8,7 @@ import {
   type SubagentWorkflowGroup,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import type { ThreadSubagentOverviewRow } from "@t3tools/client-runtime/state/thread-subagents";
+import type { SubagentProvider } from "@t3tools/client-runtime/state/server-provider-lookup";
 import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2Subagent } from "@t3tools/contracts/orchestrationV2";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
@@ -24,7 +25,7 @@ import { TREE_TEXT_INSET, TreeRow } from "../../components/ui/TreeRow";
 import type { TreeRowProps } from "../../components/ui/TreeRow.types";
 import { cn } from "../../lib/cn";
 import { useThreadShell } from "../../state/entities";
-import { SubagentProviderSegment, useSubagentProvider, type SubagentProvider } from "./SubagentRow";
+import { SubagentProviderSegment, useSubagentProvider } from "./SubagentRow";
 import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
 import {
   nextWorkflowSelection,

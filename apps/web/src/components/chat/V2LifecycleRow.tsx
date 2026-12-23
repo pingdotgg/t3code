@@ -70,7 +70,6 @@ import {
   brandProviderInstanceEntries,
   deriveProviderInstanceEntries,
   providerInstanceBadges,
-  sortProviderInstanceEntries,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
 import { formatShortTimestamp } from "../../timestampFormat";
@@ -327,20 +326,20 @@ function SubagentAvatar({
   );
 }
 
-/** Badges by instance id, resolved once per provider list for every avatar of an environment. */
-const subagentBadgesAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get) => {
-    const derived = deriveProviderInstanceEntries(
-      get(providersIgnoringCheckedAtAtom(environmentId)),
-    );
-    const settings = get(serverEnvironment.settingsValueAtom(environmentId));
-    return providerInstanceBadges(
-      sortProviderInstanceEntries(
-        settings ? brandProviderInstanceEntries(derived, settings) : derived,
-      ),
-    );
-  }).pipe(Atom.withLabel(`subagent-badges:${environmentId}`)),
-);
+/** Badges by instance id, resolved once per provider list for every row of an environment. */
+const badgesAtomFamily = (label: string, applySettings: typeof applyProviderInstanceSettings) =>
+  Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const derived = deriveProviderInstanceEntries(
+        get(providersIgnoringCheckedAtAtom(environmentId)),
+      );
+      const settings = get(serverEnvironment.settingsValueAtom(environmentId));
+      return providerInstanceBadges(settings ? applySettings(derived, settings, null) : derived);
+    }).pipe(Atom.withLabel(`${label}:${environmentId}`)),
+  );
+
+const subagentBadgesAtom = badgesAtomFamily("subagent-badges", brandProviderInstanceEntries);
+const handoffBadgesAtom = badgesAtomFamily("handoff-badges", applyProviderInstanceSettings);
 
 // Select strings; status pushes replace providers even when avatar fields are unchanged.
 export function EnvironmentSubagentAvatar({
@@ -867,9 +866,8 @@ export function HandoffRow(props: {
   const { from: fromEndpoints, to } = props.endpoints;
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
   const derived = deriveProviderInstanceEntries(props.providers);
-  const entries = sortProviderInstanceEntries(
-    settings ? applyProviderInstanceSettings(derived, settings, null) : derived,
-  );
+  const entries = settings ? applyProviderInstanceSettings(derived, settings, null) : derived;
+  const badges = useAtomValue(handoffBadgesAtom(props.environmentId));
   return (
     <TimelineSystemDivider
       label={props.pending ? gt`Context handoff pending` : gt`Context handoff`}
@@ -885,6 +883,7 @@ export function HandoffRow(props: {
             >
               <HandoffEndpoint
                 entries={entries}
+                badges={badges}
                 instanceId={endpoint.instanceId}
                 model={endpoint.model}
               />
@@ -899,7 +898,12 @@ export function HandoffRow(props: {
             {fromEndpoints.length > 0 ? (
               <ArrowRightIcon aria-hidden="true" className="size-3 shrink-0" />
             ) : null}
-            <HandoffEndpoint entries={entries} instanceId={to.instanceId} model={to.model} />
+            <HandoffEndpoint
+              entries={entries}
+              badges={badges}
+              instanceId={to.instanceId}
+              model={to.model}
+            />
           </span>
         </span>
       }
@@ -909,11 +913,12 @@ export function HandoffRow(props: {
 
 function HandoffEndpoint(props: {
   readonly entries: ReadonlyArray<ProviderInstanceEntry>;
+  readonly badges: ReadonlyMap<string, string>;
   readonly instanceId: ProviderInstanceId;
   readonly model?: string | undefined;
 }) {
   const entry = props.entries.find((candidate) => candidate.instanceId === props.instanceId);
-  const badgeText = entry && providerInstanceBadges(props.entries).get(entry.instanceId);
+  const badgeText = entry && props.badges.get(entry.instanceId);
   const model = props.model?.trim();
   const providerModel =
     model === undefined || model.length === 0

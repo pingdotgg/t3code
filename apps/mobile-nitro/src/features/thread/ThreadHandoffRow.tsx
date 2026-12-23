@@ -7,18 +7,16 @@ import {
 } from "@t3tools/client-runtime/handoff";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import {
-  normalizeProviderAccentColor,
-  resolveProviderInstanceDisplayName,
-  resolveProviderInstanceInitials,
-  shouldShowInstanceBadge,
-} from "@t3tools/client-runtime/state/provider-instance-display";
+  serverProviderLookup,
+  type ServerProviderLookup,
+} from "@t3tools/client-runtime/state/server-provider-lookup";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2ModelSwitch,
   OrchestrationV2ProjectedTurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { resolveEnvironmentMachineKind, type ServerProvider } from "@t3tools/contracts/server";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { type ReactNode, useMemo } from "react";
@@ -35,12 +33,6 @@ import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
 import { ProviderIcon, ProviderInstanceIcon } from "../modelPicker/ProviderIcon.tsx";
 import { MACHINE_SYMBOLS } from "../settings/EnvironmentRows.tsx";
-
-type HandoffProvider = ServerProvider & {
-  readonly displayName: string;
-  readonly driverKind: ServerProvider["driver"];
-  readonly acpRegistryAgentId: string | undefined;
-};
 
 function handoffEndpointsAtom(
   environmentId: EnvironmentId,
@@ -245,21 +237,7 @@ export function ThreadHandoffDivider(props: {
   const theme = useTheme();
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
   const { endpoints } = props;
-  const providers: ReadonlyArray<HandoffProvider> = (config?.providers ?? []).map((provider) => {
-    const rawConfig = config?.settings.providerInstances[provider.instanceId]?.config;
-    const instanceConfig =
-      rawConfig !== null && typeof rawConfig === "object"
-        ? (rawConfig as Readonly<Record<string, unknown>>)
-        : null;
-    const agentId = instanceConfig?.source === "local" ? undefined : instanceConfig?.agentId;
-    return {
-      ...provider,
-      displayName: resolveProviderInstanceDisplayName(provider),
-      driverKind: provider.driver,
-      accentColor: normalizeProviderAccentColor(provider.accentColor),
-      acpRegistryAgentId: typeof agentId === "string" ? agentId.trim() || undefined : undefined,
-    };
-  });
+  const providers = serverProviderLookup(config);
   return (
     <ThreadContextDivider
       label={props.label}
@@ -304,22 +282,20 @@ export function ThreadHandoffDivider(props: {
 function HandoffEndpoint(props: {
   readonly instanceId: ProviderInstanceId;
   readonly model?: string | undefined;
-  readonly providers: ReadonlyArray<HandoffProvider>;
+  readonly providers: ServerProviderLookup;
 }) {
   const theme = useTheme();
-  const provider = props.providers.find((candidate) => candidate.instanceId === props.instanceId);
+  const { provider, badgeText } = props.providers.get(props.instanceId) ?? {};
   const model = provider?.models.find((candidate) => candidate.slug === props.model);
   const label =
     (model ? resolveModelShortName(model, provider?.driver) : undefined) ??
     model?.name ??
     props.model ??
-    (provider ? resolveProviderInstanceDisplayName(provider) : props.instanceId);
-  const showBadge = provider !== undefined && shouldShowInstanceBadge(provider, props.providers);
+    provider?.displayName ??
+    props.instanceId;
   return (
     <Pressable
-      onPress={() =>
-        alert(label, provider ? resolveProviderInstanceDisplayName(provider) : props.instanceId)
-      }
+      onPress={() => alert(label, provider?.displayName ?? props.instanceId)}
       layout={{
         minHeight: 24,
         flexDirection: "row",
@@ -328,15 +304,15 @@ function HandoffEndpoint(props: {
         gap: 6,
       }}
     >
-      {showBadge && provider !== undefined ? (
+      {badgeText !== undefined && provider !== undefined ? (
         <ProviderInstanceIcon
           driver={provider.driver}
           iconUrl={provider.iconUrl}
           size={14}
-          displayName={resolveProviderInstanceDisplayName(provider)}
+          displayName={provider.displayName}
           accentColor={provider.accentColor}
           showBadge
-          badgeText={resolveProviderInstanceInitials(provider, props.providers)}
+          badgeText={badgeText}
         />
       ) : (
         <ProviderIcon

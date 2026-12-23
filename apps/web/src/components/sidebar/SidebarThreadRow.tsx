@@ -184,6 +184,7 @@ export type SidebarProviderEntry = Pick<
   ProviderInstanceEntry,
   | "instanceId"
   | "driverKind"
+  | "isDefault"
   | "enabled"
   | "displayName"
   | "accentColor"

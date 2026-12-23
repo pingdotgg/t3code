@@ -18,6 +18,10 @@ import {
   type ThreadTurnSubagents,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
+import {
+  serverProviderLookup,
+  type ServerProviderLookup,
+} from "@t3tools/client-runtime/state/server-provider-lookup";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
@@ -61,12 +65,10 @@ import {
 } from "../../ui/TreeRow.tsx";
 import { QueuedPill } from "./QueueSheet.tsx";
 import {
-  buildSubagentProviderLookup,
   MetaElapsed,
   MetaSeparator,
   MetaText,
   SubagentMetadataSegments,
-  type SubagentProviderLookup,
   SubagentStatusDot,
   toneColor,
 } from "./SubagentMeta.tsx";
@@ -251,7 +253,7 @@ function agentSections(rows: ReadonlyArray<ThreadSubagentOverviewRow>): AgentSec
 type AgentTreeContext = {
   readonly environmentId: EnvironmentId;
   readonly reach: ReturnType<typeof useLinkedThreadReach>;
-  readonly providerLookup: SubagentProviderLookup;
+  readonly providerLookup: ServerProviderLookup;
   readonly parentShell: OrchestrationV2ThreadShell | null;
   readonly shellsById: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>;
   readonly projectsById: ReadonlyMap<ProjectId, OrchestrationProjectShell>;
@@ -465,7 +467,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(threadRef.environmentId));
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
 
-  const providerLookup = useMemo(() => buildSubagentProviderLookup(serverConfig), [serverConfig]);
+  const providerLookup = useMemo(() => serverProviderLookup(serverConfig), [serverConfig]);
   const projectsById = useMemo(() => {
     const map = new Map<ProjectId, OrchestrationProjectShell>();
     for (const project of allProjects) {

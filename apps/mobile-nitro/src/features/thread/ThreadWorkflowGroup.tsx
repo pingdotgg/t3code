@@ -8,6 +8,7 @@ import {
   type SubagentWorkflowGroup,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import type { ThreadSubagentOverviewRow } from "@t3tools/client-runtime/state/thread-subagents";
+import type { SubagentProvider } from "@t3tools/client-runtime/state/server-provider-lookup";
 import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2Subagent } from "@t3tools/contracts/orchestrationV2";
 import * as Atom from "effect/reactivity/Atom";
@@ -29,7 +30,6 @@ import {
   SubagentStatusDot,
   toneColor,
   useSubagentProvider,
-  type SubagentProvider,
 } from "./SubagentMeta.tsx";
 import {
   nextWorkflowSelection,

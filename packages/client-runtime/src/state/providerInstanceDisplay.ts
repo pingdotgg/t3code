@@ -98,13 +98,14 @@ function distinguishingInitials(
  * Owen" and "Job Harness · Angel" read OW and AN. Enabled siblings pick first, as if alone, so a
  * disabled account in an old thread never changes or repeats the badge of one in use.
  */
-export function resolveProviderInstanceInitials(
-  entry: ProviderInstanceInitialsEntry,
-  entries: Iterable<ProviderInstanceInitialsEntry>,
-): string {
-  const siblings = Array.from(entries)
-    .filter((candidate) => isBadgeSibling(entry, candidate))
-    .map((sibling) => ({ sibling, own: providerInstanceInitials(sibling.displayName) }));
+function assignInitials(
+  entries: ReadonlyArray<ProviderInstanceInitialsEntry>,
+): ReadonlyMap<string, string> {
+  const siblings = entries.map((sibling) => ({
+    sibling,
+    own: providerInstanceInitials(sibling.displayName),
+  }));
+  const assigned = new Map<string, string>();
   const inUse = new Set<string>();
   for (const enabled of [true, false]) {
     const picking = siblings.filter(({ sibling }) => sibling.enabled === enabled);
@@ -126,10 +127,20 @@ export function resolveProviderInstanceInitials(
       }
       taken.add(resolved);
       if (enabled) inUse.add(resolved);
-      if (sibling.instanceId === entry.instanceId) return resolved;
+      assigned.set(sibling.instanceId, resolved);
     }
   }
-  return providerInstanceInitials(entry.displayName);
+  return assigned;
+}
+
+export function resolveProviderInstanceInitials(
+  entry: ProviderInstanceInitialsEntry,
+  entries: Iterable<ProviderInstanceInitialsEntry>,
+): string {
+  const siblings = Array.from(entries).filter((candidate) => isBadgeSibling(entry, candidate));
+  return (
+    assignInitials(siblings).get(entry.instanceId) ?? providerInstanceInitials(entry.displayName)
+  );
 }
 
 export function normalizeProviderAccentColor(value: string | undefined): string | undefined {
@@ -200,25 +211,39 @@ export function shouldShowInstanceBadge(
   return false;
 }
 
-type BadgeEntries = {
-  values(): Iterable<ProviderInstanceInitialsEntry & { readonly accentColor?: string | undefined }>;
-};
+type BadgeEntry = ProviderInstanceInitialsEntry & { readonly accentColor?: string | undefined };
 
-const badgesByEntries = new WeakMap<BadgeEntries, ReadonlyMap<string, string>>();
+const badgesByEntries = new WeakMap<object, ReadonlyMap<string, string>>();
 
 /**
  * The initials of every instance that shows a badge, by instance id. Lists show one instance on
- * many rows, so the result is kept for as long as the caller keeps the same `entries`.
+ * many rows, so the result is kept for as long as the caller keeps the same `entries`. `order`
+ * is the picker's order, when `entries` are not in it: siblings pick their initials in turn.
  */
-export function providerInstanceBadges(entries: BadgeEntries): ReadonlyMap<string, string> {
+export function providerInstanceBadges<Entry extends BadgeEntry>(
+  entries: { values(): Iterable<Entry> },
+  order?: (entries: ReadonlyArray<Entry>) => ReadonlyArray<Entry>,
+): ReadonlyMap<string, string> {
   const cached = badgesByEntries.get(entries);
   if (cached) return cached;
   const all = Array.from(entries.values());
-  const badges = new Map(
-    all
-      .filter((entry) => shouldShowInstanceBadge(entry, all))
-      .map((entry) => [entry.instanceId, resolveProviderInstanceInitials(entry, all)] as const),
-  );
+  const sameLogo = new Map<string, Entry[]>();
+  for (const entry of order ? order(all) : all) {
+    const logo =
+      entry.driverKind === "acpRegistry"
+        ? `acpRegistry:${entry.acpRegistryAgentId ?? ""}`
+        : entry.driverKind;
+    const siblings = sameLogo.get(logo);
+    if (siblings) siblings.push(entry);
+    else sameLogo.set(logo, [entry]);
+  }
+  const badges = new Map<string, string>();
+  for (const siblings of sameLogo.values()) {
+    const badged = siblings.filter((entry) => shouldShowInstanceBadge(entry, siblings));
+    if (badged.length === 0) continue;
+    const initials = assignInitials(siblings);
+    for (const { instanceId } of badged) badges.set(instanceId, initials.get(instanceId)!);
+  }
   badgesByEntries.set(entries, badges);
   return badges;
 }

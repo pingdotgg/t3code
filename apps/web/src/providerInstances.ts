@@ -17,18 +17,13 @@ import {
   isProviderSnapshotHealthy,
   isProviderSnapshotPickerReady,
   normalizeProviderAccentColor,
-  providerInstanceBadges,
+  providerInstanceBadges as resolveProviderInstanceBadges,
   resolveProviderInstanceDisplayName,
   resolveProviderInstanceInitials,
   shouldShowInstanceBadge,
 } from "@t3tools/client-runtime/state/provider-instance-display";
 
-export {
-  normalizeProviderAccentColor,
-  providerInstanceBadges,
-  resolveProviderInstanceInitials,
-  shouldShowInstanceBadge,
-};
+export { normalizeProviderAccentColor, resolveProviderInstanceInitials, shouldShowInstanceBadge };
 
 /** Placeholder for untargetable drafts. Never persist or dispatch it; disable send until replaced. */
 export const NO_PROVIDER_MODEL_SELECTION: ModelSelection = {
@@ -124,11 +119,7 @@ export function deriveProviderEntriesByEnvironment(
     const entries = settings ? brandProviderInstanceEntries(derived, settings) : derived;
     byEnvironment.set(
       environmentId,
-      new Map(
-        sortProviderInstanceEntries(entries).map(
-          (entry) => [entry.instanceId as string, entry] as const,
-        ),
-      ),
+      new Map(entries.map((entry) => [entry.instanceId as string, entry] as const)),
     );
   }
   return byEnvironment;
@@ -198,10 +189,10 @@ export function providerInstanceEntriesFor(
 }
 
 /** Picker order: each driver's default instance first, then its custom instances. */
-export function sortProviderInstanceEntries(
-  entries: ReadonlyArray<ProviderInstanceEntry>,
-): ReadonlyArray<ProviderInstanceEntry> {
-  const byKind = new Map<ProviderDriverKind, ProviderInstanceEntry[]>();
+export function sortProviderInstanceEntries<
+  Entry extends Pick<ProviderInstanceEntry, "driverKind" | "isDefault">,
+>(entries: ReadonlyArray<Entry>): ReadonlyArray<Entry> {
+  const byKind = new Map<ProviderDriverKind, Entry[]>();
   for (const entry of entries) {
     const bucket = byKind.get(entry.driverKind);
     if (bucket) {
@@ -210,13 +201,31 @@ export function sortProviderInstanceEntries(
       byKind.set(entry.driverKind, [entry]);
     }
   }
-  const sorted: ProviderInstanceEntry[] = [];
+  const sorted: Entry[] = [];
   for (const bucket of byKind.values()) {
     const defaults = bucket.filter((entry) => entry.isDefault);
     const customs = bucket.filter((entry) => !entry.isDefault);
     sorted.push(...defaults, ...customs);
   }
   return sorted;
+}
+
+/** The model picker's initials for every instance that shows a badge, by instance id. */
+export function providerInstanceBadges(entries: {
+  values(): Iterable<
+    Pick<
+      ProviderInstanceEntry,
+      | "instanceId"
+      | "driverKind"
+      | "displayName"
+      | "accentColor"
+      | "acpRegistryAgentId"
+      | "enabled"
+      | "isDefault"
+    >
+  >;
+}): ReadonlyMap<string, string> {
+  return resolveProviderInstanceBadges(entries, sortProviderInstanceEntries);
 }
 
 function getProviderInstanceEntry(

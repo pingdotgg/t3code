@@ -87,7 +87,6 @@ import {
   applyProviderInstanceSettings,
   deriveProviderInstanceEntries,
   hasInstanceBadge,
-  sortProviderInstanceEntries,
 } from "../../providerInstances";
 import { threadEnvironment } from "../../state/threads";
 import { orchestrationEnvironment, threadTitlesRead } from "../../state/orchestration";
@@ -615,15 +614,13 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   // Derive graphs after hooks to preserve their compiler cache.
   const providers = providersByEnvironment.get(props.environmentId);
   const derivedProviderEntries = deriveProviderInstanceEntries(providers ?? []);
-  const providerEntries = sortProviderInstanceEntries(
-    settings
-      ? applyProviderInstanceSettings(
-          derivedProviderEntries,
-          settings,
-          currentThread?.projectId ?? null,
-        )
-      : derivedProviderEntries,
-  );
+  const providerEntries = settings
+    ? applyProviderInstanceSettings(
+        derivedProviderEntries,
+        settings,
+        currentThread?.projectId ?? null,
+      )
+    : derivedProviderEntries;
   const projects = allProjects.filter((project) => project.environmentId === props.environmentId);
   const parentNativeStatus = parentProjection
     ? deriveProviderSubagentStatus(parentProjection)?.status

@@ -13,6 +13,10 @@ import {
 } from "@t3tools/client-runtime/state/thread-subagents";
 import type { SubagentWorkflowGroup } from "@t3tools/client-runtime/state/subagentRuntime";
 import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
+import {
+  serverProviderLookup,
+  type ServerProviderLookup,
+} from "@t3tools/client-runtime/state/server-provider-lookup";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import {
@@ -49,11 +53,7 @@ import {
   threadFamilies,
 } from "../../state/threads";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
-import {
-  buildSubagentProviderLookup,
-  SubagentMetadataSegments,
-  type SubagentProviderLookup,
-} from "./SubagentRow";
+import { SubagentMetadataSegments } from "./SubagentRow";
 import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";
 import { useVisibleElapsedClock } from "./use-visible-second-clock";
@@ -322,7 +322,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   const serverConfig = useEnvironmentServerConfig(target.environmentId);
   const allProjects = useProjects();
 
-  const providerLookup = buildSubagentProviderLookup(serverConfig);
+  const providerLookup = serverProviderLookup(serverConfig);
   const projectsById = new Map<ProjectId, OrchestrationProjectShell>();
   for (const project of allProjects) {
     if (project.environmentId === target.environmentId) {
@@ -516,7 +516,7 @@ type AgentTreeContext = {
   readonly environmentId: EnvironmentId;
   readonly reach: ReturnType<typeof useLinkedThreadReach>;
   readonly tickSeconds: boolean;
-  readonly providerLookup: SubagentProviderLookup;
+  readonly providerLookup: ServerProviderLookup;
   readonly parentShell: OrchestrationV2ThreadShell | null;
   readonly shellsById: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>;
   readonly projectsById: ReadonlyMap<ProjectId, OrchestrationProjectShell>;

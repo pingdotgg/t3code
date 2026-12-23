@@ -1,10 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
-  normalizeProviderAccentColor,
-  providerInstanceBadges,
-  resolveProviderInstanceDisplayName,
-} from "@t3tools/client-runtime/state/provider-instance-display";
+  resolveSubagentProvider,
+  serverProviderLookup,
+  type ServerProviderLookup,
+  type SubagentProvider,
+} from "@t3tools/client-runtime/state/server-provider-lookup";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { resolveSubagentMetadata } from "@t3tools/client-runtime/state/subagent-display";
 import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
@@ -15,8 +17,6 @@ import type {
   OrchestrationV2Subagent,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerConfig } from "@t3tools/contracts/server";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { formatDuration, formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as Atom from "effect/reactivity/Atom";
@@ -147,72 +147,6 @@ function LiveMetaElapsed(props: { readonly timing: ElapsedTiming }) {
   );
 }
 
-function normalizeServerProviders(config: ServerConfig | null | undefined) {
-  return (config?.providers ?? []).map((candidate) => {
-    const rawConfig = config?.settings.providerInstances[candidate.instanceId]?.config;
-    const instanceConfig =
-      rawConfig !== null && typeof rawConfig === "object"
-        ? (rawConfig as Readonly<Record<string, unknown>>)
-        : null;
-    const agentId = instanceConfig?.source === "local" ? undefined : instanceConfig?.agentId;
-    return {
-      ...candidate,
-      displayName: resolveProviderInstanceDisplayName(candidate),
-      driverKind: candidate.driver,
-      accentColor: normalizeProviderAccentColor(candidate.accentColor),
-      acpRegistryAgentId: typeof agentId === "string" ? agentId.trim() || undefined : undefined,
-    };
-  });
-}
-
-export interface SubagentProviderLookup {
-  readonly byInstanceId: ReadonlyMap<
-    ProviderInstanceId,
-    {
-      readonly provider: ReturnType<typeof normalizeServerProviders>[number];
-      readonly badgeText: string | undefined;
-    }
-  >;
-}
-
-const NO_PROVIDERS: SubagentProviderLookup = { byInstanceId: new Map() };
-const lookupByConfig = new WeakMap<ServerConfig, SubagentProviderLookup>();
-
-/** Resolves providers and badges once per server config, shared by every mounted subagent. */
-export function buildSubagentProviderLookup(
-  config: ServerConfig | null | undefined,
-): SubagentProviderLookup {
-  if (!config) return NO_PROVIDERS;
-  const cached = lookupByConfig.get(config);
-  if (cached) return cached;
-  const providers = normalizeServerProviders(config);
-  const badges = providerInstanceBadges(providers);
-  const lookup: SubagentProviderLookup = {
-    byInstanceId: new Map(
-      providers.map((provider) => [
-        provider.instanceId,
-        { provider, badgeText: badges.get(provider.instanceId) },
-      ]),
-    ),
-  };
-  lookupByConfig.set(config, lookup);
-  return lookup;
-}
-
-export function resolveSubagentProviderFromLookup(
-  lookup: SubagentProviderLookup,
-  subagent: Pick<MetaSubagent, "providerInstanceId" | "remoteChild" | "driver">,
-) {
-  const entry = lookup.byInstanceId.get(subagent.providerInstanceId);
-  return {
-    provider: entry?.provider,
-    showBadge: entry?.badgeText !== undefined,
-    badgeText: entry?.badgeText,
-    driver:
-      entry?.provider.driver ?? (subagent.remoteChild === undefined ? subagent.driver : undefined),
-  };
-}
-
 /**
  * The provider instance a subagent runs on. A task in a linked environment runs a provider
  * instance of that environment, and its own driver is only a "remote" label.
@@ -224,19 +158,17 @@ export function useSubagentProvider(
   const config = useAtomValue(
     serverEnvironment.configValueAtom(subagent.remoteChild?.environmentId ?? environmentId),
   );
-  return resolveSubagentProviderFromLookup(buildSubagentProviderLookup(config), subagent);
+  return resolveSubagentProvider(serverProviderLookup(config), subagent);
 }
-
-export type SubagentProvider = ReturnType<typeof useSubagentProvider>;
 
 export function SubagentProviderMark(props: {
   readonly provider: SubagentProvider;
   readonly size: number;
 }) {
   const theme = useTheme();
-  const { provider, showBadge, badgeText, driver } = props.provider;
+  const { provider, badgeText, driver } = props.provider;
   const name = provider ? resolveProviderInstanceDisplayName(provider) : null;
-  return showBadge && provider && name !== null ? (
+  return badgeText !== undefined && provider && name !== null ? (
     <ProviderInstanceIcon
       driver={provider.driver}
       iconUrl={provider.iconUrl}
@@ -269,7 +201,7 @@ export function SubagentProviderSegment(props: {
 }
 
 export interface HoistedSubagentMetadataContext {
-  readonly providerLookup: SubagentProviderLookup;
+  readonly providerLookup: ServerProviderLookup;
   readonly parentShell: OrchestrationV2ThreadShell | null;
   readonly childShell: OrchestrationV2ThreadShell | null;
   readonly projectsById: ReadonlyMap<ProjectId, OrchestrationProjectShell>;
@@ -297,7 +229,7 @@ export function SubagentMetadataSegments(props: {
   return subagent.remoteChild === undefined ? (
     <ResolvedSubagentMetadataSegments
       subagent={subagent}
-      subagentProvider={resolveSubagentProviderFromLookup(hoisted.providerLookup, subagent)}
+      subagentProvider={resolveSubagentProvider(hoisted.providerLookup, subagent)}
       {...shells}
     />
   ) : (
