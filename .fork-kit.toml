@@ -143,3 +143,13 @@ paths = [
   "apps/web/src/i18n/translations/*.json",
 ]
 tests = ["apps/server/src/device/DeviceMultiHost.test.ts"]
+
+[[patch]]
+id = "scratch-clone-cleanup"
+summary = "Clean up scratch folders whose clones are committed and pushed, and branches pushed to another host"
+paths = [
+  "apps/server/src/storageCleanup*.ts",
+  "apps/server/src/git/GitManager*.ts",
+  "docs/user/project-settings.md",
+]
+tests = ["apps/server/src/storageCleanup.test.ts", "apps/server/src/git/GitManager.test.ts"]
