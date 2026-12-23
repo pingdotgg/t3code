@@ -16,6 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import type * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
 
@@ -102,6 +103,7 @@ function parseCgroupCounter(text: string, key: string): number | undefined {
 // systemd's default 90 s stop timeout would outlast our leftover-agent wait.
 // Delegation lets rootless containers (Podman, kind) manage their own cgroups.
 const SCOPE_OPTIONS = ["--property=TimeoutStopSec=10s", "--property=Delegate=yes"];
+const OOM_POLICY_SCOPE_OPTIONS = [...SCOPE_OPTIONS, "--property=OOMPolicy=stop"];
 // An emptied OOMPolicy=continue scope unloads as a success and takes memory.events with it.
 // This sleeper keeps it loaded until stop() has read the count. System directories come
 // first so a hung mount in the inherited PATH cannot stall the launch.
@@ -204,6 +206,20 @@ export const make = Effect.gen(function* () {
   const run = (command: string, args: ReadonlyArray<string>) =>
     runner.run({ command, args, timeout: "5 seconds" }).pipe(Effect.option);
 
+  const probeScope = (systemdRun: string, options: ReadonlyArray<string>) =>
+    run(systemdRun, [
+      "--user",
+      "--scope",
+      "--quiet",
+      "--collect",
+      `--slice=${AGENT_SLICE}`,
+      ...options,
+      "--",
+      "true",
+    ]);
+  const succeeded = (result: Option.Option<ProcessRunner.ProcessRunOutput>) =>
+    result._tag === "Some" && result.value.code === 0;
+
   const readCgroupFile = (controlGroup: string, file: string) =>
     fileSystem
       .readFileString(path.join("/sys/fs/cgroup", controlGroup, file))
@@ -264,20 +280,9 @@ export const make = Effect.gen(function* () {
     readonly systemctl: string;
     readonly runtimeDir: string;
   }) {
-    const probe = (options: ReadonlyArray<string>) =>
-      run(systemdRun, [
-        "--user",
-        "--scope",
-        "--quiet",
-        "--collect",
-        `--slice=${AGENT_SLICE}`,
-        ...options,
-        "--",
-        "true",
-      ]).pipe(Effect.map((result) => result._tag === "Some" && result.value.code === 0));
     // Scopes take OOMPolicy from systemd 253; older managers still get scopes.
-    const supportsOomPolicy = yield* probe([...SCOPE_OPTIONS, "--property=OOMPolicy=stop"]);
-    if (!supportsOomPolicy && !(yield* probe(SCOPE_OPTIONS))) {
+    const supportsOomPolicy = succeeded(yield* probeScope(systemdRun, OOM_POLICY_SCOPE_OPTIONS));
+    if (!supportsOomPolicy && !succeeded(yield* probeScope(systemdRun, SCOPE_OPTIONS))) {
       yield* Effect.logInfo("Agent scopes are off: no systemd user manager");
       return undefined;
     }
@@ -686,6 +691,22 @@ export const make = Effect.gen(function* () {
       if (resolved === null) return { command, args };
       const scope = yield* systemd;
       if (scope === undefined) return agentScopeCommand({ command: resolved, args, shell });
+      // systemd can stop creating scopes after startup, for example once XDG_RUNTIME_DIR is
+      // full. The launch execs systemd-run to keep the agent's PID, so it cannot fall back itself.
+      const probed = yield* probeScope(
+        scope.systemdRun,
+        scope.supportsOomPolicy ? OOM_POLICY_SCOPE_OPTIONS : SCOPE_OPTIONS,
+      );
+      if (!succeeded(probed)) {
+        yield* Effect.logWarning("Launching without a scope: systemd could not create one", {
+          name,
+          threadId,
+          exitCode: probed._tag === "Some" ? probed.value.code : undefined,
+          stderr: probed._tag === "Some" ? probed.value.stderr.trim() : undefined,
+        });
+        if (threadId !== undefined) yield* track(scope.systemctl, threadId, undefined);
+        return agentScopeCommand({ command: resolved, args, shell });
+      }
       yield* scope.applyMemoryLimits;
       const unit = unitName(name, "scope");
       // An agent outlives a tool's OOM kill. Terminals and preview browsers have no agent to spare.
