@@ -336,7 +336,7 @@ function ModelRowView(props: MainRowMap["model"]) {
             fontSize={16}
             fontWeight={props.selected ? "semibold" : "medium"}
             color={theme.foreground}
-            numberOfLines={1}
+            numberOfLines={2}
             iosRenderer="label"
             ellipsizeMode="tail"
             layout={{ flexShrink: 1 }}

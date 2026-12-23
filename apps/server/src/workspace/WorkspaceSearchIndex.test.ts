@@ -55,6 +55,7 @@ it.live("keeps file filters and whitespace in regex searches", () =>
     expect(yield* paths("src/ ^  hello")).toEqual(["src/app.ts"]);
     expect(yield* paths("^  hello src/")).toEqual(["src/app.ts"]);
     expect(yield* paths("(?x)^  hello")).toEqual(["other/app.ts"]);
+    expect(yield* paths("(?-x)^  hello")).toEqual(["src/app.ts"]);
     const caseSensitive = yield* searchIndex.searchContents({
       query: "^  HELLO",
       limit: 10,
@@ -648,13 +649,15 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
     yield* fileSystem.writeFileString(path.join(cwd, "élan.txt"), "!élan\nhello\n");
     yield* fileSystem.writeFileString(path.join(cwd, "other.txt"), "!élan\nhello\nfunción {a,b}\n");
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+    // fff reads files newest first, so words.md's 100 capped matches can come before notes.md.
     const search = (query: string, wholeWord = false, caseSensitive = false) =>
       searchIndex
-        .searchContents({ query, limit: 10, caseSensitive, wholeWord, useRegex: false })
+        .searchContents({ query, limit: 200, caseSensitive, wholeWord, useRegex: false })
         .pipe(
           Effect.map((result) =>
             result.matches
               .filter((match) => wholeWord || match.path === "notes.md")
+              .toSorted((a, b) => a.path.localeCompare(b.path) || a.lineNumber - b.lineNumber)
               .map(({ path, lineNumber, matchRanges }) => [path, lineNumber, matchRanges]),
           ),
         );

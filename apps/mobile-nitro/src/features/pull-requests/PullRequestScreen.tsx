@@ -1085,7 +1085,7 @@ export function PullRequestScreen() {
         data: { message: activityError ?? m(msg("Loading activity…")) },
       });
     } else {
-      const filtered = filterPullRequestActivity(activity, filter);
+      const filtered = filterPullRequestActivity(activity, filter, pr?.provider);
       items.push({
         type: "filters",
         key: "filters",
@@ -1167,7 +1167,7 @@ export function PullRequestScreen() {
     if (section === "activity" && activity !== null) {
       // TimelineComment sits inside a 32pt rail + 12pt gap + 24pt card horizontal padding.
       const commentWidth = Math.max(0, embedWidth - 68);
-      const filtered = filterPullRequestActivity(activity, filter);
+      const filtered = filterPullRequestActivity(activity, filter, pr?.provider);
       const events = pullRequestActivityEvents(filtered.activity, filter.newestFirst);
       let prewarmed = 0;
       for (const event of events) {

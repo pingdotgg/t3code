@@ -1176,7 +1176,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                     // Stop PyInstaller's tree before ACP closes pipes; after launcher exit, taskkill cannot reach children holding DLLs open.
                     yield* Scope.addFinalizer(
                       validationScope,
-                      child.kill({ forceKillAfter: "1 second" }).pipe(Effect.orDie),
+                      child.kill({ forceKillAfter: "1 second" }).pipe(Effect.ignore),
                     );
                     return child;
                   }),
@@ -1202,7 +1202,6 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-      Effect.provideService(SecureRandom.SecureRandom, random),
       Effect.mapError((cause) => {
         if (isInstallationError(cause)) return cause;
         const stderr = isAcpProcessExitedError(cause) ? (cause.stderr ?? "") : "";

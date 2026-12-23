@@ -64,6 +64,7 @@ import {
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { hostedThreadLink } from "@t3tools/shared/threadLinks";
@@ -911,6 +912,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   );
   const onCite = useCiteSelection(message.id);
   const text = liveText ?? message.text;
+  const shownText = useMemo(() => blankCodexQuestionFences(text), [text]);
   const attachments = message.attachments ?? [];
   const hasText = text.trim().length > 0;
   if (!hasText && attachments.length === 0) return null;
@@ -920,7 +922,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
         <MessageMarkdown
           threadRef={threadRef}
           workspaceRoot={workspaceRoot}
-          text={text}
+          text={shownText}
           streaming={message.streaming}
           mediaSizes={message.mediaSizes}
           onCite={onCite}
@@ -1418,7 +1420,31 @@ function WorkRowDetail(props: {
       ))}
       {fullDetail ? <DetailText text={fullDetail} /> : null}
       {output ? <DetailText text={output} /> : null}
+      {shown.type === "command_execution" && shown.savedOutputPath !== undefined ? (
+        <CommandOutputNotice path={shown.savedOutputPath} />
+      ) : null}
       {exitCode === null ? null : <DetailText text={`exit ${exitCode}`} tone="danger" />}
+    </View>
+  );
+}
+
+function CommandOutputNotice({ path }: { path: string | null }) {
+  const m = useMessages();
+  const [copied, setCopied] = useState(false);
+  return (
+    <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center" }}>
+      <DetailText text={m(msg("Output truncated"))} />
+      {path ? (
+        <Button
+          tone="text"
+          label={copied ? m(msg("Copied")) : m(msg("Copy log path"))}
+          onPress={() => {
+            copyText(path);
+            setCopied(true);
+            setTimeout(() => setCopied(false), COPY_FEEDBACK_MS);
+          }}
+        />
+      ) : null}
     </View>
   );
 }
