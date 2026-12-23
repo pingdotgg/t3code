@@ -3567,7 +3567,7 @@ const getNativeConversationHeadId = Effect.fnUntraced(function* (
   return nativeHeadRef.nativeId;
 });
 
-// Rollback can omit a compaction command without dropping a retained user prompt.
+// A compaction command can be omitted without dropping a retained user prompt.
 const claudeCursorBeforeCompaction = (
   turns: ReadonlyArray<OrchestrationV2ProviderTurn>,
   compactionTurn: OrchestrationV2ProviderTurn,
