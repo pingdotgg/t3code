@@ -1563,18 +1563,18 @@ const CHAT_MARKDOWN_COMPONENTS = {
       </li>
     );
   },
-  th: function MarkdownTableHeaderCell({ node: _node, children, ...props }) {
+  th: function MarkdownTableHeaderCell({ node, children, className, ...props }) {
     const { skills, threadRef, environmentId } = use(ChatMarkdownRendererContext);
     return (
-      <th {...props}>
+      <th {...props} className={cn(className, isShortTableCell(node) && "break-keep") || undefined}>
         {renderSkillInlineMarkdownChildren(children, skills, threadRef, environmentId)}
       </th>
     );
   },
-  td: function MarkdownTableCell({ node: _node, children, ...props }) {
+  td: function MarkdownTableCell({ node, children, className, ...props }) {
     const { skills, threadRef, environmentId } = use(ChatMarkdownRendererContext);
     return (
-      <td {...props}>
+      <td {...props} className={cn(className, isShortTableCell(node) && "break-keep") || undefined}>
         {renderSkillInlineMarkdownChildren(children, skills, threadRef, environmentId)}
       </td>
     );
@@ -2441,6 +2441,14 @@ function hastTextHasChip(node: HastElement, skills: ReadonlyArray<ProviderMentio
         child.tagName !== "a" &&
         hastTextHasChip(child, skills),
   );
+}
+
+// CJK text can break between any two characters, so a column of short labels would shrink to one
+// character. Longer CJK text has to stay breakable, or a clause without spaces forces scrolling.
+const MAX_UNBROKEN_CELL_LENGTH = 4;
+
+function isShortTableCell(node: HastElement | undefined): boolean {
+  return hastPlainTextDeep(node).trim().length <= MAX_UNBROKEN_CELL_LENGTH;
 }
 
 const HEADING_LEVELS: Record<string, number> = { h1: 1, h2: 2, h3: 3, h4: 4, h5: 5, h6: 6 };
