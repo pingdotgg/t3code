@@ -2,21 +2,18 @@ import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
-  CLAUDE_DRIVER,
-  deriveProviderInstanceRows,
-  describeProviderInstance,
-  selectedProjectIds,
-} from "@t3tools/client-runtime/provider-instance-settings";
-import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
+  claudeAccountEnvironments,
+  type ProviderAccountRow,
+  providerRowNote,
+  providersReadOnlyNote,
+} from "@t3tools/client-runtime/providers-matrix";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import type { ProviderAuthResponse } from "@t3tools/contracts/providerSetup";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -31,9 +28,8 @@ import { openUrl } from "../../platform/native.ts";
 
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
-import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -41,21 +37,30 @@ import { showAlert } from "../../ui/uikit.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { AddClaudeAccount } from "./ClaudeAccounts.tsx";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
-import {
-  type SettingsTarget,
-  useSettingsEnvironmentMenu,
-  useSettingsScopeFilter,
-} from "./EnvironmentPicker.tsx";
+import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix.tsx";
+import { useSettingsEnvironmentMenu, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
+import { useProviderAccounts } from "./providers.ts";
 
+/** apps/mobile's Settings → Providers: every account once, with its state on each environment. */
 export function ProvidersScreen() {
   const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const environmentMenu = useSettingsEnvironmentMenu();
-  const { selectedTargets, scopeConfigPending, projectGroups, selectedProjectKey } =
-    useSettingsScopeFilter();
-  const scopes = selectedTargets.flatMap((target) => {
-    const projectIds = selectedProjectIds(projectGroups, selectedProjectKey, target.environmentId);
-    return projectIds?.length === 0 ? [] : [{ target, projectIds }];
-  });
+  const { scopeConfigPending } = useSettingsScopeFilter();
+  const { online, rows, projectSelected } = useProviderAccounts();
+  const claudeEnvironments = claudeAccountEnvironments(online, projectSelected);
+  const readOnly = providersReadOnlyNote(online);
+  const open = (row: ProviderAccountRow) => {
+    const [cell, ...others] = row.cells;
+    if (cell !== undefined && others.length === 0) {
+      navigation.push("Provider", {
+        environmentId: cell.environment.environmentId,
+        instanceId: cell.instance.instanceId,
+      });
+    } else {
+      navigation.push("ProviderEnvironments", { accountKeys: row.keys });
+    }
+  };
   return (
     <>
       <NavigationBar
@@ -64,121 +69,55 @@ export function ProvidersScreen() {
         {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}
       />
       <SettingsPage lazy>
-        {scopes.length === 0 ? (
-          <Note>
+        {online.length === 0 ? (
+          <Note key="none">
             {scopeConfigPending
               ? m(msg("Loading…"))
-              : selectedProjectKey !== null
+              : projectSelected
                 ? m(msg("Select a project with a checkout on a connected environment."))
                 : m(msg("Select a connected environment."))}
           </Note>
-        ) : null}
-        {scopes.map(({ target, projectIds }) => (
-          <EnvironmentProviders
-            key={target.environmentId}
-            target={target}
-            projectIds={projectIds}
-          />
-        ))}
+        ) : (
+          <EnvironmentMatrix
+            key="accounts"
+            rows={rows}
+            environments={online}
+            renderIcon={(row) => <ProviderAccountIcon row={row} />}
+            note={(row) => providerRowNote(row, online, m)}
+            onOpen={open}
+            {...(readOnly === undefined ? {} : { footer: m(readOnly) })}
+          >
+            {rows.length > 0 ? null : (
+              <MatrixListRow
+                key="empty"
+                dimmed
+                title={
+                  online.some(({ config }) => config === null)
+                    ? m(msg("Loading…"))
+                    : m(msg("No providers configured."))
+                }
+              />
+            )}
+            {claudeEnvironments.length > 0 ? <AddClaudeAccount key="add-claude" /> : null}
+          </EnvironmentMatrix>
+        )}
       </SettingsPage>
     </>
   );
 }
 
-function EnvironmentProviders(props: {
-  readonly target: SettingsTarget;
-  readonly projectIds: ReadonlyArray<ProjectId> | null;
-}) {
-  const { target, projectIds } = props;
-  const { environmentId, serverConfig } = target;
-  const m = useMessages();
-  const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
-  const canManage = useEnvironmentScope(environmentId, AuthProvidersManageScope);
-  const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? [];
-  const rows = deriveProviderInstanceRows(serverConfig.settings, providers);
-  const canAddClaude =
-    canManage &&
-    projectIds === null &&
-    isManagedDriverAllowed(serverConfig.managedPolicy, CLAUDE_DRIVER);
+/** An account's provider logo, with a dot in its accent color. */
+function ProviderAccountIcon({ row }: { readonly row: ProviderAccountRow }) {
   return (
-    <GroupedSection
-      title={target.label}
-      separated
-      {...(canManage
-        ? {}
-        : {
-            footer: m(
-              msg`This session can view ${{ environment: target.label }}'s providers but can't change their settings.`,
-            ),
-          })}
-    >
-      {rows.map((row) => {
-        const { enablementNote, instance, name, provider, summary } = describeProviderInstance(
-          { config: serverConfig, providers, row, projectIds },
-          m,
-        );
-        return (
-          <ProviderRow
-            key={row.instanceId}
-            driver={row.driver}
-            iconUrl={provider?.iconUrl}
-            accentColor={normalizeProviderAccentColor(instance.accentColor)}
-            name={name}
-            status={[summary.headline, enablementNote].filter(Boolean).join(" · ")}
-            onPress={() =>
-              navigation.push("Provider", { environmentId, instanceId: row.instanceId })
-            }
-          />
-        );
-      })}
-      {rows.length === 0 ? <TextBlock lines={[m(msg("No providers configured."))]} /> : null}
-      {canAddClaude ? <AddClaudeAccount key="add-claude" environmentId={environmentId} /> : null}
-    </GroupedSection>
-  );
-}
-
-function ProviderRow(props: {
-  readonly driver: string;
-  readonly iconUrl: string | null | undefined;
-  readonly accentColor: string | undefined;
-  readonly name: string;
-  readonly status: string;
-  readonly onPress: () => void;
-}) {
-  const theme = useTheme();
-  return (
-    <Pressable
-      onPress={props.onPress}
-      layout={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 12,
-        minHeight: 64,
-        paddingLeft: 18,
-        paddingRight: 18,
-        paddingTop: 12,
-        paddingBottom: 12,
-      }}
-    >
-      <View layout={{ width: 22, height: 22 }}>
-        <ProviderIcon driver={props.driver} iconUrl={props.iconUrl} size={22} />
-        {props.accentColor === undefined ? null : (
-          <View
-            layout={{ position: "absolute", right: -4, bottom: -4, width: 10, height: 10 }}
-            style={{ background: props.accentColor, cornerRadius: 5 }}
-          />
-        )}
-      </View>
-      <View layout={{ flex: 1, gap: 2 }}>
-        <Text fontSize={17} color={theme.foreground} numberOfLines={1} iosRenderer="core-text">
-          {props.name}
-        </Text>
-        <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
-          {props.status}
-        </Text>
-      </View>
-      <Icon name="chevron.right" size={16} color={theme.chevron} />
-    </Pressable>
+    <View layout={{ width: 22, height: 22 }}>
+      <ProviderIcon driver={row.driver} iconUrl={row.iconUrl} size={22} />
+      {row.accentColor === undefined ? null : (
+        <View
+          layout={{ position: "absolute", right: -4, bottom: -4, width: 10, height: 10 }}
+          style={{ background: row.accentColor, cornerRadius: 5 }}
+        />
+      )}
+    </View>
   );
 }
 

@@ -7,19 +7,15 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
-import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import type { ProviderAuthResponse } from "@t3tools/contracts/providerSetup";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import {
-  CLAUDE_DRIVER,
-  deriveProviderInstanceRows,
-  describeProviderInstance,
-  selectedProjectIds,
-} from "@t3tools/client-runtime/provider-instance-settings";
-import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
+  claudeAccountEnvironments,
+  type ProviderAccountRow,
+  providerRowNote,
+  providersReadOnlyNote,
+} from "@t3tools/client-runtime/providers-matrix";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import { useRef, useState } from "react";
@@ -34,36 +30,44 @@ import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { ListInputRow } from "../../components/ui/ListInputRow";
-import { ListRow } from "../../components/ui/ListRow";
 import { Menu } from "../../components/ui/Menu";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
-import { useEnvironmentsWithScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
+import { EnvironmentMatrix } from "./components/EnvironmentMatrix";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
-import { AddClaudeAccount } from "./ClaudeAccounts";
+import { AddClaudeAccountRow, ClaudeAccountSheet } from "./ClaudeAccounts";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
+import { useProviderAccounts } from "./providers";
 import { pushSettingsPage } from "./settings-navigation";
 
+/** Settings → Providers: every account once, with its state on each environment. */
 export function SettingsProviderAccountsRouteScreen() {
   const gt = useGT();
+  const m = useMessages();
+  const navigation = useNavigation();
   const environmentMenu = useSettingsEnvironmentMenu();
-  const { selectedTargets, scopeConfigPending, projectGroups, selectedProjectKey } =
-    useSettingsEnvironmentFilter();
-  const scopes = selectedTargets.flatMap((environment) => {
-    const projectIds = selectedProjectIds(
-      projectGroups,
-      selectedProjectKey,
-      environment.environmentId,
-    );
-    return projectIds?.length === 0 ? [] : [{ environment, projectIds }];
-  });
-  const permittedEnvironments = useEnvironmentsWithScope(selectedTargets, AuthProvidersManageScope);
+  const { scopeConfigPending } = useSettingsEnvironmentFilter();
+  const { online, rows, projectSelected } = useProviderAccounts();
+  const claudeEnvironments = claudeAccountEnvironments(online, projectSelected);
+  const readOnly = providersReadOnlyNote(online);
+  const [addingClaude, setAddingClaude] = useState(false);
   const insets = useSafeAreaInsets();
+  const open = (row: ProviderAccountRow) => {
+    const [cell, ...others] = row.cells;
+    if (cell !== undefined && others.length === 0) {
+      pushSettingsPage(navigation, "SettingsProvider", {
+        environmentId: cell.environment.environmentId,
+        instanceId: cell.instance.instanceId,
+      });
+    } else {
+      pushSettingsPage(navigation, "SettingsProviderEnvironments", { accountKeys: row.keys });
+    }
+  };
   return (
     <SettingsScreen title={gt`Providers`} menus={[environmentMenu]}>
       <ScreenScrollView
@@ -73,96 +77,60 @@ export function SettingsProviderAccountsRouteScreen() {
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
-        {scopes.length === 0 ? (
+        {online.length === 0 ? (
           <Text className="text-foreground-muted">
             {scopeConfigPending ? (
               <T>Loading…</T>
-            ) : selectedProjectKey !== null ? (
+            ) : projectSelected ? (
               gt`Select a project with a checkout on a connected environment.`
             ) : (
               <T>Select a connected environment.</T>
             )}
           </Text>
         ) : (
-          scopes.map(({ environment, projectIds }) => (
-            <EnvironmentProviders
-              key={environment.environmentId}
-              environment={environment}
-              projectIds={projectIds}
-              readOnly={!permittedEnvironments.has(environment.environmentId)}
-            />
-          ))
+          <EnvironmentMatrix
+            rows={rows}
+            environments={online}
+            renderIcon={(row) => <ProviderAccountIcon row={row} />}
+            note={(row) => providerRowNote(row, online, m)}
+            onOpen={open}
+            {...(readOnly === undefined ? {} : { footer: m(readOnly) })}
+          >
+            {rows.length > 0 ? null : (
+              <Text textRole="body" className="px-4 py-3 text-foreground-muted">
+                {online.some(({ config }) => config === null)
+                  ? gt`Loading…`
+                  : gt`No providers configured.`}
+              </Text>
+            )}
+            {claudeEnvironments.length > 0 ? (
+              <AddClaudeAccountRow onPress={() => setAddingClaude(true)} />
+            ) : null}
+          </EnvironmentMatrix>
         )}
       </ScreenScrollView>
+      {addingClaude ? (
+        <ClaudeAccountSheet
+          environments={claudeEnvironments}
+          onClose={() => setAddingClaude(false)}
+        />
+      ) : null}
     </SettingsScreen>
   );
 }
 
-function EnvironmentProviders({
-  environment,
-  projectIds,
-  readOnly,
-}: {
-  readonly environment: SettingsTarget;
-  readonly projectIds: ReadonlyArray<ProjectId> | null;
-  readonly readOnly: boolean;
-}) {
-  const gt = useGT();
-  const m = useMessages();
-  const navigation = useNavigation();
-  const { environmentId, serverConfig } = environment;
-  const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? [];
-  const rows = deriveProviderInstanceRows(serverConfig.settings, providers);
-  const canAddClaude =
-    !readOnly &&
-    projectIds === null &&
-    isManagedDriverAllowed(serverConfig.managedPolicy, CLAUDE_DRIVER);
+/** An account's provider logo, with a dot in its accent color. */
+function ProviderAccountIcon({ row }: { readonly row: ProviderAccountRow }) {
   return (
-    <SettingsSection
-      title={environment.label}
-      separated
-      footer={
-        readOnly
-          ? gt`This session can view ${{ environment: environment.label }}'s providers but can't change their settings.`
-          : undefined
-      }
-    >
-      {rows.map((row) => {
-        const { enablementNote, instance, name, provider, summary } = describeProviderInstance(
-          { config: serverConfig, providers, row, projectIds },
-          m,
-        );
-        const accentColor = normalizeProviderAccentColor(instance.accentColor);
-        return (
-          <ListRow
-            key={row.instanceId}
-            leading={
-              <View>
-                <ProviderIcon provider={row.driver} iconUrl={provider?.iconUrl} size={22} />
-                {accentColor ? (
-                  <View
-                    className="absolute -right-1 -bottom-1 size-2.5 rounded-full"
-                    style={{ backgroundColor: accentColor }}
-                  />
-                ) : null}
-              </View>
-            }
-            label={name}
-            description={[summary.headline, enablementNote].filter(Boolean).join(" · ")}
-            onPress={() =>
-              pushSettingsPage(navigation, "SettingsProvider", {
-                environmentId,
-                instanceId: row.instanceId,
-              })
-            }
-          />
-        );
-      })}
-      {rows.length === 0 ? (
-        <Text className="p-4 text-foreground-muted">{gt`No providers configured.`}</Text>
-      ) : null}
-      {canAddClaude ? <AddClaudeAccount environment={environment} /> : null}
-    </SettingsSection>
+    <View>
+      <ProviderIcon provider={row.driver} iconUrl={row.iconUrl} size={22} />
+      {row.accentColor === undefined ? null : (
+        <View
+          className="absolute -right-1 -bottom-1 size-2.5 rounded-full"
+          style={{ backgroundColor: row.accentColor }}
+        />
+      )}
+    </View>
   );
 }
 
