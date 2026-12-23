@@ -45,7 +45,7 @@ const browserResourceAttributes = (): Record<string, unknown> => {
 };
 
 // PR previews can't mark themselves in APP_VERSION without breaking the version-skew check against the server.
-const RELEASE_CHANNEL =
+export const RELEASE_CHANNEL =
   import.meta.env.DEV || import.meta.env.VITE_RELEASE_CHANNEL === "dev"
     ? "dev"
     : import.meta.env.VITE_RELEASE_CHANNEL === "preview"
