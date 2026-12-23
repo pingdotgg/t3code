@@ -4473,6 +4473,47 @@ export function claudeAutoModeUnavailableNotice(
   }
 }
 
+const CLAUDE_FAST_MODE_OFF_REASONS: Partial<Record<string, string>> = {
+  free: "it needs a paid Claude plan",
+  preference: "your organization turned it off",
+  extra_usage_disabled: "it needs usage credits, which are off for this account",
+  network_error: "Claude Code could not check whether it is available",
+  not_first_party: "this API provider does not offer it",
+  disabled_by_env: "CLAUDE_CODE_DISABLE_FAST_MODE is set",
+  model_not_allowed: "this model cannot use it",
+};
+const CLAUDE_FAST_MODE_NOT_APPLIED =
+  "Fast mode was not applied. Claude is answering at standard speed.";
+
+/** Why Claude Code runs a Fast request at standard speed; null once a reply was served fast. */
+function claudeFastModeNotice(message: SDKMessage): string | null | undefined {
+  if (message.type === "assistant") {
+    if (message.parent_tool_use_id !== null) return undefined;
+    const speed = message.message.usage?.speed;
+    if (speed === "fast") return null;
+    return speed === "standard" ? CLAUDE_FAST_MODE_NOT_APPLIED : undefined;
+  }
+  // The state stays "on" when the API refuses the overage; only this frame gives the reason.
+  if (message.type === "system" && message.subtype === "notification") {
+    return message.key === "fast-mode-overage-rejected" ? message.text : undefined;
+  }
+  if (
+    !(message.type === "system" && message.subtype === "init") &&
+    !(message.type === "result" && message.subtype === "success" && !message.is_error)
+  ) {
+    return undefined;
+  }
+  if (message.fast_mode_state === "cooldown") {
+    return "Fast mode is cooling down after a rate limit. Claude is answering at standard speed.";
+  }
+  const reason = message.fast_mode_disabled_reason;
+  if (message.fast_mode_state !== "off" || reason === "pending") return undefined;
+  const detail = reason ? CLAUDE_FAST_MODE_OFF_REASONS[reason] : undefined;
+  return detail === undefined
+    ? CLAUDE_FAST_MODE_NOT_APPLIED
+    : `Fast mode is off: ${detail}. Claude is answering at standard speed.`;
+}
+
 function requiresClaudeApproval(context: ActiveClaudeTurnContext): boolean {
   // CLI-forwarded requests need a person's decision even under bypass (ask rules,
   // safety checks, or settings fallback). Do not wait for queued init/status updates.
@@ -6881,6 +6922,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   const announcedBypassDowngrades = new Set<ThreadId>();
   // Native session ids, so a resumed session does not repeat its notice.
   const announcedAutoFallbacks = new Set<string>();
+  const announcedFastModeNotices = new Map<string, string>();
   // Sessions Claude Code reported gone on resume; resumeThread fails them into a fresh session.
   // Adapter-wide because an idle provider session closes before the user resends.
   const missingNativeThreads = new Set<string>();
@@ -7272,6 +7314,64 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             Option.getOrUndefined(availability)?.autoDisabledBy,
           );
           const nativeItemId = `auto-mode-unavailable:${turn.providerTurnId}`;
+          const now = yield* DateTime.now;
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver: CLAUDE_PROVIDER,
+            turnItem: {
+              id: idAllocator.derive.turnItemFromProviderItem({
+                driver: CLAUDE_PROVIDER,
+                nativeItemId,
+              }),
+              threadId: turn.input.threadId,
+              runId: turn.input.runId,
+              nodeId: turn.input.rootNodeId,
+              providerThreadId: turn.input.providerThread.id,
+              providerTurnId: turn.providerTurnId,
+              nativeItemRef: {
+                driver: CLAUDE_PROVIDER,
+                nativeId: nativeItemId,
+                strength: "weak",
+              },
+              parentItemId: null,
+              ordinal: yield* resolveItemOrdinal(turn, nativeItemId),
+              type: "system_notice",
+              status: "completed",
+              title: notice,
+              message: notice,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+            },
+          });
+        });
+        const announceFastMode = Effect.fnUntraced(function* (
+          turn: ActiveClaudeTurnContext,
+          live: ClaudeLiveQueryContext,
+          message: SDKMessage,
+        ) {
+          const requested = live.selection.settings.fastMode === true;
+          const notice = requested ? claudeFastModeNotice(message) : null;
+          if (notice === undefined) return;
+          // A reply served fast, or turning Fast off, makes the next refusal news again.
+          if (notice === null) {
+            announcedFastModeNotices.delete(live.nativeThreadId);
+            return;
+          }
+          // Only a reason may follow an earlier notice, and only one that gave none.
+          const announced = announcedFastModeNotices.get(live.nativeThreadId);
+          if (
+            announced === notice ||
+            (announced !== undefined && announced !== CLAUDE_FAST_MODE_NOT_APPLIED)
+          ) {
+            return;
+          }
+          announcedFastModeNotices.set(live.nativeThreadId, notice);
+          if (announcedFastModeNotices.size > 1000) {
+            const oldest = announcedFastModeNotices.keys().next().value;
+            if (oldest !== undefined) announcedFastModeNotices.delete(oldest);
+          }
+          const nativeItemId = `fast-mode:${turn.providerTurnId}`;
           const now = yield* DateTime.now;
           yield* emitProviderEvent({
             type: "turn_item.updated",
@@ -13382,6 +13482,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           if (message.type !== "stream_event") {
             yield* trackClaudeGoal({ nativeThreadId: liveQuery.nativeThreadId, context, message });
+            if (context === (yield* Ref.get(activeTurn))) {
+              yield* announceFastMode(context, liveQuery, message);
+            }
           }
 
           if (message.type === "stream_event" && !message.parent_tool_use_id) {
