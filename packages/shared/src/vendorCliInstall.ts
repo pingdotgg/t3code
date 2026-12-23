@@ -74,8 +74,8 @@ function vendorCliInstallDirectory(
     case "antigravity":
       return `${localAppData}\\agy\\bin`;
     case "kiro":
-      // Kiro's MSI installs per machine and names this folder when it finishes.
-      return `${read("PROGRAMFILES") ?? "C:\\Program Files"}\\Kiro-Cli`;
+      // The script names Program Files when it finishes, but its MSI installs per user.
+      return `${localAppData}\\Kiro-Cli`;
   }
 }
 

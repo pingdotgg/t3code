@@ -282,11 +282,11 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
   const fakePty = Effect.fnUntraced(function* () {
     const printer = yield* Deferred.make<(data: string) => void>();
     const exit = yield* Deferred.make<(event: PtyAdapter.PtyExitEvent) => void>();
-    const spawned: Array<ReadonlyArray<string>> = [];
+    const spawned: Array<PtyAdapter.PtySpawnInput["args"]> = [];
     const pty: PtyAdapter.PtyAdapter["Service"] = {
       spawn: (input) =>
         Effect.sync(() => {
-          spawned.push(input.args ?? []);
+          spawned.push(input.args);
           return {
             pid: 123,
             write: () => {},

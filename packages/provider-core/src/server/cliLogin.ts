@@ -105,7 +105,8 @@ export const runCliLogin = Effect.fn("CliLogin.runCliLogin")(function* (input: {
       ...(spawn.shell
         ? {
             shell: input.login.env.ComSpec ?? input.login.env.COMSPEC ?? "cmd.exe",
-            args: ["/d", "/s", "/c", `"${spawn.command}"`],
+            // node-pty escapes the quotes inside array arguments, which cmd.exe cannot read.
+            args: `/d /s /c "${spawn.command}"`,
           }
         : { shell: spawn.command, args: [...spawn.args] }),
       cwd: input.login.cwd,
