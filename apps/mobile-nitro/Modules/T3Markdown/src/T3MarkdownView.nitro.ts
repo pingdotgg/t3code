@@ -37,6 +37,8 @@ export declare class T3MarkdownView extends View {
   setOnLinkPress(listener?: (url: string) => void): void;
   /** An item of a link's own long-press menu (`linkMenusJson`) was chosen. */
   setOnLinkMenuAction(listener?: (url: string, id: string) => void): void;
+  citationText(): string;
+  setOnCite(label: string, listener?: (text: string, start: number, end: number) => void): void;
   /** An image the renderer draws itself was tapped. */
   setOnImagePress(listener?: (url: string) => void): void;
   /** A GFM task-list checkbox was toggled. */

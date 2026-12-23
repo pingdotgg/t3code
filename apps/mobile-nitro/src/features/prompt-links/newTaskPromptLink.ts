@@ -16,14 +16,15 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   type LinkedPrompt,
   type PromptLinkPullRequest,
   type PromptLinkRepository,
   promptLinkRepositoryName,
 } from "@t3tools/shared/promptLinks";
-import { Atom, type AsyncResult } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";
@@ -36,6 +37,7 @@ import {
   selectNewChatProject,
   updateNewChat,
 } from "../../state/newChat.ts";
+import { readNewThreadProject } from "../../state/newThreadProject.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
@@ -370,7 +372,7 @@ function resolveLink(linkSearch: string, nav: NewTaskPromptLinkNavigation) {
     ),
     repository,
   );
-  const project = projects[0];
+  const project = projects[0] && readNewThreadProject(projects[0]);
   if (project) {
     const { pullRequest } = request;
     void (async () => {

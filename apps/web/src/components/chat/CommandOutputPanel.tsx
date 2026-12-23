@@ -1,11 +1,18 @@
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
-import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { TERMINAL_PALETTES, terminalOutputSpans } from "@t3tools/shared/terminalOutput";
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
-import { T, Var, useGT } from "gt-react";
+import * as Atom from "effect/reactivity/Atom";
+import { T, Var, useGT, useMessages } from "gt-react";
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 
+import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { InlineButton } from "../ui/button";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import {
+  ANCHORED_COPY_TOAST_TIMEOUT_MS,
+  showAnchoredCopyErrorToast,
+} from "../ui/anchoredCopyToast";
 import { useViewportSize } from "../../hooks/useViewportSize";
 import { cn } from "../../lib/utils";
 import { observeResize } from "../../lib/observeResize";
@@ -14,6 +21,7 @@ import { serverEnvironment } from "../../state/server";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import type { TurnItemSource } from "./timelineRowContext";
+import { isPressMove } from "~/lib/pressPointer";
 
 const FOLLOW_SLACK_PX = 8;
 
@@ -60,7 +68,7 @@ export function CommandOutputPanel(props: {
     if (element && followRef.current) element.scrollTop = element.scrollHeight;
   });
 
-  if (text.length === 0) {
+  if (text.length === 0 && data?.savedOutputPath === undefined) {
     if (error) {
       return (
         <div className="text-destructive">
@@ -118,8 +126,40 @@ export function CommandOutputPanel(props: {
           ),
         )}
       </div>
+      {data?.savedOutputPath !== undefined ? (
+        <CommandOutputNotice path={data.savedOutputPath} />
+      ) : null}
       {props.resizable ? <OutputResizeHandle output={scrollRef} onResize={setHeight} /> : null}
     </>
+  );
+}
+
+export function CommandOutputNotice({ path }: { path: string | null }) {
+  const gt = useGT();
+  const m = useMessages();
+  const ref = useRef<HTMLButtonElement>(null);
+  const { copyToClipboard, isCopied } = useCopyToClipboard({
+    onError: (error) => showAnchoredCopyErrorToast(ref, error, m),
+    timeout: ANCHORED_COPY_TOAST_TIMEOUT_MS,
+  });
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 pt-1 font-sans text-muted-foreground whitespace-normal">
+      {gt`Output truncated`}
+      {path ? (
+        <SharedTooltipTrigger
+          label={
+            <bdi dir="ltr" className="font-mono wrap-anywhere">
+              {path}
+            </bdi>
+          }
+          render={
+            <InlineButton ref={ref} touchTarget="padded" onClick={() => copyToClipboard(path)} />
+          }
+        >
+          {isCopied ? gt`Copied` : gt`Copy log path`}
+        </SharedTooltipTrigger>
+      ) : null}
+    </div>
   );
 }
 
@@ -134,7 +174,7 @@ function OutputResizeHandle({
   onResize: (height: number | undefined) => void;
 }) {
   const gt = useGT();
-  const drag = useRef<{ id: number; offset: number } | null>(null);
+  const drag = useRef<{ pointerId: number; pointerType: string; offset: number } | null>(null);
   const [height, setHeight] = useState(MIN_OUTPUT_HEIGHT);
   const [minHeight, setMinHeight] = useState(MIN_OUTPUT_HEIGHT);
   const viewport = useViewportSize();
@@ -166,13 +206,18 @@ function OutputResizeHandle({
       onPointerDown={(event) => {
         if (event.button !== 0 || drag.current || !output.current) return;
         event.currentTarget.setPointerCapture(event.pointerId);
-        drag.current = { id: event.pointerId, offset: event.clientY - output.current.offsetHeight };
+        drag.current = {
+          pointerId: event.pointerId,
+          pointerType: event.pointerType,
+          offset: event.clientY - output.current.offsetHeight,
+        };
       }}
       onPointerMove={(event) => {
-        if (drag.current?.id === event.pointerId) resize(event.clientY - drag.current.offset);
+        if (drag.current && isPressMove(drag.current, event))
+          resize(event.clientY - drag.current.offset);
       }}
       onLostPointerCapture={(event) => {
-        if (drag.current?.id === event.pointerId) drag.current = null;
+        if (drag.current?.pointerId === event.pointerId) drag.current = null;
       }}
       onDoubleClick={() => onResize(undefined)}
       onKeyDown={(event) => {

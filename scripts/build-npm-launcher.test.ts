@@ -7,7 +7,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeEvents from "node:events";
@@ -341,6 +342,15 @@ fs.readFileSync = (file, ...rest) => {
           yield* fs.readDirectory(path.join(staleOnlyHome, "runtime/versions")),
           [VERSION],
         );
+
+        // A surviving marker alone cannot make a missing executable runnable.
+        yield* fs.remove(path.join(staleOnlyDir, "t3"));
+        const repaired = yield* run(process.execPath, [launcher, "--version"], {
+          cwd: root,
+          env: { ...env, T3CODE_HOME: staleOnlyHome },
+        });
+        assert.equal(repaired.stdout.trim(), VERSION, repaired.stderr);
+        assert.equal(repaired.exitCode, 0);
 
         release.corruptChecksum();
         const corrupt = yield* run(process.execPath, [launcher, "--version"], {

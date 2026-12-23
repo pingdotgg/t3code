@@ -1,11 +1,9 @@
-import {
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -15,6 +13,7 @@ import {
   getProviderSlashCommandsForSlashMenu,
   providerSkillInstructions,
   isProviderWorkspaceSnapshotScanning,
+  resolveProviderMentionSkillsForCwd,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
   resolveProvidersForCwd,
@@ -122,6 +121,29 @@ describe("workspace provider snapshots", () => {
     expect(resolveProviderSlashCommandsForCwd(provider, "/workspace/project-a")).toEqual([
       { name: "project" },
     ]);
+  });
+
+  it("links sent messages by retained name until the folder's own scan answers", () => {
+    const retained = [
+      {
+        instanceId: provider.instanceId,
+        checkedAt: "2026-01-01T00:02:00.000Z",
+        skills: [{ name: "land" }],
+      },
+    ];
+    const perFolder = { ...provider, skills: [] } satisfies ServerProvider;
+
+    // The name alone: another folder's file and description may not be this folder's.
+    expect(resolveProviderMentionSkillsForCwd(perFolder, "/workspace/project-b", retained)).toEqual(
+      [{ name: "land" }],
+    );
+    expect(resolveProviderSkillsForCwd(perFolder, "/workspace/project-b")).toEqual([]);
+    expect(resolveProviderMentionSkillsForCwd(perFolder, "/workspace/project-a", retained)).toBe(
+      provider.workspaceSnapshots[0]?.skills,
+    );
+    expect(resolveProviderMentionSkillsForCwd(provider, "/workspace/project-b", retained)).toBe(
+      provider.skills,
+    );
   });
 
   it("keeps the machine snapshot before this cwd has a provider snapshot", () => {
