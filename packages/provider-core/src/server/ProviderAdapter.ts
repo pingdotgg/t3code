@@ -625,6 +625,8 @@ export interface ProviderAdapterOpenSessionInput {
   readonly providerSessionId: ProviderSessionId;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapterRuntimePolicy;
+  /** Providers that negotiate suggestions at initialization need the opening turn's eligibility. */
+  readonly initialTurnAllowsPromptSuggestions?: boolean;
   /** Labs flag, read live: emit `prompt_suggestion.updated` after completed turns, where the provider can. */
   readonly promptSuggestions?: Effect.Effect<boolean>;
   /** Labs flag, read live: compact a thread's context beside the turn, where the provider can. */
@@ -878,6 +880,8 @@ export interface ProviderAdapterSessionRuntime {
     accept?: (event: ProviderAdapterEvent) => boolean,
   ) => Effect.Effect<ProviderAdapterEventSubscription>;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
+  /** A command can still report its exit after its wait expires. Do not pin idle sessions for it. */
+  readonly hasRunningDetachedCommand?: Effect.Effect<boolean>;
   /** Root-subscription probe; replacement checks opt in to subagents owned by the live process. */
   readonly hasPendingBackgroundWorkForThread?: (
     providerThread: OrchestrationV2ProviderThread,
@@ -889,6 +893,12 @@ export interface ProviderAdapterSessionRuntime {
    * must keep Waiting.
    */
   readonly backgroundTasksEndWithProcess?: true;
+  /**
+   * Whether a network change may now end an idle session before its timeout, or unload the idle
+   * thread of a shared one. Set it only if that closes the connection to the model, the agent can
+   * resume the conversation, and T3 sees the background work and dev servers it started.
+   */
+  readonly releaseOnNetworkChange?: Effect.Effect<boolean>;
   readonly getModelContextWindow?: (
     modelSelection: ModelSelection,
     cwd?: string | null,

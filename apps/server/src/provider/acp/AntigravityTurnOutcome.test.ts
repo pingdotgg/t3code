@@ -80,6 +80,38 @@ const INVALID_SIGNATURE_ERROR = errorPayload(
 const MEDIA_BUDGET_ERROR = errorPayload(
   "generating and executing: resolving message[47] media: mediaresolve: request inline media budget exceeded: request media exceeds limit 25165824",
 );
+// Gemini rejects a saved empty, corrupted, or malformed media item on every later prompt.
+const INVALID_MEDIA_JSON_ERROR = errorPayload(
+  `Agent execution terminated due to error.\u0012INVALID_ARGUMENT (code 400): Request failed.\u001aHTTP 400 Bad Request\n\n${JSON.stringify(
+    {
+      error: {
+        code: 400,
+        details: [
+          {
+            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+            domain: "cloudcode-pa.googleapis.com",
+            metadata: { error_number: "2011" },
+            reason: "INVALID_MEDIA",
+          },
+        ],
+        message: "Media input rejected.",
+        status: "INVALID_ARGUMENT",
+      },
+    },
+  )}\n`,
+);
+const INVALID_MEDIA_GO_MAP_ERROR = errorPayload(
+  "Error 400, Message: Media input rejected., Status: INVALID_ARGUMENT, Details: [map[@type:type.googleapis.com/google.rpc.ErrorInfo domain:cloudcode-pa.googleapis.com metadata:map[error_number:2011] reason:INVALID_MEDIA]]",
+);
+const INVALID_MEDIA_STATUS_ERROR = errorPayload(
+  "INVALID_ARGUMENT (code 400): Unable to process input: the file or media data is empty, corrupted, or malformed.",
+);
+const GENERIC_INVALID_ARGUMENT_ERROR = errorPayload(
+  "INVALID_ARGUMENT (code 400): Request contains an invalid argument.",
+);
+const EMPTY_DETAILS_QUOTING_INVALID_MEDIA = errorPayload(
+  "Error 400, Message: Unknown field reason:INVALID_MEDIA, Status: INVALID_ARGUMENT, Details: []",
+);
 const NOT_FOUND_ERROR = errorPayload(
   "Error 404, Message: Requested entity was not found., Status: NOT_FOUND, Details: []",
 );
@@ -290,6 +322,24 @@ describe("watchAntigravityPromptOutcome", () => {
           message: "Bad Gateway: Failed to connect to backend API",
           retryable: true,
         },
+      );
+      // A gateway can return the HTTP code as the status. "D" is the protobuf length byte.
+      assert.deepEqual(
+        yield* turn([
+          [USER_INPUT, input],
+          [
+            ERROR_MESSAGE,
+            Buffer.from(
+              "\u0012D402 (code 402): insufficient credit balance, add credits to continue\u001a",
+            ),
+          ],
+        ]),
+        reusable({
+          class: "provider_error",
+          message: "insufficient credit balance, add credits to continue",
+          code: "402",
+          retryable: false,
+        }),
       );
       // A prompt the watchdog retired keeps an absolute reset time but drops a relative one.
       assert.deepEqual(
@@ -503,6 +553,9 @@ describe("watchAntigravityPromptOutcome", () => {
         [MISSING_SIGNATURE_ERROR, "INVALID_THINKING_SIGNATURE"],
         [INVALID_SIGNATURE_ERROR, "INVALID_THINKING_SIGNATURE"],
         [MEDIA_BUDGET_ERROR, "INLINE_MEDIA_BUDGET_EXCEEDED"],
+        [INVALID_MEDIA_JSON_ERROR, "INVALID_MEDIA"],
+        [INVALID_MEDIA_GO_MAP_ERROR, "INVALID_MEDIA"],
+        [INVALID_MEDIA_STATUS_ERROR, "INVALID_MEDIA"],
       ] as const) {
         const outcome = yield* turn([
           [USER_INPUT, input],
@@ -510,6 +563,18 @@ describe("watchAntigravityPromptOutcome", () => {
         ]);
         assert.equal(outcome?.failure.code, code);
         assert.equal(outcome?.threadDisposition, "broken");
+      }
+      // Other 400s, including ones that only quote INVALID_MEDIA, stay reusable.
+      for (const [error, code] of [
+        [GENERIC_INVALID_ARGUMENT_ERROR, "INVALID_ARGUMENT"],
+        [EMPTY_DETAILS_QUOTING_INVALID_MEDIA, "INVALID_ARGUMENT"],
+      ] as const) {
+        const outcome = yield* turn([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, error],
+        ]);
+        assert.equal(outcome?.failure.code, code);
+        assert.equal(outcome?.threadDisposition, "reusable");
       }
       // A completed tool keeps its usage, and the turn still fails.
       assert.equal(
