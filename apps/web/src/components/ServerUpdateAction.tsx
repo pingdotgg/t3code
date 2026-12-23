@@ -13,7 +13,11 @@ import type {
 import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import type * as AsyncResult from "effect/reactivity/AsyncResult";
-import { environmentSession } from "~/state/session";
+import {
+  environmentSession,
+  readEnvironmentScopeDenied,
+  useEnvironmentScopeDenied,
+} from "~/state/session";
 import {
   serverUpdateFailureText,
   type ServerUpdateStage,
@@ -58,12 +62,18 @@ export function serverUpdateStageLabel(
   return resolve(UPDATE_STAGE_LABELS[stage]);
 }
 
-/** Why the environment's policy refuses server updates, read outside render. */
+const PERMISSION_DENIAL = msg("Pair this client again with permission to update this server.");
+
+/** Why the environment's policy or this client's session refuses server updates, read outside render. */
 function readUpdatesDenial(environmentId: EnvironmentId, m: M): string | undefined {
-  return managedUpdatesDenial(
-    appAtomRegistry.get(environmentPresentations.serverConfigsAtom).get(environmentId)
-      ?.managedPolicy,
-    m,
+  const policy = appAtomRegistry
+    .get(environmentPresentations.serverConfigsAtom)
+    .get(environmentId)?.managedPolicy;
+  return (
+    managedUpdatesDenial(policy, m) ??
+    (readEnvironmentScopeDenied(environmentId, AuthEnvironmentMaintainScope)
+      ? m(PERMISSION_DENIAL)
+      : undefined)
   );
 }
 
@@ -214,7 +224,11 @@ export function ServerUpdatesAction({
       const available = eligible.filter(
         (target) => !pendingUpdateEnvironmentIds.has(target.environmentId),
       );
-      const desktopTargets = available.filter((target) => target.selfUpdate === "desktop-managed");
+      const desktopTargets = available.filter(
+        (target) =>
+          target.selfUpdate === "desktop-managed" &&
+          readUpdatesDenial(target.environmentId, messages) === undefined,
+      );
       if (desktopTargets.length > 0) {
         const confirmed =
           (await requestConfirmDialog(
@@ -296,7 +310,11 @@ export function ServerUpdateAction({
   const serverVersion = useServerConfigs().get(environmentId)?.environment.serverVersion;
   const sessionStateAtom = environmentSession.sessionStateAtom(environmentId);
   const canUpdate = useAtomValue(sessionStateAtom, canUpdateServer);
-  const updatesDenial = managedUpdatesDenial(useManagedPolicy(environmentId), messages);
+  const permissionDenied = useEnvironmentScopeDenied(environmentId, AuthEnvironmentMaintainScope);
+  const remoteUpdate = selfUpdate !== null && (!isDesktopAppUpdate || desktopAppUpdate);
+  const updatesDenial =
+    managedUpdatesDenial(useManagedPolicy(environmentId), messages) ??
+    (remoteUpdate && permissionDenied ? messages(PERMISSION_DENIAL) : undefined);
   const update = useServerUpdate();
   const updatesInstall =
     installation?.kind === "npm-global" || installation?.kind === "t3-launcher";
@@ -347,7 +365,6 @@ export function ServerUpdateAction({
         return;
       }
     }
-    if (!canUpdateServer(appAtomRegistry.get(sessionStateAtom))) return;
     await update({
       environmentId,
       serverLabel,
