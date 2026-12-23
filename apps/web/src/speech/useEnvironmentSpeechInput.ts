@@ -187,6 +187,15 @@ export function useVoiceTranscriptionDestination() {
   );
   const connection = Option.getOrNull(usePreparedConnection(environmentId));
   const canDictate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const localDefaultEnvironmentId =
+    hydrated && choice === null && primaryIsClientHost && primaryTranscribes
+      ? primaryEnvironmentId
+      : null;
+  const localConnection = Option.getOrNull(usePreparedConnection(localDefaultEnvironmentId));
+  const canDictateLocally = useEnvironmentScope(
+    localDefaultEnvironmentId,
+    AuthOrchestrationOperateScope,
+  );
   const cloud = grant?.destination.kind === "cloud" ? grant.destination : undefined;
   const provider = cloud?.provider;
   const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
@@ -199,8 +208,9 @@ export function useVoiceTranscriptionDestination() {
   );
   return {
     ...(hydrated && choice === null ? { offerFirstRunSetup: true } : {}),
-    ...(hydrated && choice === null && primaryIsClientHost && primaryTranscribes
-      ? { localDefaultEnvironmentId: primaryEnvironmentId }
+    ...(localDefaultEnvironmentId ? { localDefaultEnvironmentId } : {}),
+    ...(localDefaultEnvironmentId && localConnection && canDictateLocally
+      ? { localDefaultPrepared: localConnection }
       : {}),
     // The chosen environment runs on this machine.
     ...(clientHost ? { clientHost: true } : {}),
@@ -308,6 +318,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     session,
     destinationSession,
     rawAudio,
+    destination,
   };
   const latestRef = useRef(latest);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed props before an async completion can read them through the session
@@ -443,6 +454,14 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         : null,
       // An editor showing another draft cannot say which model this one has now.
       acceptsRecording: () => !live() || latestRef.current.input.acceptsAudio === true,
+      grantLocalDestination: () => {
+        const { localDefaultEnvironmentId: environmentId, localDefaultPrepared: prepared } =
+          latestRef.current.destination;
+        if (!environmentId || !prepared) return null;
+        // Stopping a recording the model cannot take is the consent: the audio stays on this machine.
+        const grantId = chooseAudioDestination({ kind: "environment", environmentId });
+        return grantId ? { prepared, grantId } : null;
+      },
       label: latestRef.current.input.label ?? null,
       persistent: persistent !== null,
       open: persistent?.open ?? null,

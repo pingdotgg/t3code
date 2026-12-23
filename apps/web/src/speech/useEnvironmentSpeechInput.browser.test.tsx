@@ -32,6 +32,7 @@ const mocks = vi.hoisted(() => ({
   voice: undefined as unknown as ReturnType<typeof useEnvironmentSpeechInput>,
   settings: {} as Record<string, unknown>,
   connected: new Set<string>(),
+  clientHosts: new Set<string>(),
   voiceCapable: new Set<string>(),
   cloudVoiceCapable: new Set<string>(),
   canDictate: new Set<string>(),
@@ -79,7 +80,9 @@ vi.mock("../state/session", () => ({
     return Option.some(prepared);
   },
 }));
-vi.mock("../state/clientHostEnvironment", () => ({ useIsClientHostEnvironment: () => false }));
+vi.mock("../state/clientHostEnvironment", () => ({
+  useIsClientHostEnvironment: (id: string | null) => id !== null && mocks.clientHosts.has(id),
+}));
 vi.mock("../state/environments", () => ({
   usePrimaryEnvironmentId: () => mocks.primaryEnvironmentId,
 }));
@@ -252,6 +255,7 @@ function setup(options: { readonly destination?: string | null } = {}) {
   if (!options.destination) localStorage.removeItem("t3code:voice-audio-grant:v1");
   chooseTranscriptCleanup(false);
   mocks.primaryEnvironmentId = "primary-env";
+  mocks.clientHosts.clear();
   mocks.connected = new Set(["primary-env", THREAD_ENV, "env-a", "env-b"]);
   mocks.voiceCapable = new Set(["primary-env", THREAD_ENV, "env-a", "env-b"]);
   mocks.cloudVoiceCapable.clear();
@@ -859,6 +863,29 @@ it("keeps a raw recording out of a queued send when nothing can transcribe it", 
     expect(mocks.committed.mock.calls[0]?.[0]).toBeInstanceOf(Uint8Array);
     expect(mocks.microphoneRequests).toHaveLength(1);
     expect(submit).not.toHaveBeenCalled();
+  } finally {
+    localStorage.removeItem(key);
+  }
+});
+
+it("dictates a raw recording on this machine when no destination was chosen yet", async () => {
+  setup();
+  mocks.clientHosts.add("primary-env");
+  const key = "t3code:voice-raw-audio:v1";
+  localStorage.setItem(key, "true");
+  const submit = vi.fn();
+  try {
+    await using screen = await render(<Probe acceptsAudio />);
+    await act(() => mocks.voice.start());
+    expect(mocks.voice.state.phase).toBe("recording");
+    expect(mocks.voice.transcriptionEnvironmentId).toBeNull();
+    await screen.rerender(<Probe />);
+    using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array(160).buffer));
+    await act(() => mocks.voice.submitAfterDictation(submit));
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledExactlyOnceWith("dictated"));
+    expect(mocks.transcribeCalls).toEqual(["primary-env"]);
+    expect(mocks.committed).toHaveBeenCalledExactlyOnceWith("dictated", expect.anything());
+    expect(mocks.voice.transcriptionEnvironmentId).toBe("primary-env");
   } finally {
     localStorage.removeItem(key);
   }

@@ -67,6 +67,14 @@ export type VoiceInputTarget = {
   readonly attachRecording?: VoiceRecordingHandler | null;
   /** Read when the recording ends: false once the draft's model no longer takes audio. */
   readonly acceptsRecording?: () => boolean;
+  /**
+   * With no destination chosen yet, grants this machine's environment so a recording its model
+   * no longer takes is dictated without leaving the device. Null when there is none to grant.
+   */
+  readonly grantLocalDestination?: () => {
+    readonly prepared: PreparedConnection;
+    readonly grantId: string;
+  } | null;
   readonly ownerKey: string;
   /** Names the draft in the indicator shown while its editor is off screen. */
   readonly label: string | null;
@@ -153,7 +161,8 @@ export class VoiceInputSession {
 
   constructor(key: SessionKey) {
     this.key = key;
-    const hasAudioConsent = key.grantId ? bindAudioGrant(key.grantId) : () => false;
+    let boundConsent = key.grantId ? bindAudioGrant(key.grantId) : () => false;
+    const hasAudioConsent = () => boundConsent();
     let recordingPreferences:
       | {
           readonly cleanup: SpeechPostProcessingOptions | null;
@@ -212,17 +221,27 @@ export class VoiceInputSession {
         if (!this.disposed) void this.controller.interruptRecording(failure);
       },
     };
+    const onText = (preview: SpeechStreamText) => {
+      if (!this.disposed) this.publishActivity({ ...this.activity, preview });
+    };
     const platform = key.prepared
       ? createBrowserVoiceInputPlatform({
           ...platformInput,
           prepared: key.prepared,
           cloudProvider: key.cloudProvider,
           cloudModel: key.cloudModel,
-          onText: (preview) => {
-            if (!this.disposed) this.publishActivity({ ...this.activity, preview });
-          },
+          onText,
         })
       : createAppleSpeechVoiceInputPlatform(platformInput);
+    // Only a raw recording runs without a grant, and it asks for a transcriber only once its
+    // model stopped taking audio.
+    const localTranscriber = () => {
+      const local = this.target?.grantLocalDestination?.();
+      if (!local) return null;
+      boundConsent = bindAudioGrant(local.grantId);
+      return createBrowserVoiceInputPlatform({ ...platformInput, prepared: local.prepared, onText })
+        .transcriber;
+    };
     const postProcess: NonNullable<VoiceInputControllerDependencies["postProcess"]> = (
       transcript,
       options,
@@ -269,7 +288,7 @@ export class VoiceInputSession {
         };
       },
       canAttachRecording: () => this.target?.acceptsRecording?.() !== false,
-      getTranscriber: () => (key.grantId ? platform.transcriber : null),
+      getTranscriber: () => (key.grantId ? platform.transcriber : localTranscriber()),
       requestPermission: async () => ({ granted: true, canAskAgain: true }),
       configureRecording: async () => undefined,
       releaseRecording: async () => platform.cancelRecording(),
