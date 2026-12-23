@@ -204,7 +204,7 @@ const DEFAULT_THREAD_READ_LIMIT = 10;
 const DEFAULT_THREAD_RUN_LIMIT = 1;
 const DEFAULT_THREAD_ITEM_MAX_CHARS = 500;
 const PINNED_HERE =
-  "It runs here because `target.environmentId` names this machine. Next time leave that out, unless the user asked for this machine or the task needs something running here: a less busy machine can then take it, with the same code as here, unpushed commits included.";
+  "It runs on this machine, because you named it. For your next task leave `target.environmentId` out: a less busy machine then takes it, with the same code as here, unpushed work included. Name this machine only if the user asked for it or the task needs something running here.";
 const THREAD_READ_TRUNCATED_NOTE =
   "Some items are cut off (`textTruncated`). For the rest, raise `maxCharsPerItem`, or read again with that `itemId` and `textOffset=nextTextOffset`.";
 const THREAD_PULL_REQUEST_PREVIEW_LIMIT = 5;
@@ -3528,12 +3528,11 @@ const make = Effect.gen(function* () {
         // A review only reads, so a copy of the checkout does. "shared" does not ask for this
         // one: it is the default, and some models write out every default.
         const reviewsCopy = input.isolation !== "worktree" && input.role === "review";
-        if (
+        const canRunElsewhere =
           (input.isolation === "worktree" || reviewsCopy) &&
           !isRetryOfAcceptedDelegation &&
-          input.target?.environmentId === undefined &&
-          (yield* threadLaunch.isSingleRepository(parent.thread.projectId))
-        ) {
+          (yield* threadLaunch.isSingleRepository(parent.thread.projectId));
+        if (canRunElsewhere && input.target?.environmentId === undefined) {
           const cwd = reviewsCopy ? yield* parentWorkspaceCwd(parent) : undefined;
           const placedTask =
             reviewsCopy && cwd === undefined
@@ -3710,7 +3709,7 @@ const make = Effect.gen(function* () {
             const started = yield* input.mode === "wait"
               ? awaitTask(scope, taskId, key, input.timeoutMs, restore)
               : restore(readTask(scope, taskId, false, true));
-            return (input.isolation === "worktree" || reviewsCopy) &&
+            return canRunElsewhere &&
               input.target?.environmentId !== undefined &&
               placementSettings?.autoPlacement.enabled === true
               ? { ...started, placement: PINNED_HERE }
