@@ -35,19 +35,32 @@ const atBoundary = (boundary: RegExp, text: string, index: number): boolean => {
   return boundary.test(text);
 };
 
+/** Where the formula opened before `from` ends, or -1; a doubled backslash escapes the closer. */
+function bracketMathEnd(text: string, from: number, closer: string): number {
+  for (let at = text.indexOf("\\", from); at >= 0; at = text.indexOf("\\", at + 2))
+    if (text[at + 1] === closer) return at + 2;
+  return -1;
+}
+
 /** Where md4c may read math in `text`, a block's source; an unclosed `\(` or `\[` runs to its end. */
 export function nativeMathRanges(text: string): Array<readonly [start: number, end: number]> {
   const ranges: Array<readonly [number, number]> = [];
   const opened = [-1, -1, -1];
+  const unclosed = new Set<string>();
   MATH_TOKEN.lastIndex = 0;
   for (let token = MATH_TOKEN.exec(text); token; token = MATH_TOKEN.exec(text)) {
     const { index } = token;
     const length = token[0].length;
     if (token[0][0] === "\\") {
-      const close = text.indexOf(token[0][1] === "(" ? "\\)" : "\\]", MATH_TOKEN.lastIndex);
-      ranges.push([index, close < 0 ? text.length : close + 2]);
-      if (close < 0) continue;
-      MATH_TOKEN.lastIndex = close + 2;
+      const closer = token[0][1] === "(" ? ")" : "]";
+      if (unclosed.has(closer)) continue;
+      const end = bracketMathEnd(text, MATH_TOKEN.lastIndex, closer);
+      ranges.push([index, end < 0 ? text.length : end]);
+      if (end < 0) {
+        unclosed.add(closer);
+        continue;
+      }
+      MATH_TOKEN.lastIndex = end;
       opened.fill(-1);
     } else if (opened[length]! >= 0 && atBoundary(BEFORE_BOUNDARY, text, index + length)) {
       ranges.push([opened[length]!, index + length]);
