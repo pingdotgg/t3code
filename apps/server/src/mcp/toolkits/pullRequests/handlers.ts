@@ -486,7 +486,10 @@ const make = Effect.gen(function* () {
     const scope = yield* McpInvocationContext.requireMcpCapability("pull-requests");
     const threadId = requested ?? scope.thread?.threadId;
     if (threadId === undefined) {
-      return yield* new PullRequestThreadRequiredError({ acceptsThreadId });
+      return yield* new PullRequestThreadRequiredError({
+        acceptsThreadId,
+        linked: scope.client?.linked,
+      });
     }
     const thread = yield* engine.getThreadShell(threadId).pipe(
       Effect.map(Option.fromNullishOr),
@@ -561,7 +564,10 @@ const make = Effect.gen(function* () {
     const scope = yield* McpInvocationContext.requireMcpCapability("pull-requests");
     const threadId = input.threadId ?? scope.thread?.threadId;
     if (threadId === undefined) {
-      return yield* new PullRequestThreadRequiredError({ acceptsThreadId: true });
+      return yield* new PullRequestThreadRequiredError({
+        acceptsThreadId: true,
+        linked: scope.client?.linked,
+      });
     }
     return yield* watches
       .setWatching({ threadId, target: input, watching, until: input.until })
