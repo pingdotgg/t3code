@@ -60,6 +60,12 @@ export class HandoffImport extends Context.Service<
       readonly bundle: NonNullable<OrchestratorMcpThreadImportInput["bundle"]>;
       readonly subagentBranches?: OrchestratorMcpThreadImportInput["subagentBranches"];
     }) => Effect.Effect<ThreadImportService.ImportedWorkspace, OrchestratorMcpFailure>;
+    /** Puts files that came for a subagent's task in a temporary folder of their own, its path. */
+    readonly placeFiles: (input: {
+      readonly handoffId: string;
+      readonly uploadOwner: string;
+      readonly files: { readonly attachmentId: string; readonly commit: string };
+    }) => Effect.Effect<string, OrchestratorMcpFailure>;
   }
 >()("t3/peer/handoff/HandoffImport") {}
 
@@ -195,6 +201,31 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.tapError(() => cleanupPendingUpload(input.bundle.attachmentId)));
   });
 
+  const placeFiles: HandoffImport["Service"]["placeFiles"] = Effect.fn("HandoffImport.placeFiles")(
+    function* ({ handoffId, uploadOwner, files }) {
+      const bundlePath = yield* pendingBundle(files.attachmentId, uploadOwner);
+      return yield* Effect.gen(function* () {
+        const folder = path.join(
+          yield* fileSystem.makeTempDirectory({ prefix: "t3-task-files-" }),
+          "files",
+        );
+        yield* git.applyFolder({
+          folder,
+          handoffId,
+          files: { bundlePath, commit: files.commit },
+          checkouts: [],
+        });
+        return folder;
+      }).pipe(
+        Effect.mapError(
+          (error) =>
+            new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
+        ),
+        Effect.ensuring(cleanupPendingUpload(files.attachmentId)),
+      );
+    },
+  );
+
   const applyScratch = Effect.fn("HandoffImport.applyScratch")(function* (input: {
     readonly scratchRoot: string;
     readonly handoffId: string;
@@ -315,7 +346,7 @@ const make = Effect.gen(function* () {
     };
   });
 
-  return HandoffImport.of({ applyBundle, destination });
+  return HandoffImport.of({ applyBundle, placeFiles, destination });
 });
 
 export const layer = Layer.effect(HandoffImport, make).pipe(

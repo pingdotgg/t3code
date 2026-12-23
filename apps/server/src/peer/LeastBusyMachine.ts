@@ -11,6 +11,7 @@ import { EnvironmentToolkit } from "../mcp/toolkits/environment/tools.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as HostResources from "../resourceTelemetry/HostResources.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { LOCAL_REFERENCE } from "./handoff/TaskPaths.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 
@@ -19,10 +20,6 @@ const ANSWER_TIMEOUT = Duration.seconds(8);
 /** Until a subagent sent off shows among the threads its machine reports. One here shows at once. */
 const UNSEEN_THERE_MS = 60_000;
 const UNSEEN_HERE_MS = 5_000;
-
-/** An absolute or home path, or an address only this machine answers. */
-const LOCAL_REFERENCE =
-  /(?:^|[\s"'`(<[=:])(?:~\/|\/(?:Users|Applications|Library|Volumes|home|root|tmp|private|var|opt|mnt|srv|etc|usr|nix|data|media|run)\/|[A-Za-z]:[\\/])|\blocalhost\b|\b127\.0\.0\.1\b|\[::1\]/;
 
 /** The agent that wrote `task` was not told it could run elsewhere, so what it names decides. */
 const taskNamesThisMachine = (task: string) => LOCAL_REFERENCE.test(task);

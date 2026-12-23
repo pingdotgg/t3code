@@ -280,11 +280,17 @@ const DelegatedWorkTool = Tool.make("t3_delegated_work", {
     /** Names the work, so its checkout and refs are its own. */
     workId: Schema.String.check(Schema.isPattern(/^[a-z0-9]{8,64}$/)),
     bundle: Schema.optional(OrchestrationV2ThreadHandoffBundle),
+    /** Files outside git that the task names, as `packFolder` packs them. */
+    files: Schema.optional(
+      Schema.Struct({ attachmentId: TrimmedNonEmptyString, commit: TrimmedNonEmptyString }),
+    ),
     threadId: Schema.optional(ThreadId),
     runId: Schema.optional(RunId),
   }),
   success: Schema.Struct({
     worktreePath: Schema.optional(TrimmedNonEmptyString),
+    /** The folder `files` were put in. */
+    filesPath: Schema.optional(TrimmedNonEmptyString),
     work: Schema.optional(
       Schema.Struct({
         attachmentId: Schema.String,
