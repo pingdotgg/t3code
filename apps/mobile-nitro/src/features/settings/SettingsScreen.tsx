@@ -85,6 +85,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "AddEnvironment":
       return "environments";
     case "Access":
+    case "AccessEnvironment":
+    case "AccessClient":
     case "PairingLink":
       return "access";
     case "Notifications":
@@ -107,10 +109,17 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "CloudVoice":
       return "voice";
     case "Providers":
+    case "ProviderEnvironments":
     case "Provider":
     case "ProviderSecret":
     case "ProviderVariable":
-    case "ClaudeAccount":
+    case "AddProvider":
+    case "AddProviderEnvironments":
+    case "AddProviderAgent":
+    case "AddProviderDetails":
+    case "AddProviderVariable":
+    case "AddProviderSecret":
+    case "AddProviderSignIn":
       return "providers";
     case "ServerSettings":
       return typeof detail.params.page === "string" ? detail.params.page : null;
@@ -118,6 +127,7 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "ScheduledTask":
       return "scheduled-tasks";
     case "Tools":
+    case "ToolsServer":
     case "McpServer":
     case "McpServerVariable":
       return "tools";
