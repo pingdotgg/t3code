@@ -846,6 +846,100 @@ it.effect.each(["failure", "interrupt"] as const)(
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.live("retries removing checkpoint scratch that another process still writes to", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-checkpoint-scratch-busy-" });
+    const { checkpointRef } = yield* makeCheckpointFixture(
+      yield* GitVcsDriver.makeVcsDriverShape(),
+      cwd,
+    );
+    let refusals = 0;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(FileSystem.FileSystem, {
+        ...fs,
+        remove: (target, options) =>
+          path.basename(target).startsWith("tmp_objdir-t3-checkpoint-") && refusals++ === 0
+            ? Effect.fail(
+                PlatformError.systemError({
+                  _tag: "Unknown",
+                  module: "FileSystem",
+                  method: "remove",
+                  cause: Object.assign(new Error("not empty"), { code: "ENOTEMPTY" }),
+                }),
+              )
+            : fs.remove(target, options),
+      }),
+    );
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+    assert.isAbove(refusals, 1);
+    assert.deepEqual(
+      (yield* fs.readDirectory(path.join(cwd, ".git/objects"))).filter((name) =>
+        name.startsWith("tmp_objdir-t3-checkpoint-"),
+      ),
+      [],
+    );
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.live("a checkpoint capture removes only scratch an earlier capture abandoned", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-checkpoint-scratch-stale-" });
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const { checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    const now = yield* Clock.currentTimeMillis;
+    const longAgo = now - 2 * 60 * 60_000;
+    const objects = path.join(cwd, ".git/objects");
+    const scratchDirectory = Effect.fn("test.scratchDirectory")(function* (
+      name: string,
+      changedAt: { readonly directory: number; readonly file: number },
+    ) {
+      const directory = path.join(objects, name);
+      const file = path.join(directory, "pack");
+      yield* fs.makeDirectory(directory);
+      yield* fs.writeFileString(file, "objects");
+      yield* fs.utimes(file, changedAt.file / 1000, changedAt.file / 1000);
+      yield* fs.utimes(directory, changedAt.directory / 1000, changedAt.directory / 1000);
+    });
+    yield* scratchDirectory("tmp_objdir-t3-checkpoint-abandoned", {
+      directory: longAgo,
+      file: longAgo,
+    });
+    yield* scratchDirectory("tmp_objdir-t3-checkpoint-recent", { directory: now, file: now });
+    yield* scratchDirectory("tmp_objdir-t3-checkpoint-written", { directory: longAgo, file: now });
+    yield* scratchDirectory("tmp_objdir-incoming-other-git", { directory: longAgo, file: longAgo });
+    for (const [name, changedAt] of [
+      [`t3-checkpoint-index-t${longAgo}-abandoned`, longAgo],
+      [`t3-checkpoint-index-t${now}-recent`, now],
+      ["t3-checkpoint-index-unknown", longAgo],
+    ] as const) {
+      const file = path.join(cwd, ".git", name);
+      yield* fs.writeFileString(file, "index");
+      yield* fs.utimes(file, changedAt / 1000, changedAt / 1000);
+    }
+
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+
+    assert.sameMembers(
+      (yield* fs.readDirectory(objects)).filter((name) => name.startsWith("tmp_objdir-")),
+      [
+        "tmp_objdir-t3-checkpoint-recent",
+        "tmp_objdir-t3-checkpoint-written",
+        "tmp_objdir-incoming-other-git",
+      ],
+    );
+    assert.sameMembers(
+      (yield* fs.readDirectory(path.join(cwd, ".git"))).filter((name) =>
+        name.startsWith("t3-checkpoint-index-"),
+      ),
+      [`t3-checkpoint-index-t${now}-recent`, "t3-checkpoint-index-unknown"],
+    );
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 it.effect.each([
   { stop: "before git restore spawns", gate: "restore", index: "staged", file: "later\n" },
   { stop: "after git restore ran", gate: "clean", index: "head", file: "unstaged\n" },
