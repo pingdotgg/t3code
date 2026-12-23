@@ -14,18 +14,20 @@ export function usePullRequestEdit(key: string, current: string) {
   if (state.key !== key) setState({ key, edit: restore() });
   const { edit } = state;
   const base = edit?.base ?? current;
+  /** The host's text changed while the edit waited: both stay visible until it closes. */
+  const outdated = edit?.restored === true && base !== current;
   const show = (next: typeof edit) => setState({ key, edit: next });
   /** Copies what was typed without rendering, for an editor that holds its own text. */
   const keep = (text: string) => {
     // A text box turns the CRLF that descriptions written on GitHub often have into LF.
-    if (text === base || text === base.replaceAll("\r\n", "\n"))
-      unsavedPullRequestEdits.delete(key);
+    const unchanged = text === base || text === base.replaceAll("\r\n", "\n");
+    // Beside newer host text, going back to the start is an edit too.
+    if (unchanged && !outdated) unsavedPullRequestEdits.delete(key);
     else unsavedPullRequestEdits.set(key, { base, text });
   };
   return {
     edit,
-    /** The host's text changed while the edit waited: both stay visible until it closes. */
-    outdated: edit?.restored === true && base !== current,
+    outdated,
     open: () => show({ base: current, text: current, restored: false, autoFocus: true }),
     keep,
     change: (text: string) => {

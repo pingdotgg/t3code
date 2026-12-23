@@ -24,19 +24,17 @@ import { changeRequestTermKind } from "./changeRequestTerm";
 export function PullRequestTitleEditor({
   environmentId,
   reference,
-  pullRequestKey,
   detail,
   canWriteSourceControl,
 }: {
   environmentId: EnvironmentId;
   reference: PullRequestRef;
-  pullRequestKey: string;
   detail: PullRequestDetail;
   canWriteSourceControl: boolean;
 }) {
   const m = useMessages();
   const update = useAtomCommand(pullRequestEnvironment.update, { reportFailure: false });
-  const editor = usePullRequestEdit(`${environmentId}:${pullRequestKey}:title`, detail.title);
+  const editor = usePullRequestEdit(`${environmentId}:${detail.url}:title`, detail.title);
   const titleDraft = editor.edit?.text ?? null;
   const gt = useGT();
   const [titleSaving, setTitleSaving] = useState(false);

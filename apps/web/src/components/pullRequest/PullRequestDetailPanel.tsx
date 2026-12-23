@@ -2069,7 +2069,6 @@ export function PullRequestDetailPanel({
                   <PullRequestTitleEditor
                     environmentId={environmentId}
                     reference={reference}
-                    pullRequestKey={pullRequestKey}
                     detail={detail}
                     canWriteSourceControl={canWriteSourceControl}
                   />

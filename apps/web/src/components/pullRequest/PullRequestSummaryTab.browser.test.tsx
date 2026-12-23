@@ -177,13 +177,19 @@ it("keeps an unsaved description when the view closes, beside a newer one from t
     await screen.getByRole("button", { name: "Edit description" }).click();
     await screen.getByRole("textbox").fill("Unsaved description");
   }
-  await using screen = await render();
-  await expect.element(screen.getByRole("textbox")).toHaveValue("Unsaved description");
-  expect(screen.visibleText()).not.toContain("Original description");
+  const newer = { ...detail, body: "Description a teammate wrote" };
+  {
+    await using screen = await render();
+    await expect.element(screen.getByRole("textbox")).toHaveValue("Unsaved description");
+    expect(screen.visibleText()).not.toContain("Original description");
 
-  await screen.rerender(tab({ ...detail, body: "Description a teammate wrote" }));
-  await expect.element(screen.getByRole("textbox")).toHaveValue("Unsaved description");
-  await screen.getByRole("textbox").fill("Original description");
+    await screen.rerender(tab(newer));
+    await expect.element(screen.getByRole("textbox")).toHaveValue("Unsaved description");
+    await screen.getByRole("textbox").fill("Original description");
+    await expect.element(screen.getByText("Description a teammate wrote")).toBeVisible();
+  }
+  await using screen = await render(newer);
+  await expect.element(screen.getByRole("textbox")).toHaveValue("Original description");
   await expect.element(screen.getByText("Description a teammate wrote")).toBeVisible();
 });
 
