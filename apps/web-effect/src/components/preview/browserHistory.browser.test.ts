@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { AtomRegistry } from "effect/reactivity";
 
-import { historyAtom } from "./browserHistory.ts";
+import { browserHistoryKey, historyAtom } from "./browserHistory.ts";
 
 const DATABASE = "t3code:browser-history:v1";
 
@@ -59,7 +59,7 @@ it.live("the history is apps/web's IndexedDB record, which a visit here updates"
     yield* request(() => indexedDB.deleteDatabase(DATABASE));
     yield* seed;
     const registry = AtomRegistry.make();
-    const app = historyAtom("project:github.com/acme/app");
+    const app = historyAtom(browserHistoryKey(null, "github.com/acme/app"));
     const loaded = Effect.callback<void>((resume) => {
       const check = () => {
         if (registry.get(app).length > 0) resume(Effect.void);
