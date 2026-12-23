@@ -185,7 +185,7 @@ export class CodexInstallation extends Context.Service<
 }
 export interface CodexInstallationOptions {
   readonly baseDir: string;
-  /** Checks for other users before deleting superseded releases; without it only leases count. */
+  /** Checks for other users before deleting superseded releases; without it only leases count, at startup. */
   readonly deleteUnusedReleases?: Effect.Success<typeof makeDeleteUnusedReleases>;
   readonly releaseAsset?: CodexReleaseAsset | null;
   readonly validate?: (
@@ -590,22 +590,22 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
       },
       Effect.mapError(wrapFailure("verify", "The downloaded Codex runtime could not start.")),
     );
-  // The staging prefix lets a later start sweep what an interrupted delete left behind.
-  const removeRelease = (directory: string) => {
-    const doomed = path.join(managedDirectory, `.install-removed-${path.basename(directory)}`);
-    return fs
-      .rename(directory, doomed)
-      .pipe(
-        Effect.andThen(fs.remove(doomed, { recursive: true, force: true })),
-        Effect.ignore,
-        Effect.uninterruptible,
-      );
-  };
+  // Another server on this folder may have activated the release since it was listed. The staging
+  // prefix lets a later start sweep what an interrupted delete left behind.
+  const removeRelease = Effect.fnUntraced(
+    function* (directory: string) {
+      const version = path.basename(directory);
+      const active = yield* readRecord(activePath, ActiveRelease);
+      if (active.version === version || leases.has(directory)) return;
+      const doomed = path.join(managedDirectory, `.install-removed-${version}`);
+      yield* fs.rename(directory, doomed);
+      yield* fs.remove(doomed, { recursive: true, force: true });
+    },
+    (removal) => removal.pipe(Effect.ignore, Effect.uninterruptible),
+  );
   // Each update lands in its own directory. Best effort: what stays is checked again on the next
   // start or update.
   const pruneNow = Effect.gen(function* () {
-    // An install may be verifying a release that is already on disk.
-    if (isRunning(yield* SubscriptionRef.get(state))) return;
     const active = yield* readRecord(activePath, ActiveRelease);
     const superseded: Array<string> = [];
     for (const entry of yield* fs.readDirectory(managedDirectory)) {
@@ -614,18 +614,19 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
         Option.isNone(yield* decodeVersion(entry).pipe(Effect.option))
       )
         continue;
-      const directory = path.join(managedDirectory, entry);
-      if (!leases.has(directory)) superseded.push(directory);
+      superseded.push(path.join(managedDirectory, entry));
     }
+    const withInstallLock = (use: (remove: typeof removeRelease) => Effect.Effect<void>) =>
+      use(removeRelease).pipe(
+        // An install may be verifying a release that is already on disk.
+        Effect.when(SubscriptionRef.get(state).pipe(Effect.map((current) => !isRunning(current)))),
+        gate.withPermit,
+      );
     yield* options.deleteUnusedReleases
-      ? options.deleteUnusedReleases(superseded, removeRelease)
-      : Effect.forEach(superseded, removeRelease, { discard: true });
-  }).pipe(
-    gate.withPermit,
-    Effect.ignore,
-    Effect.withSpan("CodexInstallation.pruneInactiveReleases"),
-  );
-  // Reading the process list is slow, so startup and activation do not wait for it.
+      ? options.deleteUnusedReleases(superseded, withInstallLock)
+      : withInstallLock((remove) => Effect.forEach(superseded, remove, { discard: true }));
+  }).pipe(Effect.ignore, Effect.withSpan("CodexInstallation.pruneInactiveReleases"));
+  // Reading the process list is slow, so startup does not wait for it.
   const pruneInactiveReleases = options.deleteUnusedReleases
     ? pruneNow.pipe(Effect.interruptible, Effect.forkIn(serviceScope), Effect.asVoid)
     : pruneNow;
@@ -671,7 +672,6 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
                 message: null,
               }) satisfies ProviderInstallState,
           );
-          yield* pruneInactiveReleases;
         },
         Effect.scoped,
         Effect.uninterruptible,
@@ -881,7 +881,9 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
           message: release ? "Downloading Codex." : "Checking Codex.",
         };
         yield* SubscriptionRef.set(state, next);
-        const work = (release ? install(release) : reverify()).pipe(
+        // Cancel holds the gate until this work ends, so only a cleanup of its own may follow it.
+        const cleanUp = options.deleteUnusedReleases ? pruneInactiveReleases : Effect.void;
+        const work = (release ? install(release).pipe(Effect.andThen(cleanUp)) : reverify()).pipe(
           Effect.onError((cause) =>
             SubscriptionRef.update(state, (value) => {
               if (value.operationId !== operationId || value.phase === "succeeded") return value;

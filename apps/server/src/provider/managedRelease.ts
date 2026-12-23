@@ -89,9 +89,9 @@ export const customBinaryPaths = Effect.fn("customBinaryPaths")(function* (
 });
 
 /**
- * Deletes superseded releases that are certain to be unused. Callers hold their install lock, and
- * settings saves wait. A process that starts, or a settings file edited by hand, between the check
- * and the delete is missed.
+ * Deletes superseded releases that are certain to be unused. The process list is slow, so it is read
+ * once, before `withInstallLock` and the settings lock are taken. A process that starts, or a
+ * settings file edited by hand, between a check and the delete is missed.
  */
 export const makeDeleteUnusedReleases = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
@@ -103,37 +103,46 @@ export const makeDeleteUnusedReleases = Effect.gen(function* () {
   const windows = (yield* HostProcess.Platform) === "win32";
   const foldCase = (value: string) => (windows ? value.toLowerCase() : value);
 
-  return (
-    superseded: ReadonlyArray<string>,
-    remove: (directory: string) => Effect.Effect<void>,
-  ): Effect.Effect<void> => {
-    if (superseded.length === 0) return Effect.void;
-    const deleteUnused = Effect.fnUntraced(function* (instances: ProviderInstanceConfigMap) {
-      const paths = yield* customBinaryPaths(instances);
-      if (paths === null) return;
-      const configured = yield* Effect.forEach(paths, (file) =>
-        fs.realPath(file).pipe(
-          Effect.catchIf(
-            (error) => error.reason._tag === "NotFound",
-            () => Effect.succeed(path.resolve(file)),
+  return Effect.fn("deleteUnusedReleases")(
+    function* (
+      superseded: ReadonlyArray<string>,
+      withInstallLock: (
+        use: (remove: (directory: string) => Effect.Effect<void>) => Effect.Effect<void>,
+      ) => Effect.Effect<unknown>,
+    ) {
+      if (superseded.length === 0) return;
+      const executables = yield* runningExecutables();
+      // Without a process list, a release in use would look unused.
+      if (Option.isNone(executables)) return;
+      const deleteUnused = Effect.fnUntraced(function* (
+        instances: ProviderInstanceConfigMap,
+        remove: (directory: string) => Effect.Effect<void>,
+      ) {
+        const paths = yield* customBinaryPaths(instances);
+        if (paths === null) return;
+        const configured = yield* Effect.forEach(paths, (file) =>
+          fs.realPath(file).pipe(
+            Effect.catchIf(
+              (error) => error.reason._tag === "NotFound",
+              () => Effect.succeed(path.resolve(file)),
+            ),
           ),
-        ),
+        );
+        const users = foldCase([...configured, executables.value].join("\n"));
+        for (const directory of superseded) {
+          const names = [directory, yield* fs.realPath(directory)];
+          const inUse = names.some((name) => users.includes(foldCase(name + path.sep)));
+          if (!inUse) yield* remove(directory);
+        }
+      });
+      yield* withInstallLock((remove) =>
+        settings
+          .withSettingsSnapshot((current) => deleteUnused(current.providerInstances, remove), {
+            requireDecoded: true,
+          })
+          .pipe(Effect.provideContext(context), Effect.ignore),
       );
-      for (const directory of superseded) {
-        const names = [directory, yield* fs.realPath(directory)];
-        const isNamedIn = (text: string) =>
-          names.some((name) => foldCase(text).includes(foldCase(name + path.sep)));
-        if (configured.some(isNamedIn)) continue;
-        const executables = yield* runningExecutables();
-        // Without a process list, a release in use would look unused.
-        if (Option.isNone(executables)) return;
-        if (!isNamedIn(executables.value)) yield* remove(directory);
-      }
-    });
-    return settings
-      .withSettingsSnapshot(({ providerInstances }) => deleteUnused(providerInstances), {
-        requireDecoded: true,
-      })
-      .pipe(Effect.provideContext(context), Effect.ignore, Effect.withSpan("deleteUnusedReleases"));
-  };
+    },
+    (cleanup) => cleanup.pipe(Effect.provideContext(context), Effect.ignore),
+  );
 });
