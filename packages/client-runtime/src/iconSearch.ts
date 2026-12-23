@@ -1,7 +1,7 @@
 const ICON_SEARCH_LIMIT = 60;
 
 function normalizeIconSearchFilter(value: string): string {
-  return value.replaceAll(/(\d+)x(?=\d)/g, "$1x-");
+  return value.replaceAll(/(\d)x(?=\d)/g, "$1x-");
 }
 
 export function searchIconNames(

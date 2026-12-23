@@ -19,3 +19,10 @@ it("finds grid icons when the dimension separator is omitted", () => {
   expect(searchIconNames(names, "3x3")).toEqual(["grid-3x-3"]);
   expect(searchIconNames(names, "grid 2x2")).toEqual(["grid-2x-2"]);
 });
+
+it("normalizes each adjacent dimension separator", () => {
+  const names = ["grid-12x-34", "grid-2x-2x-2"];
+
+  expect(searchIconNames(names, "12x34")).toEqual(["grid-12x-34"]);
+  expect(searchIconNames(names, "2x2x2")).toEqual(["grid-2x-2x-2"]);
+});
