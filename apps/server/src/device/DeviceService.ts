@@ -1928,13 +1928,9 @@ export const make = Effect.gen(function* () {
     readonly deviceHosts: ReadonlyArray<SshDeviceHostConfig>;
     readonly easDeviceHosts: ReadonlyArray<EasDeviceHostConfig>;
     readonly simlockDeviceHosts: ReadonlyArray<SimlockDeviceHostConfig>;
-    readonly simlockDeviceHostsEnabled: boolean;
   }): ReadonlyArray<DeviceHostConfig> => {
     const hosts: Array<DeviceHostConfig> = [...value.deviceHosts];
-    for (const host of [
-      ...value.easDeviceHosts,
-      ...(value.simlockDeviceHostsEnabled ? value.simlockDeviceHosts : []),
-    ]) {
+    for (const host of [...value.easDeviceHosts, ...value.simlockDeviceHosts]) {
       if (!hosts.some((existing) => existing.id === host.id)) hosts.push(host);
     }
     return hosts;

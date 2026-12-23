@@ -637,7 +637,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
                       unit: missingScope ? "t3code-missing.scope" : undefined,
                     }),
                 }),
-                ServerSettingsService.layerTest({ mcpGatewayEnabled: true }),
+                ServerSettingsService.layerTest(),
                 config,
               ),
             ),

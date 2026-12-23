@@ -1,4 +1,4 @@
-// Labs: agents reach the HTTP MCP servers T3 signed in to through T3's own endpoint,
+// Agents reach the HTTP MCP servers T3 signed in to through T3's own endpoint,
 // /mcp/up/<name>. Provider config holds only that URL and the session's T3 bearer; T3 adds
 // the upstream's token on the last hop (McpGatewayHttp).
 import {
@@ -279,9 +279,9 @@ const make = Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     for (const [threadId, { stdio }] of yield* Ref.get(bindings)) {
       if (!stdio.size) continue;
-      const thread = settings.mcpGatewayEnabled
-        ? yield* projections.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => undefined))
-        : null;
+      const thread = yield* projections
+        .getThreadShell(threadId)
+        .pipe(Effect.orElseSucceed(() => undefined));
       if (thread === undefined) {
         // Stop current work. Each new request checks the projection again.
         for (const route of stdio.values()) yield* route.reset;
