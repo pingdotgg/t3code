@@ -5,13 +5,14 @@ import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
-import { AgentScope } from "@t3tools/shared/AgentScope";
+import { AgentScope, agentScopeCommand } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
@@ -19,10 +20,12 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ServerConfig from "../config.ts";
 import { makeCodexAppServerSpawnCommand } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { HostSystemProbes } from "../resourceTelemetry/HostResources.ts";
 import * as ProviderProcesses from "./providerProcesses.ts";
 import { make, ownedAgentSlice } from "./agentScope.ts";
 
 const GiB = 1024 ** 3;
+const SCOPE_REFUSED = "Failed to start transient scope unit: No space left on device";
 
 interface FakeUnit {
   activeState: string;
@@ -44,6 +47,7 @@ const withFakeSystemd = <A, E>(
     readonly stateDir: string;
     readonly cgroupRoot: string;
     readonly memory: { total: number; swapKb: number };
+    readonly runtimeDir: { freeBytes: number };
   }) => Effect.Effect<A, E>,
   // A user manager older than systemd 253 rejects OOMPolicy on scopes.
   {
@@ -72,6 +76,7 @@ const withFakeSystemd = <A, E>(
     const failingVerbs = new Set<string>();
     const oomdKills = new Set<string>();
     const memory = { total: 16 * GiB, swapKb: 2 * 1024 ** 2 };
+    const runtimeDir = { freeBytes: GiB };
     const output = (stdout: string, code = 0): ProcessRunner.ProcessRunOutput => ({
       stdout,
       stderr: "",
@@ -90,7 +95,7 @@ const withFakeSystemd = <A, E>(
             return output("", 1);
           }
           const [, verb, unit = ""] = args;
-          if (failingVerbs.has(verb!)) return output("", 1);
+          if (failingVerbs.has(verb!)) return { ...output("", 1), stderr: `${SCOPE_REFUSED}\n` };
           if (verb?.startsWith("--user-unit=")) {
             return output(oomdKills.has(verb.slice("--user-unit=".length)) ? "killed\n" : "");
           }
@@ -119,6 +124,10 @@ const withFakeSystemd = <A, E>(
       Effect.provideService(ProcessRunner.ProcessRunner, runner),
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provideService(HostProcess.TotalMemoryBytes, () => memory.total),
+      Effect.provideService(HostSystemProbes, {
+        ...HostSystemProbes.defaultValue(),
+        statfs: async () => ({ blocks: GiB, bsize: 1, bavail: runtimeDir.freeBytes }),
+      }),
       Effect.provideService(HostProcess.Environment, {
         PATH: bin,
         XDG_RUNTIME_DIR: "/run/user/1",
@@ -152,6 +161,7 @@ const withFakeSystemd = <A, E>(
           stateDir,
           cgroupRoot,
           memory,
+          runtimeDir,
         }),
       ),
       Effect.ensuring(Effect.sync(() => NodeFS.rmSync(bin, { recursive: true, force: true }))),
@@ -460,6 +470,52 @@ describe("AgentScope service", () => {
       ),
   );
 
+  it.effect.each([
+    { broken: "systemd refuses scopes", refused: true, reason: SCOPE_REFUSED },
+    {
+      broken: "a nearly full runtime directory refuses only some",
+      refused: false,
+      reason: "/run/user/1 is almost full",
+    },
+  ])("launches without a scope only while $broken", ({ refused, reason }) => {
+    const logged: Array<unknown> = [];
+    return withFakeSystemd(({ scope, units, calls, failingVerbs, runtimeDir, stateDir }) =>
+      Effect.gen(function* () {
+        const launch = scope.wrap({ command: "agent", args: ["go"], name: "t", threadId: "a" });
+        const scoped = yield* launch;
+        units.set(unitOf(scoped), { activeState: "failed", result: "oom-kill" });
+        expect(yield* scope.oomKilled("a")).toBe(true);
+
+        if (refused) failingVerbs.add("--scope");
+        else runtimeDir.freeBytes = 4096;
+        const unscoped = yield* launch;
+        const agentPath = String(scoped.args.at(-2));
+        expect(unscoped).toEqual(
+          agentScopeCommand({ command: agentPath, args: ["go"], shell: "/bin/sh" }),
+        );
+        // The slice the agent itself would have used, which can fail on its own.
+        const check = calls.findLast(([, verb]) => verb === "--scope")!;
+        expect(sliceOf({ args: check })).toBe(ownedAgentSlice(stateDir));
+        expect(JSON.stringify(logged)).toContain(reason);
+        // Nothing may still answer for the thread's earlier, scoped agent.
+        expect(yield* scope.oomKilled("a")).toBe(false);
+        expect(yield* scope.kill("a")).toBe(false);
+
+        failingVerbs.clear();
+        runtimeDir.freeBytes = GiB;
+        const recovered = yield* launch;
+        expect(recovered.unit).toBe(unitOf(recovered));
+        expect(recovered.unit).toMatch(/^t3code-t-/);
+      }),
+    ).pipe(
+      Effect.provide(
+        Logger.layer([Logger.make(({ message }) => logged.push(message))], {
+          mergeWithExisting: false,
+        }),
+      ),
+    );
+  });
+
   it.effect("follows a live memory or swap change at the next launch", () =>
     withFakeSystemd(({ scope, calls, failingVerbs, memory }) =>
       Effect.gen(function* () {
@@ -553,7 +609,8 @@ describe("AgentScope service", () => {
 
           expect(yield* Fiber.join(reading)).toBe(3);
           expect(unitOf(yield* Fiber.join(launching))).toMatch(/^t3code-t-/);
-          expect(setupOf(calls)).toHaveLength(3);
+          // The three setup calls, then the launch's own scope check.
+          expect(setupOf(calls)).toHaveLength(4);
         }),
       { slow: true },
     ),

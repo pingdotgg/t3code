@@ -21,6 +21,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { HostSystemProbes } from "../resourceTelemetry/HostResources.ts";
 import * as ProviderProcesses from "./providerProcesses.ts";
 import { type WindowsKillJob, windowsKillJob } from "./windowsJob.ts";
 
@@ -102,6 +103,8 @@ function parseCgroupCounter(text: string, key: string): number | undefined {
 // systemd's default 90 s stop timeout would outlast our leftover-agent wait.
 // Delegation lets rootless containers (Podman, kind) manage their own cgroups.
 const SCOPE_OPTIONS = ["--property=TimeoutStopSec=10s", "--property=Delegate=yes"];
+// systemd writes each scope's unit file, a few KiB, to XDG_RUNTIME_DIR.
+const MIN_RUNTIME_DIR_BYTES = 1024 ** 2;
 // An emptied OOMPolicy=continue scope unloads as a success and takes memory.events with it.
 // This sleeper keeps it loaded until stop() has read the count. System directories come
 // first so a hung mount in the inherited PATH cannot stall the launch.
@@ -180,6 +183,7 @@ export const make = Effect.gen(function* () {
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const { hasOtherLiveOwner } = yield* ProviderProcesses.ProviderProcesses;
   const totalMemoryBytes = yield* HostProcess.TotalMemoryBytes;
+  const { statfs } = yield* HostSystemProbes;
   const ownedSlice = ownedAgentSlice(stateDir);
   const layerScope = yield* Effect.scope;
 
@@ -203,6 +207,37 @@ export const make = Effect.gen(function* () {
 
   const run = (command: string, args: ReadonlyArray<string>) =>
     runner.run({ command, args, timeout: "5 seconds" }).pipe(Effect.option);
+
+  const probeScope = (systemdRun: string, slice: string, options: ReadonlyArray<string>) =>
+    run(systemdRun, [
+      "--user",
+      "--scope",
+      "--quiet",
+      "--collect",
+      `--slice=${slice}`,
+      ...options,
+      "--",
+      "true",
+    ]);
+
+  /**
+   * Why a launch should go without a scope, or undefined when systemd can create one. Asked
+   * before the launch because systemd-run exits 1 both for a refused scope and for an agent
+   * that failed, so retrying afterwards could start an agent twice.
+   */
+  const scopeRefusal = Effect.fn("agentScope.scopeRefusal")(function* (scope: AgentSystemdScope) {
+    const probed = yield* probeScope(scope.systemdRun, scope.slice, scope.options);
+    if (probed._tag === "None") return "systemd-run did not start or timed out";
+    const { code, stderr } = probed.value;
+    if (code !== 0) return stderr.trim().slice(0, 500) || `systemd-run exited with code ${code}`;
+    // A nearly full directory refuses only some scopes, so the launch could still fail.
+    const disk = yield* Effect.promise(() => statfs(scope.runtimeDir).catch(() => undefined));
+    // A tmpfs without a size limit reports no blocks at all.
+    if (disk === undefined || disk.blocks === 0) return undefined;
+    return disk.bavail * disk.bsize < MIN_RUNTIME_DIR_BYTES
+      ? `${scope.runtimeDir} is almost full`
+      : undefined;
+  });
 
   const readCgroupFile = (controlGroup: string, file: string) =>
     fileSystem
@@ -265,16 +300,9 @@ export const make = Effect.gen(function* () {
     readonly runtimeDir: string;
   }) {
     const probe = (options: ReadonlyArray<string>) =>
-      run(systemdRun, [
-        "--user",
-        "--scope",
-        "--quiet",
-        "--collect",
-        `--slice=${AGENT_SLICE}`,
-        ...options,
-        "--",
-        "true",
-      ]).pipe(Effect.map((result) => result._tag === "Some" && result.value.code === 0));
+      probeScope(systemdRun, AGENT_SLICE, options).pipe(
+        Effect.map((result) => result._tag === "Some" && result.value.code === 0),
+      );
     // Scopes take OOMPolicy from systemd 253; older managers still get scopes.
     const supportsOomPolicy = yield* probe([...SCOPE_OPTIONS, "--property=OOMPolicy=stop"]);
     if (!supportsOomPolicy && !(yield* probe(SCOPE_OPTIONS))) {
@@ -693,8 +721,6 @@ export const make = Effect.gen(function* () {
       // A continuing shared scope cannot attribute a tool's OOM to one thread.
       // Clear the launch thread's previous scope instead.
       const owned = threadId !== undefined && !(continuing && shared === true);
-      if (threadId !== undefined)
-        yield* track(scope.systemctl, threadId, owned ? unit : undefined, shared === true);
       const systemdScope: AgentSystemdScope = {
         systemdRun: scope.systemdRun,
         runtimeDir: scope.runtimeDir,
@@ -710,6 +736,18 @@ export const make = Effect.gen(function* () {
           ...(owned ? [] : ["--collect"]),
         ],
       };
+      const refusal = yield* scopeRefusal(systemdScope);
+      const trackedUnit = owned && refusal === undefined ? unit : undefined;
+      if (threadId !== undefined)
+        yield* track(scope.systemctl, threadId, trackedUnit, shared === true);
+      if (refusal !== undefined) {
+        yield* Effect.logWarning("Launching without a systemd scope, so without memory limits", {
+          name,
+          threadId,
+          reason: refusal,
+        });
+        return agentScopeCommand({ command: anchor(resolved), args, shell });
+      }
       return {
         ...agentScopeCommand({
           ...(owned && continuing
