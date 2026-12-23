@@ -76,11 +76,15 @@ vi.mock("~/state/vcs", () => ({
   },
 }));
 vi.mock("~/state/entities", () => ({
-  useQuietThreadShell: () => state.thread,
+  useThreadWorkspace: () =>
+    state.thread === null
+      ? null
+      : { projectId: state.thread.projectId, worktreePath: state.thread.worktreePath },
   useProject: () => state.project,
   useThreadCheckpointSummaries: () => state.checkpoints,
   useQuietThreadVisibleTurnItems: () => [],
   useQuietThreadProjection: () => null,
+  useEnvironmentSupportsReviewFileGroups: () => true,
 }));
 vi.mock("~/state/filesystem", () => ({
   useFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),
@@ -872,4 +876,59 @@ it("preserves unsaved annotation drafts across hide and reopen without reading w
     useDiffPanelStore.getState().selectGitScope(context.threadRef, "unstaged");
   });
   await expect.element(draftBox).not.toBeInTheDocument();
+});
+
+it("hides Latest turn in the diff scope menu until a turn completes", async () => {
+  using context = setup("origin/orphan");
+  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <DiffPanel
+        threadRef={context.threadRef}
+        composerDraftTarget={context.threadRef}
+        workspaceMutationId={null}
+        visible
+      />
+    </RegistryContext.Provider>,
+  );
+
+  const scopeButton = screen.getByRole("button", { name: "Diff scope: Changes" });
+  await userEvent.click(scopeButton);
+  await expect
+    .element(page.getByRole("menuitemradio", { name: "Changes", exact: true }))
+    .toBeVisible();
+  await expect
+    .element(page.getByRole("menuitemradio", { name: "Latest turn", exact: true }))
+    .not.toBeInTheDocument();
+
+  await userEvent.keyboard("{Escape}");
+  state.checkpoints = [
+    {
+      runId: RunId.make("run-1"),
+      checkpointTurnCount: 1,
+      checkpointRef: CheckpointRef.make("refs/t3/root-1"),
+      status: "ready",
+      files: [],
+      assistantMessageId: null,
+      completedAt: "2026-01-01T00:00:00Z",
+    },
+  ];
+  await screen.rerender(
+    <RegistryContext.Provider value={context.registry}>
+      <DiffPanel
+        threadRef={context.threadRef}
+        composerDraftTarget={context.threadRef}
+        workspaceMutationId={null}
+        visible
+      />
+    </RegistryContext.Provider>,
+  );
+
+  await userEvent.click(scopeButton);
+  const latestTurnItem = page.getByRole("menuitemradio", { name: "Latest turn", exact: true });
+  await expect.element(latestTurnItem).toBeVisible();
+  await userEvent.click(latestTurnItem);
+  await expect
+    .element(screen.getByRole("button", { name: "Diff scope: Latest turn" }))
+    .toBeVisible();
 });

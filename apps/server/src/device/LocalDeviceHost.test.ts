@@ -6,7 +6,6 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
 import * as FileSystem from "effect/FileSystem";
 import * as Sink from "effect/Sink";
@@ -15,6 +14,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as LocalDeviceHost from "./LocalDeviceHost.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import type * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as CommandLine from "effect/process/CommandLine";
 import { HttpClient, HttpClientResponse } from "effect/http";
@@ -42,7 +42,6 @@ const agentFixture = Effect.fn("agentFixture")(function* (
   startup: (
     stateDir: string,
   ) => Effect.Effect<ProcessRunner.ProcessRunOutput, ProcessRunner.ProcessRunError>,
-  avdOutput: ProcessRunner.ProcessRunOutput = processOutput(0),
   previousDaemon?: typeof LocalDeviceHost.__testing.AgentDeviceDaemonFile.Type,
   environment?: NodeJS.ProcessEnv,
   platform: NodeJS.Platform = "darwin",
@@ -56,14 +55,10 @@ const agentFixture = Effect.fn("agentFixture")(function* (
   const path = yield* Path.Path;
   const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-agent-start-" });
   const hub = {
-    running: true,
     exit: yield* Deferred.make<ChildProcessSpawner.ExitCode>(),
     events: [] as string[],
-    spawnFails: false,
     cleanup: Effect.void,
-    cameraHelp: "",
-    cameraProbes: 0,
-    spawnedEnvironments: [] as Array<NodeJS.ProcessEnv | undefined>,
+    spawnedEnvironments: [] as Array<ChildProcess.CommandOptions["env"]>,
     spawnedArgs: [] as Array<ReadonlyArray<unknown>>,
   };
   const daemonStopRequested = yield* Deferred.make<ReadonlyArray<string>>();
@@ -97,61 +92,33 @@ const agentFixture = Effect.fn("agentFixture")(function* (
     Effect.provideService(HostProcess.Platform, platform),
     Effect.provideService(
       ChildProcessSpawner.ChildProcessSpawner,
-      ChildProcessSpawner.make((command) => {
-        const summary =
-          command._tag === "StandardCommand"
-            ? { command: command.command, args: command.args }
-            : null;
-        if (summary) {
-          spawns.push(summary);
-          hub.events.push(summary.args.includes("nodaemon") ? "adb" : "hub");
-        }
-        const hook = summary ? onSpawn?.(summary) : undefined;
-        return Effect.andThen(
-          hook ?? Effect.void,
-          hub.spawnFails
-            ? Effect.fail(
-                PlatformError.systemError({
-                  _tag: "NotFound",
-                  module: "ChildProcess",
-                  method: "spawn",
-                  description: "Hub entry missing",
-                }),
-              )
-            : Effect.addFinalizer(() => hub.cleanup).pipe(
-                Effect.tap(() =>
-                  Effect.sync(() => {
-                    if (command._tag === "StandardCommand") hub.spawnedArgs.push(command.args);
-                    return hub.spawnedEnvironments.push(
-                      (
-                        command as unknown as {
-                          readonly options: { readonly env?: NodeJS.ProcessEnv };
-                        }
-                      ).options.env,
-                    );
-                  }),
-                ),
-                Effect.as(
-                  ChildProcessSpawner.makeHandle({
-                    pid: ChildProcessSpawner.ProcessId(123),
-                    stdout: Stream.empty,
-                    stderr: Stream.empty,
-                    all: Stream.encodeText(
-                      Stream.make("  Local:   http://localhost:1/?token=hub-token\n"),
-                    ),
-                    exitCode: Deferred.await(hub.exit),
-                    exitStatus: Effect.never,
-                    isRunning: Effect.sync(() => hub.running),
-                    kill: () => Effect.void,
-                    stdin: Sink.drain,
-                    getInputFd: () => Sink.drain,
-                    getOutputFd: () => Stream.empty,
-                    unref: Effect.succeed(Effect.void),
-                  }),
-                ),
-              ),
-        );
-      }),
+      ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          if (command._tag === "StandardCommand") {
+            const summary = { command: command.command, args: command.args };
+            spawns.push(summary);
+            hub.events.push(command.args.includes("nodaemon") ? "adb" : "hub");
+            if (onSpawn) yield* onSpawn(summary);
+            hub.spawnedArgs.push(command.args);
+            hub.spawnedEnvironments.push(command.options.env);
+          }
+          yield* Effect.addFinalizer(() => hub.cleanup);
+          return ChildProcessSpawner.makeHandle({
+            pid: ChildProcessSpawner.ProcessId(123),
+            stdout: Stream.empty,
+            stderr: Stream.empty,
+            all: Stream.encodeText(Stream.make("  Local:   http://localhost:1/?token=hub-token\n")),
+            exitCode: Deferred.await(hub.exit),
+            exitStatus: Effect.never,
+            isRunning: Effect.succeed(true),
+            kill: () => Effect.void,
+            stdin: Sink.drain,
+            getInputFd: () => Sink.drain,
+            getOutputFd: () => Stream.empty,
+            unref: Effect.succeed(Effect.void),
+          });
+        }),
+      ),
     ),
     Effect.provideService(ProcessRunner.ProcessRunner, {
       run: (input) => {
@@ -160,13 +127,7 @@ const agentFixture = Effect.fn("agentFixture")(function* (
           ? startup(stateDir)
           : input.args.includes("daemon")
             ? Deferred.succeed(daemonStopRequested, input.args).pipe(Effect.as(processOutput(0)))
-            : Effect.succeed(
-                input.args.includes("-list-avds")
-                  ? avdOutput
-                  : input.args[0]?.startsWith("-help-camera-")
-                    ? (hub.cameraProbes++, processOutput(0, hub.cameraHelp))
-                    : processOutput(0),
-              );
+            : Effect.succeed(processOutput(0));
       },
     }),
     Effect.provideService(
@@ -245,7 +206,6 @@ describe("AgentDevice startup", () => {
               }),
             )
             .pipe(Effect.orDie, Effect.as(processOutput(0))),
-        processOutput(0),
         previous,
       );
       const ready = yield* host.ensureAgentReady(() => Effect.void);
@@ -313,7 +273,6 @@ describe("AgentDevice startup", () => {
       const path = yield* Path.Path;
       const { host, baseDir, stateDir, runs } = yield* agentFixture(
         () => Effect.die("A session that never readies agent tools must not start the daemon"),
-        processOutput(0),
         { httpPort: 12345, token: "previous-token", pid: process.pid, version: "0.0.1" },
       );
       yield* host.stop;
@@ -390,7 +349,6 @@ describe("adb server prewarm", () => {
       restarted,
       ...(yield* agentFixture(
         () => Effect.die("Starting the hub must not start the agent daemon"),
-        processOutput(0),
         undefined,
         { HOME: home, PATH: "", ...environment },
         platform,
@@ -574,36 +532,30 @@ it.effect.each([
     name: "old SDK",
     front: "emulated webcam<N> none",
     back: "emulated virtualscene none",
-    code: 0,
-    extra: undefined,
     expected: "-camera-front emulated -camera-back emulated",
   },
   {
     name: "imagefile-capable SDK",
     front: "emulated imagefile:<path> none",
     back: "emulated imagefile:<path> none",
-    code: 0,
-    extra: undefined,
     expected: undefined,
   },
-])("configures supported emulator cameras for $name", ({ front, back, code, extra, expected }) =>
+])("configures supported emulator cameras for $name", ({ front, back, expected }) =>
   Effect.gen(function* () {
-    const result = yield* LocalDeviceHost.__testing
-      .hubEnvironment({ ANDROID_HOME: "/sdk", EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS: extra })
-      .pipe(
-        Effect.provideService(HostProcess.Platform, "darwin"),
-        Effect.provideService(HostProcess.UserId, 1000),
-        Effect.provideService(ProcessRunner.ProcessRunner, {
-          run: (input) => {
-            expect(input.command).toBe("/sdk/emulator/emulator");
-            expect(input.args[0]).toMatch(/^-help-camera-(front|back)$/);
-            return Effect.succeed(
-              processOutput(code, input.args[0] === "-help-camera-front" ? front : back),
-            );
-          },
-        }),
-        Effect.provide(NodeServices.layer),
-      );
+    const result = yield* LocalDeviceHost.__testing.hubEnvironment({ ANDROID_HOME: "/sdk" }).pipe(
+      Effect.provideService(HostProcess.Platform, "darwin"),
+      Effect.provideService(HostProcess.UserId, 1000),
+      Effect.provideService(ProcessRunner.ProcessRunner, {
+        run: (input) => {
+          expect(input.command).toBe("/sdk/emulator/emulator");
+          expect(input.args[0]).toMatch(/^-help-camera-(front|back)$/);
+          return Effect.succeed(
+            processOutput(0, input.args[0] === "-help-camera-front" ? front : back),
+          );
+        },
+      }),
+      Effect.provide(NodeServices.layer),
+    );
     expect(result.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS).toBe(expected);
   }),
 );
