@@ -583,6 +583,9 @@ it.live.each([
         );
         yield* fileSystem.writeFileString(path.join(laptopRepo, "notes.md"), "# findings\n");
 
+        // The box refused once while it could not check the token; the move still asks it.
+        yield* a.links.recordRefusal((yield* a.links.resolve(box.environmentId)).link);
+        expect((yield* a.links.list).map((link) => link.status)).toEqual(["expired"]);
         expect((yield* a.handoff.options(threadId)).options).toEqual([
           {
             environmentId: box.environmentId,

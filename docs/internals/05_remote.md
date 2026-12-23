@@ -24,7 +24,7 @@ execution model.
 A [peer link](../../apps/server/src/peer/PeerLinks.ts) lets one environment's agents work in another
 by signing in to the target's `/mcp` as an ordinary OAuth client (`t3code-peer-link`). The receiving
 side lists it in Sharing & access, marked as a link, can revoke it there, and owns its expiry/renewal.
-A `401` from it lists the link as expired on the linking side but calls still try the token, because
+A `401` from it lists the link as expired on the linking side but calls and moves still try the token, because
 the receiving side also answers `401` while it cannot check one.
 
 - **Mode ceilings always narrow.** Forwarded calls carry the calling agent's modes in

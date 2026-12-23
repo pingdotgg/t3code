@@ -91,8 +91,8 @@ export interface ResolvedPeerLink {
 
 /**
  * Recorded as a link's last error when the peer turned its token away: revoked there, most likely.
- * Such a link lists as expired until it is linked again or a call gets through, because a peer
- * also refuses while it cannot check the token.
+ * While the peer answers, such a link lists as expired until it is linked again or a call gets
+ * through, because a peer also refuses while it cannot check the token.
  */
 export const LINK_REFUSED =
   "The linked environment no longer accepts this link. It may have been revoked there; link it again.";
@@ -670,7 +670,7 @@ const make = Effect.gen(function* () {
     link: PeerLink,
     now: DateTime.Utc,
   ): Effect.fn.Return<PeerLinkSummary> {
-    if (needsRelink(link, now)) return { ...link, status: "expired" };
+    if (DateTime.isLessThanOrEqualTo(link.expiresAt, now)) return { ...link, status: "expired" };
     // A race over no addresses never settles.
     if (link.urls.length === 0) return { ...link, status: "unreachable" };
     const answered = yield* Effect.raceAll(
@@ -679,7 +679,10 @@ const make = Effect.gen(function* () {
       ),
     ).pipe(Effect.timeoutOption(LIST_PROBE_TIMEOUT), Effect.orElseSucceed(Option.none));
     if (Option.isNone(answered)) return { ...link, status: "unreachable" };
-    return { ...(yield* withLabel(link, answered.value.label)), status: "reachable" };
+    return {
+      ...(yield* withLabel(link, answered.value.label)),
+      status: needsRelink(link, now) ? "expired" : "reachable",
+    };
   });
 
   const list: PeerLinks["Service"]["list"] = Effect.gen(function* () {

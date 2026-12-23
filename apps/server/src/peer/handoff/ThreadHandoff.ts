@@ -1111,21 +1111,25 @@ const make = Effect.gen(function* () {
         notGit &&
         records.thread.worktreePath !== null &&
         (yield* managedFolders.isScratchProject(records.thread.projectId));
+      const now = yield* DateTime.now;
       const options = yield* Effect.forEach(
         listed,
         (link) =>
           Effect.gen(function* () {
             const destination = { environmentId: link.environmentId, label: link.label };
-            if (link.status !== "reachable" || link.access === "read-only") {
+            // A link the peer refused lists as expired before its time; it may accept it again.
+            const answers =
+              link.status === "reachable" ||
+              (link.status === "expired" && DateTime.isGreaterThan(link.expiresAt, now));
+            if (!answers || link.access === "read-only") {
               return {
                 ...destination,
                 projectId: null,
-                reason:
-                  link.status === "expired"
+                reason: answers
+                  ? "This link is read-only, so nothing can be moved over it."
+                  : link.status === "expired"
                     ? "The link expired."
-                    : link.status !== "reachable"
-                      ? "Not answering right now."
-                      : "This link is read-only, so nothing can be moved over it.",
+                    : "Not answering right now.",
               };
             }
             if (scratch) return { ...destination, projectId: null, reason: null };
