@@ -305,6 +305,16 @@ function isSameTerminalLink(
   );
 }
 
+function containsTerminalLink(
+  candidate: TerminalLinkWithRange,
+  link: TerminalLinkWithRange | null,
+): boolean {
+  for (let next = link ?? undefined; next; next = next.fallback) {
+    if (isSameTerminalLink(candidate, next)) return true;
+  }
+  return false;
+}
+
 function terminalColumnAtOffset(row: GhosttySnapshot["rowData"][number], offset: number): number {
   let nextOffset = 0;
   for (let column = 0; column < row.cells.length; column += 1) {
@@ -2192,7 +2202,12 @@ export class GhosttyTerminalSurface {
         this.canvas.releasePointerCapture(event.pointerId);
       }
       if (event.type !== "pointercancel") {
-        if (link && isSameTerminalLink(link, this.linkAt(event.clientX, event.clientY, true))) {
+        const currentLink = this.linkAt(event.clientX, event.clientY, true);
+        if (
+          link &&
+          (isSameTerminalLink(link, currentLink) ||
+            (link.fallback === undefined && containsTerminalLink(link, currentLink)))
+        ) {
           this.activateLink(link, event, validation);
         }
       }

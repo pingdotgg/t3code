@@ -610,6 +610,22 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(harness.onData).not.toHaveBeenCalled();
   });
 
+  it("activates an accepted shorter Alt-click file fallback with mouse tracking", async () => {
+    const harness = createHarness();
+    const onLinkActivate = vi.fn();
+    const surface = await harness.create({
+      canActivateLink: (text) => text === "no/f.md",
+      onLinkActivate,
+    });
+    surface.write("Q&A no/f.md");
+    harness.flushFrame();
+    surface.write("\x1b[?1000h\x1b[?1006h");
+    harness.pointer("pointerdown", 40, 1, { altKey: true });
+    harness.pointer("pointerup", 40, 0, { altKey: true });
+    expect(onLinkActivate).toHaveBeenCalledWith("no/f.md", expect.anything());
+    expect(harness.onData).not.toHaveBeenCalled();
+  });
+
   it("keeps Alt-clicks on non-links in terminal mouse tracking", async () => {
     const harness = createHarness();
     const surface = await harness.create();
