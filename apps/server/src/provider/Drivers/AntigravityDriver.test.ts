@@ -1340,6 +1340,66 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
   );
 
   it.effect.skipIf(windowsHost)(
+    "reads default thinking levels beside a resumed chat without changing its session",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({
+          environment: [
+            { name: "T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL", value: "1" },
+            { name: "T3_ACP_RESUME_THOUGHT_LEVEL", value: "xhigh" },
+          ],
+        });
+        const defaultsOf = (snapshot: ServerProvider) =>
+          snapshot.models.map((model) => {
+            const level = model.capabilities?.optionDescriptors?.find(
+              (descriptor) => descriptor.id === "thought_level",
+            );
+            return [model.slug, level?.type === "select" ? level.currentValue : undefined];
+          });
+        const discovered = yield* Stream.toPull(
+          h.instance.snapshot.streamChanges.pipe(
+            Stream.filter((snapshot) => defaultsOf(snapshot).every(([, level]) => level)),
+            Stream.filter((snapshot) => snapshot.models.length > 0),
+          ),
+        );
+        const threadId = ThreadId.make("thread-antigravity-resumed-levels");
+        const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-high" };
+        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd: yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-resumed-levels-" }),
+        });
+        const session = yield* h.instance.orchestrationAdapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-resumed-levels"),
+          modelSelection,
+          runtimePolicy,
+          initialNativeThreadId: "mock-session-1",
+        });
+        yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+
+        yield* discovered.pipe(Effect.timeoutOption("5 seconds"), TestClock.withLive);
+        const snapshot = yield* h.instance.snapshot.getSnapshot;
+        expect(defaultsOf(snapshot)).toEqual([
+          ["gemini-test-low", "high"],
+          ["gemini-test-high", "medium"],
+        ]);
+        expect(snapshot.models.find((model) => model.isDefault)?.slug).toBe("gemini-test-low");
+        expect(
+          (yield* h.readRequests)
+            .filter(
+              (request) =>
+                request.method === "session/set_config_option" &&
+                request.params?.sessionId === "mock-session-1",
+            )
+            .map((request) => [request.params?.configId, request.params?.value]),
+        ).toEqual([["model", "gemini-test-high"]]);
+        // One process serves both sessions, so profile MCP servers start once.
+        expect(h.launches.filter((launch) => launch.agent)).toHaveLength(1);
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
     "shows and requests the listed family of a runtime 1.3 manifest default for the default alias",
     () =>
       Effect.gen(function* () {

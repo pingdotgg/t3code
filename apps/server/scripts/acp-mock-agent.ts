@@ -55,6 +55,10 @@ const sessionId = "mock-session-1";
 let currentModeId = antigravityProfile ? (process.env.T3_ACP_INITIAL_MODE ?? "default") : "ask";
 let currentModelId = antigravityProfile ? "gemini-test-low" : "default";
 let currentAntigravityThoughtLevel = "high";
+// Antigravity keeps a model and level per session; a second session in one process gets its own.
+const antigravitySideSessionId = "mock-session-2";
+let antigravityRootOpened = false;
+let antigravitySideSession = { modelId: "gemini-test-low", thoughtLevel: "high" };
 let authenticated = !requiresAuthentication;
 let promptCount = 0;
 const sessionsLoading = new Set<string>();
@@ -72,21 +76,26 @@ process.once("SIGINT", () => {
   process.exit(0);
 });
 
-function configOptions(): ReadonlyArray<AcpSchema.SessionConfigOption> {
+function configOptions(
+  { modelId, thoughtLevel } = {
+    modelId: currentModelId,
+    thoughtLevel: currentAntigravityThoughtLevel,
+  },
+): ReadonlyArray<AcpSchema.SessionConfigOption> {
   if (process.env.T3_ACP_OMIT_MODEL_OPTIONS === "1") {
     return [];
   }
   if (antigravityProfile) {
     const hasThoughtLevel =
       antigravityThoughtLevel &&
-      (!antigravityDefaultWithoutThoughtLevel || currentModelId !== "gemini-test-low");
+      (!antigravityDefaultWithoutThoughtLevel || modelId !== "gemini-test-low");
     return [
       {
         configId: "model",
         name: "Model",
         category: "model",
         type: "select",
-        currentValue: currentModelId,
+        currentValue: modelId,
         options: antigravityModels.map((model) => ({ value: model.modelId, name: model.name })),
       },
       {
@@ -104,9 +113,9 @@ function configOptions(): ReadonlyArray<AcpSchema.SessionConfigOption> {
               name: "Thinking Level",
               category: "thought_level",
               type: "select" as const,
-              currentValue: currentAntigravityThoughtLevel,
+              currentValue: thoughtLevel,
               options:
-                currentModelId === "gemini-test-high"
+                modelId === "gemini-test-high"
                   ? [
                       { value: "low", name: "Low" },
                       { value: "medium", name: "Medium" },
@@ -344,6 +353,14 @@ const program = Effect.gen(function* () {
         return yield* AcpError.AcpRequestError.internalError("Internal error", newSessionErrorData);
       }
       if (antigravityProfile) {
+        if (antigravityRootOpened) {
+          antigravitySideSession = { modelId: "gemini-test-low", thoughtLevel: "high" };
+          return {
+            sessionId: antigravitySideSessionId,
+            configOptions: configOptions(antigravitySideSession),
+          };
+        }
+        antigravityRootOpened = true;
         yield* publishAntigravityCommands(sessionId);
       }
       return {
@@ -364,6 +381,7 @@ const program = Effect.gen(function* () {
         },
       });
       if (antigravityProfile) {
+        antigravityRootOpened = true;
         if (antigravityResumeThoughtLevel) {
           currentAntigravityThoughtLevel = antigravityResumeThoughtLevel;
         }
@@ -503,6 +521,15 @@ const program = Effect.gen(function* () {
 
   yield* agent.handleSetSessionConfigOption((request) =>
     Effect.sync(() => {
+      if (antigravityProfile && request.sessionId === antigravitySideSessionId) {
+        if (request.configId === "model" && typeof request.value === "string") {
+          antigravitySideSession = {
+            modelId: request.value,
+            thoughtLevel: request.value === "gemini-test-high" ? "medium" : "high",
+          };
+        }
+        return { configOptions: configOptions(antigravitySideSession) };
+      }
       if (request.configId === "mode" && typeof request.value === "string") {
         currentModeId = request.value;
       }

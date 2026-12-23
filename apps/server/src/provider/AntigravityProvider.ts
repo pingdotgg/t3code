@@ -721,6 +721,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   ) {
     // Only catalog probes report a model's default level; live sessions carry per-thread overrides.
     const authoritative = update?.fromCatalogProbe === true;
+    if (authoritative) defaultModelSlug ??= sessionModelSlug({ configOptions });
     observeThinkingLevels(configOptions, authoritative);
     yield* SubscriptionRef.updateSome(metadata, (state) => {
       if (state.draft.auth.status !== "authenticated") return Option.none();
@@ -866,6 +867,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     } satisfies ManagedServerProvider,
     onSessionStarted,
     onConfigOptionsUpdated,
+    lacksThinkingLevels: (model: string) => settings.enabled && !thinkingLevels.has(model),
     onAvailableCommands,
     // The new sign-in may be another account. Clear and republish its limits so a failed read
     // cannot fall back to them; the session start then reads the new account's limits.

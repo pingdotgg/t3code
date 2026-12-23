@@ -986,6 +986,34 @@ export const AntigravityDriver: ProviderDriver<
       yield* runtime.drainEvents;
     }, Effect.scoped);
 
+    // Another process would start the profile's MCP servers again, changing models in the chat's own
+    // session would race the model and level the chat applies, and another folder would join the
+    // chat's workspaces.
+    const discoverThinkingLevels = Effect.fn("AntigravityDriver.discoverThinkingLevels")(function* (
+      cwd: string,
+      runtime: Pick<
+        AcpSessionRuntime.AcpSessionRuntime["Service"],
+        "openSideSession" | "closeSession"
+      >,
+      afterProcessScope: Scope.Scope,
+    ) {
+      const { sessionId, configOptions, setConfigOption } = yield* runtime.openSideSession();
+      yield* Scope.addFinalizer(
+        afterProcessScope,
+        removeAntigravitySessionFiles({ profileDirectory, sessionId, cwd }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        ),
+      );
+      const publish = (reported: typeof configOptions) =>
+        provider.onConfigOptionsUpdated(reported, { fromCatalogProbe: true });
+      yield* publish(configOptions);
+      for (const model of antigravityModelOptions(configOptions)) {
+        yield* setConfigOption("model", model.value).pipe(Effect.flatMap(publish), Effect.ignore);
+      }
+      yield* runtime.closeSession(sessionId);
+    });
+
     const authFlow: AntigravityAuth = yield* makeAntigravityAuth({
       instanceId,
       makeRuntime: makeDisposableRuntime,
@@ -1241,10 +1269,20 @@ export const AntigravityDriver: ProviderDriver<
           models: Effect.map(provider.snapshot.getSnapshot, (snapshot) => snapshot.models),
           supportsNativeGoals,
           profileDirectory,
-          onSessionStarted: (started, cwd, session) =>
-            provider
-              .onSessionStarted(started, cwd, session)
-              .pipe(Effect.andThen(authFlow.onSignedInElsewhere)),
+          onSessionStarted: Effect.fn("AntigravityDriver.onSessionStarted")(
+            function* (started, cwd, session) {
+              yield* provider.onSessionStarted(started, cwd, { resumed: session.resumed });
+              yield* authFlow.onSignedInElsewhere;
+              const models = antigravityModelOptions(
+                started.sessionSetupResult.configOptions ?? [],
+              );
+              if (!models.some((model) => provider.lacksThinkingLevels(model.value))) return;
+              yield* discoverThinkingLevels(cwd, session.runtime, session.afterProcessScope).pipe(
+                Effect.ignore({ log: true }),
+                Effect.forkIn(session.processScope),
+              );
+            },
+          ),
           onSessionEvent: (event, cwd) => {
             if (event._tag === "ConfigOptionsUpdated") {
               return provider.onConfigOptionsUpdated(event.configOptions);

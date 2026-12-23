@@ -142,7 +142,13 @@ export interface AntigravityAdapterOptions {
   readonly onSessionStarted?: (
     started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
     cwd: string,
-    session?: { readonly resumed: boolean },
+    session: {
+      readonly resumed: boolean;
+      readonly runtime: AcpSessionRuntime.AcpSessionRuntime["Service"];
+      readonly processScope: Scope.Scope;
+      /** Closes once the process has exited; until then it holds its session files open. */
+      readonly afterProcessScope: Scope.Scope;
+    },
   ) => Effect.Effect<void>;
   readonly onSessionEvent?: AcpAdapterFlavor["onSessionEvent"];
   readonly nativeLogging?: Parameters<typeof makeAcpAdapter>[0]["nativeLogging"];
@@ -200,6 +206,7 @@ export function makeAntigravityAcpAdapterFlavor(
   const makeRuntime = Effect.fn("AntigravityAdapter.makeRuntime")(
     function* (input: AcpAdapterRuntimeInput) {
       const scope = yield* Scope.fork(yield* Effect.scope);
+      const afterProcessScope = yield* Scope.fork(scope);
       const profileMcpLogFile =
         profileDirectory === undefined
           ? undefined
@@ -386,6 +393,9 @@ export function makeAntigravityAcpAdapterFlavor(
                 resumed:
                   input.resumeSessionId !== undefined &&
                   started.sessionId === input.resumeSessionId,
+                runtime,
+                processScope: scope,
+                afterProcessScope,
               }) ?? Effect.void,
           ),
         ),

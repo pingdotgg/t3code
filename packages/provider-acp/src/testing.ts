@@ -524,6 +524,7 @@ export const makeFakeAcpRuntime = Effect.fn("AcpTesting.makeFakeAcpRuntime")(fun
       trackActivatedSession(
         options.onNewSession ? options.onNewSession(activation, controller) : makeStartResult(),
       ),
+    openSideSession: () => Effect.die("This ACP stub opens no side sessions."),
     loadSession: (targetSessionId, activation) =>
       trackActivatedSession(
         options.onLoadSession

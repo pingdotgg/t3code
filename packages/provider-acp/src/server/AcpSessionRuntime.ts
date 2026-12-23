@@ -231,6 +231,24 @@ export class AcpSessionRuntime extends Context.Service<
     readonly newSession: (
       options?: AcpSessionActivationOptions,
     ) => Effect.Effect<AcpSessionRuntimeStartResult, EffectAcpErrors.AcpError>;
+    /**
+     * Opens a session without MCP servers that this runtime does not adopt, so configuring it
+     * leaves the current session alone. End it with `closeSession`.
+     */
+    readonly openSideSession: () => Effect.Effect<
+      {
+        readonly sessionId: string;
+        readonly configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>;
+        readonly setConfigOption: (
+          configId: string,
+          value: string,
+        ) => Effect.Effect<
+          ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
+          EffectAcpErrors.AcpError
+        >;
+      },
+      EffectAcpErrors.AcpError
+    >;
     readonly loadSession: (
       sessionId: string,
       options?: AcpSessionActivationOptions,
@@ -1377,6 +1395,34 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         }),
         Effect.flatMap((response) => adoptSession(response.sessionId, response)),
       ),
+    openSideSession: Effect.fn("AcpSessionRuntime.openSideSession")(function* () {
+      yield* getStartedState;
+      const createPayload = {
+        cwd: options.cwd,
+        mcpServers: [],
+      } satisfies EffectAcpSchema.NewSessionRequest;
+      const created = yield* runLoggedRequest(
+        "session/new",
+        createPayload,
+        acp.agent.createSession(createPayload),
+      );
+      return {
+        sessionId: created.sessionId,
+        configOptions: sessionConfigOptionsFromSetup(created),
+        setConfigOption: (configId, value) => {
+          const payload = {
+            sessionId: created.sessionId,
+            configId,
+            value,
+          } satisfies EffectAcpSchema.SetSessionConfigOptionRequest;
+          return runLoggedRequest(
+            "session/set_config_option",
+            payload,
+            acp.agent.setSessionConfigOption(payload),
+          ).pipe(Effect.map(sessionConfigOptionsFromSetup));
+        },
+      };
+    }),
     loadSession: (sessionId, activationOptions) =>
       start.pipe(
         Effect.flatMap((started) => {

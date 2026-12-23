@@ -166,7 +166,7 @@ export const antigravitySessionBelongsToOtherWorkspace = (input: {
       )
     : Effect.succeed(false);
 
-/** Call after the process closes. The unique temporary cwd proves which session we own. */
+/** Call after the process closes, only with a session id T3 created for itself in `cwd`. */
 export const removeAntigravitySessionFiles = Effect.fn("removeAntigravitySessionFiles")(
   function* (input: {
     readonly profileDirectory: string;
