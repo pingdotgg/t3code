@@ -1,4 +1,4 @@
-import { IssueTrackerKind } from "@t3tools/contracts";
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import type { StandaloneIssueLinkDefinition } from "@t3tools/source-control-core/shared/definition";
 
 export const JIRA_KIND = IssueTrackerKind.make("jira");

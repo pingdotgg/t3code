@@ -1,10 +1,10 @@
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import {
   IssueTrackerKind,
   issueTrackerBindingScopes,
   type IssueRef,
   type IssueTrackerConnectionList,
-  type RepositoryIdentity,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
 import { builtInStandaloneIssueLinkDefinitions } from "@t3tools/source-control-definitions/registry";
 
 import { sourceControlClients } from "./sourceControlClients.ts";
