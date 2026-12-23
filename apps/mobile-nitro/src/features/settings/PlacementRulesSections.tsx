@@ -12,13 +12,14 @@ import {
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
+import { View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
-import { ControlRow, Note, StepperField, ToggleRow } from "./controls.tsx";
+import { ControlRow, Note, SETTINGS_SECTION_GAP, StepperField, ToggleRow } from "./controls.tsx";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
 import { managedSettingReason, type ScopedMobileSettingsTarget } from "./scopedServerSettings.ts";
 
@@ -43,7 +44,7 @@ export function PlacementRulesSections(props: {
     }).map((account) => ({ account, environmentId, label, managed }));
   });
   return (
-    <>
+    <View layout={{ gap: SETTINGS_SECTION_GAP }}>
       <Note>
         {accounts.length === 0
           ? m(msg("Add an account to a profile to set rules for it."))
@@ -64,7 +65,7 @@ export function PlacementRulesSections(props: {
           onChange={(change) => props.onChange(environmentId, placementRulePatch(account, change))}
         />
       ))}
-    </>
+    </View>
   );
 }
 
