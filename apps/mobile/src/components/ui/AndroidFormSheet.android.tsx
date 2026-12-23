@@ -25,7 +25,8 @@ export function AndroidFormSheet({
       <BottomSheetContext value>
         <RoutedFormSheetContext value={false}>
           {/* Material can replace the dialog's centering margin when it applies system insets.
-              Reporting the laid-out content size lets Screens remeasure with the current hinge. */}
+              Reporting the laid-out content size lets Screens remeasure with the current hinge.
+              Absolute because Android FormSheet does not bound flex children. */}
           <SheetContentWrapper collapsable={false} style={contentStyle}>
             {children}
             <View
