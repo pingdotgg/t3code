@@ -838,6 +838,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const fileSystem = yield* FileSystem.FileSystem;
   const paths = yield* Path.Path;
+  const attachmentsDir = host.paths.attachmentsDir.replaceAll("\\", "/");
+  const isAttachmentsPattern = (resource: string) =>
+    resource.replaceAll("\\", "/").startsWith(`${attachmentsDir}/`);
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const crypto = yield* Digest.Digest;
   const driver = OPENCODE_PROVIDER;
@@ -3008,10 +3011,36 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const onPermissionAsked = Effect.fnUntraced(function* (data: Permission.Request) {
-      const turn = threads.get(data.sessionID)?.active;
-      const toolName =
-        data.source === undefined ? undefined : turn?.tools.get(data.source.id)?.name;
-      const save = data.save ?? [];
+      const asker = threads.get(data.sessionID);
+      const tool = data.source === undefined ? undefined : asker?.active?.tools.get(data.source.id);
+      const toolName = tool?.name;
+      // OpenCode names the folder, not the file, and that folder holds every thread's attachments.
+      const asksForAttachments =
+        data.action === "external_directory" && data.resources.some(isAttachmentsPattern);
+      if (asksForAttachments && asker !== undefined && toolName === "read") {
+        const file = stringField(tool?.input, "path");
+        const owner = rootOf(asker).providerThread.appThreadId;
+        if (
+          file !== undefined &&
+          owner !== null &&
+          (yield* (
+            host.canReadThreadAttachment?.(owner, paths.resolve(asker.directory, file)) ??
+            Effect.succeed(false)
+          )) &&
+          (yield* deliver(
+            client.permission
+              .reply({
+                sessionID: Session.ID.make(data.sessionID),
+                requestID: Permission.ID.make(data.id),
+                decision: "once",
+              })
+              .pipe(Effect.catchTags(permissionGone)),
+          ))
+        ) {
+          return;
+        }
+      }
+      const save = asksForAttachments ? [] : (data.save ?? []);
       yield* showRequest(
         data.sessionID,
         { type: "permission", id: data.id, action: data.action, resources: data.resources, save },
@@ -4541,7 +4570,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return sessionRules(
         policy,
         paths,
-        policy.runtimeMode === "full-access" ? [] : thread.grants,
+        policy.runtimeMode === "full-access"
+          ? []
+          : [
+              ...thread.grants,
+              // A folder allowed for the session can contain the attachments of every thread.
+              ...(thread.grants.some((grant) => grant.action === "external_directory")
+                ? [{ ...rule("external_directory", "ask"), resource: `${attachmentsDir}/*` }]
+                : []),
+            ],
         appThreadId === null ? null : yield* mcpServerNameFor(appThreadId),
         {
           // External servers never receive T3's scheduler. A temporary MCP failure on a managed

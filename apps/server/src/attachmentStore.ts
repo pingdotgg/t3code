@@ -131,6 +131,17 @@ export function parseThreadSegmentFromAttachmentId(attachmentId: string): string
   return match[1]?.toLowerCase() ?? null;
 }
 
+/** Whether a stored file, or the text taken from it, was attached to this thread. */
+export function isThreadAttachmentFile(threadId: string, fileName: string): boolean {
+  const segment = toSafeThreadAttachmentSegment(threadId);
+  return (
+    segment !== null &&
+    // A cut segment can belong to several threads.
+    segment.length < ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS &&
+    parseThreadSegmentFromAttachmentId(fileName.split(".", 1)[0] ?? "") === segment
+  );
+}
+
 /** Only this thread's ids qualify, preserving source pages when deleting a fork. */
 export function threadHtmlRenderAttachmentIds(
   threadId: string,

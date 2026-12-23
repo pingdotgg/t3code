@@ -1879,6 +1879,59 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("reads own attachments without asking and keeps asking for another thread's", () =>
+    Effect.gen(function* () {
+      const attachmentsDir = "/t3/attachments";
+      const attached = (thread: string) =>
+        `${attachmentsDir}/${thread}-45678901-1234-1234-1234-123456789abc.csv`;
+      const readAsk = (id: string, path: string, folder: string) => {
+        const t = toolOf(SESSION, `call_${id}`);
+        return [
+          ev("session.tool.input.started", { ...t, name: "read" }),
+          ev("session.tool.called", { ...t, name: "read", input: { path }, executed: false }),
+          ev("permission.asked", {
+            id,
+            sessionID: SESSION,
+            action: "external_directory",
+            resources: [folder],
+            save: [folder],
+            source: { type: "tool", messageID: "msg_assistant", id: t.id },
+          }),
+        ];
+      };
+      const { thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          ...readAsk("per_own", attached("thread-opencode2-adapter"), `${attachmentsDir}/*`),
+          ...permReply("per_own"),
+          ...readAsk("per_other", attached("thread-b"), `${attachmentsDir}/*`),
+          ...permReply("per_other"),
+          ...readAsk("per_parent", "/t3/notes.txt", "/t3/*"),
+          ...req("session.update", {
+            sessionID: SESSION,
+            permissions: [
+              ...supervisedRules.slice(0, 3),
+              rule("external_directory", "/t3/*", "allow"),
+              rule("external_directory", `${attachmentsDir}/*`, "ask"),
+              ...supervisedRules.slice(3),
+            ],
+          }),
+          ...permReply("per_parent"),
+          execOk(),
+        ],
+        { supervised: true, attachmentsDir },
+      );
+      const turn = yield* thread.startTurn("hi", { runtimePolicy: policy("approval-required") });
+      const other = yield* turn.awaitRequest();
+      assert.equal(other.nativeRequestRef?.nativeId, "per_other");
+      // Were the shared folder saved for the session, the next expected frame would not match.
+      yield* turn.respond({ requestId: other.id, decision: "acceptForSession" });
+      const parent = yield* turn.awaitRequest((r) => r.id !== other.id);
+      yield* turn.respond({ requestId: parent.id, decision: "acceptForSession" });
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+    }),
+  );
+
   it.effect("allows a thread's extra roots except ones matching siblings", () =>
     Effect.gen(function* () {
       const permissions = [
