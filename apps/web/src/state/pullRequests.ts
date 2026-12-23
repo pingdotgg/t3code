@@ -844,6 +844,20 @@ export function useSharedPullRequestSummary(
 }
 type LinkedPullRequestIdentity = Pick<ThreadPullRequestLink, "host" | "repository" | "number">;
 
+/** The project a thread reads a linked pull request through: its own when that reaches the host. */
+export function linkedThreadPullRequestProject(
+  projects: ReadonlyArray<EnvironmentProject>,
+  environmentId: EnvironmentId,
+  threadProjectId: ProjectId | null,
+  { host, repository, number }: LinkedPullRequestIdentity,
+): EnvironmentProject | undefined {
+  const candidates = projects.filter((project) => project.environmentId === environmentId);
+  const own = candidates.find((candidate) => candidate.id === threadProjectId);
+  const ordered =
+    own === undefined ? candidates : [own, ...candidates.filter((candidate) => candidate !== own)];
+  return findProjectOnChangeRequestHost(ordered, { host, repository, number });
+}
+
 export function linkedThreadPullRequestReference(
   projects: ReadonlyArray<EnvironmentProject>,
   environmentId: EnvironmentId,
@@ -851,11 +865,9 @@ export function linkedThreadPullRequestReference(
   { host, repository, number }: LinkedPullRequestIdentity,
 ): PullRequestRef | null {
   const link = { host, repository, number };
-  const candidates = projects.filter((project) => project.environmentId === environmentId);
-  const own = candidates.find((candidate) => candidate.id === threadProjectId);
-  const ordered =
-    own === undefined ? candidates : [own, ...candidates.filter((candidate) => candidate !== own)];
-  const projectId = findProjectOnChangeRequestHost(ordered, link)?.id ?? threadProjectId;
+  const projectId =
+    linkedThreadPullRequestProject(projects, environmentId, threadProjectId, link)?.id ??
+    threadProjectId;
   return projectId === null ? null : { projectId, ...link };
 }
 

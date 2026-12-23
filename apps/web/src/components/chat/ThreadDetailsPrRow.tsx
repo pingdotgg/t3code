@@ -9,7 +9,12 @@ import { preloadPullRequestDetailPanel } from "./rightPanelSurfacePreload";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, ProjectId, PullRequestRef } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ProjectId,
+  PullRequestChecksState,
+  PullRequestRef,
+} from "@t3tools/contracts";
 import {
   ArrowUpRightIcon,
   EyeIcon,
@@ -88,9 +93,79 @@ import {
 const isSettledWithoutChecks = (result: AsyncResult.AsyncResult<unknown, unknown>) =>
   result._tag === "Success" && result.value === null;
 
+type FormatCount = (value: number) => string;
+
+function PullRequestFileStats({
+  formatCount,
+  environmentId,
+  reference,
+  detail,
+}: {
+  formatCount: FormatCount;
+  environmentId: EnvironmentId;
+  reference: PullRequestRef | null;
+  detail: { readonly changedFiles: number; readonly additions: number; readonly deletions: number };
+}) {
+  const gt = useGT();
+  return (
+    <>
+      <div className="flex min-w-0 items-center gap-2">
+        <FileDiffIcon className="size-3 shrink-0 stroke-muted-foreground" />
+        <div className="min-w-0 flex items-baseline gap-1 truncate text-foreground/75">
+          {gt`${plural(
+            { count: detail.changedFiles },
+            {
+              one: gtPart`${{ formatted: formatCount(detail.changedFiles) }} file`,
+              other: gtPart`${{ formatted: formatCount(detail.changedFiles) }} files`,
+            },
+          )}`}
+          <PullRequestDiffStat
+            formatCount={formatCount}
+            additions={detail.additions}
+            deletions={detail.deletions}
+          />
+        </div>
+      </div>
+      {reference !== null && (detail.additions > 0 || detail.deletions > 0) ? (
+        <PullRequestChangeBreakdownRows
+          formatCount={formatCount}
+          environmentId={environmentId}
+          reference={reference}
+          className="pl-5 text-foreground/75"
+        />
+      ) : null}
+    </>
+  );
+}
+
+// Rendered by the tooltip, so a merged or closed pull request is read only while it is looked at.
+function EndedPullRequestFileStats({
+  formatCount,
+  environmentId,
+  reference,
+}: {
+  formatCount: FormatCount;
+  environmentId: EnvironmentId;
+  reference: PullRequestRef;
+}) {
+  const detail = useEnvironmentQuerySelector(
+    pullRequestEnvironment.detail({ environmentId, input: reference }),
+    selectEnvironmentQueryData,
+  );
+  return detail === null ? null : (
+    <PullRequestFileStats
+      formatCount={formatCount}
+      environmentId={environmentId}
+      reference={reference}
+      detail={detail}
+    />
+  );
+}
+
 export function ThreadDetailsPrRow({
   environmentId,
   pr,
+  checksState: storedChecksState = null,
   number,
   reference: linkedReference,
   status,
@@ -103,6 +178,8 @@ export function ThreadDetailsPrRow({
 }: {
   environmentId: EnvironmentId;
   pr: ThreadPr;
+  /** The checks result stored with the pull request, shown while it is merged or closed. */
+  checksState?: PullRequestChecksState | null;
   number: number;
   reference?: Pick<PullRequestRef, "host" | "repository" | "number"> | null;
   status: PrStatusIndicator | null;
@@ -128,13 +205,13 @@ export function ThreadDetailsPrRow({
           ? { projectId: project.id as ProjectId, repository, number }
           : null
       : null;
+  // A merged or closed pull request shows what is stored; its tooltip and checks read the host.
+  const ended = reference !== null && pr !== null && pr.state !== "open" ? pr : null;
+  const detailInput = reference === null ? null : { ...reference, allowStale: false };
   const detailAtom =
-    reference === null
+    detailInput === null || ended !== null
       ? null
-      : pullRequestEnvironment.detail({
-          environmentId,
-          input: { ...reference, allowStale: false },
-        });
+      : pullRequestEnvironment.detail({ environmentId, input: detailInput });
   // Select query parts because polling rebuilds unchanged results.
   const detailData = useEnvironmentQuerySelector(detailAtom, selectEnvironmentQueryData);
   const detailQuery = useEnvironmentQueryRefresh(detailAtom);
@@ -201,7 +278,12 @@ export function ThreadDetailsPrRow({
   }
   const conflicting = isPullRequestConflicting(detail);
   const checksState = detail === null ? "none" : classifyPullRequestChecks(detail.checks);
-  const checksRollup = detail === null ? null : pullRequestChecksState(detail.checks);
+  const checksRollup =
+    detail === null
+      ? ended === null
+        ? null
+        : storedChecksState
+      : pullRequestChecksState(detail.checks);
   const selectedMergeMethod = resolvePullRequestMergeMethod(
     detail ? allowedPullRequestMergeMethods(detail) : [],
     null,
@@ -258,16 +340,22 @@ export function ThreadDetailsPrRow({
     );
   };
 
-  const statePresentation =
-    detail === null
+  const shown =
+    detail ??
+    (ended === null
       ? null
-      : resolvePullRequestState(
-          {
-            state: detail.state,
-            isDraft: detail.isDraft,
-          },
-          m,
-        );
+      : {
+          title: ended.title,
+          number: ended.number,
+          state: ended.state,
+          isDraft: ended.isDraft === true,
+          baseBranch: ended.baseRef,
+          headBranch: ended.headRef,
+        });
+  const statePresentation =
+    shown === null
+      ? null
+      : resolvePullRequestState({ state: shown.state, isDraft: shown.isDraft }, m);
   const icon = statePresentation ? (
     <statePresentation.Icon
       aria-hidden
@@ -325,7 +413,7 @@ export function ThreadDetailsPrRow({
             )} #${{ number }}`;
 
   const rowTooltip =
-    detail === null || statePresentation === null
+    shown === null || statePresentation === null
       ? {
           label:
             status?.tooltip ??
@@ -348,11 +436,11 @@ export function ThreadDetailsPrRow({
               <div className="flex min-w-0 items-baseline gap-1.5 text-xs leading-none">
                 <span
                   className="min-w-0 truncate font-medium text-foreground"
-                  dir={textDirection(detail.title)}
+                  dir={textDirection(shown.title)}
                 >
-                  {detail.title}
+                  {shown.title}
                 </span>
-                <span className="shrink-0 text-muted-foreground">#{detail.number}</span>
+                <span className="shrink-0 text-muted-foreground">#{shown.number}</span>
               </div>
               <div className="grid gap-1.5 pl-0.5 text-xs text-muted-foreground">
                 <div className="flex min-w-0 items-center gap-2">
@@ -367,10 +455,10 @@ export function ThreadDetailsPrRow({
                 <div className="flex min-w-0 items-center gap-2">
                   <GitBranchIcon className="size-3 shrink-0 stroke-muted-foreground" />
                   <div dir="ltr" className="min-w-0 truncate text-foreground/75">
-                    {detail.baseBranch} ← {detail.headBranch}
+                    {shown.baseBranch} ← {shown.headBranch}
                   </div>
                 </div>
-                {detail.state === "open" && checksState !== "none" ? (
+                {detail !== null && detail.state === "open" && checksState !== "none" ? (
                   <div className="flex min-w-0 items-center gap-2">
                     <PullRequestCheckStatusIcon
                       status={
@@ -386,7 +474,7 @@ export function ThreadDetailsPrRow({
                     </div>
                   </div>
                 ) : null}
-                {detail.isDraft && conflicting ? (
+                {detail !== null && detail.isDraft && conflicting ? (
                   <div className="flex min-w-0 items-start gap-2 text-destructive">
                     <TriangleAlertIcon
                       aria-hidden
@@ -394,34 +482,23 @@ export function ThreadDetailsPrRow({
                     />
                     <div className="min-w-0 flex-1 wrap-break-word">
                       <T>
-                        Merge conflicts with <Var>{detail.baseBranch}</Var>
+                        Merge conflicts with <Var>{shown.baseBranch}</Var>
                       </T>
                     </div>
                   </div>
                 ) : null}
-                <div className="flex min-w-0 items-center gap-2">
-                  <FileDiffIcon className="size-3 shrink-0 stroke-muted-foreground" />
-                  <div className="min-w-0 flex items-baseline gap-1 truncate text-foreground/75">
-                    {gt`${plural(
-                      { count: detail.changedFiles },
-                      {
-                        one: gtPart`${{ formatted: formatCount(detail.changedFiles) }} file`,
-                        other: gtPart`${{ formatted: formatCount(detail.changedFiles) }} files`,
-                      },
-                    )}`}
-                    <PullRequestDiffStat
-                      formatCount={formatCount}
-                      additions={detail.additions}
-                      deletions={detail.deletions}
-                    />
-                  </div>
-                </div>
-                {reference !== null && (detail.additions > 0 || detail.deletions > 0) ? (
-                  <PullRequestChangeBreakdownRows
+                {detail !== null ? (
+                  <PullRequestFileStats
                     formatCount={formatCount}
                     environmentId={environmentId}
                     reference={reference}
-                    className="pl-5 text-foreground/75"
+                    detail={detail}
+                  />
+                ) : detailInput !== null ? (
+                  <EndedPullRequestFileStats
+                    formatCount={formatCount}
+                    environmentId={environmentId}
+                    reference={detailInput}
                   />
                 ) : null}
               </div>
@@ -582,13 +659,13 @@ export function ThreadDetailsPrRow({
     </SharedTooltipTrigger>
   );
 
-  const showChecks = detail !== null && checksRollup !== null && !conflicting && !detail.isDraft;
+  const showChecks = shown !== null && checksRollup !== null && !conflicting && !shown.isDraft;
 
   return (
     <>
-      {detail !== null && (showChecks || trailingAction !== null || watching) ? (
+      {shown !== null && (showChecks || trailingAction !== null || watching) ? (
         <div className="pb-1.5">
-          {openRow(detail.title, "row", true)}
+          {openRow(shown.title, "row", true)}
           <div className="flex h-5 min-w-0 items-center gap-0.5 ps-9 pe-2.5 text-xs text-muted-foreground pointer-coarse:h-8">
             <span aria-hidden className="me-1 shrink-0 tabular-nums">
               #{number}
@@ -596,7 +673,11 @@ export function ThreadDetailsPrRow({
             {showChecks && checksRollup !== null ? (
               <PullRequestChecksPopover
                 checksState={checksRollup}
-                checks={detail.checks}
+                {...(detail !== null
+                  ? { checks: detail.checks }
+                  : detailInput !== null
+                    ? { environmentId, reference: detailInput }
+                    : {})}
                 variant="count"
                 render={
                   <ThreadDetailsControl

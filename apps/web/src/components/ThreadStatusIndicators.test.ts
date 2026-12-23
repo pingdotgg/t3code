@@ -61,7 +61,7 @@ describe("resolveDisplayedThreadPr", () => {
       threadBranch: "feature/other",
       gitStatus: status({ refName: "feature/other", pr: null }),
       linkedPullRequest,
-      linkedPullRequestStatus: { pr: mergedPr, sourceControlProvider: provider },
+      linkedPullRequestStatus: { pr: mergedPr, sourceControlProvider: provider, checksState: null },
     };
 
     expect(resolveDisplayedThreadPr(input)).toEqual(mergedPr);

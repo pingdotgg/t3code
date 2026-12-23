@@ -22,6 +22,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import {
   type EnvironmentId,
   type ProjectId,
+  type PullRequestChecksState,
   type PullRequestSummary,
   type ScopedThreadRef,
   type ThreadLinkedPullRequest,
@@ -120,6 +121,8 @@ export type ThreadPr = VcsStatusResult["pr"];
 export interface LinkedThreadPullRequestStatus {
   readonly pr: NonNullable<ThreadPr>;
   readonly sourceControlProvider: NonNullable<VcsStatusResult["sourceControlProvider"]>;
+  /** The checks result stored with the link or its summary; null when none is known. */
+  readonly checksState: PullRequestChecksState | null;
 }
 
 export function useLinkedThreadPullRequestWithSupport(
@@ -175,6 +178,7 @@ function summaryStatus(detail: PullRequestSummary): LinkedThreadPullRequestStatu
       name: sourceControlClients.get(detail.provider).label,
       baseUrl: "",
     },
+    checksState: detail.checksState ?? null,
   };
 }
 
@@ -224,6 +228,7 @@ export function useThreadDisplayedPullRequest(
     currentLink,
     badge,
     pr,
+    checksState: linkedStatus?.checksState ?? null,
     status: prStatusIndicator(
       pr,
       linkedStatus?.sourceControlProvider ?? branchSourceControlProvider,
@@ -264,6 +269,7 @@ function linkedPullRequestSnapshotStatus(
       ...(snapshot.updatedAt === null ? {} : { updatedAt: snapshot.updatedAt }),
     },
     sourceControlProvider: { kind, name: kind, baseUrl: "" },
+    checksState: snapshot.checksState ?? null,
   };
 }
 

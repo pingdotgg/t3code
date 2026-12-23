@@ -16,13 +16,9 @@ import { useMessages } from "gt-react";
 import type { ComponentProps, MouseEvent as ReactMouseEvent } from "react";
 
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import {
-  findProjectForChangeRequest,
-  findProjectOnChangeRequestHost,
-} from "@t3tools/client-runtime/change-request-links";
-
 import type { ComposerThreadTarget } from "~/composerDraftStore";
 import { useProjects, useQuietThreadShell } from "~/state/entities";
+import { linkedThreadPullRequestProject } from "~/state/pullRequests";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { setThreadDetailsExpanded, useThreadDetailsExpanded } from "~/threadDetailsExpandedStore";
@@ -55,20 +51,18 @@ function ThreadDetailsPrLinkRow({
 }) {
   const m = useMessages();
   const projects = useProjects();
-  const parsed = sourceControlClients.parseChangeRequestUrl(link.url)?.link;
+  // The project the stored summary is read through, so one host answer reaches this row.
   const project =
-    parsed === undefined
+    sourceControlClients.parseChangeRequestUrl(link.url)?.link === undefined
       ? null
-      : (findProjectOnChangeRequestHost(
-          projects.filter((candidate) => candidate.environmentId === environmentId),
-          parsed,
-        ) ?? null);
+      : (linkedThreadPullRequestProject(projects, environmentId, projectId, link) ?? null);
   const linked = useLinkedPullRequestStatus(environmentId, projectId, link);
   const pr = linked?.pr ?? null;
   return (
     <ThreadDetailsPrRow
       environmentId={environmentId}
       pr={pr}
+      checksState={linked?.checksState ?? null}
       number={link.number}
       reference={link}
       status={prStatusIndicator(pr, linked?.sourceControlProvider, m)}
@@ -177,17 +171,16 @@ export function ThreadDetailsThreadPrRows({
   const openPrLink = useOpenPrLink(threadRef);
   const { currentLink, pr, number, url } = displayed;
   const projects = useProjects();
-  const parsed =
-    currentLink === null
-      ? undefined
-      : sourceControlClients.parseChangeRequestUrl(currentLink.url)?.link;
-  // Merge settings belong to the project holding the linked repository, the thread's own first.
+  // The project the stored summary is read through: the one holding the linked repository, the
+  // thread's own first. Merge settings come from it too.
   const rowProject =
-    parsed === undefined || (project !== null && findProjectForChangeRequest([project], parsed))
+    currentLink === null
       ? project
-      : (findProjectForChangeRequest(
-          projects.filter((candidate) => candidate.environmentId === threadRef.environmentId),
-          parsed,
+      : (linkedThreadPullRequestProject(
+          projects,
+          threadRef.environmentId,
+          project?.id ?? thread?.projectId ?? null,
+          currentLink,
         ) ?? project);
   if (number === undefined || url === undefined) return null;
   return (
@@ -199,6 +192,7 @@ export function ThreadDetailsThreadPrRows({
       onOpenLink={openPrLink}
       environmentId={threadRef.environmentId}
       pr={pr}
+      checksState={displayed.checksState}
       number={number}
       reference={currentLink}
       status={displayed.status}

@@ -31,6 +31,7 @@ const state = vi.hoisted(() => ({
   projects: [] as unknown[],
   pullRequests: [] as unknown[],
   projectMergeMethods: {} as Record<string, "merge" | "squash" | "rebase">,
+  hostReads: 0,
 }));
 
 vi.mock(import("~/state/use-atom-command"), () => ({
@@ -85,8 +86,11 @@ const queryData = () => ({
 });
 vi.mock(import("~/state/query"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useEnvironmentQuerySelector: ((_atom: unknown, select: (result: unknown) => unknown) =>
-    select(AsyncResult.success(queryData()))) as never,
+  useEnvironmentQuerySelector: ((atom: unknown, select: (result: unknown) => unknown) => {
+    if (atom === null) return select(AsyncResult.initial());
+    state.hostReads += 1;
+    return select(AsyncResult.success(queryData()));
+  }) as never,
   useEnvironmentQueryIsNewer: () => true,
   useEnvironmentQueryRefresh: () => ({ refresh: vi.fn(), isPending: () => false }),
   useEnvironmentQuery: (() => ({
@@ -243,6 +247,7 @@ async function setup() {
   state.projects = [];
   state.pullRequests = [];
   state.projectMergeMethods = {};
+  state.hostReads = 0;
   useComposerDraftStore.getState().clearComposerContent(threadRef);
   removeThreadDetailsExpanded(threadRef);
   useUiStateStore.getState().setPullRequestMergeMethod("merge");
@@ -273,6 +278,44 @@ it("adds the failing checks to a given composer instead of opening a new thread"
     "https://github.com/owner/repo/pull/1",
   );
 });
+
+it.each(["merged", "closed"] as const)(
+  "shows a %s pull request from what is stored, without reading the host",
+  async (ended) => {
+    await using screen = await setup();
+    const row = (prState: "open" | typeof ended) => (
+      <ThreadDetailsPrRow
+        environmentId={EnvironmentId.make("environment")}
+        pr={{
+          number: 1,
+          title: "Stored title",
+          url: "https://github.com/owner/repo/pull/1",
+          baseRef: "main",
+          headRef: "feature",
+          state: prState,
+        }}
+        checksState="passing"
+        number={1}
+        status={null}
+        project={repositoryProject}
+        label="#1: Stored title"
+        onOpen={vi.fn()}
+      />
+    );
+    await act(async () => {
+      await screen.rerender(row(ended));
+    });
+    expect(state.hostReads).toBe(0);
+    expect(screen.container.textContent).toContain("Stored title");
+    expect(screen.container.querySelector('[aria-label^="Open checks"]')).not.toBeNull();
+    // Reopened on the host: the row reads it again and takes the host's title.
+    await act(async () => {
+      await screen.rerender(row("open"));
+    });
+    expect(state.hostReads).toBeGreaterThan(0);
+    expect(screen.container.textContent).toContain("Test PR");
+  },
+);
 
 const repositoryClone = {
   ...repositoryProject,
