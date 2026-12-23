@@ -2155,6 +2155,51 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "reports context usage after each finished message while the turn is still running",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi({
+        setup: (f) =>
+          f.queueState({
+            sessionFile: FAKE_SESSION_FILE,
+            model: { provider: "openai", id: "large", contextWindow: 400_000 },
+          }),
+      });
+      yield* thread.startTurn("Hello pi");
+      yield* fake.takeRequest("prompt");
+      yield* fake.emitAll(
+        pi.promptAck(),
+        pi.agentStart,
+        pi.assistantStart,
+        {
+          type: "message_update",
+          usage: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, totalTokens: 0 },
+          assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "ok" },
+        },
+        {
+          type: "message_end",
+          message: {
+            role: "assistant",
+            content: [],
+            stopReason: "toolUse",
+            usage: { input: 1_800, cacheRead: 0, cacheWrite: 0, output: 8, totalTokens: 1_808 },
+          },
+        },
+        pi.agentEnd(),
+        pi.settled(),
+      );
+      const first = yield* harness.awaitEventOf(
+        "provider_turn.updated",
+        (e) => e.providerTurn.tokenUsage !== undefined || e.providerTurn.status === "completed",
+      );
+      assert.equal(first.providerTurn.status, "running");
+      assert.deepInclude(first.providerTurn.tokenUsage, {
+        usedTokens: 1_808,
+        maxTokens: 400_000,
+      });
+    }),
+  );
+
+  piTest(
     "records turnTokenUsage summed over every assistant message of the turn",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi();
