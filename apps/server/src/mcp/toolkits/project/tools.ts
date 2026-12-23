@@ -166,7 +166,7 @@ const ThreadLaunchWorkspaceStrategy = Schema.Union([
 const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   ...shared,
   description:
-    "Top-level thread. Task in `message`. Inherits project, model, modes (cannot exceed yours). Outside a thread: `projectId` or `scratch`. Reuse `clientRequestId` to retry or check via `t3_thread_list`. Follow: `t3_thread_read`/`t3_thread_wait`. Cite `link`.",
+    "Top-level thread. Task in `message`. Inherits project, profile or model, modes (cannot exceed yours). Outside a thread: `projectId` or `scratch`. Reuse `clientRequestId` to retry or check via `t3_thread_list`. Follow: `t3_thread_read`/`t3_thread_wait`. Cite `link`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
@@ -187,7 +187,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     placementProfile: Schema.optional(
       Schema.String.annotate({
         description:
-          "A profile's id or label from `orchestrator_capabilities.placement.profiles`: the scheduler picks the model now and moves the thread between accounts later. Not with `modelSelection`.",
+          "Profile id or label from `orchestrator_capabilities.placement.profiles`: it picks the model and switches accounts. Not with `modelSelection`.",
       }),
     ),
     runtimeMode: Schema.optional(RuntimeMode),
