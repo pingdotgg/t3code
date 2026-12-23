@@ -319,6 +319,42 @@ export function suite<R = never, E = never, LE = never>(
       ),
     );
 
+    runCase("sends no prompt when its offer cannot be recorded", () =>
+      provide(
+        withTempWorkspace(`t3-contract-offer-${driver.driver}-`, (cwd) =>
+          Effect.gen(function* () {
+            const fixture = yield* driver.basicTurn({ cwd, model: driver.defaultModel });
+            const harness = yield* AdapterHarness.open(fixture.adapter, {
+              cwd,
+              model: driver.defaultModel,
+              ...fixture.openOptions,
+            });
+            const thread = yield* harness.ensureThread();
+            const refused = yield* Effect.exit(
+              thread.startTurn("Never sent", {
+                onPromptOffer: Effect.fail(
+                  new ProviderAdapter.ProviderAdapterTurnStartError({
+                    driver: driver.driver,
+                    threadId: thread.threadId,
+                    providerThreadId: thread.currentProviderThread().id,
+                    runId: RunId.make("run:offer-not-recorded"),
+                    refusedBeforePrompt: true,
+                  }),
+                ),
+              }),
+            );
+            assert.isTrue(Exit.isFailure(refused));
+
+            // The fixture scripts one prompt, and a turn left open would refuse this one.
+            const { terminal } = yield* thread.turn(fixture.prompt ?? "Hello");
+            assert.equal(terminal.status, "completed");
+            assert.isNotEmpty(harness.assistantText().trim());
+            assert.notInclude(harness.formatEventLog(), "Never sent");
+          }),
+        ),
+      ),
+    );
+
     runCase("runs multiple sequential turns on one thread with distinct turn identities", () =>
       provide(
         withTempWorkspace(`t3-contract-multi-${driver.driver}-`, (cwd) =>

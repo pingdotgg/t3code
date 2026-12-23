@@ -3442,20 +3442,31 @@ export const layer: Layer.Layer<
             turnInput.resume && prompted && userText === "" ? RESUME_PROMPT : userText;
           const text = slashCommand ? userText : withInlineContext(context, requestText);
           let offerRecorded = false;
-          const onPromptOffer = inlineDeliveryLock.withPermits(1)(
-            Effect.suspend(() => {
-              // An adapter can send the same prompt again, also after its delivery was recorded.
-              if (offerRecorded || promptDroppedOnTerminal) return Effect.void;
-              offerRecorded = true;
-              return delivery.offered.pipe(
-                Effect.catchCause(() =>
-                  Effect.logWarning("Failed to record offered context handoffs", {
-                    runId: run.id,
+          const onPromptOffer = Effect.suspend(() => {
+            // An adapter can send the same prompt again, also after its delivery was recorded.
+            if (offerRecorded) return Effect.void;
+            return inlineDeliveryLock.withPermits(1)(
+              Effect.suspend(() => (promptDroppedOnTerminal ? Effect.void : delivery.offered)).pipe(
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    offerRecorded = true;
                   }),
                 ),
-              );
-            }),
-          );
+                // Sent without this mark, a lost acceptance would send the history twice.
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderAdapter.ProviderAdapterTurnStartError({
+                      driver: session.driver,
+                      threadId: projection.thread.id,
+                      providerThreadId: targetThread.id,
+                      runId: run.id,
+                      cause,
+                      refusedBeforePrompt: true,
+                    }),
+                ),
+              ),
+            );
+          });
           const operation =
             turnInput.resume && !prompted
               ? (session.resumeTurn?.({ ...resumeInput, messageId: resumeMessage.messageId }) ??

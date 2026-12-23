@@ -157,6 +157,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         { discard: true },
       );
     const unsent = Effect.forEach(pending, input.persist, { discard: true });
+    let offered = persist("pending");
     if (input.inject !== undefined && nativeThreadId !== undefined) {
       if (
         pending.some(
@@ -176,14 +177,17 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         yield* persist("injected");
         return NOTHING_INLINE;
       }
-      // Unsupported injection delivered nothing.
-      yield* unsent;
+      // The mark this attempt wrote also covers the inline delivery.
+      offered = Effect.void;
     }
-    // Compaction cannot carry inline transcripts; retain for the next turn.
-    if (input.deferInline) return NOTHING_INLINE;
+    if (input.deferInline) {
+      // Compaction cannot carry inline transcripts; retain for the next turn if native injection is unsupported.
+      yield* unsent;
+      return NOTHING_INLINE;
+    }
     return {
       context: renderHistory(selected.messages, selected.context),
-      offered: persist("pending"),
+      offered,
       delivered: persist("inline"),
       unsent,
       inlineHandoffs: pending,
