@@ -72,10 +72,11 @@ function removePolishHesitations(text: string, pattern: RegExp) {
 
     let end = result.length;
     while (end > cueEnd && /[^\S\r\n]/u.test(result.charAt(end - 1))) end--;
-    if (end > cueEnd && result[end - 1] === ",") end--;
-    result = result.slice(0, end);
+    const afterComma = end > cueEnd && result[end - 1] === ",";
+    result = result.slice(0, afterComma ? end - 1 : end);
     const punctuation = suffix[1]!;
-    const afterAbbreviation = /[\p{L}\p{N}]\.$/u.test(result) && /^[?!…;:]/u.test(punctuation);
+    // A period before a comma ends an abbreviation (itp., yyy?), not the sentence.
+    const afterAbbreviation = afterComma && result.endsWith(".") && !punctuation.startsWith(".");
     if (result && (afterAbbreviation || !/[,.?!…;:\r\n]$/u.test(result))) result += punctuation;
     cursor = ending.lastIndex;
   }
