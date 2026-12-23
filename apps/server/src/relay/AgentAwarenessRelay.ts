@@ -1244,7 +1244,13 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       yield* forkParked(
         Stream.runForEach(threads.streamReactorEvents("withTurnItems"), (event) => {
           const threadId = eventThreadId(event);
-          if (!shouldPublishAgentAwarenessEvent(event, isForegroundItem(event))) {
+          // Opening a thread ends the wait for a blocked tool call, so only a published wait asks.
+          const endsPublishedWait =
+            event.type === "thread.visit-recorded" && publishedWaitByThread.has(threadId);
+          if (
+            !shouldPublishAgentAwarenessEvent(event, isForegroundItem(event)) &&
+            !endsPublishedWait
+          ) {
             return Effect.void;
           }
           return Effect.logDebug("agent activity publishing queued thread publish", {

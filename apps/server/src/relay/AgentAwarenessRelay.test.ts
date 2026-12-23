@@ -527,6 +527,47 @@ describe("AgentAwarenessRelay", () => {
     }),
   );
 
+  // regression: #18386
+  it.effect("clears a blocked tool call's wait once the user opens the thread", () =>
+    Effect.gen(function* () {
+      const now = DateTime.makeUnsafe(NOW);
+      const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+      const pulls = yield* Queue.unbounded<void>();
+      const { relay, shellReads, currentShell, publications } = yield* makeTestRelay({
+        domainEvents: Stream.fromEffectRepeat(
+          Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(events))),
+        ),
+      });
+      yield* relay.start();
+      yield* Queue.take(pulls);
+      const visit = Queue.offer(events, {
+        id: EventId.make("event:visit"),
+        type: "thread.visit-recorded",
+        threadId: THREAD_ID,
+        occurredAt: now,
+        payload: { lastVisitedAt: now },
+      }).pipe(Effect.andThen(Queue.take(pulls)), Effect.andThen(relay.drain));
+      yield* visit;
+      assert.lengthOf(shellReads, 0);
+
+      const denied = shell({
+        status: "completed",
+        latestRunCompletedAt: now,
+        latestRunPermissionDenied: true,
+      });
+      yield* Ref.set(currentShell, denied);
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(publications.at(-1)?.state?.phase, "waiting_for_input");
+
+      yield* Ref.set(currentShell, { ...denied, lastVisitedAt: now });
+      yield* visit;
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.lengthOf(publications, 2);
+      assert.isNull(publications[1]?.state);
+    }),
+  );
+
   it.effect("reads a tool completion only when it can end background work", () =>
     Effect.gen(function* () {
       const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();

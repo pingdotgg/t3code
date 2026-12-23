@@ -40,6 +40,7 @@ import {
 import { resolveBackgroundThreadRequest } from "./backgroundThreadAnnouncement";
 import {
   resolveThreadListStatus,
+  resolveThreadRequest,
   type ThreadListStatus,
 } from "@t3tools/client-runtime/state/thread-status";
 import {
@@ -414,10 +415,11 @@ export function startThreadNotifications(
       const thread = presentThreadShell(environmentId, rawThread, subagentRequest);
       let status = resolveThreadListStatus(thread);
       if (status === "ready" && thread.latestRun?.status === "failed") status = "failed";
-      // A side chat's requests notify through its parent.
+      // A side chat's requests notify through its parent, but its own blocked tool calls don't.
       const needsAttention =
         status === "failed" ||
         status === "limited" ||
+        (status === "action" && resolveThreadRequest(thread) === null) ||
         (!sideChat &&
           (status === "input" ||
             status === "action" ||

@@ -55,6 +55,7 @@ export function startBackgroundThreadAnnouncements(
         ...resolveBackgroundThreadRequest(thread),
         runId: thread.latestRun?.runId ?? null,
         runStatus: resolveBackgroundThreadRunStatus(thread),
+        permissionDenied: thread.source.latestRunPermissionDenied === true,
         activeRunId: thread.runtime?.activeRunId ?? null,
         snoozed: effectiveSnoozed(thread, { now }),
       });

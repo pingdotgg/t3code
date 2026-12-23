@@ -316,7 +316,7 @@ interface MessagesTimelineProps {
   timelineEntries: ReadonlyArray<TimelineEntry>;
   latestRun: TimelineLatestRun | null;
   /** The run the screen reader announcer follows; see announcedRun. */
-  announcedRun?: { readonly runId: RunId; readonly status: TimelineLatestRun["status"] } | null;
+  announcedRun?: Pick<ThreadRunSummary, "runId" | "status" | "permissionDenied"> | null;
   /** See isDetailBehindShell. */
   detailBehindShell?: boolean;
   runningRunId?: RunId | null;
@@ -1598,6 +1598,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       requestId={awaitingRequestId}
       runId={announcedRun?.runId ?? null}
       runStatus={announcedRun?.status ?? null}
+      permissionDenied={announcedRun?.permissionDenied === true}
       detailBehind={detailBehindShell}
       level={screenReaderAnnouncements}
       entries={screenReaderAnnouncements === "status" ? EMPTY_TIMELINE_ENTRIES : timelineEntries}

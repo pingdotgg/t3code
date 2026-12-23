@@ -6506,7 +6506,7 @@ interface ActiveClaudeTurnContext {
   // Each result lists only its own native turn's denials, and a steered turn spans several.
   readonly permissionDenials: Array<SDKResultMessage["permission_denials"][number]>;
   // A result lists denied tool calls without a reason; only their tool results carry one.
-  readonly toolErrorReasons: Map<string, string>;
+  readonly toolErrors: Map<string, ClaudeToolResultContentBlock>;
   // A completed result whose turn stays open while Claude still holds a steer; it settles the
   // turn if Claude drops that steer instead of starting it.
   heldResult: SDKResultMessage | undefined;
@@ -7694,8 +7694,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const providerRetries = yield* Ref.make(
           new Map<OrchestrationV2ProviderTurn["id"], ActiveClaudeProviderRetry>(),
         );
-        // Tool calls T3 answered. Claude lists T3's own denials next to the ones it made itself.
-        const hostDecidedToolUseIds = new Set<string>();
+        // Tool calls T3 did not allow. Claude lists T3's own denials next to the ones it made itself.
+        const hostDeniedToolUseIds = new Set<string>();
         const pendingRuntimeRequests = yield* Ref.make(
           new Map<string, PendingClaudeRuntimeRequest>(),
         );
@@ -12296,14 +12296,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const denials =
             input.status === "completed"
               ? input.context.permissionDenials.filter(
-                  (denial) => !hostDecidedToolUseIds.has(denial.tool_use_id),
+                  (denial) => !hostDeniedToolUseIds.has(denial.tool_use_id),
                 )
               : [];
           if (denials.length > 0) {
             const nativeItemId = `permission-denied:${input.context.providerTurnId}`;
             const notice = denials
               .map(({ tool_name, tool_use_id }) => {
-                const reason = input.context.toolErrorReasons.get(tool_use_id);
+                const toolError = input.context.toolErrors.get(tool_use_id);
+                const reason =
+                  toolError === undefined ? "" : claudePermissionDenialReason(toolError);
                 return `Claude Code blocked ${tool_name}: ${reason || "no reason was given."}`;
               })
               .join("\n");
@@ -15102,10 +15104,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (parentToolUseIdFromSdkMessage(message) === toolResult.tool_use_id) continue;
             context.unresolvedToolUseBatches.delete(toolResult.tool_use_id);
             if (isClaudeToolResultError(toolResult)) {
-              context.toolErrorReasons.set(
-                toolResult.tool_use_id,
-                claudePermissionDenialReason(toolResult),
-              );
+              context.toolErrors.set(toolResult.tool_use_id, toolResult);
             }
             const subagent = yield* resolveSubagentByToolUseId(context, toolResult.tool_use_id);
             const runHandles = parseClaudeWorkflowRunHandles(claudeNativeToolOutputValue(output));
@@ -16260,9 +16259,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           });
         });
 
-        const canUseTool: CanUseTool = (toolName, toolInput, callbackOptions) => {
-          hostDecidedToolUseIds.add(callbackOptions.toolUseID);
-          return runPromise(canUseToolEffect(toolName, toolInput, callbackOptions));
+        const canUseTool: CanUseTool = async (toolName, toolInput, callbackOptions) => {
+          // Recorded first: a steer or Stop can end the turn before the withdrawn answer returns.
+          hostDeniedToolUseIds.add(callbackOptions.toolUseID);
+          const result = await runPromise(canUseToolEffect(toolName, toolInput, callbackOptions));
+          if (result.behavior === "allow") hostDeniedToolUseIds.delete(callbackOptions.toolUseID);
+          return result;
         };
 
         // A call counts from its first check, and has a server once Claude runs its tool.
@@ -17781,7 +17783,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               steerBackgroundMoves: new Map(),
               unresolvedToolUseBatches: new Map(),
               permissionDenials: [],
-              toolErrorReasons: new Map(),
+              toolErrors: new Map(),
               heldResult: undefined,
               executedModel: undefined,
               fastRequested: querySession.selection.settings.fastMode === true,

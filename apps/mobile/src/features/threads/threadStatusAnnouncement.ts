@@ -9,7 +9,11 @@ export interface ThreadActivityInput {
   readonly shellRequestId: string | null;
   readonly shellPendingUserInput: boolean;
   readonly working: boolean;
-  readonly run: { readonly runId: RunId; readonly status: OrchestrationV2RunStatus } | null;
+  readonly run: {
+    readonly runId: RunId;
+    readonly status: OrchestrationV2RunStatus;
+    readonly permissionDenied?: boolean;
+  } | null;
 }
 
 export interface ThreadActivityMemory {
@@ -47,6 +51,7 @@ export function nextThreadActivitySnapshot(
       requestId,
       runId: input.run?.runId ?? null,
       runStatus: input.run?.status ?? null,
+      permissionDenied: input.run?.permissionDenied === true,
     },
     cardRequestIds:
       cardRequestId === null || seen.has(cardRequestId) ? seen : new Set([...seen, cardRequestId]),

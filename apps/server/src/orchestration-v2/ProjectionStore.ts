@@ -13863,11 +13863,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               json_extract(r.payload_json, '$.startedAt') AS latest_run_started_at,
               r.completed_at AS latest_run_completed_at,
               ${quietShellRunTools("r")} AS latest_run_quiet_tools_json,
-              -- r can be a held queued run; the sidebar shows the run before it.
-              EXISTS (
-                SELECT 1 FROM orchestration_v2_projection_runs presented
-                WHERE presented.run_id = ${presentedShellRunId(sql.literal("t.thread_id"))}
-                  AND ${permissionDeniedShellRun("presented")}
+              (
+                ${permissionDeniedShellRun("r")}
+                -- The sidebar shows the run before a held or never-started one. Only those look it up.
+                OR (
+                  r.status IN ('queued', 'cancelled')
+                  AND EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_runs presented
+                    WHERE presented.run_id = ${presentedShellRunId(sql.literal("t.thread_id"))}
+                      AND ${permissionDeniedShellRun("presented")}
+                  )
+                )
               ) AS latest_run_permission_denied,
               (
                 SELECT message.updated_at
@@ -14752,6 +14758,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               latestRunStopRequested: state.latestRunStopRequested,
               latestRunBackgroundWake: state.latestRunBackgroundWake,
               latestRunQuiet: state.latestRunQuiet,
+              latestRunPermissionDenied: state.latestRunPermissionDenied,
+              lastVisitedAt: state.thread.lastVisitedAt,
               pendingRuntimeRequest: state.pendingRuntimeRequest,
               pendingBackgroundTasks: state.pendingBackgroundTasks,
               runningSubagentCount: state.runningSubagentCount,

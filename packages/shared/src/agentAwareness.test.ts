@@ -25,7 +25,10 @@ describe("projectThreadAwarenessV2", () => {
       Pick<
         OrchestrationV2ThreadShell,
         | "activityRunStatus"
+        | "lastVisitedAt"
         | "latestRunBackgroundWake"
+        | "latestRunCompletedAt"
+        | "latestRunPermissionDenied"
         | "latestRunStopRequested"
         | "status"
         | "pendingBackgroundTasks"
@@ -251,6 +254,24 @@ describe("projectThreadAwarenessV2", () => {
         thread: v2Thread({ status: "completed", pendingBackgroundTasks: tasks }),
       }),
     ).toMatchObject({ phase });
+  });
+
+  // regression: #18386
+  it("asks for the user after the provider blocked tool calls, until they open the thread", () => {
+    const denied = (overrides: Parameters<typeof v2Thread>[0]) =>
+      projectThreadAwarenessV2({
+        environmentId: "env-1" as EnvironmentId,
+        project,
+        thread: v2Thread({
+          status: "completed",
+          latestRunCompletedAt: updatedAt,
+          latestRunPermissionDenied: true,
+          ...overrides,
+        }),
+      });
+    expect(denied({})?.phase).toBe("waiting_for_input");
+    expect(denied({ lastVisitedAt: updatedAt })).toBeNull();
+    expect(denied({ settledOverride: "settled" })).toBeNull();
   });
 
   it("reports an async question as input while the run keeps working", () => {
