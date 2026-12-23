@@ -550,6 +550,46 @@ it("a live row names the running command, not a Read sent with it that waits its
   assert.strictEqual(named && liveWorkEntryLabel(named, mSource, "", true), "Running sleep");
 });
 
+it("keeps a secret request still waiting on this thread below newer replies, as apps/web (#60711)", () => {
+  const withSecret = (secretStatus: "pending" | "saved") =>
+    projectThreadSnapshot({
+      ...projection,
+      runs: [run("run-1", 1, "running", "msg-user")],
+      messages: [message("msg-user", "run-1", "Deploy it")],
+      visibleTurnItems: [
+        item(0, {
+          id: "user-1",
+          type: "user_message",
+          messageId: "msg-user",
+          inputIntent: "turn_start",
+          text: "Deploy it",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+        }),
+        item(1, {
+          id: "secret-1",
+          type: "secret_request",
+          label: "DEPLOY_TOKEN",
+          reason: "To push the release.",
+          secretStatus,
+        }),
+        item(2, {
+          id: "answer-1",
+          type: "assistant_message",
+          messageId: "msg-answer",
+          text: "Waiting for the token.",
+          streaming: false,
+        }),
+      ],
+    }).rows.flatMap((row) =>
+      row._tag === "SecretRequest" || row._tag === "AssistantMessage" ? [row._tag] : [],
+    );
+  assert.deepStrictEqual(withSecret("pending"), ["AssistantMessage", "SecretRequest"]);
+  // Once answered it stays where it was asked.
+  assert.deepStrictEqual(withSecret("saved"), ["SecretRequest", "AssistantMessage"]);
+});
+
 it("a queued request that asks for a result waits for its own turn instead of steering, as apps/web (#50776)", () => {
   const queued = (fields: Parameters<typeof run>[4]) =>
     projectThreadSnapshot({

@@ -3635,10 +3635,16 @@ export function projectThreadSnapshot(
     !turnEnded &&
     entry.runId === activeRun.id;
   const pendingSteers = kept.filter(isPendingSteer);
+  // apps/web: a secret request this thread still waits on stays below newer replies, in view.
+  const isPendingSecret = (entry: Entry): entry is Extract<Entry, { kind: "standalone" }> =>
+    entry.kind === "standalone" && entry.row._tag === "SecretRequest" && entry.row.pending;
+  const pendingSecrets = kept.filter(isPendingSecret);
   entries.length = 0;
   entries.push(
     ...groupSubagents(
-      pendingSteers.length === 0 ? kept : kept.filter((entry) => !isPendingSteer(entry)),
+      pendingSteers.length === 0 && pendingSecrets.length === 0
+        ? kept
+        : kept.filter((entry) => !isPendingSteer(entry) && !isPendingSecret(entry)),
     ),
   );
   const { wakeTargets, wakes } = subagentWakeTargets(
@@ -3892,6 +3898,7 @@ export function projectThreadSnapshot(
       );
     }
   }
+  for (const secret of pendingSecrets) rows.push(secret.row);
   for (const steer of pendingSteers) rows.push(steer.row);
 
   const settledAt =
