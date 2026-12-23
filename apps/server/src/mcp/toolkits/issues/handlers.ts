@@ -14,6 +14,7 @@ import * as Option from "effect/Option";
 import * as IssueService from "../../../issue/IssueService.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueService.ts";
+import { endedNote } from "../../../sourceControl/mergedListPage.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
@@ -191,10 +192,26 @@ const make = Effect.gen(function* () {
             commentCount: entry.commentCount,
           })),
           nextCursors: result.nextCursors,
-          errors: result.errors.map((error) => ({
-            projectId: error.projectId,
-            message: error.message,
-          })),
+          errors: [
+            ...result.errors.map((error) => ({
+              projectId: error.projectId,
+              message: error.message,
+            })),
+            ...(result.ended ?? []).map(({ projectId, host, scope }) => ({
+              projectId,
+              message: endedNote({
+                name: scope,
+                rows: "issues",
+                cursorField: Object.keys(result.nextCursors).length === 0 ? null : "nextCursors",
+                searches:
+                  result.trackers.find((tracker) => tracker.host === host)?.capabilities?.search ===
+                  true,
+                query: input.query,
+                state: input.state,
+                limit: input.limit,
+              }),
+            })),
+          ],
         };
       }),
     ),

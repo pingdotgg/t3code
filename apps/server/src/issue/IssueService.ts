@@ -211,7 +211,17 @@ export class IssueService extends Context.Service<
         /** Holds the merged list to `limit`, which otherwise bounds each scope. */
         readonly cutToLimit?: boolean;
       },
-    ) => Effect.Effect<IssueListResult, IssueError>;
+    ) => Effect.Effect<
+      IssueListResult & {
+        /** Scopes with more rows that `nextCursors` cannot reach. */
+        readonly ended?: ReadonlyArray<{
+          readonly projectId: ProjectId;
+          readonly host: string;
+          readonly scope: string;
+        }>;
+      },
+      IssueError
+    >;
     readonly summaries: (
       input: IssueSummariesInput,
     ) => Effect.Effect<ReadonlyArray<IssueSummary>, IssueError>;
@@ -641,14 +651,6 @@ const make = Effect.gen(function* () {
       },
     });
     Object.assign(nextCursors, merged.nextCursors);
-    for (const key of merged.ended) {
-      const { project, scope } = scopes.get(key)!;
-      errors.push({
-        projectId: project.id,
-        projectTitle: project.title,
-        message: `${scope}: more issues match, but nextCursors does not continue there. To see them, start a new list with query, a narrower state, or a higher limit (up to 100).`,
-      });
-    }
     return {
       viewers: Object.fromEntries(viewers),
       trackers: [...trackers.values()],
@@ -661,6 +663,14 @@ const make = Effect.gen(function* () {
         host: project.host,
         scope: project.scope,
       })),
+      ...(merged.ended.length === 0
+        ? {}
+        : {
+            ended: merged.ended.map((key) => {
+              const { project, host, scope } = scopes.get(key)!;
+              return { projectId: project.id, host, scope };
+            }),
+          }),
     };
   });
 

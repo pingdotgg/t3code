@@ -1,27 +1,28 @@
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
 /** The longest cursor the list contracts accept. */
 const MAX_CURSOR_LENGTH = 4_096;
-
-interface ResumePoint {
+const RESUME_PREFIX = "resume:";
+const ResumePoint = Schema.Struct({
   /** The host cursor the slice starts from; absent for the first slice. */
-  readonly cursor: string | undefined;
-  readonly sent: ReadonlyArray<string>;
+  cursor: Schema.optional(Schema.String),
+  sent: Schema.Array(Schema.String),
   /** A row of the slice that comes after every sent one, and when it was updated. */
-  readonly last?: string | undefined;
-}
+  last: Schema.optional(Schema.String),
+});
+type ResumePoint = typeof ResumePoint.Type;
+const ResumeJson = Schema.fromJsonString(ResumePoint);
+const encodeResume = Schema.encodeSync(ResumeJson);
+const resumeCursor = (point: ResumePoint) => `${RESUME_PREFIX}${encodeResume(point)}`;
+const decodeResume = Schema.decodeUnknownOption(ResumeJson);
 
-/** The host's cursor goes last: it is the only part that can hold a "|". */
-const resumeCursor = ({ cursor = "", sent, last = "" }: ResumePoint) =>
-  `resume:${last}|${sent.join(",")}|${cursor}`;
-
-/** Anything else is a host's own cursor. */
+/** Anything without the prefix is a host's own cursor. */
 export function parseResumePoint(raw: string | undefined): ResumePoint {
-  const [, last, sent, cursor] = /^resume:([^|]*)\|([^|]*)\|(.*)$/s.exec(raw ?? "") ?? [];
-  if (last === undefined) return { cursor: raw, sent: [] };
-  return {
-    cursor: cursor || undefined,
-    sent: sent ? sent.split(",") : [],
-    last: last || undefined,
-  };
+  const resumed = raw?.startsWith(RESUME_PREFIX)
+    ? Option.getOrUndefined(decodeResume(raw.slice(RESUME_PREFIX.length)))
+    : undefined;
+  return resumed ?? { cursor: raw, sent: [] };
 }
 
 export interface ListSlice<Row> {
@@ -80,4 +81,26 @@ export function mergeListSlices<Row extends { readonly updatedAt: string }>(
     else nextCursors[slice.key] = next;
   }
   return { rows: page.map(({ row }) => row), nextCursors, ended };
+}
+
+/** Tells an agent that a repository in `ended` has more rows, and which inputs can reach them. */
+export function endedNote(input: {
+  readonly name: string;
+  readonly rows: "PRs" | "issues";
+  /** The result field that continues other repositories, or null when nothing continues. */
+  readonly cursorField: string | null;
+  readonly searches: boolean;
+  readonly query: string | undefined;
+  readonly state: string | undefined;
+  readonly limit: number | undefined;
+}) {
+  const ways = [
+    ...(input.searches ? [input.query === undefined ? "query" : "a narrower query"] : []),
+    ...(input.state === "all" ? ["a narrower state"] : []),
+    ...(input.limit === 100 ? [] : ["a higher limit (up to 100)"]),
+  ];
+  const unreached =
+    input.cursorField === null ? "" : `, but ${input.cursorField} does not continue there`;
+  const next = ways.length === 0 ? "" : ` To see more, start a new list with ${ways.join(" or ")}.`;
+  return `${input.name} has more ${input.rows}${unreached}.${next}`;
 }

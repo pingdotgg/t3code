@@ -46,6 +46,7 @@ import {
   ownPullRequestRepositories,
   pullRequestSyncKey,
 } from "../../../pullRequest/pullRequestSyncKey.ts";
+import { endedNote } from "../../../sourceControl/mergedListPage.ts";
 import { sourceControlDefinitions } from "../../../sourceControl/sourceControlDefinitions.ts";
 import {
   normalizeThreadPullRequestKey,
@@ -1393,17 +1394,27 @@ const make = Effect.gen(function* () {
         const unsearchedHosts = listed.providers.flatMap((provider) =>
           provider.searchesOnHost ? [] : [provider.host],
         );
+        const nextCursor =
+          Object.keys(listed.nextCursors).length === 0
+            ? null
+            : listCursors.encode(listed.nextCursors);
         const notes = [
           ...(input.query === undefined || unsearchedHosts.length === 0
             ? []
             : [
-                `query was not applied on ${unsearchedHosts.join(", ")}, which cannot search PRs. PRs from there may not match: check each one, and follow nextCursor for more.`,
+                `query was not applied on ${unsearchedHosts.join(", ")}, which cannot search PRs. PRs from there may not match: check each one${nextCursor === null ? "" : ", and follow nextCursor for more"}.`,
               ]),
-          ...(listed.ended === undefined
-            ? []
-            : [
-                `${listed.ended.join(", ")}: more PRs match, but nextCursor does not continue there. To see them, start a new list with query, a narrower state or involvement, or a higher limit (up to 100).`,
-              ]),
+          ...(listed.ended ?? []).map(({ host, repository }) =>
+            endedNote({
+              name: repository,
+              rows: "PRs",
+              cursorField: nextCursor === null ? null : "nextCursor",
+              searches: !unsearchedHosts.includes(host),
+              query: input.query,
+              state: input.state,
+              limit: input.limit,
+            }),
+          ),
         ];
         return {
           pullRequests: listed.entries.map((entry) => ({
@@ -1420,10 +1431,7 @@ const make = Effect.gen(function* () {
             updatedAt: entry.updatedAt,
           })),
           truncated: listed.truncated,
-          nextCursor:
-            Object.keys(listed.nextCursors).length === 0
-              ? null
-              : listCursors.encode(listed.nextCursors),
+          nextCursor,
           ...(notes.length === 0 ? {} : { note: notes.join(" ") }),
         };
       }),

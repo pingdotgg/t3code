@@ -203,7 +203,7 @@ export class PullRequestService extends Context.Service<
     ) => Effect.Effect<
       PullRequestListResult & {
         /** Repositories with more rows that `nextCursors` cannot reach. */
-        readonly ended?: ReadonlyArray<string>;
+        readonly ended?: ReadonlyArray<{ readonly host: string; readonly repository: string }>;
       },
       PullRequestError
     >;
@@ -2244,7 +2244,9 @@ const make = Effect.gen(function* () {
         ? {}
         : {
             ended: selected.flatMap((project) =>
-              merged.ended.includes(project.cursorKey) ? [project.repository] : [],
+              merged.ended.includes(project.cursorKey)
+                ? [{ host: project.host, repository: project.repository }]
+                : [],
             ),
           }),
     };
