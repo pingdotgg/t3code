@@ -601,16 +601,35 @@ export function retryQueuedChat(messageId: MessageId): Promise<boolean> {
   });
 }
 
-/** Keeps an unsent chat from sending, e.g. while its delete is confirmed; returns the release. */
-export function holdQueuedChat(messageId: MessageId): () => void {
+/**
+ * Keeps an unsent chat from sending while its delete is confirmed; returns the release, or null
+ * when another confirmation holds it, whose release would otherwise end both.
+ */
+export function holdQueuedChat(messageId: MessageId): (() => void) | null {
+  if (appAtomRegistry.get(heldAtom)[messageId] === true) return null;
   toggle(heldAtom, messageId, true);
   return () => toggle(heldAtom, messageId, false);
 }
 
-/** Drops an unsent chat and its attachment files; false when it is being sent. */
-export async function removeQueuedChat(messageId: MessageId): Promise<boolean> {
+type QueuedChatRef = Pick<QueuedNewChat, "environmentId" | "threadId" | "messageId">;
+
+/** Whether a chat is being sent, or already left the outbox as a thread. */
+export function isQueuedChatSent(chat: QueuedChatRef): boolean {
+  if (inFlight.has(chat.messageId)) return true;
+  if (readOutbox().some((entry) => entry.messageId === chat.messageId)) return false;
+  const { environmentId, threadId } = chat;
+  return (
+    appAtomRegistry.get(threadPendingMessageAtom(chatThreadKey(chat))) !== null ||
+    appAtomRegistry.get(environmentThreadShells.threadShellAtom({ environmentId, threadId })) !==
+      null
+  );
+}
+
+/** Drops an unsent chat and its attachment files; false when it is being or was sent. */
+export async function removeQueuedChat(ref: QueuedChatRef): Promise<boolean> {
+  const { messageId } = ref;
   const removed = await runSerialized(async () => {
-    if (inFlight.has(messageId)) return false;
+    if (isQueuedChatSent(ref)) return false;
     const current = readOutbox();
     const chat = current.find((entry) => entry.messageId === messageId);
     if (chat === undefined) return true;

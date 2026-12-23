@@ -12,7 +12,12 @@ import { clearComposerDraft, forgetNewChatTarget } from "../../state/composerDra
 import { newChatDraftAtom, type PendingTask } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { clearReviewComments } from "../../state/reviewComments.ts";
-import { holdQueuedChat, removeQueuedChat, retryQueuedChat } from "../../state/threadOutbox.ts";
+import {
+  holdQueuedChat,
+  isQueuedChatSent,
+  removeQueuedChat,
+  retryQueuedChat,
+} from "../../state/threadOutbox.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { ContextMenu, type MenuEntry } from "../../ui/ContextMenu.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -44,21 +49,25 @@ async function confirmDelete(task: PendingTask): Promise<boolean> {
     return true;
   }
   const release = holdQueuedChat(task.messageId);
+  if (release === null) return false;
   try {
-    const confirmed = await confirmAlert({
-      title: mNow(msg("Delete pending task?")),
-      message: mNow(
-        msg`“${{ title: task.title }}” has not been sent yet and will be removed from the outbox.`,
-      ),
-      confirmTitle: mNow(msg({ context: "verb, deletes a pending task" })`Delete`),
-      destructive: true,
-    });
-    if (!confirmed) return false;
-    const removed = await removeQueuedChat(task.messageId).catch((error: unknown) =>
-      error instanceof Error
-        ? (errorDisplayMessage(error, mNow) ?? error.message)
-        : mNow(msg("An error occurred.")),
-    );
+    let removed: boolean | string = false;
+    if (!isQueuedChatSent(task)) {
+      const confirmed = await confirmAlert({
+        title: mNow(msg("Delete pending task?")),
+        message: mNow(
+          msg`“${{ title: task.title }}” has not been sent yet and will be removed from the outbox.`,
+        ),
+        confirmTitle: mNow(msg({ context: "verb, deletes a pending task" })`Delete`),
+        destructive: true,
+      });
+      if (!confirmed) return false;
+      removed = await removeQueuedChat(task).catch((error: unknown) =>
+        error instanceof Error
+          ? (errorDisplayMessage(error, mNow) ?? error.message)
+          : mNow(msg("An error occurred.")),
+      );
+    }
     if (removed === true) return true;
     alert(
       mNow(msg("Could not delete pending task")),
