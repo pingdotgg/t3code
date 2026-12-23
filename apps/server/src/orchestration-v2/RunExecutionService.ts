@@ -733,6 +733,8 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly shouldFinalizeRun?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly hasUnpairedRunInterruptRequest?: () => Effect.Effect<boolean, never>;
   readonly loadRunInterruptReason?: () => Effect.Effect<string | undefined, never>;
+  /** Whether this provider turn asked for something and no acceptance or answer is stored. */
+  readonly hasUnacceptedRequest?: (providerTurnId: ProviderTurnId) => Effect.Effect<boolean>;
   readonly hasWorkspaceMoved?: () => Effect.Effect<boolean, never>;
   readonly loadWorktreeHandoffTool?: (
     providerTurnId: ProviderTurnId,
@@ -865,6 +867,7 @@ export const layer: Layer.Layer<
         readonly shouldFinalizeRun?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
         readonly hasUnpairedRunInterruptRequest?: () => Effect.Effect<boolean, never>;
         readonly loadRunInterruptReason?: () => Effect.Effect<string | undefined, never>;
+        readonly hasUnacceptedRequest?: (providerTurnId: ProviderTurnId) => Effect.Effect<boolean>;
         readonly openRunOwnedSubagents?: OpenRunOwnedSubagentProjection;
         readonly openRunOwnedSubagentsTerminal?: ProviderTerminalEvent;
         // Root turn snapshot written with the run when T3 ends the run itself.
@@ -964,12 +967,16 @@ export const layer: Layer.Layer<
             : undefined;
         // Codex reports a hook that stops the turn as completed. A cancel nobody here asked for
         // would otherwise end the run in silence; "broken" means the session itself closed.
+        // A Stop refuses the cancelled write below, so only a refused request is left to rule out.
         const providerStopReason =
           input.terminal.status === "completed"
             ? input.terminal.reason
             : input.terminal.status === "cancelled" &&
                 input.terminal.threadDisposition === "reusable" &&
-                !(yield* input.hasUnpairedRunInterruptRequest?.() ?? Effect.succeed(false))
+                !(yield* (
+                  input.hasUnacceptedRequest?.(input.terminal.providerTurnId) ??
+                  Effect.succeed(true)
+                ))
               ? (input.terminal.reason ?? RUN_STOPPED_BY_PROVIDER_REASON)
               : undefined;
         const open = input.openRunOwnedSubagents ?? emptyOpenRunOwnedSubagentProjection();
@@ -1543,7 +1550,8 @@ export const layer: Layer.Layer<
                       writeIfRunCurrent: {
                         activeAttemptId: input.attempt.id,
                         expectedStatus: "running" as const,
-                        unlessInterruptRequested: completingHandoff,
+                        unlessInterruptRequested:
+                          completingHandoff || settledTerminal.status === "cancelled",
                       },
                     }),
                 ...(input.hasUnpairedRunInterruptRequest === undefined
@@ -1554,6 +1562,9 @@ export const layer: Layer.Layer<
                 ...(input.loadRunInterruptReason === undefined
                   ? {}
                   : { loadRunInterruptReason: input.loadRunInterruptReason }),
+                ...(input.hasUnacceptedRequest === undefined
+                  ? {}
+                  : { hasUnacceptedRequest: input.hasUnacceptedRequest }),
                 openRunOwnedSubagents: openSubagents,
                 openRunOwnedSubagentsTerminal: terminal,
                 ...(handoffTool === undefined ? {} : { handoffTool }),
@@ -1577,7 +1588,11 @@ export const layer: Layer.Layer<
           // as a stored Stop request, so a racing Stop stays authoritative.
           const handedOff = terminal.status === "interrupted" && (yield* workspaceHandedOff);
           if (!handedOff || !(yield* writeTerminal({ ...terminal, status: "completed" }))) {
-            yield* writeTerminal(terminal);
+            const written = yield* writeTerminal(terminal);
+            // A stored Stop also refuses the cancelled write; the run then ends as that Stop.
+            if (!written && terminal.status === "cancelled") {
+              yield* writeTerminal({ ...terminal, status: "interrupted" });
+            }
           }
           if (isRunOwnedSubagentTerminalStatus(terminal.status) && !childTurnsContinue(terminal)) {
             yield* Ref.set(openRunOwnedSubagents, emptyOpenRunOwnedSubagentProjection());

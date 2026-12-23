@@ -646,6 +646,21 @@ export const layer: Layer.Layer<
               }),
               Effect.catchCause(() => Effect.undefined),
             ),
+        // Some adapters store a refusal without its decision, so anything short of a clear yes counts.
+        hasUnacceptedRequest: (providerTurnId: ProviderTurnId) =>
+          projectionStore.getThreadRecords(input.threadId, ["runtimeRequests"]).pipe(
+            Effect.map(({ runtimeRequests }) =>
+              runtimeRequests.some(
+                (request) =>
+                  request.providerTurnId === providerTurnId &&
+                  request.answers === undefined &&
+                  (request.decision === undefined ||
+                    request.decision === "decline" ||
+                    request.decision === "cancel"),
+              ),
+            ),
+            Effect.catchCause(() => Effect.succeed(true)),
+          ),
       };
     };
 
@@ -3679,6 +3694,7 @@ export const layer: Layer.Layer<
         shouldFinalizeRun: runControls.shouldFinalizeRun,
         hasUnpairedRunInterruptRequest: runControls.hasUnpairedRunInterruptRequest,
         loadRunInterruptReason: runControls.loadRunInterruptReason,
+        hasUnacceptedRequest: runControls.hasUnacceptedRequest,
         hasWorkspaceMoved: runControls.hasWorkspaceMoved,
         loadWorktreeHandoffTool: runControls.loadWorktreeHandoffTool,
         loadDroppedInlineHandoffs: () =>
