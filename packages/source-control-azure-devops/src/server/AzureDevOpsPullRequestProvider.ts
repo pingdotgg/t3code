@@ -109,6 +109,8 @@ const CAPABILITIES: PullRequestCapabilities = {
   edit: { changeRequest: true, comment: false },
   // Azure's viewed marks use an undocumented endpoint and are invalidated by each push.
   viewedFiles: "environment",
+  // Policies are read whole or the read fails and lists none.
+  checkListComplete: true,
 };
 
 const UNAVAILABLE_REQUIREMENT = {

@@ -326,6 +326,11 @@ export const PullRequestCapabilities = Schema.Struct({
    * reported rather than that the repository runs none. Absent means an empty list says nothing.
    */
   checksAlwaysReport: Schema.optional(Schema.Boolean),
+  /**
+   * A read that lists any check lists every check the head has, so one that is no longer listed
+   * is gone rather than unread. Absent means a list can be partial.
+   */
+  checkListComplete: Schema.optional(Schema.Boolean),
   /** The diff can read one file the paged diff withheld as too large (`PullRequestDiffInput.path`). */
   withheldFileDiff: Schema.optional(Schema.Boolean),
 });

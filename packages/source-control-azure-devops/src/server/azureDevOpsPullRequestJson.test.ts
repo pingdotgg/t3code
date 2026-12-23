@@ -348,10 +348,38 @@ describe("decodePolicyChecksJson", () => {
     expect(check?.description).not.toBeNull();
   });
 
+  it("lists a blocking policy that waits on people only while it is unmet", () => {
+    const reviewers = (status: string, configuration: Record<string, unknown> = {}) =>
+      decodeOne(
+        evaluation(
+          status,
+          null,
+          {},
+          {
+            type: { id: "FD2167AB-B0BE-447A-8EC8-39368250530E", displayName: "Required reviewers" },
+            ...configuration,
+          },
+        ),
+      );
+    expect(reviewers("queued")).toEqual({
+      name: "Required reviewers",
+      status: "action-required",
+      description: "Waiting on Azure DevOps.",
+      url: null,
+      required: true,
+    });
+    expect(reviewers("rejected")).toMatchObject({ status: "failure", required: true });
+    // Listed, either would read as CI that ran, or hold a merge it does not block.
+    expect(reviewers("approved")).toBeUndefined();
+    expect(reviewers("notApplicable")).toBeUndefined();
+    expect(reviewers("queued", { isBlocking: false })).toBeUndefined();
+    expect(reviewers("queued", { isEnabled: false })).toBeUndefined();
+  });
+
   it.each([
     {
-      name: "a review gate, which waits on people",
-      configuration: { type: { id: "fa4e907d-c16b-4a4c-9dfa-4906e5d171dd" } },
+      name: "a push restriction, which nothing on the pull request settles",
+      configuration: { type: { id: "2e26e725-8201-4edd-8bf5-978563c34a80" } },
     },
   ])("leaves out $name but still counts the row for paging", ({ configuration }) => {
     const row = evaluation("queued", null, {}, configuration);

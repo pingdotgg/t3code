@@ -466,6 +466,33 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(done.changes, [{ kind: "checks-passed", count: 2, required: false }]);
   });
 
+  it("lets go of an awaited check that a host listing every check no longer lists", () => {
+    const whole = { ...capabilities(false), checkListComplete: true };
+    const ci = (status: PullRequestCheck["status"]) => ({ ...check("CI", status), required: true });
+    const reviewers = { ...check("Required reviewers", "action-required"), url: null };
+    const start = evaluatePullRequestWatch(
+      watch({ awaitingBaseline: "all", checksPending: true }),
+      detail({ capabilities: whole, checks: [ci("pending"), { ...reviewers, required: true }] }),
+      noRemarks,
+    );
+    assert.deepEqual(start.next.awaitingApproval, [reviewers.name]);
+
+    // The policy was approved, made optional or removed while CI ran.
+    const green = detail({ capabilities: whole, checks: [ci("success")] });
+    const passed = evaluatePullRequestWatch(start.next, green, noRemarks);
+    assert.deepEqual(passed.changes, [{ kind: "checks-passed", count: 1, required: true }]);
+    assert.deepEqual(passed.next.awaitingApproval, []);
+    assert.deepEqual(evaluatePullRequestWatch(passed.next, green, noRemarks).changes, []);
+
+    // A failed read lists nothing, which says nothing about the policy.
+    const unread = evaluatePullRequestWatch(
+      start.next,
+      detail({ capabilities: whole, checks: [] }),
+      noRemarks,
+    );
+    assert.deepEqual(unread.next.awaitingApproval, [reviewers.name]);
+  });
+
   it("reports each failure at once, even while another check never finishes", () => {
     const bot = check("CodeRabbit", "pending");
     const first = detail({ checks: [check("lint", "failure"), check("test", "pending"), bot] });
