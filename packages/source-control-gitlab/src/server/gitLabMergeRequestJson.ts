@@ -1738,7 +1738,16 @@ export interface GitLabMergeRequestListState {
   /** Absent when the approval state can't be judged. */
   readonly reviewDecision?: PullRequestReviewDecision | null;
   readonly checksState: PullRequestChecksState | null;
+  /** The reviewers still to answer; REST lists them all. Absent when GitLab left reviewers out. */
+  readonly reviewRequestLogins?: ReadonlyArray<string>;
 }
+
+// GitLab keeps a reviewer listed after they review. A new request resets them to `UNREVIEWED`.
+const ANSWERED_REVIEW_STATES: ReadonlySet<string> = new Set([
+  "APPROVED",
+  "REQUESTED_CHANGES",
+  "REVIEWED",
+]);
 
 function toChecksState(pipelineStatus: string | null | undefined): PullRequestChecksState | null {
   if (pipelineStatus == null) return null;
@@ -1765,13 +1774,25 @@ function toListState(
   node: typeof RawListStateNodeSchema.Type,
   enterprise: boolean | null | undefined,
 ): GitLabMergeRequestListState {
-  const checksState = toChecksState(node.headPipeline?.status);
+  const reviewers = node.reviewers?.nodes;
+  const shared = {
+    checksState: toChecksState(node.headPipeline?.status),
+    ...(reviewers == null
+      ? {}
+      : {
+          reviewRequestLogins: reviewers.flatMap((reviewer) => {
+            const login = trimmed(reviewer?.username);
+            const state = reviewer?.mergeRequestInteraction?.reviewState;
+            return login === null || ANSWERED_REVIEW_STATES.has(state ?? "") ? [] : [login];
+          }),
+        }),
+  };
   if (
-    node.reviewers?.nodes?.some(
+    reviewers?.some(
       (reviewer) => reviewer?.mergeRequestInteraction?.reviewState === "REQUESTED_CHANGES",
     )
   ) {
-    return { reviewDecision: "changes-requested", checksState };
+    return { reviewDecision: "changes-requested", ...shared };
   }
   const approvals = node.approvedBy?.nodes?.length;
   if (
@@ -1779,7 +1800,7 @@ function toListState(
     approvals === undefined ||
     (node.approved === false && approvals === 0 && enterprise == null)
   ) {
-    return { checksState };
+    return shared;
   }
   return {
     reviewDecision:
@@ -1788,7 +1809,7 @@ function toListState(
         : approvals > 0
           ? "approved"
           : null,
-    checksState,
+    ...shared,
   };
 }
 
@@ -1903,6 +1924,7 @@ export function decodeMergeRequestGraphqlListJson(
     const number = Number(node.iid);
     if (!Number.isSafeInteger(number)) continue;
     const avatarUrl = trimmed(node.author?.avatarUrl);
+    const listState = toListState(node, enterprise);
     items.push({
       number,
       title: node.title,
@@ -1930,17 +1952,14 @@ export function decodeMergeRequestGraphqlListJson(
       deletions: 0,
       createdAt: node.createdAt,
       updatedAt: node.updatedAt,
-      reviewRequestLogins: (node.reviewers?.nodes ?? []).flatMap((reviewer) => {
-        const login = trimmed(reviewer?.username);
-        return login === null ? [] : [login];
-      }),
+      reviewRequestLogins: listState.reviewRequestLogins ?? [],
       labels: toLabels(
         (node.labels?.nodes ?? []).flatMap((label) =>
           label ? [{ name: label.title, color: label.color, description: label.description }] : [],
         ),
       ),
     });
-    states.set(number, toListState(node, enterprise));
+    states.set(number, listState);
   }
   return Result.succeed({
     items,

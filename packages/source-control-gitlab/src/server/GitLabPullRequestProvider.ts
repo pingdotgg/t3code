@@ -344,7 +344,16 @@ export const make = Effect.gen(function* () {
           ).pipe(
             Effect.map((states) => ({
               ...batch,
-              items: batch.items.map((item) => withListState(item, states)),
+              // GitLab's reviewer filter also answers with merge requests the viewer has reviewed.
+              items: batch.items
+                .map((item) => withListState(item, states))
+                .filter(
+                  (item) =>
+                    input.involvement !== "reviewing" ||
+                    item.reviewRequestLogins.some(
+                      (login) => login.toLowerCase() === input.viewer.toLowerCase(),
+                    ),
+                ),
               continues: true,
             })),
           ),
