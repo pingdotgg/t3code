@@ -36,6 +36,11 @@ export function withDesktopTab(tabId: string, operation: () => Promise<void>): v
   void enqueueDesktopTabOperation(tabId, operation).catch(() => undefined);
 }
 
+export function closeDesktopTabDevTools(tabId: string): void {
+  const bridge = previewBridge;
+  if (bridge) withDesktopTab(tabId, async () => bridge.closeDevTools(tabId));
+}
+
 export interface AcquiredDesktopTab {
   readonly ready: Promise<void>;
   readonly release: () => void;

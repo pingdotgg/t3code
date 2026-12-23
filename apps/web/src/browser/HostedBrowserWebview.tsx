@@ -3,6 +3,7 @@ import type {
   PreviewViewportSetting,
   ScopedThreadRef,
 } from "@t3tools/contracts";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { useShallow } from "zustand/react/shallow";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
@@ -16,6 +17,7 @@ import { useThreadPreviewState } from "~/previewStateStore";
 import { useClientSettingsHydrated } from "~/hooks/useSettings";
 import { useViewportSize } from "~/hooks/useViewportSize";
 import { cn } from "~/lib/utils";
+import { useQuietThreadShellSelector } from "~/state/entities";
 
 import {
   browserSurfaceElementId,
@@ -34,7 +36,12 @@ import {
 import { BrowserDeviceToolbar } from "./BrowserDeviceToolbar";
 import { lockedViewportAspectRatio } from "./browserDeviceToolbarState";
 import { BrowserViewportResizeHandles } from "./BrowserViewportResizeHandles";
-import { acquireDesktopTab, type AcquiredDesktopTab, withDesktopTab } from "./desktopTabLifetime";
+import {
+  acquireDesktopTab,
+  type AcquiredDesktopTab,
+  closeDesktopTabDevTools,
+  withDesktopTab,
+} from "./desktopTabLifetime";
 import { resolveHostedBrowserWebviewWrapperStyle } from "./hostedBrowserWebviewStyle";
 import { usePreviewWebviewConfig } from "./previewWebviewConfigState";
 import { useBrowserLayoutZoomFactor } from "./useBrowserLayoutZoomFactor";
@@ -59,6 +66,10 @@ declare global {
     webview: ElectronWebview;
   }
 }
+
+/** An archived or deleted thread leaves the shell list, but its tabs can stay open. */
+const isThreadClosed = (shell: EnvironmentThreadShell | null) =>
+  shell === null || shell.archivedAt !== null || shell.settledOverride === "settled";
 
 export function HostedBrowserWebview(props: {
   readonly threadRef: ScopedThreadRef;
@@ -134,6 +145,12 @@ export function HostedBrowserWebview(props: {
       lease.release();
     };
   }, [clientSettingsHydrated, runtimeTabId, serverDriven, tabId, threadRef.threadId]);
+
+  const threadClosed = useQuietThreadShellSelector(threadRef, isThreadClosed);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the native DevTools window when the thread closes, which can happen on the server or another client
+  useEffect(() => {
+    if (threadClosed) closeDesktopTabDevTools(runtimeTabId);
+  }, [runtimeTabId, threadClosed]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies the server color scheme to the desktop preview tab through the desktop bridge
   useEffect(() => {
