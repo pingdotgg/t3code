@@ -284,4 +284,34 @@ describe("openCodeToolTurnItem", () => {
       ],
     });
   });
+
+  // regression: #63956 a chat link to a file in the folder a command ran in
+  it("keeps the folder a shell command ran in", () => {
+    const item = openCodeToolTurnItem(
+      {
+        id: TurnItemId.make("shell-item"),
+        threadId: ThreadId.make("thread"),
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "completed",
+        title: "shell",
+        startedAt: null,
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe("2026-12-23T00:00:00Z"),
+      },
+      {
+        name: "shell",
+        input: { command: "ls docs", workdir: "/work/guides" },
+        output: "setup.md\n",
+        completedMetadata: { exit: 0 },
+      },
+    );
+    expect(item).toMatchObject({ type: "command_execution", input: "ls docs" });
+    expect(Object.values(item)).toContain("/work/guides");
+  });
 });

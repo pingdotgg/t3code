@@ -144,6 +144,11 @@ describe("agentWorkingDirectories", () => {
     expect(directories("cd -", "cd -- -")).toEqual([]);
   });
 
+  // regression: #63956
+  it("lists the folder a git -C command ran in", () => {
+    expect(directories("git -C /work/guides log --stat")).toEqual(["/work/guides"]);
+  });
+
   it("reads cd ~ as the home folder, and cd ~\\folder only in a Windows workspace", () => {
     expect(directories("cd ~ && cd ~\\ignored")).toEqual(["/home/user"]);
     expect(
