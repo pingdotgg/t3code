@@ -555,6 +555,10 @@ export class GitVcsDriver extends Context.Service<
       input: VcsPrepareWorktreeInput,
       options: Pick<CreateWorktreeOptions, "worktreesDirectory">,
     ) => Effect.Effect<void, GitCommandError>;
+    /** Deletes worktrees prepared by servers that stopped before deleting them. */
+    readonly discardAbandonedWorktrees: (
+      options: Pick<CreateWorktreeOptions, "worktreesDirectory">,
+    ) => Effect.Effect<void>;
     /**
      * Checks out a worktree's submodules as worktree creation does, honoring the same setting.
      * Best effort: a failure is logged and leaves them incomplete.
@@ -563,7 +567,7 @@ export class GitVcsDriver extends Context.Service<
       worktreePath: string,
       options?: Pick<CreateWorktreeOptions, "progress" | "submodules">,
     ) => Effect.Effect<void>;
-    /** Deletes the macOS worktree checkout cache in the background. */
+    /** Deletes the worktree prepared ahead of time and the macOS checkout cache. */
     readonly clearWorktreeCheckoutCache: Effect.Effect<void>;
     /** Force-updates local `branch` to the primary remote's `ref`. */
     readonly fetchRefIntoBranch: (

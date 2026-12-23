@@ -10369,7 +10369,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   );
 
   // A new worktree has no files yet, so t3.json and its pattern file come from the ref itself.
-  const readWorktreeSparsePatterns = Effect.fn("readWorktreeSparsePatterns")(function* (
+  const readWorktreeProjectFile = Effect.fn("readWorktreeProjectFile")(function* (
     cwd: string,
     refName: string,
   ) {
@@ -10385,9 +10385,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const file = parseT3ProjectFile(projectFile.stdout);
     if (file === null) {
       yield* Effect.logWarning("t3.json is invalid; checking out the full worktree", { cwd, ref });
-      return null;
     }
-    if (file.worktreeSparsePatternsPath === undefined) return null;
+    return file;
+  });
+
+  const readWorktreeSparsePatterns = Effect.fn("readWorktreeSparsePatterns")(function* (
+    cwd: string,
+    refName: string,
+  ) {
+    const ref = refName === "-" ? "@{-1}" : refName;
+    const file = yield* readWorktreeProjectFile(cwd, refName);
+    if (file?.worktreeSparsePatternsPath === undefined) return null;
     // Git reads <ref>:./path from the working directory, so keep the path repository-relative.
     const patternsPath = file.worktreeSparsePatternsPath.replace(/^(?:\.\/)+/, "");
     const patterns = patternsPath.split("/").includes("..")
@@ -10807,7 +10815,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return line?.slice(ref.length + 1) ?? "";
   });
 
-  const resolveWorktreeParent = Effect.fn("resolveWorktreeParent")(function* (
+  const resolveWorktreesParent = Effect.fn("resolveWorktreesParent")(function* (
     cwd: string,
     worktreesDirectory: string | undefined,
   ) {
@@ -10825,17 +10833,45 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         detail: `The worktree location "${worktreesDirectory}" must be an absolute folder on this machine, not a drive root. Change it in Settings → Worktrees.`,
       });
     }
-    // Resolve sub/.. before taking the basename.
-    return path.join(parentDir, path.basename(path.resolve(cwd)));
+    return parentDir;
+  });
+
+  const refuseUntrackedFolder = Effect.fn("refuseUntrackedFolder")(function* (cwd: string) {
+    // Git reports the prefix from its physical cwd, so aliases and 8.3 names need no comparison.
+    const prefix = yield* executeGit("GitVcsDriver.createWorktree.checkRoot", cwd, [
+      "rev-parse",
+      "--show-prefix",
+    ]);
+    // A tracked subfolder is a monorepo package; an untracked one only sits inside the repository.
+    if (
+      prefix.stdout.trim() !== "" &&
+      (yield* executeGit(
+        "GitVcsDriver.createWorktree.checkTracked",
+        cwd,
+        ["rev-parse", "--verify", "--quiet", "HEAD:./"],
+        { allowNonZeroExit: true },
+      )).exitCode !== 0
+    ) {
+      const repositoryRoot = yield* readWorktreeRoot(cwd);
+      return yield* new GitCommandError({
+        operation: "GitVcsDriver.createWorktree",
+        command: "git worktree add",
+        cwd: cwd,
+        detail: `Cannot create a worktree from "${cwd}" because it is not tracked by the Git repository at "${repositoryRoot ?? "an ancestor folder"}" that contains it. Add the repository root as a project to create a worktree of that repository, or run git init in the project folder to give it its own repository.`,
+      });
+    }
   });
 
   const prepareWorktree: GitVcsDriver.GitVcsDriver["Service"]["prepareWorktree"] = Effect.fn(
     "GitVcsDriver.prepareWorktree",
   )(function* (input, options) {
     yield* refuseOptionLikeRefName("GitVcsDriver.prepareWorktree", input.cwd, input.refName);
+    yield* refuseUntrackedFolder(input.cwd);
     const repository = yield* readGitCommonDir(input.cwd);
-    if (repository === null || (yield* readWorktreeSparsePatterns(input.cwd, input.refName)))
-      return;
+    if (repository === null) return;
+    // Neither a sparse checkout nor a project's own layout command can use one.
+    const projectFile = yield* readWorktreeProjectFile(input.cwd, input.refName);
+    if (projectFile?.worktreeSparsePatternsPath || projectFile?.worktreeLayout) return;
     const upstream = input.startFromOrigin
       ? yield* runGitStdout(
           "GitVcsDriver.prepareWorktree.upstream",
@@ -10847,7 +10883,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     yield* earlyWorktrees.prepare({
       repository,
       cwd: input.cwd,
-      parent: yield* resolveWorktreeParent(input.cwd, options.worktreesDirectory),
+      parent: yield* resolveWorktreesParent(input.cwd, options.worktreesDirectory),
       refName: upstream.trim() || input.refName,
       checkoutWorkers:
         (yield* readConfigValue(input.cwd, "checkout.workers")) ??
@@ -10862,33 +10898,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   ) {
     yield* refuseOptionLikeRefName("GitVcsDriver.createWorktree", input.cwd, input.refName);
     yield* refuseOptionLikeRefName("GitVcsDriver.createWorktree", input.cwd, input.newRefName);
-    // Git reports the prefix from its physical cwd, so aliases and 8.3 names need no comparison.
-    const prefix = yield* executeGit("GitVcsDriver.createWorktree.checkRoot", input.cwd, [
-      "rev-parse",
-      "--show-prefix",
-    ]);
-    // A tracked subfolder is a monorepo package; an untracked one only sits inside the repository.
-    if (
-      prefix.stdout.trim() !== "" &&
-      (yield* executeGit(
-        "GitVcsDriver.createWorktree.checkTracked",
-        input.cwd,
-        ["rev-parse", "--verify", "--quiet", "HEAD:./"],
-        { allowNonZeroExit: true },
-      )).exitCode !== 0
-    ) {
-      const repositoryRoot = yield* readWorktreeRoot(input.cwd);
-      return yield* new GitCommandError({
-        operation: "GitVcsDriver.createWorktree",
-        command: "git worktree add",
-        cwd: input.cwd,
-        detail: `Cannot create a worktree from "${input.cwd}" because it is not tracked by the Git repository at "${repositoryRoot ?? "an ancestor folder"}" that contains it. Add the repository root as a project to create a worktree of that repository, or run git init in the project folder to give it its own repository.`,
-      });
-    }
+    yield* refuseUntrackedFolder(input.cwd);
     const targetBranch = input.newRefName ?? input.refName;
     const resolveWorktreePath = Effect.gen(function* () {
       if (input.path != null) return input.path;
-      const parentDir = yield* resolveWorktreeParent(input.cwd, options?.worktreesDirectory);
+      // Resolve sub/.. before taking the basename.
+      const repoName = path.basename(path.resolve(input.cwd));
+      const parentDir = yield* resolveWorktreesParent(input.cwd, options?.worktreesDirectory);
       const identity = `${yield* resolveCommonDir}\0${targetBranch}`;
       const hash = yield* digest.digest(Digest.sha256, new TextEncoder().encode(identity));
       // UTF-8 bytes bound UTF-16 length too, leaving room for files on Windows.
@@ -10897,7 +10913,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         if (Buffer.byteLength(prefix + character) > 23) break;
         prefix += character;
       }
-      const basePath = path.join(parentDir, `${prefix}-${Hex.encode(hash).slice(0, 16)}`);
+      const basePath = path.join(parentDir, repoName, `${prefix}-${Hex.encode(hash).slice(0, 16)}`);
       return basePath;
     });
     const newRefName = input.newRefName;
@@ -12330,8 +12346,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
     }),
     prepareWorktree,
+    discardAbandonedWorktrees: Effect.fn("GitVcsDriver.discardAbandonedWorktrees")(
+      function* (options) {
+        yield* earlyWorktrees.discardAbandoned(
+          yield* resolveWorktreesParent("", options.worktreesDirectory),
+        );
+      },
+      (effect) => Effect.ignore(effect),
+    ),
     updateWorktreeSubmodules,
-    clearWorktreeCheckoutCache: checkoutCache?.clear ?? Effect.void,
+    clearWorktreeCheckoutCache: Effect.andThen(
+      checkoutCache?.clear ?? Effect.void,
+      earlyWorktrees.clear,
+    ),
     fetchRefIntoBranch: Effect.fnUntraced(function* (input) {
       return yield* withListRefsInvalidation(input.cwd, fetchRefIntoBranch(input));
     }),

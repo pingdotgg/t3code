@@ -8,27 +8,33 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
+import { isProcessAlive } from "../serverRuntimeState.ts";
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
+import { WORKSPACE_GIT_HARDENED_CONFIG_ARGS } from "./VcsProcess.ts";
 
-const FOLDER_PREFIX = ".t3-early-";
+// Followed by the id of the server that made it, so a crashed server's are recognized.
+const FOLDER_NAME = /^\.t3-early-(\d+)-/;
 const UNUSED_MS = 5 * 60 * 1000;
-// Only a crash leaves a folder this old behind.
-const ABANDONED_MS = 60 * 60 * 1000;
 // Updating more files than this takes longer than checking out a new worktree.
 const MAX_CHANGED_FILES = 5_000;
+const NO_HOOKS = ["-c", "core.hooksPath=/dev/null"];
 const NULL_OID = "0".repeat(40);
+
+// A restarted container can give the server the process id of the one that crashed.
+const madeHere = new Set<string>();
 
 interface EarlyWorktree {
   readonly path: string;
-  readonly commit: Deferred.Deferred<string, GitCommandError>;
+  readonly commit: string;
+  readonly checkedOut: Deferred.Deferred<void, GitCommandError>;
   requestedAt: number;
   fiber?: Fiber.Fiber<void>;
 }
 
 /**
  * Checks out a new thread's worktree while its first message is being typed, so sending does not
- * wait for Git to write the files. At most one per repository, detached and in a temporary folder
- * beside the final one; `take` gives it its folder and branch, and an unused one is deleted.
+ * wait for Git to write the files. At most one per repository, detached and in a temporary folder;
+ * `take` gives it its folder and branch, and an unused one is deleted.
  */
 export const makeEarlyWorktrees = Effect.fn("EarlyWorktrees.make")(function* (input: {
   readonly execute: GitVcsDriver.GitVcsDriver["Service"]["execute"];
@@ -39,33 +45,47 @@ export const makeEarlyWorktrees = Effect.fn("EarlyWorktrees.make")(function* (in
   const scope = yield* Effect.scope;
   const byRepository = new Map<string, EarlyWorktree>();
 
-  const git = (cwd: string, args: ReadonlyArray<string>) =>
+  const git = (cwd: string, args: ReadonlyArray<string>, timeoutMs: number | null = 60_000) =>
     input
-      .execute({ operation: "GitVcsDriver.earlyWorktree", cwd, args, timeoutMs: null })
+      .execute({
+        operation: "GitVcsDriver.earlyWorktree",
+        cwd,
+        // A file system monitor would watch, and on Windows hold open, a folder about to move.
+        args: [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, ...args],
+        timeoutMs,
+        appendTruncationMarker: true,
+      })
       .pipe(Effect.map((result) => result.stdout.trim()));
 
-  const discard = (cwd: string, folder: string) =>
-    // Twice forced: a locked worktree refuses a single one.
-    git(cwd, ["worktree", "remove", "-f", "-f", "--", folder]).pipe(
+  /** Only for folders made here: asks the repository a folder belongs to, then deletes it. */
+  const discard = (folder: string) =>
+    git(folder, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).pipe(
+      // Twice forced: a locked worktree refuses a single one.
+      Effect.flatMap((repository) =>
+        git(repository, ["worktree", "remove", "-f", "-f", "--", folder], null),
+      ),
       Effect.ignore,
       Effect.andThen(fileSystem.remove(folder, { recursive: true, force: true })),
-      Effect.ignore,
+      Effect.ignore({ log: true }),
+      Effect.uninterruptible,
     );
 
-  const discardAbandoned = Effect.fn("EarlyWorktrees.discardAbandoned")(
-    function* (cwd: string, parent: string) {
-      const now = yield* Clock.currentTimeMillis;
-      for (const name of yield* fileSystem.readDirectory(parent)) {
-        if (!name.startsWith(FOLDER_PREFIX)) continue;
-        const folder = path.join(parent, name);
-        const { mtime } = yield* fileSystem.stat(folder);
-        if (mtime._tag === "Some" && now - mtime.value.getTime() > ABANDONED_MS) {
-          yield* discard(cwd, folder);
-        }
-      }
-    },
-    (effect) => Effect.ignore(effect),
-  );
+  /** Deletes what servers that are gone left in a worktrees folder. */
+  const discardAbandoned = (parent: string) =>
+    fileSystem.readDirectory(parent).pipe(
+      Effect.flatMap((names) =>
+        Effect.forEach(
+          names.filter((name) => {
+            const server = FOLDER_NAME.exec(name)?.[1];
+            if (server === undefined || madeHere.has(name)) return false;
+            return Number(server) === process.pid || !isProcessAlive(Number(server));
+          }),
+          (name) => discard(path.join(parent, name)),
+          { discard: true },
+        ),
+      ),
+      Effect.ignore,
+    );
 
   /** Starts the checkout in the background, or keeps the one already there for longer. */
   const prepare = Effect.fn("EarlyWorktrees.prepare")(function* (request: {
@@ -76,34 +96,46 @@ export const makeEarlyWorktrees = Effect.fn("EarlyWorktrees.make")(function* (in
     readonly checkoutWorkers: string;
   }) {
     const requestedAt = yield* Clock.currentTimeMillis;
+    // `take` needs this command, which Git 2.36 added.
+    yield* git(request.cwd, [...NO_HOOKS, "hook", "run", "--ignore-missing", "push-to-checkout"]);
+    const commit = yield* git(request.cwd, [
+      "rev-parse",
+      "--verify",
+      `${request.refName}^{commit}`,
+    ]);
+    const name = `.t3-early-${process.pid}-${yield* random.uuidV4()}`;
     const existing = byRepository.get(request.repository);
     if (existing) {
       existing.requestedAt = requestedAt;
       return;
     }
     const early: EarlyWorktree = {
-      path: path.join(request.parent, `${FOLDER_PREFIX}${yield* random.uuidV4()}`),
-      commit: Deferred.makeUnsafe(),
+      path: path.join(request.parent, name),
+      commit,
+      checkedOut: Deferred.makeUnsafe(),
       requestedAt,
     };
     byRepository.set(request.repository, early);
+    madeHere.add(name);
     early.fiber = yield* Effect.gen(function* () {
-      yield* discardAbandoned(request.cwd, request.parent);
-      yield* git(request.cwd, [
-        // `take` runs the post-checkout hook, once the worktree is a thread's.
-        "-c",
-        "core.hooksPath=/dev/null",
-        "-c",
-        `checkout.workers=${request.checkoutWorkers}`,
-        "worktree",
-        "add",
-        "--detach",
-        "--",
-        early.path,
-        request.refName,
-      ]).pipe(Effect.andThen(git(early.path, ["rev-parse", "HEAD"])), Deferred.into(early.commit));
+      yield* git(
+        request.cwd,
+        [
+          // `take` runs the post-checkout hook, once the worktree is a thread's.
+          ...NO_HOOKS,
+          "-c",
+          `checkout.workers=${request.checkoutWorkers}`,
+          "worktree",
+          "add",
+          "--detach",
+          "--",
+          early.path,
+          commit,
+        ],
+        null,
+      ).pipe(Effect.asVoid, Deferred.into(early.checkedOut));
       // Git re-reads every file stamped in the index's own second, so rewrite the index after it.
-      // Finished before `take` goes on: stopping Git midway can leave its lock.
+      // Not interrupted: stopping Git midway can leave its lock.
       yield* Effect.sleep("1100 millis");
       yield* Effect.uninterruptible(
         git(early.path, ["update-index", "-q", "--refresh", "--force-write-index"]),
@@ -120,12 +152,17 @@ export const makeEarlyWorktrees = Effect.fn("EarlyWorktrees.make")(function* (in
         Effect.suspend(() => {
           if (byRepository.get(request.repository) !== early) return Effect.void;
           byRepository.delete(request.repository);
-          return discard(request.cwd, early.path);
+          return discard(early.path);
         }),
       ),
       Effect.forkIn(scope),
     );
   });
+
+  /** Deletes the ones nothing has used yet. */
+  const clear = Effect.suspend(() =>
+    Fiber.interruptAll([...byRepository.values()].flatMap(({ fiber }) => fiber ?? [])),
+  );
 
   /**
    * Turns the repository's early worktree into `worktreePath` on `branch`, updating only files that
@@ -139,29 +176,47 @@ export const makeEarlyWorktrees = Effect.fn("EarlyWorktrees.make")(function* (in
     readonly lockReason: string | undefined;
   }) {
     const early = byRepository.get(request.repository);
-    // Git would move into a folder that is already there, and this must never delete one.
-    if (
-      !early ||
-      (yield* fileSystem.exists(request.worktreePath).pipe(Effect.orElseSucceed(() => true)))
-    )
-      return false;
+    if (!early) return false;
     byRepository.delete(request.repository);
-    let folder = early.path;
-    const stop = Effect.suspend(() => (early.fiber ? Fiber.interrupt(early.fiber) : Effect.void));
+    const { worktreePath } = request;
     const ref = `refs/heads/${request.branch}`;
-    return yield* Effect.gen(function* () {
-      const from = yield* Deferred.await(early.commit);
-      const to = yield* git(request.cwd, ["rev-parse", "--verify", `${ref}^{commit}`]);
-      if (from !== to) {
-        const changed = yield* git(request.cwd, ["diff-tree", "-r", "--name-only", from, to]);
-        if (changed.split("\n").length > MAX_CHANGED_FILES) return false;
+    let folder = early.path;
+    let commit = early.commit;
+    const taken = yield* Effect.gen(function* () {
+      commit = yield* git(request.cwd, ["rev-parse", "--verify", `${ref}^{commit}`]);
+      if (commit !== early.commit) {
+        const changed = (yield* git(request.cwd, [
+          "diff-tree",
+          "-r",
+          "--name-only",
+          early.commit,
+          commit,
+        ])).split("\n");
+        // Attributes also decide how files that did not change are written.
+        if (
+          changed.length > MAX_CHANGED_FILES ||
+          changed.some((file) => /(?:^|\/)\.gitattributes"?$/.test(file))
+        ) {
+          return false;
+        }
       }
-      yield* stop;
-      yield* fileSystem.makeDirectory(path.dirname(request.worktreePath), { recursive: true });
-      yield* git(request.cwd, ["worktree", "move", "--", folder, request.worktreePath]).pipe(
-        Effect.tap(() => Effect.sync(() => (folder = request.worktreePath))),
+      yield* Deferred.await(early.checkedOut);
+      if (early.fiber) yield* Fiber.interrupt(early.fiber);
+      if (yield* fileSystem.exists(worktreePath)) return false;
+      yield* fileSystem.makeDirectory(path.dirname(worktreePath), { recursive: true });
+      yield* git(request.cwd, ["worktree", "move", "--", folder, worktreePath]).pipe(
+        Effect.andThen(
+          // Git moves into a folder that appeared meanwhile, which is not ours to delete.
+          fileSystem.exists(path.join(worktreePath, path.basename(early.path))),
+        ),
+        Effect.tap((nested) =>
+          Effect.sync(() => {
+            folder = nested ? path.join(worktreePath, path.basename(early.path)) : worktreePath;
+          }),
+        ),
         Effect.uninterruptible,
       );
+      if (folder !== worktreePath) return false;
       if (request.lockReason) {
         yield* git(request.cwd, [
           "worktree",
@@ -169,22 +224,14 @@ export const makeEarlyWorktrees = Effect.fn("EarlyWorktrees.make")(function* (in
           "--reason",
           request.lockReason,
           "--",
-          request.worktreePath,
+          worktreePath,
         ]);
       }
       // `git checkout` would examine every file; these two touch only what changed.
-      if (from !== to) yield* git(request.worktreePath, ["read-tree", "-m", "-u", from, to]);
-      yield* git(request.worktreePath, ["symbolic-ref", "HEAD", ref]);
-      yield* git(request.worktreePath, [
-        "hook",
-        "run",
-        "--ignore-missing",
-        "post-checkout",
-        "--",
-        NULL_OID,
-        to,
-        "1",
-      ]);
+      if (commit !== early.commit) {
+        yield* git(worktreePath, ["read-tree", "-m", "-u", early.commit, commit], null);
+      }
+      yield* git(worktreePath, ["symbolic-ref", "HEAD", ref]);
       return true;
     }).pipe(
       Effect.catch((cause) =>
@@ -194,12 +241,23 @@ export const makeEarlyWorktrees = Effect.fn("EarlyWorktrees.make")(function* (in
       ),
       Effect.onExit((exit) => {
         if (Exit.isSuccess(exit) && exit.value) return Effect.void;
-        const cleanup = stop.pipe(Effect.andThen(discard(request.cwd, folder)));
+        const cleanup = Effect.uninterruptible(
+          Effect.andThen(early.fiber ? Fiber.interrupt(early.fiber) : Effect.void, discard(folder)),
+        );
         // Still in its own folder, it is not in the way of the worktree created instead.
-        return folder === early.path ? Effect.forkIn(cleanup, scope) : cleanup;
+        return folder === worktreePath ? cleanup : Effect.forkIn(cleanup, scope);
       }),
     );
+    // As with `git worktree add`, a failing hook is an error that keeps the worktree.
+    if (taken) {
+      yield* git(
+        worktreePath,
+        ["hook", "run", "--ignore-missing", "post-checkout", "--", NULL_OID, commit, "1"],
+        null,
+      );
+    }
+    return taken;
   });
 
-  return { prepare, take };
+  return { prepare, take, clear, discardAbandoned };
 });

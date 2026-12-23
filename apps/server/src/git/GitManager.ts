@@ -1160,6 +1160,10 @@ export const make = Effect.gen(function* () {
     Stream.runForEach(() => gitCore.clearWorktreeCheckoutCache),
     Effect.forkScoped,
   );
+  yield* readWorktreeCreationSettings.pipe(
+    Effect.flatMap(gitCore.discardAbandonedWorktrees),
+    Effect.forkScoped,
+  );
   const createWorktree: GitManager["Service"]["createWorktree"] = Effect.fn(
     "GitManager.createWorktree",
   )(function* (input, options) {

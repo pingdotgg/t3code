@@ -469,9 +469,9 @@ export function createVcsEnvironmentAtoms<R, E>(
       tag: WS_METHODS.vcsPrepareWorktree,
       // Runs on every edit, and the server keeps the worktree for five minutes.
       execute: Effect.fnUntraced(function* (input: VcsPrepareWorktreeInput, _, environmentId) {
-        const key = `${environmentId}\0${input.cwd}`;
+        const key = [environmentId, input.cwd, input.refName, input.startFromOrigin].join("\0");
         const now = yield* Clock.currentTimeMillis;
-        if (now - (preparedWorktreeAt.get(key) ?? 0) < 60_000) return;
+        if (now - (preparedWorktreeAt.get(key) ?? 0) < 15_000) return;
         preparedWorktreeAt.set(key, now);
         yield* requestGuarded(WS_METHODS.vcsPrepareWorktree, input);
       }),

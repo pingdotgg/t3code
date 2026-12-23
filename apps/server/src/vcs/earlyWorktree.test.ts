@@ -48,8 +48,7 @@ const setup = Effect.gen(function* () {
   const driver = yield* makeGitVcsDriverCore();
   const worktrees = NodePath.join(root, "worktrees");
   const folders = () => {
-    const parent = NodePath.join(worktrees, "repo");
-    return NodeFS.existsSync(parent) ? NodeFS.readdirSync(parent) : [];
+    return NodeFS.readdirSync(worktrees);
   };
   const prepare = driver.prepareWorktree(
     { cwd: repo, refName: "main" },
@@ -62,7 +61,7 @@ const setup = Effect.gen(function* () {
         { worktreesDirectory: worktrees },
       )
       .pipe(Effect.map(({ worktree }) => worktree.path));
-  return { root, repo, commit, folders, prepare, create };
+  return { root, repo, worktrees, driver, commit, folders, prepare, create };
 });
 
 it.layer(layerTest)("early worktree", (it) => {
@@ -74,7 +73,7 @@ it.layer(layerTest)("early worktree", (it) => {
       commit("two\n");
       const created = yield* create(null);
 
-      assert.deepStrictEqual(folders(), [NodePath.basename(created)]);
+      assert.deepStrictEqual(folders(), ["repo"]);
       assert.equal(NodeFS.readFileSync(NodePath.join(created, "a.txt"), "utf8"), "two\n");
       assert.equal(git(created, "status", "--porcelain"), "");
       assert.equal(git(created, "branch", "--show-current"), "topic");
@@ -98,6 +97,38 @@ it.layer(layerTest)("early worktree", (it) => {
       yield* prepare;
       yield* Effect.flip(create(taken));
       assert.deepStrictEqual(NodeFS.readdirSync(taken), ["mine.txt"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("is not used when the new base writes unchanged files differently", () =>
+    Effect.gen(function* () {
+      const { repo, commit, prepare, create } = yield* setup;
+      yield* prepare;
+      NodeFS.writeFileSync(NodePath.join(repo, ".gitattributes"), "same.txt text eol=crlf\n");
+      commit("two\n");
+      const created = yield* create(null);
+      assert.equal(NodeFS.readFileSync(NodePath.join(created, "same.txt"), "utf8"), "same\r\n");
+      assert.equal(git(created, "status", "--porcelain"), "");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("is deleted at startup when the server that made it is gone", () =>
+    Effect.gen(function* () {
+      const { repo, folders, worktrees, driver } = yield* setup;
+      const stopped = NodeChildProcess.spawnSync(process.execPath, ["-e", ""]).pid;
+      for (const pid of [stopped, process.pid, process.ppid]) {
+        git(
+          repo,
+          "worktree",
+          "add",
+          "-q",
+          "--detach",
+          NodePath.join(worktrees, `.t3-early-${pid}-x`),
+        );
+      }
+      yield* driver.discardAbandonedWorktrees({ worktreesDirectory: worktrees });
+      assert.deepStrictEqual(folders(), [`.t3-early-${process.ppid}-x`]);
+      assert.notInclude(git(repo, "worktree", "list"), `early-${stopped}-`);
     }).pipe(Effect.scoped),
   );
 
