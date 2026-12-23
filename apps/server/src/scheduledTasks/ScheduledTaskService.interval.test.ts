@@ -176,6 +176,50 @@ it.effect.each([
   }).pipe(Effect.provideService(ServerActivation, Effect.never)),
 );
 
+it.effect.each([
+  {
+    move: "west after the slot was stored",
+    zones: ["Asia/Shanghai", "Asia/Bangkok"],
+    times: ["2026-12-13T23:30:06.000Z", "2026-12-14T00:30:06.000Z"],
+  },
+  {
+    move: "east before the slot",
+    zones: ["Asia/Bangkok", "Asia/Shanghai"],
+    times: ["2026-12-13T23:30:06.000Z"],
+  },
+] as const)("runs a weekly fixed-time task once when the zone moves $move", ({ zones, times }) =>
+  Effect.gen(function* () {
+    vi.stubEnv("TZ", zones[0]);
+    yield* TestClock.setTime(Date.parse("2026-12-13T23:00:00.000Z"));
+    const launches = yield* Ref.make(0);
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* service.upsert(
+        yield* decodeInput({
+          ...input,
+          schedule: { type: "fixed_time", timeOfDay: "07:30", weekdays: [1] },
+        }),
+      );
+      vi.stubEnv("TZ", zones[1]);
+      for (const time of times) yield* TestClock.setTime(Date.parse(time));
+      expect(yield* Ref.get(launches)).toBe(1);
+    }).pipe(
+      Effect.provide(
+        makeScheduledTaskServiceLayer({
+          decorateLaunch: (real) => ({
+            ...real,
+            isNonGitProject: () => Effect.succeed(false),
+            launch: (launch) =>
+              Ref.update(launches, (count) => count + 1).pipe(
+                Effect.as(makeStubLaunchResult(ThreadId.make("thread-zone-move"), launch)),
+              ),
+          }),
+        }),
+      ),
+    );
+  }),
+);
+
 // Each launch takes two minutes, so a manual run can start before the run time and end after it.
 const slowLaunchLayer = makeScheduledTaskServiceLayer({
   decorateLaunch: (real) => ({
