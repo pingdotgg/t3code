@@ -22,7 +22,8 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { mcpStartupChoice } from "@t3tools/client-runtime/tools-settings";
-import type { EnvironmentId, McpServerConfig } from "@t3tools/contracts";
+import type { McpServerConfig } from "@t3tools/contracts/agentTools";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { Keyboard, View, type ScrollViewInstance } from "react-native";

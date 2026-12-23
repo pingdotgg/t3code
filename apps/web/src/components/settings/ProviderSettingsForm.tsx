@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { isSecretReference, type EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import {
   commandArgumentsEqual,
   configuredCommandArgs,
