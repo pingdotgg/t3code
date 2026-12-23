@@ -128,7 +128,7 @@ export function LabsScreen() {
           title={m(msg`Beta: ${{ feature: m(msg("Fast worktree checkout")) }}`)}
           footer={m(
             msg(
-              "Start new worktrees faster by reusing a checkout kept ready in the T3 home folder. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
+              "Prepares a new thread’s worktree while you type, so it’s ready when you send. If you don’t send, it’s deleted after five minutes. On a Mac, also keeps a cached checkout, which is deleted when you turn this off.",
             ),
           )}
         >

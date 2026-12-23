@@ -3,6 +3,7 @@ import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -13,6 +14,8 @@ const FOLDER_PREFIX = ".t3-early-";
 const UNUSED_MS = 5 * 60 * 1000;
 // Only a crash leaves a folder this old behind.
 const ABANDONED_MS = 60 * 60 * 1000;
+// Updating more files than this takes longer than checking out a new worktree.
+const MAX_CHANGED_FILES = 5_000;
 const NULL_OID = "0".repeat(40);
 
 interface EarlyWorktree {
@@ -148,6 +151,11 @@ export const makeEarlyWorktrees = Effect.fn("EarlyWorktrees.make")(function* (in
     const ref = `refs/heads/${request.branch}`;
     return yield* Effect.gen(function* () {
       const from = yield* Deferred.await(early.commit);
+      const to = yield* git(request.cwd, ["rev-parse", "--verify", `${ref}^{commit}`]);
+      if (from !== to) {
+        const changed = yield* git(request.cwd, ["diff-tree", "-r", "--name-only", from, to]);
+        if (changed.split("\n").length > MAX_CHANGED_FILES) return false;
+      }
       yield* stop;
       yield* fileSystem.makeDirectory(path.dirname(request.worktreePath), { recursive: true });
       yield* git(request.cwd, ["worktree", "move", "--", folder, request.worktreePath]).pipe(
@@ -164,7 +172,6 @@ export const makeEarlyWorktrees = Effect.fn("EarlyWorktrees.make")(function* (in
           request.worktreePath,
         ]);
       }
-      const to = yield* git(request.cwd, ["rev-parse", "--verify", `${ref}^{commit}`]);
       // `git checkout` would examine every file; these two touch only what changed.
       if (from !== to) yield* git(request.worktreePath, ["read-tree", "-m", "-u", from, to]);
       yield* git(request.worktreePath, ["symbolic-ref", "HEAD", ref]);
@@ -180,14 +187,17 @@ export const makeEarlyWorktrees = Effect.fn("EarlyWorktrees.make")(function* (in
       ]);
       return true;
     }).pipe(
-      Effect.onError(() =>
-        stop.pipe(Effect.andThen(Effect.suspend(() => discard(request.cwd, folder)))),
-      ),
       Effect.catch((cause) =>
         Effect.logInfo("could not use the early worktree; creating it now", { cause }).pipe(
           Effect.as(false),
         ),
       ),
+      Effect.onExit((exit) => {
+        if (Exit.isSuccess(exit) && exit.value) return Effect.void;
+        const cleanup = stop.pipe(Effect.andThen(discard(request.cwd, folder)));
+        // Still in its own folder, it is not in the way of the worktree created instead.
+        return folder === early.path ? Effect.forkIn(cleanup, scope) : cleanup;
+      }),
     );
   });
 
