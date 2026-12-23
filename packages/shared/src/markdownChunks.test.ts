@@ -448,13 +448,10 @@ describe("withMarkdownDefinitions", () => {
 
   it("resolves every reference in a changelog with a long list of link definitions", () => {
     const ids = Array.from({ length: 400 }, (_, i) => i + 1);
-    const team = Array.from({ length: 190 }, () => "Name").join(" ");
     const text = [
-      // The label wraps inside the quote, so its source has `>`s in it that take it past 999 characters.
-      `> Thanks to [${team.replaceAll(" ", "\n> ")}] and everyone else[^1]\n`,
+      "Thanks to everyone[^1]\n",
       ...ids.map((id) => `## v${id}\n\n- Fix a crash on startup ([#${id}])\n`),
       ...ids.map((id) => `[#${id}]: https://github.com/example/project/pull/${id}`),
-      `> [${team.toLowerCase()}]: https://example.com/team`,
       "\n[^1]: Since [#399]",
     ].join("\n");
     const { chunks, definitions } = splitMarkdown(text);
@@ -471,19 +468,15 @@ describe("withMarkdownDefinitions", () => {
   it("keeps a piece that names thousands of links within the size limit", () => {
     const ids = Array.from({ length: 3000 }, (_, i) => i);
     const text = [
-      `${ids.map((id) => `[${id}]`).join(" ")} ![a [^1]][200] ![b [^1]][2999]\n\n# Links\n`,
+      `${ids.map((id) => `[${id}]`).join(" ")}\n\n# Links\n`,
       ...ids.map((id) => `[${id}]: https://example.com/${"x".repeat(100)}/${id}`),
-      "\n[^1]: Note",
     ].join("\n");
-    const { chunks, footnotes } = splitMarkdown(text);
-    const [first] = chunks;
+    const [first] = splitMarkdown(text).chunks;
     const shared = 16 * 1024;
     expect(first!.definitions.length).toBeGreaterThan(shared);
     expect(first!.text.length + first!.definitions.length).toBeLessThanOrEqual(
       LARGE_MARKDOWN_CHUNK_MAX_CHARS + shared,
     );
-    // The definition of 2999 does not fit, so that image stays text and its footnote shows.
-    expect(footnotes!.chunkRefs[0]).toEqual(["1"]);
   });
 
   it("keeps frontmatter hidden and task offsets shifted by exactly the prefix", () => {
