@@ -2,10 +2,15 @@ import type { EnvironmentId, PullRequestRef, PullRequestReviewGuide } from "@t3t
 import { T, Var } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
+import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings";
 import { createPullRequestDiffFileContentsLoader } from "~/lib/diffFileContents";
 import { isEditableFocused } from "~/lib/editableFocus";
+import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { isInSideChatPane } from "~/lib/sideChatPane";
+import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { pullRequestEnvironment } from "~/state/pullRequests";
+import { primaryServerKeybindingsAtom } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
@@ -29,6 +34,7 @@ export function GuideTour({
   guide,
   banner,
   active,
+  getShortcutContext,
   commenting,
   onAsk,
   onFinish,
@@ -39,11 +45,13 @@ export function GuideTour({
   guide: PullRequestReviewGuide;
   banner: ReactNode;
   active: boolean;
+  getShortcutContext: () => ShortcutMatchContext;
   commenting: ExcerptCommenting | null;
   onAsk: ((stop: number, question: string) => void) | null;
   onFinish: (() => void) | null;
   onOpenFile: (path: string) => void;
 }) {
+  const view = useOwnerWindow();
   const key = guideProgressKey(guideRunKey(environmentId, reference), guide.headSha);
   const tour = useGuideProgress(key);
   const update = (change: (current: GuideProgress) => Partial<GuideProgress>) =>
@@ -72,7 +80,7 @@ export function GuideTour({
   const scrollRef = useRef<HTMLDivElement>(null);
   const railRef = useRef<HTMLElement>(null);
   const goTo = (next: number) => {
-    const focused = document.activeElement;
+    const focused = view.document.activeElement;
     if (scrollRef.current?.contains(focused) && !railRef.current?.contains(focused)) {
       // Keeps focus off the unmounting stop; it is not navigation, so no workspace ring.
       scrollRef.current.focus({ preventScroll: true, focusVisible: false });
@@ -88,17 +96,21 @@ export function GuideTour({
 
   const stepFromKey = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-    if (isCommandPaletteOpen()) return;
+    if (isCommandPaletteOpen(view)) return;
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-    const key = event.key.toLowerCase();
+    // A configured shortcut on this key keeps it: only the typed letter counts then.
+    const bound =
+      resolveShortcutCommand(event, appAtomRegistry.get(primaryServerKeybindingsAtom), {
+        readContext: getShortcutContext,
+      }) !== null;
+    const key = bound ? event.key.toLowerCase() : surfaceShortcutKey(event);
     if (key !== "j" && key !== "k") return;
     if (isEditableFocused(event.target) || isInSideChatPane(event.target)) return;
-    const floatingLayer =
-      event.target instanceof Element
-        ? event.target.closest(
-            '[role="dialog"], [role="alertdialog"], [aria-modal="true"], [role="menu"], [role="combobox"], [data-slot$="popup"]',
-          )
-        : null;
+    const floatingLayer = isElementOfAnyWindow(event.target)
+      ? event.target.closest(
+          '[role="dialog"], [role="alertdialog"], [aria-modal="true"], [role="menu"], [role="combobox"], [data-slot$="popup"]',
+        )
+      : null;
     if (floatingLayer !== null && !floatingLayer.contains(scrollRef.current)) return;
     event.preventDefault();
     step(key === "j" ? 1 : -1);
@@ -107,9 +119,9 @@ export function GuideTour({
   useEffect(() => {
     if (!active) return;
     const onKeyDown = (event: KeyboardEvent) => stepFromKey(event);
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [active]);
+    view.document.addEventListener("keydown", onKeyDown);
+    return () => view.document.removeEventListener("keydown", onKeyDown);
+  }, [active, view]);
 
   return (
     <div

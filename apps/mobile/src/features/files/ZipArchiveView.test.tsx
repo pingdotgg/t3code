@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import type { ServerConfig } from "@t3tools/contracts";
 
-import type { ZipTreeRow } from "./zipTree";
+import type { ZipTreeRow } from "@t3tools/client-runtime/zip/tree";
 
 const files = vi.hoisted(() => new Map<string, Uint8Array>());
 const navigation = vi.hoisted(() => ({ remove: null as (() => void) | null }));
@@ -17,6 +17,7 @@ vi.mock("../../state/entities", () => ({
   useEnvironmentServerConfig: () => ({ environment: { capabilities: server.capabilities } }),
 }));
 vi.mock("../../state/assets", () => ({
+  useNewSession: () => undefined,
   useRefreshAssetUrl: () => server.refresh,
   useFreshAssetUrl: () => AsyncResult.success({ url: "file:///first.zip", authorizedAt: 0 }),
 }));
@@ -211,7 +212,7 @@ function setup() {
   };
 }
 
-it("opens a ZIP chat attachment as a browsable archive on the attachment file screen", async () => {
+it("opens an oversized ZIP chat attachment after the user confirms", async () => {
   const screen = setup();
   server.capabilities = {
     repositoryIdentity: false,
@@ -219,9 +220,11 @@ it("opens a ZIP chat attachment as a browsable archive on the attachment file sc
     fileAttachments: { maxUploadBytes: 1024 },
   };
   const { fetch } = await import("expo/fetch");
+  const archive = Uint8Array.from(files.get("file:///first.zip")!);
   vi.mocked(fetch, { partial: true }).mockImplementation(async () => ({
     ok: true,
-    body: new Response(Uint8Array.from(files.get("file:///first.zip")!)).body,
+    headers: new Headers({ "content-length": String(archive.byteLength) }),
+    body: new Response(archive).body,
   }));
   await act(async () =>
     screen.root.render(
@@ -233,12 +236,22 @@ it("opens a ZIP chat attachment as a browsable archive on the attachment file sc
             attachmentId: "attachment-1",
             name: "archive.zip",
             mimeType: "application/zip",
-            sizeBytes: "200",
+            sizeBytes: String(51 * 1024 * 1024),
           },
         }}
       />,
     ),
   );
+  await screen.settle(() =>
+    expect(screen.container.textContent).toContain("This file is too large to preview."),
+  );
+  expect(screen.container.textContent).toContain("51.0 MB");
+  expect(vi.mocked(fetch)).not.toHaveBeenCalled();
+  const load = Array.from(screen.container.querySelectorAll("button")).find(
+    (button) => button.textContent === "Load anyway",
+  );
+  expect(load).toBeDefined();
+  await act(async () => load!.click());
   await screen.settle(() =>
     expect(screen.container.querySelector('[aria-label="first.txt"]')).not.toBeNull(),
   );

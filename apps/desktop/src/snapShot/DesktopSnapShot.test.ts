@@ -7,6 +7,7 @@ import {
   type DesktopSnapShotEvent,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -241,6 +242,7 @@ vi.mock("node:child_process", () => ({
     };
     spawnedPollers.push(record);
     const child = {
+      stdin: { on: vi.fn(), end: vi.fn() },
       stderr: {
         on: (_event: "data", listener: (chunk: Buffer) => void) => {
           stderrListeners.push(listener);
@@ -596,10 +598,10 @@ function concurrentCaptureFixture(platform: NodeJS.Platform, animations: boolean
     const capture = await takeSnapshot();
     return { width: bounds.width, height: bounds.height, png: capture.png };
   });
-  macCaptureMock.mockReset().mockImplementation(async (_active: unknown, imagePath: string) => {
+  macCaptureMock.mockReset().mockImplementation(async (active: unknown, imagePath: string) => {
     const capture = await takeSnapshot();
     images.set(imagePath, capture.png);
-    return { source: { name: capture.title }, png: capture.png };
+    return { active, source: { name: capture.title }, png: capture.png };
   });
   linuxCaptureMock.mockReset().mockImplementation(async () => {
     const capture = await takeSnapshot();
@@ -1444,6 +1446,33 @@ it.effect(
   },
 );
 
+it.effect("waits for initialization before serving early shortcut state reads", () =>
+  Effect.gen(function* () {
+    const saved = enabledSettings({
+      snapShotShortcut: {
+        key: "k",
+        metaKey: false,
+        ctrlKey: true,
+        shiftKey: false,
+        altKey: true,
+        modKey: false,
+      },
+    });
+    const settingsGate = yield* Deferred.make<Option.Option<ClientSettings>>();
+    registerShortcutMock.mockReset().mockReturnValue(true);
+    const service = yield* DesktopSnapShot.make.pipe(
+      Effect.provide(layerTest("win32", {}, Option.none(), Deferred.await(settingsGate))),
+    );
+    const initFiber = yield* Effect.forkScoped(service.initialize, { startImmediately: true });
+    const stateFiber = yield* Effect.forkScoped(service.state, { startImmediately: true });
+    yield* Deferred.succeed(settingsGate, Option.some(saved));
+    yield* Fiber.join(initFiber);
+    const state = yield* Fiber.join(stateFiber);
+    assert.deepEqual(state.shortcut, saved.snapShotShortcut);
+    assert.isTrue(state.shortcutRegistered);
+  }),
+);
+
 it.effect("waits to apply settings while permissions are pending", () => {
   accessibilityTrustedMock.mockReturnValue(true);
   mediaAccessStatusMock.mockReturnValueOnce("not-determined").mockReturnValue("granted");
@@ -1491,7 +1520,12 @@ it.effect.each([false])(
     activeWindowMock.mockReset().mockResolvedValue(active);
     macCaptureMock.mockReset();
     if (fails) macCaptureMock.mockRejectedValue(new Error("Capture denied"));
-    else macCaptureMock.mockResolvedValue({ source: { name: "Setup" }, png: Buffer.from("png") });
+    else
+      macCaptureMock.mockResolvedValue({
+        active,
+        source: { name: "Setup" },
+        png: Buffer.from("png"),
+      });
     accessibilityProcessReadMock.mockClear();
     const cleanup = vi.fn();
     return Effect.scoped(

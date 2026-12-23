@@ -6,6 +6,7 @@ import {
   buildReviewSectionItems,
   filterReviewParsedDiffToFolder,
   resolveReviewSelectedSectionId,
+  reviewDefaultSectionFor,
   type ReviewRenderableFile,
   type ReviewSectionItem,
 } from "./reviewModel";
@@ -28,6 +29,17 @@ describe("resolveReviewSelectedSectionId", () => {
   it("shows the default while the picked section loads and returns to the pick once it does", () => {
     expect(resolveReviewSelectedSectionId([changes], "turn:2")).toBe("git:branch-range");
     expect(resolveReviewSelectedSectionId([turn, changes], "turn:2")).toBe("turn:2");
+  });
+
+  it("opens on the kind picked last, falling back to Changes while it is missing", () => {
+    const olderTurn = makeSection("turn:1");
+    const sections = [turn, olderTurn, changes];
+    expect(reviewDefaultSectionFor(sections, "turn:2")).toBe("latest-turn");
+    expect(reviewDefaultSectionFor(sections, "turn:1")).toBeNull();
+    expect(reviewDefaultSectionFor(sections, "git:branch-range")).toBe("branch-range");
+    expect(resolveReviewSelectedSectionId(sections, null, "latest-turn")).toBe("turn:2");
+    expect(resolveReviewSelectedSectionId([changes], null, "latest-turn")).toBe("git:branch-range");
+    expect(resolveReviewSelectedSectionId(sections, "turn:1", "latest-turn")).toBe("turn:1");
   });
 });
 
@@ -316,5 +328,22 @@ describe("applyReviewDiffMetadata", () => {
     expect(result.files[0]?.additions).toBe(4000);
     expect(result.notice).toContain("Counts include all changes");
     expect(applyReviewDiffMetadata(parsed, null)).toEqual(parsed);
+  });
+
+  it("returns the same diff for a refetched preview and a new one when its totals change", () => {
+    const parsed = buildReviewParsedDiff(
+      "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-before\n+after",
+      "refetched",
+    );
+    const apply = (additions: number, truncated = false) =>
+      applyReviewDiffMetadata(parsed, {
+        truncated,
+        source: { diffHash: `hash-${additions}` },
+        files: [{ path: "a.txt", previousPath: null, additions, deletions: 1 }],
+      });
+    const shown = apply(1);
+    expect(apply(1)).toBe(shown);
+    expect(apply(2)).toMatchObject({ additions: 2, files: [{ additions: 2 }] });
+    expect(apply(2, true)).toMatchObject({ notice: expect.stringContaining("size limit") });
   });
 });

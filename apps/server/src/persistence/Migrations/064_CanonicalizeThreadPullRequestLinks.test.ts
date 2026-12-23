@@ -10,7 +10,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as EventStore from "../../orchestration-v2/EventStore.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
-import * as ProjectionReplay from "../../orchestration-v2/testkit/ProjectionReplay.ts";
+import * as ProjectionReplay from "../../../testkit/ProjectionReplay.ts";
 import { listLinkedPullRequestThreads } from "../../pullRequest/linkedThreads.ts";
 import { runMigrations } from "../Migrations.ts";
 
@@ -53,13 +53,18 @@ const thread = (id: string) => ({
   deletedAt: null,
 });
 
-const layer = it.layer(
-  ProjectionReplay.layer.pipe(
-    Layer.provideMerge(
-      Layer.mergeAll(
-        EventStore.layer,
-        ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
-      ).pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" }))),
+const layer = it.layer(NodeSqliteClient.layer({ filename: ":memory:" }));
+// Built after the migrations, as the server does: the event store writes to its tables on start.
+const rebuild = ProjectionReplay.ProjectionReplay.pipe(
+  Effect.flatMap((maintenance) => maintenance.rebuild),
+  Effect.provide(
+    ProjectionReplay.layer.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          EventStore.layer,
+          ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+        ),
+      ),
     ),
   ),
 );
@@ -185,8 +190,7 @@ layer("064_CanonicalizeThreadPullRequestLinks", (it) => {
       `;
       assert.equal(v1?.payload_json, v1Payload);
 
-      const maintenance = yield* ProjectionReplay.ProjectionReplay;
-      assert.isTrue((yield* maintenance.rebuild).valid);
+      assert.isTrue((yield* rebuild).valid);
       for (const [host, repository, id] of [
         ["github.com", "acme/web", "github"],
         ["forge.example:3000", "acme/web", "forgejo"],

@@ -15,6 +15,8 @@ import * as Schema from "effect/Schema";
 export interface CursorSdkCatalogSnapshot {
   readonly user: SDKUser | undefined;
   readonly models: ReadonlyArray<SDKModel>;
+  /** Origin of a backend set with `CURSOR_BACKEND_URL`. Its models can have any name. */
+  readonly endpoint?: string;
 }
 
 export class CursorSdkCatalogError extends Schema.TaggedError<CursorSdkCatalogError>()(
@@ -51,6 +53,8 @@ export class CursorSdkCatalog extends Context.Service<
 >()("@t3tools/provider-cursor/server/CursorSdkCatalog") {}
 
 export interface CursorSdkCatalogProbes {
+  /** See `CursorSdkCatalogSnapshot.endpoint`. */
+  readonly endpoint?: string;
   readonly readUser: (apiKey: string) => Effect.Effect<SDKUser, CursorSdkCatalogError>;
   readonly readModels: (
     apiKey: string,
@@ -104,13 +108,17 @@ const decodeApiError = Schema.decodeUnknownOption(ApiError);
 const decodeApiErrorEnvelope = Schema.decodeUnknownOption(ApiErrorEnvelope);
 const isCatalogError = Schema.is(CursorSdkCatalogError);
 
+const CURSOR_BACKEND_URL = "https://api.cursor.com";
+
 // Catalog discovery uses public HTTP routes so signed-in startup does not initialize the agent runtime.
 const makeLiveProbes = Effect.gen(function* () {
   const client = yield* HttpClient.HttpClient;
   const baseUrl = (yield* Config.String("CURSOR_BACKEND_URL").pipe(
-    Config.withDefault("https://api.cursor.com"),
+    Config.withDefault(CURSOR_BACKEND_URL),
     Effect.orDie,
   )).replace(/\/$/, "");
+  const endpoint =
+    baseUrl === CURSOR_BACKEND_URL ? undefined : (URL.parse(baseUrl)?.origin ?? baseUrl);
   const request = Effect.fn("CursorSdkCatalog.request")(function* (apiKey: string, path: string) {
     const response = yield* client
       .execute(
@@ -136,6 +144,7 @@ const makeLiveProbes = Effect.gen(function* () {
     return response;
   });
   return {
+    ...(endpoint === undefined ? {} : { endpoint }),
     readUser: (apiKey) =>
       request(apiKey, "/v1/me").pipe(
         Effect.flatMap(HttpClientResponse.schemaBodyJson(CatalogUser)),
@@ -180,6 +189,10 @@ export const makeCursorSdkCatalog = Effect.fn("CursorSdkCatalog.make")(function*
           models: Cache.get(modelCache, apiKey),
         },
         { concurrency: "unbounded" },
+      ).pipe(
+        Effect.map((snapshot) =>
+          probes.endpoint === undefined ? snapshot : { ...snapshot, endpoint: probes.endpoint },
+        ),
       );
     }),
   });
