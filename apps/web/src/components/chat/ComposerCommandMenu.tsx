@@ -349,13 +349,17 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
 });
 
 /** Mounts only the rows near the visible part of the surrounding scroll area. */
-function WindowedRows(props: {
+function WindowedRows({
+  listRef,
+  items,
+  activeItemId,
+  renderRow,
+}: {
   listRef: RefObject<LegendListRef | null>;
   items: ComposerCommandItem[];
   activeItemId: string | null;
   renderRow: (item: ComposerCommandItem, index: number) => ReactNode;
 }) {
-  const { renderRow } = props;
   const [scrollElement, setScrollElement] = useState<HTMLElement | null>(null);
   return (
     <div
@@ -364,13 +368,13 @@ function WindowedRows(props: {
       }
     >
       <LegendList<ComposerCommandItem>
-        ref={props.listRef}
+        ref={listRef}
         scrollElement={scrollElement}
-        data={props.items}
+        data={items}
         keyExtractor={(item) => item.id}
         getItemType={(item) => item.type}
         // The editor's aria-activedescendant needs the highlighted row in the DOM.
-        alwaysRender={{ keys: props.activeItemId ? [props.activeItemId] : [] }}
+        alwaysRender={{ keys: activeItemId ? [activeItemId] : [] }}
         extraData={renderRow}
         renderItem={({ item, index }) => renderRow(item, index)}
         estimatedItemSize={30}
