@@ -312,24 +312,32 @@ const makeLazy = Effect.gen(function* () {
       ),
       trimThreadCache: Effect.fn("MobileDatabase.trimThreadCache")((environmentId, maxBytes) =>
         withDatabase("trim-thread-cache", async (database) => {
-          // In batches, oldest first, so a thread open is not queued behind the one statement
-          // that empties a cache saved before the budget existed.
+          // One pass finds the save time of the newest thread past the budget. Rows saved before
+          // it go, so a thread saved within the same millisecond stays.
+          const past = await database.getFirstAsync<{ readonly updated_at: number }>(
+            `SELECT updated_at FROM (
+               SELECT updated_at,
+                 SUM(octet_length(payload)) OVER (ORDER BY updated_at DESC, cache_key) AS total_bytes
+               FROM client_cache WHERE environment_id = ? AND kind = 'thread'
+             ) WHERE total_bytes > ? ORDER BY updated_at DESC LIMIT 1`,
+            environmentId,
+            maxBytes,
+          );
+          const before = past?.updated_at;
+          if (before === undefined) return;
+          // In batches, so a thread open is not queued behind the one statement that empties a
+          // cache saved before the budget existed.
           let deleted = THREAD_TRIM_BATCH_ROWS;
           while (deleted === THREAD_TRIM_BATCH_ROWS) {
             const result = await database.runAsync(
               `DELETE FROM client_cache WHERE environment_id = ? AND kind = 'thread'
                  AND cache_key IN (
-                   SELECT cache_key FROM (
-                     SELECT cache_key, updated_at,
-                       SUM(octet_length(payload)) OVER (
-                         ORDER BY updated_at DESC, cache_key
-                       ) AS total_bytes
-                     FROM client_cache WHERE environment_id = ? AND kind = 'thread'
-                   ) WHERE total_bytes > ? ORDER BY updated_at, cache_key DESC LIMIT ?
+                   SELECT cache_key FROM client_cache
+                   WHERE environment_id = ? AND kind = 'thread' AND updated_at < ? LIMIT ?
                  )`,
               environmentId,
               environmentId,
-              maxBytes,
+              before,
               THREAD_TRIM_BATCH_ROWS,
             );
             deleted = result.changes;

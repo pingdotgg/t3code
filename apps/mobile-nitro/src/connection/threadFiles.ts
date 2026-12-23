@@ -11,74 +11,88 @@ export interface ThreadFilesBackend {
 
 type Folder = 0 | 1;
 
-// `threads` is also where every thread was saved before there was a budget.
-const FOLDER_NAMES = ["threads", "threads-1"] as const;
+const FOLDER_NAMES = ["threads-0", "threads-1"] as const;
+// Where every thread was saved before there was a budget. Never written again.
+const UNBOUNDED_FOLDER_NAME = "threads";
+
+interface Folders {
+  readonly newer: Folder;
+  readonly unbounded: boolean;
+}
 
 /**
- * Saved threads of each environment as files in its cache folder. Two folders take turns, as
- * for images: saves go to the newer one, and once it holds half the budget the older one is
- * emptied and used next. The file `threads-newer` tells the two apart after an app start.
+ * Saved threads as files in two folders that take turns, as for images. Only the older folder
+ * is ever emptied, so a trim cannot take the copy just saved. While the file `threads-newer`
+ * is absent, the folder from before the budget may still hold copies.
  */
 export function createThreadFiles(files: ThreadFilesBackend) {
-  const newer = new Map<EnvironmentId, Promise<Folder>>();
+  const folders = new Map<EnvironmentId, Promise<Folders>>();
 
-  const folderPath = (environmentId: EnvironmentId, folder: Folder) =>
-    `${encodeURIComponent(environmentId)}/${FOLDER_NAMES[folder]}`;
-  const filePath = (environmentId: EnvironmentId, folder: Folder, threadId: string) =>
-    `${folderPath(environmentId, folder)}/${encodeURIComponent(threadId)}.json`;
+  const environmentPath = (environmentId: EnvironmentId) => encodeURIComponent(environmentId);
+  const folderPath = (environmentId: EnvironmentId, name: string) =>
+    `${environmentPath(environmentId)}/${name}`;
+  const filePath = (environmentId: EnvironmentId, name: string, threadId: string) =>
+    `${folderPath(environmentId, name)}/${encodeURIComponent(threadId)}.json`;
   const markerPath = (environmentId: EnvironmentId) =>
-    `${encodeURIComponent(environmentId)}/threads-newer`;
+    `${environmentPath(environmentId)}/threads-newer`;
   const other = (folder: Folder): Folder => (folder === 0 ? 1 : 0);
 
-  const newerFolder = (environmentId: EnvironmentId) => {
-    let folder = newer.get(environmentId);
-    if (folder === undefined) {
-      folder = files.readFile(markerPath(environmentId)).then(
-        (marker): Folder => (marker === "1" ? 1 : 0),
-        (): Folder => 0,
+  const foldersOf = (environmentId: EnvironmentId) => {
+    let current = folders.get(environmentId);
+    if (current === undefined) {
+      current = files.readFile(markerPath(environmentId)).then(
+        (marker): Folders => ({ newer: marker === "1" ? 1 : 0, unbounded: marker === undefined }),
+        (): Folders => ({ newer: 0, unbounded: true }),
       );
-      newer.set(environmentId, folder);
+      folders.set(environmentId, current);
     }
-    return folder;
+    return current;
   };
+  // Newest first: an older folder may hold the thread as it was before.
+  const foldersToRead = ({ newer, unbounded }: Folders) => [
+    FOLDER_NAMES[newer],
+    FOLDER_NAMES[other(newer)],
+    ...(unbounded ? [UNBOUNDED_FOLDER_NAME] : []),
+  ];
 
   return {
-    /** The newer folder's copy wins: the older one may hold the thread as it was before. */
     read: async (environmentId: EnvironmentId, threadId: string) => {
-      const folder = await newerFolder(environmentId);
-      return (
-        (await files.readFile(filePath(environmentId, folder, threadId))) ??
-        (await files.readFile(filePath(environmentId, other(folder), threadId)))
-      );
+      for (const name of foldersToRead(await foldersOf(environmentId))) {
+        const contents = await files.readFile(filePath(environmentId, name, threadId));
+        if (contents !== undefined) return contents;
+      }
+      return undefined;
     },
     write: async (environmentId: EnvironmentId, threadId: string, contents: string) =>
       files.writeCompressedFile(
-        filePath(environmentId, await newerFolder(environmentId), threadId),
+        filePath(environmentId, FOLDER_NAMES[(await foldersOf(environmentId)).newer], threadId),
         contents,
       ),
     remove: async (environmentId: EnvironmentId, threadId: string) => {
-      await Promise.all([
-        files.removeFiles(filePath(environmentId, 0, threadId)),
-        files.removeFiles(filePath(environmentId, 1, threadId)),
-      ]);
+      await Promise.all(
+        foldersToRead(await foldersOf(environmentId)).map((name) =>
+          files.removeFiles(filePath(environmentId, name, threadId)),
+        ),
+      );
     },
     trim: async (environmentId: EnvironmentId) => {
-      const current = newerFolder(environmentId);
-      const folder = await current;
-      const bytes = await files.filesSize(folderPath(environmentId, folder));
-      // An environment cleared meanwhile must not get its folder back.
-      if (bytes <= THREAD_CACHE_MAX_BYTES / 2 || newer.get(environmentId) !== current) return;
-      const next = other(folder);
-      await files.removeFiles(folderPath(environmentId, next));
+      const current = foldersOf(environmentId);
+      const { newer, unbounded } = await current;
+      const size = (name: string) => files.filesSize(folderPath(environmentId, name));
+      const full = (await size(FOLDER_NAMES[newer])) > THREAD_CACHE_MAX_BYTES / 2;
+      // Copies from before the budget stay until the first turn, unless they alone exceed it.
+      const dropUnbounded =
+        unbounded && (full || (await size(UNBOUNDED_FOLDER_NAME)) > THREAD_CACHE_MAX_BYTES);
+      // An environment cleared meanwhile must not get its folders back.
+      if ((!full && !dropUnbounded) || folders.get(environmentId) !== current) return;
+      const next = full ? other(newer) : newer;
+      if (full) await files.removeFiles(folderPath(environmentId, FOLDER_NAMES[next]));
+      if (dropUnbounded) await files.removeFiles(folderPath(environmentId, UNBOUNDED_FOLDER_NAME));
       await files.writeFile(markerPath(environmentId), String(next));
-      newer.set(environmentId, Promise.resolve(next));
-      // Only the folder from before the budget can hold more than all of it.
-      if (bytes > THREAD_CACHE_MAX_BYTES) {
-        await files.removeFiles(folderPath(environmentId, folder));
-      }
+      folders.set(environmentId, Promise.resolve({ newer: next, unbounded: false }));
     },
     clearEnvironment: (environmentId: EnvironmentId) => {
-      newer.delete(environmentId);
+      folders.delete(environmentId);
     },
   };
 }

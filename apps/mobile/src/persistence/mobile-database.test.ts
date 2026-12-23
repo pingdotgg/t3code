@@ -164,6 +164,10 @@ describe("offline pull request cache", () => {
       insert.run(environmentId, "pull-request", "other-kind", "x".repeat(4096), 0);
       insert.run(otherEnvironment, "thread", "other-environment", new Uint8Array(4096), 0);
 
+      yield* database.trimThreadCache(environmentId, 200 * 1024);
+      expect(sqlite.prepare("SELECT COUNT(*) AS rows FROM client_cache").get()).toEqual({
+        rows: 102,
+      });
       yield* database.trimThreadCache(environmentId, 3 * 1024);
 
       expect(
@@ -175,6 +179,7 @@ describe("offline pull request cache", () => {
         `${environmentId}:thread-99`,
         `${environmentId}:thread-98`,
         `${environmentId}:thread-97`,
+        `${environmentId}:thread-96`,
         `${environmentId}:other-kind`,
         `${otherEnvironment}:other-environment`,
       ]);

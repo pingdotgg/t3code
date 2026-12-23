@@ -58,7 +58,7 @@ import { projectFaviconCache } from "../assets/projectFaviconCache";
 import { browserThreadTriageOutboxStore } from "./threadTriageOutboxStore";
 
 const DATABASE_NAME = "t3code:connection-runtime";
-const DATABASE_VERSION = 6;
+const DATABASE_VERSION = 5;
 const CATALOG_STORE_NAME = "catalog";
 const SHELL_STORE_NAME = "shell";
 const THREAD_STORE_NAME = "thread";
@@ -66,6 +66,9 @@ const SERVER_CONFIG_STORE_NAME = "server-config";
 const VCS_REFS_STORE_NAME = "vcs-refs";
 const QUERY_STORE_NAME = "query";
 const QUERY_UPDATED_INDEX_NAME = "environment-updated";
+// Saved threads have their own database: a new version of the one above would lock a build on
+// another update track out of its saved environments.
+const THREAD_DATABASE_NAME = "t3code:thread-cache";
 const THREAD_UPDATED_INDEX_NAME = "environment-updated";
 const QUERY_MAX_ROWS = 256;
 const QUERY_MAX_BYTES = 32 * 1024 * 1024;
@@ -192,7 +195,9 @@ function persistenceError(operation: keyof typeof PERSISTENCE_FAILURE, cause: un
   });
 }
 
-const openDatabase = Effect.fn("web.connectionStorage.openDatabase")(function* () {
+const openDatabase = Effect.fn("web.connectionStorage.openDatabase")(function* (
+  kind: "connection" | "threads",
+) {
   return yield* Effect.callback<IDBDatabase, ConnectionTransientError>((resume) => {
     if (typeof indexedDB === "undefined") {
       resume(
@@ -201,22 +206,25 @@ const openDatabase = Effect.fn("web.connectionStorage.openDatabase")(function* (
       return;
     }
     try {
-      const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
+      const request =
+        kind === "threads"
+          ? indexedDB.open(THREAD_DATABASE_NAME, 1)
+          : indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
       request.addEventListener("upgradeneeded", () => {
+        if (kind === "threads") {
+          request.result
+            .createObjectStore(THREAD_STORE_NAME)
+            .createIndex(THREAD_UPDATED_INDEX_NAME, ["environmentId", "updatedAt", "bytes"]);
+          return;
+        }
         if (!request.result.objectStoreNames.contains(CATALOG_STORE_NAME)) {
           request.result.createObjectStore(CATALOG_STORE_NAME);
         }
         if (!request.result.objectStoreNames.contains(SHELL_STORE_NAME)) {
           request.result.createObjectStore(SHELL_STORE_NAME);
         }
-        const threads = request.result.objectStoreNames.contains(THREAD_STORE_NAME)
-          ? request.transaction?.objectStore(THREAD_STORE_NAME)
-          : request.result.createObjectStore(THREAD_STORE_NAME);
-        if (threads !== undefined && !threads.indexNames.contains(THREAD_UPDATED_INDEX_NAME)) {
-          // Copies saved before the index have no size or save time, and indexing them in
-          // place would read every one of them, so they go.
-          threads.clear();
-          threads.createIndex(THREAD_UPDATED_INDEX_NAME, ["environmentId", "updatedAt", "bytes"]);
+        if (!request.result.objectStoreNames.contains(THREAD_STORE_NAME)) {
+          request.result.createObjectStore(THREAD_STORE_NAME);
         }
         if (!request.result.objectStoreNames.contains(SERVER_CONFIG_STORE_NAME)) {
           request.result.createObjectStore(SERVER_CONFIG_STORE_NAME);
@@ -247,7 +255,9 @@ interface DatabaseHandle {
   readonly invalidate: (database: IDBDatabase) => Effect.Effect<void>;
 }
 
-const makeDatabaseHandle = Effect.fn("web.connectionStorage.makeDatabaseHandle")(function* () {
+const makeDatabaseHandle = Effect.fn("web.connectionStorage.makeDatabaseHandle")(function* (
+  kind: Parameters<typeof openDatabase>[0] = "connection",
+) {
   const lock = yield* Semaphore.make(1);
   let current: IDBDatabase | null = null;
   const forget = (database: IDBDatabase) => {
@@ -259,7 +269,7 @@ const makeDatabaseHandle = Effect.fn("web.connectionStorage.makeDatabaseHandle")
       : lock.withPermits(1)(
           Effect.gen(function* () {
             if (current !== null) return current;
-            const opened = yield* openDatabase();
+            const opened = yield* openDatabase(kind);
             current = opened;
             opened.addEventListener("close", () => forget(opened));
             // Another tab upgrading the schema waits on this connection.
@@ -435,6 +445,23 @@ function removeDatabaseValuesInRangeOnConnection(
       resume(Effect.fail(catalogError("remove", cause)));
     }
   }).pipe(Effect.withSpan("web.connectionStorage.removeDatabaseValuesInRange"));
+}
+
+function clearStoreOnConnection(database: IDBDatabase, storeName: string) {
+  return Effect.callback<void, ConnectionTransientError>((resume) => {
+    try {
+      const transaction = database.transaction(storeName, "readwrite");
+      transaction.addEventListener("abort", () => {
+        resume(catalogFailure("remove", transaction.error, msg("Unknown IndexedDB remove error")));
+      });
+      transaction.addEventListener("complete", () => {
+        resume(Effect.void);
+      });
+      transaction.objectStore(storeName).clear();
+    } catch (cause) {
+      resume(Effect.fail(catalogError("remove", cause)));
+    }
+  }).pipe(Effect.withSpan("web.connectionStorage.clearStore"));
 }
 
 // Mirrors mobile's pull-request cache bounds, per environment.
@@ -877,6 +904,10 @@ export const layer = Layer.effectContext(
       makeDatabaseHandle(),
       (owned) => owned.close,
     );
+    const { handle: threadDatabase } = yield* Effect.acquireRelease(
+      makeDatabaseHandle("threads"),
+      (owned) => owned.close,
+    );
     const catalog = yield* makeCatalogStore(makeCatalogBackend(database));
     const pullRequestRoutingPermissions = makeBrowserPullRequestRoutingPermissions();
     // Remembers each thread row's encoding, so a save only encodes rows that changed.
@@ -892,9 +923,17 @@ export const layer = Layer.effectContext(
         Effect.flatMap((text) => Effect.transposeOption(Option.map(text, packThread))),
       );
     const threadWriteOrder = makeThreadCacheWriteOrder();
+    // Threads were saved without a bound in the connection database, whose store an older
+    // build still writes. Nothing waits for this store, so emptying it holds nothing up.
+    let unboundedThreadsDropped = false;
+    const dropUnboundedThreads = Effect.suspend(() => {
+      if (unboundedThreadsDropped) return Effect.void;
+      unboundedThreadsDropped = true;
+      return withDatabase(database, (opened) => clearStoreOnConnection(opened, THREAD_STORE_NAME));
+    });
     // Only a walk that found the budget exceeded takes the write lock that thread opens wait on.
     const threadTrimSchedule = makeThreadCacheTrimSchedule((environmentId) =>
-      withDatabase(database, (opened) =>
+      withDatabase(threadDatabase, (opened) =>
         trimThreadsOnConnection(opened, environmentId, "readonly").pipe(
           Effect.flatMap((exceeded) =>
             exceeded
@@ -902,7 +941,7 @@ export const layer = Layer.effectContext(
               : Effect.succeed(false),
           ),
         ),
-      ),
+      ).pipe(Effect.andThen(dropUnboundedThreads)),
     );
     const threadRecord = (
       environmentId: EnvironmentId,
@@ -1147,7 +1186,7 @@ export const layer = Layer.effectContext(
       loadThread: Effect.fn("Persistence.EnvironmentCacheStore.loadThread")(
         function (environmentId, threadId) {
           return readDatabaseValue(
-            database,
+            threadDatabase,
             THREAD_STORE_NAME,
             threadCacheKey(environmentId, threadId),
           ).pipe(
@@ -1166,7 +1205,7 @@ export const layer = Layer.effectContext(
                   ),
                 ),
                 removeDatabaseValue(
-                  database,
+                  threadDatabase,
                   THREAD_STORE_NAME,
                   threadCacheKey(environmentId, threadId),
                 ),
@@ -1190,10 +1229,10 @@ export const layer = Layer.effectContext(
               if (!isLatest()) return;
               // An older copy of a thread now too large to keep would paint stale on reopen.
               if (Option.isNone(encoded)) {
-                return yield* removeDatabaseValue(database, THREAD_STORE_NAME, key);
+                return yield* removeDatabaseValue(threadDatabase, THREAD_STORE_NAME, key);
               }
               yield* writeDatabaseValue(
-                database,
+                threadDatabase,
                 THREAD_STORE_NAME,
                 key,
                 yield* threadRecord(environmentId, encoded.value),
@@ -1219,7 +1258,7 @@ export const layer = Layer.effectContext(
           }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
           if (Option.isNone(encoded)) return false;
           const record = yield* threadRecord(environmentId, encoded.value);
-          const wrote = yield* withDatabase(database, (opened) =>
+          const wrote = yield* withDatabase(threadDatabase, (opened) =>
             replaceDatabaseValueOnConnection(
               opened,
               THREAD_STORE_NAME,
@@ -1313,7 +1352,7 @@ export const layer = Layer.effectContext(
         function (environmentId, threadId) {
           threadWriteOrder.removeThread(environmentId, threadId);
           return removeDatabaseValue(
-            database,
+            threadDatabase,
             THREAD_STORE_NAME,
             threadCacheKey(environmentId, threadId),
           ).pipe(Effect.mapError((cause) => persistenceError("remove-thread", cause)));
@@ -1328,7 +1367,7 @@ export const layer = Layer.effectContext(
             Effect.promise(() => projectFaviconCache.clearEnvironment(environmentId)),
             removeDatabaseValue(database, SHELL_STORE_NAME, environmentId),
             removeDatabaseValuesInRange(
-              database,
+              threadDatabase,
               THREAD_STORE_NAME,
               IDBKeyRange.bound(`${environmentId}:`, `${environmentId}:\uffff`),
             ),

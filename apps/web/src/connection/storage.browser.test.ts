@@ -52,9 +52,25 @@ describe("IndexedDB thread cache", () => {
       const projection = makeThreadProjectionFixture();
       // Opens the database, so the rows below can be written beside the store's own.
       yield* cache.clear(environmentId);
+      // A copy saved without a bound, in the store an older build still opens at version 5.
+      const unbounded = (save: boolean) =>
+        new Promise<number>((resolve, reject) => {
+          const open = indexedDB.open("t3code:connection-runtime", 5);
+          open.addEventListener("error", () => reject(open.error));
+          open.addEventListener("success", () => {
+            const store = open.result.transaction("thread", "readwrite").objectStore("thread");
+            if (save) store.put("saved before the budget", `${environmentId}:unbounded`);
+            const count = store.count();
+            count.addEventListener("success", () => {
+              open.result.close();
+              resolve(count.result);
+            });
+          });
+        });
+      expect(yield* Effect.promise(() => unbounded(true))).toBeGreaterThan(0);
       const savedKeys = () =>
         new Promise<ReadonlyArray<IDBValidKey>>((resolve, reject) => {
-          const open = indexedDB.open("t3code:connection-runtime");
+          const open = indexedDB.open("t3code:thread-cache");
           open.addEventListener("error", () => reject(open.error));
           open.addEventListener("success", () => {
             const keys = open.result
@@ -70,7 +86,7 @@ describe("IndexedDB thread cache", () => {
       yield* Effect.promise(
         () =>
           new Promise<void>((resolve, reject) => {
-            const open = indexedDB.open("t3code:connection-runtime");
+            const open = indexedDB.open("t3code:thread-cache");
             open.addEventListener("error", () => reject(open.error));
             open.addEventListener("success", () => {
               const transaction = open.result.transaction("thread", "readwrite");
@@ -100,6 +116,7 @@ describe("IndexedDB thread cache", () => {
           ]),
         ),
       );
+      yield* Effect.promise(() => vi.waitFor(async () => expect(await unbounded(false)).toBe(0)));
       yield* cache.clear(environmentId);
     }).pipe(Effect.provide(ConnectionStorage.layer)),
   );

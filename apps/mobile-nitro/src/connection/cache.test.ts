@@ -184,9 +184,10 @@ describe("createThreadFiles", () => {
       await first.write(environmentId, "a", "a1");
       await first.write(environmentId, "b", "b1");
       await first.trim(environmentId);
-      expect([...files.keys()]).toEqual(["env-a/threads/a.json", "env-a/threads/b.json"]);
+      expect([...files.keys()]).toEqual(["env-a/threads-0/a.json", "env-a/threads-0/b.json"]);
 
-      sizes.set("env-a/threads/a.json", 17 * MIB);
+      // Far past the budget, as sixteen large saves between two trims leave it.
+      sizes.set("env-a/threads-0/a.json", 40 * MIB);
       await first.trim(environmentId);
       await first.write(environmentId, "a", "a2");
 
@@ -204,16 +205,29 @@ describe("createThreadFiles", () => {
     }),
   );
 
-  it.effect("drops a folder saved before the budget that exceeds all of it", () =>
+  it.effect("drops copies from before the budget without the thread just saved", () =>
     Effect.promise(async () => {
       const { files, sizes, threadFiles } = makeFiles();
       files.set("env-a/threads/old.json", "old");
-      sizes.set("env-a/threads/old.json", 900 * MIB);
+      files.set("env-a/threads/new.json", "stale");
+      sizes.set("env-a/threads/old.json", 40 * MIB);
       const store = threadFiles();
-      await store.trim(environmentId);
-      expect(await store.read(environmentId, "old")).toBeUndefined();
+      expect(await store.read(environmentId, "old")).toBe("old");
       await store.write(environmentId, "new", "new");
-      expect([...files.keys()]).toEqual(["env-a/threads-newer", "env-a/threads-1/new.json"]);
+      await store.trim(environmentId);
+
+      const reopened = threadFiles();
+      expect(await reopened.read(environmentId, "old")).toBeUndefined();
+      expect(await reopened.read(environmentId, "new")).toBe("new");
+
+      // Within the budget they stay readable until the newer folder first fills.
+      const small = makeFiles();
+      small.files.set("env-a/threads/old.json", "old");
+      small.sizes.set("env-a/threads/old.json", MIB);
+      const kept = small.threadFiles();
+      await kept.write(environmentId, "new", "new");
+      await kept.trim(environmentId);
+      expect(await small.threadFiles().read(environmentId, "old")).toBe("old");
     }),
   );
 });
