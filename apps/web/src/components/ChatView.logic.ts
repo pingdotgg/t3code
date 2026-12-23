@@ -96,6 +96,7 @@ import {
   type DraftThreadState,
 } from "../composerDraftStore";
 import * as Schema from "effect/Schema";
+import { readAttachmentUpload } from "../lib/attachmentUploadQueue";
 import { threadHasStarted } from "../lib/chatThreadActions";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentThreadDetails } from "../state/threads";
@@ -1646,10 +1647,10 @@ export function withMessageContext(input: {
 function optimisticVoiceSource(attachment: ComposerFileAttachment, environmentId: EnvironmentId) {
   if (voiceMessageDuration(attachment) === null) return {};
   if (attachment.file) return { voiceFile: attachment.file };
-  // A restored draft keeps the composer's reference id, but plays from its upload.
-  if (attachment.uploadEnvironmentId !== environmentId || !attachment.uploadedAttachmentId)
-    return {};
-  return { voiceUpload: { environmentId, attachmentId: attachment.uploadedAttachmentId } };
+  // A restored draft plays from its upload. Its saved id can be expired until the upload is ready.
+  const upload = readAttachmentUpload(attachment.id);
+  if (upload?.status !== "ready" || upload.environmentId !== environmentId) return {};
+  return { voiceUpload: { environmentId, attachmentId: upload.attachmentId } };
 }
 
 /** The attachments the optimistic user row shows before the server echoes the message. */
