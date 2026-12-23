@@ -13,7 +13,10 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { providerSupportsAutoWorktree } from "@t3tools/shared/projectSettings";
+import {
+  providerSupportsAutoWorktree,
+  waitsForAutoWorktree,
+} from "@t3tools/shared/projectSettings";
 
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -169,8 +172,7 @@ export const layerFromProjectStore: Layer.Layer<
           instance === undefined
             ? undefined
             : (yield* instance.snapshot.getSnapshot).supportedRuntimeModes;
-        const autoWorktree =
-          input.thread.autoWorktree === true && input.thread.worktreePath === null;
+        const autoWorktree = waitsForAutoWorktree(input.thread);
         // Only a provider that refuses edits until the move may run an Auto thread in the checkout.
         if (autoWorktree && !providerSupportsAutoWorktree(instance?.driverKind)) {
           return yield* new RuntimePolicyAutoWorktreeUnsupportedError({

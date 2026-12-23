@@ -3142,6 +3142,82 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       }),
   );
 
+  it.effect("a local Auto thread shares its checkout only with providers that hold edits", () =>
+    Effect.gen(function* () {
+      const codex = ProviderDriverKind.make("codex");
+      const cursor = ProviderDriverKind.make("cursor");
+      const cursorInstanceId = ProviderInstanceId.make("cursor");
+      const cwd = yield* checkpointWorkspace("mcp-auto-children");
+      const layerTest = layerIsolatedMcpEnvironment({
+        name: "mcp-auto-children",
+        runtimePolicyOverride: { cwd },
+        adapters: [
+          makeStubAdapter(codexInstanceId, codex),
+          makeStubAdapter(cursorInstanceId, cursor),
+        ],
+        settings: {
+          providerInstances: {
+            [codexInstanceId]: { driver: "codex", enabled: true },
+            [cursorInstanceId]: { driver: "cursor", enabled: true },
+          },
+        },
+        providers: [
+          providerSnapshot({ instanceId: codexInstanceId, driver: codex, model: "gpt-5.4" }),
+          providerSnapshot({ instanceId: cursorInstanceId, driver: cursor, model: "cursor-model" }),
+        ],
+      });
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("auto-parent:create"),
+          threadId: parentThreadId,
+          projectId,
+          title: "Auto parent",
+          modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" },
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          autoWorktree: true,
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("auto-parent:start"),
+          threadId: parentThreadId,
+          messageId: MessageId.make("auto-parent:message"),
+          text: "Create a thread.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+
+        const created = yield* service.createThreads(scope, {
+          threads: [{ target: { driverKind: codex } }],
+        });
+        const child = yield* orchestrator.getThreadProjection(created.threads[0]!.threadId);
+        assert.isTrue(child.thread.autoWorktree);
+
+        const refusedThread = yield* service
+          .createThreads(scope, { threads: [{ target: { driverKind: cursor } }] })
+          .pipe(Effect.flip);
+        assert.include(refusedThread.message, "t3_thread_launch");
+        const refusedTask = yield* service
+          .delegateTask(scope, {
+            task: "Look.",
+            target: { driverKind: cursor },
+            mode: "async",
+          })
+          .pipe(Effect.flip);
+        assert.include(refusedTask.message, 'isolation "worktree"');
+      }).pipe(Effect.provide(layerTest));
+    }),
+  );
+
   it.effect.each([
     { name: "parent instance", parentEnabled: true, model: "gpt-5.4" },
     { name: "alternate instance", parentEnabled: false, model: "gpt-5.5" },

@@ -82,7 +82,12 @@ import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3too
 import { foldSearchText } from "@t3tools/shared/path";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import {
+  autoWorktreeUnsupportedMessage,
+  providerSupportsAutoWorktree,
+  resolveProjectSettings,
+  waitsForAutoWorktree,
+} from "@t3tools/shared/projectSettings";
 import { resolveModelFavoriteSlug } from "@t3tools/shared/serverSettings";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
@@ -206,6 +211,7 @@ function promptTitle(prompt: string): string {
 }
 
 interface ResolvedTarget {
+  readonly driver: ProviderDriverKind;
   readonly modelSelection: ModelSelection;
   readonly supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined;
 }
@@ -2144,8 +2150,19 @@ const make = Effect.gen(function* () {
     return {
       modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
       supportedRuntimeModes: provider.supportedRuntimeModes,
+      driver: provider.driver,
     };
   });
+
+  /** A child in a local Auto thread's checkout needs a provider that holds back its edits too. */
+  const refuseUngatedChild = (
+    parent: Pick<OrchestrationV2ThreadProjection, "thread">,
+    target: ResolvedTarget,
+    advice: string,
+  ) =>
+    waitsForAutoWorktree(parent.thread) && !providerSupportsAutoWorktree(target.driver)
+      ? failure("invalid_request", autoWorktreeUnsupportedMessage(target.driver, advice))
+      : Effect.void;
 
   const requestKey = (clientRequestId: string | undefined): Effect.Effect<string> =>
     clientRequestId === undefined ? random.uuidV4() : Effect.succeed(clientRequestId);
@@ -3403,6 +3420,8 @@ const make = Effect.gen(function* () {
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
       });
+      if (input.isolation !== "worktree" && !isRetryOfAcceptedDelegation)
+        yield* refuseUngatedChild(parent, target, 'Pass isolation "worktree".');
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode,
@@ -3852,6 +3871,12 @@ const make = Effect.gen(function* () {
                 skipProjectEnablementFilter: isRetryOfAcceptedCreation,
                 skipAgentModeRefusal: isRetryOfAcceptedCreation,
               });
+              if (!isRetryOfAcceptedCreation)
+                yield* refuseUngatedChild(
+                  parent,
+                  target,
+                  "Use `t3_thread_launch` with a worktree `workspaceStrategy`.",
+                );
               const runtimeMode = yield* resolveRuntimeMode(
                 parent.thread.runtimeMode,
                 request.runtimeMode,

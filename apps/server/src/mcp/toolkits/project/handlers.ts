@@ -43,6 +43,9 @@ import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import {
   resolveProjectFileBackedSetting,
   resolveProjectSettings,
+  autoWorktreeUnsupportedMessage,
+  providerSupportsAutoWorktree,
+  waitsForAutoWorktree,
   withoutAutoEnvMode,
 } from "@t3tools/shared/projectSettings";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
@@ -564,7 +567,7 @@ const launchesThread = McpToolAccess.startsThreads(
               ),
             );
       // An outside caller that names no workspace follows the new-threads-in-a-worktree
-      // default, as the composer does. Auto, which this launch cannot gate, takes a worktree too.
+      // default, as the composer does. Auto takes a worktree too.
       const requestedStrategy =
         workspaceStrategy === undefined &&
         caller === undefined &&
@@ -644,9 +647,29 @@ const launchesThread = McpToolAccess.startsThreads(
         });
       }
       const launchedFrom = McpInvocationContext.callerThread(scope);
+      // A thread launched into a local Auto thread's checkout waits for a move of its own too.
+      const autoWorktree =
+        caller !== undefined &&
+        waitsForAutoWorktree(caller) &&
+        caller.projectId === projectId &&
+        (strategy === undefined || strategy.type === "root");
+      if (!replaying && autoWorktree) {
+        const driver = (yield* (yield* ProviderRegistry.ProviderRegistry).getProviders).find(
+          (provider) => provider.instanceId === modelSelection.instanceId,
+        )?.driver;
+        if (!providerSupportsAutoWorktree(driver))
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: autoWorktreeUnsupportedMessage(
+              driver ?? modelSelection.instanceId,
+              "Pass a worktree `workspaceStrategy`. No thread was created.",
+            ),
+          });
+      }
       const result = yield* ThreadMessageIntake.launchThread({
         commandId,
         threadId,
+        ...(autoWorktree ? { autoWorktree: true } : {}),
         projectId,
         ...(reviewPullRequest === undefined ? {} : { reviewPullRequest }),
         title: firstLineTitle(input.title) ?? input.title,

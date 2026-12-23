@@ -479,6 +479,60 @@ it.effect("a launch steps an inherited mode down to the provider's, and refuses 
   ),
 );
 
+it.effect("a launch into a local Auto thread's checkout waits for its own worktree", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const provider = (id: string): ServerProvider => ({
+        instanceId: ProviderInstanceId.make(id),
+        driver: ProviderDriverKind.make(id),
+        enabled: true,
+        installed: true,
+        status: "ready",
+        version: null,
+        auth: { status: "authenticated" },
+        checkedAt: "2026-01-01T00:00:00Z",
+        models: [],
+        slashCommands: [],
+        skills: [],
+      });
+      const launchFrom = Effect.fn(function* (autoWorktree: boolean, instanceId: string) {
+        const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+        const claude = ProviderInstanceId.make("claudeAgent");
+        const { projectId, call } = yield* clientLaunchHarness({
+          runtimeModeCeiling: "full-access",
+          launched,
+          providers: [provider("claudeAgent"), provider("cursor")],
+          callerThread: {
+            ...liveThreadShell(ThreadId.make("thread:auto"), {
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              activeRunId: RunId.make("run:auto"),
+            }),
+            projectId: ProjectId.make("project:client-target"),
+            providerInstanceId: claude,
+            modelSelection: { instanceId: claude, model: "claude-opus" },
+            worktreePath: null,
+            autoWorktree,
+          },
+        });
+        const result = yield* call("t3_thread_launch", {
+          projectId,
+          title: "Fix",
+          message: "Fix the bug",
+          modelSelection: { instanceId: ProviderInstanceId.make(instanceId), model: "model" },
+        });
+        return { result: result.at(-1)?.result, launched };
+      });
+
+      expect((yield* launchFrom(true, "claudeAgent")).launched[0]?.autoWorktree).toBe(true);
+      expect((yield* launchFrom(false, "claudeAgent")).launched[0]?.autoWorktree).toBeUndefined();
+      const ungated = yield* launchFrom(true, "cursor");
+      expect(ungated.result).toMatchObject({ code: "invalid_request" });
+      expect(ungated.launched).toHaveLength(0);
+    }),
+  ),
+);
+
 it.effect("launches a review only with PR access and a recognized URL", () =>
   Effect.scoped(
     Effect.gen(function* () {

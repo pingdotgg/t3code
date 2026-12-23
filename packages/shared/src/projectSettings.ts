@@ -289,6 +289,54 @@ const AUTO_WORKTREE_DRIVERS: ReadonlySet<string> = new Set([
   "pi",
 ]);
 
+/** Auto needs a server that launches it and a provider that holds back edits until the move. */
+export function offersAutoWorktree(
+  capabilities: { readonly autoWorktree?: boolean | undefined } | undefined,
+  driver: string | null | undefined,
+): boolean {
+  return capabilities?.autoWorktree === true && providerSupportsAutoWorktree(driver);
+}
+
+export function offersAutoWorktreeForModel(
+  config:
+    | {
+        readonly environment: {
+          readonly capabilities: { readonly autoWorktree?: boolean | undefined };
+        };
+        readonly providers: ReadonlyArray<{
+          readonly instanceId: string;
+          readonly driver: string;
+        }>;
+      }
+    | null
+    | undefined,
+  model: { readonly instanceId: string } | null | undefined,
+): boolean {
+  return offersAutoWorktree(
+    config?.environment.capabilities,
+    config?.providers.find((provider) => provider.instanceId === model?.instanceId)?.driver,
+  );
+}
+
+/** The workspace choice after `current` where one tap cycles through them. */
+export function nextEnvMode(current: ThreadEnvMode, offersAuto: boolean): ThreadEnvMode {
+  if (current === "local") return "worktree";
+  return current === "worktree" && offersAuto ? "auto" : "local";
+}
+
+/** An Auto thread still in the project checkout: its edits wait for the move to a worktree. */
+export function waitsForAutoWorktree(thread: {
+  readonly autoWorktree?: boolean | undefined;
+  readonly worktreePath: string | null;
+}): boolean {
+  return thread.autoWorktree === true && thread.worktreePath === null;
+}
+
+/** For an agent in such a thread that starts another one in the same checkout. */
+export function autoWorktreeUnsupportedMessage(provider: string, advice: string): string {
+  return `This thread is in Auto workspace mode and still in the project checkout, where ${provider} cannot hold back its edits. ${advice}`;
+}
+
 export function providerSupportsAutoWorktree(driver: string | null | undefined): boolean {
   return driver != null && AUTO_WORKTREE_DRIVERS.has(driver);
 }
