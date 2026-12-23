@@ -230,7 +230,6 @@ export function ProviderAuthenticationSection({
     action: NonNullable<typeof pending> = "other",
   ) {
     if (pendingRef.current) return false;
-    const from = action === "signOut" ? action : auth;
     pendingRef.current = true;
     setPending(action);
     setError(null);
@@ -242,7 +241,7 @@ export function ProviderAuthenticationSection({
         const failure = squashAtomCommandFailure(result);
         setError({
           signedIn,
-          from,
+          from: auth,
           message:
             failure instanceof Error
               ? (thrownErrorMessage(failure, m) ?? failure.message)
@@ -250,7 +249,7 @@ export function ProviderAuthenticationSection({
         });
       }
     } catch {
-      setError({ signedIn, from, message: gt`Provider sign-in failed. Try again.` });
+      setError({ signedIn, from: auth, message: gt`Provider sign-in failed. Try again.` });
     }
     pendingRef.current = false;
     setPending(null);

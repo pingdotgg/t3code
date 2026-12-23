@@ -199,12 +199,9 @@ function ProviderAccount(props: {
     (interaction?.type === "browser" ? interaction.acceptsCallback === true : !interaction);
   const callbackIsCode = interaction?.type === "browser" && interaction.callbackKind === "code";
 
-  const setError = (message: string | null, from: ProviderAuthError["from"] = state) =>
-    setAttemptError(message === null ? null : { message, signedIn, from });
-  const run = async (
-    command: () => Promise<AtomCommandResult<unknown, unknown>>,
-    from?: ProviderAuthError["from"],
-  ) => {
+  const setError = (message: string | null) =>
+    setAttemptError(message === null ? null : { message, signedIn, from: state });
+  const run = async (command: () => Promise<AtomCommandResult<unknown, unknown>>) => {
     if (pending) return false;
     setPending(true);
     setError(null);
@@ -217,7 +214,6 @@ function ProviderAccount(props: {
         failure instanceof Error
           ? (errorDisplayMessage(failure, m) ?? failure.message)
           : m(msg("Could not update provider sign-in.")),
-        from,
       );
     }
     return false;
@@ -284,10 +280,7 @@ function ProviderAccount(props: {
       ],
     );
     if (choice !== 1) return;
-    void run(
-      () => runAtomCommand(appAtomRegistry, serverEnvironment.logoutProviderAuth, target),
-      "signOut",
-    );
+    void run(() => runAtomCommand(appAtomRegistry, serverEnvironment.logoutProviderAuth, target));
   };
 
   return (

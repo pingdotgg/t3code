@@ -183,14 +183,14 @@ function ProviderAccount({
   );
   // Matches ListRowLayout: large text stacks the action below instead of squeezing the status.
   const stacked = useWindowDimensions().fontScale >= 1.5;
-  const [pending, setPending] = useState(false);
-  const [cancelling, setCancelling] = useState(false);
+  const [pending, setPending] = useState<"cancel" | "other" | null>(null);
   const pendingRef = useRef(false);
   const [attemptError, setAttemptError] = useState<ProviderAuthError | null>(null);
+  const [linkError, setLinkError] = useState<{ id: string; action: "copy" | "open" } | null>(null);
   const [draft, setDraft] = useState({ id: "", values: {} as Record<string, string> });
   const state = auth.data;
   // Success can win the race against a cancel.
-  const stopping = cancelling && state?.phase !== "succeeded";
+  const stopping = pending === "cancel" && state?.phase !== "succeeded";
   const interaction = stopping ? null : state?.interaction;
   const draftId = `${state?.flowId ?? ""}:${interaction?.id ?? ""}`;
   const values = draft.id === draftId ? draft.values : {};
@@ -219,21 +219,28 @@ function ProviderAccount({
       : stopping
         ? null
         : state?.authorizationUrl;
-  const disabled = pending || auth.error !== null || isDiscovering;
-  function setError(message: string | null, from: ProviderAuthError["from"] = state) {
-    setAttemptError(message === null ? null : { message, signedIn, from });
+  const disabled = pending !== null || auth.error !== null || isDiscovering;
+  const shownLinkError =
+    linkError?.id === draftId && state?.phase === "waiting" ? linkError.action : null;
+  function setError(message: string | null) {
+    setAttemptError(message === null ? null : { message, signedIn, from: state });
+  }
+  function settleLinkAction(action: "copy" | "open", succeeded: boolean) {
+    setLinkError((current) =>
+      succeeded ? (current?.action === action ? null : current) : { id: draftId, action },
+    );
   }
   async function run(
     command: () => Promise<AtomCommandResult<unknown, unknown>>,
-    from?: ProviderAuthError["from"],
+    action: NonNullable<typeof pending> = "other",
   ) {
     if (pendingRef.current) return false;
     pendingRef.current = true;
-    setPending(true);
+    setPending(action);
     setError(null);
     const result = await command();
     pendingRef.current = false;
-    setPending(false);
+    setPending(null);
     if (result._tag === "Success") return true;
     if (!isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
@@ -241,7 +248,6 @@ function ProviderAccount({
         failure instanceof Error
           ? (errorDisplayMessage(failure, m) ?? failure.message)
           : gt`Could not update provider sign-in.`,
-        from,
       );
     }
     return false;
@@ -344,7 +350,7 @@ function ProviderAccount({
           text: gt`Sign out`,
           style: "destructive",
           onPress: () => {
-            void run(() => logout(target), "signOut");
+            void run(() => logout(target));
           },
         },
       ],
@@ -414,10 +420,10 @@ function ProviderAccount({
       accessibilityLabel={gt`Cancel ${{ provider: name }} sign-in`}
       disabled={disabled}
       onPress={() => {
-        setCancelling(true);
-        void run(() =>
-          cancel({ environmentId, input: { instanceId, flowId: state.flowId! } }),
-        ).finally(() => setCancelling(false));
+        void run(
+          () => cancel({ environmentId, input: { instanceId, flowId: state.flowId! } }),
+          "cancel",
+        );
       }}
     />
   ) : signedIn && !active && accountActions.length > 0 ? (
@@ -488,6 +494,7 @@ function ProviderAccount({
       interaction?.type === "credentials" ||
       showCallback ||
       error ||
+      shownLinkError ||
       auth.error ? (
         <View className="gap-2 px-4 pb-3">
           {interaction?.type === "deviceCode" ? (
@@ -562,6 +569,13 @@ function ProviderAccount({
               {error ?? auth.error}
             </Text>
           ) : null}
+          {shownLinkError ? (
+            <Text accessibilityRole="alert" className="text-danger-foreground">
+              {shownLinkError === "copy"
+                ? gt`Could not copy`
+                : gt`Could not open the sign-in page.`}
+            </Text>
+          ) : null}
         </View>
       ) : null}
       {interaction?.type === "deviceCode" ? (
@@ -571,7 +585,7 @@ function ProviderAccount({
           disabled={disabled}
           onPress={() => {
             void tryCopyTextWithHaptic(interaction.userCode, { target: "sign-in code" }).then(
-              (copied) => setError(copied ? null : gt`Could not copy`),
+              (copied) => settleLinkAction("copy", copied),
             );
           }}
         />
@@ -589,9 +603,8 @@ function ProviderAccount({
                 !(await send({ type: "browser", action: "accept" }))
               )
                 return;
-              if (!(await tryOpenExternalUrl(url, "provider-auth")))
-                setError(gt`Could not open the sign-in page.`);
-            })().catch(() => setError(gt`Could not open the sign-in page.`));
+              settleLinkAction("open", await tryOpenExternalUrl(url, "provider-auth"));
+            })().catch(() => settleLinkAction("open", false));
           }}
         />
       ) : null}
