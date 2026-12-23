@@ -589,14 +589,11 @@ const make = Effect.gen(function* () {
   const answeringAt = Effect.fn("PeerLinks.answeringAt")(function* (urls: ReadonlyArray<string>) {
     const validated = [...new Set(yield* Effect.forEach(urls, peerOrigin))];
     const primary = validated[0]!;
-    // Never fall back to this machine's own loopback when linking a remote address.
-    const origins = isOwnLoopback(new URL(primary).hostname)
-      ? validated
-      : [
-          primary,
-          ...validated.slice(1).filter((origin) => !isOwnLoopback(new URL(origin).hostname)),
-        ];
     // An encrypted address wins over a plain-http one typed first, which may well be offline.
+    // Loopback is not one: anything on this machine may answer there.
+    const origins = sendsInClear(primary)
+      ? validated.filter((origin) => !isOwnLoopback(new URL(origin).hostname))
+      : validated;
     const encrypted = sendsInClear(primary)
       ? origins.filter((origin) => !sendsInClear(origin))
       : [];

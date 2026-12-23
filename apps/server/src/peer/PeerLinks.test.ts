@@ -761,14 +761,14 @@ it.effect(
         expect(yield* linkedSessions(b)).toEqual([]);
         expect(Option.getOrUndefined(yield* a.links.get(box.environmentId))?.urls).toEqual([b.url]);
 
-        // Typed encrypted primary with LAN alternate keeps only the encrypted origin.
+        // Typed encrypted primary drops a LAN alternate and keeps a local tunnel.
         const encryptedPrimary = yield* a.links.link({
           url: b.url,
-          alternateUrls: [lan],
+          alternateUrls: [lan, `http://localhost:${port}`],
           pairingCode: (yield* b.auth.issuePairingCredential()).credential,
           access: "auto",
         });
-        expect(encryptedPrimary.urls).toEqual([b.url]);
+        expect(encryptedPrimary.urls).toEqual([b.url, `http://localhost:${port}`]);
 
         // An encrypted alternate is used even when the LAN address typed first is offline.
         yield* a.links.unlink(box.environmentId);
