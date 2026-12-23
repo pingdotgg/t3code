@@ -39,6 +39,30 @@ const listeningPort = Effect.acquireRelease(
 ).pipe(Effect.map((server) => (server.address() as NodeNet.AddressInfo).port));
 
 describe("host-bound agent commands", () => {
+  // regression: #63983 umask 002 creates ~/.t3 group-writable, which agent-device refuses
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "removes shared write access from the default base directory only",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-home-" });
+        const modeAfterWrite = Effect.fnUntraced(function* (name: string) {
+          const baseDir = path.join(home, name);
+          const stateDir = path.join(baseDir, "userdata");
+          yield* fs.makeDirectory(stateDir, { recursive: true });
+          yield* fs.chmod(baseDir, 0o775);
+          yield* writeAgentDeviceConfig(stateDir, path.join(stateDir, "device", "a", "b.json"), {
+            baseUrl: "http://127.0.0.1:1",
+            token: "token",
+          }).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
+          return (yield* fs.stat(baseDir)).mode & 0o777;
+        });
+        expect(yield* modeAfterWrite(".t3")).toBe(0o755);
+        expect(yield* modeAfterWrite("shared")).toBe(0o775);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     "runs both desktop hops as Node with a stripped environment, preserving arguments and exit code",
     () =>

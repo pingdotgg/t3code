@@ -42,13 +42,20 @@ export class AgentDeviceStartError extends Schema.TaggedError<AgentDeviceStartEr
       "daemon_lock_not_directory",
       "daemon_registration_unproven",
       "daemon_retirement_unconfirmed",
+      "state_dir_exposed",
       "command_failed",
     ]),
+    /** The folder other accounts can write to, for `state_dir_exposed`. */
+    exposedFolder: Schema.optional(Schema.String),
     cause: Schema.Defect(),
   },
 ) {
   override get message(): string {
     const exit = this.exitCode === null ? "" : ` (exit code ${this.exitCode})`;
+    if (this.reason === "state_dir_exposed") {
+      const folder = this.exposedFolder ?? this.stateDir;
+      return `Agent tools failed to start${exit}. Other accounts can write to ${folder}, so AgentDevice refuses to keep its state below it. Run \`chmod go-w "${folder}"\` and try again.`;
+    }
     const detail =
       this.reason === "daemon_lock_not_directory"
         ? "Daemon registration ownership could not be verified: daemon.lock is not a directory."
