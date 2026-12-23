@@ -148,9 +148,7 @@ export function desktopUpdateChannelOf(version: string): "latest" | "nightly" {
 }
 
 export function desktopDownloadPage(channel: "latest" | "nightly"): string {
-  return channel === "nightly"
-    ? "https://t3.codes/download?channel=nightly"
-    : "https://t3.codes/download";
+  return channel === "nightly" ? CLI_RELEASES_PAGE_URL : `${CLI_RELEASES_PAGE_URL}/latest`;
 }
 
 /**

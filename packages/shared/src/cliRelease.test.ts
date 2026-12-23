@@ -9,6 +9,7 @@ import {
   cliReleaseAssetUrl,
   cliReleaseIndexPageUrl,
   cliReleaseTagVersion,
+  desktopDownloadPage,
   isForkOrPrBuildVersion,
   newestCliReleaseVersion,
   parseChecksums,
@@ -57,6 +58,10 @@ describe("cliRelease", () => {
 
   it("points release URLs at mneves75/mncode and accepts marcus-v tags", () => {
     expect(CLI_RELEASES_PAGE_URL).toBe("https://github.com/mneves75/mncode/releases");
+    expect(desktopDownloadPage("latest")).toBe(
+      "https://github.com/mneves75/mncode/releases/latest",
+    );
+    expect(desktopDownloadPage("nightly")).toBe("https://github.com/mneves75/mncode/releases");
     expect(cliReleaseIndexPageUrl(1)).toBe(
       "https://api.github.com/repos/mneves75/mncode/releases?per_page=100&page=1",
     );
