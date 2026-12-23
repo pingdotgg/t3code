@@ -577,7 +577,7 @@ it.effect("counts only new threads when re-importing cached and recovered transc
       recovered,
       { _tag: "Duplicate", source: duplicate },
       fresh,
-      { _tag: "Skipped" },
+      { _tag: "Skipped", reason: "limit" },
     ]);
 
     expect(yield* repeated.run).toEqual({ importedCount: 1, skippedCount: 1 });
