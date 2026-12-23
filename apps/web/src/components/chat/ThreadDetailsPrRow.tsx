@@ -9,7 +9,13 @@ import { preloadPullRequestDetailPanel } from "./rightPanelSurfacePreload";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, ProjectId, PullRequestRef } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ProjectId,
+  PullRequestDetail,
+  PullRequestRef,
+  ThreadPullRequestSnapshot,
+} from "@t3tools/contracts";
 import {
   ArrowUpRightIcon,
   EyeIcon,
@@ -22,6 +28,7 @@ import { AsyncResult } from "effect/reactivity";
 import { useState, type MouseEvent as ReactMouseEvent } from "react";
 
 import type { ComposerThreadTarget } from "~/composerDraftStore";
+import { useIntentTarget } from "~/hooks/useIntentTarget";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { usePullRequestChecksRefresh } from "~/hooks/usePullRequestChecksRefresh";
 import { cn } from "~/lib/utils";
@@ -93,6 +100,7 @@ export function ThreadDetailsPrRow({
   pr,
   number,
   reference: linkedReference,
+  snapshot = null,
   status,
   project,
   label,
@@ -105,6 +113,7 @@ export function ThreadDetailsPrRow({
   pr: ThreadPr;
   number: number;
   reference?: Pick<PullRequestRef, "host" | "repository" | "number"> | null;
+  snapshot?: ThreadPullRequestSnapshot | null;
   status: PrStatusIndicator | null;
   project: EnvironmentProject | null;
   label: string;
@@ -128,20 +137,26 @@ export function ThreadDetailsPrRow({
           ? { projectId: project.id as ProjectId, repository, number }
           : null
       : null;
+  const refreshKey = `${environmentId}:${project?.id}:${reference?.host}:${reference?.repository}:${number}`;
+  const [viewedKey, setViewedKey] = useIntentTarget<string>((key) => key === refreshKey);
+  const [lastRead, setLastRead] = useState<{ key: string; detail: PullRequestDetail } | null>(null);
+  // The link stores what an ended pull request's row shows, so it is read only while looked at.
+  const ended = snapshot !== null && pr !== null && pr.state !== "open";
   const detailAtom =
-    reference === null
+    reference === null || (ended && viewedKey === null)
       ? null
       : pullRequestEnvironment.detail({
           environmentId,
           input: { ...reference, allowStale: false },
         });
   // Select query parts because polling rebuilds unchanged results.
-  const detailData = useEnvironmentQuerySelector(detailAtom, selectEnvironmentQueryData);
+  const readDetail = useEnvironmentQuerySelector(detailAtom, selectEnvironmentQueryData);
+  const detailData = readDetail ?? (ended && lastRead?.key === refreshKey ? lastRead.detail : null);
   const detailQuery = useEnvironmentQueryRefresh(detailAtom);
   const supportsChecks =
     serverConfigs.get(environmentId)?.environment.capabilities.pullRequestChecks === true;
   const checksAtom =
-    supportsChecks && reference !== null && detailData !== null
+    supportsChecks && reference !== null && detailAtom !== null && detailData !== null
       ? pullRequestEnvironment.checks({ environmentId, input: reference })
       : null;
   const checksData = useEnvironmentQuerySelector(checksAtom, selectEnvironmentQueryData);
@@ -154,7 +169,6 @@ export function ThreadDetailsPrRow({
   ).changeRequest;
   const term = changeRequestTermKind(terminology);
   const open = reference !== null && (detail?.state ?? pr?.state) === "open";
-  const refreshKey = `${environmentId}:${project?.id}:${reference?.host}:${reference?.repository}:${number}`;
   useLiveRefresh(
     () => {
       if (!detailQuery.isPending()) detailQuery.refresh();
@@ -549,6 +563,18 @@ export function ThreadDetailsPrRow({
       </SharedTooltipTrigger>
     ) : null;
 
+  const onView = () => {
+    preloadPullRequestDetailPanel();
+    setViewedKey(refreshKey);
+  };
+  const onViewEnd = () => {
+    setViewedKey(null);
+    // Kept so the row does not drop what it just showed.
+    if (ended && detail !== null && detail.state !== "open") {
+      setLastRead({ key: refreshKey, detail });
+    }
+  };
+
   // The title row wraps to two lines; a conventional-commit prefix eats most of one line.
   const openRow = (text: string, part: "row" | "primary", wrap = false) => (
     <SharedTooltipTrigger
@@ -560,8 +586,10 @@ export function ThreadDetailsPrRow({
           size="sm"
           part={wrap ? "title" : part}
           aria-label={openAriaLabel}
-          onPointerEnter={preloadPullRequestDetailPanel}
-          onFocus={preloadPullRequestDetailPanel}
+          onPointerEnter={onView}
+          onPointerLeave={onViewEnd}
+          onFocus={onView}
+          onBlur={onViewEnd}
           onClick={onOpen}
           onAuxClick={onOpen}
         />
@@ -583,12 +611,15 @@ export function ThreadDetailsPrRow({
   );
 
   const showChecks = detail !== null && checksRollup !== null && !conflicting && !detail.isDraft;
+  // Laid out as it will be once read, so reading it on hover moves nothing.
+  const storedChecks = detail === null && ended && !snapshot.isDraft ? snapshot.checksState : null;
 
   return (
     <>
-      {detail !== null && (showChecks || trailingAction !== null || watching) ? (
+      {storedChecks !== null ||
+      (detail !== null && (showChecks || trailingAction !== null || watching)) ? (
         <div className="pb-1.5">
-          {openRow(detail.title, "row", true)}
+          {openRow(title ?? label, "row", true)}
           <div className="flex h-5 min-w-0 items-center gap-0.5 ps-9 pe-2.5 text-xs text-muted-foreground pointer-coarse:h-8">
             <span aria-hidden className="me-1 shrink-0 tabular-nums">
               #{number}
@@ -602,6 +633,19 @@ export function ThreadDetailsPrRow({
                   <ThreadDetailsControl
                     part="checks"
                     tone={checksRollup === "failing" ? "destructive" : "default"}
+                  />
+                }
+              />
+            ) : storedChecks && reference !== null ? (
+              <PullRequestChecksPopover
+                checksState={storedChecks}
+                environmentId={environmentId}
+                reference={reference}
+                variant="count"
+                render={
+                  <ThreadDetailsControl
+                    part="checks"
+                    tone={storedChecks === "failing" ? "destructive" : "default"}
                   />
                 }
               />

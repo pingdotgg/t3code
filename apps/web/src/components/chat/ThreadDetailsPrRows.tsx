@@ -71,6 +71,7 @@ function ThreadDetailsPrLinkRow({
       pr={pr}
       number={link.number}
       reference={link}
+      snapshot={link.snapshot}
       status={prStatusIndicator(pr, linked?.sourceControlProvider, m)}
       project={project}
       label={`#${link.number}${pr?.title ? `: ${pr.title}` : ""}`}
@@ -201,6 +202,7 @@ export function ThreadDetailsThreadPrRows({
       pr={pr}
       number={number}
       reference={currentLink}
+      snapshot={currentLink?.snapshot ?? null}
       status={displayed.status}
       project={rowProject}
       label={`#${number}${pr?.title.trim() ? `: ${pr.title}` : ""}`}
