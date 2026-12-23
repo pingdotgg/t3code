@@ -66,6 +66,19 @@ describe("remote", () => {
     });
   });
 
+  it("uses http for a bare LAN address", () => {
+    expect(
+      resolveRemotePairingTarget({
+        host: "10.0.0.10:3773",
+        pairingCode: "pairing-token",
+      }),
+    ).toEqual({
+      credential: "pairing-token",
+      httpBaseUrl: "http://10.0.0.10:3773/",
+      wsBaseUrl: "ws://10.0.0.10:3773/",
+    });
+  });
+
   it("round-trips pairing urls through app links on every channel scheme", () => {
     const pairingUrl = "https://vps.example.com/pair#token=ABC123";
     const appLink = buildPairingAppLink(pairingUrl);
