@@ -19,8 +19,8 @@ import type {
   IssueLinkedPullRequest,
   IssueState,
   IssueTemplate,
-  PullRequestState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
+import type { PullRequestState } from "@t3tools/contracts/pullRequest";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import type { TrackerIssueSummary } from "@t3tools/source-control-core/server/IssueTracker";
 

@@ -4,17 +4,16 @@
  *
  * @module ProviderUsageAnalytics
  */
+import type { RunId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
-  ModelSelection,
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
   OrchestrationV2ProviderTurn,
   OrchestrationV2RunAttempt,
-  ProviderInteractionMode,
-  RunId,
-  RuntimeMode,
-  TurnTokenUsage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -29,7 +28,7 @@ import { scrubModelId } from "@t3tools/shared/telemetryScrub";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
 import type { ToolCountField } from "./eventProjection.ts";
-import { modelLabel } from "./ProviderDimensions.ts";
+import { modelLabel, providerAuthKind } from "./ProviderDimensions.ts";
 
 // Bump when a field changes meaning, so reports can split old and new rows.
 const REPORT_VERSION = 2;
@@ -445,7 +444,7 @@ export const layer = Layer.effect(
         (candidate) => candidate.instanceId === context.modelSelection.instanceId,
       );
       return defined({
-        providerAuthKind: provider?.auth.type,
+        providerAuthKind: provider && providerAuthKind(provider),
         providerCliVersion: provider?.version ?? undefined,
       });
     });
