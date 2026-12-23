@@ -63,6 +63,7 @@ const row = (fields: Record<string, unknown>) => ({
   isDraft: false,
   mergeable: "UNKNOWN",
   reviewDecision: null,
+  latestOpinionatedReviews: { nodes: [] },
   latestReviews: { nodes: [] },
   createdAt: "2026-07-01T00:00:00Z",
   updatedAt: "2026-07-02T00:00:00Z",
@@ -270,6 +271,13 @@ describe("pull request list decoding", () => {
               { author: user("drive-by"), state: "CHANGES_REQUESTED", isMinimized: true },
             ],
           },
+          {
+            reviewDecision: null,
+            latestReviews: [{ author: user("macroscopeapp"), state: "COMMENTED" }],
+            latestOpinionatedReviews: {
+              nodes: [{ state: "APPROVED", isMinimized: false }],
+            },
+          },
         ]),
       ),
     );
@@ -278,6 +286,7 @@ describe("pull request list decoding", () => {
       "changes-requested",
       "approved",
       null,
+      "approved",
       "approved",
     ]);
   });

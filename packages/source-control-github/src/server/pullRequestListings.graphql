@@ -58,6 +58,11 @@ fragment PullRequestRowPagesBase on PullRequest {
       }
     }
   }
+  latestOpinionatedReviews(first: 20) {
+    nodes {
+      state
+    }
+  }
   reviewRequests(first: 20) {
     nodes {
       requestedReviewer {
@@ -82,6 +87,11 @@ fragment PullRequestRowPagesBase on PullRequest {
 fragment PullRequestRowPages on PullRequest {
   ...PullRequestRowPagesBase
   latestReviews(first: 20) {
+    nodes {
+      isMinimized
+    }
+  }
+  latestOpinionatedReviews(first: 20) {
     nodes {
       isMinimized
     }

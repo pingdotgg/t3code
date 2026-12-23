@@ -158,6 +158,22 @@ export const PullRequestRowPagesLatestReviewsPullRequestReviewConnection = Schem
 })
 export interface PullRequestRowPagesLatestReviewsPullRequestReviewConnection extends Schema.Struct.Type<typeof PullRequestRowPagesLatestReviewsPullRequestReviewConnection.fields> {}
 
+/** A review object for a given pull request. */
+export const PullRequestRowPagesLatestOpinionatedReviewsNodesPullRequestReview = Schema.Struct({
+  /** Identifies the current state of the pull request review. */
+  state: GraphQL.enumLiterals(Shared.PullRequestReviewState.literals),
+  /** Returns whether or not a comment has been minimized. */
+  isMinimized: Schema.Boolean
+})
+export interface PullRequestRowPagesLatestOpinionatedReviewsNodesPullRequestReview extends Schema.Struct.Type<typeof PullRequestRowPagesLatestOpinionatedReviewsNodesPullRequestReview.fields> {}
+
+/** The connection type for PullRequestReview. */
+export const PullRequestRowPagesLatestOpinionatedReviewsPullRequestReviewConnection = Schema.Struct({
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(PullRequestRowPagesLatestOpinionatedReviewsNodesPullRequestReview)))
+})
+export interface PullRequestRowPagesLatestOpinionatedReviewsPullRequestReviewConnection extends Schema.Struct.Type<typeof PullRequestRowPagesLatestOpinionatedReviewsPullRequestReviewConnection.fields> {}
+
 /**
  * `fragment PullRequestRowPages on PullRequest`
  *
@@ -166,6 +182,8 @@ export interface PullRequestRowPagesLatestReviewsPullRequestReviewConnection ext
 export const PullRequestRowPages = Schema.Struct({
   /** A list of latest reviews per user associated with the pull request that are not also pending review. */
   latestReviews: Schema.NullOr(PullRequestRowPagesLatestReviewsPullRequestReviewConnection),
+  /** A list of latest reviews per user associated with the pull request. */
+  latestOpinionatedReviews: Schema.NullOr(PullRequestRowPagesLatestOpinionatedReviewsPullRequestReviewConnection),
   /** A list of review requests associated with the pull request. */
   reviewRequests: Schema.NullOr(ReviewRequestConnection),
   /** A list of labels associated with the object. */
@@ -204,6 +222,20 @@ export const PullRequestRowPagesBaseLatestReviewsPullRequestReviewConnection = S
 })
 export interface PullRequestRowPagesBaseLatestReviewsPullRequestReviewConnection extends Schema.Struct.Type<typeof PullRequestRowPagesBaseLatestReviewsPullRequestReviewConnection.fields> {}
 
+/** A review object for a given pull request. */
+export const PullRequestRowPagesBaseLatestOpinionatedReviewsNodesPullRequestReview = Schema.Struct({
+  /** Identifies the current state of the pull request review. */
+  state: GraphQL.enumLiterals(Shared.PullRequestReviewState.literals)
+})
+export interface PullRequestRowPagesBaseLatestOpinionatedReviewsNodesPullRequestReview extends Schema.Struct.Type<typeof PullRequestRowPagesBaseLatestOpinionatedReviewsNodesPullRequestReview.fields> {}
+
+/** The connection type for PullRequestReview. */
+export const PullRequestRowPagesBaseLatestOpinionatedReviewsPullRequestReviewConnection = Schema.Struct({
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(PullRequestRowPagesBaseLatestOpinionatedReviewsNodesPullRequestReview)))
+})
+export interface PullRequestRowPagesBaseLatestOpinionatedReviewsPullRequestReviewConnection extends Schema.Struct.Type<typeof PullRequestRowPagesBaseLatestOpinionatedReviewsPullRequestReviewConnection.fields> {}
+
 /**
  * `fragment PullRequestRowPagesBase on PullRequest`
  *
@@ -212,6 +244,8 @@ export interface PullRequestRowPagesBaseLatestReviewsPullRequestReviewConnection
 export const PullRequestRowPagesBase = Schema.Struct({
   /** A list of latest reviews per user associated with the pull request that are not also pending review. */
   latestReviews: Schema.NullOr(PullRequestRowPagesBaseLatestReviewsPullRequestReviewConnection),
+  /** A list of latest reviews per user associated with the pull request. */
+  latestOpinionatedReviews: Schema.NullOr(PullRequestRowPagesBaseLatestOpinionatedReviewsPullRequestReviewConnection),
   /** A list of review requests associated with the pull request. */
   reviewRequests: Schema.NullOr(ReviewRequestConnection),
   /** A list of labels associated with the object. */
@@ -361,8 +395,8 @@ export const PullRequestSearch = GraphQL.query("PullRequestSearch", {
       { name: "PullRequestRow", body: ["on PullRequest{...PullRequestRowFields...PullRequestRowPages additions@include(if:$", "stats", ")deletions@include(if:$", "stats", ")}"] },
       { name: "PullRequestRowChecks", body: ["on PullRequest{commits(last:1){nodes{commit{statusCheckRollup{state}}}}}"] },
       { name: "PullRequestRowFields", body: ["on PullRequest{id number title url author{__typename login avatarUrl...on User{name}}headRefName baseRefName state isDraft mergeable reviewDecision createdAt updatedAt mergedAt repository{nameWithOwner}}"] },
-      { name: "PullRequestRowPages", body: ["on PullRequest{...PullRequestRowPagesBase latestReviews(first:20){nodes{isMinimized}}}"] },
-      { name: "PullRequestRowPagesBase", body: ["on PullRequest{latestReviews(first:20){nodes{state author{__typename login}}}reviewRequests(first:20){nodes{requestedReviewer{__typename...on User{login}...on Team{slug}}}}labels(first:20){nodes{name color description}}}"] }
+      { name: "PullRequestRowPages", body: ["on PullRequest{...PullRequestRowPagesBase latestReviews(first:20){nodes{isMinimized}}latestOpinionatedReviews(first:20){nodes{isMinimized}}}"] },
+      { name: "PullRequestRowPagesBase", body: ["on PullRequest{latestReviews(first:20){nodes{state author{__typename login}}}latestOpinionatedReviews(first:20){nodes{state}}reviewRequests(first:20){nodes{requestedReviewer{__typename...on User{login}...on Team{slug}}}}labels(first:20){nodes{name color description}}}"] }
     ]
   },
   variables: {
@@ -421,7 +455,7 @@ export const PullRequestSearchLegacy = GraphQL.query("PullRequestSearchLegacy", 
       { name: "PullRequestRowLegacy", body: ["on PullRequest{...PullRequestRowFields...PullRequestRowPagesBase additions@include(if:$", "stats", ")deletions@include(if:$", "stats", ")}"] },
       { name: "PullRequestRowChecks", body: ["on PullRequest{commits(last:1){nodes{commit{statusCheckRollup{state}}}}}"] },
       { name: "PullRequestRowFields", body: ["on PullRequest{id number title url author{__typename login avatarUrl...on User{name}}headRefName baseRefName state isDraft mergeable reviewDecision createdAt updatedAt mergedAt repository{nameWithOwner}}"] },
-      { name: "PullRequestRowPagesBase", body: ["on PullRequest{latestReviews(first:20){nodes{state author{__typename login}}}reviewRequests(first:20){nodes{requestedReviewer{__typename...on User{login}...on Team{slug}}}}labels(first:20){nodes{name color description}}}"] }
+      { name: "PullRequestRowPagesBase", body: ["on PullRequest{latestReviews(first:20){nodes{state author{__typename login}}}latestOpinionatedReviews(first:20){nodes{state}}reviewRequests(first:20){nodes{requestedReviewer{__typename...on User{login}...on Team{slug}}}}labels(first:20){nodes{name color description}}}"] }
     ]
   },
   variables: {
@@ -481,8 +515,8 @@ export const PullRequestList = GraphQL.query("PullRequestList", {
       { name: "PullRequestRow", body: ["on PullRequest{...PullRequestRowFields...PullRequestRowPages additions@include(if:$", "stats", ")deletions@include(if:$", "stats", ")}"] },
       { name: "PullRequestRowChecks", body: ["on PullRequest{commits(last:1){nodes{commit{statusCheckRollup{state}}}}}"] },
       { name: "PullRequestRowFields", body: ["on PullRequest{id number title url author{__typename login avatarUrl...on User{name}}headRefName baseRefName state isDraft mergeable reviewDecision createdAt updatedAt mergedAt repository{nameWithOwner}}"] },
-      { name: "PullRequestRowPages", body: ["on PullRequest{...PullRequestRowPagesBase latestReviews(first:20){nodes{isMinimized}}}"] },
-      { name: "PullRequestRowPagesBase", body: ["on PullRequest{latestReviews(first:20){nodes{state author{__typename login}}}reviewRequests(first:20){nodes{requestedReviewer{__typename...on User{login}...on Team{slug}}}}labels(first:20){nodes{name color description}}}"] }
+      { name: "PullRequestRowPages", body: ["on PullRequest{...PullRequestRowPagesBase latestReviews(first:20){nodes{isMinimized}}latestOpinionatedReviews(first:20){nodes{isMinimized}}}"] },
+      { name: "PullRequestRowPagesBase", body: ["on PullRequest{latestReviews(first:20){nodes{state author{__typename login}}}latestOpinionatedReviews(first:20){nodes{state}}reviewRequests(first:20){nodes{requestedReviewer{__typename...on User{login}...on Team{slug}}}}labels(first:20){nodes{name color description}}}"] }
     ]
   },
   variables: {
@@ -544,7 +578,7 @@ export const PullRequestListLegacy = GraphQL.query("PullRequestListLegacy", {
       { name: "PullRequestRowLegacy", body: ["on PullRequest{...PullRequestRowFields...PullRequestRowPagesBase additions@include(if:$", "stats", ")deletions@include(if:$", "stats", ")}"] },
       { name: "PullRequestRowChecks", body: ["on PullRequest{commits(last:1){nodes{commit{statusCheckRollup{state}}}}}"] },
       { name: "PullRequestRowFields", body: ["on PullRequest{id number title url author{__typename login avatarUrl...on User{name}}headRefName baseRefName state isDraft mergeable reviewDecision createdAt updatedAt mergedAt repository{nameWithOwner}}"] },
-      { name: "PullRequestRowPagesBase", body: ["on PullRequest{latestReviews(first:20){nodes{state author{__typename login}}}reviewRequests(first:20){nodes{requestedReviewer{__typename...on User{login}...on Team{slug}}}}labels(first:20){nodes{name color description}}}"] }
+      { name: "PullRequestRowPagesBase", body: ["on PullRequest{latestReviews(first:20){nodes{state author{__typename login}}}latestOpinionatedReviews(first:20){nodes{state}}reviewRequests(first:20){nodes{requestedReviewer{__typename...on User{login}...on Team{slug}}}}labels(first:20){nodes{name color description}}}"] }
     ]
   },
   variables: {
@@ -605,8 +639,8 @@ export const PullRequestSearchWithStacks = GraphQL.query("PullRequestSearchWithS
       { name: "PullRequestRow", body: ["on PullRequest{...PullRequestRowFields...PullRequestRowPages additions@include(if:$", "stats", ")deletions@include(if:$", "stats", ")}"] },
       { name: "PullRequestRowDotCom", body: ["on PullRequest{statusCheckRollup{state}stack{number size baseRefName}stackEntry{position}}"] },
       { name: "PullRequestRowFields", body: ["on PullRequest{id number title url author{__typename login avatarUrl...on User{name}}headRefName baseRefName state isDraft mergeable reviewDecision createdAt updatedAt mergedAt repository{nameWithOwner}}"] },
-      { name: "PullRequestRowPages", body: ["on PullRequest{...PullRequestRowPagesBase latestReviews(first:20){nodes{isMinimized}}}"] },
-      { name: "PullRequestRowPagesBase", body: ["on PullRequest{latestReviews(first:20){nodes{state author{__typename login}}}reviewRequests(first:20){nodes{requestedReviewer{__typename...on User{login}...on Team{slug}}}}labels(first:20){nodes{name color description}}}"] }
+      { name: "PullRequestRowPages", body: ["on PullRequest{...PullRequestRowPagesBase latestReviews(first:20){nodes{isMinimized}}latestOpinionatedReviews(first:20){nodes{isMinimized}}}"] },
+      { name: "PullRequestRowPagesBase", body: ["on PullRequest{latestReviews(first:20){nodes{state author{__typename login}}}latestOpinionatedReviews(first:20){nodes{state}}reviewRequests(first:20){nodes{requestedReviewer{__typename...on User{login}...on Team{slug}}}}labels(first:20){nodes{name color description}}}"] }
     ]
   },
   variables: {
@@ -689,8 +723,8 @@ export const PullRequestSearchMoved = GraphQL.query("PullRequestSearchMoved", {
     fragments: [
       { name: "PullRequestRowFields", body: ["on PullRequest{id number title url author{__typename login avatarUrl...on User{name}}headRefName baseRefName state isDraft mergeable reviewDecision createdAt updatedAt mergedAt repository{nameWithOwner}}"] },
       { name: "PullRequestRowDotCom", body: ["on PullRequest{statusCheckRollup{state}stack{number size baseRefName}stackEntry{position}}"] },
-      { name: "PullRequestRowPages", body: ["on PullRequest{...PullRequestRowPagesBase latestReviews(first:20){nodes{isMinimized}}}"] },
-      { name: "PullRequestRowPagesBase", body: ["on PullRequest{latestReviews(first:20){nodes{state author{__typename login}}}reviewRequests(first:20){nodes{requestedReviewer{__typename...on User{login}...on Team{slug}}}}labels(first:20){nodes{name color description}}}"] }
+      { name: "PullRequestRowPages", body: ["on PullRequest{...PullRequestRowPagesBase latestReviews(first:20){nodes{isMinimized}}latestOpinionatedReviews(first:20){nodes{isMinimized}}}"] },
+      { name: "PullRequestRowPagesBase", body: ["on PullRequest{latestReviews(first:20){nodes{state author{__typename login}}}latestOpinionatedReviews(first:20){nodes{state}}reviewRequests(first:20){nodes{requestedReviewer{__typename...on User{login}...on Team{slug}}}}labels(first:20){nodes{name color description}}}"] }
     ]
   },
   variables: {

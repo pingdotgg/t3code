@@ -49,6 +49,20 @@ export const PullRequestSummaryFieldsBaseLatestReviewsPullRequestReviewConnectio
 })
 export interface PullRequestSummaryFieldsBaseLatestReviewsPullRequestReviewConnection extends Schema.Struct.Type<typeof PullRequestSummaryFieldsBaseLatestReviewsPullRequestReviewConnection.fields> {}
 
+/** A review object for a given pull request. */
+export const PullRequestSummaryFieldsBaseLatestOpinionatedReviewsNodesPullRequestReview = Schema.Struct({
+  /** Identifies the current state of the pull request review. */
+  state: GraphQL.enumLiterals(Shared.PullRequestReviewState.literals)
+})
+export interface PullRequestSummaryFieldsBaseLatestOpinionatedReviewsNodesPullRequestReview extends Schema.Struct.Type<typeof PullRequestSummaryFieldsBaseLatestOpinionatedReviewsNodesPullRequestReview.fields> {}
+
+/** The connection type for PullRequestReview. */
+export const PullRequestSummaryFieldsBaseLatestOpinionatedReviewsPullRequestReviewConnection = Schema.Struct({
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(PullRequestSummaryFieldsBaseLatestOpinionatedReviewsNodesPullRequestReview)))
+})
+export interface PullRequestSummaryFieldsBaseLatestOpinionatedReviewsPullRequestReviewConnection extends Schema.Struct.Type<typeof PullRequestSummaryFieldsBaseLatestOpinionatedReviewsPullRequestReviewConnection.fields> {}
+
 /** Represents the rollup for both the check runs and status for a commit. */
 export const PullRequestSummaryFieldsBaseCommitsNodesCommitStatusCheckRollupStatusCheckRollup = Schema.Struct({
   /** The combined status for the commit. */
@@ -120,6 +134,8 @@ export const PullRequestSummaryFieldsBase = Schema.Struct({
   ])),
   /** A list of latest reviews per user associated with the pull request that are not also pending review. */
   latestReviews: Schema.NullOr(PullRequestSummaryFieldsBaseLatestReviewsPullRequestReviewConnection),
+  /** A list of latest reviews per user associated with the pull request. */
+  latestOpinionatedReviews: Schema.NullOr(PullRequestSummaryFieldsBaseLatestOpinionatedReviewsPullRequestReviewConnection),
   /** A list of commits present in this pull request's head branch not present in the base branch. */
   commits: PullRequestSummaryFieldsBaseCommitsPullRequestCommitConnection
 })
@@ -142,6 +158,22 @@ export const PullRequestSummaryFieldsLatestReviewsPullRequestReviewConnection = 
   nodes: Schema.NullOr(Schema.Array(Schema.NullOr(PullRequestSummaryFieldsLatestReviewsNodesPullRequestReview)))
 })
 export interface PullRequestSummaryFieldsLatestReviewsPullRequestReviewConnection extends Schema.Struct.Type<typeof PullRequestSummaryFieldsLatestReviewsPullRequestReviewConnection.fields> {}
+
+/** A review object for a given pull request. */
+export const PullRequestSummaryFieldsLatestOpinionatedReviewsNodesPullRequestReview = Schema.Struct({
+  /** Identifies the current state of the pull request review. */
+  state: GraphQL.enumLiterals(Shared.PullRequestReviewState.literals),
+  /** Returns whether or not a comment has been minimized. */
+  isMinimized: Schema.Boolean
+})
+export interface PullRequestSummaryFieldsLatestOpinionatedReviewsNodesPullRequestReview extends Schema.Struct.Type<typeof PullRequestSummaryFieldsLatestOpinionatedReviewsNodesPullRequestReview.fields> {}
+
+/** The connection type for PullRequestReview. */
+export const PullRequestSummaryFieldsLatestOpinionatedReviewsPullRequestReviewConnection = Schema.Struct({
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(PullRequestSummaryFieldsLatestOpinionatedReviewsNodesPullRequestReview)))
+})
+export interface PullRequestSummaryFieldsLatestOpinionatedReviewsPullRequestReviewConnection extends Schema.Struct.Type<typeof PullRequestSummaryFieldsLatestOpinionatedReviewsPullRequestReviewConnection.fields> {}
 
 /**
  * `fragment PullRequestSummaryFields on PullRequest`
@@ -186,6 +218,8 @@ export const PullRequestSummaryFields = Schema.Struct({
   ])),
   /** A list of latest reviews per user associated with the pull request that are not also pending review. */
   latestReviews: Schema.NullOr(PullRequestSummaryFieldsLatestReviewsPullRequestReviewConnection),
+  /** A list of latest reviews per user associated with the pull request. */
+  latestOpinionatedReviews: Schema.NullOr(PullRequestSummaryFieldsLatestOpinionatedReviewsPullRequestReviewConnection),
   /** A list of commits present in this pull request's head branch not present in the base branch. */
   commits: PullRequestSummaryFieldsBaseCommitsPullRequestCommitConnection
 })
@@ -327,8 +361,8 @@ export const PullRequestSummary = GraphQL.query("PullRequestSummary", {
       { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){...PullRequestSummaryFields}}"] }
     ],
     fragments: [
-      { name: "PullRequestSummaryFields", body: ["on PullRequest{...PullRequestSummaryFieldsBase latestReviews(first:20){nodes{isMinimized}}}"] },
-      { name: "PullRequestSummaryFieldsBase", body: ["on PullRequest{number title url state isDraft mergeable reviewDecision additions deletions changedFiles updatedAt mergedAt closedAt headRefName baseRefName author{__typename login avatarUrl...on User{name}}latestReviews(first:20){nodes{state author{__typename login}}}commits(last:1){nodes{commit{statusCheckRollup{state}}}}}"] }
+      { name: "PullRequestSummaryFields", body: ["on PullRequest{...PullRequestSummaryFieldsBase latestReviews(first:20){nodes{isMinimized}}latestOpinionatedReviews(first:20){nodes{isMinimized}}}"] },
+      { name: "PullRequestSummaryFieldsBase", body: ["on PullRequest{number title url state isDraft mergeable reviewDecision additions deletions changedFiles updatedAt mergedAt closedAt headRefName baseRefName author{__typename login avatarUrl...on User{name}}latestReviews(first:20){nodes{state author{__typename login}}}latestOpinionatedReviews(first:20){nodes{state}}commits(last:1){nodes{commit{statusCheckRollup{state}}}}}"] }
     ]
   },
   variables: {
@@ -365,7 +399,7 @@ export const PullRequestSummaryLegacy = GraphQL.query("PullRequestSummaryLegacy"
       { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){...PullRequestSummaryFieldsBase}}"] }
     ],
     fragments: [
-      { name: "PullRequestSummaryFieldsBase", body: ["on PullRequest{number title url state isDraft mergeable reviewDecision additions deletions changedFiles updatedAt mergedAt closedAt headRefName baseRefName author{__typename login avatarUrl...on User{name}}latestReviews(first:20){nodes{state author{__typename login}}}commits(last:1){nodes{commit{statusCheckRollup{state}}}}}"] }
+      { name: "PullRequestSummaryFieldsBase", body: ["on PullRequest{number title url state isDraft mergeable reviewDecision additions deletions changedFiles updatedAt mergedAt closedAt headRefName baseRefName author{__typename login avatarUrl...on User{name}}latestReviews(first:20){nodes{state author{__typename login}}}latestOpinionatedReviews(first:20){nodes{state}}commits(last:1){nodes{commit{statusCheckRollup{state}}}}}"] }
     ]
   },
   variables: {
@@ -430,8 +464,8 @@ export const PullRequestSummaryWithStacks = GraphQL.query("PullRequestSummaryWit
       { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){...PullRequestSummaryFields stack{number size baseRefName}stackEntry{position}}}"] }
     ],
     fragments: [
-      { name: "PullRequestSummaryFields", body: ["on PullRequest{...PullRequestSummaryFieldsBase latestReviews(first:20){nodes{isMinimized}}}"] },
-      { name: "PullRequestSummaryFieldsBase", body: ["on PullRequest{number title url state isDraft mergeable reviewDecision additions deletions changedFiles updatedAt mergedAt closedAt headRefName baseRefName author{__typename login avatarUrl...on User{name}}latestReviews(first:20){nodes{state author{__typename login}}}commits(last:1){nodes{commit{statusCheckRollup{state}}}}}"] }
+      { name: "PullRequestSummaryFields", body: ["on PullRequest{...PullRequestSummaryFieldsBase latestReviews(first:20){nodes{isMinimized}}latestOpinionatedReviews(first:20){nodes{isMinimized}}}"] },
+      { name: "PullRequestSummaryFieldsBase", body: ["on PullRequest{number title url state isDraft mergeable reviewDecision additions deletions changedFiles updatedAt mergedAt closedAt headRefName baseRefName author{__typename login avatarUrl...on User{name}}latestReviews(first:20){nodes{state author{__typename login}}}latestOpinionatedReviews(first:20){nodes{state}}commits(last:1){nodes{commit{statusCheckRollup{state}}}}}"] }
     ]
   },
   variables: {

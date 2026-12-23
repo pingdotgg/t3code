@@ -603,6 +603,16 @@ export function toPullRequestActionSummary(
 }
 
 /**
+ * A reviewer's later comment replaces their verdict in `latestReviews`, while
+ * `latestOpinionatedReviews` leaves out some approvals, so a verdict in either counts.
+ */
+function verdictReviewsOf(
+  pr: Pick<PullRequestSummaryFieldsBase, "latestReviews" | "latestOpinionatedReviews">,
+): ReadonlyArray<LatestReviewFields> {
+  return [...nodesOf(pr.latestReviews), ...nodesOf(pr.latestOpinionatedReviews)];
+}
+
+/**
  * Prefer GitHub's reviewDecision; only use latest reviews when it is absent (e.g. bot approvals).
  * A review a maintainer hid casts no verdict.
  */
@@ -1007,7 +1017,7 @@ function toRow(
       nodeId: node.id,
       ...toListItem({
         ...node,
-        latestReviews: nodesOf(node.latestReviews),
+        latestReviews: verdictReviewsOf(node),
         reviewRequests,
         labels: nodesOf(node.labels),
         statusCheckRollup: Exit.isSuccess(dotCom)
@@ -1113,7 +1123,7 @@ export function toPullRequestSummary(
     additions: pr.additions,
     deletions: pr.deletions,
     changedFiles: pr.changedFiles,
-    reviewDecision: toReviewDecisionWithReviews(pr.reviewDecision, nodesOf(pr.latestReviews)),
+    reviewDecision: toReviewDecisionWithReviews(pr.reviewDecision, verdictReviewsOf(pr)),
     checksState: rollupChecksState(commitRollupStates(pr.commits)),
     mergeability: toMergeability(pr.mergeable),
     ...(pr.stack === undefined ? {} : { stack: toStackMembership(pr) ?? null }),

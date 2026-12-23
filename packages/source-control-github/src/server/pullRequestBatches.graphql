@@ -32,6 +32,11 @@ fragment PullRequestSummaryFieldsBase on PullRequest {
       }
     }
   }
+  latestOpinionatedReviews(first: 20) {
+    nodes {
+      state
+    }
+  }
   commits(last: 1) {
     nodes {
       commit {
@@ -46,6 +51,11 @@ fragment PullRequestSummaryFieldsBase on PullRequest {
 fragment PullRequestSummaryFields on PullRequest {
   ...PullRequestSummaryFieldsBase
   latestReviews(first: 20) {
+    nodes {
+      isMinimized
+    }
+  }
+  latestOpinionatedReviews(first: 20) {
     nodes {
       isMinimized
     }
