@@ -398,6 +398,7 @@ interface LiveSessionEntry {
   readonly readyCompactions: Ref.Ref<ReadonlySet<string>>;
   readonly requestEventPermit: Semaphore.Semaphore;
   readonly scope: Scope.Closeable;
+  readonly closeSettled: Deferred.Deferred<void>;
   /** Increases with every open, so a late release can tell a replacement took its session id. */
   readonly openGeneration: number;
   readonly requestIdleRelease: Deferred.Deferred<void> | undefined;
@@ -740,8 +741,13 @@ export const layerWithOptions = (
       const openGenerations = yield* Ref.make(0);
       /** Kept until the latest open records its release, so an older release still sees it was replaced. */
       const latestOpenGeneration = new Map<string, number>();
-      /** Completes once the session last live under an id has closed, its process included. */
-      const latestSessionClosed = new Map<string, Deferred.Deferred<void>>();
+      /** Completes once the session last live under an id has closed, its process included, or its close timed out. */
+      const latestCloseSettled = new Map<string, Deferred.Deferred<void>>();
+      const settleClose = (key: string, closeSettled: Deferred.Deferred<void>) =>
+        Effect.suspend(() => {
+          if (latestCloseSettled.get(key) === closeSettled) latestCloseSettled.delete(key);
+          return Deferred.done(closeSettled, Exit.void);
+        });
       const threadAttachment = yield* KeyedLock.make<string>();
       const threadAttachmentKey = (input: {
         readonly providerSessionId: ProviderSessionId;
@@ -1987,6 +1993,7 @@ export const layerWithOptions = (
                     providerSessionId: input.providerSessionId,
                     reason: input.reason,
                   });
+                  yield* settleClose(sessionKey(input.providerSessionId), entry.closeSettled);
                   const records = {
                     entry,
                     reason: input.reason,
@@ -4085,11 +4092,13 @@ export const layerWithOptions = (
 
               // A released session leaves the live map before its process exits, and Codex refuses to
               // resume a conversation until the old process lets go of it.
-              const previousClosed = latestSessionClosed.get(key);
-              if (previousClosed !== undefined) {
-                yield* Deferred.await(previousClosed).pipe(
+              const previousClose = latestCloseSettled.get(key);
+              if (previousClose !== undefined) {
+                yield* Deferred.await(previousClose).pipe(
                   Effect.timeoutOption(RELEASE_SCOPE_CLOSE_TIMEOUT_MS),
                 );
+                // A close that hangs must not make every later open wait again.
+                yield* settleClose(key, previousClose);
               }
 
               const adapter = yield* lookupAdapter(target);
@@ -4114,13 +4123,12 @@ export const layerWithOptions = (
               }
               // Added before the adapter's finalizers so it runs after them: the pump drains shutdown events first.
               const sessionClosed = yield* Deferred.make<void>();
+              const closeSettled = yield* Deferred.make<void>();
               yield* Scope.addFinalizer(
                 sessionScope,
-                Effect.suspend(() => {
-                  if (latestSessionClosed.get(key) === sessionClosed)
-                    latestSessionClosed.delete(key);
-                  return Deferred.done(sessionClosed, Exit.void);
-                }),
+                Deferred.done(sessionClosed, Exit.void).pipe(
+                  Effect.andThen(settleClose(key, closeSettled)),
+                ),
               );
               yield* agentScope.clear(input.threadId);
               const viewedIdlePolicy = adapter.viewedIdlePolicy?.();
@@ -4229,6 +4237,7 @@ export const layerWithOptions = (
                 readyCompactions,
                 requestEventPermit: yield* Semaphore.make(1),
                 scope: sessionScope,
+                closeSettled,
                 openGeneration: yield* Ref.updateAndGet(openGenerations, (last) => last + 1),
                 requestIdleRelease,
                 superseded,
@@ -4244,7 +4253,7 @@ export const layerWithOptions = (
                 const updated = new Map(current);
                 updated.set(key, entry);
                 latestOpenGeneration.set(key, entry.openGeneration);
-                latestSessionClosed.set(key, sessionClosed);
+                latestCloseSettled.set(key, closeSettled);
                 return updated;
               });
               yield* dropReservation;
