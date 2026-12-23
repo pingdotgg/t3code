@@ -1,5 +1,7 @@
 import { defineRule, type ESTree } from "@oxlint/plugins";
 
+import { resolveConst } from "../resolveConst.ts";
+
 const MAX_LENGTH = 200;
 
 const MESSAGE = (length: number) =>
@@ -28,11 +30,7 @@ export default defineRule({
     },
   },
   create(context) {
-    const constants = new Map<string, ESTree.Node | null>();
-    const descriptions: Array<ESTree.JSXAttribute> = [];
-    const sharedDescriptions: Array<ESTree.VariableDeclarator> = [];
-
-    const staticText = (node: Node, seen: ReadonlySet<string> = new Set()): string => {
+    const staticText = (node: Node): string => {
       if (!node) return "";
       switch (node.type) {
         case "Literal":
@@ -41,23 +39,20 @@ export default defineRule({
           return node.quasis
             .map((quasi, index) => {
               const expression = node.expressions[index];
-              return (quasi.value.cooked ?? "") + (expression ? staticText(expression, seen) : "");
+              return (quasi.value.cooked ?? "") + (expression ? staticText(expression) : "");
             })
             .join("");
         case "TaggedTemplateExpression":
-          return isMessageTag(node.tag) ? staticText(node.quasi, seen) : "";
+          return isMessageTag(node.tag) ? staticText(node.quasi) : "";
         case "CallExpression":
-          return isMessageFunction(node.callee) ? staticText(node.arguments[0], seen) : "";
+          return isMessageFunction(node.callee) ? staticText(node.arguments[0]) : "";
         case "ObjectExpression":
           return node.properties
-            .map((property) =>
-              property.type === "Property" ? staticText(property.value, seen) : "",
-            )
+            .map((property) => (property.type === "Property" ? staticText(property.value) : ""))
             .join("");
         case "Identifier": {
-          const value = constants.get(node.name);
-          if (!value || seen.has(node.name)) return "";
-          return staticText(value, new Set([...seen, node.name]));
+          const value = resolveConst(context.sourceCode, node);
+          return value === node ? "" : staticText(value);
         }
         case "JSXText":
           return node.value
@@ -69,20 +64,18 @@ export default defineRule({
             .filter(Boolean)
             .join(" ");
         case "JSXExpressionContainer":
-          return node.expression.type === "JSXEmptyExpression"
-            ? ""
-            : staticText(node.expression, seen);
+          return node.expression.type === "JSXEmptyExpression" ? "" : staticText(node.expression);
         case "JSXElement":
         case "JSXFragment":
-          return node.children.map((child) => staticText(child, seen)).join("");
+          return node.children.map(staticText).join("");
         case "ConditionalExpression":
         case "LogicalExpression": {
           const [left, right] =
             node.type === "ConditionalExpression"
               ? [node.consequent, node.alternate]
               : [node.left, node.right];
-          const leftText = staticText(left, seen);
-          const rightText = staticText(right, seen);
+          const leftText = staticText(left);
+          const rightText = staticText(right);
           return leftText.length >= rightText.length ? leftText : rightText;
         }
         default:
@@ -92,13 +85,14 @@ export default defineRule({
 
     return {
       VariableDeclarator(node) {
-        if (node.id.type !== "Identifier" || !node.init) return;
-        constants.set(node.id.name, constants.has(node.id.name) ? null : node.init);
+        if (node.id.type !== "Identifier" || !node.id.name.endsWith("Description")) return;
         const init = node.init;
         const isMessage =
-          (init.type === "TaggedTemplateExpression" && isMessageTag(init.tag)) ||
-          (init.type === "CallExpression" && isMessageFunction(init.callee));
-        if (isMessage && node.id.name.endsWith("Description")) sharedDescriptions.push(node);
+          (init?.type === "TaggedTemplateExpression" && isMessageTag(init.tag)) ||
+          (init?.type === "CallExpression" && isMessageFunction(init.callee));
+        if (!isMessage) return;
+        const length = normalize(staticText(init)).length;
+        if (length > MAX_LENGTH) context.report({ node, message: SHARED_MESSAGE(length) });
       },
       JSXOpeningElement(node) {
         if (node.name.type !== "JSXIdentifier" || node.name.name !== "SettingsRow") return;
@@ -107,19 +101,8 @@ export default defineRule({
           if (attribute.name.type !== "JSXIdentifier" || attribute.name.name !== "description") {
             continue;
           }
-          descriptions.push(attribute);
-        }
-      },
-      "Program:exit"() {
-        for (const attribute of descriptions) {
           const length = normalize(staticText(attribute.value)).length;
           if (length > MAX_LENGTH) context.report({ node: attribute, message: MESSAGE(length) });
-        }
-        for (const declarator of sharedDescriptions) {
-          const length = normalize(staticText(declarator.init)).length;
-          if (length > MAX_LENGTH) {
-            context.report({ node: declarator, message: SHARED_MESSAGE(length) });
-          }
         }
       },
     };

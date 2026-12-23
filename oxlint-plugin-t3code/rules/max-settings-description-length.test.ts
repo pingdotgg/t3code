@@ -42,16 +42,10 @@ describe("t3code/max-settings-description-length", () => {
   );
 
   rule.valid(
-    "does not guess between constants that share a name",
+    "does not read a prop as the constant it shadows",
     `
-      function A() {
-        const copy = msg("Short");
-        return <SettingsRow title="Theme" description={m(copy)} />;
-      }
-      function B() {
-        const copy = msg("${long}");
-        return <div>{m(copy)}</div>;
-      }
+      const copy = msg("${long}");
+      const Row = ({ copy }) => <SettingsRow title="Theme" description={m(copy)} />;
     `,
   );
 

@@ -1,8 +1,9 @@
 // Adapted from anti-slop's `no-unbounded-retry` (https://github.com/K-Mistele/anti-slop, MIT),
 // itself a port of cevr/effect-oxlint's rule (MIT).
-import { defineRule, type ESTree } from "@oxlint/plugins";
+import { defineRule } from "@oxlint/plugins";
 
 import { effectCallName, laterPipeSteps } from "../effectImports.ts";
+import { resolveConst } from "../resolveConst.ts";
 
 const MESSAGE =
   "This retry never gives up. Bound it with `times`, `Schedule.upTo`, `Schedule.recurs`, or a later `Effect.timeout`.";
@@ -23,28 +24,6 @@ export default defineRule({
   create(context) {
     const { sourceCode } = context;
 
-    /** Follows a same-file `const` binding to its initializer. */
-    const resolveConst = (node: ESTree.Node): ESTree.Node => {
-      if (node.type !== "Identifier") return node;
-      let scope = sourceCode.getScope(node);
-      while (true) {
-        const variable = scope.set.get(node.name);
-        if (variable !== undefined) {
-          const [def] = variable.defs;
-          return variable.defs.length === 1 &&
-            def?.type === "Variable" &&
-            def.parent?.type === "VariableDeclaration" &&
-            def.parent.kind === "const" &&
-            def.node.type === "VariableDeclarator" &&
-            def.node.init !== null
-            ? def.node.init
-            : node;
-        }
-        if (scope.upper === null) return node;
-        scope = scope.upper;
-      }
-    };
-
     return {
       CallExpression(node) {
         if (effectCallName(sourceCode, node, "Effect") !== "retry") return;
@@ -52,7 +31,7 @@ export default defineRule({
         const policy = node.arguments.at(-1);
         if (policy === undefined || policy.type === "SpreadElement") return;
 
-        const resolved = resolveConst(policy);
+        const resolved = resolveConst(sourceCode, policy);
         const schedule =
           resolved.type === "ObjectExpression"
             ? resolved.properties.find(
@@ -64,7 +43,9 @@ export default defineRule({
             : undefined;
         const text =
           sourceCode.getText(resolved) +
-          (schedule?.type === "Property" ? sourceCode.getText(resolveConst(schedule.value)) : "");
+          (schedule?.type === "Property"
+            ? sourceCode.getText(resolveConst(sourceCode, schedule.value))
+            : "");
         if (!RECURS_FOREVER.test(text) || MAY_STOP.test(text)) return;
 
         const timedOut = laterPipeSteps(node).some((step) => {
