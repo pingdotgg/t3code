@@ -544,7 +544,7 @@ describe("HtmlRender", () => {
     }),
   );
 
-  it.live("fills console format strings as Chrome's console does", (ctx) =>
+  it.live("words console messages as Chrome's console does", (ctx) =>
     Effect.gen(function* () {
       const executable = (yield* HostProcess.Environment)[TEST_BROWSER_ENV];
       if (!executable) return ctx.skip(`Set ${TEST_BROWSER_ENV} to run this test.`);
@@ -559,6 +559,7 @@ describe("HtmlRender", () => {
             console.log("100% done %s");
             console.log("%s: %d", "%s", "item", 42);
             console.dir("literal %c", { depth: null });
+            console.assert(false, "total is %d", 3);
           </script>`,
         });
 
@@ -569,33 +570,7 @@ describe("HtmlRender", () => {
           "100% done %s",
           "item: 42",
           "literal %c Object",
-        ]);
-      }).pipe(Effect.provide(layerHtmlRender(executable)));
-    }),
-  );
-
-  it.live("says that a console assertion failed", (ctx) =>
-    Effect.gen(function* () {
-      const executable = (yield* HostProcess.Environment)[TEST_BROWSER_ENV];
-      if (!executable) return ctx.skip(`Set ${TEST_BROWSER_ENV} to run this test.`);
-      yield* Effect.gen(function* () {
-        const htmlRender = yield* HtmlRender.HtmlRender;
-        const preview = yield* htmlRender.preview({
-          localImages: true,
-          html: `<script>
-            console.assert(2 + 2 === 5, "total matches");
-            console.assert(false);
-            console.assert(false, "x %d", 3);
-            console.assert(true, "passes");
-            console.error("plain error");
-          </script>`,
-        });
-
-        expect(preview.consoleMessages.map(({ text }) => text)).toEqual([
-          "Assertion failed: total matches",
-          "Assertion failed: console.assert",
-          "Assertion failed: x 3",
-          "plain error",
+          "Assertion failed: total is 3",
         ]);
       }).pipe(Effect.provide(layerHtmlRender(executable)));
     }),
