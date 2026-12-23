@@ -171,13 +171,19 @@ function resolveProjectGroupingMode(
   );
 }
 
+function repositoryGroupKeyOf(
+  project: Pick<EnvironmentProject, "repositoryIdentity" | "repositoryGroupKey">,
+): string | null {
+  return project.repositoryIdentity
+    ? (project.repositoryGroupKey ?? repositoryGroupingKeyOf(project.repositoryIdentity))
+    : null;
+}
+
 function deriveRepositoryScopedKey(
-  project: Pick<EnvironmentProject, "workspaceRoot" | "repositoryIdentity">,
+  project: Pick<EnvironmentProject, "workspaceRoot" | "repositoryIdentity" | "repositoryGroupKey">,
   groupingMode: SidebarProjectGroupingMode,
 ): string | null {
-  const canonicalKey = project.repositoryIdentity
-    ? repositoryGroupingKeyOf(project.repositoryIdentity)
-    : null;
+  const canonicalKey = repositoryGroupKeyOf(project);
   // A NUL reserves the scratch key namespace outside valid repository identities.
   if (!canonicalKey || canonicalKey.includes("\0")) {
     return null;
@@ -200,7 +206,12 @@ function deriveRepositoryScopedKey(
 function deriveLogicalProjectKey(
   project: Pick<
     EnvironmentProject,
-    "environmentId" | "id" | "workspaceRoot" | "repositoryIdentity" | "isScratch"
+    | "environmentId"
+    | "id"
+    | "workspaceRoot"
+    | "repositoryIdentity"
+    | "repositoryGroupKey"
+    | "isScratch"
   >,
   options?: {
     readonly groupingMode?: SidebarProjectGroupingMode;
@@ -223,7 +234,12 @@ function deriveLogicalProjectKey(
 export function deriveLogicalProjectKeyFromSettings(
   project: Pick<
     EnvironmentProject,
-    "environmentId" | "id" | "workspaceRoot" | "repositoryIdentity" | "isScratch"
+    | "environmentId"
+    | "id"
+    | "workspaceRoot"
+    | "repositoryIdentity"
+    | "repositoryGroupKey"
+    | "isScratch"
   >,
   settings: ProjectGroupingSettings,
   options?: { readonly groupScratchProjects?: boolean },
@@ -256,7 +272,12 @@ export function resolveScratchProjectScopeKey(
   projects: ReadonlyArray<
     Pick<
       EnvironmentProject,
-      "environmentId" | "id" | "workspaceRoot" | "repositoryIdentity" | "isScratch"
+      | "environmentId"
+      | "id"
+      | "workspaceRoot"
+      | "repositoryIdentity"
+      | "repositoryGroupKey"
+      | "isScratch"
     >
   >,
   settings: ProjectGroupingSettings = {
@@ -288,11 +309,10 @@ export function resolveScratchProjectScopeKey(
 
 export function isSubfolderOfRepositoryGroup(
   groupKey: string,
-  member: Pick<EnvironmentProject, "repositoryIdentity" | "workspaceRoot">,
+  member: Pick<EnvironmentProject, "repositoryIdentity" | "repositoryGroupKey" | "workspaceRoot">,
 ): boolean {
   return (
-    member.repositoryIdentity != null &&
-    groupKey === repositoryGroupingKeyOf(member.repositoryIdentity) &&
+    groupKey === repositoryGroupKeyOf(member) &&
     Boolean(deriveRepositoryRelativeProjectPath(member))
   );
 }
@@ -300,7 +320,10 @@ export function isSubfolderOfRepositoryGroup(
 function singleGroupRenameTitle(
   groupKey: string,
   members: ReadonlyArray<
-    Pick<EnvironmentProject, "title" | "hasCustomTitle" | "repositoryIdentity" | "workspaceRoot">
+    Pick<
+      EnvironmentProject,
+      "title" | "hasCustomTitle" | "repositoryIdentity" | "repositoryGroupKey" | "workspaceRoot"
+    >
   >,
 ): string | null {
   // A rename reaches only the checkouts that exist at that moment; one added later, on any
@@ -318,9 +341,15 @@ function singleGroupRenameTitle(
 
 export function deriveProjectGroupLabel(input: {
   readonly groupKey: string;
-  readonly representative: Pick<EnvironmentProject, "title" | "repositoryIdentity">;
+  readonly representative: Pick<
+    EnvironmentProject,
+    "title" | "repositoryIdentity" | "repositoryGroupKey"
+  >;
   readonly members: ReadonlyArray<
-    Pick<EnvironmentProject, "title" | "hasCustomTitle" | "repositoryIdentity" | "workspaceRoot">
+    Pick<
+      EnvironmentProject,
+      "title" | "hasCustomTitle" | "repositoryIdentity" | "repositoryGroupKey" | "workspaceRoot"
+    >
   >;
 }): string {
   const renamedTitle = singleGroupRenameTitle(input.groupKey, input.members);
@@ -330,9 +359,9 @@ export function deriveProjectGroupLabel(input: {
   // A subfolder group is named for its folder, never for the repository around it.
   if (
     input.members.some(
-      ({ repositoryIdentity }) =>
-        repositoryIdentity != null &&
-        input.groupKey.startsWith(`${repositoryGroupingKeyOf(repositoryIdentity)}::`),
+      (member) =>
+        member.repositoryIdentity != null &&
+        input.groupKey.startsWith(`${repositoryGroupKeyOf(member)}::`),
     )
   ) {
     return input.representative.title;
@@ -366,10 +395,7 @@ export function deriveProjectGroupLabel(input: {
   // A whole-repository group is named for the repository, not one member's folder:
   // clones can disagree on its casing.
   const representativeIdentity = input.representative.repositoryIdentity;
-  if (
-    representativeIdentity &&
-    input.groupKey === repositoryGroupingKeyOf(representativeIdentity)
-  ) {
+  if (representativeIdentity && input.groupKey === repositoryGroupKeyOf(input.representative)) {
     return (
       repositoryGroupingDisplayNameOf(representativeIdentity) ??
       representativeIdentity.name ??
@@ -487,11 +513,17 @@ function resolvePhysicalProjects<TProject extends EnvironmentProject>(
 
 function memberWithResolvedIdentity<TProject extends EnvironmentProject>(
   entry: ResolvedPhysicalProject<TProject>,
-): Pick<EnvironmentProject, "title" | "hasCustomTitle" | "repositoryIdentity" | "workspaceRoot"> {
+): Pick<
+  EnvironmentProject,
+  "title" | "hasCustomTitle" | "repositoryIdentity" | "repositoryGroupKey" | "workspaceRoot"
+> {
   return {
     title: entry.winner.title,
     hasCustomTitle: entry.winner.hasCustomTitle,
     repositoryIdentity: entry.identitySource.repositoryIdentity,
+    ...(entry.identitySource.repositoryGroupKey === undefined
+      ? {}
+      : { repositoryGroupKey: entry.identitySource.repositoryGroupKey }),
     workspaceRoot: entry.winner.workspaceRoot,
   };
 }
@@ -645,7 +677,10 @@ export function resolveProjectDisplayTitle(
     return project.title;
   }
   const groupMembers: Array<
-    Pick<EnvironmentProject, "title" | "hasCustomTitle" | "repositoryIdentity" | "workspaceRoot">
+    Pick<
+      EnvironmentProject,
+      "title" | "hasCustomTitle" | "repositoryIdentity" | "repositoryGroupKey" | "workspaceRoot"
+    >
   > = [];
   for (const entry of resolved.values()) {
     if (entry.logicalKey !== target.logicalKey) continue;

@@ -331,16 +331,11 @@ export const RepositoryIdentity = Schema.Struct({
    * a domain to it. A machine without that config has this as its grouping key.
    */
   shortHostKey: Schema.optionalKey(TrimmedNonEmptyString),
-  /**
-   * Set by clients, never sent: the grouping key of the one repository among the connected
-   * environments whose `shortHostKey` is this identity's own key.
-   */
-  groupingKey: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type RepositoryIdentity = typeof RepositoryIdentity.Type;
 
 export function repositoryGroupingKeyOf(identity: RepositoryIdentity): string {
-  return identity.groupingKey ?? identity.origin?.canonicalKey ?? identity.canonicalKey;
+  return identity.origin?.canonicalKey ?? identity.canonicalKey;
 }
 
 export function repositoryGroupingDisplayNameOf(identity: RepositoryIdentity): string | undefined {

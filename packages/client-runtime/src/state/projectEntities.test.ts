@@ -98,18 +98,16 @@ describe("project scratch identity", () => {
 });
 
 describe("short SSH host grouping", () => {
-  const identity = (host: string, shortHostKey?: string) => ({
+  const sshUrl = "ssh://git@git-server:2222/owner/repo.git";
+  const short = "git-server/owner/repo";
+  const identity = (host: string, remoteUrl = sshUrl, shortHostKey?: string) => ({
     canonicalKey: `${host}/owner/repo`,
-    locator: {
-      source: "git-remote" as const,
-      remoteName: "origin",
-      remoteUrl: "ssh://git@git-server:2222/owner/repo.git",
-    },
+    locator: { source: "git-remote" as const, remoteName: "origin", remoteUrl },
     ...(shortHostKey ? { shortHostKey } : {}),
   });
-  const groupKeys = (identities: ReadonlyArray<ReturnType<typeof identity>>) => {
+  const load = (identities: ReadonlyArray<ReturnType<typeof identity>>) => {
     const ids = identities.map((_, index) => EnvironmentId.make(`environment-${index}`));
-    const projects = createEnvironmentProjectAtoms({
+    const atoms = createEnvironmentProjectAtoms({
       catalogValueAtom: Atom.make({
         isReady: true,
         entries: new Map(
@@ -137,37 +135,53 @@ describe("short SSH host grouping", () => {
     });
     const registry = AtomRegistry.make();
     try {
-      return buildProjectGroups({
-        projects: registry.get(projects.projectsAtom),
-        settings: { sidebarProjectGroupingMode: "repository", sidebarProjectGroupingOverrides: {} },
-      }).map((group) => `${group.key} x${group.members.length}`);
+      const projects = registry.get(atoms.projectsAtom);
+      return {
+        projects,
+        groups: buildProjectGroups({
+          projects,
+          settings: {
+            sidebarProjectGroupingMode: "repository",
+            sidebarProjectGroupingOverrides: {},
+          },
+        }).map((group) => `${group.key} x${group.members.length}`),
+      };
     } finally {
       registry.dispose();
     }
   };
-  const short = "git-server/owner/repo";
 
   it("groups a short host with the one full name an ssh config gives it elsewhere", () => {
-    expect(
-      groupKeys([
-        identity("git-server"),
-        identity("git-server.example.ts.net", short),
-        identity("git-server.example.ts.net"),
-      ]),
-    ).toEqual(["git-server.example.ts.net/owner/repo x3"]);
+    const { projects, groups } = load([
+      identity("git-server"),
+      identity("git-server.example.ts.net", sshUrl, short),
+      identity("git-server.example.ts.net", "ssh://git@git-server.example.ts.net:2222/owner/repo"),
+    ]);
+    expect(groups).toEqual(["git-server.example.ts.net/owner/repo x3"]);
+    // Links and forge calls still see the checkout's own key.
+    expect(projects[0]?.repositoryIdentity).toEqual(identity("git-server"));
   });
 
   it("keeps two servers behind one short host apart, and the short host with neither", () => {
     expect(
-      groupKeys([
+      load([
         identity("git-server"),
-        identity("git-server.example.ts.net", short),
-        identity("git-server.other.ts.net", short),
-      ]),
+        identity("git-server.example.ts.net", sshUrl, short),
+        identity("git-server.other.ts.net", sshUrl, short),
+      ]).groups,
     ).toEqual([
       "git-server/owner/repo x1",
       "git-server.example.ts.net/owner/repo x1",
       "git-server.other.ts.net/owner/repo x1",
     ]);
+  });
+
+  it("leaves another remote with the short host's key alone: ssh config does not reach HTTPS", () => {
+    expect(
+      load([
+        identity("git-server", "https://git-server/owner/repo.git"),
+        identity("git-server.example.ts.net", sshUrl, short),
+      ]).groups,
+    ).toEqual(["git-server/owner/repo x1", "git-server.example.ts.net/owner/repo x1"]);
   });
 });
