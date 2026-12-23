@@ -6,7 +6,6 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Effect from "effect/Effect";
 
@@ -18,7 +17,6 @@ import {
   restatIndex,
 } from "./gitIndexStat.ts";
 
-const windows = HostProcess.Platform.defaultValue() === "win32";
 const BOM_FILENAME = "\uFEFFnotes.txt";
 
 const git = (cwd: string, args: ReadonlyArray<string>, env: NodeJS.ProcessEnv = {}) =>
@@ -83,10 +81,9 @@ const statAll = (root: string, paths: ReadonlyArray<string>) =>
     }
   });
 
-// The fixtures need symlinks.
+// The feature is macOS-only; the fixtures need symlinks.
 describe.skipIf(!symlinksSupported)("restatIndex", () => {
-  // A copy changes the creation time Git compares on Windows; the cache only renames files there.
-  it.effect.skipIf(windows)("makes Git trust copied files without reading them", () =>
+  it.effect("makes Git trust copied files without reading them", () =>
     Effect.gen(function* () {
       const { root, repo, sourceIndex, copy } = yield* makeCopiedCheckout;
       const parsed = parseIndex(NodeFS.readFileSync(sourceIndex));
@@ -101,10 +98,7 @@ describe.skipIf(!symlinksSupported)("restatIndex", () => {
         BOM_FILENAME,
       ]);
 
-      const restated = restatIndex(parsed!, statAll(copy, paths), {
-        verify: true,
-        posixStat: true,
-      });
+      const restated = restatIndex(parsed!, statAll(copy, paths), { verify: true });
       assert.isNotNull(restated);
       const copyIndex = NodePath.join(root, "copy.index");
       NodeFS.writeFileSync(copyIndex, restated!);
@@ -126,42 +120,8 @@ describe.skipIf(!symlinksSupported)("restatIndex", () => {
       const parsed = parseIndex(NodeFS.readFileSync(sourceIndex))!;
       const paths = parsed.entries.map((entry) => entry.path);
       NodeFS.writeFileSync(NodePath.join(copy, "a.txt"), "ALPHA\n");
-      assert.isNull(
-        restatIndex(parsed, statAll(copy, paths), { verify: true, posixStat: !windows }),
-      );
-      assert.isNotNull(
-        restatIndex(parsed, statAll(copy, paths), { verify: false, posixStat: !windows }),
-      );
-    }),
-  );
-
-  it.effect("keeps what Git recorded on Windows, where symlinks may be plain files", () =>
-    Effect.gen(function* () {
-      const { repo, source, sourceIndex, copy } = yield* makeCopiedCheckout;
-      git(repo, [`--work-tree=${source}`, "update-index", "--chmod=+x", "run.sh"], {
-        GIT_INDEX_FILE: sourceIndex,
-      });
-      const parsed = parseIndex(NodeFS.readFileSync(sourceIndex))!;
-      const paths = parsed.entries.map((entry) => entry.path);
-      // Node reports a Windows file, or a symlink checked out as one, as mode 0o100666.
-      const stats = paths.map((entryPath) => {
-        const stat = NodeFS.lstatSync(NodePath.join(copy, entryPath), { bigint: true });
-        return indexEntryStat({ ...stat, mode: 0o100666n });
-      });
-      assert.isNull(restatIndex(parsed, stats, { verify: true, posixStat: true }));
-      const restated = restatIndex(parsed, stats, { verify: true, posixStat: false });
-      assert.deepStrictEqual(Buffer.from(restated!), Buffer.from(parsed.bytes));
-
-      // A build records a symlink Git recreated within the same second, but not an edited file.
-      const rebuild = (changed: string, kind: "file" | "symlink") => {
-        const later = stats.map((stat, index) =>
-          paths[index] === changed ? { ...stat, kind, mtimeNanoseconds: 100 } : stat,
-        );
-        const built = restatIndex(parsed, later, { verify: false, posixStat: false })!;
-        return restatIndex(parseIndex(built)!, later, { verify: true, posixStat: false });
-      };
-      assert.isNotNull(rebuild("link", "symlink"));
-      assert.isNull(rebuild("a.txt", "file"));
+      assert.isNull(restatIndex(parsed, statAll(copy, paths), { verify: true }));
+      assert.isNotNull(restatIndex(parsed, statAll(copy, paths), { verify: false }));
     }),
   );
 });

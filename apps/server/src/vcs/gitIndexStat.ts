@@ -366,7 +366,7 @@ function kindForMode(mode: number): IndexEntryStat["kind"] {
 export function restatIndex(
   parsed: ParsedIndex,
   stats: ReadonlyArray<IndexEntryStat | undefined>,
-  options: { readonly verify: boolean; readonly posixStat: boolean },
+  options: { readonly verify: boolean },
 ): Uint8Array | null {
   const bytes = new Uint8Array(parsed.bytes);
   const view = new DataView(bytes.buffer);
@@ -380,12 +380,7 @@ export function restatIndex(
       if (kind !== "directory") return null;
       continue;
     }
-    // Windows files have no executable bit, and Git writes symlinks there as plain files by default.
-    const plainFile =
-      !options.posixStat &&
-      (stat.kind === "file" || stat.kind === "executable") &&
-      (kind === "file" || kind === "executable" || kind === "symlink");
-    if (stat.kind !== kind && !plainFile) return null;
+    if (stat.kind !== kind) return null;
     if (kind !== "directory") {
       const file = `${stat.dev}:${stat.ino}`;
       if (files.has(file)) return null;
@@ -396,22 +391,14 @@ export function restatIndex(
       kind !== "directory" &&
       (view.getUint32(offset + 8) !== stat.mtimeSeconds ||
         view.getUint32(offset + 12) !== stat.mtimeNanoseconds ||
-        // Git for Windows and Node measure a real symlink's size differently.
-        ((options.posixStat || stat.kind !== "symlink") &&
-          view.getUint32(offset + 36) !== stat.size))
+        view.getUint32(offset + 36) !== stat.size)
     ) {
       return null;
     }
-    // Git for Windows can recreate a symlink after recording it, and compares mtimes by the second.
-    if (options.posixStat || stat.kind === "symlink") {
-      view.setUint32(offset + 8, stat.mtimeSeconds);
-      view.setUint32(offset + 12, stat.mtimeNanoseconds);
-    }
-    // Git for Windows records inode 0 and the creation time where Node reports the file ID and the
-    // change time. Its own values stay right, because a rename changes none of them.
-    if (!options.posixStat) continue;
     view.setUint32(offset, stat.ctimeSeconds);
     view.setUint32(offset + 4, stat.ctimeNanoseconds);
+    view.setUint32(offset + 8, stat.mtimeSeconds);
+    view.setUint32(offset + 12, stat.mtimeNanoseconds);
     view.setUint32(offset + 16, stat.dev);
     view.setUint32(offset + 20, stat.ino);
     view.setUint32(offset + 28, stat.uid);
