@@ -1647,7 +1647,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     viewportRef.current = viewport;
     setAttachedViewport(viewport);
     const stopPreservingReadingPosition = scrollNode
-      ? preserveReadingPosition(scrollNode, shouldPreserveReadingPosition)
+      ? preserveReadingPosition(scrollNode, shouldPreserveReadingPosition, viewport?.subscribe)
       : undefined;
     const stopListeningToViewportNavigation = viewport?.subscribe((navigation) => {
       if (

@@ -33,7 +33,11 @@ function collapsedRangeRect(range: Range, scroller: HTMLElement): DOMRect | null
 export function preserveReadingPosition(
   scroller: HTMLElement,
   enabled: () => boolean = () => true,
+  /** Hears keys, jumps and other moves the scroller's own wheel and touch events do not show. */
+  subscribeToNavigation?: (listener: () => void) => () => void,
 ): () => void {
+  // A thread pop-out shows the scroller in another window's document.
+  const document = scroller.ownerDocument;
   // Seeded by the observer's first report or an earlier scroll, never read here: that would force
   // a layout mid-commit. A resize before either is not corrected.
   let width: number | null = null;
@@ -43,6 +47,9 @@ export function preserveReadingPosition(
   const capture = () => {
     width ??= scroller.clientWidth;
     if (frame !== null || scroller.clientWidth !== width) return;
+    // Text still in place stays the anchor. Picking anew after each step of a drag would take a
+    // neighbour from the rewrapped line every time and creep away from the reader's line.
+    if (!scroller.isContentEditable && Math.abs(drift() ?? 1) <= 0.5) return;
     anchor = null;
     if (!enabled() || scroller.scrollTop === 0) return;
     const box = scroller.getBoundingClientRect();
@@ -83,7 +90,7 @@ export function preserveReadingPosition(
       }
     }
   };
-  const restore = () => {
+  const drift = () => {
     // Replacing an anchored node relocates a live Range onto its parent element.
     if (
       !enabled() ||
@@ -91,28 +98,41 @@ export function preserveReadingPosition(
       anchor.range.startContainer !== anchor.container ||
       !scroller.contains(anchor.container)
     )
-      return;
+      return null;
     const rect = collapsedRangeRect(anchor.range, scroller);
-    if (!rect) return;
-    const delta = rect.top - scroller.getBoundingClientRect().top - anchor.top;
+    return rect && rect.top - scroller.getBoundingClientRect().top - anchor.top;
+  };
+  const restore = () => {
+    const delta = drift() ?? 0;
     if (Math.abs(delta) > 0.5) scroller.scrollTop += delta;
   };
-  const stop = observeResize(scroller, () => {
+  // A virtualized list measures its rows after a width change and then scrolls by itself, a frame
+  // later for rows that shrank. Hold the line until then. The main window also measures a thread
+  // pop-out's rows, several frames late while it is idle. Content height changes report before paint.
+  const holdFrames = document.defaultView === window ? 3 : 10;
+  const content = scroller.isContentEditable ? null : scroller.firstElementChild;
+  const settle = (frames: number) => {
+    frame = requestAnimationFrame(() => {
+      restore();
+      if (frames > 1) return settle(frames - 1);
+      frame = null;
+      capture();
+    });
+  };
+  const stop = observeResize(content ? [scroller, content] : scroller, (entries) => {
+    // A growing reply only resizes the content. Outside a hold that needs no measuring.
+    if (frame === null && !entries.some((entry) => entry.target === scroller)) return;
     const nextWidth = scroller.clientWidth;
     if (width === null) width = nextWidth;
     if (nextWidth === width) {
-      capture();
+      if (frame !== null) restore();
+      else capture();
       return;
     }
     width = nextWidth;
     restore();
     if (frame !== null) cancelAnimationFrame(frame);
-    // Virtualized rows can finish measuring in the next frame. Keep the same text anchor then.
-    frame = requestAnimationFrame(() => {
-      restore();
-      frame = null;
-      capture();
-    });
+    settle(holdFrames);
   });
   scroller.addEventListener("scroll", capture, { passive: true });
   scroller.addEventListener("input", capture);
@@ -132,8 +152,10 @@ export function preserveReadingPosition(
   };
   scroller.addEventListener("wheel", interrupt, { passive: true });
   scroller.addEventListener("touchmove", interrupt, { passive: true });
+  const stopNavigation = subscribeToNavigation?.(interrupt);
   return () => {
     stop();
+    stopNavigation?.();
     if (frame !== null) cancelAnimationFrame(frame);
     scroller.removeEventListener("scroll", capture);
     scroller.removeEventListener("input", capture);
