@@ -1488,6 +1488,7 @@ export const ScheduledTasksSettings = Html.component({
                         ScheduledTasksSettingsMessage.UpdatedFilterPath({ id: filter.id, value }),
                     })
                       .attr("aria-label", m(msg`Filter ${{ number: index + 1 }} path`))
+                      .attr("dir", "ltr")
                       .attr("placeholder", "body.action")
                       .class("min-w-0 flex-1"),
                     Button(h, {

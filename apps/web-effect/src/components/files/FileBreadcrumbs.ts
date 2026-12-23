@@ -301,6 +301,7 @@ export const FileBreadcrumbsNoDeps = Html.component({
                                     LucideIcon(h, Folder, { size: 16 }).attr("aria-hidden", "true"),
                                     h.span
                                       .attr("title", entry.path)
+                                      .attr("dir", "ltr")
                                       .class(
                                         "min-w-0 flex-1 truncate",
                                         entry.ignored ? "text-muted-foreground" : "",
@@ -322,6 +323,7 @@ export const FileBreadcrumbsNoDeps = Html.component({
                                       FileTypeIcon(h, entry.path, 16),
                                       h.span
                                         .attr("title", entry.path)
+                                        .attr("dir", "ltr")
                                         .class(
                                           "min-w-0 flex-1 truncate",
                                           entry.ignored ? "text-muted-foreground" : "",
@@ -356,6 +358,8 @@ export const FileBreadcrumbsNoDeps = Html.component({
         h.ol.class("flex items-center").children(
           crumbs.map((crumb, index) => {
             const current = index === crumbs.length - 1;
+            // apps/web: a folder's name reads left to right; the project's name, as named.
+            const dir = crumb.path ? "ltr" : "auto";
             return h.li
               .key(crumb.path || "project")
               .attr("data-file-crumb", "")
@@ -377,12 +381,15 @@ export const FileBreadcrumbsNoDeps = Html.component({
                           .on("click", () =>
                             FileBreadcrumbsMessage.PressedCrumb({ path: crumb.path }),
                           )
-                          .children(h.span.class("block truncate").children(crumb.label))
+                          .children(
+                            h.span.attr("dir", dir).class("block truncate").children(crumb.label),
+                          )
                       : tooltip
                           .trigger(h.button)
                           .attr("type", "button")
                           .attr("tabindex", "-1")
                           .attr("aria-current", current ? "page" : undefined)
+                          .attr("dir", dir)
                           .class(
                             CRUMB,
                             "cursor-default text-left outline-none",

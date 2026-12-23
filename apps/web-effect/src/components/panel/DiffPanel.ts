@@ -2372,7 +2372,10 @@ export const DiffPanelNoDeps = Html.component({
               ref === model.baseOverride
                 ? lucideIcon(h, Check, "size-3.5")
                 : h.span.attr("aria-hidden", "true"),
-              h.span.class("block min-w-0 truncate").children(text),
+              h.span
+                .attr("dir", choice === null ? undefined : "ltr")
+                .class("block min-w-0 truncate")
+                .children(text),
             ),
           choice !== null && choice.local !== null && choice.remote !== null
             ? h.div.class("flex justify-end").children(
@@ -2409,7 +2412,7 @@ export const DiffPanelNoDeps = Html.component({
               // Too narrow for both refs, the target stays readable and the head drops.
               WithTooltip(h, tips, {
                 id: "refs",
-                label: `${headLabel} → ${baseLabel}`,
+                label: h.bdi.attr("dir", "ltr").children(`${headLabel} → ${baseLabel}`),
                 trigger: (tooltip) =>
                   tooltip
                     .trigger(h.button)
@@ -2419,13 +2422,16 @@ export const DiffPanelNoDeps = Html.component({
                       "flex min-w-[min(3rem,calc(100%-2.75rem))] cursor-default items-center gap-2 overflow-hidden outline-none @max-[20rem]/diff-refs:hidden",
                     )
                     .children(
-                      h.span.class("min-w-0 max-w-48 truncate").children(headLabel),
+                      h.span
+                        .attr("dir", "ltr")
+                        .class("min-w-0 max-w-48 truncate")
+                        .children(headLabel),
                       lucideIcon(h, ArrowRight, "size-3.5 shrink-0 opacity-70"),
                     ),
               }),
               WithTooltip(h, tips, {
                 id: "refs-narrow",
-                label: `${headLabel} → ${baseLabel}`,
+                label: h.bdi.attr("dir", "ltr").children(`${headLabel} → ${baseLabel}`),
                 trigger: (tooltip) =>
                   tooltip
                     .trigger(h.button)
@@ -2457,7 +2463,10 @@ export const DiffPanelNoDeps = Html.component({
                       )
                       .class("min-w-9 max-w-48 shrink-0 @max-[20rem]/diff-refs:shrink")
                       .children(
-                        h.span.class("min-w-0 truncate").children(baseLabel),
+                        h.span
+                          .attr("dir", baseLabel === automatic ? undefined : "ltr")
+                          .class("min-w-0 truncate")
+                          .children(baseLabel),
                         lucideIcon(h, ChevronDown, "size-3.5 shrink-0 opacity-70"),
                       ),
                     Popover.Content(h, popover, {
@@ -2470,6 +2479,7 @@ export const DiffPanelNoDeps = Html.component({
                             size: "sm",
                             onUpdate: (value) => DiffPanelMessage.UpdatedRefQuery({ value }),
                           })
+                            .attr("dir", "ltr")
                             .attr("aria-label", m(msg("Search refs...")))
                             .attr("placeholder", m(msg("Search refs..."))),
                         ),

@@ -2311,6 +2311,7 @@ export const PullRequestCodeTab = Html.component({
                           .key(path)
                           .children(
                             h.p
+                              .attr("dir", "ltr")
                               .class("truncate px-3 text-xs text-muted-foreground")
                               .attr("title", path)
                               .children(path),

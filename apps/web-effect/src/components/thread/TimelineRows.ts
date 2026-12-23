@@ -244,10 +244,12 @@ export function renderMinimap(
                   )
                   .children(
                     h.span
+                      .attr("dir", "auto")
                       .class("block truncate text-sm font-medium leading-5")
                       .children(preview.userText || m(msg("User message"))),
                     preview.assistantText &&
                       h.span
+                        .attr("dir", "auto")
                         .class("mt-1 line-clamp-3 text-sm leading-5 text-muted-foreground")
                         .children(preview.assistantText),
                   ),

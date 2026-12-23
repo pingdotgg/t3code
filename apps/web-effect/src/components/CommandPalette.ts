@@ -2351,7 +2351,11 @@ function PaletteRow(
             : null,
         ],
         description: hasDescription
-          ? h.span.class("min-w-0 truncate text-xs text-muted-foreground/70").children(subtitle)
+          ? h.span
+              // A project's path reads left to right, as apps/web.
+              .attr("dir", item.descriptionBelow === true ? "ltr" : undefined)
+              .class("min-w-0 truncate text-xs text-muted-foreground/70")
+              .children(subtitle)
           : undefined,
       }),
       item.checked === true &&
@@ -3873,6 +3877,8 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                     .attr("type", "text")
                     .attr("placeholder", placeholder)
                     .attr("aria-label", m(msg("Command palette search")))
+                    // A typed path or file search reads left to right, as apps/web.
+                    .attr("dir", browse.browsing || model.submenu === "files" ? "ltr" : undefined)
                     .attr("role", "combobox")
                     .attr("aria-expanded", "true")
                     .attr("aria-controls", "command-palette-results")

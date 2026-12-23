@@ -845,6 +845,7 @@ const AddEnvironmentDialog = (
             disabled: adding,
             onUpdate: (value) => ConnectionsSettingsMessage.ChangedAddHost({ value }),
           })
+            .attr("dir", "ltr")
             .attr("placeholder", "backend.example.com")
             .attr("spellcheck", "false"),
         ),

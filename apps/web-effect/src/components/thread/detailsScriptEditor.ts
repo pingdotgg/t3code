@@ -407,6 +407,7 @@ function form(h: H, m: M, draft: ScriptDraft, iconPickerOpen: boolean, error: st
         .children(m(msg("Command"))),
       Textarea(h)
         .attr("id", "details-script-command")
+        .attr("dir", "ltr")
         // oxlint-disable-next-line t3code/no-untranslated-copy -- example shell command
         .attr("placeholder", "bun test")
         .value(draft.command)

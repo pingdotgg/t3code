@@ -392,7 +392,10 @@ export const SettingInheritance = Html.component({
                       )
                       .children(
                         MachineIcon(h, h.props.machine, 14).attr("class", "size-3.5 shrink-0"),
-                        h.span.class("min-w-0 truncate").children(h.props.environmentLabel),
+                        h.span
+                          .attr("dir", "auto")
+                          .class("min-w-0 truncate")
+                          .children(h.props.environmentLabel),
                       ),
                     h.ol
                       .attr("role", "list")
@@ -426,7 +429,10 @@ export const SettingInheritance = Html.component({
                                       : "text-muted-foreground/60",
                                 )
                                 .children(
-                                  h.span.class("max-w-32 truncate").children(layer.value),
+                                  h.span
+                                    .attr("dir", "ltr")
+                                    .class("max-w-32 truncate")
+                                    .children(layer.value),
                                   layer.effective
                                     ? LucideIcon(h, Check, { size: 14 }).attr(
                                         "class",
@@ -459,6 +465,7 @@ export const SettingInheritance = Html.component({
                                       .attr("dir", textDirection(project.label))
                                       .children(project.label),
                                     h.span
+                                      .attr("dir", "ltr")
                                       .class("max-w-32 truncate text-muted-foreground tabular-nums")
                                       .children(project.value),
                                   ),

@@ -358,7 +358,7 @@ function Capsule(
           h.div
             .class("flex items-center justify-between gap-3")
             .children(
-              h.span.class("truncate").children(machine.label),
+              h.span.attr("dir", "auto").class("truncate").children(machine.label),
               h.span
                 .class(
                   "shrink-0 tabular-nums",

@@ -977,7 +977,7 @@ function BaseBranch(h: DetailH, model: DetailState, detail: PullRequestDetail, m
   if (!behind) {
     return Tooltip.Trigger(h, {
       key: "base-branch",
-      label: detail.baseBranch,
+      label: h.bdi.attr("dir", "ltr").children(detail.baseBranch),
       render: (trigger) =>
         trigger(h.button.attr("type", "button"))
           .class("inline-flex min-w-0 max-w-[40%] shrink-0 items-center gap-1 text-start")

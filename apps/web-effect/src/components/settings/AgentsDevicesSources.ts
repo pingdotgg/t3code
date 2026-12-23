@@ -799,6 +799,11 @@ const DraftInput = (
           DeviceSourcesMessage.ChangedDraftField({ field: options.field, value }),
       })
         .attr("type", options.type ?? "text")
+        // apps/web: an SSH target and identity file read left to right.
+        .attr(
+          "dir",
+          options.field === "target" || options.field === "identityFile" ? "ltr" : undefined,
+        )
         .attr("spellcheck", "false")
         .attr("placeholder", options.placeholder ?? "")
         .attr("min", options.range === undefined ? undefined : String(options.range[0]))

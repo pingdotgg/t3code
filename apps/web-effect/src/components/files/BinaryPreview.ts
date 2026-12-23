@@ -910,6 +910,7 @@ export const BinaryPreviewNoDeps = Html.component({
                               .children(item.path.slice(model.folder.length)),
                             item.link
                               ? h.span
+                                  .attr("dir", "ltr")
                                   .class("min-w-0 shrink-[4] truncate text-muted-foreground")
                                   .children(`→ ${item.link}`)
                               : null,

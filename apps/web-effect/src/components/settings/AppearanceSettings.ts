@@ -626,14 +626,13 @@ function ThemeImportDialog(
                 .on("dragenter", CoreFormMessage.ChangedThemeDrop({ active: true }))
                 .on("dragleave", CoreFormMessage.ChangedThemeDrop({ active: false }))
                 .children(
-                  h.div
-                    .class("min-w-0")
-                    .children(
-                      h.p.class("text-sm font-medium").children(m(msg("Theme file"))),
-                      h.p
-                        .class("truncate text-xs text-muted-foreground")
-                        .children(dialog.fileName ?? m(msg("Drop T3 Code or VS Code .json files"))),
-                    ),
+                  h.div.class("min-w-0").children(
+                    h.p.class("text-sm font-medium").children(m(msg("Theme file"))),
+                    h.p
+                      .attr("dir", "ltr")
+                      .class("truncate text-xs text-muted-foreground")
+                      .children(dialog.fileName ?? m(msg("Drop T3 Code or VS Code .json files"))),
+                  ),
                   isElectron
                     ? Button(h, {
                         variant: "outline",

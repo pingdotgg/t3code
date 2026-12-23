@@ -1447,6 +1447,7 @@ export const CodexManagedRuntime = Html.component({
       const pathInput = (label: string, value: string, placeholder: string) =>
         h.div.class("w-full sm:w-80").children(
           Input(h, { value, disabled: true })
+            .attr("dir", "ltr")
             .attr("aria-label", label)
             .attr("title", value || undefined)
             .attr("placeholder", placeholder),

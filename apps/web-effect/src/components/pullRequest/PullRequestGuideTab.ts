@@ -1,3 +1,4 @@
+import { textDirection } from "@t3tools/shared/textDirection";
 import { Command, Component, Mount, UiSchema } from "effect/ui";
 import { Html, HtmlSubscription } from "effect/ui/html";
 import {
@@ -757,6 +758,7 @@ function GuideStop(
                               : null,
                             entry.note !== undefined && entry.note.trim() !== ""
                               ? h.span
+                                  .attr("dir", textDirection(entry.note))
                                   .class(
                                     `ml-auto min-w-0 ${MUTED}`,
                                     open

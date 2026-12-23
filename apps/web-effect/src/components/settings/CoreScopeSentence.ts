@@ -221,7 +221,10 @@ const ChoiceLabel = <Msg>(h: Html.H<Msg>, m: M, choice: ScopeChoice<Msg>) => [
         .attr("dir", textDirection(choice.label))
         .children(choice.label),
       choice.secondary
-        ? h.span.class("block truncate text-xs text-muted-foreground").children(choice.secondary)
+        ? h.span
+            .attr("dir", "ltr")
+            .class("block truncate text-xs text-muted-foreground")
+            .children(choice.secondary)
         : null,
     ),
   choice.offline === true

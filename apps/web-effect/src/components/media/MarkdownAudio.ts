@@ -276,6 +276,7 @@ export const MarkdownAudio = Html.component({
             canPressName
               ? h.button
                   .attr("type", "button")
+                  .attr("dir", "ltr")
                   .attr(
                     "aria-label",
                     failed && !openable ? m(msg`Retry ${{ name }}`) : m(msg`Preview ${{ name }}`),

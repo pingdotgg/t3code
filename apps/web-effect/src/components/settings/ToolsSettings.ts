@@ -763,6 +763,7 @@ const VariableRow = (
         })
           .class("min-w-0 flex-1")
           .attr("type", variable.sensitive ? "password" : "text")
+          .attr("dir", "ltr")
           .attr("autocomplete", "off")
           .attr("spellcheck", "false")
           .attr("placeholder", saved ? m(msg("Saved. Type to replace it.")) : m(msg("Value")))
@@ -889,6 +890,7 @@ const FormDialog = (h: H, form: Form, configs: McpServerSettings["configs"], m: 
                           invalid: problem?.field === "command",
                           onUpdate: (value) => ToolsSettingsMessage.ChangedFormCommand({ value }),
                         })
+                          .attr("dir", "ltr")
                           .attr("autocomplete", "off")
                           .attr("spellcheck", "false")
                           .attr("placeholder", "npx"),
@@ -900,6 +902,7 @@ const FormDialog = (h: H, form: Form, configs: McpServerSettings["configs"], m: 
                         undefined,
                         Textarea(h)
                           .attr("rows", "3")
+                          .attr("dir", "ltr")
                           .attr("spellcheck", "false")
                           .value(draft.args)
                           .on("input", ({ value }) =>

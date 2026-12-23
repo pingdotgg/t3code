@@ -168,6 +168,7 @@ function line(
             ),
           input.trailing[0]
             ? h.span
+                .attr("dir", "ltr")
                 .class("max-w-1/2 min-w-0 truncate text-xs text-muted-foreground tabular-nums")
                 .children(input.trailing[0])
             : null,

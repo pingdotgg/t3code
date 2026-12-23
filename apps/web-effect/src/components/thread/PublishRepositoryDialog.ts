@@ -795,6 +795,7 @@ function repositoryStep(
                 onUpdate: (value) => PublishMessage.UpdatedRemoteName({ value }),
               })
                 .attr("id", "publish-remote-name")
+                .attr("dir", "ltr")
                 .attr("placeholder", "origin"),
             ),
           h.div.class("space-y-1.5").children(

@@ -136,7 +136,10 @@ const reviewDetails = (
       h.div
         .class("space-y-1")
         .children(
-          h.div.class("truncate text-xs font-medium text-foreground").children(comment.filePath),
+          h.div
+            .attr("dir", "ltr")
+            .class("truncate text-xs font-medium text-foreground")
+            .children(comment.filePath),
           h.div
             .class("text-2xs text-muted-foreground")
             .children(

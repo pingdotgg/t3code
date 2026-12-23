@@ -1,4 +1,4 @@
-import { GitRefName } from "@t3tools/contracts";
+import { GitRefName, WS_METHODS } from "@t3tools/contracts";
 import { Router } from "effect/ui";
 import { TestHtmlHost } from "effect/ui/html/testing";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
@@ -16,6 +16,22 @@ import { threadApp } from "../testkit/ThreadHost.ts";
 
 const THREAD = "thread-1";
 const { thread: _clampThread, ...clampTurn } = Turns.projection;
+const secondTurn = Turns.item(4, {
+  id: "user-2",
+  type: "user_message",
+  messageId: "msg-user-2",
+  inputIntent: "turn_start",
+  text: "أضف الاختبارات",
+  attachments: [],
+  createdBy: "user",
+  creationSource: "web",
+});
+// The minimap shows from a thread's second message.
+const twoTurns = {
+  ...clampTurn,
+  visibleTurnItems: [...clampTurn.visibleTurnItems, secondTurn],
+  turnItems: [...clampTurn.visibleTurnItems, secondTurn].map((row) => row.item),
+};
 
 it.effect(
   "the header renames the thread, and the details card shows the branch and hides and restores its items",
@@ -89,6 +105,51 @@ it.effect(
                 remote: { hasUpstream: true, aheadCount: 0, behindCount: 0, pr: null },
               },
             },
+          },
+        }),
+      ),
+    ),
+);
+
+it.effect(
+  "a worktree's folder reads left to right, and the minimap's message preview in its own direction",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+      yield* play.mounted(TrackChatCanvas, { fits: true, tall: true });
+      yield* play
+        .expect(Locator.inside(HtmlLocator.label("clamp"), Locator.text("clamp")))
+        .toHaveAttribute("dir", "ltr");
+
+      // Someone's message can be right to left whatever the interface language.
+      yield* play.fire(HtmlLocator.role("button", { name: /^Jump to message: أضف/ }), "focus", {});
+      yield* play
+        .expect(
+          Locator.inside(
+            HtmlLocator.role("navigation", { name: "Timeline" }),
+            Locator.text("أضف الاختبارات"),
+          ),
+        )
+        .toHaveAttribute("dir", "auto");
+    }).pipe(
+      Effect.provide(
+        threadApp({
+          url: `/local/${THREAD}`,
+          primary: {
+            shell: {
+              threads: [
+                thread({
+                  id: THREAD,
+                  projectId: "proj-1",
+                  title: "Timeline thread",
+                  worktreePath: "/repo/.t3/worktrees/clamp",
+                }),
+              ],
+            },
+            threads: { timelines: { [THREAD]: { projection: twoTurns } } },
+            // A single checkout, not a multi-repository task folder.
+            answers: { [WS_METHODS.workspaceTaskFolder]: () => ({ taskFolder: null }) },
           },
         }),
       ),

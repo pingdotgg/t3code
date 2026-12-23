@@ -180,6 +180,7 @@ export function CoreScopeNotice<Msg>(
                     .children(choice.label),
                   choice.secondary
                     ? h.span
+                        .attr("dir", "ltr")
                         .class("min-w-16 flex-1 truncate text-xs text-muted-foreground")
                         .attr("title", choice.secondary)
                         .children(choice.secondary)

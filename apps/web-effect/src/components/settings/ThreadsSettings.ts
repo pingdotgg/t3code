@@ -637,6 +637,7 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
                 }),
             })
               .attr("type", "text")
+              .attr("dir", "ltr")
               .attr("aria-label", m(msg("Add project base directory")))
               .attr("placeholder", "~/")
               .attr("spellcheck", "false")

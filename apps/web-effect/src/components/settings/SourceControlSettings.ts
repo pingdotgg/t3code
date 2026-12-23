@@ -1083,6 +1083,7 @@ const TokenForm = (
           onUpdate: (value) =>
             SourceControlSettingsMessage.ChangedTokenHost({ kind: item.kind, host: value }),
         })
+          .attr("dir", "ltr")
           .attr("placeholder", definition.publicHost ?? "")
           .attr("autocomplete", "off")
           .on("keydown", submitOnEnter),
