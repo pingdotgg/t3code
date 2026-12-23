@@ -6,7 +6,7 @@ import * as Option from "effect/Option";
 import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { VcsCheckpointStorageError } from "@t3tools/contracts";
+import { VcsCheckpointStorageError } from "@t3tools/contracts/vcs";
 
 import { IN_PROCESS_INDEX_DIFF_MAX_BYTES, indexHasAdditionalEntries } from "./gitIndexStat.ts";
 import type * as VcsDriver from "./VcsDriver.ts";
