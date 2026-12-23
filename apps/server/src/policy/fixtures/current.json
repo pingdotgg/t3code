@@ -171,7 +171,8 @@
         "kiro",
         "pi",
         "muse",
-        "acpRegistry"
+        "acpRegistry",
+        "vibe"
       ],
       "instances": {
         "claudeAgent": {
