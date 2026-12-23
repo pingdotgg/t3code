@@ -111,6 +111,7 @@ import {
   mcpAppToolResourceUri,
 } from "@t3tools/shared/mcpApp";
 import { AgentScope, createScopeStopper } from "@t3tools/shared/AgentScope";
+import { isCrashHandler } from "../../process/detachedJobs.ts";
 import * as LaunchedChild from "../../process/launchedChild.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
 import * as SpawnWorker from "../../process/SpawnWorker.ts";
@@ -841,6 +842,20 @@ export function makeClaudeDescendantPoll(
          * what else started since the CLI did, which a job that left its tree may be among.
          */
         retire,
+        /** What `leftovers` would list if the CLI exited now, less what its exit alone would end. */
+        detached: read((rows) => {
+          tracker.record(rows, !exited);
+          const roots = [cliPid, ...tracker.commands];
+          const attached = new Set([
+            ...roots,
+            ...claudeDescendants(rows, roots).map(({ pid }) => pid),
+          ]);
+          const left = (row: ClaudeProcessRow) => !attached.has(row.pid);
+          return {
+            tracked: [...tracker.tracked.values()].filter(left),
+            startedSince: tracker.startedSince(rows).filter(left),
+          };
+        }),
         leftovers: Effect.sync(retire).pipe(
           Effect.andThen(
             read((rows) => {
@@ -1763,6 +1778,39 @@ export const makeClaudeQueryRunner = (
           Effect.orElseSucceed(() => []),
         );
     };
+    /** Drops finished processes no parent has reaped and a browser's crash handler. */
+    const runningJobs = (rows: ReadonlyArray<ClaudeProcessRow>) => {
+      if (rows.length === 0) return Effect.succeed(rows);
+      if (platform === "linux") {
+        return Effect.filter(
+          rows,
+          ({ pid }) =>
+            fileSystem.readFileString(`/proc/${pid}/cmdline`).pipe(
+              Effect.map((command) => command.length > 0 && !isCrashHandler(command)),
+              Effect.orElseSucceed(() => false),
+            ),
+          { concurrency: 16 },
+        );
+      }
+      return processRunner
+        .run({
+          command: "ps",
+          args: ["-ww", "-o", "pid=,state=,comm=", "-p", rows.map((row) => row.pid).join(",")],
+          timeout: "5 seconds",
+        })
+        .pipe(
+          Effect.map(({ stdout }) => {
+            const running = new Set<number>();
+            for (const line of stdout.split("\n")) {
+              const match = /^\s*(\d+)\s+(\S+)\s+(.*)$/.exec(line);
+              if (match && !match[2]!.startsWith("Z") && !isCrashHandler(match[3]!.trim()))
+                running.add(Number(match[1]));
+            }
+            return rows.filter((row) => running.has(row.pid));
+          }),
+          Effect.orElseSucceed(() => []),
+        );
+    };
     const trackDescendants = (cliPid: number, marker: string) => {
       const tracker = descendantPoll.track(cliPid);
       const work = () => {
@@ -1781,7 +1829,23 @@ export const makeClaudeQueryRunner = (
           for (const row of rows) killClaudeDescendant(row);
         }),
       );
+      // Reads the process table, so ask only before an optional stop.
+      const hasDetachedJob = tracker.detached.pipe(
+        Effect.flatMap(({ tracked, startedSince }) =>
+          runningJobs(tracked).pipe(
+            Effect.flatMap((running) =>
+              running.length > 0
+                ? Effect.succeed(true)
+                : withMarker(startedSince, marker).pipe(
+                    Effect.flatMap(runningJobs),
+                    Effect.map((rows) => rows.length > 0),
+                  ),
+            ),
+          ),
+        ),
+      );
       return {
+        hasDetachedJob,
         refresh: tracker.refresh,
         work,
         settle: tracker.settle,
@@ -1912,6 +1976,20 @@ export const makeClaudeQueryRunner = (
       };
       let descendants: ReturnType<typeof trackDescendants> | undefined;
       const cliId = NodeCrypto.randomUUID();
+      // MCP commands carry the CLI's marker too, so a tracker has to know those already running.
+      const mcpCommands = new Set<number>();
+      let unwatchJobs: (() => void) | undefined;
+      const trackCli = (pid: number) => {
+        if (descendants !== undefined) return descendants;
+        const tracker = trackDescendants(pid, `${CLAUDE_CLI_MARKER_ENV}=${cliId}`);
+        for (const command of mcpCommands) tracker.commands.add(command);
+        // Idle and delegate release ask the scope service, which has no unit for this CLI.
+        if (!input.untracked) {
+          unwatchJobs = agentScope.watchJobs(input.threadId, tracker.hasDetachedJob);
+        }
+        descendants = tracker;
+        return tracker;
+      };
       const spawnProcess =
         options.spawnClaudeCodeProcess ??
         ((spawnOptions: ClaudeSpawnOptions) => {
@@ -1944,8 +2022,7 @@ export const makeClaudeQueryRunner = (
                   input.untracked ? undefined : input.threadId,
                 );
                 if (unregister) child.once("exit", unregister);
-                const tracker = trackDescendants(pid, `${CLAUDE_CLI_MARKER_ENV}=${cliId}`);
-                descendants = tracker;
+                trackCli(pid);
               };
               if (child.pid !== undefined) track(child.pid);
               else child.once("spawn", () => child.pid !== undefined && track(child.pid));
@@ -1999,8 +2076,10 @@ export const makeClaudeQueryRunner = (
                 startedStdio = true;
                 if (unit && platform === "win32") runFork(agentScope.hold(unit, pid));
                 const unregister = agentScope.processes?.register(pid, "claude", input.threadId);
+                mcpCommands.add(pid);
                 descendants?.commands.add(pid);
                 return () => {
+                  mcpCommands.delete(pid);
                   descendants?.commands.delete(pid);
                   unregister?.();
                 };
@@ -2009,10 +2088,7 @@ export const makeClaudeQueryRunner = (
               unscoped: (pid) => {
                 const cli = cliPid();
                 if (!cli || processExited) return;
-                const tracker = (descendants ??= trackDescendants(
-                  cli,
-                  `${CLAUDE_CLI_MARKER_ENV}=${cliId}`,
-                ));
+                const tracker = trackCli(cli);
                 tracker.commands.add(pid);
                 return () => tracker.commands.delete(pid);
               },
@@ -2042,6 +2118,7 @@ export const makeClaudeQueryRunner = (
           if (descendants) {
             // Stop polling the dead CLI's pid immediately, but give MCP helpers time to exit.
             descendants.retire();
+            unwatchJobs?.();
             const stop = descendants.stop;
             runFork(startedStdio ? Effect.delay(stop, "2 seconds") : stop);
           }
@@ -2388,15 +2465,13 @@ export const makeClaudeQueryRunner = (
               }),
             ),
           ),
-        hasAgentJob: portDiscovery
-          .hasAgentServerForThreads(new Set([input.threadId]))
-          .pipe(
-            Effect.flatMap((listening) =>
-              listening
-                ? Effect.succeed(true)
-                : agentScope.hasDetachedJob({ threadIds: new Set([input.threadId]) }),
-            ),
-          ),
+        hasAgentJob: Effect.gen(function* () {
+          const threadIds = new Set([input.threadId]);
+          if (yield* portDiscovery.hasAgentServerForThreads(threadIds)) return true;
+          // The thread's unit and job probe belong to its tracked CLI.
+          if (!input.untracked) return yield* agentScope.hasDetachedJob({ threadIds });
+          return descendants !== undefined && (yield* descendants.hasDetachedJob);
+        }),
         mcpServerStatus: Effect.tryPromise({
           try: async () => {
             const statuses = await queryRuntime.mcpServerStatus();

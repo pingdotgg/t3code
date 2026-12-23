@@ -16,6 +16,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
+import { AgentScope } from "@t3tools/shared/AgentScope";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -390,6 +391,7 @@ export const make = Effect.gen(function* () {
     quietOpenReadAt.clear();
   });
   const terminals = yield* TerminalManager.TerminalManager;
+  const agentScope = yield* AgentScope;
   const projectScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
   // Repeated thread.settled retains settledAt; run the action only once per settlement.
   // After a slot timeout several shells can cover the same settlement. Zero means completed.
@@ -440,11 +442,17 @@ export const make = Effect.gen(function* () {
           // the parent holds its result. A task delegated from a linked environment has no parent
           // here, so it settles once its own work is done. Neither runs its own lookup.
           const uuid = yield* random.uuidV4();
+          // Settling detaches the delegate's session, which would end a job it left running.
+          // Read here: a command decision does no I/O.
+          const keepDelegateSession =
+            isDelegatedAppThread(thread) &&
+            (yield* agentScope.hasDetachedJob({ threadIds: new Set([thread.id]) }));
           yield* orchestrator.dispatch({
             type: "thread.auto-settle",
             commandId: CommandId.make(`server:auto-settle:${thread.id}:${uuid}`),
             threadId: thread.id,
             snapshotAt: thread.updatedAt,
+            ...(keepDelegateSession && { keepDelegateSession }),
           });
           return null;
         }

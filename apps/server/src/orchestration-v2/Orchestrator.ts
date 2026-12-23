@@ -5404,6 +5404,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     origin: "direct" | "side-chat" | "auto-settle" = "direct",
+    keepDelegateSession = false,
   ) {
     const thread = yield* projectionStore.getThread(command.threadId).pipe(
       Effect.mapError(
@@ -7059,17 +7060,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (session) =>
           Effect.gen(function* () {
             // Delegates auto-settle as soon as the parent receives their result. Keep the
-            // copy available until idle expiry, just as when releasing the finished task, and
-            // a job the delegate detached until it exits.
+            // copy or a detached job until idle expiry, just as when releasing the finished task.
             if (
               origin === "auto-settle" &&
               isDelegatedAppThread(thread) &&
               !isProviderNativeSubagentThread(thread) &&
-              ((yield* backgroundCompactions.forFollowUp(
-                session.id,
-                thread.activeProviderThreadId,
-              )) ||
-                (yield* agentScope.hasDetachedJob({ threadIds: new Set([thread.id]) })))
+              (keepDelegateSession ||
+                (yield* backgroundCompactions.forFollowUp(
+                  session.id,
+                  thread.activeProviderThreadId,
+                )))
             )
               return;
             yield* emit(
@@ -18972,6 +18972,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           events,
           effects,
           "auto-settle",
+          command.keepDelegateSession,
         );
         break;
       }

@@ -298,7 +298,10 @@ describe("AgentScope service", () => {
         yield* scope.hold(unit, 100);
         const own = { threadIds: new Set(["thread-1"]) };
         const attached = [
-          { pid: 100, parent: 50 },
+          { pid: 100, parent: process.pid },
+          // T3 starts a gateway MCP command itself and moves it into the agent's scope.
+          { pid: 120, parent: process.pid, command: "mcp-command" },
+          { pid: 121, parent: 120, command: "mcp-worker" },
           { pid: 101, parent: 100, command: "sleep" },
           // A browser's main process moves to a scope of its own and leaves its children here.
           { pid: 110, parent: 100, command: "mcp-server" },
@@ -316,6 +319,13 @@ describe("AgentScope service", () => {
           { pid: 201, parent: 200, command: "sleep" },
         ]);
         assert.isTrue(yield* scope.hasDetachedJob(own));
+        // The command's worker outlived it and was re-parented.
+        writeProcesses(fake, controlGroup, [
+          ...attached.filter(({ pid }) => pid !== 120 && pid !== 121),
+          { pid: 121, parent: 1, command: "mcp-worker" },
+        ]);
+        assert.isTrue(yield* scope.hasDetachedJob(own));
+        writeProcesses(fake, controlGroup, [...attached, { pid: 200, parent: 1 }]);
         assert.isFalse(yield* scope.hasDetachedJob({ threadIds: new Set(["thread-2"]) }));
 
         // The agent's pid now names a process of another scope.

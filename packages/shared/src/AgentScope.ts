@@ -70,6 +70,11 @@ export interface AgentScopeShape {
    */
   readonly share: (unit: string, threadId: string) => () => void;
   /**
+   * Lets `hasDetachedJob` ask an agent that runs in no unit and ends its own leftovers when it
+   * closes. Call the returned function when the agent exits.
+   */
+  readonly watchJobs: (threadId: string, probe: Effect.Effect<boolean>) => () => void;
+  /**
    * Where agents' memory can be read: the cgroup of the agents slice and of each
    * live agent scope, with the thread that owns it. Undefined without scopes.
    */
@@ -80,6 +85,34 @@ export interface AgentScopeShape {
    * it, even when the next session runs without one (Cursor, OpenCode).
    */
   readonly clear: (threadId: string) => Effect.Effect<void>;
+}
+
+export function makeJobProbes(): Pick<AgentScopeShape, "watchJobs"> & {
+  /** `units`, then the probes of the threads asked about. */
+  readonly withProbes: (
+    units: AgentScopeShape["hasDetachedJob"],
+  ) => AgentScopeShape["hasDetachedJob"];
+} {
+  const probes = new Set<{ readonly threadId: string; readonly probe: Effect.Effect<boolean> }>();
+  return {
+    watchJobs: (threadId, probe) => {
+      const entry = { threadId, probe };
+      probes.add(entry);
+      return () => {
+        probes.delete(entry);
+      };
+    },
+    withProbes: (units) =>
+      Effect.fnUntraced(function* (owner) {
+        if (yield* units(owner)) return true;
+        if ("unit" in owner) return false;
+        // A copy: an agent can exit, and drop its probe, while one is asked.
+        for (const { threadId, probe } of Array.from(probes)) {
+          if (owner.threadIds.has(threadId) && (yield* probe)) return true;
+        }
+        return false;
+      }),
+  };
 }
 
 export function trackAgentProcess(
@@ -157,17 +190,21 @@ export interface AgentScopeCommand {
 }
 
 export const AgentScope = Context.Reference<AgentScopeShape>("@t3tools/shared/AgentScope", {
-  defaultValue: () => ({
-    wrap: ({ command, args }) => Effect.succeed({ command, args }),
-    oomKilled: () => Effect.succeed(false),
-    stop: () => Effect.void,
-    hold: () => Effect.void,
-    kill: () => Effect.succeed(false),
-    hasDetachedJob: () => Effect.succeed(false),
-    share: () => () => {},
-    controlGroups: Effect.undefined,
-    clear: () => Effect.void,
-  }),
+  defaultValue: () => {
+    const jobProbes = makeJobProbes();
+    return {
+      wrap: ({ command, args }) => Effect.succeed({ command, args }),
+      oomKilled: () => Effect.succeed(false),
+      stop: () => Effect.void,
+      hold: () => Effect.void,
+      kill: () => Effect.succeed(false),
+      hasDetachedJob: jobProbes.withProbes(() => Effect.succeed(false)),
+      share: () => () => {},
+      watchJobs: jobProbes.watchJobs,
+      controlGroups: Effect.undefined,
+      clear: () => Effect.void,
+    };
+  },
 });
 
 export const AgentScopeThreadId = Context.Reference<string | undefined>(
