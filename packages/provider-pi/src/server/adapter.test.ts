@@ -5147,6 +5147,56 @@ describe("PiAdapterV2", () => {
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect("reports context usage after each finished message while the turn is running", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      fake.queueState({
+        sessionFile: FAKE_SESSION_FILE,
+        model: { provider: "openai", id: "large", contextWindow: 400_000 },
+      });
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread);
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit({ type: "response", command: "prompt", success: true });
+      yield* fake.emit({ type: "agent_start" });
+      yield* fake.emit({ type: "message_start", message: { role: "assistant" } });
+      yield* fake.emit({
+        type: "message_update",
+        usage: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, totalTokens: 0 },
+        assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "ok" },
+      });
+      yield* fake.emit({
+        type: "message_end",
+        message: {
+          role: "assistant",
+          content: [],
+          stopReason: "toolUse",
+          usage: { input: 1_800, cacheRead: 0, cacheWrite: 0, output: 8, totalTokens: 1_808 },
+        },
+      });
+      yield* fake.emit({ type: "agent_end", messages: [] });
+      yield* fake.emit({ type: "agent_settled" });
+      const first = yield* takeEvent(
+        (event) =>
+          event.type === "provider_turn.updated" &&
+          (event.providerTurn.tokenUsage !== undefined ||
+            event.providerTurn.status === "completed"),
+      );
+      assert.equal(first.type, "provider_turn.updated");
+      if (first.type !== "provider_turn.updated") return;
+      assert.equal(first.providerTurn.status, "running");
+      assert.deepInclude(first.providerTurn.tokenUsage, {
+        usedTokens: 1_808,
+        maxTokens: 400_000,
+      });
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("records turnTokenUsage summed over every assistant message of the turn", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;
