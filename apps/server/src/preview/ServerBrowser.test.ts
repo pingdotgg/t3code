@@ -16,6 +16,7 @@ import {
   type PreviewAutomationLoadError,
   type PreviewAutomationResizeResult,
   type PreviewAutomationSnapshot,
+  type PreviewAutomationSnapshotMetadata,
   type PreviewAutomationStatus,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
@@ -4991,6 +4992,38 @@ it.effect(
         ]);
       }),
     ).pipe(Effect.provide(layer)),
+);
+
+it.live("a snapshot's console entries include what the page threw and never caught", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const chromiumBrowser = yield* Effect.acquireRelease(
+        Effect.promise(() => chromium.launch({ headless: true })),
+        (launched) => Effect.promise(() => launched.close()),
+      );
+      const context = yield* Effect.promise(() => chromiumBrowser.newContext());
+      realContextOverride = context;
+      const { broker, tabId } = yield* ready;
+      const page = context.pages()[0]!;
+      yield* Effect.promise(() =>
+        page.setContent(`<button onclick="cart.total()">Total</button>
+          <script>console.error("Cart failed to load")</script>`),
+      );
+      yield* Effect.promise(() =>
+        Promise.all([page.waitForEvent("pageerror"), page.click("button")]),
+      );
+      const { consoleEntries } = yield* broker.invoke<PreviewAutomationSnapshotMetadata>({
+        scope,
+        tabId,
+        operation: "snapshot",
+        input: { pixelsRequired: false },
+      });
+      expect(consoleEntries.map(({ level, text }) => ({ level, text }))).toEqual([
+        { level: "error", text: "Cart failed to load" },
+        { level: "error", text: "Uncaught ReferenceError: cart is not defined" },
+      ]);
+    }),
+  ).pipe(Effect.provide(layer)),
 );
 
 it.effect("a desktop tab reports the size the desktop draws after a resize", () =>
