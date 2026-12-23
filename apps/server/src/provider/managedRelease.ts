@@ -102,6 +102,14 @@ export const makeDeleteUnusedReleases = Effect.gen(function* () {
   >();
   const windows = (yield* HostProcess.Platform) === "win32";
   const foldCase = (value: string) => (windows ? value.toLowerCase() : value);
+  // Another cleanup may have deleted a release since it was listed.
+  const realPath = (file: string) =>
+    fs.realPath(file).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed(path.resolve(file)),
+      ),
+    );
 
   return Effect.fn("deleteUnusedReleases")(
     function* (
@@ -120,17 +128,10 @@ export const makeDeleteUnusedReleases = Effect.gen(function* () {
       ) {
         const paths = yield* customBinaryPaths(instances);
         if (paths === null) return;
-        const configured = yield* Effect.forEach(paths, (file) =>
-          fs.realPath(file).pipe(
-            Effect.catchIf(
-              (error) => error.reason._tag === "NotFound",
-              () => Effect.succeed(path.resolve(file)),
-            ),
-          ),
-        );
+        const configured = yield* Effect.forEach(paths, realPath);
         const users = foldCase([...configured, executables.value].join("\n"));
         for (const directory of superseded) {
-          const names = [directory, yield* fs.realPath(directory)];
+          const names = [directory, yield* realPath(directory)];
           const inUse = names.some((name) => users.includes(foldCase(name + path.sep)));
           if (!inUse) yield* remove(directory);
         }

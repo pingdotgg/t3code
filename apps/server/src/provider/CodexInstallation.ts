@@ -672,6 +672,8 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
                 message: null,
               }) satisfies ProviderInstallState,
           );
+          // A cancel holds the gate until this ends, so only a cleanup of its own may start here.
+          if (options.deleteUnusedReleases) yield* pruneInactiveReleases;
         },
         Effect.scoped,
         Effect.uninterruptible,
@@ -881,9 +883,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
           message: release ? "Downloading Codex." : "Checking Codex.",
         };
         yield* SubscriptionRef.set(state, next);
-        // Cancel holds the gate until this work ends, so only a cleanup of its own may follow it.
-        const cleanUp = options.deleteUnusedReleases ? pruneInactiveReleases : Effect.void;
-        const work = (release ? install(release).pipe(Effect.andThen(cleanUp)) : reverify()).pipe(
+        const work = (release ? install(release) : reverify()).pipe(
           Effect.onError((cause) =>
             SubscriptionRef.update(state, (value) => {
               if (value.operationId !== operationId || value.phase === "succeeded") return value;
