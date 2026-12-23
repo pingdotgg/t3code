@@ -1,5 +1,6 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { hasManagedProgram, providerProgram } from "@t3tools/client-runtime/provider-install";
+import { providerVersionRow } from "@t3tools/client-runtime/provider-page-text";
 import { providerVersionState } from "@t3tools/client-runtime/provider-update";
 import {
   type AtomCommandResult,
@@ -10,7 +11,6 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import { useGT, useMessages } from "gt-react-native";
 import { type ReactNode, useRef, useState } from "react";
 
-import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
@@ -20,6 +20,7 @@ import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { ProblemRow, useReasonAlert } from "./components/ProblemRow";
 import { SettingsSection } from "./components/SettingsSection";
 import type { SettingsTarget } from "./settings-environment-filter";
 
@@ -50,7 +51,7 @@ function useCommandRunner(fallback: string) {
   return { pending, error, run };
 }
 
-/** Says when a provider's version is behind or unsupported, and updates it. */
+/** One row that updates a provider whose version is behind or unsupported. */
 export function ProviderVersionSection({
   environment,
   provider,
@@ -64,83 +65,52 @@ export function ProviderVersionSection({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const update = useAtomCommand(serverEnvironment.updateProvider, COMMAND_OPTIONS);
+  const showReason = useReasonAlert();
+  const updateProvider = useAtomCommand(serverEnvironment.updateProvider, COMMAND_OPTIONS);
   const { pending, error, run } = useCommandRunner(
     gt`The provider update command could not be started.`,
   );
   const [copied, setCopied] = useState<string | null>(null);
-  const [copyFailed, setCopyFailed] = useState(false);
-  const version = providerVersionState(provider, { enabled, dispatching: pending }, m);
-  const { advisory, available, installed, isUpdating } = version;
-  const problem = isUpdating ? undefined : (error ?? version.problem ?? undefined);
-  if (advisory === null && !isUpdating && error === null) return null;
-  const command = advisory?.updateCommand ?? null;
-  const byHand = command !== null && version.run === null && provider.enabled;
-  const footer = [
-    version.note,
-    byHand ? gt`Update this provider on the environment's machine.` : undefined,
-  ]
-    .filter(Boolean)
-    .join("\n");
-  const showsUpdate = isUpdating || (version.run !== null && !locked);
+  const row = providerVersionRow(
+    provider,
+    { enabled, locked, dispatching: pending, error, environment: environment.label },
+    m,
+  );
+  if (row === null) return null;
+  const { does, failure } = row;
+  const update = (targetVersion: string | undefined) =>
+    void run(() =>
+      updateProvider({
+        environmentId: environment.environmentId,
+        input: {
+          provider: provider.driver,
+          instanceId: provider.instanceId,
+          ...(targetVersion === undefined ? {} : { targetVersion }),
+        },
+      }),
+    );
+  const press = () => {
+    if (does.kind === "explain") {
+      showReason(row.label, does.text);
+    } else if (does.kind === "copy") {
+      void tryCopyTextWithHaptic(does.command, { target: "update command" }).then((done) => {
+        if (done) setCopied(does.command);
+      });
+    } else if (failure === null) {
+      update(does.targetVersion);
+    } else {
+      showReason(gt`Update failed`, failure, () => update(does.targetVersion));
+    }
+  };
   return (
-    <SettingsSection
-      title={advisory?.title ?? (isUpdating ? gt`Updating` : gt`Update failed`)}
-      separated
-      problem={
-        copyFailed ? gt`Could not copy the update command.` : showsUpdate ? undefined : problem
-      }
-      footer={footer === "" ? undefined : footer}
-    >
-      {installed === null ? null : (
-        <ListRowLayout label={gt`Installed version`} detail={installed} />
-      )}
-      {available === null ? null : (
-        <ListRowLayout
-          label={available.kind === "latest" ? gt`Latest version` : gt`Recommended version`}
-          detail={available.version}
-        />
-      )}
-      {showsUpdate ? (
-        <ListActionRow
-          icon="arrow.up.circle"
-          label={isUpdating ? gt`Updating` : version.run!.label}
-          {...(version.step === null ? {} : { description: version.step })}
-          problem={problem}
-          loading={isUpdating}
-          onPress={() => {
-            const targetVersion = version.run?.targetVersion;
-            void run(() =>
-              update({
-                environmentId: environment.environmentId,
-                input: {
-                  provider: provider.driver,
-                  instanceId: provider.instanceId,
-                  ...(targetVersion === undefined ? {} : { targetVersion }),
-                },
-              }),
-            );
-          }}
-        />
-      ) : null}
-      {command === null ? null : (
-        <Text key="command" selectable className="px-4 py-3 font-mono text-sm text-foreground">
-          {command}
-        </Text>
-      )}
-      {command === null ? null : (
-        <ListActionRow
-          key="copy"
-          icon="doc.on.doc"
-          label={copied === command ? gt`Copied` : gt`Copy update command`}
-          onPress={() => {
-            void tryCopyTextWithHaptic(command, { target: "update command" }).then((done) => {
-              setCopyFailed(!done);
-              if (done) setCopied(command);
-            });
-          }}
-        />
-      )}
+    <SettingsSection footer={row.footer ?? undefined}>
+      <ListActionRow
+        icon={does.kind === "copy" ? "doc.on.doc" : "arrow.up.circle"}
+        label={does.kind === "copy" && copied === does.command ? gt`Copied` : row.label}
+        loading={row.isUpdating}
+        problem={failure === null || does.kind !== "update" ? undefined : gt`Update failed`}
+        onPress={press}
+      />
     </SettingsSection>
   );
 }
@@ -206,6 +176,7 @@ export function ProviderProgramSection({
   // Without its state, nothing here can be trusted to still apply.
   const disabled = pending || signingIn || auth.error !== null || installation.error !== null;
   const operationId = program?.running?.operationId;
+  const problem = error ?? installation.error ?? program?.problem ?? null;
   const confirmRemoval = () =>
     void Dialog.confirm({
       title: gt`Remove the downloaded ${{ provider: program!.name }} runtime from ${{ environment: environment.label }}?`,
@@ -218,11 +189,13 @@ export function ProviderProgramSection({
     <SettingsSection
       title={gt`Runtime`}
       separated
-      problem={error ?? installation.error ?? program?.problem ?? undefined}
       footer={[...(program?.notes ?? []), footer].filter(Boolean).join("\n") || undefined}
     >
       {program === null ? null : (
         <ListRowLayout key="status" label={program.name} description={program.status} />
+      )}
+      {problem === null ? null : (
+        <ProblemRow key="problem" title={gt`Something went wrong`} reason={problem} />
       )}
       {program?.running ? (
         <Progress

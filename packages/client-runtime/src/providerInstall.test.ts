@@ -26,7 +26,7 @@ it("follows an install by what the environment reports, until it reports the pro
   expect(step(null)).toMatchObject({ kind: "checking" });
   expect(step(idle)).toMatchObject({
     kind: "offer",
-    note: "Codex isn't installed on Mac mini. Installing downloads 97 MB onto that machine.",
+    note: "Downloads 97 MB to Mac mini.",
   });
   expect(
     step({ ...idle, phase: "downloading", downloadedBytes: 24_100_000, operationId: "one" }),

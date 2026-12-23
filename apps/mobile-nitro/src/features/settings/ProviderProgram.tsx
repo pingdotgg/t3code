@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { hasManagedProgram, providerProgram } from "@t3tools/client-runtime/provider-install";
+import { providerVersionRow } from "@t3tools/client-runtime/provider-page-text";
 import { providerVersionState } from "@t3tools/client-runtime/provider-update";
 import {
   type AtomCommandResult,
@@ -21,8 +22,9 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { confirm } from "../../ui/uikit.ts";
-import { ActionRow, TextBlock, ValueRow } from "./controls.tsx";
+import { ActionRow, StatusRow } from "./controls.tsx";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
+import { ProblemRow, showReason } from "./ProblemRow.tsx";
 import { InstallProgress } from "./ProvidersScreen.tsx";
 
 type Environment = Pick<SettingsTarget, "environmentId" | "label">;
@@ -57,7 +59,7 @@ function useCommandRunner(fallback: string) {
   return { pending, error, run };
 }
 
-/** Says when a provider's version is behind or unsupported, and updates it. */
+/** One row that updates a provider whose version is behind or unsupported. */
 export function ProviderVersionSection({
   environment,
   provider,
@@ -74,74 +76,47 @@ export function ProviderVersionSection({
     m(msg("The provider update command could not be started.")),
   );
   const [copied, setCopied] = useState<string | null>(null);
-  const version = providerVersionState(provider, { enabled, dispatching: pending }, m);
-  const { advisory, available, installed, isUpdating } = version;
-  const problem = isUpdating ? undefined : (error ?? version.problem ?? undefined);
-  if (advisory === null && !isUpdating && error === null) return null;
-  const command = advisory?.updateCommand ?? null;
-  const byHand = command !== null && version.run === null && provider.enabled;
-  const showsUpdate = isUpdating || (version.run !== null && !locked);
-  const footer = [
-    version.note,
-    byHand ? m(msg("Update this provider on the environment's machine.")) : undefined,
-  ]
-    .filter(Boolean)
-    .join("\n");
+  const row = providerVersionRow(
+    provider,
+    { enabled, locked, dispatching: pending, error, environment: environment.label },
+    m,
+  );
+  if (row === null) return null;
+  const { does, failure } = row;
+  const update = (targetVersion: string | undefined) =>
+    void run(() =>
+      runAtomCommand(appAtomRegistry, serverEnvironment.updateProvider, {
+        environmentId: environment.environmentId,
+        input: {
+          provider: provider.driver,
+          instanceId: provider.instanceId,
+          ...(targetVersion === undefined ? {} : { targetVersion }),
+        },
+      }),
+    );
+  const press = () => {
+    if (does.kind === "explain") {
+      void showReason(row.label, does.text);
+    } else if (does.kind === "copy") {
+      copyText(does.command);
+      setCopied(does.command);
+    } else if (failure === null) {
+      update(does.targetVersion);
+    } else {
+      void showReason(m(msg("Update failed")), failure, () => update(does.targetVersion));
+    }
+  };
   return (
-    <GroupedSection
-      title={advisory?.title ?? (isUpdating ? m(msg("Updating")) : m(msg("Update failed")))}
-      separated
-      problem={showsUpdate ? undefined : problem}
-      {...(footer === "" ? {} : { footer })}
-    >
-      {installed === null ? null : (
-        <ValueRow key="installed" label={m(msg("Installed version"))} value={installed} />
-      )}
-      {available === null ? null : (
-        <ValueRow
-          key="available"
-          label={
-            available.kind === "latest" ? m(msg("Latest version")) : m(msg("Recommended version"))
-          }
-          value={available.version}
-        />
-      )}
-      {showsUpdate ? (
-        <ActionRow
-          key="update"
-          icon="arrow.up.circle"
-          title={version.run?.label ?? m(msg("Updating"))}
-          busyTitle={m(msg("Updating"))}
-          busy={isUpdating}
-          detail={version.step ?? undefined}
-          problem={problem}
-          onPress={() => {
-            const targetVersion = version.run?.targetVersion;
-            void run(() =>
-              runAtomCommand(appAtomRegistry, serverEnvironment.updateProvider, {
-                environmentId: environment.environmentId,
-                input: {
-                  provider: provider.driver,
-                  instanceId: provider.instanceId,
-                  ...(targetVersion === undefined ? {} : { targetVersion }),
-                },
-              }),
-            );
-          }}
-        />
-      ) : null}
-      {command === null ? null : <TextBlock key="command" lines={[command]} />}
-      {command === null ? null : (
-        <ActionRow
-          key="copy"
-          icon="doc.on.doc"
-          title={copied === command ? m(msg("Copied")) : m(msg("Copy update command"))}
-          onPress={() => {
-            copyText(command);
-            setCopied(command);
-          }}
-        />
-      )}
+    <GroupedSection {...(row.footer === null ? {} : { footer: row.footer })}>
+      <ActionRow
+        icon={does.kind === "copy" ? "doc.on.doc" : "arrow.up.circle"}
+        title={does.kind === "copy" && copied === does.command ? m(msg("Copied")) : row.label}
+        busyTitle={row.label}
+        busy={row.isUpdating}
+        spinner
+        problem={failure === null || does.kind !== "update" ? undefined : m(msg("Update failed"))}
+        onPress={press}
+      />
     </GroupedSection>
   );
 }
@@ -204,6 +179,11 @@ export function ProviderProgramSection({
   const disabled =
     pending || phase === "starting" || phase === "waiting" || phase === "verifying" || unread;
   const operationId = program?.running?.operationId;
+  const problem =
+    error ??
+    (installResult._tag === "Failure" ? m(msg("Could not read the installation state.")) : null) ??
+    program?.problem ??
+    null;
   const notes = [...(program?.notes ?? []), footer].filter(Boolean).join("\n");
   const removeRuntime = async () => {
     const confirmed = await confirm({
@@ -223,17 +203,13 @@ export function ProviderProgramSection({
     <GroupedSection
       title={m(msg("Runtime"))}
       separated
-      problem={
-        error ??
-        (installResult._tag === "Failure"
-          ? m(msg("Could not read the installation state."))
-          : program?.problem) ??
-        undefined
-      }
       {...(notes === "" ? {} : { footer: notes })}
     >
       {program === null ? null : (
-        <TextBlock key="status" title={program.name} lines={[program.status]} />
+        <StatusRow key="status" title={program.name} line={program.status} />
+      )}
+      {problem === null ? null : (
+        <ProblemRow key="problem" title={m(msg("Something went wrong"))} reason={problem} />
       )}
       {program?.running && program.running.percent !== null ? (
         <InstallProgress key="progress" percent={program.running.percent} />

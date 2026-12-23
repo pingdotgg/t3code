@@ -45,6 +45,9 @@ export function chatGptSignInHint(
     : null;
 }
 
+/** The same, in one line. */
+export const CHATGPT_SIGN_OUT_HINT = msg("Disconnect T3 Code in ChatGPT's settings too.");
+
 /** Said after a sign-out that OpenAI did not confirm. */
 export const chatGptSignOutWarning = (
   auth: Pick<ProviderAuthState, "phase" | "message"> | null,

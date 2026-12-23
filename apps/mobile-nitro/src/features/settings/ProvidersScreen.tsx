@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   CHATGPT_ACCOUNT_HINT,
+  CHATGPT_SIGN_OUT_HINT,
   chatGptSignInHint,
   chatGptSignOutWarning,
   isChatGptMethod,
@@ -58,6 +59,7 @@ import { startAddProvider } from "./addProviderEditor.ts";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
 import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { useSettingsEnvironmentMenu, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
+import { ProblemRow } from "./ProblemRow.tsx";
 import { useProviderAccounts } from "./providers.ts";
 
 /** apps/mobile's Settings → Providers: every account once, with its state on each environment. */
@@ -313,8 +315,15 @@ export function ProviderAccount(props: {
   };
 
   const signInHint = chatGptSignInHint(state, requestedMethod);
+  const signInFailure = state?.phase === "failed" ? state.message : null;
+  const failure =
+    error ??
+    authError ??
+    installError ??
+    (install?.kind === "offer" ? install.problem : null) ??
+    signInFailure;
   const status =
-    active || state?.phase === "failed" || state?.phase === "cancelled"
+    active || state?.phase === "cancelled"
       ? signInHint === null
         ? state.message
         : m(signInHint)
@@ -325,7 +334,7 @@ export function ProviderAccount(props: {
           : discovering
             ? m(msg("Discovering sign-in methods…"))
             : needsExternalSetup
-              ? m(msg("No in-app sign-in advertised. Follow the provider's docs to finish setup."))
+              ? m(msg`Sign in outside ${{ product: "T3 Code" }}`)
               : install !== null && install.kind !== "offer"
                 ? install.status
                 : isProviderCheckPending(provider)
@@ -339,10 +348,11 @@ export function ProviderAccount(props: {
       ? m(msg("After signing in, paste the address of the page your browser ends on."))
       : install?.kind === "offer"
         ? install.note
-        : (chatGptSignOutWarning(state) ??
-          (canSignIn && savedChatGptAccounts(methods).length > 0
+        : chatGptSignOutWarning(state) !== null
+          ? m(CHATGPT_SIGN_OUT_HINT)
+          : canSignIn && savedChatGptAccounts(methods).length > 0
             ? m(CHATGPT_ACCOUNT_HINT)
-            : undefined));
+            : undefined;
   const providerName = PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver;
   const name = provider.displayName ?? providerName;
   const email = signedIn && !active && provider.enabled ? provider.auth.email?.trim() : undefined;
@@ -384,13 +394,6 @@ export function ProviderAccount(props: {
     <GroupedSection
       title={props.title ?? m(msg("Account"))}
       separated
-      problem={
-        error ??
-        authError ??
-        installError ??
-        (install?.kind === "offer" ? install.problem : null) ??
-        undefined
-      }
       {...(footer === undefined ? {} : { footer })}
     >
       <ProviderAccountSummary
@@ -404,6 +407,19 @@ export function ProviderAccount(props: {
         }
         email={email}
       />
+      {failure === null ? null : (
+        <ProblemRow
+          key="problem"
+          title={
+            install?.kind === "offer"
+              ? m(msg("Installation failed"))
+              : signInFailure === null || error !== null
+                ? m(msg("Something went wrong"))
+                : m(msg("Sign-in failed"))
+          }
+          reason={failure}
+        />
+      )}
       {install?.kind === "running" && install.percent !== null ? (
         <InstallProgress key="progress" percent={install.percent} />
       ) : null}
@@ -659,7 +675,7 @@ function ProviderAccountSummary(props: {
         <Text fontSize={17} color={theme.foreground} numberOfLines={1} iosRenderer="core-text">
           {props.name}
         </Text>
-        <Text fontSize={14} color={theme.secondary} numberOfLines={0} lineHeight={19}>
+        <Text fontSize={14} color={theme.secondary} numberOfLines={1} lineHeight={19}>
           {props.email
             ? `${props.status} · ${revealed ? props.email : "••••••@••••••"}`
             : (props.status ?? "")}

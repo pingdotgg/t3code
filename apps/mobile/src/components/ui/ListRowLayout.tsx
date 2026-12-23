@@ -17,6 +17,8 @@ export interface ListRowContentProps {
   /** Rich secondary content under the description, such as scores with emphasized values. */
   readonly meta?: ReactNode;
   readonly disabled?: boolean;
+  /** Keeps what is under the label to one line, for a row that shows all of it when tapped. */
+  readonly oneLine?: boolean;
 }
 
 export function ListRowLayout({
@@ -28,6 +30,7 @@ export function ListRowLayout({
   detail,
   meta,
   disabled,
+  oneLine,
   accessory,
   tone = "default",
 }: ListRowContentProps & { readonly accessory?: ReactNode; readonly tone?: "default" | "danger" }) {
@@ -62,12 +65,20 @@ export function ListRowLayout({
           {label}
         </AppText>
         {description ? (
-          <AppText textRole="footnote" className="text-foreground-muted">
+          <AppText
+            textRole="footnote"
+            className="text-foreground-muted"
+            numberOfLines={oneLine ? 1 : undefined}
+          >
             {description}
           </AppText>
         ) : null}
         {problem ? (
-          <AppText textRole="footnote" className="text-danger-foreground">
+          <AppText
+            textRole="footnote"
+            className="text-danger-foreground"
+            numberOfLines={oneLine ? 1 : undefined}
+          >
             {problem}
           </AppText>
         ) : null}

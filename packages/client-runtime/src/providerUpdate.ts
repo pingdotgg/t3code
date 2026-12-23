@@ -23,11 +23,6 @@ export interface ProviderVersionAdvisory {
   readonly targetVersion: string | null;
 }
 
-const isLimited = (compatibility: ServerProviderCompatibilityAdvisory | undefined) =>
-  compatibility?.status === "graceful" ||
-  compatibility?.status === "unsupported" ||
-  compatibility?.status === "broken";
-
 export function getProviderVersionAdvisoryPresentation(
   advisory: ServerProviderVersionAdvisory | undefined,
   compatibility?: ServerProviderCompatibilityAdvisory | undefined,
@@ -129,10 +124,6 @@ export const canUpdateProvider = (provider: ServerProvider): boolean =>
   provider.versionAdvisory?.status === "behind_latest" &&
   provider.versionAdvisory.canUpdate === true;
 
-/** The server names the command it runs, whose arguments can differ from the one to copy. */
-const saysCommand = (progress: string | null, command: string): boolean =>
-  progress?.startsWith(`Running ${command.split(" ", 1)[0]} `) === true;
-
 export interface ProviderVersionState {
   /** Null while there is nothing to say about the installed version. */
   readonly advisory: ProviderVersionAdvisory | null;
@@ -145,15 +136,6 @@ export interface ProviderVersionState {
   readonly restartNotice: string | null;
   /** Null when T3 Code can't change this install itself; the command may still be known. */
   readonly run: { readonly label: string; readonly targetVersion?: string } | null;
-  /** The version to move to, when it is known. */
-  readonly available: { readonly kind: "latest" | "recommended"; readonly version: string } | null;
-  readonly installed: string | null;
-  /**
-   * The detail and progress for a page that lists the versions and the command itself, without what
-   * those already say.
-   */
-  readonly note: string | null;
-  readonly step: string | null;
 }
 
 /** What a provider's page says about its version, and what it can do about it. */
@@ -197,10 +179,6 @@ export function providerVersionState(
         }
       : null);
   const targetVersion = advisory?.targetVersion ?? null;
-  const available = getProviderVersionLabel(
-    targetVersion ?? provider?.versionAdvisory?.latestVersion,
-  );
-  const latestStatus = provider?.compatibilityAdvisory?.latestVersionStatus;
   const runnable =
     advisory !== null &&
     provider !== undefined &&
@@ -208,25 +186,16 @@ export function providerVersionState(
       ? Boolean(provider.compatibilityAdvisory?.message) &&
         provider.versionAdvisory?.canInstallVersion === true
       : isReinstall || canUpdateProvider(provider));
-  const plainUpdate =
-    runnable &&
-    !isReinstall &&
-    targetVersion === null &&
-    !(enabled && isLimited(provider?.compatibilityAdvisory));
   const progress = isUpdating
     ? ((updateState?.status === "queued" || updateState?.status === "running"
         ? updateState.message
         : null) ?? resolve(msg("Starting update")))
     : null;
-  const command = advisory?.updateCommand ?? null;
   return {
     advisory,
     isReinstall,
     isUpdating,
     progress,
-    step: command !== null && saysCommand(progress, command) ? null : progress,
-    note: plainUpdate ? null : (advisory?.detail ?? null),
-    installed: getProviderVersionLabel(provider?.installedVersion ?? provider?.version),
     problem:
       !isUpdating && (updateState?.status === "failed" || updateState?.status === "unchanged")
         ? updateState.message
@@ -241,15 +210,5 @@ export function providerVersionState(
             targetVersion,
           }
         : { label: isReinstall ? resolve(msg("Reinstall")) : resolve(msg("Update now")) },
-    available:
-      advisory === null || available === null
-        ? null
-        : targetVersion !== null
-          ? { kind: "recommended", version: available }
-          : provider?.versionAdvisory?.status === "behind_latest" &&
-              latestStatus !== "broken" &&
-              latestStatus !== "unsupported"
-            ? { kind: "latest", version: available }
-            : null,
   };
 }

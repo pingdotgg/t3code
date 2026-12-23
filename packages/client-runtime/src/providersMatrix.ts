@@ -262,7 +262,7 @@ const MIXED: MatrixState = {
   text: msg({ context: "on in some checkouts, off in others" })`Mixed`,
 };
 
-function providerCellState(
+export function providerCellState(
   provider: ServerProvider | undefined,
   { enabled, mixed, projectScoped }: ProviderInstanceEnablement,
 ): MatrixState {
@@ -525,23 +525,18 @@ export function providerEnvironmentState(
     : matrixStateLabel(state);
 }
 
-/** What an account needs on one environment, or how it is doing there. */
+/** What an account needs on one environment, or how it is doing there. One line; its page says more. */
 export function providerCellNote(cell: ProviderCell, resolve: M): ProviderNote | null {
   const { environment, instance, projectIds, state } = cell;
   const { enablementNote, summary } = describeProviderInstance(
     { config: environment.config, providers: environment.providers, row: instance, projectIds },
     resolve,
   );
-  const lines = (...parts: ReadonlyArray<string | null | undefined>) =>
-    parts.filter(Boolean).join("\n");
   switch (state.kind) {
     case "failed":
-      return {
-        tone: "danger",
-        text: lines(resolve(matrixStateLabel(state)), summary.detail, enablementNote),
-      };
+      return { tone: "danger", text: resolve(matrixStateLabel(state)) };
     case "sign-in":
-      return { tone: "warning", text: lines(resolve(matrixStateLabel(state)), enablementNote) };
+      return { tone: "warning", text: resolve(matrixStateLabel(state)) };
     case "on":
       return {
         tone: "muted",

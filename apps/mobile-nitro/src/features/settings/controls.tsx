@@ -5,6 +5,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { type RefreshControl, Text, TextInput, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
@@ -293,10 +294,10 @@ export function ActionRow(props: {
   readonly title: string;
   readonly busyTitle?: string;
   readonly busy?: boolean;
-  /** Smaller text under the title. */
-  readonly detail?: string | undefined;
-  /** Why the row's last action failed, in the failure color. */
+  /** That the row's last action failed, in one line. */
   readonly problem?: string | undefined;
+  /** Spins while busy, for what can take minutes. */
+  readonly spinner?: boolean;
   readonly disabled?: boolean;
   readonly destructive?: boolean;
   readonly onPress: () => void;
@@ -304,16 +305,12 @@ export function ActionRow(props: {
   const theme = useTheme();
   const danger = props.destructive === true ? theme.danger : undefined;
   const inert = props.disabled === true || props.busy === true;
-  const below = [
-    { key: "detail", text: props.detail, color: theme.secondary },
-    { key: "problem", text: props.problem, color: theme.danger },
-  ].filter(({ text }) => text !== undefined);
   const title = (
     <Text
       fontSize={17}
       color={inert ? theme.tertiary : (danger ?? theme.foreground)}
       numberOfLines={0}
-      {...(below.length === 0 ? { layout: { flex: 1 } } : {})}
+      {...(props.problem === undefined ? { layout: { flex: 1 } } : {})}
     >
       {props.busy === true ? (props.busyTitle ?? `${props.title}…`) : props.title}
     </Text>
@@ -330,18 +327,17 @@ export function ActionRow(props: {
       }}
     >
       <Icon name={props.icon} size={22} color={inert ? theme.tertiary : (danger ?? theme.icon)} />
-      {below.length === 0 ? (
+      {props.problem === undefined ? (
         title
       ) : (
-        <View layout={{ flex: 1, gap: 4, paddingTop: 12, paddingBottom: 12 }}>
+        <View layout={{ flex: 1, gap: 2, paddingTop: 10, paddingBottom: 10 }}>
           {title}
-          {below.map(({ key, text, color }) => (
-            <Text key={key} fontSize={14} color={color} numberOfLines={0} lineHeight={19}>
-              {text}
-            </Text>
-          ))}
+          <Text fontSize={14} color={theme.danger} numberOfLines={1} ellipsizeMode="tail">
+            {props.problem}
+          </Text>
         </View>
       )}
+      {props.spinner === true && props.busy === true ? <ActivityIndicator /> : null}
     </View>
   );
   return inert ? content : <Pressable onPress={props.onPress}>{content}</Pressable>;
@@ -507,6 +503,65 @@ function SecretInput(props: {
   );
 }
 
+/** How something is doing, with a value at the end and one line under it. Tapping it shows more. */
+export function StatusRow(props: {
+  readonly title: string;
+  readonly tone?: "danger";
+  readonly value?: string | undefined;
+  readonly line?: string | undefined;
+  readonly lineTone?: "danger";
+  readonly onPress?: () => void;
+}) {
+  const theme = useTheme();
+  const content = (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 12,
+        minHeight: 48,
+        paddingLeft: 18,
+        paddingRight: 18,
+        paddingTop: 10,
+        paddingBottom: 10,
+      }}
+    >
+      <View layout={{ flex: 1, gap: 2 }}>
+        <Text
+          fontSize={17}
+          color={props.tone === "danger" ? theme.danger : theme.foreground}
+          numberOfLines={1}
+        >
+          {props.title}
+        </Text>
+        {props.line === undefined ? null : (
+          <Text
+            fontSize={14}
+            color={props.lineTone === "danger" ? theme.danger : theme.muted}
+            numberOfLines={1}
+            ellipsizeMode="tail"
+          >
+            {props.line}
+          </Text>
+        )}
+      </View>
+      {props.value === undefined ? null : (
+        <Text fontSize={15} color={theme.secondary} numberOfLines={1}>
+          {props.value}
+        </Text>
+      )}
+      {props.onPress === undefined ? null : (
+        <Icon name="chevron.right" size={14} color={theme.tertiary} />
+      )}
+    </View>
+  );
+  return props.onPress === undefined ? (
+    content
+  ) : (
+    <Pressable onPress={props.onPress}>{content}</Pressable>
+  );
+}
+
 /** Plain multi-line text inside a grouped card, for status and details. */
 export function TextBlock(props: {
   readonly title?: string;
@@ -538,11 +593,11 @@ export function TextBlock(props: {
   );
 }
 
-/** A label and its value. With a chevron, tapping opens a picker or a menu laid over it. */
+/** A label, its value, and a chevron; tapping opens a picker or a menu laid over it. */
 export function ValueRow(props: {
   readonly label: string;
   readonly value: string;
-  readonly chevron?: "down" | "right";
+  readonly chevron: "down" | "right";
   readonly onPress?: () => void;
   readonly menu?: ReactNode;
   readonly disabled?: boolean;
@@ -574,13 +629,11 @@ export function ValueRow(props: {
       >
         {props.value}
       </Text>
-      {props.chevron === undefined ? null : (
-        <Icon
-          name={props.chevron === "down" ? "chevron.down" : "chevron.right"}
-          size={14}
-          color={theme.tertiary}
-        />
-      )}
+      <Icon
+        name={props.chevron === "down" ? "chevron.down" : "chevron.right"}
+        size={14}
+        color={theme.tertiary}
+      />
       {disabled ? null : props.menu}
     </View>
   );

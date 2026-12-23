@@ -1,6 +1,7 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   CHATGPT_ACCOUNT_HINT,
+  CHATGPT_SIGN_OUT_HINT,
   chatGptSignInHint,
   chatGptSignOutWarning,
   savedChatGptAccounts,
@@ -38,6 +39,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
+import { ProblemRow } from "./components/ProblemRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { type SettingsTarget } from "./settings-environment-filter";
 
@@ -183,8 +185,15 @@ export function ProviderAccount({
     provider.driver === "antigravity" &&
     (provider.auth.type === "gemini-api-key" || provider.auth.type === "agent-platform");
   const signInHint = chatGptSignInHint(state, requestedMethod);
+  const signInFailure = state?.phase === "failed" ? state.message : null;
+  const failure =
+    error ??
+    auth.error ??
+    installation.error ??
+    (install?.kind === "offer" ? install.problem : null) ??
+    signInFailure;
   const status =
-    active || state?.phase === "failed" || state?.phase === "cancelled"
+    active || state?.phase === "cancelled"
       ? signInHint === null
         ? state.message
         : m(signInHint)
@@ -195,7 +204,7 @@ export function ProviderAccount({
           : isDiscovering
             ? gt`Discovering sign-in methods…`
             : needsExternalSetup
-              ? gt`No in-app sign-in advertised. Follow the provider's docs to finish setup.`
+              ? gt`Sign in outside ${{ product: "T3 Code" }}`
               : install !== null && install.kind !== "offer"
                 ? install.status
                 : isProviderCheckPending(provider)
@@ -386,20 +395,16 @@ export function ProviderAccount({
     <SettingsSection
       title={title ?? gt`Account`}
       separated
-      problem={
-        error ??
-        auth.error ??
-        installation.error ??
-        (install?.kind === "offer" ? install.problem : null) ??
-        undefined
-      }
       footer={
         showCallback && !callbackIsCode
           ? gt`After signing in, paste the address of the page your browser ends on.`
           : install?.kind === "offer"
             ? install.note
-            : (chatGptSignOutWarning(state) ??
-              (hasSavedAccounts && canSignIn ? m(CHATGPT_ACCOUNT_HINT) : undefined))
+            : chatGptSignOutWarning(state) !== null
+              ? m(CHATGPT_SIGN_OUT_HINT)
+              : hasSavedAccounts && canSignIn
+                ? m(CHATGPT_ACCOUNT_HINT)
+                : undefined
       }
     >
       <View
@@ -424,6 +429,19 @@ export function ProviderAccount({
         </View>
         {trailing}
       </View>
+      {failure === null ? null : (
+        <ProblemRow
+          key="problem"
+          title={
+            install?.kind === "offer"
+              ? gt`Installation failed`
+              : signInFailure === null || error !== null
+                ? gt`Something went wrong`
+                : gt`Sign-in failed`
+          }
+          reason={failure}
+        />
+      )}
       {install?.kind === "running" ? (
         <Progress
           className="px-4 py-3"
@@ -555,7 +573,12 @@ function ProviderAccountSummary({
       <Text textRole="body" className="text-foreground" numberOfLines={1}>
         {name}
       </Text>
-      <Text accessibilityLiveRegion="polite" textRole="footnote" className="text-foreground-muted">
+      <Text
+        accessibilityLiveRegion="polite"
+        textRole="footnote"
+        className="text-foreground-muted"
+        numberOfLines={1}
+      >
         {email ? `${status} · ${revealed ? email : "••••••@••••••"}` : status}
       </Text>
     </>

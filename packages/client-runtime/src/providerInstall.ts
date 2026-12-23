@@ -102,8 +102,8 @@ export function providerInstallStep(
     retry: installation.phase === "failed" || installation.phase === "cancelled",
     note: resolve(
       installation.totalBytes === null
-        ? msg`${{ name }} isn't installed on ${{ environment }}. Installing downloads it onto that machine.`
-        : msg`${{ name }} isn't installed on ${{ environment }}. Installing downloads ${{ size: Math.ceil(installation.totalBytes / 1_000_000) }} MB onto that machine.`,
+        ? msg`Installs on ${{ environment }}.`
+        : msg`Downloads ${{ size: Math.ceil(installation.totalBytes / 1_000_000) }} MB to ${{ environment }}.`,
     ),
     problem: installation.phase === "failed" ? installation.message : null,
   };
@@ -326,22 +326,11 @@ export function providerProgram(
     status: runtime.status,
     running: signInInstalls ? null : runtime.running,
     problem: runtime.failed && !signInInstalls ? runtime.message : null,
-    notes: [
-      ...(runtime.failed || runtime.message === null || runtime.message === runtime.status
-        ? []
-        : [runtime.message]),
-      ...(customBinary
-        ? [resolve(msg("Uses the custom binary path below. Installation keeps that path."))]
-        : !runtime.installed && provider.setup?.canInstall !== true
-          ? [
-              resolve(
-                msg(
-                  "Automatic installation unavailable. Set a binary path or use another environment.",
-                ),
-              ),
-            ]
-          : []),
-    ],
+    notes: customBinary
+      ? [resolve(msg("Uses the custom binary path below."))]
+      : !runtime.installed && provider.setup?.canInstall !== true
+        ? [resolve(msg("T3 Code can't install it here."))]
+        : [],
     action:
       runtime.install === null || signInInstalls || (runtime.install.isUpdate && updateOffered)
         ? null
