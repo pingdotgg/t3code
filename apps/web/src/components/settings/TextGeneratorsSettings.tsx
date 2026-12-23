@@ -24,13 +24,16 @@ import { useServerConfigs } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import {
   checkTextGeneratorConfig,
+  discoveredModelsForConfig,
   rereadTextGeneratorModels,
   nextTextGeneratorId,
   refreshTextGeneratorModels,
+  textGeneratorConfigKey,
   testTextGeneratorModel,
   useTextGenerationTargets,
   useTextGeneratorModels,
   TEXT_GENERATOR_PRESETS,
+  type DiscoveredTextGeneratorModels,
   type TextGeneratorPreset,
   textGeneratorBrand,
   textGeneratorDisplayName,
@@ -312,7 +315,9 @@ function TextGeneratorWizard({
   );
   const [keyValid, setKeyValid] = useState(true);
   const [checking, setChecking] = useState(false);
+  const [discovering, setDiscovering] = useState(false);
   const [checkError, setCheckError] = useState<string | null>(null);
+  const [discovered, setDiscovered] = useState<DiscoveredTextGeneratorModels | null>(null);
   const [modelCount, setModelCount] = useState(0);
   // Fixed once saved, so editing the form again after Back updates the same generator.
   const [savedId, setSavedId] = useState<ProviderInstanceId | null>(
@@ -337,6 +342,9 @@ function TextGeneratorWizard({
       ? preset.id === "custom"
       : !["openai", "anthropic", "openrouter"].includes(textGeneratorBrand(existing));
   const canConnect = keyValid && Option.isSome(config) && (!keyRequired || apiKey !== "");
+  const configValue = Option.isSome(config) ? config.value : null;
+  const configKey = configValue === null ? null : textGeneratorConfigKey(configValue);
+  const discoveredModels = discoveredModelsForConfig(discovered, configValue);
   const name = Option.isSome(config)
     ? textGeneratorDisplayName(config.value, messages)
     : messages(preset.label);
@@ -344,13 +352,31 @@ function TextGeneratorWizard({
   // Another client or an agent removed the saved generator; saving would add it back.
   const removed = savedId !== null && !Object.hasOwn(generators, savedId);
 
+  const fetchModels = async () => {
+    if (!canConnect || discovering || checking || removed || configKey === null) return;
+    const id = savedId ?? newId(preset);
+    setDiscovering(true);
+    setCheckError(null);
+    const result = await checkTextGeneratorConfig(environmentId, id, config.value);
+    setDiscovering(false);
+    if ("error" in result) {
+      setDiscovered(null);
+      setCheckError(result.error);
+      return;
+    }
+    setDiscovered({ key: configKey, models: result.models });
+  };
+
   const connect = async () => {
-    if (!canConnect || checking || removed) return;
+    if (!canConnect || checking || discovering || removed) return;
     const id = savedId ?? newId(preset);
     setChecking(true);
     setCheckError(null);
     // The form is disabled while this runs, so the checked config is the one saved below.
-    const result = await checkTextGeneratorConfig(environmentId, id, config.value);
+    const result =
+      configKey !== null && discovered?.key === configKey
+        ? { models: discovered.models }
+        : await checkTextGeneratorConfig(environmentId, id, config.value);
     setChecking(false);
     if ("error" in result) {
       setCheckError(result.error);
@@ -400,7 +426,7 @@ function TextGeneratorWizard({
                 void connect();
               }}
             >
-              <fieldset disabled={checking} className="contents">
+              <fieldset disabled={checking || discovering} className="contents">
                 {existing === null ? (
                   <div className="grid gap-1.5">
                     <span className="text-sm font-medium">
@@ -448,9 +474,21 @@ function TextGeneratorWizard({
                 ) : null}
                 {showBaseUrl ? (
                   <div className="grid gap-1.5">
-                    <Label htmlFor="text-generator-url">
-                      <T>Base URL</T>
-                    </Label>
+                    <div className="flex items-center justify-between gap-2">
+                      <Label htmlFor="text-generator-url">
+                        <T>Base URL</T>
+                      </Label>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="ghost-muted"
+                        disabled={!canConnect || checking || discovering || removed}
+                        onClick={() => void fetchModels()}
+                      >
+                        <RefreshIcon refreshing={discovering} />
+                        {discovering ? gt`Fetching` : gt`Fetch models`}
+                      </Button>
+                    </div>
                     <Input
                       id="text-generator-url"
                       placeholder="http://localhost:11434/v1"
@@ -462,6 +500,20 @@ function TextGeneratorWizard({
                       spellCheck={false}
                       autoFocus={existing === null && preset.id === "custom"}
                     />
+                    {discoveredModels !== null ? (
+                      <div className="rounded-lg border bg-muted/20 p-2.5">
+                        <p className="mb-2 text-xs text-muted-foreground">
+                          {gt`${plural(
+                            { count: discoveredModels.length },
+                            {
+                              one: part`${{ count: discoveredModels.length }} upstream model found`,
+                              other: part`${{ count: discoveredModels.length }} upstream models found`,
+                            },
+                          )}`}
+                        </p>
+                        <TextGeneratorModelList models={discoveredModels} />
+                      </div>
+                    ) : null}
                   </div>
                 ) : null}
                 <div className="grid gap-1.5">
@@ -552,7 +604,11 @@ function TextGeneratorWizard({
               <Button variant="outline" onClick={onClose}>
                 <T>Cancel</T>
               </Button>
-              <Button type="submit" form={formId} disabled={!canConnect || checking || removed}>
+              <Button
+                type="submit"
+                form={formId}
+                disabled={!canConnect || checking || discovering || removed}
+              >
                 {checking ? <Spinner /> : null}
                 {checking ? gt`Connecting` : existing ? gt`Save and continue` : gt`Connect`}
               </Button>
@@ -690,7 +746,9 @@ function TextGeneratorModelList({
   const shown = needle
     ? models.filter(
         (model) =>
-          foldSearchText(model.id).includes(needle) || foldSearchText(model.name).includes(needle),
+          foldSearchText(model.id).includes(needle) ||
+          foldSearchText(model.name).includes(needle) ||
+          foldSearchText(JSON.stringify(model.parameters) ?? "").includes(needle),
       )
     : models;
   return (
@@ -725,7 +783,7 @@ function TextGeneratorModelList({
           <ul role="list" aria-label={gt`Models`}>
             {shown.map((model) => (
               <li key={model.id}>
-                <div className="flex items-center gap-2 px-3 py-2 text-sm">
+                <div className="grid gap-2 px-3 py-2 text-sm">
                   <span className="grid min-w-0 flex-1">
                     <span className="truncate">{model.name}</span>
                     {model.name !== model.id ? (
@@ -734,6 +792,17 @@ function TextGeneratorModelList({
                       </span>
                     ) : null}
                   </span>
+                  {model.parameters !== undefined ? (
+                    <details className="min-w-0">
+                      <summary
+                        aria-label={model.name}
+                        className="cursor-pointer text-xs font-medium text-muted-foreground"
+                      />
+                      <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted/40 p-2 font-mono text-2xs leading-relaxed">
+                        {JSON.stringify(model.parameters, null, 2)}
+                      </pre>
+                    </details>
+                  ) : null}
                 </div>
               </li>
             ))}

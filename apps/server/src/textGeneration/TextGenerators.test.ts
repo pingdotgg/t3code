@@ -245,6 +245,99 @@ it.effect("accepts null optional model names and content text", () =>
   }),
 );
 
+it.effect("keeps upstream model parameters for OpenAI-compatible and Anthropic catalogs", () =>
+  Effect.gen(function* () {
+    const upstream = vi.fn<typeof fetch>(async (url) => {
+      const path = new URL(String(url)).pathname;
+      if (path === "/v1/models" && String(url).includes("openai.test")) {
+        return Response.json([
+          {
+            id: "duplicate",
+            name: "First duplicate",
+            context_length: 4096,
+            pricing: { prompt: "0.1" },
+          },
+          {
+            id: "duplicate",
+            name: "Final duplicate",
+            context_length: 8192,
+            capabilities: { vision: true },
+          },
+          {
+            id: "openai/model-a",
+            name: "Model A",
+            object: "model",
+            created: 1_700_000_000,
+            owned_by: "example",
+          },
+        ]);
+      }
+      return Response.json({
+        data: [
+          {
+            id: "claude/model-a",
+            display_name: "Claude Model A",
+            created_at: "2026-01-01T00:00:00Z",
+            input_modalities: ["text", "image"],
+            capabilities: { extended_thinking: true },
+          },
+        ],
+        has_more: false,
+      });
+    });
+    const generators = yield* TextGenerators.TextGenerators.pipe(
+      Effect.provide(layer({ apiKey: "secret" })),
+    );
+
+    const openAIModels = yield* generators
+      .listModels({
+        id: ProviderInstanceId.make("openai-parameters"),
+        config: {
+          kind: "openaiCompatible",
+          baseUrl: "https://openai.test/v1",
+          apiKey: "secret",
+          enabled: true,
+        },
+      })
+      .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+    expect(openAIModels.models).toEqual([
+      {
+        id: "duplicate",
+        name: "Final duplicate",
+        parameters: { context_length: 8192, capabilities: { vision: true } },
+      },
+      {
+        id: "openai/model-a",
+        name: "Model A",
+        parameters: { object: "model", created: 1_700_000_000, owned_by: "example" },
+      },
+    ]);
+
+    const anthropicModels = yield* generators
+      .listModels({
+        id: ProviderInstanceId.make("anthropic-parameters"),
+        config: {
+          kind: "anthropic",
+          baseUrl: "https://anthropic.test/v1",
+          apiKey: "secret",
+          enabled: true,
+        },
+      })
+      .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+    expect(anthropicModels.models).toEqual([
+      {
+        id: "claude/model-a",
+        name: "Claude Model A",
+        parameters: {
+          created_at: "2026-01-01T00:00:00Z",
+          input_modalities: ["text", "image"],
+          capabilities: { extended_thinking: true },
+        },
+      },
+    ]);
+  }),
+);
+
 it.effect.each([
   {
     name: "skips gemini and minimax substrings",

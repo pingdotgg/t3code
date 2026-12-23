@@ -1116,6 +1116,8 @@ export type TextGeneratorUpdate = typeof TextGeneratorUpdate.Type;
 export const TextGeneratorModel = Schema.Struct({
   id: TrimmedNonEmptyString,
   name: TrimmedNonEmptyString,
+  /** Provider-specific metadata returned by the upstream model catalog. */
+  parameters: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
 });
 export type TextGeneratorModel = typeof TextGeneratorModel.Type;
 

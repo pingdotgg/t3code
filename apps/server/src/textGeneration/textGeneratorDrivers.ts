@@ -130,9 +130,32 @@ const withTimeout =
 const sortModels = (models: Iterable<TextGeneratorModel>) =>
   [...models].sort((left, right) => left.id.localeCompare(right.id));
 
-const readModel = (entry: { readonly id: string; readonly name?: string | null | undefined }) => {
+const dedupeModels = (models: Iterable<TextGeneratorModel>) => {
+  const byId = new Map<string, TextGeneratorModel>();
+  for (const model of models) byId.set(model.id, model);
+  return byId.values();
+};
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const readModel = (entry: unknown): TextGeneratorModel | undefined => {
+  if (!isRecord(entry) || typeof entry.id !== "string") return undefined;
   const id = entry.id.trim();
-  return id ? { id, name: entry.name?.trim() || id } : undefined;
+  if (!id) return undefined;
+  const name = [entry.name, entry.display_name].find(
+    (value): value is string => typeof value === "string" && value.trim().length > 0,
+  );
+  const parameters = Object.fromEntries(
+    Object.entries(entry).filter(
+      ([key]) => key !== "id" && key !== "name" && key !== "display_name",
+    ),
+  );
+  return {
+    id,
+    name: name?.trim() || id,
+    ...(Object.keys(parameters).length > 0 ? { parameters } : {}),
+  };
 };
 
 const ChatCompletion = Schema.Struct({
@@ -144,10 +167,9 @@ const ChatCompletion = Schema.Struct({
   ),
 });
 const OpenAIModelList = Schema.Struct({
-  data: Schema.Array(
-    Schema.Struct({ id: Schema.String, name: Schema.optional(Schema.NullOr(Schema.String)) }),
-  ),
+  data: Schema.Array(Schema.Unknown),
 });
+const OpenAIModelListResponse = Schema.Union([OpenAIModelList, Schema.Array(Schema.Unknown)]);
 
 const openAICompatible: TextGeneratorDriver = {
   kind: "openaiCompatible",
@@ -177,8 +199,17 @@ const openAICompatible: TextGeneratorDriver = {
     const { label } = connection;
     let request = HttpClientRequest.get(endpoint(connection, "/models"));
     if (connection.apiKey) request = HttpClientRequest.bearerToken(request, connection.apiKey);
-    return sendJson(label, request, OpenAIModelList).pipe(
-      Effect.map((list) => sortModels(list.data.flatMap((entry) => readModel(entry) ?? []))),
+    return sendJson(label, request, OpenAIModelListResponse).pipe(
+      Effect.map((list) => {
+        const entries: ReadonlyArray<unknown> = isRecord(list)
+          ? Array.isArray(list.data)
+            ? list.data
+            : []
+          : Array.isArray(list)
+            ? list
+            : [];
+        return sortModels(dedupeModels(entries.flatMap((entry) => readModel(entry) ?? [])));
+      }),
       withTimeout(label, LIST_MODELS_TIMEOUT),
     );
   },
@@ -192,12 +223,7 @@ const AnthropicMessage = Schema.Struct({
   ),
 });
 const AnthropicModelPage = Schema.Struct({
-  data: Schema.Array(
-    Schema.Struct({
-      id: Schema.String,
-      display_name: Schema.optional(Schema.NullOr(Schema.String)),
-    }),
-  ),
+  data: Schema.Array(Schema.Unknown),
   has_more: Schema.optional(Schema.Boolean),
   last_id: Schema.optional(Schema.NullOr(Schema.String)),
 });
@@ -256,7 +282,7 @@ const anthropic: TextGeneratorDriver = {
           AnthropicModelPage,
         );
         for (const entry of result.data) {
-          const model = readModel({ id: entry.id, name: entry.display_name });
+          const model = readModel(entry);
           if (model) models.set(model.id, model);
         }
         if (!result.has_more || !result.last_id || result.last_id === after) break;

@@ -1,7 +1,29 @@
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { nextTextGeneratorId } from "./textGenerators";
+import {
+  discoveredModelsForConfig,
+  nextTextGeneratorId,
+  textGeneratorConfigKey,
+} from "./textGenerators";
+
+describe("discovered text generator models", () => {
+  it("reuses a catalog only for the config that fetched it", () => {
+    const config = {
+      kind: "openaiCompatible" as const,
+      baseUrl: "https://models.example/v1",
+      apiKey: "key",
+      enabled: true,
+    };
+    const models = [{ id: "example/model", name: "Example Model" }];
+    const discovered = { key: textGeneratorConfigKey(config), models };
+
+    expect(discoveredModelsForConfig(discovered, config)).toEqual(models);
+    expect(
+      discoveredModelsForConfig(discovered, { ...config, baseUrl: "https://other.example/v1" }),
+    ).toBeNull();
+  });
+});
 
 describe("nextTextGeneratorId", () => {
   it("skips ids that would make a selection name another target", () => {
