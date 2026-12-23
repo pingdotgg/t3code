@@ -365,4 +365,58 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
       );
     },
   );
+
+  it.effect.each(["Stop times out", "the agent process ends"] as const)(
+    "switching back after a steer to another provider first ends the turn it left running: %s",
+    (left) => {
+      const claudeModel = { instanceId: ProviderInstanceId.make("claude"), model: "claude-model" };
+      const story = Story.make({
+        name: "switch-back-after-steer",
+        defaultModel: codexModel,
+        providers: { codex: {}, claude: {} },
+      });
+      const { codex, claude } = story.providers;
+      const t1 = Thread.ref("switch-back-after-steer");
+      // Codex accepts the interrupt but never confirms that its turn ended.
+      const unconfirmedInterrupt = [
+        Story.call(codex.interruptTurn, { threadId: t1 }),
+        Story.succeed(codex.interruptTurn),
+      ];
+
+      return story(
+        Story.runningTurn(t1, "first"),
+        Story.when(Thread.restart(t1, "on Claude", { modelSelection: claudeModel })),
+        ...unconfirmedInterrupt,
+        ...(left === "Stop times out"
+          ? [
+              Story.when(Thread.interrupt(t1)),
+              ...unconfirmedInterrupt,
+              Story.advance("30 seconds"),
+              Story.when(Thread.send(t1, "back on Codex", { modelSelection: codexModel })),
+              ...unconfirmedInterrupt,
+            ]
+          : [
+              Story.emit(Provider.noWait(Provider.streamEnded(t1))),
+              Story.advance("30 seconds"),
+              Story.turnStarts(t1, undefined, { provider: claude }),
+              Story.emit(Provider.turnCompleted(t1)),
+              Story.when(Thread.send(t1, "back on Codex", { modelSelection: codexModel })),
+              Story.call(claude.unloadThread, { threadId: t1 }),
+              Story.succeed(claude.unloadThread),
+            ]),
+        Story.turnStarts(t1, undefined, { provider: codex }),
+        Story.projection(t1, (p) => {
+          const [first, last] = [p.runs[0]!, p.runs.at(-1)!];
+          const codexThread = last.providerThreadId;
+          assert.notEqual(first.providerThreadId, codexThread);
+          assert.deepEqual(
+            p.providerTurns
+              .filter((turn) => turn.providerThreadId === codexThread)
+              .map((turn) => turn.status),
+            ["interrupted", "running"],
+          );
+        }),
+      );
+    },
+  );
 });
