@@ -9,16 +9,10 @@ import {
 } from "@t3tools/client-runtime/pull-request-list";
 import { SavedViewIdentity } from "@t3tools/client-runtime/saved-views";
 import { readSearchQueryHistory } from "@t3tools/client-runtime/search-query-history";
-import {
-  EnvironmentId,
-  IssueInvolvement,
-  IssueListSort,
-  IssueListState,
-  ProjectId,
-  PullRequestMergeMethod,
-  SidebarProjectGroupingMode,
-} from "@t3tools/contracts";
-import { ToolCallVisibility } from "@t3tools/contracts/settings";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { IssueInvolvement, IssueListSort, IssueListState } from "@t3tools/contracts/issue";
+import { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
+import { SidebarProjectGroupingMode, ToolCallVisibility } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { MOBILE_THEME_IDS, type MobileThemeId } from "@t3tools/shared/mobileTheme";

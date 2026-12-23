@@ -1,4 +1,4 @@
-import { TextGenerationError } from "@t3tools/contracts";
+import { TextGenerationError } from "@t3tools/contracts/git";
 import { readCustomModelEntries } from "@t3tools/shared/model";
 import * as FileSystem from "effect/FileSystem";
 import * as Effect from "effect/Effect";
