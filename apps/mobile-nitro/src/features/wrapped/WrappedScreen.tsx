@@ -201,9 +201,7 @@ export function WrappedScreen() {
               }}
             >
               <Text fontSize={46} fontWeight="bold" color={START.ink} layout={{ maxWidth: 300 }}>
-                {isTooFew
-                  ? m(msg("Not enough prompts this year."))
-                  : m(msg("Your year in T3 Code."))}
+                {isTooFew ? m(msg("Not enough prompts.")) : m(msg("Your year in T3 Code."))}
               </Text>
               <View layout={{ height: 18 }} />
               <T3Reflection />

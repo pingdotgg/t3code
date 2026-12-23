@@ -194,7 +194,7 @@ export function WrappedPage() {
     <div className="fixed inset-0 z-60">
       {!hasStory ? (
         <StartSlide
-          title={isTooFew ? <T>Not enough prompts this year.</T> : <T>Your year in T3 Code.</T>}
+          title={isTooFew ? <T>Not enough prompts.</T> : <T>Your year in T3 Code.</T>}
           machines={
             <>
               {machines.map((env) => (
