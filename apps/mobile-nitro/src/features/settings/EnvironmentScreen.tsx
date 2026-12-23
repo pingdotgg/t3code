@@ -15,6 +15,7 @@ import { environmentSession } from "../../state/server.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { selectOnlySettingsEnvironment } from "./EnvironmentPicker.tsx";
 import { ProvidersSection, RoutesSection, ServerUpdateSection } from "./EnvironmentSections.tsx";
 import { ConnectionEnvironmentRow, setEnvironmentPinned } from "./EnvironmentRows.tsx";
 
@@ -87,7 +88,10 @@ export function EnvironmentScreen() {
           title={m(msg("Sharing & access"))}
           subtitle={m(msg("Pairing links and the clients that can connect."))}
           chevron
-          onPress={() => navigation.push("AccessEnvironment", { environmentId })}
+          onPress={() => {
+            selectOnlySettingsEnvironment(environmentId);
+            navigation.push("Access");
+          }}
         />
       </GroupedSection>
       {outdated ? (

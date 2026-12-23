@@ -593,6 +593,8 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
 });
 
 type AuthorizedClientsHeaderActionProps = {
+  /** Opens the dialog for a new pairing link right away. */
+  readonly initiallyOpen?: boolean;
   environmentId: EnvironmentId;
   onPairingLinkCreated: (result: AuthPairingCredentialResult) => void;
   canRevokeOthers: boolean;
@@ -606,6 +608,7 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
   canRevokeOthers,
   onRevokeOtherClients,
   delegatableScopes,
+  initiallyOpen = false,
 }: AuthorizedClientsHeaderActionProps) {
   const gt = useGT();
   const m = useMessages();
@@ -617,7 +620,7 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
   const createPairingCredential = useAtomCommand(authEnvironment.createPairingCredential, {
     reportFailure: false,
   });
-  const [dialogOpen, setDialogOpen] = useState(false);
+  const [dialogOpen, setDialogOpen] = useState(initiallyOpen);
   const pairingDialogSessionRef = useRef(0);
   const [pairingLabel, setPairingLabel] = useState("");
   const [pairingScopes, setPairingScopes] = useState<ReadonlyArray<AuthGrantScope>>([

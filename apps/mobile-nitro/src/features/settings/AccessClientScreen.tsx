@@ -10,21 +10,27 @@ import {
   type DeviceRevocation,
   deviceRevocation,
   deviceRevocationCopy,
+  grantedScopes,
   sessionRevocationCopy,
   withUnansweredPlaces,
 } from "@t3tools/client-runtime/access-matrix";
+import { toServerClock } from "@t3tools/client-runtime/clock";
+import { formatExpiresInLabel } from "@t3tools/client-runtime/relative-time";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { AuthAccessWriteScope } from "@t3tools/contracts/auth";
+import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import { msg } from "gt-i18n";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { useState } from "react";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { useIsFocused } from "../../lib/screenState.ts";
+import { useSecondClock } from "../../lib/useSecondClock.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { authEnvironment } from "../../state/auth.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -33,17 +39,19 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { alert, confirmAlert } from "../../ui/uikit.ts";
 import { runDeviceRevoke, useAccessClients } from "./accessClients.ts";
 import { AccessPage, MachineIcon } from "./AccessScreen.tsx";
-import { ActionRow, Note } from "./controls.tsx";
+import { ActionRow, Note, TextBlock } from "./controls.tsx";
 import { MatrixListRow } from "./EnvironmentMatrix.tsx";
 
+const formatDateTime = (iso: string) =>
+  new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 const formatDate = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, { dateStyle: "medium" });
 
 /** One client: what each environment says about it, and how to end its access. */
 export function AccessClientScreen() {
   const m = useMessages();
-  const { clientKey } = useRoute().params as SettingsRoutes["AccessClient"];
-  const access = useAccessClients();
+  const { clientKey, everywhere } = useRoute().params as SettingsRoutes["AccessClient"];
+  const access = useAccessClients(everywhere);
   const listed = access.rows.find(({ key }) => key === clientKey);
   const [seen, setSeen] = useState(listed);
   const row = withUnansweredPlaces(listed, seen, access.environments);
@@ -54,9 +62,16 @@ export function AccessClientScreen() {
   return (
     <AccessPage title={name ?? m(msg("Client"))}>
       {row === undefined ? (
-        <Note>{m(msg("This client isn't listed by any connected environment."))}</Note>
+        <Note>
+          {clientKey.startsWith("link:")
+            ? m(msg("This pairing link has been used, revoked, or has expired."))
+            : m(msg("This client isn't listed by any connected environment."))}
+        </Note>
       ) : (
-        <Client row={row} {...access} />
+        <>
+          {row.kind === "link" ? <OpenLink row={row} /> : <Client row={row} {...access} />}
+          <GrantedScopes row={row} />
+        </>
       )}
     </AccessPage>
   );
@@ -135,8 +150,8 @@ function Client({
         {row.places.map((place) => {
           const { environment, sessions } = place;
           const revoke =
-            row.kind === "sessions"
-              ? environment.canWrite && environment.read === "ready"
+            row.kind === "sessions" || (row.kind === "device" && revocation === null)
+              ? environment.canWrite && environment.read === "ready" && sessions.length > 0
                 ? () => revokeSession(place)
                 : undefined
               : revocation?.targets.includes(environment)
@@ -187,5 +202,98 @@ function Client({
         </GroupedSection>
       ) : null}
     </>
+  );
+}
+
+/** A pairing link nobody has used yet, with the time it has left. */
+function OpenLink({ row }: { readonly row: AccessClientRow }) {
+  const m = useMessages();
+  const [busy, setBusy] = useState(false);
+  // Reads 0 while the page is covered, when nothing shows the countdown.
+  const clockMs = useSecondClock(useIsFocused());
+  const { link } = row;
+  const environment = row.places[0]?.environment;
+  if (link === null || environment === undefined) return null;
+  const { environmentId, label } = environment;
+  const revoke = async () => {
+    const confirmed = await confirmAlert({
+      title: m(msg`Revoke ${{ name: row.name }}?`),
+      message: m(msg("Nobody can pair with this link anymore.")),
+      confirmTitle: m(msg("Revoke")),
+      destructive: true,
+    });
+    if (!confirmed || !readEnvironmentScope(environmentId, AuthAccessWriteScope)) return;
+    setBusy(true);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      authEnvironment.revokePairingLink,
+      { environmentId, input: { id: link.id } },
+      { reportFailure: false },
+    );
+    setBusy(false);
+    // The page then says that the link is gone.
+    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+    alert(
+      mNow(msg("Could not revoke pairing link")),
+      accessFailureMessage(squashAtomCommandFailure(result), label, mNow) ??
+        mNow(msg("The action could not be completed. Try again.")),
+    );
+  };
+  return (
+    <>
+      <GroupedSection separated title={m(msg("Pairing link"))}>
+        <MatrixListRow
+          leading={<MachineIcon environment={environment} />}
+          title={label}
+          note={{
+            tone: "muted",
+            text: m(msg`Link created at ${{ time: formatDateTime(link.createdAt) }}`),
+          }}
+          {...(clockMs === 0
+            ? {}
+            : {
+                value: formatExpiresInLabel(
+                  link.expiresAt,
+                  toServerClock(environmentId, clockMs),
+                  m,
+                ),
+              })}
+        />
+      </GroupedSection>
+      {environment.canWrite ? (
+        <GroupedSection>
+          <ActionRow
+            icon="xmark.circle"
+            destructive
+            title={m(msg("Revoke"))}
+            busy={busy}
+            busyTitle={m(msg("Revoking…"))}
+            onPress={() => void revoke()}
+          />
+        </GroupedSection>
+      ) : null}
+    </>
+  );
+}
+
+function GrantedScopes({ row }: { readonly row: AccessClientRow }) {
+  const m = useMessages();
+  const groups = grantedScopes(row);
+  if (groups.length === 0) return null;
+  return (
+    <GroupedSection title={m(msg("Granted scopes"))}>
+      {groups.map(({ environments, scopes }) => (
+        <TextBlock
+          key={environments[0]!.environmentId}
+          {...(groups.length === 1
+            ? {}
+            : { title: environments.map(({ label }) => label).join(", ") })}
+          lines={scopes.map((scope) => {
+            const title = AUTH_SCOPE_OPTIONS.find((option) => option.scope === scope)?.title;
+            return title === undefined ? scope : m(title);
+          })}
+        />
+      ))}
+    </GroupedSection>
   );
 }

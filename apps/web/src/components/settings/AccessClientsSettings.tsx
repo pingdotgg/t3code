@@ -7,6 +7,7 @@ import {
   accessPlaceDetails,
   accessPlaceLabel,
   accessPlacesKey,
+  allOtherClientsRevocationCopy,
   buildAccessClientRows,
   clientPageNote,
   createAccessEnvironmentsAtom,
@@ -16,18 +17,21 @@ import {
   emptyAccessNote,
   hiddenAccessNote,
   offlineAccessNote,
+  otherClientsTargets,
   sessionRevocationCopy,
   withUnansweredPlaces,
 } from "@t3tools/client-runtime/access-matrix";
 import { matrixState, matrixStateLabel } from "@t3tools/client-runtime/environment-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import {
   BotIcon,
   GlobeIcon,
+  LinkIcon,
   type LucideIcon,
   MonitorIcon,
+  PlusIcon,
   SmartphoneIcon,
   TabletIcon,
 } from "lucide-react";
@@ -53,11 +57,13 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
 import {
   AccessRevokeDialog,
   deviceRevokeRun,
+  otherClientsRevokeRun,
   type RevokeStep,
   sessionRevokeRun,
 } from "./AccessRevokeDialog";
@@ -105,10 +111,13 @@ function useAccessClients() {
   };
 }
 
-/** Every client once, with where it can connect. The other view manages one environment. */
+/** Every client once, with where it can connect. An environment's own page manages the rest. */
 export function AccessClientsSettings(props: {
   /** Shows the environment a device waits on, where it can be approved. */
   readonly onOpenRequest: (environmentId: EnvironmentId) => void;
+  /** Shows the environment a pairing link is for, where it can be shared or revoked. */
+  readonly onOpenLink: (environmentId: EnvironmentId) => void;
+  readonly onCreateLink: (environmentId: EnvironmentId) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -116,16 +125,23 @@ export function AccessClientsSettings(props: {
   const { environments, rows } = access;
   const [openKey, setOpenKey] = useState<string | null>(null);
   const columns = accessColumns(environments);
+  const [revokeStep, setRevokeStep] = useState<RevokeStep | null>(null);
+  const revocable = otherClientsTargets(environments, access.deviceKey);
+  const linkable = environments.filter(({ online, canCreateLink }) => online && canCreateLink);
   const unread = environments.filter(({ failure }) => failure !== null);
   const emptyNote = rows.length > 0 ? null : emptyAccessNote(environments);
   const empty = emptyNote === null ? null : m(emptyNote);
-  const notes = [offlineAccessNote(environments), hiddenAccessNote(environments)]
-    .flatMap((note) => (note === null ? [] : [m(note)]))
-    .filter((note) => note !== empty);
+  const notes = [
+    ...[offlineAccessNote(environments), hiddenAccessNote(environments)]
+      .flatMap((note) => (note === null ? [] : [m(note)]))
+      .filter((note) => note !== empty),
+    gt`Pick one environment above to change its own settings, such as network access and T3 Connect.`,
+  ];
   const open = (row: AccessClientRow) => {
-    const waiting = row.kind === "request" ? row.places[0] : undefined;
-    if (waiting === undefined) setOpenKey(row.key);
-    else props.onOpenRequest(waiting.environment.environmentId);
+    const environmentId = row.link === null ? undefined : row.places[0]?.environment.environmentId;
+    if (environmentId === undefined) setOpenKey(row.key);
+    else if (row.kind === "request") props.onOpenRequest(environmentId);
+    else props.onOpenLink(environmentId);
   };
   return (
     <>
@@ -133,6 +149,42 @@ export function AccessClientsSettings(props: {
         id={ALL_CLIENTS_SECTION_ID}
         title={gt`Clients`}
         description={gt`Every device and browser that can connect, and when each environment last saw it.`}
+        headerAction={
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {revocable.length === 0 ? null : (
+              <Button
+                size="xs"
+                variant="destructive-outline"
+                onClick={() =>
+                  setRevokeStep({
+                    ...allOtherClientsRevocationCopy(revocable, access.deviceKey, m),
+                    confirm: gt`Revoke others`,
+                    failed: false,
+                    run: otherClientsRevokeRun(revocable, m),
+                  })
+                }
+              >
+                {gt`Revoke others`}
+              </Button>
+            )}
+            {linkable.length === 0 ? null : (
+              <Menu>
+                <MenuTrigger render={<Button size="xs" />}>
+                  <PlusIcon aria-hidden className="size-3" />
+                  <T>Create link</T>
+                </MenuTrigger>
+                <MenuPopup align="end">
+                  {linkable.map(({ environmentId, label, machine }) => (
+                    <MenuItem key={environmentId} onClick={() => props.onCreateLink(environmentId)}>
+                      <EnvironmentMachineIcon aria-hidden kind={machine} className="size-3.5" />
+                      <span dir={textDirection(label)}>{label}</span>
+                    </MenuItem>
+                  ))}
+                </MenuPopup>
+              </Menu>
+            )}
+          </div>
+        }
       >
         {unread.map(({ environmentId, label, failure, retrying }) => (
           <SettingsRow
@@ -177,6 +229,7 @@ export function AccessClientsSettings(props: {
           ))}
         </div>
       ) : null}
+      <AccessRevokeDialog step={revokeStep} onStep={setRevokeStep} />
       <Dialog open={openKey !== null} onOpenChange={(next) => next || setOpenKey(null)}>
         <DialogPopup>
           {openKey === null ? null : (
@@ -203,11 +256,15 @@ function ClientsTable(props: {
   const groups = [
     {
       title: gt`Devices`,
-      rows: props.rows.filter(({ kind }) => kind !== "sessions"),
+      rows: props.rows.filter(({ kind }) => kind !== "sessions" && kind !== "link"),
     },
     {
       title: gt`Other clients`,
       rows: props.rows.filter(({ kind }) => kind === "sessions"),
+    },
+    {
+      title: gt`Pairing links`,
+      rows: props.rows.filter(({ kind }) => kind === "link"),
     },
   ].filter(({ rows }) => rows.length > 0);
   return (
@@ -297,14 +354,14 @@ function StickyCell(props: { readonly header?: boolean; readonly children: React
 }
 
 function ClientName({ row }: { readonly row: AccessClientRow }) {
-  const Icon = CLIENT_ICONS[row.deviceType];
+  const Icon = row.kind === "link" ? LinkIcon : CLIENT_ICONS[row.deviceType];
   return (
     <span className="flex min-w-0 items-center gap-2.5">
       <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
       <span className="min-w-0 flex-1">
         <button
           type="button"
-          aria-haspopup={row.kind === "request" ? undefined : "dialog"}
+          aria-haspopup={row.link === null ? "dialog" : undefined}
           className="-mx-1 block max-w-full cursor-pointer truncate rounded-sm px-1 text-left text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
           dir={textDirection(row.name)}
         >
@@ -447,8 +504,8 @@ function ClientDetails(props: {
           {row.places.map((place) => {
             const { environment, sessions } = place;
             const revoke =
-              row.kind === "sessions"
-                ? environment.canWrite && environment.read === "ready"
+              row.kind === "sessions" || (row.kind === "device" && revocation === null)
+                ? environment.canWrite && environment.read === "ready" && sessions.length > 0
                   ? () => revokeSession(place)
                   : undefined
                 : revocation?.targets.includes(environment)

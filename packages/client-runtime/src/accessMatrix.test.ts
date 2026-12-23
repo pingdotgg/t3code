@@ -65,6 +65,7 @@ const environment = (
   canWrite: true,
   canCreateLink: true,
   approvalRequired: true,
+  permissions: "full",
   lists: environmentAccessLists({
     pairingLinks: [],
     clientSessions,

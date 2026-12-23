@@ -21,11 +21,11 @@ import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime
 
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { SessionPermissions } from "./SessionPermissions";
-import { useLocation, useNavigate, useSearch } from "@tanstack/react-router";
+import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
 import { ChevronRightIcon, EllipsisIcon, PencilIcon, PinIcon, PinOffIcon } from "lucide-react";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { Fragment, useState } from "react";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
   AuthAccessReadScope,
   AuthAccessWriteScope,
@@ -71,7 +71,6 @@ import { RenameEnvironmentDialog } from "./RenameEnvironmentDialog";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { EnvironmentsMap } from "./EnvironmentsMap";
 import { LinkedEnvironmentsSettings } from "./LinkedEnvironmentsSettings";
-import { textDirection } from "~/textDirection";
 import { type AddEnvironmentPrefill, addEnvironmentPrefillAtom } from "~/state/linkedThreadView";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
@@ -159,6 +158,7 @@ import {
   NetworkAccessDescription,
   PairingClientsList,
 } from "./AuthorizedClientsSettings";
+import { useSettingsScope } from "./SettingsScopeContext";
 import { AccessClientsSettings, ALL_CLIENTS_SECTION_ID } from "./AccessClientsSettings";
 import { ITEM_ROW_CLASSNAME } from "./itemRows";
 import {
@@ -203,127 +203,74 @@ export function ConnectionsSettings({ view }: { readonly view: "environments" | 
   );
 }
 
+/** Opens an environment's own page with the dialog for a new pairing link. */
+const CREATE_LINK_TARGET = "create-pairing-link";
+
 function AccessSettings() {
-  const gt = useGT();
-  // A link that names an environment, such as the MCP wizard's, opens the page on it. The
-  // settings layout remounts this page when the link changes.
-  const linkedEnvironmentId = useSearch({
-    strict: false,
-    select: (search) =>
-      typeof search.machine === "string" ? EnvironmentId.make(search.machine) : null,
-  });
+  const { search } = useSettingsScope();
+  const m = useMessages();
   const navigate = useNavigate();
-  const [selectedEnvironmentId, setSelectedEnvironmentId] = useState(linkedEnvironmentId);
-  const { candidates, environment: accessEnvironment } =
-    useAccessEnvironment(selectedEnvironmentId);
-  const accessEnvironmentId = accessEnvironment?.environmentId ?? null;
-  const several = candidates.length > 1;
-  const [view, setView] = useState<"environments" | "clients">("environments");
-  // Settings search can point at a section of the list that isn't showing.
+  const machine = search.machine === undefined ? null : EnvironmentId.make(search.machine);
+  const { candidates, environment } = useAccessEnvironment(machine);
   const target = useLocation({ select: (location) => location.hash.replace(/^#/, "") });
-  const targetView = target === ALL_CLIENTS_SECTION_ID ? "clients" : "environments";
-  const [followedTarget, setFollowedTarget] = useState("");
-  if (target !== followedTarget) {
-    setFollowedTarget(target);
-    if (target !== "") setView(targetView);
+  const several = candidates.length > 1;
+  if (machine !== null && environment?.environmentId !== machine) {
+    return (
+      <SettingsPageContainer>
+        <p className="px-3 text-sm text-muted-foreground sm:px-4">
+          {m(msg("This environment is no longer available."))}
+        </p>
+      </SettingsPageContainer>
+    );
   }
-  const showsClients = several && view === "clients";
-  const picker =
-    accessEnvironmentId !== null && !showsClients ? (
-      <div className="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground">
-        <span className="shrink-0">
-          <T>Showing access for</T>
-        </span>
-        <Select
-          value={accessEnvironmentId}
-          onValueChange={(next) => {
-            if (next !== null) setSelectedEnvironmentId(next);
-          }}
-        >
-          <SelectTrigger size="sm" className="w-auto max-w-72" aria-label={gt`Environment`}>
-            <SelectValue>
-              {(value: EnvironmentId) => {
-                const environment = candidates.find(
-                  (candidate) => candidate.environmentId === value,
-                );
-                if (!environment) return null;
-                const label = settingsScopeEnvironmentLabel(environment, candidates);
-                return <span dir={textDirection(label)}>{label}</span>;
-              }}
-            </SelectValue>
-          </SelectTrigger>
-          <SelectPopup alignItemWithTrigger={false}>
-            {candidates.map((environment) => {
-              const label = settingsScopeEnvironmentLabel(environment, candidates);
-              return (
-                <SelectItem
-                  hideIndicator
-                  key={environment.environmentId}
-                  value={environment.environmentId}
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <EnvironmentMachineIcon
-                      aria-hidden
-                      kind={resolveEnvironmentMachineKind(environment.serverConfig)}
-                      className="size-3.5 shrink-0"
-                    />
-                    <span className="min-w-0 truncate" dir={textDirection(label)}>
-                      {label}
-                    </span>
-                    {environment.connection.phase !== "connected" ? (
-                      <span className="shrink-0 text-xs text-muted-foreground">
-                        <T>Offline</T>
-                      </span>
-                    ) : null}
-                  </span>
-                </SelectItem>
-              );
-            })}
-          </SelectPopup>
-        </Select>
-      </div>
-    ) : null;
+  // Search and links name a section, which only one of the two views has.
+  const everyClient = target === ALL_CLIENTS_SECTION_ID;
+  if (several && target !== "" && everyClient === (machine !== null) && environment !== null) {
+    return (
+      <Navigate
+        to="/settings/access"
+        search={(previous) => ({
+          ...previous,
+          machine: everyClient ? undefined : environment.environmentId,
+        })}
+        hash={target}
+        replace
+      />
+    );
+  }
+  const openEnvironment = (environmentId: EnvironmentId, hash: string) =>
+    void navigate({
+      to: "/settings/access",
+      search: (previous) => ({ ...previous, machine: environmentId }),
+      hash,
+      resetScroll: false,
+    });
+  if (several && machine === null) {
+    return (
+      <SettingsPageContainer>
+        <AccessClientsSettings
+          onOpenRequest={(id) => openEnvironment(id, "connect-devices")}
+          onOpenLink={(id) => openEnvironment(id, "authorized-clients")}
+          onCreateLink={(id) => openEnvironment(id, CREATE_LINK_TARGET)}
+        />
+      </SettingsPageContainer>
+    );
+  }
+  const accessEnvironmentId = environment?.environmentId ?? null;
   return (
     <SettingsPageContainer
-      {...(several
-        ? {}
-        : { searchTargetFallbacks: { [ALL_CLIENTS_SECTION_ID]: "authorized-clients" } })}
+      searchTargetFallbacks={{
+        [ALL_CLIENTS_SECTION_ID]: "authorized-clients",
+        [CREATE_LINK_TARGET]: "authorized-clients",
+      }}
     >
-      {several ? (
-        <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-3 sm:px-4">
-          <ToggleGroup
-            aria-label={gt`Show access by`}
-            value={[view]}
-            onValueChange={(next) => {
-              const value = next[0];
-              if (value !== "environments" && value !== "clients") return;
-              setView(value);
-              // A section that never appeared would otherwise take the focus when it does.
-              if (target !== "") void navigate({ hash: "", replace: true, resetScroll: false });
-            }}
-          >
-            <Toggle value="environments">{gt`Environments`}</Toggle>
-            <Toggle value="clients">{gt`Clients`}</Toggle>
-          </ToggleGroup>
-          {picker}
-        </div>
-      ) : null}
-      {showsClients ? (
-        <AccessClientsSettings
-          onOpenRequest={(environmentId) => {
-            setSelectedEnvironmentId(environmentId);
-            setView("environments");
-            void navigate({ hash: "connect-devices", replace: true, resetScroll: false });
-          }}
-        />
-      ) : (
-        // Keyed so pairing credentials and pending work never carry over to another environment.
-        <ConnectionsSettingsContent
-          key={accessEnvironmentId ?? "none"}
-          view="access"
-          accessEnvironmentId={accessEnvironmentId}
-        />
-      )}
+      {/* Keyed so pairing credentials and pending work never carry over to another environment. */}
+      <ConnectionsSettingsContent
+        key={accessEnvironmentId ?? "none"}
+        view="access"
+        accessEnvironmentId={accessEnvironmentId}
+        createsLink={target === CREATE_LINK_TARGET}
+      />
     </SettingsPageContainer>
   );
 }
@@ -331,9 +278,11 @@ function AccessSettings() {
 function ConnectionsSettingsContent({
   view,
   accessEnvironmentId,
+  createsLink = false,
 }: {
   readonly view: "environments" | "access";
   readonly accessEnvironmentId: EnvironmentId | null;
+  readonly createsLink?: boolean;
 }) {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
@@ -802,6 +751,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           retrying: false,
           canWrite: canWriteAccess,
           canCreateLink: false,
+          permissions: null,
           lists: accessLists,
           approvalRequired,
         };
@@ -824,7 +774,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       ...offerApproval(revokesConnectDevices(accessLists)),
       confirm: gt`Revoke others`,
       failed: false,
-      run: otherClientsRevokeRun(revokeEnvironment, m),
+      run: otherClientsRevokeRun([revokeEnvironment], m),
     });
   };
   const requestRevokeConnectDevice = (device: AuthConnectDevice) => {
@@ -1496,6 +1446,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 canWriteAccess ? (
                   <AuthorizedClientsHeaderAction
                     environmentId={accessEnvironmentId}
+                    initiallyOpen={createsLink}
                     delegatableScopes={delegatableScopes(accessSessionState.data)}
                     onPairingLinkCreated={handlePairingLinkCreated}
                     canRevokeOthers={canRevokeOtherClients(
