@@ -3231,12 +3231,13 @@ function appendToolGroupRows(
     });
     return;
   }
-  const primarySourceActivity = activities.find(
+  const iconActivities = live ? [latestActivity] : activities;
+  const primarySourceActivity = iconActivities.find(
     (activity) => activity.workEntry.toolSource !== undefined,
   );
   const primarySourceKey = primarySourceActivity?.workEntry.toolSource?.key;
   const primarySourceIcon = primarySourceKey
-    ? (activities.find(
+    ? (iconActivities.find(
         (activity) =>
           activity.workEntry.toolSource?.key === primarySourceKey &&
           activity.workEntry.toolIcon !== undefined,
@@ -3245,12 +3246,12 @@ function appendToolGroupRows(
   const groupToolSurface =
     primarySourceActivity?.workEntry.toolSurface ??
     latestActivity.workEntry.toolSurface ??
-    activities.findLast((activity) => activity.workEntry.toolSurface !== undefined)?.workEntry
+    iconActivities.findLast((activity) => activity.workEntry.toolSurface !== undefined)?.workEntry
       .toolSurface;
   const groupToolIcon =
     primarySourceIcon ??
     latestActivity.workEntry.toolIcon ??
-    activities.findLast((activity) => activity.workEntry.toolIcon !== undefined)?.workEntry
+    iconActivities.findLast((activity) => activity.workEntry.toolIcon !== undefined)?.workEntry
       .toolIcon;
   const summaryToolIcon = live
     ? resolveWorkEntryToolPresentation(latestActivity.workEntry, undefined, resolve)?.icon
