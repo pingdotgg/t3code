@@ -4483,31 +4483,6 @@ const CLAUDE_FAST_MODE_OFF_REASONS: Partial<Record<string, string>> = {
   model_not_allowed: "this model cannot use it",
 };
 
-const CLAUDE_FAST_MODE_NOT_APPLIED =
-  "Fast mode was not applied. Claude is answering at standard speed.";
-
-/** The reason a frame gives for running a Fast request at standard speed. */
-function claudeFastModeReason(message: SDKMessage): string | undefined {
-  // The state stays "on" when the API refuses the overage; only this frame gives the reason.
-  if (message.type === "system" && message.subtype === "notification") {
-    return message.key === "fast-mode-overage-rejected" ? message.text : undefined;
-  }
-  const answered =
-    message.type === "result" &&
-    !message.is_error &&
-    terminalStatusFromResult(message) === "completed";
-  if (!answered && !(message.type === "system" && message.subtype === "init")) return undefined;
-  if (message.fast_mode_state === "cooldown") {
-    return "Fast mode is cooling down after a rate limit. Claude is answering at standard speed.";
-  }
-  if (message.fast_mode_state !== "off") return undefined;
-  const detail = CLAUDE_FAST_MODE_OFF_REASONS[message.fast_mode_disabled_reason ?? ""];
-  if (detail) return `Fast mode is off: ${detail}. Claude is answering at standard speed.`;
-  return answered && message.fast_mode_disabled_reason !== "pending"
-    ? CLAUDE_FAST_MODE_NOT_APPLIED
-    : undefined;
-}
-
 function requiresClaudeApproval(context: ActiveClaudeTurnContext): boolean {
   // CLI-forwarded requests need a person's decision even under bypass (ask rules,
   // safety checks, or settings fallback). Do not wait for queued init/status updates.
@@ -6262,10 +6237,10 @@ interface ActiveClaudeTurnContext {
   executedModel: string | undefined;
   // Fast was on when the turn started and has stayed on; turning it on later does not count.
   fastRequested: boolean;
-  // Waits for a standard-speed reply, since the turn can fail, stop or be served fast first.
-  fastModeReason: string | undefined;
-  // The last reply that did not say it was served fast.
-  fastModeReplyId: string | undefined;
+  // Speed of the last reply; null when it named none, undefined before the first one.
+  fastModeReplySpeed: "standard" | "fast" | null | undefined;
+  // Claude Code keeps reporting Fast as on when the API refuses it, so only this text tells.
+  fastModeRefusal: string | undefined;
 }
 
 interface ActiveClaudeProviderRetry {
@@ -7354,44 +7329,44 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         });
         const announceFastMode = Effect.fnUntraced(function* (
           turn: ActiveClaudeTurnContext,
-          live: ClaudeLiveQueryContext,
-          message: SDKMessage,
+          result: SDKResultMessage,
         ) {
-          // A wake replays later and may have run before Fast was turned on.
-          if (isClaudeProviderContinuationTurn(turn.input)) return;
-          const reason = claudeFastModeReason(message);
-          if (reason !== CLAUDE_FAST_MODE_NOT_APPLIED) {
-            turn.fastModeReason = reason ?? turn.fastModeReason;
-          }
-          const reply =
-            message.type === "assistant" &&
-            message.parent_tool_use_id === null &&
-            message.message.model !== "<synthetic>"
-              ? message.message
-              : undefined;
-          const speed = reply?.usage?.speed;
-          // A reply served fast, or turning Fast off, makes the next refusal news again.
-          if (!turn.fastRequested || speed === "fast") {
-            turn.fastModeReason = undefined;
-            turn.fastModeReplyId = undefined;
-            announcedFastModeNotices.delete(live.nativeThreadId);
+          const live = yield* Ref.get(queryContext);
+          const speed = turn.fastModeReplySpeed;
+          if (
+            !turn.fastRequested ||
+            live?.selection.settings.fastMode !== true ||
+            speed === undefined ||
+            speed === "fast" ||
+            result.is_error ||
+            // A wake may have run before Fast was turned on.
+            isClaudeProviderContinuationTurn(turn.input) ||
+            isClaudeTaskNotificationOriginResult(result) ||
+            announcedFastModeNotices.has(live.nativeThreadId)
+          ) {
             return;
           }
-          turn.fastModeReplyId = reply?.id ?? turn.fastModeReplyId;
-          // A reply can leave its speed out; then only the completed result tells.
-          const settled =
-            reply !== undefined || (message.type === "result" && reason !== undefined);
-          if (!settled || announcedFastModeNotices.has(live.nativeThreadId)) return;
-          const notice =
-            turn.fastModeReason ?? (speed === "standard" ? CLAUDE_FAST_MODE_NOT_APPLIED : reason);
-          if (notice === undefined || turn.fastModeReplyId === undefined) return;
+          const state = result.fast_mode_state;
+          const offReason = result.fast_mode_disabled_reason ?? "";
+          const detail = state === "off" ? CLAUDE_FAST_MODE_OFF_REASONS[offReason] : undefined;
+          const cause =
+            state === "cooldown"
+              ? "Fast mode is cooling down after a rate limit."
+              : detail && `Fast mode is off: ${detail}.`;
+          const refused = cause === undefined ? turn.fastModeRefusal : undefined;
+          const turnedOff = state === "off" && offReason !== "pending";
+          if (!cause && !refused && !turnedOff && speed === null) return;
           announcedFastModeNotices.add(live.nativeThreadId);
           if (announcedFastModeNotices.size > 1000) {
             const oldest = announcedFastModeNotices.values().next().value;
             if (oldest !== undefined) announcedFastModeNotices.delete(oldest);
           }
-          // Named after the reply, since a turn can be served fast and then refused again.
-          yield* emitSystemNotice(turn, `fast-mode:${turn.fastModeReplyId}`, notice);
+          yield* emitSystemNotice(
+            turn,
+            `fast-mode:${turn.providerTurnId}`,
+            refused ??
+              `${cause ?? "Fast mode was not applied."} Claude is answering at standard speed.`,
+          );
         });
         const openedNativeThreads = yield* Ref.make(new Set<string>());
         const markOpenedNativeThread = (nativeThreadId: string) =>
@@ -11952,6 +11927,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
           }
 
+          if (input.status === "completed" && input.result !== undefined) {
+            yield* announceFastMode(input.context, input.result);
+          }
+
           const threadDisposition = input.threadDisposition ?? "reusable";
           const promptDropped = input.status !== "completed" && input.promptDropped === true;
           const terminalEvent: ProviderAdapter.ProviderAdapterEvent =
@@ -13472,8 +13451,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           if (message.type !== "stream_event") {
             yield* trackClaudeGoal({ nativeThreadId: liveQuery.nativeThreadId, context, message });
-            if (context === (yield* Ref.get(activeTurn))) {
-              yield* announceFastMode(context, liveQuery, message);
+            if (
+              message.type === "system" &&
+              message.subtype === "notification" &&
+              message.key === "fast-mode-overage-rejected"
+            ) {
+              context.fastModeRefusal = message.text;
             }
           }
 
@@ -13754,6 +13737,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               // CLI notices and API errors arrive as assistant messages from "<synthetic>".
               if (message.message.model && message.message.model !== "<synthetic>") {
                 context.rootModels.add(message.message.model);
+                context.fastModeReplySpeed = message.message.usage?.speed ?? null;
+                if (context.fastModeReplySpeed === "fast") {
+                  context.fastModeRefusal = undefined;
+                  announcedFastModeNotices.delete(liveQuery.nativeThreadId);
+                }
                 context.executedModel = resolveClaudeReportedModelSlug(
                   modelCatalog,
                   message.message.model,
@@ -15259,8 +15247,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           ) {
             const held = context.heldRootFrames.splice(0);
             context.gatedFramesBeforeEcho = 0;
-            // Its init frame was not held, so this turn may have taken its reason.
-            context.fastModeReason = undefined;
             if (message.num_turns === 0) {
               context.heldRootFrames.push(...held);
               yield* Effect.logDebug("orchestration-v2.claude-result-for-other-turn-dropped", {
@@ -15270,6 +15256,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               });
               return;
             }
+            // What was not held of the other turn has already reached this one.
+            context.fastModeReplySpeed = undefined;
+            context.fastModeRefusal = undefined;
             if (liveQuery.promptEchoMode === "early") {
               yield* Effect.logInfo("orchestration-v2.claude-wake-turn-before-prompt", {
                 providerTurnId: context.providerTurnId,
@@ -16039,14 +16028,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           selection: CompiledClaudeModelSelection,
         ) {
           live.pendingSelection = undefined;
-          const endFastRequest = Effect.gen(function* () {
-            if (selection.settings.fastMode === true) return;
+          if (selection.settings.fastMode !== true) {
+            // Claude can answer at standard speed before it acknowledges the change.
             announcedFastModeNotices.delete(live.nativeThreadId);
-            const turn = yield* Ref.get(activeTurn);
-            if (turn !== null) turn.fastRequested = false;
-          });
-          // Claude can answer at standard speed before it acknowledges the change.
-          yield* endFastRequest;
+            const running = yield* Ref.get(activeTurn);
+            if (running !== null) running.fastRequested = false;
+          }
           // Preserve launcher-selected models unless the model changed or a failed update left it unknown.
           yield* (
             live.selection.queryIdentity === "" ||
@@ -16069,8 +16056,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           // The running turn reads the new model's point on its next usage.
           const turn = yield* Ref.get(activeTurn);
           if (turn !== null) autoCompactThresholdReads.delete(turn);
-          // A turn may have attached while the change was in flight.
-          yield* endFastRequest;
         });
         const applySelectionLive = (
           live: ClaudeLiveQueryContext,
@@ -17033,8 +17018,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               heldResult: undefined,
               executedModel: undefined,
               fastRequested: querySession.selection.settings.fastMode === true,
-              fastModeReason: undefined,
-              fastModeReplyId: undefined,
+              fastModeReplySpeed: undefined,
+              fastModeRefusal: undefined,
             };
             if (
               !(yield* backgroundCompactionEnabled) ||

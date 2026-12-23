@@ -2682,40 +2682,39 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       });
       const key = "fast-mode-overage-rejected";
       const refused = F.raw({ type: "system", subtype: "notification", key, text: "No credits" });
+      // Real replies often leave the speed out.
       const reply = (speed?: string) => F.assistantText("Hi.", { usage: { speed } });
       const cooldown = { fast_mode_state: "cooldown" };
+      const off = { fast_mode_state: "off", fast_mode_disabled_reason: "sdk_opt_in_required" };
 
-      const turn = yield* h.startTurn("First.");
+      const turn = yield* h.startTurn("Refused.");
       yield* h.claude.emitAll([F.init(), refused]);
       yield* h.steerTurn(turn, "Steer.");
       yield* h.claude.emitAll([F.result({ terminalReason: "aborted_streaming" }), F.init()]);
-      yield* h.claude.emitAll([reply("standard"), reply("fast"), reply("standard"), refused]);
-      yield* h.claude.emitAndWait(F.raw({ ...F.result(), ...cooldown }));
+      yield* h.claude.emitAll([reply(), F.result()]);
       yield* h.awaitTerminal(1);
 
-      yield* h.startTurn("Second.");
-      yield* h.claude.emitAll([F.init(cooldown), reply("standard"), reply("fast"), refused]);
-      yield* h.claude.emitAndWait(F.result({ isError: true }));
+      yield* h.startTurn("Already told.");
+      yield* h.claude.emitAll([F.init(), reply("standard"), F.raw({ ...F.result(), ...cooldown })]);
       yield* h.awaitTerminal(2);
 
-      // Real replies often leave the speed out. The cooldown here belongs to another turn's wake.
-      yield* h.startTurn("Third.");
-      const off = { fast_mode_state: "off", fast_mode_disabled_reason: "sdk_opt_in_required" };
-      yield* h.claude.emitAll([F.init(cooldown), F.result({ userMessageUuid: "other-turn" })]);
-      yield* h.claude.emitAll([F.init(off), reply(), F.raw({ ...F.result(), ...off })]);
+      yield* h.startTurn("Rate limited after a fast reply.");
+      yield* h.claude.emitAll([reply("fast"), reply(), F.raw({ ...F.result(), ...cooldown })]);
       yield* h.awaitTerminal(3);
 
-      yield* h.startTurn("Fourth.");
-      yield* h.claude.emitAll([F.init(), reply("fast"), reply()]);
-      yield* h.claude.emitAndWait(F.raw({ ...F.result(), ...cooldown }));
+      yield* h.startTurn("After another turn's wake.");
+      const wake = F.result({ userMessageUuid: "other-turn" });
+      yield* h.claude.emitAll([F.init(), reply("fast"), refused, reply("standard"), wake]);
+      yield* h.claude.emitAll([F.init(off), reply(), F.raw({ ...F.result(), ...off })]);
       yield* h.awaitTerminal(4);
       const notices = h.harness
         .eventsOf("turn_item.updated")
         .flatMap((e) => (e.turnItem.type === "system_notice" ? [e.turnItem.message] : []));
-      const cooling =
-        "Fast mode is cooling down after a rate limit. Claude is answering at standard speed.";
-      const notApplied = "Fast mode was not applied. Claude is answering at standard speed.";
-      assert.deepEqual(notices, ["No credits", notApplied, notApplied, cooling]);
+      assert.deepEqual(notices, [
+        "No credits",
+        "Fast mode is cooling down after a rate limit. Claude is answering at standard speed.",
+        "Fast mode was not applied. Claude is answering at standard speed.",
+      ]);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
