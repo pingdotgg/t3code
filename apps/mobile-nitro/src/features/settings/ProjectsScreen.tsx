@@ -122,28 +122,28 @@ async function confirmRemoveProject(group: ProjectGroup<EnvironmentProject>): Pr
     appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
     mNow,
   );
-  const confirmed = await confirmAlert({
-    title: mNow(msg("Remove project")),
-    message: removal.confirmationMessage,
-    confirmTitle: mNow(msg("Remove project")),
-    destructive: true,
-  });
-  if (!confirmed) return false;
-  // A machine can drop while the alert is open; stopping here keeps the project whole.
-  const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
-  const offline = members.find((member) => !isConnected(presentations, member));
-  if (offline !== undefined) {
-    const host = presentations.get(offline.environmentId)?.entry.target.label;
-    void showAlert(
-      mNow(msg`Failed to remove "${{ project: offline.title }}"`),
-      host === undefined
-        ? mNow(msg("This environment is not connected."))
-        : mNow(msg`${{ host }} is not connected.`),
-    );
-    return false;
-  }
   removing = true;
   try {
+    const confirmed = await confirmAlert({
+      title: mNow(msg("Remove project")),
+      message: removal.confirmationMessage,
+      confirmTitle: mNow(msg("Remove project")),
+      destructive: true,
+    });
+    if (!confirmed) return false;
+    // A machine can drop while the alert is open; stopping here keeps the project whole.
+    const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
+    const offline = members.find((member) => !isConnected(presentations, member));
+    if (offline !== undefined) {
+      const host = presentations.get(offline.environmentId)?.entry.target.label;
+      void showAlert(
+        mNow(msg`Failed to remove "${{ project: offline.title }}"`),
+        host === undefined
+          ? mNow(msg("This environment is not connected."))
+          : mNow(msg`${{ host }} is not connected.`),
+      );
+      return false;
+    }
     for (const member of members) {
       const failure = failureText(await deleteMember(member, removal));
       if (failure !== null) {
