@@ -273,21 +273,27 @@ export const MermaidFilePreview = Html.component({
           : m(
               msg`Unable to render diagram: ${{ message: outcome.failed ?? m(msg("The diagram could not be rendered.")) }}`,
             );
-    return h.div.class("min-h-0 flex-1 overflow-auto p-6 [&_*]:animate-none!").children(
-      failure === null
-        ? null
-        : h.p.attr("role", "alert").class("text-xs text-destructive").children(failure),
-      h.div
-        .key(`mermaid:${text}`)
-        .attr("role", "img")
-        .attr("aria-label", m(msg("Mermaid diagram")))
-        .class("t3-chat-mermaid flex w-full justify-center")
-        .onMount(
-          MountMermaidFile({ source: text }).pipe(
-            Mount.map((outcome: MermaidOutcome) => MermaidFileMessage.FinishedDrawing({ outcome })),
+    return h.div
+      .attr("tabindex", "-1")
+      .attr("aria-keyshortcuts", "Space Shift+Space")
+      .class("min-h-0 flex-1 overflow-auto p-6 outline-none [&_*]:animate-none!")
+      .children(
+        failure === null
+          ? null
+          : h.p.attr("role", "alert").class("text-xs text-destructive").children(failure),
+        h.div
+          .key(`mermaid:${text}`)
+          .attr("role", "img")
+          .attr("aria-label", m(msg("Mermaid diagram")))
+          .class("t3-chat-mermaid flex w-full justify-center")
+          .onMount(
+            MountMermaidFile({ source: text }).pipe(
+              Mount.map((outcome: MermaidOutcome) =>
+                MermaidFileMessage.FinishedDrawing({ outcome }),
+              ),
+            ),
           ),
-        ),
-    );
+      );
   },
 });
 
