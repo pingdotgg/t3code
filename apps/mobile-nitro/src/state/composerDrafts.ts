@@ -165,6 +165,7 @@ function load() {
     })
     .then((raw) => {
       const document = raw === undefined ? undefined : decodeDocument(raw);
+      if (document?._tag === "None") readFailed = true;
       const saved: Record<string, ComposerDraft> = {};
       if (document?._tag === "Some") {
         const read = readSavedDrafts(document.value, decodeDraft);
