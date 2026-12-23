@@ -544,7 +544,7 @@ describe("HtmlRender", () => {
     }),
   );
 
-  it.live("fills console format strings as Chrome's console does", (ctx) =>
+  it.live("words console messages as Chrome's console does", (ctx) =>
     Effect.gen(function* () {
       const executable = (yield* HostProcess.Environment)[TEST_BROWSER_ENV];
       if (!executable) return ctx.skip(`Set ${TEST_BROWSER_ENV} to run this test.`);
@@ -559,6 +559,7 @@ describe("HtmlRender", () => {
             console.log("100% done %s");
             console.log("%s: %d", "%s", "item", 42);
             console.dir("literal %c", { depth: null });
+            console.assert(false, "total is %d", 3);
           </script>`,
         });
 
@@ -569,6 +570,7 @@ describe("HtmlRender", () => {
           "100% done %s",
           "item: 42",
           "literal %c Object",
+          "Assertion failed: total is 3",
         ]);
       }).pipe(Effect.provide(layerHtmlRender(executable)));
     }),
