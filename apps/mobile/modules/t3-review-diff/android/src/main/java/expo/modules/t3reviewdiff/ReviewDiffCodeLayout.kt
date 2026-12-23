@@ -41,7 +41,15 @@ internal class CodeWrapLayout(
   fun needsTokenLayout(
     previous: Map<String, List<DiffToken>>,
     next: Map<String, List<DiffToken>>
-  ): Boolean = linesByRowId.keys.any { previous[it] != next[it] }
+  ): Boolean = linesByRowId.any { (id, lines) ->
+    val before = previous[id]
+    val after = next[id]
+    before != after &&
+      (lines.nativeLayout != null || before.changesGlyphWidths() || after.changesGlyphWidths())
+  }
+
+  private fun List<DiffToken>?.changesGlyphWidths(): Boolean =
+    orEmpty().any { it.fontStyle and 3 != 0 }
 
   // Only visible ASCII rows need line starts; offscreen heights use the same arithmetic.
   fun lines(row: DiffRow): CodeLines = linesByRowId[row.id] ?: if (enabled) {
@@ -73,11 +81,11 @@ internal fun Paint.hasFixedPitchAscii(): Boolean {
   return advances.all { it == advances[0] }
 }
 
-/** Fixed-pitch ASCII wraps by column; other text needs the same shaping to measure and draw. */
+/** ASCII is fixed-pitch; other text needs the same shaping for measurement and drawing. */
 internal fun createCodeLines(text: CharSequence, paint: TextPaint, width: Int): CodeLines {
   val characterWidth = paint.measureText("M")
   val lineHeight = ceil(paint.fontMetrics.run { descent - ascent }).toInt()
-  if (text.all { it in ' '..'~' } && paint.hasFixedPitchAscii()) {
+  if (text.all { it in ' '..'~' }) {
     val columns = max(1, (width / characterWidth).toInt())
     return CodeLines(
       IntArray(max(1, (text.length + columns - 1) / columns)) {
@@ -119,6 +127,7 @@ internal class CodeLayoutCache {
     style: DiffStyle,
     theme: DiffTheme,
     width: Int,
+    stylePaints: List<Paint> = List(4) { paint },
     isCancelled: () -> Boolean = { false }
   ): CodeWrapLayout {
     if (!style.wordWrap || width < paint.measureText("M")) {
@@ -135,15 +144,22 @@ internal class CodeLayoutCache {
     val columns = max(1, (width / characterWidth).toInt())
     val fixedPitch = paint.hasFixedPitchAscii()
     val lineHeight = ceil(paint.fontMetrics.run { descent - ascent }).toInt()
+    val asciiWidths by lazy {
+      stylePaints.map { stylePaint ->
+        FloatArray(95) { stylePaint.measureText((' '.code + it).toChar().toString()) }
+      }
+    }
     val next = HashMap<String, Entry>()
     val layouts = HashMap<String, CodeLines>()
     for (row in rows) {
       if (isCancelled()) return CodeWrapLayout.NONE
-      if (!needsNativeLayout(row, fixedPitch)) continue
+      if (!needsLines(row, fixedPitch)) continue
       val rowTokens = tokens[row.id]
       val cached = entries[row.id]
       val entry = if (cached?.row == row && cached.tokens == rowTokens) {
         cached
+      } else if (row.isPlainAscii) {
+        Entry(row, rowTokens, asciiLines(row, rowTokens, asciiWidths, width, lineHeight))
       } else {
         val text = styledCode(row, rowTokens, theme)
         Entry(row, rowTokens, createCodeLines(text, TextPaint(paint), width))
@@ -155,8 +171,37 @@ internal class CodeLayoutCache {
     return CodeWrapLayout(true, layouts, columns, lineHeight)
   }
 
-  private fun needsNativeLayout(row: DiffRow, fixedPitch: Boolean): Boolean =
+  private fun needsLines(row: DiffRow, fixedPitch: Boolean): Boolean =
     row.kind == "line" && !(fixedPitch && row.isPlainAscii)
+
+  /** Summed glyph widths are far cheaper than a StaticLayout and leave colors to drawing. */
+  private fun asciiLines(
+    row: DiffRow,
+    tokens: List<DiffToken>?,
+    widthsByStyle: List<FloatArray>,
+    width: Int,
+    lineHeight: Int
+  ): CodeLines {
+    val starts = mutableListOf(0)
+    var offset = 0
+    var x = 0f
+
+    fun add(text: String, fontStyle: Int) {
+      val widths = widthsByStyle[fontStyle and 3]
+      for (char in text) {
+        val advance = widths.getOrElse(char - ' ') { 0f }
+        if (x + advance > width && offset > starts.last()) {
+          starts += offset
+          x = 0f
+        }
+        x += advance
+        offset += 1
+      }
+    }
+    if (tokens.isNullOrEmpty()) add(row.content, 0)
+    tokens?.forEach { add(it.content, it.fontStyle) }
+    return CodeLines(starts.toIntArray(), lineHeight)
+  }
 
   private fun styledCode(row: DiffRow, tokens: List<DiffToken>?, theme: DiffTheme): CharSequence {
     val text = SpannableString(row.content)
