@@ -2311,25 +2311,19 @@ const findCodexProgram = Effect.fn("CodexAdapter.findCodexProgram")(function* (
       programs.push(link);
     }
   } else if (platform === "darwin") {
-    const table = yield* spawner
-      .string(ChildProcess.make("ps", ["-A", "-o", "pid=,ppid="]))
-      .pipe(Effect.orElseSucceed(() => ""));
-    const pids = table
-      .split("\n")
-      .map((line) => line.trim().split(/\s+/))
-      .filter((row) => row.includes(String(pid)))
-      .map((row) => row[0]!);
-    // `ps` only knows the name a program was started with, which can be a bare "codex".
+    // Codex leads its own process group. `ps` can show a bare "codex" where lsof has the path.
     // The limit is for lsof, which closes every possible fd. The locale keeps non-ASCII paths readable.
     const files = yield* spawner
       .string(
         ChildProcess.make("/bin/sh", [
           "-c",
-          'ulimit -n 256 2>/dev/null; LC_ALL=en_US.UTF-8 exec lsof "$@"',
+          'ulimit -n 256 2>/dev/null; LC_ALL=en_US.UTF-8 exec /usr/sbin/lsof "$@"',
           "lsof",
+          "-nP",
+          "-w",
           "-a",
-          "-p",
-          pids.join(","),
+          "-g",
+          String(pid),
           "-d",
           "txt",
           "-Fn",
@@ -2775,7 +2769,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               });
             if (refused) return yield* refused;
             yield* client.notify("initialized", undefined);
-            if (client.watchProgram !== undefined) programReplaced = yield* client.watchProgram;
+            if (client.watchProgram !== undefined) {
+              const watch = yield* client.watchProgram.pipe(Effect.forkIn(scope));
+              programReplaced = Effect.flatten(Fiber.join(watch));
+            }
             yield* Ref.set(initialized, true);
           }),
         );
