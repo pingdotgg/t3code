@@ -729,7 +729,13 @@ describe("evaluatePullRequestWatch", () => {
     const rerun = evaluatePullRequestWatch(held.next, at("success", "pending"), noRemarks);
     assert.deepEqual(evaluatePullRequestWatch(rerun.next, done, noRemarks).changes, []);
     // Queued approval notices are combined, so a second hold must not name the first one again.
-    const audit = { ...gate, name: "vault-audit", description: "Comment /vault-audit to start" };
+    // It is told even when optional, because the required checks cannot pass before the first one.
+    const audit = {
+      ...gate,
+      name: "vault-audit",
+      required: false,
+      description: "Comment /vault-audit to start",
+    };
     const both = detail({ checks: [...done.checks, audit] });
     assert.deepEqual(evaluatePullRequestWatch(held.next, both, noRemarks).changes, [
       { kind: "checks-awaiting-approval", checks: [audit] },
@@ -758,23 +764,35 @@ describe("evaluatePullRequestWatch", () => {
         { kind: "checks-finished", passed: 2, failing: [broken] },
       ],
     );
+
+    const kinds = (start: ThreadPullRequestWatch, ...reads: ReadonlyArray<Detail>) => {
+      let next = start;
+      return reads.map((read) => {
+        const report = evaluatePullRequestWatch(next, read, noRemarks);
+        next = report.next;
+        return report.changes.map((change) => change.kind);
+      });
+    };
     // A retry can fail between two reads, so being held clears the failure before it.
-    const alone = [broken, gate, broken].map((apply) => detail({ checks: [apply] }));
-    const kinds: string[][] = [];
-    alone.reduce((from, read) => {
-      const report = evaluatePullRequestWatch(from, read, noRemarks);
-      kinds.push(report.changes.map((change) => change.kind));
-      return report.next;
-    }, watch());
-    assert.deepEqual(kinds, [["checks-failed"], [], ["checks-failed"]]);
-    // A new plan can hold a status that passed. Once that is told, passing again is news.
-    const passed = evaluatePullRequestWatch(watch(), applied, noRemarks);
-    const replanned = evaluatePullRequestWatch(passed.next, done, noRemarks);
-    assert.deepInclude(replanned.changes, { kind: "checks-awaiting-approval", checks: [gate] });
+    const lone = (apply: PullRequestCheck) => detail({ checks: [apply] });
+    assert.deepEqual(kinds(watch(), lone(broken), lone(gate), lone(broken)), [
+      ["checks-failed"],
+      [],
+      ["checks-failed"],
+    ]);
+    // The first read can miss the approvals. An apply that fails before the next one is still news.
+    const approvals = { ...check("Workflow approval status", "pending"), placeholder: true };
+    const partial = detail({ checks: [...done.checks, approvals] });
     assert.deepEqual(
-      evaluatePullRequestWatch(replanned.next, applied, noRemarks).changes,
-      passed.changes,
+      kinds(watch({ awaitingBaseline: "all" }), partial, at("success", "success", broken)),
+      [[], ["checks-failed", "checks-finished"]],
     );
+    // A new plan can hold a status that passed. Once that is told, passing again is news.
+    assert.deepEqual(kinds(watch(), applied, done, applied), [
+      ["checks-passed"],
+      ["checks-passed", "checks-awaiting-approval"],
+      ["checks-passed"],
+    ]);
 
     // CI can finish before the watch starts. The hold is told even when the start could not be read.
     const fresh = watch({ awaitingBaseline: "all" });
@@ -1096,7 +1114,7 @@ describe("evaluatePullRequestWatch", () => {
       ["checks-awaiting-approval"],
     );
     // Reading as running first stops the clock, and being held starts it again, on every host.
-    const anywhere = { capabilities: capabilities(false) };
+    const anywhere = { capabilities: capabilities(false), headSha: undefined };
     const planning = evaluatePullRequestWatch(
       watch({ awaitingBaseline: "all" }),
       detail({ ...anywhere, checks: [{ ...held, description: "Planning..." }] }),
@@ -1116,6 +1134,12 @@ describe("evaluatePullRequestWatch", () => {
     const again = { ...told.next, checksPending: true };
     assert.deepEqual(anHourLater(again, alone).flat(), []);
     assert.isFalse(evaluate(again, alone, noRemarks, 0).next.checksPending);
+    const failed = check("audit", "failure");
+    assert.deepEqual(
+      evaluatePullRequestWatch(told.next, detail({ ...anywhere, checks: [failed] }), noRemarks)
+        .changes,
+      [{ kind: "checks-failed", failed: [failed] }],
+    );
   });
 });
 

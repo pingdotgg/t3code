@@ -134,12 +134,11 @@ export function evaluatePullRequestWatch(
   let checksPending = headMoved ? false : (watch.checksPending ?? watch.checksAwaitedSince != null);
   // An unavailable approval read cannot establish success or that no checks exist.
   const unread = detail.checks.some((check) => check.placeholder === true);
-  // A held status is not running CI. An optional one beside required checks is left alone: those
-  // passing already wakes the agent, and the status finishing later is owed a second wake.
-  const anyRequired = detail.checks.some((check) => check.required === true);
-  const held = detail.checks.filter(
-    (check) => isHeldStatus(check) && (check.required === true || !anyRequired),
-  );
+  // A held status is not running CI. Optional ones are left alone while no required check is held:
+  // the required ones passing wakes the agent, and an optional one finishing later wakes it again.
+  const mustPass = detail.checks.filter((check) => check.required === true);
+  const held =
+    mustPass.length > 0 && !mustPass.some(isHeldStatus) ? [] : detail.checks.filter(isHeldStatus);
   const checks = detail.checks.filter(
     (check) => check.placeholder !== true && !held.includes(check),
   );
@@ -305,7 +304,8 @@ export function evaluatePullRequestWatch(
     }
     checksAwaitedSince = null;
     checksPending = false;
-  } else if (checksAwaitedSince !== null) {
+  } else if (checksAwaitedSince !== null || (checksBaseline && unread && held.length > 0)) {
+    // A held status seen by an unfinished baseline read can fail before the next one.
     checksPending = true;
   }
 
@@ -382,7 +382,7 @@ export function evaluatePullRequestWatch(
       wakes,
       // Only a read that cannot be trusted to show the checks leaves the baseline to the next one.
       ...(checksBaseline &&
-        (unread || (detail.headSha === undefined && checks.length === 0)) && {
+        (unread || (detail.headSha === undefined && detail.checks.length === 0)) && {
           awaitingBaseline: "checks" as const,
         }),
       checksAwaitedSince,
