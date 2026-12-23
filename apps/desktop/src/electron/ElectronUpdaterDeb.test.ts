@@ -139,13 +139,13 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
           const file = (name: string) => path.join(dir, name);
           yield* fileSystem.makeDirectory(bin);
           const answer = {
-            dismissed: "exit 126",
+            dismissed: `touch '${file("prompted")}'\nexit 126`,
             // Survives the signal, as a prompt approved at the last moment would.
-            unanswered: `trap "touch '${file("signalled")}'" TERM\nexec 3<>'${file("approve")}'\nuntil read -r _ <&3; do :; done`,
+            unanswered: `trap "touch '${file("signalled")}'" TERM\nexec 3<>'${file("approve")}'\ntouch '${file("prompted")}'\nuntil read -r _ <&3; do :; done`,
             abandoned: "",
           }[outcome];
           const tools = {
-            pkexec: `shift\nmkfifo '${file("approve")}'\ntouch '${file("prompted")}'\n${answer}\n"$@"\ntouch '${file("exited")}'`,
+            pkexec: `shift\nmkfifo '${file("approve")}'\n${answer}\n"$@"\ntouch '${file("exited")}'`,
             dpkg: `touch '${file("installed")}'`,
             "apt-get": `touch '${file("installed")}'`,
           };
