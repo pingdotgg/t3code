@@ -2,7 +2,7 @@
   "type": "diff",
   "version": "9",
   "dialect": "postgres",
-  "id": "2ca4032e-38cd-4fd7-9e90-2bcb4f778cb5",
+  "id": "522ec548-b55f-4e40-90b3-00c8ee94bfdc",
   "prevIds": ["d6bfc09f-e879-4d70-8adc-6969ed1bfa7f"],
   "footprints": [
     {
@@ -17,21 +17,6 @@
         "n|rel|public.relay_delivery_claims_pkey"
       ],
       "reads": ["n|sch|public"]
-    },
-    {
-      "statementType": "add_column",
-      "statementTarget": [
-        "column",
-        "public",
-        "relay_live_activities",
-        "last_delivery_job_created_at"
-      ],
-      "writes": [
-        "s|col|public.relay_live_activities.last_delivery_job_created_at",
-        "n|col|public.relay_live_activities.last_delivery_job_created_at",
-        "e|col|public.relay_live_activities.last_delivery_job_created_at"
-      ],
-      "reads": ["n|tbl|public.relay_live_activities", "n|sch|public"]
     }
   ],
   "deltas": [
@@ -82,22 +67,6 @@
         "schema": "public",
         "table": "relay_delivery_claims",
         "name": "completed_at",
-        "type": "varchar(64)",
-        "typeSchema": null,
-        "notNull": false,
-        "dimensions": 0,
-        "default": null,
-        "generated": null,
-        "identity": null,
-        "entityType": "columns"
-      }
-    },
-    {
-      "op": "create",
-      "row": {
-        "schema": "public",
-        "table": "relay_live_activities",
-        "name": "last_delivery_job_created_at",
         "type": "varchar(64)",
         "typeSchema": null,
         "notNull": false,

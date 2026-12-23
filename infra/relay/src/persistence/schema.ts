@@ -57,8 +57,6 @@ export const relayLiveActivities = pgTable(
     endedAt: varchar("ended_at", { length: 64 }),
     lastAggregateJson: jsonb("last_aggregate_json").$type<RelayAgentActivityAggregateState>(),
     lastLiveActivityDeliveryAt: varchar("last_live_activity_delivery_at", { length: 64 }),
-    // When the job behind the delivered content was queued, so an older redelivered one is skipped.
-    lastDeliveryJobCreatedAt: varchar("last_delivery_job_created_at", { length: 64 }),
     createdAt: varchar("created_at", { length: 64 }).notNull(),
     updatedAt: varchar("updated_at", { length: 64 }).notNull(),
   },

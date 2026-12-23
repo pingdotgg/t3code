@@ -431,7 +431,6 @@ interface SendLiveActivityDeliveryInputBase {
   readonly target: LiveActivityDeliveryTarget;
   readonly token: string;
   readonly sourceJobId: string;
-  readonly jobCreatedAt: string;
 }
 
 export type SendLiveActivityDeliveryInput =
@@ -520,17 +519,18 @@ const make = Effect.gen(function* () {
   const apns = yield* Apns.ApnsClient;
   const activityRows = yield* AgentActivityRows.AgentActivityRows;
 
-  const userHasContentToShow = Effect.fnUntraced(function* (userId: string) {
+  const currentAggregate = Effect.fnUntraced(function* (userId: string) {
     const now = yield* DateTime.now;
-    return yield* activityRows.listForUser({ userId }).pipe(
-      Effect.map(
-        (activeStates) =>
-          makeAggregateState({
-            activeStates,
-            terminalState: null,
-            nowMs: now.epochMilliseconds,
-          }) !== null,
-      ),
+    return makeAggregateState({
+      activeStates: yield* activityRows.listForUser({ userId }),
+      terminalState: null,
+      nowMs: now.epochMilliseconds,
+    });
+  });
+
+  const userHasContentToShow = (userId: string) =>
+    currentAggregate(userId).pipe(
+      Effect.map((aggregate) => aggregate !== null),
       // Keep the card on persistence failures; a later sweep can retry.
       Effect.catch((error) =>
         Effect.logWarning("Content recheck failed; keeping the card", { error }).pipe(
@@ -538,6 +538,38 @@ const make = Effect.gen(function* () {
         ),
       ),
     );
+
+  /**
+   * What a silent update should paint now, or null to leave the card alone. Reading the current
+   * rows instead of the job's snapshot makes repeated, late, and reordered jobs harmless.
+   */
+  const silentUpdateContent = Effect.fnUntraced(function* (input: {
+    readonly target: LiveActivities.TargetRow;
+    readonly queuedAggregate: RelayAgentActivityAggregateState | null;
+    readonly nowMs: number;
+  }) {
+    const nextAggregate = yield* currentAggregate(input.target.user_id).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Content recheck failed; skipping silent update", { error }).pipe(
+          Effect.as(null),
+        ),
+      ),
+    );
+    const previousAggregate = parseAggregate(input.target.last_aggregate_json);
+    if (nextAggregate === null || Equal.equals(previousAggregate, nextAggregate)) return null;
+    // Without a baseline an owed alert cannot be recognized, so newer rows wait for their own job.
+    if (previousAggregate === null) {
+      return Equal.equals(input.queuedAggregate, nextAggregate) ? nextAggregate : null;
+    }
+    const preferences = parsePreferences(input.target.preferences_json);
+    const transition = { previousAggregate, nextAggregate, preferences };
+    // Painting a row that still owes an alert would make it look already seen.
+    const owesAlert =
+      preferences?.notificationsEnabled === true &&
+      (alertForAttentionTransition(transition) ??
+        alertForNewlyTerminal({ ...transition, nowMs: input.nowMs, includeUnobserved: true })) !==
+        null;
+    return owesAlert ? null : nextAggregate;
   });
 
   const stateIdentityIsCurrent = Effect.fnUntraced(function* (input: {
@@ -654,7 +686,7 @@ const make = Effect.gen(function* () {
     });
     let deliveryTarget = input.target;
     const now = yield* DateTime.now;
-    const aggregate =
+    let aggregate =
       input.aggregate === null ? null : sanitizeAgentActivityAggregateState(input.aggregate);
     let alert = input.alert ?? null;
     const recoverTransportError = (cause: Apns.ApnsError) =>
@@ -666,8 +698,8 @@ const make = Effect.gen(function* () {
         },
         cause,
       );
-    // Claims cost several writes, and silent updates are most deliveries. They need none: one that
-    // is not newer than the content on the card is skipped below.
+    // Claims cost several writes, and silent updates are most deliveries. They need none, because
+    // they paint the current rows whichever job arrives.
     const isSilentUpdate = input.kind === "live_activity_update" && alert === null;
     yield* Effect.annotateCurrentSpan({ "relay.delivery.silent": isSilentUpdate });
     const claim = isSilentUpdate ? "claimed" : yield* attempts.claimSourceJob(input.sourceJobId);
@@ -689,13 +721,15 @@ const make = Effect.gen(function* () {
       yield* completeJob;
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
-    if (
-      isSilentUpdate &&
-      ((currentTarget.last_delivery_job_created_at !== null &&
-        input.jobCreatedAt < currentTarget.last_delivery_job_created_at) ||
-        Equal.equals(parseAggregate(currentTarget.last_aggregate_json), aggregate))
-    ) {
-      return duplicateJobResult({ deviceId: input.target.device_id, kind: input.kind });
+    if (isSilentUpdate) {
+      aggregate = yield* silentUpdateContent({
+        target: currentTarget,
+        queuedAggregate: aggregate,
+        nowMs: now.epochMilliseconds,
+      });
+      if (aggregate === null) {
+        return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
+      }
     }
     deliveryTarget = currentTarget;
     if (alert) {
@@ -733,6 +767,7 @@ const make = Effect.gen(function* () {
               : null));
     }
     if (
+      !isSilentUpdate &&
       aggregate !== null &&
       !(yield* aggregateRowsAreCurrent({
         userId: input.target.user_id,
@@ -778,7 +813,6 @@ const make = Effect.gen(function* () {
         kind: input.kind,
         aggregate,
         deliveredAt: iso,
-        jobCreatedAt: input.jobCreatedAt,
       });
     } else if (isPermanentApnsTokenFailure(result)) {
       yield* liveActivities.invalidateDeliveryToken({
@@ -966,7 +1000,6 @@ const make = Effect.gen(function* () {
             },
             token: payload.target.token,
             sourceJobId: payload.jobId,
-            jobCreatedAt: payload.createdAt,
             kind: payload.kind,
             aggregate: payload.aggregate,
             alert: payload.alert ?? null,
@@ -981,7 +1014,6 @@ const make = Effect.gen(function* () {
             },
             token: payload.target.token,
             sourceJobId: payload.jobId,
-            jobCreatedAt: payload.createdAt,
             kind: payload.kind,
             aggregate: payload.aggregate,
             alert: payload.alert ?? null,

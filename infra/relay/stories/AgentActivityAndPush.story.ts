@@ -309,7 +309,7 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         ).toEqual(expected);
       });
     const finishedAt = DateTime.formatIso(DateTime.makeUnsafe(Story.DEFAULT_START_TIME));
-    const olderJobs: Array<unknown> = [];
+    const silentJobs: Array<unknown> = [];
 
     return story(
       Story.User.link(alice, box, { managedTunnelsEnabled: false }),
@@ -360,28 +360,39 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         ),
       ),
 
-      // A redelivered silent update is still "current", but must not repaint over newer content.
+      // Silent and alerting jobs queued at the same instant: the silent one reads rows that already
+      // hold the question, and must leave its alert to the other job.
       Story.advance("1 second"),
+      Story.External.clearRecorded("apns"),
       Story.Host.publishActivity(box, "older"),
       Story.ok(),
-      Story.do("keep the older job", (state) => {
-        olderJobs.push(...state.ctx.queues.apnsJobs);
-        expect(olderJobs).toHaveLength(1);
+      Story.do("keep the silent job", (state) => {
+        silentJobs.push(...state.ctx.queues.apnsJobs);
+        expect(silentJobs).toHaveLength(1);
       }),
-      Story.drainApns(),
-      Story.advance("5 seconds"),
-      Story.Host.publishActivity(box, "newer", { phase: "waiting_for_input" }),
+      Story.Host.publishActivity(box, "newer", {
+        phase: "waiting_for_input",
+        threadTitle: "Question",
+      }),
       Story.ok(),
       Story.drainApns(),
+      expectAlerts("the question alerts once", ["Question"]),
+
+      // Redelivered later, the silent job must not repaint the card without the question, which
+      // would make the next publish alert for it again.
       Story.External.clearRecorded("apns"),
       Story.advance("30 seconds"),
-      Story.do("the queue redelivers the older job", (state) => {
-        state.ctx.queues.apnsJobs.push(...olderJobs);
+      Story.do("the queue redelivers the silent job", (state) => {
+        state.ctx.queues.apnsJobs.push(...silentJobs);
       }),
       Story.drainApns(),
-      Story.expect("the newer content stays on the card", ({ ctx }) => {
+      Story.expect("the card is left alone", ({ ctx }) => {
         expect(ctx.http.apnsRequests).toHaveLength(0);
       }),
+      Story.Host.publishActivity(box, "unrelated"),
+      Story.ok(),
+      Story.drainApns(),
+      expectAlerts("the next publish does not repeat the alert", []),
     );
   });
 
