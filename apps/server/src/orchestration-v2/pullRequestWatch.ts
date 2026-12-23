@@ -474,7 +474,13 @@ function changeLines(
         ...listed(change.remarks, (remark) => {
           const where = remark.path === null ? "" : ` on ${remark.path}`;
           const body = snippet(remark.body);
-          const said = body.length === 0 ? (remark.reviewState ?? "reviewed") : `"${body}"`;
+          const verdict = remark.reviewState ?? "reviewed";
+          const said =
+            body.length > 0
+              ? `"${body}"`
+              : remark.approvalConfirmed === false
+                ? `${verdict} (not confirmed as current)`
+                : verdict;
           return `  - ${remark.author?.login ?? "someone"}${where}: ${said}${remark.url ? ` ${remark.url}` : ""}`;
         }),
       ];
