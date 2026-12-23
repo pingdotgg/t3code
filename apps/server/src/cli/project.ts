@@ -7,7 +7,6 @@ import {
   type ProjectMutation,
   type ProjectSnapshot,
   ProjectId,
-  trimAsciiWhitespace,
 } from "@t3tools/contracts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -364,9 +363,10 @@ const findActiveProjectTarget = Effect.fn("findActiveProjectTarget")(function* (
       ? normalizedWorkspaceRootResult.success
       : normalizedWorkspaceRootResult.failure.normalizedWorkspaceRoot;
 
-  // The Windows comparison trims Unicode whitespace even when the path came from resolving ".".
+  // Stored roots are trimmed and the Windows comparison trims too, so a root ending in
+  // whitespace (also from resolving `.`) would match its sibling; only the real path can tell.
   const exactWorkspaceMatch =
-    trimAsciiWhitespace(normalizedWorkspaceRoot) === normalizedWorkspaceRoot.trimEnd()
+    normalizedWorkspaceRoot === normalizedWorkspaceRoot.trimEnd()
       ? findByWorkspaceRoot(activeProjects, normalizedWorkspaceRoot)
       : undefined;
 
