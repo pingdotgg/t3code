@@ -448,7 +448,11 @@ export function ProjectFolderHeader(props: {
       )}
       <Pressable
         onPress={props.onToggle}
-        accessibilityTitle={props.scope.title}
+        accessibilityTitle={
+          props.collapsed
+            ? m(msg`Open ${{ title: props.scope.title }}`)
+            : m(msg`Close ${{ title: props.scope.title }}`)
+        }
         layout={{ width: 28, height: 40, alignItems: "center", justifyContent: "center" }}
       >
         <Icon

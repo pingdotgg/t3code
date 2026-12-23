@@ -1,6 +1,8 @@
+import { msg } from "gt-i18n";
 import type { ReactNode } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
+import { useMessages } from "../i18n/messages.ts";
 import { Icon } from "./Icon.tsx";
 import { Pressable } from "./Pressable.tsx";
 import { type Theme, useTheme } from "./theme.ts";
@@ -105,6 +107,7 @@ const ELBOW_LAYOUT = {
  */
 export function TreeRow(props: TreeRowProps) {
   const theme = useTheme();
+  const m = useMessages();
   const { level, onPress, stop, branch, stem } = props;
   const indent = indentOf(level);
   const step = indent - indentOf(level - 1);
@@ -174,7 +177,11 @@ export function TreeRow(props: TreeRowProps) {
             {onPress === undefined ? null : (
               <Pressable
                 onPress={onPress}
-                accessibilityTitle={props.title}
+                accessibilityTitle={
+                  props.disclosure === "chevron.up"
+                    ? m(msg`Close ${{ title: props.title }}`)
+                    : m(msg`Open ${{ title: props.title }}`)
+                }
                 layout={DISCLOSURE_HIT_LAYOUT}
               >
                 {disclosure}
