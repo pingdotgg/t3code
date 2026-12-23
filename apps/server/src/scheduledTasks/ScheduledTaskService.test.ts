@@ -911,12 +911,15 @@ it.effect.each([
     heldWarning: true,
     movedTo: { runId: "run:1", status: "completed" },
   },
+  // Usage-limit recovery continues the failed run in run:3.
+  { status: "failed", error: null, mode: "queue", heldWarning: false, continued: true },
 ] as const)("a $mode run that ends $status (held: $heldWarning) records it", (outcome) =>
   Effect.gen(function* () {
     const projectId = ProjectId.make("project:test");
     const ended = yield* Deferred.make<void>();
     const sent = yield* Ref.make("");
     const messageRun = yield* Ref.make("run:2");
+    const continued = yield* Ref.make(false);
     const run = { id: "run:2", status: outcome.status, rootNodeId: "node:root" };
     const layer = ScheduledTaskService.layer.pipe(
       Layer.provide(
@@ -932,8 +935,8 @@ it.effect.each([
               "lateFallback" in outcome ? Ref.set(messageRun, "run:3") : Effect.void,
             getProjectThreadRecords: (_thread, _kinds, filter) =>
               Effect.map(
-                Effect.all([Ref.get(sent), Ref.get(messageRun)]),
-                ([userMessageId, runId]) =>
+                Effect.all([Ref.get(sent), Ref.get(messageRun), Ref.get(continued)]),
+                ([userMessageId, runId, hasContinuation]) =>
                   ({
                     runs: [
                       { id: "run:1", status: "completed", userMessageId: "message:earlier" },
@@ -943,6 +946,15 @@ it.effect.each([
                       },
                       ...("movedTo" in outcome && outcome.movedTo.runId === "run:3"
                         ? [{ id: "run:3", status: outcome.movedTo.status, userMessageId }]
+                        : []),
+                      ...(hasContinuation
+                        ? [
+                            {
+                              id: "run:3",
+                              status: "completed",
+                              usageLimitContinuationOfRunId: "run:2",
+                            },
+                          ]
                         : []),
                     ].filter(
                       (candidate) =>
@@ -956,7 +968,10 @@ it.effect.each([
                         status: "failed",
                         runId: "run:2",
                         nodeId: "node:root",
-                        failure: { message: "Weekly usage limit reached" },
+                        failure: {
+                          message: "Weekly usage limit reached",
+                          ...("continued" in outcome ? { class: "usage_limit" } : {}),
+                        },
                       },
                     ],
                   }) as never,
@@ -968,6 +983,7 @@ it.effect.each([
                     ? Effect.void
                     : Ref.set(messageRun, "movedTo" in outcome ? outcome.movedTo.runId : "run:2"),
                 ),
+                Effect.andThen(Ref.set(continued, "continued" in outcome)),
                 Effect.as({
                   threadId: input.threadId,
                   run: {
@@ -977,7 +993,9 @@ it.effect.each([
                     status:
                       "movedTo" in outcome && input.runId === outcome.movedTo.runId
                         ? outcome.movedTo.status
-                        : outcome.status,
+                        : input.runId === "run:3"
+                          ? "completed"
+                          : outcome.status,
                   },
                   timedOut: false,
                 } as never),
@@ -1029,6 +1047,7 @@ it.effect.each([
       yield* Deferred.succeed(ended, undefined);
       const recorded = Option.getOrUndefined(yield* Fiber.join(failed));
       assert.equal(recorded?.lastRunError, outcome.error);
+      assert.equal(recorded?.lastRunStatus, outcome.error === null ? "succeeded" : "failed");
       assert.equal(recorded?.runCount, 1);
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
