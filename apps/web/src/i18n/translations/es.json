@@ -4236,6 +4236,7 @@
   "0c4ec0d50bf9f420": ["Aprobar ", ["level"]],
   "64a47e3d433dc74c": "Denegando…",
   "1017e5f07acb58b8": "Cierra esta página y vuelve a iniciar sesión desde tu agente.",
+  "6bb3737f6cec520c": ["En un dispositivo ya conectado a este entorno, abre Ajustes → Compartir y acceso y aprueba el código. O ejecuta", " ", { "t": "code", "i": 1, "c": ["t3 auth connect-device approve ", { "i": 2, "v": "v" }] }, " en la máquina del entorno. Después, recarga esta página."],
   "dfcb681be96b3254": ["Este agente quiere usar los hilos de todos los proyectos de", " ", { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }, " ", "(", { "i": 3, "v": "v" }, ")."],
   "d630952bc31a3244": ["Este agente quiere usar los hilos de todos los proyectos de", " ", { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }, "."],
   "06c894eff8be1d35": "App",
