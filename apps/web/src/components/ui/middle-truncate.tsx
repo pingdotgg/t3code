@@ -1,4 +1,5 @@
-import { type ComponentProps, useLayoutEffect, useRef } from "react";
+import { graphemeBounds } from "@t3tools/shared/graphemes";
+import { type ClipboardEvent, type ComponentProps, useLayoutEffect, useRef } from "react";
 
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
@@ -33,6 +34,7 @@ export function MiddleTruncate({
   }, [head]);
   return (
     <span
+      onCopy={copyWithoutSegmentBreak}
       {...(showTitle ? { title: value } : {})}
       className={cn(
         "inline-flex min-w-0 max-w-full overflow-hidden whitespace-nowrap",
@@ -61,6 +63,19 @@ export function MiddleTruncate({
       )}
     </span>
   );
+}
+
+// The head and tail are flex items, so Chromium copies a line break between them. A
+// selection wholly inside the value has no other text to keep, so copy its text as one run.
+function copyWithoutSegmentBreak(event: ClipboardEvent<HTMLElement>) {
+  const selection = event.currentTarget.ownerDocument.getSelection();
+  if (selection?.rangeCount !== 1) return;
+  const range = selection.getRangeAt(0);
+  if (!event.currentTarget.contains(range.commonAncestorContainer)) return;
+  const text = range.toString();
+  if (!text) return;
+  event.clipboardData.setData("text/plain", text);
+  event.preventDefault();
 }
 
 // Fitting heads one by one forces a layout per row, since each read follows the previous
@@ -132,7 +147,6 @@ const DEFAULT_TAIL = 10;
 const MAX_SEGMENT_TAIL = 16;
 const MIN_WORD_TAIL = 4;
 const WORD_BREAK = /[-_./]/;
-let graphemes: Intl.Segmenter | undefined;
 
 export function splitForMiddleTruncate(
   value: string,
@@ -178,12 +192,5 @@ export function splitForMiddleTruncate(
 function snapToGraphemeStart(text: string, index: number) {
   // Printable ASCII has no multi-character clusters, so skip the segmenter for it.
   if (!/[^\x20-\x7E]/.test(text)) return index;
-  graphemes ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
-  const segments = graphemes.segment(text);
-  let boundary = segments.containing(index)!.index;
-  // Segmenter splits some dependent vowel signs (Myanmar ာ) off their letter; move before the letter.
-  while (boundary > 0 && /^\p{M}/u.test(text.slice(boundary, boundary + 2))) {
-    boundary = segments.containing(boundary - 1)!.index;
-  }
-  return boundary;
+  return graphemeBounds(text, index).start;
 }

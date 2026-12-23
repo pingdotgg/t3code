@@ -151,6 +151,13 @@ describe("resolveMessageMedia", () => {
       href: "https://example.com/clip.MP3?token=1#t=2",
       label: "clip.MP3",
     });
+    expect(
+      resolveMessageMedia(
+        "https://example.com/o/uploads%2F2026%2Fdemo%20clip.mp3?alt=media",
+        "",
+        baseContext,
+      ),
+    ).toMatchObject({ kind: "file-link", label: "demo clip.mp3" });
     expect(resolveMessageMedia("//example.com/clip.wav", "Clip", baseContext)).toEqual({
       kind: "file-link",
       href: "https://example.com/clip.wav",
@@ -197,10 +204,15 @@ describe("buildMessageImageGallery", () => {
 });
 
 describe("data image URI decoding", () => {
-  it("decodes base64 raster data URIs and percent-encoded SVG data URIs", () => {
+  it("decodes base64 and percent-encoded raster data URIs and percent-encoded SVG data URIs", () => {
     const bytes = decodeDataImageUri("data:image/png;base64,SGVsbG8=");
     expect(bytes).not.toBeNull();
     expect(new TextDecoder().decode(new Uint8Array(bytes!))).toBe("Hello");
+
+    const png = decodeDataImageUri("data:image/png,%89PNG%0D%0A%1A%0A#frag");
+    expect(Array.from(new Uint8Array(png!))).toEqual([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    ]);
 
     const svg = decodeInlineSvgDataUrl(
       "data:image/svg+xml,%3Csvg%20width%3D%2210%22%20height%3D%2210%22%2F%3E",

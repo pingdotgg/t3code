@@ -1868,5 +1868,17 @@ describe("threadHistoryPaging", () => {
         snapshotSequence: 9,
       }),
     ).toThrow("Invalid thread history cursor.");
+
+    // Step retention deleted the anchor, but a device still shows its fold from the cache and
+    // needs what is left of that run, not of the one before.
+    const earlierRun = makeRow(1);
+    expect(
+      selectDeferredWorkPage({
+        items: [earlierRun, ...tailChunk],
+        cursor: turnCursor,
+        throughEntryId: anchor.sourceItemId,
+        snapshotSequence: 9,
+      }).items.map((row) => row.sourceItemId),
+    ).toEqual(tailChunk.map((row) => row.sourceItemId));
   });
 });

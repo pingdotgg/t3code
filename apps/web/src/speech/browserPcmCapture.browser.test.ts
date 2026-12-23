@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
 import { createBrowserPcmCapture } from "./browserPcmCapture";
 import { requestMicrophone } from "./requestMicrophone";
+import { fakeTimers, stubGlobal } from "../../test/render";
 
 it("records from the chosen microphone, cancels an unanswered prompt, and stops a late stream", async () => {
   let grantPermission!: (media: MediaStream) => void;
@@ -49,4 +50,152 @@ it("falls back to the system default when the saved microphone is gone, and repo
   microphone.mockRejectedValueOnce(denied);
   await expect(requestMicrophone("blue-yeti")).rejects.toBe(denied);
   expect(microphone).toHaveBeenCalledTimes(3);
+});
+
+async function recordingMicrophone(
+  setup: {
+    muted?: boolean;
+    onWorkletLoad?: (track: EventTarget & { muted: boolean }) => void;
+  } = {},
+) {
+  const resources = new DisposableStack();
+  const track = Object.assign(new EventTarget(), {
+    stop: vi.fn(),
+    muted: setup.muted ?? false,
+    readyState: "live",
+  });
+  let context: (EventTarget & { state: AudioContextState }) | undefined;
+  type Port = {
+    onmessage?: (event: { data: Float32Array | "stopped" }) => void;
+    postMessage: (message: string) => void;
+    close: () => void;
+  };
+  let port: Port | undefined;
+  resources.use(
+    stubGlobal(
+      "AudioContext",
+      class extends EventTarget {
+        state: AudioContextState = "suspended";
+        audioWorklet = { addModule: async () => setup.onWorkletLoad?.(track) };
+        constructor() {
+          super();
+          context = this;
+        }
+        createMediaStreamSource() {
+          return { connect() {} };
+        }
+        resume = async () => {
+          this.state = "running";
+          this.dispatchEvent(new Event("statechange"));
+        };
+        close = async () => {};
+      },
+    ),
+  );
+  resources.use(
+    stubGlobal(
+      "AudioWorkletNode",
+      class {
+        port: Port = {
+          postMessage: (message) => {
+            if (message === "stop") this.port.onmessage?.({ data: "stopped" });
+          },
+          close() {},
+        };
+        constructor() {
+          port = this.port;
+        }
+        connect() {}
+        disconnect() {}
+      },
+    ),
+  );
+  resources.use(
+    vi
+      .spyOn(navigator.mediaDevices, "getUserMedia")
+      .mockResolvedValue({ getTracks: () => [track] } as unknown as MediaStream),
+  );
+  const onError = vi.fn();
+  const capture = createBrowserPcmCapture(
+    { getMicrophoneId: async () => "default", onLevel: vi.fn(), onError },
+    async () => ({ locale: "en", transcribe: async () => "" }),
+  );
+  const abort = new AbortController();
+  resources.use(fakeTimers());
+  await capture.transcriber.prepare({ signal: abort.signal });
+  await capture.recorder.prepareToRecordAsync(abort.signal);
+  capture.recorder.record();
+  resources.defer(() => capture.cancelRecording());
+  return {
+    track,
+    context: context!,
+    onError,
+    cancel: capture.cancelRecording,
+    recorder: capture.recorder,
+    speak: (samples: number) => port!.onmessage?.({ data: new Float32Array(samples) }),
+    [Symbol.dispose]: () => resources.dispose(),
+  };
+}
+
+it("reports a failure when the microphone track mutes mid-recording", async () => {
+  using microphone = await recordingMicrophone();
+  microphone.track.dispatchEvent(new Event("mute"));
+  expect(microphone.onError).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1_000);
+  expect(microphone.onError).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ code: "microphone-disconnected" }),
+  );
+});
+
+it.each([
+  ["is already muted when the stream arrives", { muted: true }],
+  [
+    "mutes while the worklet module loads",
+    {
+      onWorkletLoad: (track: EventTarget & { muted: boolean }) => {
+        track.muted = true;
+        track.dispatchEvent(new Event("mute"));
+      },
+    },
+  ],
+])("reports a failure when the microphone track %s", async (_, setup) => {
+  using microphone = await recordingMicrophone(setup);
+  vi.advanceTimersByTime(1_000);
+  expect(microphone.onError).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ code: "microphone-disconnected" }),
+  );
+});
+
+it("keeps speech from both sides of a brief mute, and reports a track that ends at once", async () => {
+  using microphone = await recordingMicrophone();
+  microphone.speak(1_600);
+  microphone.track.dispatchEvent(new Event("mute"));
+  microphone.track.dispatchEvent(new Event("unmute"));
+  vi.advanceTimersByTime(5_000);
+  microphone.speak(800);
+  expect(microphone.onError).not.toHaveBeenCalled();
+  await microphone.recorder.stop();
+  const saved = await fetch(microphone.recorder.uri!).then((response) => response.arrayBuffer());
+  expect(saved.byteLength).toBe(2_400 * Float32Array.BYTES_PER_ELEMENT);
+
+  using ending = await recordingMicrophone();
+  ending.track.dispatchEvent(new Event("ended"));
+  expect(ending.onError).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ code: "microphone-disconnected" }),
+  );
+});
+
+it("reports a failure when the audio context stops running mid-recording", async () => {
+  using microphone = await recordingMicrophone();
+  microphone.context.state = "suspended";
+  microphone.context.dispatchEvent(new Event("statechange"));
+  await vi.waitFor(() => expect(microphone.onError).toHaveBeenCalled());
+});
+
+it("stays quiet when its own cleanup closes the audio context", async () => {
+  using microphone = await recordingMicrophone();
+  microphone.cancel();
+  microphone.context.state = "closed";
+  microphone.context.dispatchEvent(new Event("statechange"));
+  expect(microphone.onError).not.toHaveBeenCalled();
 });

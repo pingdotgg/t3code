@@ -1,9 +1,12 @@
 import {
+  MessageId,
   type PullRequestCheck,
   PullRequestComment,
+  ThreadId,
   ThreadPullRequestWatch,
 } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
+import { offerablePromptSuggestion } from "@t3tools/provider-core/server/promptSuggestion";
 
 import {
   PULL_REQUEST_WATCH_WAKE_LIMIT,
@@ -130,6 +133,21 @@ describe("evaluatePullRequestWatch", () => {
       evaluatePullRequestWatch(
         first.next,
         { ...blocked, headSha: "bbbbbbbbbb" },
+        noRemarks,
+      ).changes.map((change) => change.kind),
+      "needs-rebase",
+    );
+    const pushedChecking = evaluatePullRequestWatch(
+      first.next,
+      { ...blocked, headSha: "bbbbbbbbbb", rebaseRequired: undefined },
+      noRemarks,
+    );
+    assert.deepEqual(pushedChecking.changes, []);
+    assert.isUndefined(pushedChecking.next.rebaseRequired);
+    assert.include(
+      evaluatePullRequestWatch(
+        pushedChecking.next,
+        { ...blocked, headSha: "bbbbbbbbbb", rebaseRequired: true },
         noRemarks,
       ).changes.map((change) => change.kind),
       "needs-rebase",
@@ -342,7 +360,7 @@ describe("evaluatePullRequestWatch", () => {
     );
   });
 
-  it("waits for workflow approval once, through reads that miss it, until the run finishes", () => {
+  it("reports each workflow awaiting approval once, even across incomplete reads", () => {
     const bot = check("bot", "success");
     const approval = { ...check("CI", "action-required"), url: run(1) };
     const gated = detail({ checks: [bot, approval] });
@@ -355,11 +373,16 @@ describe("evaluatePullRequestWatch", () => {
     assert.isFalse(missing.next.passed);
     assert.deepEqual(evaluatePullRequestWatch(missing.next, gated, noRemarks).changes, []);
     const later = { ...check("Preview", "action-required"), url: run(2) };
-    assert.deepEqual(
-      evaluatePullRequestWatch(missing.next, detail({ checks: [bot, approval, later] }), noRemarks)
-        .changes,
-      [],
-    );
+    const another = { ...approval, url: run(3) };
+    const batch = detail({
+      checks: [approval, later, another, { ...later, url: `${run(2)}/job/7` }],
+    });
+    const more = evaluatePullRequestWatch(missing.next, batch, noRemarks);
+    assert.deepEqual(more.changes, [
+      { kind: "checks-awaiting-approval", checks: [later, another] },
+    ]);
+    assert.deepEqual(evaluatePullRequestWatch(more.next, batch, noRemarks).changes, []);
+
     const unnamed = { ...check("Docs", "action-required"), url: null };
     const named = detail({ checks: [bot, unnamed] });
     const alone = evaluatePullRequestWatch(watch(), named, noRemarks);
@@ -704,6 +727,60 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), comments).changes, []);
   });
 
+  it("records Codex progress without waking the agent and reports findings and the edited result", () => {
+    const codexSummary = (
+      status: "running" | "completed",
+      findings: boolean | null,
+      heading: string,
+    ): PullRequestComment => {
+      const state = JSON.stringify({
+        code_review: {
+          commit_sha: "aaaaaaaaaa",
+          has_any_findings: findings,
+          has_unresolved_findings: findings,
+          status,
+        },
+        security_review: {
+          commit_sha: null,
+          has_any_findings: null,
+          has_unresolved_findings: null,
+          status: null,
+        },
+      });
+      return {
+        ...remark(
+          "chatgpt-codex-connector[bot]",
+          "2026-10-02T12:05:00Z",
+          `<!-- codex-pull-request-review-summary -->
+<!-- codex-review-state:v1 ${state} -->
+
+<details>
+<summary><strong>Codex Review Summary</strong>: ${heading}</summary>`,
+        ),
+        kind: "issue-comment",
+        path: null,
+      };
+    };
+    const first = evaluatePullRequestWatch(watch(), detail(), [
+      codexSummary("running", null, "🔄 Running"),
+    ]);
+    assert.deepEqual(first.changes, []);
+    assert.equal(first.next.wakes, 0);
+
+    const finding = codexSummary("running", true, "🔄 Running");
+    assert.deepEqual(evaluatePullRequestWatch(watch(), detail(), [finding]).changes, [
+      { kind: "remarks", remarks: [finding] },
+    ]);
+
+    const completed = {
+      ...codexSummary("completed", false, "✅ Completed"),
+      editedAt: "2026-10-02T12:06:00Z",
+    };
+    const result = evaluatePullRequestWatch(first.next, detail(), [completed]);
+    assert.deepEqual(result.changes, [{ kind: "remarks", remarks: [completed] }]);
+    assert.deepEqual(evaluatePullRequestWatch(result.next, detail(), [completed]).changes, []);
+  });
+
   it("keeps other replies and outcomes actionable beside CodeRabbit review progress", () => {
     const bodies = [
       codeRabbitReply("Full review triggered.", "Actions performed"),
@@ -872,6 +949,44 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(
       anHourLater(watch({ awaitingBaseline: "all" }), detail({ checks: [] })).flat(),
       ["no-checks"],
+    );
+  });
+});
+
+describe("pullRequestWatchMessage", () => {
+  it("is never offered back as a Tab suggestion", () => {
+    const { text } = pullRequestWatchMessage({
+      number: 42,
+      url: "https://github.com/acme/app/pull/42",
+      baseBranch: "main",
+      headSha: "0123456789abcdef",
+      report: {
+        changes: [{ kind: "checks-passed", count: 8, required: true }],
+        next: watch(),
+        exhausted: false,
+      },
+    });
+    const turn = {
+      message: {
+        messageId: MessageId.make("message:watch"),
+        text: "watch this pr",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "server",
+      },
+      inlineContextLength: 0,
+      appThread: {
+        lineage: {
+          parentThreadId: null,
+          relationshipToParent: null,
+          rootThreadId: ThreadId.make("t"),
+        },
+      },
+    } as const;
+    assert.isNull(offerablePromptSuggestion(turn, text));
+    assert.equal(
+      offerablePromptSuggestion(turn, "Update the PR description too"),
+      "Update the PR description too",
     );
   });
 });
