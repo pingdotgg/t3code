@@ -7,7 +7,7 @@ import {
   resolveNativeTextPaste,
   uniquePastedSecretName,
 } from "@t3tools/client-runtime/secret-request";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react-native";
 import { useRef } from "react";
 
