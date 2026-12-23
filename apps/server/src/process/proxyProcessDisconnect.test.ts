@@ -70,20 +70,19 @@ const reportChannel = Effect.fn("reportChannel")(function* () {
   return { path, firstLine: Deferred.await(firstLine), ended: Deferred.await(ended) };
 });
 
-// Starts the stand-in server and kills everything it started by captured pid when the test ends.
+// Starts the stand-in server; it and everything it started are killed when the test ends.
 // The launcher inherits the server's stdin and its commands do not, so with a FIFO there,
 // `launcherExited` completes once both the server and the launcher are gone.
 const launch = Effect.fn("launch")(function* (command: ReadonlyArray<string>) {
   const lifeline = yield* reportChannel();
-  const launched = yield* Effect.promise(async () => {
-    const stdin = await NodeFS.promises.open(lifeline.path, "w");
-    try {
-      return await new Promise<{
-        server: NodeChildProcess.ChildProcess;
-        proxy: number;
-        command: number;
-      }>((resolve, reject) => {
-        const server = NodeChildProcess.spawn(
+  const started = yield* Deferred.make<{ proxy: number; command: number }>();
+  // Owned before it reports its pids, so a test that stops early still kills it. The launcher then
+  // stops the command, as it does whenever the server dies.
+  const server = yield* Effect.acquireRelease(
+    Effect.promise(async () => {
+      const stdin = await NodeFS.promises.open(lifeline.path, "w");
+      try {
+        const child = NodeChildProcess.spawn(
           process.execPath,
           ["--input-type=module", "-e", serverScript],
           {
@@ -94,20 +93,27 @@ const launch = Effect.fn("launch")(function* (command: ReadonlyArray<string>) {
           },
         );
         let output = "";
-        server.once("error", reject);
-        server.stdout!.on("data", (chunk: Buffer) => {
+        child.once("error", (error) => Deferred.doneUnsafe(started, Exit.die(error)));
+        child.stdout!.on("data", (chunk: Buffer) => {
           output += chunk.toString();
           const newline = output.indexOf("\n");
-          if (newline !== -1) resolve({ server, ...JSON.parse(output.slice(0, newline)) });
+          if (newline !== -1) {
+            Deferred.doneUnsafe(started, Exit.succeed(JSON.parse(output.slice(0, newline))));
+          }
         });
-        server.once("exit", () => reject(new Error(`the server exited early: ${output}`)));
-      });
-    } finally {
-      await stdin.close();
-    }
-  });
-  yield* killOnExit(launched.server.pid ?? 0, launched.proxy, launched.command);
-  return { ...launched, launcherExited: lifeline.ended };
+        child.once("exit", () =>
+          Deferred.doneUnsafe(started, Exit.die(new Error(`the server exited early: ${output}`))),
+        );
+        return child;
+      } finally {
+        await stdin.close();
+      }
+    }),
+    (child) => Effect.sync(() => child.kill("SIGKILL")),
+  );
+  const pids = yield* Deferred.await(started);
+  yield* killOnExit(pids.proxy, pids.command);
+  return { server, launcherExited: lifeline.ended };
 });
 
 const killOnExit = (...pids: ReadonlyArray<number>) =>
