@@ -698,8 +698,16 @@ export const makeSharedStdioRoute = Effect.fn("McpGateway.makeSharedStdioRoute")
   const clients = new Map<string, { readonly route: StdioRoute; uses: number }>();
   let disposed = false;
   let newest: string | undefined;
+  // Without a saved list the first request starts the server, before its client has a session.
+  const opening = new Set<StdioRoute>();
+  let stops = 0;
+  const stopOpening = () => {
+    stops++;
+    for (const route of opening) route.close();
+  };
   // Clients keep their sessions: many never open another after losing one.
   const rest = Effect.sync(() => {
+    stopOpening();
     for (const { route } of clients.values()) route.rest();
   });
   // Many clients disconnect without ending their session, so a server would outlive the turn that
@@ -737,10 +745,17 @@ export const makeSharedStdioRoute = Effect.fn("McpGateway.makeSharedStdioRoute")
         error: { code: -32601, message: "Unsupported handshake" },
       });
     if (message.method !== "initialize") return expired;
+    const seen = stops;
     const route = yield* open;
-    const response = yield* route
-      .handle(method, undefined, body)
-      .pipe(Effect.onInterrupt(() => Effect.sync(route.close)));
+    if (seen !== stops) {
+      route.close();
+      return expired;
+    }
+    opening.add(route);
+    const response = yield* route.handle(method, undefined, body).pipe(
+      Effect.onInterrupt(() => Effect.sync(route.close)),
+      Effect.ensuring(Effect.sync(() => opening.delete(route))),
+    );
     const session = response.headers["mcp-session-id"];
     if (disposed || session === undefined) {
       route.close();
@@ -760,6 +775,7 @@ export const makeSharedStdioRoute = Effect.fn("McpGateway.makeSharedStdioRoute")
     reconnect: rest,
     close: () => {
       disposed = true;
+      stopOpening();
       for (const { route } of clients.values()) route.close();
       clients.clear();
     },

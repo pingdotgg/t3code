@@ -205,6 +205,17 @@ it.effect("stops the server of a client that left without ending its session", (
     assert.include(yield* text(yield* Fiber.join(stopped)), "error");
     assert.equal(running.size, 0);
     assert.include(yield* text(yield* call), "content");
+    // The same for a client's first request, which starts the server when no list is saved.
+    yield* route.reset;
+    const connecting = Promise.withResolvers<void>();
+    launched = connecting.promise;
+    const refused = yield* connect.pipe(Effect.forkChild({ startImmediately: true }));
+    assert.equal(running.size, 1);
+    yield* route.reset;
+    connecting.resolve();
+    assert.isUndefined(yield* Fiber.join(refused));
+    assert.equal(running.size, 0);
+    assert.isDefined(yield* connect);
     route.close();
     assert.equal(running.size, 0);
   }),
