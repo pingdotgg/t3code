@@ -14,18 +14,9 @@ export const layer = McpToolAccess.toLayer(ToolSearchToolkit, {
         ),
       );
       const exposure = yield* McpToolExposure.McpToolExposure;
-      const tools = yield* exposure.search(scope.thread.providerSessionId, query, {
+      return yield* exposure.search(scope.thread.providerSessionId, query, {
         mode: scope.toolExposure,
       });
-      const omitted = exposure.countMatches(query, scope.toolExposure) - tools.length;
-      return {
-        tools,
-        ...(omitted > 0
-          ? {
-              notice: `More tools matched than shown (${omitted} omitted). Search a more specific name.`,
-            }
-          : {}),
-      };
     }),
   ),
 });

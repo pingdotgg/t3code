@@ -1850,10 +1850,10 @@ it.effect("tool_search for pull_request finds the tools that create and merge on
       () => Effect.void,
     );
     const found = yield* exposure.search("session", "pull_request", { mode: "deferred-proxy" });
-    expect(found.map((tool) => tool.name)).toEqual(
+    expect(found.tools.map((tool) => tool.name)).toEqual(
       expect.arrayContaining(["pull_request_create", "pull_request_merge"]),
     );
-    expect(exposure.countMatches("pull_request", "deferred-proxy")).toBe(registered.length);
+    expect(found.notice).toContain("6 omitted");
   }),
 );
 
