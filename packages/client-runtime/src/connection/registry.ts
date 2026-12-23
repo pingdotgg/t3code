@@ -775,6 +775,10 @@ export const make = Effect.gen(function* () {
     return yield* getEntry(environmentId);
   });
 
+  // The credentials this window last applied, by connection id. Another window can already have
+  // changed or removed the stored copy, which then cannot show that a live connection is behind.
+  const platformCredentials = new Map<string, ConnectionCredential>();
+
   const installPlatformRegistration = Effect.fn("EnvironmentRegistry.installPlatformRegistration")(
     function* (registration: PlatformConnectionRegistration) {
       const registered = connectionRegistrationCatalogEntry(registration);
@@ -835,10 +839,14 @@ export const make = Effect.gen(function* () {
             const stored = yield* credentials
               .get(registration.target.connectionId)
               .pipe(Effect.orElseSucceed(() => Option.none<ConnectionCredential>()));
-            bearerChanged =
+            const lastApplied = platformCredentials.get(registration.target.connectionId);
+            const storedDiffers =
               Option.isSome(stored) && !Equal.equals(stored.value, registration.credential);
+            bearerChanged =
+              storedDiffers ||
+              (lastApplied !== undefined && !Equal.equals(lastApplied, registration.credential));
             // Removing a saved route below can also delete a matching credential.
-            bearerNeedsWrite = persisted || Option.isNone(stored) || bearerChanged;
+            bearerNeedsWrite = persisted || Option.isNone(stored) || storedDiffers;
           }
 
           if (persisted) {
@@ -867,22 +875,27 @@ export const make = Effect.gen(function* () {
           }
 
           let bearerReplaced = false;
-          if (registration._tag === "BearerConnectionRegistration" && bearerNeedsWrite) {
-            const written = yield* credentials
-              .put(registration.target.connectionId, registration.credential)
-              .pipe(
-                Effect.as(true),
-                Effect.catch((error) =>
-                  Effect.logWarning("Could not store the platform bearer credential.", {
-                    environmentId: target.environmentId,
-                    error,
-                  }).pipe(Effect.as(false)),
-                ),
-              );
-            // Only a bearer that was actually stored can be retried with; a
+          if (registration._tag === "BearerConnectionRegistration") {
+            const stored =
+              !bearerNeedsWrite ||
+              (yield* credentials
+                .put(registration.target.connectionId, registration.credential)
+                .pipe(
+                  Effect.as(true),
+                  Effect.catch((error) =>
+                    Effect.logWarning("Could not store the platform bearer credential.", {
+                      environmentId: target.environmentId,
+                      error,
+                    }).pipe(Effect.as(false)),
+                  ),
+                ));
+            // Only a bearer that is actually stored can be retried with; a
             // failed write leaves the rejected one in place.
-            bearerReplaced = written && bearerChanged;
-            applied &&= written;
+            bearerReplaced = stored && bearerChanged;
+            if (stored) {
+              platformCredentials.set(registration.target.connectionId, registration.credential);
+            }
+            applied &&= stored;
           }
 
           yield* installEntryLocked(entry, { retainEquivalentRuntime: true });
@@ -960,6 +973,7 @@ export const make = Effect.gen(function* () {
             return next;
           });
           if (entry !== undefined && entry.target._tag === "BearerConnectionTarget") {
+            platformCredentials.delete(entry.target.connectionId);
             yield* credentials.remove(entry.target.connectionId).pipe(
               Effect.catch((error) =>
                 Effect.logWarning("Could not clear the platform bearer credential.", {
@@ -1002,7 +1016,7 @@ export const make = Effect.gen(function* () {
         ? Effect.succeed(true)
         : removePlatformEnvironment(environmentId),
     );
-    // Another window can remove a credential. Reload the catalog once per changed batch.
+    // Another window can remove a credential, and a match in a stale copy would skip its write.
     if (
       credentials.invalidateCache !== undefined &&
       platformRegistrations.some(

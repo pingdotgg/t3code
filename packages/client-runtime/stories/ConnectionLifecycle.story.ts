@@ -689,6 +689,8 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.Host.configure(platformBearer, "accept rotated bearer tokens", (h) =>
           h.setAcceptedBearerTokens(["plat-tok-1", "plat-tok-2"]),
         ),
+        // Another window sharing the storage saved the new token first.
+        Connection.storePlatformBearerElsewhere(platformBearer, "plat-tok-2"),
         Connection.setPlatformBearer(platformBearer, { token: "plat-tok-2" }),
         Connection.expectState(platformBearer, {
           phase: "connected",
@@ -696,6 +698,16 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
           prepared: { bearerToken: "plat-tok-2" },
         }),
         Connection.expectTransport(platformBearer, { socketCountUnchanged: true }),
+
+        // Another window removed the stored token before this one renewed it.
+        Connection.storePlatformBearerElsewhere(platformBearer, null),
+        Connection.setPlatformBearer(platformBearer, { token: "plat-tok-1" }),
+        Connection.expectState(platformBearer, {
+          phase: "connected",
+          generation: 1,
+          prepared: { bearerToken: "plat-tok-1" },
+        }),
+        Connection.setPlatformBearer(platformBearer, { token: "plat-tok-2" }),
 
         Connection.injectStorageFault({ hook: "credentialPut", message: "keychain locked" }),
         Connection.setPlatformBearer(platformBearer, { token: "plat-tok-3" }),

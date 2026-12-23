@@ -277,6 +277,15 @@ export const Connection = {
     );
   },
 
+  /** Another window sharing this storage saves (or, with `null`, removes) the platform credential. */
+  storePlatformBearerElsewhere(box: HostRef, token: string | null): StoryStep {
+    return doStep(`another window stores the bearer of ${box.environmentId}`, (state) => {
+      const connectionId = `platform:${box.environmentId}`;
+      if (token === null) state.storage.credentials.delete(connectionId);
+      else state.storage.credentials.set(connectionId, new BearerConnectionCredential({ token }));
+    });
+  },
+
   seedServerConfigCache(box: HostRef): StoryStep {
     return doStep(`seed serverConfig cache for ${box.environmentId}`, (state) => {
       state.storage.serverConfigCache.set(box.environmentId, state.host(box).serverConfig);

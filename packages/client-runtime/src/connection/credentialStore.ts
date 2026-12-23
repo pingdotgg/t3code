@@ -8,6 +8,7 @@ import type { ConnectionAttemptError } from "./model.ts";
 export class ConnectionCredentialStore extends Context.Service<
   ConnectionCredentialStore,
   {
+    /** For stores that cache a document other windows also write: the next `get` reads it again. */
     readonly invalidateCache?: Effect.Effect<void>;
     readonly get: (
       connectionId: string,
