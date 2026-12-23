@@ -13106,7 +13106,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ? sql` AND NOT EXISTS (
                     SELECT 1 FROM orchestration_v2_projection_threads archiver
                     WHERE archiver.thread_id = ${indexedField("$.archivedWith")}
-                      AND archiver.archived_at IS NOT NULL
+                      AND archiver.archived_at IS NOT NULL AND archiver.deleted_at IS NULL
                   )`
                 : sql``
             }${

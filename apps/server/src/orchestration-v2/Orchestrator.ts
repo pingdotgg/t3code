@@ -19187,7 +19187,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       case "thread.archive":
       case "thread.unarchive": {
-        const parentArchivedAt = (yield* findThread(command.threadId))?.archivedAt ?? null;
+        const parent = yield* findThread(command.threadId);
+        const parentArchivedAt = parent?.archivedAt ?? null;
         yield* dispatchThreadMutation(command, events, effects);
         const limit = narrowToCeiling(yield* DispatchModeLimit, runtimeModeCeiling);
         const skipped = new Set<ThreadId>();
@@ -19198,12 +19199,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           const { archivedAt, lineage } = thread;
           const isSubagent = lineage.relationshipToParent === "subagent";
           // A busy thread still waits on the subagents below it, and a caller may not change a
-          // subagent above its own modes.
+          // subagent above its own modes. Moving a thread leaves its subagents in the old project,
+          // which can outlive the new one, so an archive leaves them there too.
           if (
             (lineage.parentThreadId !== null && skipped.has(lineage.parentThreadId)) ||
             (isSubagent &&
-              limit !== undefined &&
-              exceededDispatchModeLimit(limit, thread) !== undefined)
+              ((command.type === "thread.archive" && thread.projectId !== parent?.projectId) ||
+                (limit !== undefined && exceededDispatchModeLimit(limit, thread) !== undefined)))
           ) {
             skipped.add(threadId);
             continue;

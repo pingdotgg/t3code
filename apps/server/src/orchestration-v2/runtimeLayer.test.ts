@@ -3190,119 +3190,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
-  it.effect("archiving a thread archives its nested subagent threads", () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const eventSink = yield* EventSink.EventSinkV2;
-      const now = yield* DateTime.now;
-      const parentId = ThreadId.make("runtime-archive-nested-parent");
-      const childId = ThreadId.make("runtime-archive-nested-child");
-      const grandchildId = ThreadId.make("runtime-archive-nested-grandchild");
-      const earlierId = ThreadId.make("runtime-archive-nested-earlier");
-      const laterId = ThreadId.make("runtime-archive-nested-later");
-      const aboveLimitId = ThreadId.make("runtime-archive-nested-above-limit");
-      const belowSkippedId = ThreadId.make("runtime-archive-nested-below-skipped");
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        commandId: CommandId.make("runtime-archive-nested-create"),
-        createdBy: "user",
-        creationSource: "web",
-        threadId: parentId,
-        projectId: ProjectId.make("runtime-archive-nested-project"),
-        title: "Parent",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "plan",
-        branch: null,
-        worktreePath: null,
-      });
-      const parent = (yield* orchestrator.getThreadProjection(parentId)).thread;
-      const subagentOf = (
-        id: ThreadId,
-        parentThreadId: ThreadId,
-        overrides: Partial<typeof parent> = {},
-      ) => ({
-        id: EventId.make(`${id}-created`),
-        type: "thread.created" as const,
-        threadId: id,
-        occurredAt: now,
-        payload: {
-          ...parent,
-          id,
-          creationSource: "provider" as const,
-          ...overrides,
-          lineage: {
-            parentThreadId,
-            rootThreadId: parentId,
-            relationshipToParent: "subagent" as const,
-          },
-        },
-      });
-      yield* eventSink.write({
-        events: [
-          subagentOf(childId, parentId),
-          subagentOf(grandchildId, childId),
-          subagentOf(earlierId, parentId, { archivedAt: DateTime.subtract(now, { seconds: 1 }) }),
-          subagentOf(laterId, parentId),
-          subagentOf(aboveLimitId, parentId, { interactionMode: "default" }),
-          subagentOf(belowSkippedId, aboveLimitId),
-        ],
-      });
-
-      const isArchived = (id: ThreadId) =>
-        orchestrator
-          .getThreadProjection(id)
-          .pipe(Effect.map(({ thread }) => thread.archivedAt !== null));
-      const setArchived = (id: ThreadId, action: "archive" | "unarchive", key: string) =>
-        orchestrator.dispatch({
-          type: `thread.${action}`,
-          commandId: CommandId.make(`runtime-archive-nested-${key}`),
-          threadId: id,
-        });
-
-      yield* setArchived(parentId, "archive", "archive").pipe(
-        Effect.provideService(DispatchModeLimit, {
-          runtimeMode: "full-access",
-          interactionMode: "plan",
-        }),
-      );
-      for (const id of [parentId, childId, grandchildId, laterId]) {
-        assert.isTrue(yield* isArchived(id), id);
-      }
-      // The caller may not change a subagent above its modes, so that whole branch stays.
-      assert.isFalse(yield* isArchived(aboveLimitId));
-      assert.isFalse(yield* isArchived(belowSkippedId));
-
-      const snapshot = (options: ProjectionStore.ShellSnapshotOptions) =>
-        orchestrator.getShellSnapshot(options).pipe(
-          Effect.map(({ threads, archivedThreads }) =>
-            [...threads, ...archivedThreads]
-              .filter((thread) => thread.lineage.rootThreadId === parentId)
-              .map((thread) => thread.id)
-              .sort(),
-          ),
-        );
-      assert.deepEqual(yield* snapshot({ location: "archive", omitArchivedWithThread: true }), [
-        earlierId,
-        parentId,
-      ]);
-      // Deleting an archived thread reads its family to find the subagents that go with it.
-      assert.includeMembers(yield* snapshot({ location: "active", familyOf: parentId }), [
-        childId,
-        grandchildId,
-      ]);
-
-      yield* setArchived(laterId, "unarchive", "later-unarchive");
-      yield* setArchived(laterId, "archive", "later-archive");
-      yield* setArchived(parentId, "unarchive", "unarchive");
-      assert.isFalse(yield* isArchived(childId));
-      assert.isFalse(yield* isArchived(grandchildId));
-      // The user archived these on their own, before and after their parent.
-      assert.isTrue(yield* isArchived(earlierId));
-      assert.isTrue(yield* isArchived(laterId));
-    }),
-  );
-
   it.effect("applies lifecycle commands idempotently and emits archive/removal shell deltas", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -6122,6 +6009,196 @@ it.layer(layerSharedApplicationDataPlaneTest)("shared application data plane", (
           (SELECT COUNT(*) FROM orchestration_v2_command_receipts) AS count
       `;
       assert.equal(retiredWrites[0]?.count, 0);
+    }),
+  );
+
+  it.effect("archiving a thread archives its nested subagent threads", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projects = yield* ProjectService.ProjectService;
+      const now = yield* DateTime.now;
+      const parentId = ThreadId.make("runtime-archive-nested-parent");
+      const childId = ThreadId.make("runtime-archive-nested-child");
+      const grandchildId = ThreadId.make("runtime-archive-nested-grandchild");
+      const earlierId = ThreadId.make("runtime-archive-nested-earlier");
+      const laterId = ThreadId.make("runtime-archive-nested-later");
+      const aboveLimitId = ThreadId.make("runtime-archive-nested-above-limit");
+      const belowSkippedId = ThreadId.make("runtime-archive-nested-below-skipped");
+      const sideId = ThreadId.make("runtime-archive-nested-side");
+      const sideTaskId = ThreadId.make("runtime-archive-nested-side-task");
+      const projectId = ProjectId.make("runtime-archive-nested-project");
+      const otherProjectId = ProjectId.make("runtime-archive-nested-other-project");
+      // A move checks that its destination exists.
+      for (const [id, workspaceRoot] of [
+        [projectId, "/tmp/runtime-archive-nested"],
+        [otherProjectId, process.cwd()],
+      ] as const) {
+        yield* projects.create({
+          commandId: CommandId.make(`${id}-create`),
+          projectId: id,
+          title: id,
+          workspaceRoot,
+        });
+      }
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("runtime-archive-nested-create"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId: parentId,
+        projectId,
+        title: "Parent",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "plan",
+        branch: null,
+        worktreePath: null,
+      });
+      const parent = (yield* orchestrator.getThreadProjection(parentId)).thread;
+      const subagentOf = (
+        id: ThreadId,
+        parentThreadId: ThreadId,
+        overrides: Partial<typeof parent> = {},
+      ) => ({
+        id: EventId.make(`${id}-created`),
+        type: "thread.created" as const,
+        threadId: id,
+        occurredAt: now,
+        payload: {
+          ...parent,
+          id,
+          creationSource: "provider" as const,
+          ...overrides,
+          lineage: {
+            parentThreadId,
+            rootThreadId: parentId,
+            relationshipToParent: "subagent" as const,
+          },
+        },
+      });
+      yield* eventSink.write({
+        events: [
+          subagentOf(childId, parentId),
+          subagentOf(grandchildId, childId),
+          subagentOf(earlierId, parentId, { archivedAt: DateTime.subtract(now, { seconds: 1 }) }),
+          subagentOf(laterId, parentId),
+          subagentOf(aboveLimitId, parentId, { interactionMode: "default" }),
+          subagentOf(belowSkippedId, aboveLimitId),
+        ],
+      });
+
+      const isArchived = (id: ThreadId) =>
+        orchestrator
+          .getThreadProjection(id)
+          .pipe(Effect.map(({ thread }) => thread.archivedAt !== null));
+      const setArchived = (id: ThreadId, action: "archive" | "unarchive", key: string) =>
+        orchestrator.dispatch({
+          type: `thread.${action}`,
+          commandId: CommandId.make(`runtime-archive-nested-${key}`),
+          threadId: id,
+        });
+
+      yield* setArchived(parentId, "archive", "archive").pipe(
+        Effect.provideService(DispatchModeLimit, {
+          runtimeMode: "full-access",
+          interactionMode: "plan",
+        }),
+      );
+      for (const id of [parentId, childId, grandchildId, laterId]) {
+        assert.isTrue(yield* isArchived(id), id);
+      }
+      // The caller may not change a subagent above its modes, so that whole branch stays.
+      assert.isFalse(yield* isArchived(aboveLimitId));
+      assert.isFalse(yield* isArchived(belowSkippedId));
+
+      const snapshot = (options: ProjectionStore.ShellSnapshotOptions) =>
+        orchestrator.getShellSnapshot(options).pipe(
+          Effect.map(({ threads, archivedThreads }) =>
+            [...threads, ...archivedThreads]
+              .filter((thread) => thread.lineage.rootThreadId === parentId)
+              .map((thread) => thread.id)
+              .sort(),
+          ),
+        );
+      assert.deepEqual(yield* snapshot({ location: "archive", omitArchivedWithThread: true }), [
+        earlierId,
+        parentId,
+      ]);
+      // Deleting an archived thread reads its family to find the subagents that go with it.
+      assert.includeMembers(yield* snapshot({ location: "active", familyOf: parentId }), [
+        childId,
+        grandchildId,
+      ]);
+
+      yield* setArchived(laterId, "unarchive", "later-unarchive");
+      yield* setArchived(laterId, "archive", "later-archive");
+      yield* setArchived(parentId, "unarchive", "unarchive");
+      assert.isFalse(yield* isArchived(childId));
+      assert.isFalse(yield* isArchived(grandchildId));
+      // The user archived these on their own, before and after their parent.
+      assert.isTrue(yield* isArchived(earlierId));
+      assert.isTrue(yield* isArchived(laterId));
+
+      // Moving a thread leaves its subagents in the old project, and so does archiving it there.
+      const sideCreated = subagentOf(sideId, parentId);
+      yield* eventSink.write({
+        events: [
+          {
+            ...sideCreated,
+            payload: {
+              ...sideCreated.payload,
+              lineage: {
+                parentThreadId: parentId,
+                rootThreadId: parentId,
+                relationshipToParent: "fork",
+                sideChat: true,
+              },
+            },
+          },
+          subagentOf(sideTaskId, sideId),
+        ],
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.workspace.move",
+        commandId: CommandId.make("runtime-archive-nested-move"),
+        threadId: parentId,
+        projectId: otherProjectId,
+        worktreePath: null,
+        expectedProjectId: projectId,
+        expectedWorktreePath: null,
+      });
+      yield* setArchived(parentId, "archive", "moved-archive");
+      assert.isTrue(yield* isArchived(sideId));
+      yield* projects.delete({
+        commandId: CommandId.make("runtime-archive-nested-other-project-delete"),
+        projectId: otherProjectId,
+        force: true,
+      });
+      assert.isNotNull((yield* orchestrator.getThreadProjection(parentId)).thread.deletedAt);
+      assert.includeMembers(yield* snapshot({ location: "active" }), [
+        childId,
+        grandchildId,
+        sideTaskId,
+      ]);
+
+      // A deleted thread cannot bring back what it archived, so that subagent gets its own row.
+      const child = (yield* orchestrator.getThreadProjection(childId)).thread;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("runtime-archive-nested-orphan"),
+            type: "thread.archived",
+            threadId: childId,
+            occurredAt: now,
+            payload: { ...child, archivedAt: now, archivedWith: parentId },
+          },
+        ],
+      });
+      assert.include(
+        yield* snapshot({ location: "archive", omitArchivedWithThread: true }),
+        childId,
+      );
     }),
   );
 });
