@@ -1,5 +1,8 @@
 import { CommandId, MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import { IDLE_COMPACTION_TEXT } from "@t3tools/contracts/orchestrationV2";
+import {
+  IDLE_COMPACTION_TEXT,
+  type OrchestrationV2RunStatus,
+} from "@t3tools/contracts/orchestrationV2";
 import { scheduledTaskThreadMode } from "@t3tools/contracts/scheduledTask";
 import {
   resolveIdleCompaction,
@@ -59,9 +62,13 @@ export const make = Effect.gen(function* () {
   const compactWhenDue = Effect.fn("IdleCompactionService.compactWhenDue")(
     function* (
       threadId: ThreadId,
-      completedRun: { readonly id: RunId; readonly userMessageId: MessageId },
+      changedRun: {
+        readonly id: RunId;
+        readonly userMessageId: MessageId;
+        readonly status: OrchestrationV2RunStatus;
+      },
     ) {
-      let run = completedRun;
+      let run = changedRun;
       // Loops after the wait or a retarget: the thread may have moved on.
       while (true) {
         const current = yield* settings.getSettings;
@@ -80,8 +87,11 @@ export const make = Effect.gen(function* () {
           )
         )
           return;
-        const nextRunMs = yield* nextScheduledRunMs(threadId, run.userMessageId);
-        if (mode !== "beforeCacheExpires" && nextRunMs === null) return;
+        // A removed queued message is never the scheduled one, so its check reads on to the
+        // completed run it uncovers and lets that run decide.
+        const uncovers = run.status === "cancelled";
+        const nextRunMs = uncovers ? null : yield* nextScheduledRunMs(threadId, run.userMessageId);
+        if (mode !== "beforeCacheExpires" && nextRunMs === null && !uncovers) return;
         const activeProviderThreadIds =
           thread.activeProviderThreadId === null ? [] : [thread.activeProviderThreadId];
         const records = yield* projections.getThreadRecords(
@@ -114,7 +124,7 @@ export const make = Effect.gen(function* () {
         const recordsMode = resolveIdleCompaction(current, records.thread.providerInstanceId);
         if (
           recordsMode === "off" ||
-          (recordsMode !== "beforeCacheExpires" && nextRunMs === null) ||
+          (recordsMode !== "beforeCacheExpires" && nextRunMs === null && !uncovers) ||
           !resolveProjectProviderInstanceEnabled(
             current,
             records.thread.projectId,
@@ -205,7 +215,11 @@ export const make = Effect.gen(function* () {
     const timers = yield* FiberMap.make<ThreadId>();
     yield* forkParked(
       Stream.runForEach(orchestrator.streamReactorEvents("lifecycle"), (event) =>
-        event.type === "run.updated" && event.payload.status === "completed"
+        event.type === "run.updated" &&
+        (event.payload.status === "completed" ||
+          // A message still queued when the run completed blocked that run's check; removing or
+          // steering it is the last event, so it starts the check again.
+          (event.payload.status === "cancelled" && event.payload.startedAt === null))
           ? FiberMap.run(timers, event.threadId, compactWhenDue(event.threadId, event.payload))
           : Effect.void,
       ),
