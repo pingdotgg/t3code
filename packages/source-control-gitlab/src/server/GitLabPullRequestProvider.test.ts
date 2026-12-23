@@ -2,6 +2,7 @@ import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
@@ -11,6 +12,14 @@ import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSour
 import * as GitLabCli from "./GitLabCli.ts";
 import * as GitLabPullRequestCli from "./GitLabPullRequestCli.ts";
 import { make } from "./GitLabPullRequestProvider.ts";
+
+/** Summary reads wait a moment to share a batch. */
+const afterBatchWindow = <A, E, R>(read: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const fiber = yield* Effect.forkChild(read);
+    yield* TestClock.adjust("10 millis");
+    return yield* Fiber.join(fiber);
+  });
 
 it.effect.each(["merge"] as const)(
   "keeps reads and %s on the selected host when glab prefers another remote",
@@ -99,7 +108,8 @@ it.effect.each(["merge"] as const)(
         deletions: 1,
       });
       assert.isDefined(provider.getChangeRequestSummary);
-      expect((yield* provider.getChangeRequestSummary(reference)).additions).toBe(2);
+      const summary = yield* afterBatchWindow(provider.getChangeRequestSummary(reference));
+      expect(summary.additions).toBe(2);
       assert.isDefined(provider.listChangeRequestStats);
       expect(
         yield* provider.listChangeRequestStats({ ...reference, changeRequests: [reference] }),
@@ -116,7 +126,7 @@ it.effect.each(["merge"] as const)(
       yield* provider.searchRepositoryAuthors(reference);
       yield* provider.runAction({ ...reference, action });
 
-      expect(readHosts).toEqual(Array(action === "merge" ? 15 : 13).fill(selectedHost));
+      expect(readHosts).toEqual(Array(action === "merge" ? 17 : 15).fill(selectedHost));
       expect({ url: detail.url, mutatedHosts: mergedHosts }).toEqual({
         url: `https://${selectedHost}/acme/web/-/merge_requests/7`,
         mutatedHosts: [selectedHost],
@@ -939,6 +949,7 @@ describe("review decisions", () => {
       Effect.provide(
         Layer.mock(GitLabPullRequestCli.GitLabPullRequestCli)({
           supportsGraphqlList: () => Effect.succeed(false),
+          getMergeRequestSummaries: () => Effect.succeed(new Map()),
           listMergeRequests: () =>
             Effect.succeed({
               items: [item, { ...item, number: 8 }],
@@ -978,7 +989,7 @@ describe("review decisions", () => {
         });
         const listed = yield* provider.listChangeRequests(listing);
         assert.isDefined(provider.getChangeRequestSummary);
-        const summary = yield* provider.getChangeRequestSummary(reference);
+        const summary = yield* afterBatchWindow(provider.getChangeRequestSummary(reference));
 
         expect(listed.items.map(({ reviewDecision }) => reviewDecision)).toEqual([
           "approved",
@@ -1071,7 +1082,7 @@ describe("review decisions", () => {
       const provider = yield* providerWith(() => Effect.fail(error));
       const listed = yield* provider.listChangeRequests(listing);
       assert.isDefined(provider.getChangeRequestSummary);
-      const summary = yield* provider.getChangeRequestSummary(reference);
+      const summary = yield* afterBatchWindow(provider.getChangeRequestSummary(reference));
 
       expect(listed.items.map(({ reviewDecision }) => reviewDecision)).toEqual([
         undefined,
@@ -1081,3 +1092,85 @@ describe("review decisions", () => {
     }),
   );
 });
+
+it.effect(
+  "reads one project's summaries together, and alone only what the batch cannot settle",
+  () =>
+    Effect.gen(function* () {
+      const requests: string[] = [];
+      const row = (iid: number, mergeStatus: string) => ({
+        iid,
+        title: `Merge request ${iid}`,
+        web_url: `https://gitlab.com/acme/web/-/merge_requests/${iid}`,
+        source_branch: `feature-${iid}`,
+        target_branch: "main",
+        state: "opened",
+        merge_status: mergeStatus,
+        created_at: "2026-07-01T00:00:00.123Z",
+        updated_at: "2026-07-02T00:00:00.456Z",
+      });
+      const cli = yield* GitLabPullRequestCli.make.pipe(
+        Effect.provide(
+          Layer.mock(GitLabCli.GitLabCli)({
+            execute: (input) => {
+              const path = input.args[1] ?? "";
+              requests.push(path);
+              const response =
+                path === "graphql"
+                  ? {
+                      data: {
+                        metadata: { enterprise: true },
+                        project: {
+                          mergeRequests: {
+                            nodes: [1, 2].map((iid) => ({
+                              iid: String(iid),
+                              approved: true,
+                              approvedBy: { nodes: [{ username: "reviewer" }] },
+                              headPipeline: { status: "SUCCESS" },
+                              diffStatsSummary: { additions: iid, deletions: 0, fileCount: 3 },
+                            })),
+                          },
+                        },
+                      },
+                    }
+                  : path.includes("merge_requests/2?")
+                    ? { ...row(2, "cannot_be_merged"), has_conflicts: true }
+                    : [row(1, "can_be_merged"), row(2, "cannot_be_merged_recheck")];
+              return Effect.succeed(TestSourceControlHost.processOutput(JSON.stringify(response)));
+            },
+          }),
+        ),
+      );
+      const provider = yield* make.pipe(
+        Effect.provideService(GitLabPullRequestCli.GitLabPullRequestCli, cli),
+      );
+      const read = provider.getChangeRequestSummary;
+      assert.isDefined(read);
+
+      const summaries = yield* afterBatchWindow(
+        Effect.forEach(
+          [1, 2],
+          (number) => read({ cwd: "/repo", repository: "acme/web", host: "gitlab.com", number }),
+          { concurrency: "unbounded" },
+        ),
+      );
+
+      expect(summaries).toMatchObject([
+        {
+          number: 1,
+          updatedAt: "2026-07-02T00:00:00.456Z",
+          mergeability: "mergeable",
+          reviewDecision: "approved",
+          checksState: "passing",
+          additions: 1,
+          changedFiles: 3,
+        },
+        { number: 2, mergeability: "conflicting", additions: 2, changedFiles: 3 },
+      ]);
+      expect(requests.toSorted()).toEqual([
+        "graphql",
+        "projects/acme%2Fweb/merge_requests/2?include_diverged_commits_count=true",
+        "projects/acme%2Fweb/merge_requests?iids[]=1&iids[]=2&state=all&per_page=100",
+      ]);
+    }).pipe(Effect.provide(NodeCrypto.layerDigest)),
+);

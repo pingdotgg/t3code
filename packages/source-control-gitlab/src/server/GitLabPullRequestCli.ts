@@ -56,6 +56,7 @@ import {
   decodeLabelPermissionJson,
   decodeMergeMessagesJson,
   decodeMergeRequestDetailJson,
+  decodeMergeRequestDetailListJson,
   decodeMergeRequestDiffsJson,
   decodeMergeRequestChangesJson,
   decodeGraphqlListSupportJson,
@@ -88,6 +89,9 @@ import {
   REPOSITORY_BLOBS_GRAPHQL_QUERY,
   LIST_ITEM_GRAPHQL_FIELDS,
   LIST_STATES_GRAPHQL_QUERY,
+  SUMMARY_EXTRAS_GRAPHQL_QUERY,
+  decodeSummaryExtrasJson,
+  type GitLabMergeRequestSummaryExtras,
   SERVER_VERSION_GRAPHQL_QUERY,
   SOURCE_BRANCH_GRAPHQL_QUERY,
   type GitLabDiffRefs,
@@ -458,6 +462,20 @@ export class GitLabPullRequestCli extends Context.Service<
       readonly numbers: ReadonlyArray<number>;
     }) => Effect.Effect<
       ReadonlyMap<number, GitLabMergeRequestListState>,
+      GitLabPullRequestCliError
+    >;
+
+    /**
+     * Summaries of up to 100 merge requests of one project, in one REST and one GraphQL request.
+     * One this could not answer is left out, for the caller to read alone.
+     */
+    readonly getMergeRequestSummaries: (input: {
+      readonly cwd: string;
+      readonly host?: string | undefined;
+      readonly repository: string;
+      readonly numbers: ReadonlyArray<number>;
+    }) => Effect.Effect<
+      ReadonlyMap<number, GitLabMergeRequestDetail & GitLabMergeRequestListState>,
       GitLabPullRequestCliError
     >;
 
@@ -1662,6 +1680,37 @@ export const make = Effect.gen(function* () {
       }),
     );
 
+  const mergeRequestDetails = (input: {
+    readonly cwd: string;
+    readonly host?: string | undefined;
+    readonly repository: string;
+    readonly numbers: ReadonlyArray<number>;
+  }): Effect.Effect<ReadonlyArray<GitLabMergeRequestDetail>, GitLabPullRequestCliError> =>
+    api({
+      cwd: input.cwd,
+      host: input.host,
+      path: `projects/${projectPath(input.repository)}/merge_requests?${query([
+        ...input.numbers.map((number) => ["iids[]", String(number)] as const),
+        ["state", "all"],
+        ["per_page", String(MAX_PAGE_SIZE)],
+      ])}`,
+      maxOutputBytes: MERGE_REQUEST_LIST_MAX_OUTPUT_BYTES,
+    }).pipe(
+      Effect.flatMap((result) => {
+        const decoded = decodeMergeRequestDetailListJson(result.stdout.trim());
+        return Result.isSuccess(decoded)
+          ? Effect.succeed(decoded.success)
+          : Effect.fail(
+              new GitLabMergeRequestReadError({
+                command: "glab",
+                cwd: input.cwd,
+                operation: "getMergeRequestSummaries",
+                cause: decoded.failure,
+              }),
+            );
+      }),
+    );
+
   // Reading a merge request is what makes GitLab work out its conflicts, so the first answer can
   // come before the result. GitLab can leave it unchecked for someone who cannot merge, so only a
   // viewer who can waits. A failed recheck keeps the answer already read.
@@ -2467,6 +2516,44 @@ export const make = Effect.gen(function* () {
         return downstream.length === 0
           ? detail
           : { ...detail, checks: [...detail.checks, ...downstream] };
+      },
+    ),
+
+    getMergeRequestSummaries: Effect.fn("GitLabPullRequestCli.getMergeRequestSummaries")(
+      function* (input) {
+        const [listed, extras] = yield* Effect.all(
+          [
+            orWhenUnanswered(mergeRequestDetails(input), []),
+            orWhenUnanswered(
+              graphqlRead({
+                cwd: input.cwd,
+                host: input.host,
+                operation: "getMergeRequestSummaries",
+                query: SUMMARY_EXTRAS_GRAPHQL_QUERY,
+                variables: { fullPath: input.repository, iids: input.numbers.map(String) },
+                decode: decodeSummaryExtrasJson,
+              }),
+              new Map<number, GitLabMergeRequestSummaryExtras>(),
+            ),
+          ],
+          { concurrency: 2 },
+        );
+        const summaries = yield* Effect.forEach(
+          listed,
+          (row) => {
+            const extra = extras.get(row.number);
+            if (extra === undefined) return Effect.succeed([]);
+            // Neither a list nor GraphQL makes GitLab recheck conflicts after the target branch
+            // moves; reading the merge request alone does.
+            const detail =
+              row.mergeabilityPending === true
+                ? orWhenUnanswered(mergeRequestDetail({ ...input, number: row.number }), row)
+                : Effect.succeed(row);
+            return Effect.map(detail, (read) => [[row.number, { ...read, ...extra }] as const]);
+          },
+          { concurrency: 4 },
+        );
+        return new Map(summaries.flat());
       },
     ),
 

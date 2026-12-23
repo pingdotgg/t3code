@@ -12,10 +12,16 @@ import * as Cache from "effect/Cache";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Request from "effect/Request";
+import * as RequestResolver from "effect/RequestResolver";
 import * as Schema from "effect/Schema";
 
 import * as GitLabPullRequestCli from "./GitLabPullRequestCli.ts";
-import type { GitLabDiffRefs, GitLabMergeRequestListState } from "./gitLabMergeRequestJson.ts";
+import type {
+  GitLabDiffRefs,
+  GitLabMergeRequestDetail,
+  GitLabMergeRequestListState,
+} from "./gitLabMergeRequestJson.ts";
 import {
   PullRequestProviderError,
   type PullRequestProviderFailure,
@@ -106,6 +112,21 @@ const PROJECT_MERGE_CAPABILITIES_TTL = Duration.minutes(15);
 const READ_CACHE_CAPACITY = 256;
 /** A host's GitLab version only changes on upgrade. */
 const GRAPHQL_LIST_SUPPORT_TTL = Duration.hours(1);
+
+const SUMMARIES_PER_BATCH = 100;
+/** Long enough for reads that finish their cache checks at different times to share a batch. */
+const SUMMARY_BATCH_WINDOW = "10 millis";
+
+class SummaryRequest extends Request.Class<
+  {
+    readonly cwd: string;
+    readonly host: string;
+    readonly repository: string;
+    readonly number: number;
+  },
+  (GitLabMergeRequestDetail & GitLabMergeRequestListState) | undefined,
+  GitLabPullRequestCli.GitLabPullRequestCliError
+> {}
 
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
 
@@ -377,7 +398,49 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  // `cwd` is in the key because glab picks the account from the checkout.
+  const summaryResolver = RequestResolver.makeGrouped<SummaryRequest, string>({
+    key: ({ request }) => JSON.stringify([request.cwd, request.host, request.repository]),
+    resolver: (entries) => {
+      const { cwd, host, repository } = entries[0].request;
+      const numbers = [...new Set(entries.map(({ request }) => request.number))];
+      return cli.getMergeRequestSummaries({ cwd, host, repository, numbers }).pipe(
+        Effect.map((summaries) => {
+          for (const entry of entries) {
+            entry.completeUnsafe(Exit.succeed(summaries.get(entry.request.number)));
+          }
+        }),
+      );
+    },
+  }).pipe(
+    RequestResolver.setDelay(SUMMARY_BATCH_WINDOW),
+    RequestResolver.batchN(SUMMARIES_PER_BATCH),
+  );
+
+  const readSummaryAlone = (input: {
+    readonly cwd: string;
+    readonly host: string;
+    readonly repository: string;
+    readonly number: number;
+  }) =>
+    Effect.all(
+      [
+        mergeRequestWithStats(
+          input,
+          cli.getMergeRequestDetail({ ...input, maintainerEdits: false }),
+        ),
+        listStates({
+          cwd: input.cwd,
+          host: input.host,
+          repository: input.repository,
+          numbers: [input.number],
+        }),
+      ],
+      { concurrency: 2 },
+    ).pipe(Effect.map(([mergeRequest, states]) => withListState(mergeRequest, states)));
+
   const provider: PullRequestProviderApi = {
+    batchesReads: true,
     kind: SourceControlProviderKind.make("gitlab"),
     capabilities: CAPABILITIES,
     mergeMessageRewrite: removeAgentCredits,
@@ -454,24 +517,12 @@ export const make = Effect.gen(function* () {
         .pipe(Effect.mapError(fail("getChangeRequestPreview"))),
 
     getChangeRequestSummary: (input) =>
-      Effect.all(
-        [
-          mergeRequestWithStats(
-            input,
-            cli.getMergeRequestDetail({ ...input, maintainerEdits: false }),
-          ),
-          listStates({
-            cwd: input.cwd,
-            host: input.host,
-            repository: input.repository,
-            numbers: [input.number],
-          }),
-        ],
-        { concurrency: 2 },
-      ).pipe(
-        Effect.flatMap(([mergeRequest, states]) =>
-          withMergeTrain(input, withListState(mergeRequest, states)),
+      Effect.request(new SummaryRequest(input), summaryResolver).pipe(
+        Effect.filterOrElse(
+          (summary) => summary !== undefined,
+          () => readSummaryAlone(input),
         ),
+        Effect.flatMap((mergeRequest) => withMergeTrain(input, mergeRequest)),
         Effect.mapError(fail("getChangeRequestSummary")),
       ),
 

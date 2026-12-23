@@ -702,6 +702,18 @@ export function decodeMergeRequestDetailJson(
     : Result.fail(decoded.failure);
 }
 
+/** `GET /merge_requests` rows carry a detail read's fields except `changes_count` and `user`. */
+export function decodeMergeRequestDetailListJson(
+  raw: string,
+): Result.Result<ReadonlyArray<GitLabMergeRequestDetail>, DecodeFailure> {
+  return Result.map(decodeUnknownList(raw), (entries) =>
+    entries.flatMap((entry) => {
+      const decoded = decodeMergeRequestEntry(entry);
+      return Exit.isSuccess(decoded) ? [toDetail(decoded.value)] : [];
+    }),
+  );
+}
+
 export interface GitLabTriggerJobChecks {
   readonly checks: ReadonlyArray<PullRequestCheck>;
   readonly rawCount: number;
@@ -1882,6 +1894,72 @@ export function decodeListStatesJson(
     states.set(number, toListState(node, enterprise));
   }
   return Result.succeed(states);
+}
+
+/** What `GET /merge_requests` leaves out of a summary. */
+export const SUMMARY_EXTRAS_GRAPHQL_QUERY = `query($fullPath: ID!, $iids: [String!]) {
+  metadata { enterprise }
+  project(fullPath: $fullPath) {
+    mergeRequests(iids: $iids, first: 100) {
+      nodes { ${LIST_STATE_GRAPHQL_FIELDS} diffStatsSummary { additions deletions fileCount } }
+    }
+  }
+}`;
+
+const decodeSummaryExtras = decodeJsonResult(
+  Schema.Struct({
+    data: Schema.Struct({
+      metadata: RawMetadataSchema,
+      project: Schema.NullOr(
+        Schema.Struct({
+          mergeRequests: Schema.NullOr(
+            Schema.Struct({
+              nodes: Schema.Array(
+                Schema.NullOr(
+                  Schema.Struct({
+                    ...RawListStateFields,
+                    diffStatsSummary: Schema.NullOr(
+                      Schema.Struct({
+                        additions: Schema.Int,
+                        deletions: Schema.Int,
+                        fileCount: Schema.Int,
+                      }),
+                    ),
+                  }),
+                ),
+              ),
+            }),
+          ),
+        }),
+      ),
+    }),
+  }),
+);
+
+export interface GitLabMergeRequestSummaryExtras extends GitLabMergeRequestListState {
+  readonly additions: number;
+  readonly deletions: number;
+  readonly changedFiles: number;
+}
+
+/** A merge request GitLab returned no line counts for is left out. */
+export function decodeSummaryExtrasJson(
+  raw: string,
+): Result.Result<ReadonlyMap<number, GitLabMergeRequestSummaryExtras>, DecodeFailure> {
+  return Result.map(decodeSummaryExtras(raw), ({ data }) => {
+    const extras = new Map<number, GitLabMergeRequestSummaryExtras>();
+    for (const node of data.project?.mergeRequests?.nodes ?? []) {
+      if (node?.diffStatsSummary == null) continue;
+      const { additions, deletions, fileCount } = node.diffStatsSummary;
+      extras.set(Number(node.iid), {
+        ...toListState(node, data.metadata?.enterprise),
+        additions,
+        deletions,
+        changedFiles: fileCount,
+      });
+    }
+    return extras;
+  });
 }
 
 /** The fields a listed merge request needs, so one GraphQL read stands in for REST and states. */
