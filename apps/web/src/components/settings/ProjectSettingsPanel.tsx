@@ -579,7 +579,7 @@ function ProjectDetail({
           </AlertDescription>
         </Alert>
         <SettingsSection id="project-overview" title={gt`Project`} hideTitle>
-          {!canEditGroup && offlineEnvironment ? (
+          {offlineEnvironment ? (
             <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-4">
               <p className="text-sm text-muted-foreground">
                 {gt`${{ environment: offlineEnvironment.label }} is not connected.`}
