@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- realpathSync.native resolves Windows 8.3 short names, which the Effect realPath does not.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeModule from "node:module";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -34,17 +35,17 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
-import { ChildProcess, ChildProcessSpawner, CommandLine } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as CommandLine from "effect/process/CommandLine";
 
+import type { WorktreeSubmodules } from "@t3tools/contracts/environment";
+import { GitCommandError, VcsRef, VcsListRefsResult } from "@t3tools/contracts/git";
 import {
-  GitCommandError,
   ReviewDiffPreviewInput,
-  VcsRef,
-  VcsListRefsResult,
   type ReviewDiffFileContentsInput,
   type ReviewDiffPreviewResult,
-  type WorktreeSubmodules,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/review";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as ServerConfig from "../config.ts";
 import {
@@ -6507,7 +6508,29 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         // Git rewrites an index with racily clean entries even if the refreshed bytes match.
         yield* fileSystem.utimes(indexPath, 1_000_000_000, 1_000_000_000);
         const before = NodeFS.statSync(indexPath, { bigint: true });
-        yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+        // A slow project disk must hold up this read, not the server's event loop. The driver's
+        // node:fs calls follow this object.
+        const nodeFs: typeof NodeFS = NodeModule.createRequire(import.meta.url)("node:fs");
+        const syncCalls = yield* Effect.acquireUseRelease(
+          Effect.sync(() => {
+            const spies = [vi.spyOn(nodeFs, "statSync"), vi.spyOn(nodeFs, "utimesSync")];
+            NodeModule.syncBuiltinESMExports();
+            return spies;
+          }),
+          (spies) =>
+            driver
+              .statusDetailsLocal(cwd, { includeBranchChanges: true })
+              .pipe(Effect.map(() => spies.flatMap((spy) => spy.mock.calls.map(([file]) => file)))),
+          (spies) =>
+            Effect.sync(() => {
+              for (const spy of spies) spy.mockRestore();
+              NodeModule.syncBuiltinESMExports();
+            }),
+        );
+        assert.deepStrictEqual(
+          syncCalls.filter((file) => String(file).startsWith(indexPath)),
+          [],
+        );
         const after = NodeFS.statSync(indexPath, { bigint: true });
         assert.strictEqual(after.mtimeNs, before.mtimeNs);
         assert.strictEqual(after.ino, before.ino);
@@ -8405,7 +8428,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    it.effect("explains how to proceed when local changes block a branch switch", () =>
+    it.effect("explains how to proceed when a branch switch is blocked", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
         const { initialBranch } = yield* initRepoWithCommit(cwd);
@@ -8415,14 +8438,34 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(cwd, ["commit", "-m", "main example"]);
         yield* git(cwd, ["checkout", "-q", "-b", "feature"]);
         yield* writeTextFile(cwd, "example.txt", "feature\n");
-        yield* git(cwd, ["commit", "-am", "feature example"]);
+        yield* writeTextFile(cwd, "added.txt", "feature\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "feature example"]);
         yield* git(cwd, ["checkout", "-q", initialBranch]);
         yield* writeTextFile(cwd, "example.txt", "uncommitted work\n");
 
-        const error = yield* driver.switchRef({ cwd, refName: "feature" }).pipe(Effect.flip);
+        const readFailure = driver.switchRef({ cwd, refName: "feature" }).pipe(
+          Effect.flip,
+          Effect.map((error) => error.detail),
+        );
+        assert.match(yield* readFailure, /local changes.+commit, stash, or discard/i);
 
-        assert.match(error.detail, /local changes/i);
-        assert.match(error.detail, /commit|stash|discard/i);
+        yield* git(cwd, ["commit", "-am", "conflicting example"]);
+        yield* git(cwd, ["merge", "feature"]).pipe(Effect.flip);
+        assert.match(yield* readFailure, /unresolved conflicts.+finish .+ or abort/i);
+
+        yield* git(cwd, ["merge", "--abort"]);
+        yield* writeTextFile(cwd, "added.txt", "untracked work\n");
+        assert.match(yield* readFailure, /untracked files/i);
+
+        yield* writeTextFile(cwd, ".git/index.lock", "");
+        assert.match(yield* readFailure, /another git operation or a stale lock/i);
+
+        yield* (yield* FileSystem.FileSystem).remove(
+          (yield* Path.Path).join(cwd, ".git/index.lock"),
+        );
+        yield* git(cwd, ["worktree", "add", yield* makeTmpDir("linked-"), "feature"]);
+        assert.match(yield* readFailure, /another worktree/i);
         assert.equal(yield* git(cwd, ["branch", "--show-current"]), initialBranch);
       }),
     );
