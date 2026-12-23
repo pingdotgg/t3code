@@ -135,6 +135,8 @@ export const ServerProviderSlashCommand = Schema.Struct({
   name: TrimmedNonEmptyString,
   description: Schema.optional(TrimmedNonEmptyString),
   input: Schema.optional(ServerProviderSlashCommandInput),
+  /** The agent can run it when a message only mentions it, so composers offer it after other text. */
+  modelInvocable: Schema.optional(Schema.Boolean),
 });
 export type ServerProviderSlashCommand = typeof ServerProviderSlashCommand.Type;
 

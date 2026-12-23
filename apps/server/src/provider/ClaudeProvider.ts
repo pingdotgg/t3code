@@ -430,6 +430,7 @@ function parseClaudeEffortCapSources(
 
 function parseClaudeInitializationCommands(
   commands: ReadonlyArray<ClaudeSlashCommand> | undefined,
+  bundledSkillNames: ReadonlySet<string>,
 ): ReadonlyArray<ServerProviderSlashCommand> {
   return dedupeSlashCommands(
     (commands ?? []).flatMap((command) => {
@@ -446,6 +447,7 @@ function parseClaudeInitializationCommands(
           name,
           ...(description ? { description } : {}),
           ...(argumentHint ? { input: { hint: argumentHint } } : {}),
+          ...(bundledSkillNames.has(name) ? { modelInvocable: true } : {}),
         } satisfies ServerProviderSlashCommand,
       ];
     }),
@@ -516,7 +518,10 @@ function claudeGatewayDiscoveryGraceMs(environment: Readonly<Record<string, unkn
 
 class ClaudeCapabilitiesProbeSdkError extends Schema.TaggedError<ClaudeCapabilitiesProbeSdkError>()(
   "ClaudeCapabilitiesProbeSdkError",
-  { operation: Schema.Literals(["initialize", "usage", "settings"]), cause: Schema.Defect() },
+  {
+    operation: Schema.Literals(["initialize", "usage", "settings", "skills"]),
+    cause: Schema.Defect(),
+  },
 ) {
   override get message(): string {
     return `Claude capability probe ${this.operation} failed.`;
@@ -686,7 +691,7 @@ const probeClaudeCapabilities = (
         // The effort caps are read in parallel under the same deadline; workspace probes skip both.
         const usageCheckedAt = DateTime.formatIso(yield* DateTime.now);
         const { getSettings } = q as ClaudeSettingsQuery;
-        const [usageResult, settingsResult] = yield* Effect.all(
+        const [usageResult, settingsResult, contextResult] = yield* Effect.all(
           [
             includeUsage
               ? Effect.tryPromise({
@@ -705,6 +710,15 @@ const probeClaudeCapabilities = (
                     new ClaudeCapabilitiesProbeSdkError({ operation: "settings", cause }),
                 }).pipe(Effect.timeout(DEFAULT_TIMEOUT_MS), Effect.result)
               : Effect.undefined,
+            // Only this breakdown tells bundled skills the model can invoke from other commands.
+            // CLIs too old to mark built-ins may ignore `summary` and send billed API requests.
+            init.commands?.some((command) => command.builtin)
+              ? Effect.tryPromise({
+                  try: () => q.getContextUsage({ detail: "summary" }),
+                  catch: (cause) =>
+                    new ClaudeCapabilitiesProbeSdkError({ operation: "skills", cause }),
+                }).pipe(Effect.timeout(DEFAULT_TIMEOUT_MS), Effect.result)
+              : Effect.undefined,
           ],
           { concurrency: "unbounded" },
         );
@@ -717,6 +731,13 @@ const probeClaudeCapabilities = (
             : undefined;
         const settings =
           settingsResult && Result.isSuccess(settingsResult) ? settingsResult.success : undefined;
+        const bundledSkillNames = new Set(
+          contextResult && Result.isSuccess(contextResult)
+            ? contextResult.success.skills?.skillFrontmatter
+                .filter((skill) => skill.source === "built-in")
+                .map((skill) => skill.name)
+            : [],
+        );
         const effortCapSources = parseClaudeEffortCapSources(settings);
         // Without the CLI's merged settings, the launch endpoint still outranks user files and env.
         const settingsBaseUrl = settings ? claudeEffectiveBaseUrl(settings) : launchBaseUrl;
@@ -735,7 +756,7 @@ const probeClaudeCapabilities = (
           tokenSource: account?.tokenSource,
           apiKeySource: account?.apiKeySource,
           apiProvider: account?.apiProvider,
-          slashCommands: parseClaudeInitializationCommands(init.commands),
+          slashCommands: parseClaudeInitializationCommands(init.commands, bundledSkillNames),
           ...(init.models?.length ? { models: init.models } : {}),
           ...(usage ? { usage, usageCheckedAt } : {}),
           ...(effortCapSources ? { effortCapSources } : {}),

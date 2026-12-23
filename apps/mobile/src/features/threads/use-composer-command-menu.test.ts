@@ -85,6 +85,22 @@ describe("mobile slash commands", () => {
     expect(build(false)).toEqual(["pcmd:clear"]);
     expect(build(true, false)).toEqual([]);
   });
+
+  it("offers inside a message only the provider commands the agent can invoke", () => {
+    const items = buildComposerSlashCommandItems({
+      query: "",
+      atMessageStart: false,
+      hasThread: true,
+      offersFork: true,
+      offersFreshSession: true,
+      offersSideChat: true,
+      selectedProviderStatus: {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        slashCommands: [{ name: "code-review", modelInvocable: true }, { name: "context" }],
+      },
+    });
+    expect(items.map((item) => item.id)).toEqual(["cmd:model", "pcmd:code-review"]);
+  });
 });
 
 describe("mobile model mentions", () => {

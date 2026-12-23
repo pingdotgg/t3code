@@ -325,13 +325,15 @@ function slashItems(input: {
   if (input.atPromptStart && input.local.offersFreshSession) {
     local("clear", resolve(msg("Start a fresh session")));
   }
-  if (input.atPromptStart && input.provider) {
+  if (input.provider) {
     const commands = getProviderSlashCommandsForSlashMenu(
       resolveProviderSlashCommandsForCwd(input.provider, input.cwd),
       visibleSkills,
       input.provider.driver,
     );
     for (const command of commands) {
+      // Inside a message the agent itself invokes the command.
+      if (!input.atPromptStart && !command.modelInvocable) continue;
       if (!foldSearchText(command.name).includes(query)) continue;
       if (command.name.toLowerCase() === "fork") continue;
       if (command.name === "clear" && input.local.offersFreshSession) continue;

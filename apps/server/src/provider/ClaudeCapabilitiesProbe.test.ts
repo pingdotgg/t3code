@@ -59,6 +59,7 @@ function makeFakeClaudeCliSource(options: {
   readonly initializeError?: string;
   readonly getSettings?: unknown;
   readonly getSettingsError?: string;
+  readonly getContextUsage?: unknown;
   readonly capturePath?: string;
 }): string {
   return [
@@ -96,6 +97,9 @@ function makeFakeClaudeCliSource(options: {
     "    }",
     '    process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: config.getSettings ?? { effective: {}, sources: [] } } }) + "\\n");',
     "    return;",
+    "  }",
+    '  if (subtype === "get_context_usage") {',
+    '    process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: config.getContextUsage ?? {} } }) + "\\n");',
     "  }",
     "});",
     "const keepAlive = setInterval(() => {}, 1_000);",
@@ -174,6 +178,39 @@ it.effect("keeps slash commands whose argument hint Claude Code sends as an arra
       ["compact", "review", "mem:backup-setup"],
     );
     assert.strictEqual(snapshot.slashCommandsPending, false);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("marks only the bundled skills the model can invoke", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const workspace = yield* fileSystem.makeTempDirectoryScoped();
+    const command = (name: string) => ({ name, description: "", argumentHint: "", builtin: true });
+    const binaryPath = yield* writeFakeClaudeCli(
+      workspace,
+      "claude-bundled-skills",
+      makeFakeClaudeCliSource({
+        initialize: { commands: ["code-review", "verify", "context"].map(command) },
+        getContextUsage: {
+          skills: {
+            skillFrontmatter: [
+              { name: "code-review", source: "built-in", tokens: 1 },
+              { name: "context", source: "userSettings", tokens: 1 },
+            ],
+          },
+        },
+      }),
+    );
+    const snapshot = yield* probeClaudeWorkspaceSnapshot(
+      yield* decodeClaudeSettings({ binaryPath }),
+      makeMachineSnapshot(),
+      workspace,
+      { PATH: hostPath, HOME: workspace },
+    );
+    assert.deepEqual(
+      snapshot.slashCommands.flatMap((entry) => (entry.modelInvocable ? [entry.name] : [])),
+      ["code-review"],
+    );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
