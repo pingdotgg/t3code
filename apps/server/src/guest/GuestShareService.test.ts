@@ -89,7 +89,7 @@ const layerConnect = (getHostname: Effect.Effect<string | null>) =>
         hostname: value,
         origin: null,
         protocol: "http2",
-        connectedOrConfiguredAt: 0,
+        connectedOrConfiguredAt: Effect.succeed(0),
       })),
       readinessChanged: Stream.empty,
       recoveryRequests: Stream.empty,

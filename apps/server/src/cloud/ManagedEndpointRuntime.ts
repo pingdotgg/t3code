@@ -65,7 +65,7 @@ export interface ConnectorFacts {
   readonly origin: string | null;
   readonly protocol: string | null;
   /** When this tunnel last connected, or was configured if later. Restarts alone keep it. */
-  readonly connectedOrConfiguredAt: number;
+  readonly connectedOrConfiguredAt: Effect.Effect<number>;
 }
 
 export interface CloudManagedEndpointRecoveryRequest {
@@ -941,7 +941,9 @@ export const make = Effect.gen(function* () {
               Effect.andThen(Ref.set(connector.protocol, protocol)),
               Effect.andThen(Effect.all([Ref.get(activeRef), Clock.currentTimeMillis])),
               Effect.tap(([active, now]) =>
-                active === connector ? Ref.set(connectedOrConfiguredAtRef, now) : Effect.void,
+                active === connector
+                  ? Ref.update(connectedOrConfiguredAtRef, (at) => Math.max(at, now))
+                  : Effect.void,
               ),
               // Covers our forced HTTP/2 and cloudflared's own fallback under `auto`. A connector
               // detached during an upgrade still reports output but must not change the fallback.
@@ -1279,7 +1281,7 @@ export const make = Effect.gen(function* () {
     }
     const pid = Number(active.child.pid);
     const protocol = yield* Ref.get(active.protocol);
-    const connectedOrConfiguredAt = yield* Ref.get(connectedOrConfiguredAtRef);
+    const connectedOrConfiguredAt = Ref.get(connectedOrConfiguredAtRef);
     if (!(yield* Deferred.isDone(active.metricsAddress))) {
       return {
         pid,

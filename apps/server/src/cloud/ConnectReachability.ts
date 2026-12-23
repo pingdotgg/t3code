@@ -233,6 +233,7 @@ export function classifyReachability(
 /** When the current run of checks that reached the edge but found no tunnel connection began. */
 function nextNotConnectedSince(
   { managedTunnelConfigured, connector, endpoint, edgeReachable }: ReachabilityFacts,
+  connectedOrConfiguredAt: number,
   previous: number | null,
   now: number,
 ): number | null {
@@ -240,7 +241,7 @@ function nextNotConnectedSince(
   if (connector === null) return managedTunnelConfigured ? previous : null;
   const answered = endpoint?.kind === "status" && endpoint.status !== 530;
   if ((connector.readyConnections ?? 0) > 0 || edgeReachable !== true || answered) return null;
-  if (previous !== null && previous >= connector.connectedOrConfiguredAt) return previous;
+  if (previous !== null && previous >= connectedOrConfiguredAt) return previous;
   // An unknown count can continue a run but not begin one.
   return connector.readyConnections === 0 ? now : null;
 }
@@ -586,10 +587,19 @@ const make = Effect.gen(function* () {
     };
     const hostname = facts.connector?.hostname ?? null;
     const now = yield* DateTime.now;
+    // The tunnel can connect and drop again while the probes above wait.
+    const connectedOrConfiguredAt = facts.connector
+      ? yield* facts.connector.connectedOrConfiguredAt
+      : 0;
     const { previous, result } = yield* SubscriptionRef.modify(latestRef, (current) => {
       const nowMillis = DateTime.toEpochMillis(now);
       const last = Option.getOrNull(current);
-      const since = nextNotConnectedSince(facts, last?.notConnectedSince ?? null, nowMillis);
+      const since = nextNotConnectedSince(
+        facts,
+        connectedOrConfiguredAt,
+        last?.notConnectedSince ?? null,
+        nowMillis,
+      );
       const connectorStalled =
         since !== null && nowMillis - since >= Duration.toMillis(STALLED_CONNECTOR_AFTER);
       const result = classifyReachability({ ...facts, connectorStalled }, DateTime.formatIso(now));
