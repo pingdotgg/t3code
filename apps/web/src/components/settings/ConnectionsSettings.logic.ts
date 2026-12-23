@@ -6,17 +6,16 @@ import { getPairingTokenFromUrl } from "@t3tools/shared/remote";
 import { readHostedPairingRequest } from "../../hostedPairing";
 import type { MessageResolver } from "../../i18n/messages";
 import { formatDateTimeTimestamp } from "../../timestampFormat";
-import {
-  type AdvertisedEndpoint,
-  type AuthClientMetadata,
-  type DesktopBridge,
-  type DesktopServerExposureState,
-  type DesktopSshEnvironmentTarget,
-  type DesktopUpdateState,
-  type DesktopWslState,
-  type ServerAuthPolicy,
-  type ServerDirectEndpoint,
-} from "@t3tools/contracts";
+import type { AuthClientMetadata, ServerAuthPolicy } from "@t3tools/contracts/auth";
+import type {
+  DesktopBridge,
+  DesktopServerExposureState,
+  DesktopSshEnvironmentTarget,
+  DesktopUpdateState,
+  DesktopWslState,
+} from "@t3tools/contracts/ipc";
+import type { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
+import type { ServerDirectEndpoint } from "@t3tools/contracts/server";
 import {
   getDesktopUpdateDownloadedVersion,
   resolveDesktopUpdateButtonAction,

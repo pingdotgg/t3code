@@ -9,14 +9,11 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import {
-  AuthFilesystemReadScope,
-  AuthOrchestrationOperateScope,
-  PROJECT_TRACKED_FOLDERS_MAX,
-  type ProjectTrackedFolder,
-  type WorkspaceFolderState,
-} from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AuthFilesystemReadScope, AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { PROJECT_TRACKED_FOLDERS_MAX, type ProjectTrackedFolder } from "@t3tools/contracts/project";
+import type { WorkspaceFolderState } from "@t3tools/contracts/workspaceFolders";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, type Msg } from "gt-i18n";
 import { useState } from "react";
 import { Text } from "nitro-ui-renderer";

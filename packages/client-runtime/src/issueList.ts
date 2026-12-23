@@ -1,5 +1,5 @@
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   IssueListCursors,
   IssueListEntry,
   IssueListProjectError,
@@ -7,9 +7,8 @@ import type {
   IssueListSort,
   IssueScopeRef,
   IssueTrackerSummary,
-  ProjectId,
-  SourceControlProviderKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { pullRequestFilterProjects } from "./pullRequestProjectFilter.ts";

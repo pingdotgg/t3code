@@ -6,27 +6,32 @@ import {
   thrownErrorMessage,
   withI18nMessage,
 } from "../errors/translatable.ts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
-  type DesktopUpdateChannel,
-  type EnvironmentId,
-  type ProjectId,
-  SERVER_SETTINGS_DEFAULTS_DIGEST,
   type ServerConfig,
   type ServerFeatureFlags,
   type ServerLifecycleStreamReadyEvent,
-  ServerSelfUpdateError,
-  applyWorkflowRunsUpdate,
   type ServerSelfUpdateProgressEvent,
   type ServerSelfUpdateResult,
+  ServerSelfUpdateError,
+} from "@t3tools/contracts/server";
+import {
+  SERVER_SETTINGS_DEFAULTS_DIGEST,
   resolveProviderInstanceEnabled,
   shouldRecommendDatabaseCompaction,
+} from "@t3tools/contracts/settings";
+import {
   USAGE_CONTRACT_VERSION,
   UsageSummary,
   type UsageSummaryInput,
+} from "@t3tools/contracts/usage";
+import {
+  applyWorkflowRunsUpdate,
   type WorkflowRunsAboutInput,
   type WorkflowRunsSnapshot,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflow";
 import {
   KEYBINDINGS_DEFAULTS_DIGEST,
   mergeWithDefaultKeybindings,
@@ -43,7 +48,9 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
   createAtomCommandScheduler,
@@ -1285,7 +1292,6 @@ export function createServerEnvironmentAtoms<R, E>(
     Atom.make((get) => {
       const settings = get(settingsValueAtom(environmentId));
       return {
-        enabled: settings?.mcpGatewayEnabled ?? false,
         mcpServers: settings?.mcpServers ?? null,
         secretProviders: settings?.secretProviders ?? null,
         revision: get(mcpGatewayRevision(environmentId)),
@@ -1524,7 +1530,7 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.toolsList,
       refreshTrigger: ({ environmentId }) => toolsListInputs(environmentId),
     }),
-    /** The environment's MCP servers, or a project's own, as the Labs gateway sees them. */
+    /** The environment's MCP servers, or a project's own, as the gateway sees them. */
     mcpGatewayServers: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:mcp-gateway-servers",
       tag: WS_METHODS.mcpGatewayServers,

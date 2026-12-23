@@ -23,8 +23,8 @@ import {
   type AuthAccessSnapshot,
   AuthAccessWriteScope,
   type AuthGrantScope,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import * as DateTime from "effect/DateTime";
 import { msg } from "gt-i18n";

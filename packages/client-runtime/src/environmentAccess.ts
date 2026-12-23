@@ -13,17 +13,16 @@ import {
   AuthOrchestrationReadScope,
   type AuthPairingLink,
   AuthRelayConfigureScope,
-  type AuthSessionId,
   type AuthSessionState,
   AuthStandardClientScopes,
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
-  type AdvertisedEndpoint,
-  type EnvironmentId,
   type ServerAuthSessionMethod,
-  type ServerDirectEndpoint,
   sessionGrantsScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { AuthSessionId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
+import type { ServerDirectEndpoint } from "@t3tools/contracts/server";
 import { createAdvertisedEndpoint } from "@t3tools/shared/advertisedEndpoint";
 import { isLocalLoopbackHost, isWildcardHost } from "@t3tools/shared/hostClassification";
 import { setPairingTokenOnUrl } from "@t3tools/shared/remote";

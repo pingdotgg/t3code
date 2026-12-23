@@ -1,4 +1,4 @@
-import { type AuthEnvironmentScope } from "@t3tools/contracts";
+import type { AuthEnvironmentScope } from "@t3tools/contracts/auth";
 import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import { T, useGT, useMessages } from "gt-react-native";
 import { type ReactNode, useState } from "react";
