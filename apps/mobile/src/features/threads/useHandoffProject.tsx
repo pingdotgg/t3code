@@ -1,3 +1,4 @@
+import { isSameRepositoryIdentity } from "@t3tools/shared/git";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import {
   getCloneDirectoryName,
@@ -47,11 +48,11 @@ export function useHandoffProject(
           ...synced.filter((project) => !projectChoices.some(({ id }) => id === project.id)),
         ]
       : synced;
-  const key = source?.repositoryIdentity?.canonicalKey;
-  const matches =
-    key && !projectChoices
-      ? synced.filter((project) => project.repositoryIdentity?.canonicalKey === key)
-      : [];
+  const matches = projectChoices
+    ? []
+    : synced.filter((project) =>
+        isSameRepositoryIdentity(project.repositoryIdentity, source?.repositoryIdentity),
+      );
   const project =
     candidates.find(
       (candidate) => picked?.environmentId === targetId && picked?.projectId === candidate.id,

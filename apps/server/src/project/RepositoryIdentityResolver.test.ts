@@ -2,6 +2,7 @@
 import * as NodeFS from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import { isSameRepositoryIdentity } from "@t3tools/shared/git";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -100,7 +101,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
   );
 
   it.effect(
-    "keys one SSH remote URL alike on machines whose ssh configs resolve its host apart",
+    "matches one SSH remote URL across machines when only one ssh config maps its host",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -111,7 +112,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         yield* git(cwd, ["remote", "add", "origin", "ssh://git@git-server:2222/owner/repo.git"]);
 
         const runner = yield* ProcessRunner.ProcessRunner;
-        const keyOnMachine = (hostName: string) =>
+        const identityOnMachine = (hostName: string) =>
           Effect.gen(function* () {
             const resolver = yield* RepositoryIdentityResolver.make().pipe(
               Effect.provideService(ProcessRunner.ProcessRunner, {
@@ -130,47 +131,17 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
                     : runner.run(input),
               }),
             );
-            return (yield* resolver.resolve(cwd))?.canonicalKey;
+            return yield* resolver.resolve(cwd);
           });
 
-        const withoutOverride = yield* keyOnMachine("git-server");
-        const withHostName = yield* keyOnMachine("git-server.example.ts.net");
+        const withoutOverride = yield* identityOnMachine("git-server");
+        const withHostName = yield* identityOnMachine("git-server.example.ts.net");
+        const withOtherHostName = yield* identityOnMachine("git.example.org");
 
-        expect(withoutOverride).toBeDefined();
-        expect(withHostName).toBe(withoutOverride);
+        expect(isSameRepositoryIdentity(withoutOverride, withHostName)).toBe(true);
+        expect(isSameRepositoryIdentity(withHostName, withoutOverride)).toBe(true);
+        expect(isSameRepositoryIdentity(withHostName, withOtherHostName)).toBe(false);
       }).pipe(Effect.provide(ProcessRunner.layer)),
-  );
-
-  it.effect("keys a bare forge name by its private web host, which change requests need", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const cwd = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-repository-identity-ssh-forge-test-",
-      });
-      yield* git(cwd, ["init"]);
-      yield* git(cwd, ["remote", "add", "origin", "git@gitlab:owner/repo.git"]);
-
-      const runner = yield* ProcessRunner.ProcessRunner;
-      const resolver = yield* RepositoryIdentityResolver.make().pipe(
-        Effect.provideService(ProcessRunner.ProcessRunner, {
-          run: (input) =>
-            input.command === "ssh"
-              ? Effect.succeed({
-                  stdout: "user git\nhostname gitlab.example.com\nport 22\n",
-                  stderr: "",
-                  code: ChildProcessSpawner.ExitCode(0),
-                  timedOut: false,
-                  stdoutTruncated: false,
-                  stderrTruncated: false,
-                  stdoutInvalidUtf8: false,
-                  stderrInvalidUtf8: false,
-                })
-              : runner.run(input),
-        }),
-      );
-
-      expect((yield* resolver.resolve(cwd))?.canonicalKey).toBe("gitlab.example.com/owner/repo");
-    }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 
   it.effect("keeps a login embedded in a remote URL out of the identity", () =>

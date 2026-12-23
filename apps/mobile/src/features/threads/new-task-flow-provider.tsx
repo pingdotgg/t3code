@@ -11,7 +11,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import React, { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { type EnvironmentId, CommandId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
+import { projectRepositoryKey } from "@t3tools/client-runtime/state/project-grouping";
 import type { ProviderOptionSelection } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
@@ -909,9 +909,7 @@ export function NewTaskFlowProvider(
       ) !== null,
   );
 
-  const selectedRepositoryKey = selectedProject?.repositoryIdentity
-    ? repositoryGroupingKeyOf(selectedProject.repositoryIdentity)
-    : null;
+  const selectedRepositoryKey = selectedProject ? projectRepositoryKey(selectedProject) : null;
   const selectedWorkspaceBasename = selectedProject
     ? workspaceFolderName(selectedProject.workspaceRoot)
     : null;
@@ -937,9 +935,7 @@ export function NewTaskFlowProvider(
       if (selectedRepositoryKey === null && selectedWorkspaceBasename === null) {
         return true;
       }
-      const projectKey = project.repositoryIdentity
-        ? repositoryGroupingKeyOf(project.repositoryIdentity)
-        : null;
+      const projectKey = projectRepositoryKey(project);
       if (selectedRepositoryKey !== null && projectKey !== null) {
         return projectKey === selectedRepositoryKey;
       }

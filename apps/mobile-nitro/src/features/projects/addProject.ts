@@ -1,3 +1,4 @@
+import { isSameRepositoryIdentity } from "@t3tools/shared/git";
 import { connectionStatusText } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -170,8 +171,9 @@ export async function openExistingProject(
   if (existing === null) return false;
   if (
     cloneRemoteUrl !== undefined &&
-    existing.repositoryIdentity?.canonicalKey !==
-      sourceControlClients.repositoryKeyFromRemote(cloneRemoteUrl)
+    !isSameRepositoryIdentity(existing.repositoryIdentity, {
+      canonicalKey: sourceControlClients.repositoryKeyFromRemote(cloneRemoteUrl),
+    })
   ) {
     return false;
   }

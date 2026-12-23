@@ -265,6 +265,41 @@ export function normalizeGitRemoteUrl(value: string): string {
   return lowerCaseRemote(`${scheme}://${scheme === "ssh" && user ? `${user}@` : ""}${rest}`);
 }
 
+/**
+ * The key a repository has on a machine whose ssh config does not map the host written in its
+ * remote. Null when the key already names the written host.
+ */
+export function writtenRepositoryKey(canonicalKey: string, remoteUrl: string): string | null {
+  const [writtenHost = ""] = normalizeGitRemoteUrl(remoteUrl).split("/", 1);
+  const slash = canonicalKey.indexOf("/");
+  return slash < 0 || writtenHost === "" || canonicalKey.slice(0, slash) === writtenHost
+    ? null
+    : `${writtenHost}${canonicalKey.slice(slash)}`;
+}
+
+interface RepositoryKeySource {
+  readonly canonicalKey: string;
+  readonly locator?: { readonly remoteUrl: string } | undefined;
+}
+
+/**
+ * Whether two machines' identities name one repository: by key, or by the written remote when only
+ * one machine's ssh config maps its host. Two different mappings of one alias stay distinct.
+ */
+export function isSameRepositoryIdentity(
+  left: RepositoryKeySource | null | undefined,
+  right: RepositoryKeySource | null | undefined,
+): boolean {
+  if (!left || !right) return false;
+  const isWrittenKeyOf = (key: string, { canonicalKey, locator }: RepositoryKeySource) =>
+    locator !== undefined && writtenRepositoryKey(canonicalKey, locator.remoteUrl) === key;
+  return (
+    left.canonicalKey === right.canonicalKey ||
+    isWrittenKeyOf(left.canonicalKey, right) ||
+    isWrittenKeyOf(right.canonicalKey, left)
+  );
+}
+
 function* gitConfigLines(configText: string) {
   let pending = "";
   let quoted = false;

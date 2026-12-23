@@ -31,6 +31,8 @@ import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 export interface EnvironmentProject extends OrchestrationProjectShell {
   readonly environmentId: EnvironmentId;
   readonly isScratch?: true;
+  /** The repository's key on a machine whose ssh config maps the host this project's key names. */
+  readonly sharedRepositoryKey?: string;
 }
 
 /**

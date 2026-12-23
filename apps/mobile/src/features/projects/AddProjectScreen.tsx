@@ -1,3 +1,4 @@
+import { isSameRepositoryIdentity } from "@t3tools/shared/git";
 import { errorDisplayMessage, type MarkedText } from "@t3tools/client-runtime/errors";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -864,8 +865,9 @@ function useOpenExistingProject(environment: EnvironmentOption | null) {
     // A folder holding another repository is not this clone; let the clone report it occupied.
     if (
       clone &&
-      existing.repositoryIdentity?.canonicalKey !==
-        sourceControlClients.repositoryKeyFromRemote(clone.remoteUrl)
+      !isSameRepositoryIdentity(existing.repositoryIdentity, {
+        canonicalKey: sourceControlClients.repositoryKeyFromRemote(clone.remoteUrl),
+      })
     ) {
       return false;
     }

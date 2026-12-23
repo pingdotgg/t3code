@@ -6,7 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
+import { projectRepositoryKey } from "@t3tools/client-runtime/state/project-grouping";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { fileBasename, foldLatinDiacritics } from "@t3tools/shared/path";
 
@@ -117,27 +117,18 @@ export function resolveEnvironmentProjectMatch(
   projectsOnTarget: ReadonlyArray<EnvironmentProject>,
   selectedProject: EnvironmentProject | null,
 ): EnvironmentProject | null {
-  const repositoryKey = selectedProject?.repositoryIdentity
-    ? repositoryGroupingKeyOf(selectedProject.repositoryIdentity)
-    : null;
+  const repositoryKey = selectedProject ? projectRepositoryKey(selectedProject) : null;
   const workspaceBasename = selectedProject
     ? workspaceFolderName(selectedProject.workspaceRoot)
     : null;
   // Use weaker signals only when identity is unknown; different known repositories never match by basename or title.
   const isKnownMismatch = (project: EnvironmentProject) => {
-    const projectKey = project.repositoryIdentity
-      ? repositoryGroupingKeyOf(project.repositoryIdentity)
-      : null;
+    const projectKey = projectRepositoryKey(project);
     return repositoryKey !== null && projectKey !== null && projectKey !== repositoryKey;
   };
   return (
     (repositoryKey !== null
-      ? projectsOnTarget.find(
-          (project) =>
-            (project.repositoryIdentity
-              ? repositoryGroupingKeyOf(project.repositoryIdentity)
-              : null) === repositoryKey,
-        )
+      ? projectsOnTarget.find((project) => projectRepositoryKey(project) === repositoryKey)
       : undefined) ??
     (workspaceBasename !== null
       ? projectsOnTarget.find(
@@ -164,8 +155,7 @@ export function isSameRepository(
   return (
     left?.repositoryIdentity != null &&
     right?.repositoryIdentity != null &&
-    repositoryGroupingKeyOf(left.repositoryIdentity) ===
-      repositoryGroupingKeyOf(right.repositoryIdentity)
+    projectRepositoryKey(left) === projectRepositoryKey(right)
   );
 }
 

@@ -7,6 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { PrimaryConnectionTarget } from "../connection/model.ts";
 import { createEnvironmentProjectAtoms } from "./projectEntities.ts";
+import { buildProjectGroups } from "./projectGrouping.ts";
 import { v2Project, v2ShellSnapshot } from "./orchestrationV2TestFixtures.ts";
 
 const environmentId = EnvironmentId.make("local");
@@ -93,5 +94,98 @@ describe("project scratch identity", () => {
     } finally {
       registry.dispose();
     }
+  });
+});
+
+describe("one repository on machines with different ssh configs", () => {
+  // [host in the remote, host ssh maps it to], one per machine.
+  const groupsOf = (machines: ReadonlyArray<readonly [string, string]>) => {
+    const ids = machines.map((_, index) => EnvironmentId.make(`machine-${index}`));
+    const projects = createEnvironmentProjectAtoms({
+      catalogValueAtom: Atom.make({
+        isReady: true,
+        entries: new Map(
+          ids.map((id) => [
+            id,
+            {
+              target: new PrimaryConnectionTarget({
+                environmentId: id,
+                label: id,
+                httpBaseUrl: `https://${id}.example.test`,
+                wsBaseUrl: `wss://${id}.example.test`,
+              }),
+              profile: Option.none(),
+              enabled: true,
+            },
+          ]),
+        ),
+      }),
+      snapshotAtom: Atom.family((id: EnvironmentId) => {
+        const [written, resolved] = machines[ids.indexOf(id)]!;
+        return Atom.make({
+          ...v2ShellSnapshot,
+          projects: [
+            {
+              ...v2Project,
+              repositoryIdentity: {
+                canonicalKey: `${resolved}/owner/repo`,
+                locator: {
+                  source: "git-remote" as const,
+                  remoteName: "origin",
+                  remoteUrl: `ssh://git@${written}:2222/owner/repo.git`,
+                },
+              },
+            },
+          ],
+        });
+      }),
+    });
+    const registry = AtomRegistry.make();
+    try {
+      return buildProjectGroups({
+        projects: registry.get(projects.projectsAtom),
+        settings: { sidebarProjectGroupingMode: "repository", sidebarProjectGroupingOverrides: {} },
+      }).map((group) => group.members.length);
+    } finally {
+      registry.dispose();
+    }
+  };
+
+  it.each([
+    [
+      "only one maps the host",
+      [
+        ["gitea", "gitea"],
+        ["gitea", "gitea.example.ts.net"],
+      ],
+      [2],
+    ],
+    [
+      "two aliases map to one host",
+      [
+        ["work", "git.example.org"],
+        ["office", "git.example.org"],
+      ],
+      [2],
+    ],
+    [
+      "one alias maps to two hosts",
+      [
+        ["work", "a.example"],
+        ["work", "b.example"],
+      ],
+      [1, 1],
+    ],
+    [
+      "an unmapped alias is ambiguous",
+      [
+        ["work", "work"],
+        ["work", "a.example"],
+        ["work", "b.example"],
+      ],
+      [1, 1, 1],
+    ],
+  ] as const)("groups checkouts when %s", (_name, machines, expected) => {
+    expect(groupsOf(machines)).toEqual(expected);
   });
 });

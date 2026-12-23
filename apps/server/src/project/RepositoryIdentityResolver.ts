@@ -210,9 +210,8 @@ const SSH_HOST_NAME = /^[a-z0-9][a-z0-9.-]*$/u;
 const IPV4 = /^[\d.]+$/u;
 
 // Keys an SSH remote by the host its ssh config alias (`Host github.com-personal`) points at.
-// Only a public forge replaces a host: a private name depends on each machine's ssh config, so
-// it would key one URL differently per machine. A bare forge name (`gitlab`) still takes it, as
-// change requests need the web host. `ssh -G` prints its configuration and opens no connection.
+// A dotted host may be a forge whose SSH endpoint has another name, so only a public forge
+// replaces it. `ssh -G` prints the configuration it would use and opens no connection.
 const sshResolvedRemoteUrl = Effect.fn("RepositoryIdentityResolver.sshResolvedRemoteUrl")(
   function* (remoteUrl: string) {
     const match = isSshRemoteUrl(remoteUrl) ? SSH_REMOTE.exec(remoteUrl.trim()) : null;
@@ -242,8 +241,7 @@ const sshResolvedRemoteUrl = Effect.fn("RepositoryIdentityResolver.sshResolvedRe
       !SSH_HOST_NAME.test(hostName) ||
       IPV4.test(hostName) ||
       hostName === host.toLowerCase() ||
-      (!sourceControlDefinitions.findByPublicHost(hostName) &&
-        (host.includes(".") || !isRecognizedRemote(remoteUrl)))
+      (host.includes(".") && !sourceControlDefinitions.findByPublicHost(hostName))
     ) {
       return remoteUrl;
     }

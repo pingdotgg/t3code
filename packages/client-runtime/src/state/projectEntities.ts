@@ -1,8 +1,9 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import { repositoryGroupingKeyOf, type ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
 import type { ServerConfig } from "@t3tools/contracts/server";
+import { writtenRepositoryKey } from "@t3tools/shared/git";
 import * as Atom from "effect/reactivity/Atom";
 
 import type { EnvironmentProject } from "./models.ts";
@@ -55,10 +56,41 @@ export function createEnvironmentProjectAtoms(input: {
     }).pipe(Atom.withLabel(`environment-project-refs:${environmentId}`));
   });
 
+  // Written repository key to the key machines that map its host agree on; null when they do not.
+  let previousMappedKeys: ReadonlyMap<string, string | null> = new Map();
+  const mappedRepositoryKeysAtom = Atom.make((get) => {
+    const next = new Map<string, string | null>();
+    for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
+      for (const { repositoryIdentity } of get(environmentProjectsAtom(environmentId))) {
+        if (!repositoryIdentity) continue;
+        const { canonicalKey, locator, origin } = repositoryIdentity;
+        for (const [key, remoteUrl] of [
+          [canonicalKey, locator.remoteUrl],
+          [origin?.canonicalKey, origin?.remoteUrl],
+        ]) {
+          if (key === undefined || remoteUrl === undefined) continue;
+          const written = writtenRepositoryKey(key, remoteUrl);
+          if (written === null) continue;
+          const known = next.get(written);
+          next.set(written, known === undefined || known === key ? key : null);
+        }
+      }
+    }
+    if (
+      next.size === previousMappedKeys.size &&
+      [...next].every(([written, key]) => previousMappedKeys.get(written) === key)
+    ) {
+      return previousMappedKeys;
+    }
+    previousMappedKeys = next;
+    return next;
+  }).pipe(Atom.withLabel("environment-project-mapped-repository-keys"));
+
   const projectAtomFamily = Atom.family((key: string) => {
     const ref = parseProjectKey(key);
     let previousSource: OrchestrationProjectShell | null = null;
     let previousIsScratch = false;
+    let previousSharedKey: string | null = null;
     let previousValue: EnvironmentProject | null = null;
     return Atom.make((get) => {
       const source = get(environmentProjectIndexAtom(ref.environmentId)).get(ref.projectId) ?? null;
@@ -70,17 +102,27 @@ export function createEnvironmentProjectAtoms(input: {
             ? get(input.serverConfigValueAtom(ref.environmentId))?.scratchWorkspaceRoot
             : null,
         );
-      if (source === previousSource && scratch === previousIsScratch) {
+      const sharedKey = source?.repositoryIdentity
+        ? (get(mappedRepositoryKeysAtom).get(repositoryGroupingKeyOf(source.repositoryIdentity)) ??
+          null)
+        : null;
+      if (
+        source === previousSource &&
+        scratch === previousIsScratch &&
+        sharedKey === previousSharedKey
+      ) {
         return previousValue;
       }
       previousSource = source;
       previousIsScratch = scratch;
+      previousSharedKey = sharedKey;
       previousValue =
         source === null
           ? null
           : {
               ...scopeProject(ref.environmentId, source),
               ...(scratch ? { isScratch: true as const } : {}),
+              ...(sharedKey === null ? {} : { sharedRepositoryKey: sharedKey }),
             };
       return previousValue;
     }).pipe(Atom.withLabel(`environment-project:${key}`));
