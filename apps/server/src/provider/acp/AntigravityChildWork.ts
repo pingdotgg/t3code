@@ -1919,19 +1919,30 @@ export const readAntigravityExecutedModel = Effect.fn("readAntigravityExecutedMo
 );
 
 /**
- * True when `agy` has a high-priority wake queued in the session's inbox or already dequeued as
- * the trailing `SYSTEM_MESSAGE` step in `transcript.jsonl` with no `PLANNER_RESPONSE` yet.
- * Fails closed when records are missing, linked, or unreadable.
+ * True when `agy` has a pending wake (`"wake"`, default), trailing unanswered `USER_INPUT` steer
+ * (`"user_input"`), or either (`"any"`). Fails closed when records are missing, linked, or unreadable.
  */
 export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingReply")(
-  function* (input: { readonly profileDirectory: string; readonly sessionId: string }) {
+  function* (input: {
+    readonly profileDirectory: string;
+    readonly sessionId: string;
+    readonly kind?: "wake" | "any" | "user_input";
+  }) {
     if (!NATIVE_ID.test(input.sessionId)) return false;
+    const kind = input.kind ?? "wake";
     const read = async (): Promise<boolean> => {
       const profileRoot = await antigravityProfileRoot(input.profileDirectory);
       if (profileRoot === undefined) return false;
-      if (await hasUnreadWakingInboxMessage(profileRoot, input.sessionId)) return true;
+      if (
+        kind !== "user_input" &&
+        (await hasUnreadWakingInboxMessage(profileRoot, input.sessionId))
+      ) {
+        return true;
+      }
       const lastStep = await readLastTranscriptLine(profileRoot, input.sessionId);
-      if (lastStep === undefined || lastStep.type !== "SYSTEM_MESSAGE") return false;
+      if (lastStep === undefined) return false;
+      if (kind !== "wake" && lastStep.type === "USER_INPUT") return true;
+      if (kind === "user_input" || lastStep.type !== "SYSTEM_MESSAGE") return false;
       return (
         lastStep.content === undefined ||
         lastStep.content.includes(`priority=${HIGH_PRIORITY_MESSAGE}`) ||

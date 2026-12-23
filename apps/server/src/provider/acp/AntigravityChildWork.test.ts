@@ -830,7 +830,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         );
         expect(yield* pending()).toBe(false);
 
-        // An unread high-priority message indicates a queued wake.
+        // An unread high-priority message indicates a queued wake, not an unanswered user steer.
         yield* write(
           ["messages", "high-1.json"],
           JSON.stringify({
@@ -840,6 +840,13 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           }),
         );
         expect(yield* pending()).toBe(true);
+        expect(
+          yield* readAntigravityPendingReply({
+            profileDirectory: profile,
+            sessionId: ROOT,
+            kind: "user_input",
+          }),
+        ).toBe(false);
 
         // Once marked read in read.json and followed by a completed PLANNER_RESPONSE, nothing is pending.
         yield* write(["messages", "read.json"], JSON.stringify({ "high-1": true }));
@@ -866,6 +873,13 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           })}\n`,
         );
         expect(yield* pending()).toBe(true);
+        expect(
+          yield* readAntigravityPendingReply({
+            profileDirectory: profile,
+            sessionId: ROOT,
+            kind: "user_input",
+          }),
+        ).toBe(false);
 
         // A low-priority-only trailing SYSTEM_MESSAGE does not hold the turn open.
         yield* write(
@@ -878,6 +892,50 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           })}\n`,
         );
         expect(yield* pending()).toBe(false);
+
+        // A trailing USER_INPUT holds the turn open only when asked to check pending user steers.
+        yield* write(
+          ["logs", "transcript.jsonl"],
+          `${JSON.stringify({
+            step_index: 4,
+            type: "USER_INPUT",
+            status: "DONE",
+            content: "<USER_REQUEST>\nFollow-up steer\n</USER_REQUEST>",
+          })}\n`,
+        );
+        expect(yield* pending()).toBe(false);
+        expect(
+          yield* readAntigravityPendingReply({
+            profileDirectory: profile,
+            sessionId: ROOT,
+            kind: "any",
+          }),
+        ).toBe(true);
+        expect(
+          yield* readAntigravityPendingReply({
+            profileDirectory: profile,
+            sessionId: ROOT,
+            kind: "user_input",
+          }),
+        ).toBe(true);
+
+        // A concurrent unread inbox wake does not mask a trailing unanswered USER_INPUT.
+        yield* write(
+          ["messages", "high-2.json"],
+          JSON.stringify({
+            id: "high-2",
+            priority: "MESSAGE_PRIORITY_HIGH",
+            sender: `${ROOT}/task-2`,
+          }),
+        );
+        expect(
+          yield* readAntigravityPendingReply({
+            profileDirectory: profile,
+            sessionId: ROOT,
+            kind: "user_input",
+          }),
+        ).toBe(true);
+        yield* write(["messages", "read.json"], JSON.stringify({ "high-1": true, "high-2": true }));
 
         // Corrupt read.json fails closed rather than treating messages as unread.
         yield* write(["messages", "read.json"], "{not json");

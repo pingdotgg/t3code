@@ -540,10 +540,11 @@ export function makeAntigravityAcpAdapterFlavor(
               };
             },
           ),
-          hasPendingReply: (sessionId: string) =>
+          hasPendingReply: (sessionId: string, pendingOptions) =>
             readAntigravityPendingReply({
               profileDirectory,
               sessionId,
+              ...(pendingOptions?.kind !== undefined ? { kind: pendingOptions.kind } : {}),
             }),
           readPromptBackgroundActivity: (sessionId: string, agentStartedAt: number) =>
             readAntigravityPromptBackgroundActivity({

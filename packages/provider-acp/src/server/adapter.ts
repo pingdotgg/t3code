@@ -797,7 +797,10 @@ export interface AcpAdapterFlavor {
    * Checked before finalizing a settled prompt or its deferred debounce, so the turn waits
    * through `ACP_OPEN_REPLY_QUIET_LIMIT` instead of closing early.
    */
-  readonly hasPendingReply?: (sessionId: string) => Effect.Effect<boolean>;
+  readonly hasPendingReply?: (
+    sessionId: string,
+    options?: { readonly kind?: "wake" | "any" | "user_input" },
+  ) => Effect.Effect<boolean>;
   /** The model the agent ran the session's latest reply on, when ACP does not report it. */
   readonly executedModel?: (sessionId: string) => Effect.Effect<string | undefined>;
   readonly assertComplete?: Effect.Effect<void, EffectAcpErrors.AcpError>;
@@ -4281,20 +4284,25 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const settlePendingPromptSteers = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           settledStatus: "completed" | "interrupted" | "failed" | "cancelled",
+          options?: { readonly preservePendingSteers?: boolean },
         ) {
           context.completedPreSteerStep = null;
           for (const steer of context.pendingPromptSteers.splice(0)) {
             const everDispatched = yield* Deferred.isDone(steer.dispatched);
             const inFlight =
               steer.attemptDispatched !== null && (yield* Deferred.isDone(steer.attemptDispatched));
-            if (settledStatus === "completed" && inFlight) {
+            if (
+              settledStatus === "completed" &&
+              inFlight &&
+              options?.preservePendingSteers !== true
+            ) {
               if (steer.pendingEmitted) {
                 yield* emitSteerStatus(context, steer.messageId, "completed");
               }
               continue;
             }
-            // Interrupted, failed, cancelled, or unaccepted: leave pending so orchestration
-            // either reports delivery unconfirmed on Stop or requeues the unread steer.
+            // Interrupted, failed, cancelled, unaccepted, or still unread: leave pending so
+            // orchestration either reports delivery unconfirmed on Stop or requeues the steer.
             if (everDispatched) yield* emitPendingSteer(context, steer);
           }
         });
@@ -10311,6 +10319,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           options?: {
             readonly childTurnsContinue?: boolean;
             readonly threadDisposition?: "reusable" | "broken";
+            readonly preservePendingSteers?: boolean;
           },
         ): Effect.fn.Return<void> {
           if (context.finalized) return;
@@ -10361,7 +10370,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             });
           }
           yield* mcpSessions.clearToolResults(context.input.threadId);
-          yield* settlePendingPromptSteers(context, settledStatus);
+          yield* settlePendingPromptSteers(
+            context,
+            settledStatus,
+            options?.preservePendingSteers === true ? { preservePendingSteers: true } : undefined,
+          );
           yield* closeTextStreams(context);
           if (settledStatus === "completed") yield* markClosingAssistantSegments(context);
           // Ingestion may stop at turn.terminal, before a delayed flush would run.
@@ -10574,9 +10587,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               context.backgroundFinalizeGeneration === generation &&
               !hasDeferredBackgroundWork(context);
             if (!stillCurrent()) return;
+            const hasPendingSteers = context.pendingPromptSteers.length > 0;
             const pendingReply =
               !replyOpen && flavor.hasPendingReply !== undefined
-                ? yield* flavor.hasPendingReply(context.nativeThreadId)
+                ? yield* flavor.hasPendingReply(context.nativeThreadId, {
+                    kind: hasPendingSteers ? "any" : "wake",
+                  })
                 : false;
             if (!stillCurrent()) return;
             if (pendingReply) {
@@ -10586,7 +10602,24 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               return;
             }
             const status = context.promptSettledStatus ?? "completed";
-            yield* finalizeTurn(context, status);
+            // If an open-reply quiet limit expired while a deferred steer is still the trailing
+            // unread user step, leave it pending so orchestration requeues it as a follow-up run.
+            const unreadSteerStillPending =
+              replyOpen &&
+              status === "completed" &&
+              context.pendingPromptSteers.length > 0 &&
+              flavor.hasPendingReply !== undefined
+                ? yield* flavor.hasPendingReply(context.nativeThreadId, {
+                    kind: "user_input",
+                  })
+                : false;
+            if (!stillCurrent()) return;
+            yield* finalizeTurn(
+              context,
+              status,
+              undefined,
+              unreadSteerStillPending ? { preservePendingSteers: true } : undefined,
+            );
           }).pipe(Effect.forkIn(sessionScope), Effect.asVoid);
           yield* options.testHooks?.onDeferredFinalizeScheduled?.(debounce) ?? Effect.void;
         });
@@ -11542,22 +11575,27 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     defersFinalizeForBackgroundWork &&
                     !context.interrupted &&
                     hasDeferredBackgroundWork(context);
+                  const hasPendingSteers = context.pendingPromptSteers.length > 0;
                   const pendingReply =
                     !deferredBackgroundWork &&
                     defersFinalizeForBackgroundWork &&
                     status === "completed" &&
                     !context.interrupted &&
                     flavor.hasPendingReply !== undefined
-                      ? yield* flavor.hasPendingReply(context.nativeThreadId)
+                      ? yield* flavor.hasPendingReply(context.nativeThreadId, {
+                          kind: hasPendingSteers ? "any" : "wake",
+                        })
                       : false;
                   const pendingSteerReply =
                     !pendingReply &&
                     deferredBackgroundWork &&
                     status === "completed" &&
                     !context.interrupted &&
-                    context.pendingPromptSteers.length > 0 &&
+                    hasPendingSteers &&
                     flavor.hasPendingReply !== undefined
-                      ? yield* flavor.hasPendingReply(context.nativeThreadId)
+                      ? yield* flavor.hasPendingReply(context.nativeThreadId, {
+                          kind: "any",
+                        })
                       : false;
                   if (context.finalized) return;
                   if (deferredBackgroundWork || pendingReply) {
