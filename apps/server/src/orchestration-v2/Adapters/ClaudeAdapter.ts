@@ -2932,7 +2932,7 @@ export const claudeEditInCheckout = Effect.fnUntraced(function* (
  * Edits elsewhere, such as Claude's auto-memory or plan files, go through. A hook, unlike
  * canUseTool, also runs in bypassPermissions and for native subagents.
  */
-export const claudeAutoWorktreeEditGate =
+const claudeAutoWorktreeEditGate =
   (handoffAvailable: boolean, inCheckout: (filePath: string) => Promise<boolean>): HookCallback =>
   async (hookInput) => {
     if (
@@ -2942,15 +2942,14 @@ export const claudeAutoWorktreeEditGate =
     ) {
       return {};
     }
-    const reason = autoWorktreeEditRefusal({
-      handoffAvailable,
-      subagent: hookInput.agent_id !== undefined,
-    });
     return {
       hookSpecificOutput: {
         hookEventName: "PreToolUse",
         permissionDecision: "deny",
-        permissionDecisionReason: reason,
+        permissionDecisionReason: autoWorktreeEditRefusal({
+          handoffAvailable,
+          subagent: hookInput.agent_id !== undefined,
+        }),
       },
     };
   };

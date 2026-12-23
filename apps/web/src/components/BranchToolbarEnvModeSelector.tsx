@@ -31,7 +31,7 @@ interface BranchToolbarEnvModeSelectorProps {
   forceNewWorktree?: boolean;
   envLocked: boolean;
   effectiveEnvMode: EnvMode;
-  offersAutoWorktree?: boolean;
+  offersAutoWorktree: boolean;
   activeWorktreePath: string | null;
   onEnvModeChange: (mode: EnvMode) => void;
   previousWorktreeLabel?: string | null;
@@ -43,7 +43,7 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
   forceNewWorktree = false,
   envLocked,
   effectiveEnvMode,
-  offersAutoWorktree = false,
+  offersAutoWorktree,
   activeWorktreePath,
   onEnvModeChange,
   previousWorktreeLabel,

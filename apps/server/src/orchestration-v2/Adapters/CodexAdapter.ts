@@ -907,6 +907,9 @@ const codexAutoWorktreePermissions = (runtimeMode: RuntimeMode) => {
   } satisfies ReturnType<typeof codexRuntimeModeTurnDefaults>;
 };
 
+const codexSingleApproval = (decision: ProviderApprovalDecision): ProviderApprovalDecision =>
+  decision === "acceptForSession" || decision === "acceptAlways" ? "accept" : decision;
+
 /** An Auto thread's approval Codex asks for while the thread is in the checkout and the user is not. */
 const codexAutoWorktreeDeclines = (runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy) =>
   runtimePolicy.autoWorktree === true &&
@@ -1074,27 +1077,22 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
     // Its own entry, so the folder list reaches the model without T3 Code's MCP tools too.
     const workspaceInstructions = buildWorkspaceInstructions(input.runtimePolicy);
     const autoWorktreeInstructions = buildAutoWorktreeInstructions(input.runtimePolicy);
-    const workspaceContext =
-      workspaceInstructions === "" && autoWorktreeInstructions === ""
-        ? undefined
+    const workspaceContext = {
+      ...(workspaceInstructions === ""
+        ? {}
+        : { t3_code_workspace: { kind: "application" as const, value: workspaceInstructions } }),
+      ...(autoWorktreeInstructions === ""
+        ? {}
         : {
-            ...(workspaceInstructions === ""
-              ? {}
-              : {
-                  t3_code_workspace: { kind: "application" as const, value: workspaceInstructions },
-                }),
-            ...(autoWorktreeInstructions === ""
-              ? {}
-              : {
-                  t3_code_auto_workspace: {
-                    kind: "application" as const,
-                    value: autoWorktreeInstructions,
-                  },
-                }),
-          };
+            t3_code_auto_workspace: {
+              kind: "application" as const,
+              value: autoWorktreeInstructions,
+            },
+          }),
+    };
     const additionalContext =
       t3Context === undefined &&
-      workspaceContext === undefined &&
+      Object.keys(workspaceContext).length === 0 &&
       Object.keys(appContext).length === 0
         ? undefined
         : { ...t3Context, ...workspaceContext, ...appContext };
@@ -7258,17 +7256,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 payload,
               );
             }
-            // T3's Full access policy is granular, under which Codex still asks before commands it
-            // deems dangerous. Managed-network asks enforce the user's allowlist, so they still ask.
             // An Auto thread in the checkout asks only to write there, which waits for the move.
             if (codexAutoWorktreeDeclines(context.input.runtimePolicy)) {
               return {
                 decision: "decline",
               } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
             }
+            // T3's Full access policy is granular, under which Codex still asks before commands it
+            // deems dangerous. Managed-network asks enforce the user's allowlist, so they still ask.
             if (
               context.input.runtimePolicy.runtimeMode === "full-access" &&
-              context.input.runtimePolicy.autoWorktree !== true &&
               context.input.runtimePolicy.approvalPolicy === undefined &&
               context.input.runtimePolicy.sandboxPolicy === undefined &&
               payload.networkApprovalContext == null &&
@@ -7324,7 +7321,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               runtimeRequest: artifacts.request,
             });
 
-            const resolved = yield* Deferred.await(decision).pipe(
+            const answer = yield* Deferred.await(decision).pipe(
               Effect.ensuring(
                 Ref.update(pendingRuntimeRequests, (current) => {
                   const updated = new Map(current);
@@ -7333,13 +7330,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }),
               ),
             );
-            const remembers = resolved === "acceptForSession" || resolved === "acceptAlways";
-            if (remembers && inCheckout) {
-              return {
-                decision: "accept",
-              } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
+            const resolved = inCheckout ? codexSingleApproval(answer) : answer;
+            if (resolved === "acceptForSession" || resolved === "acceptAlways") {
+              allowance.add("command");
             }
-            if (remembers) allowance.add("command");
             return {
               decision: resolved === "acceptAlways" ? "acceptForSession" : resolved,
             } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
@@ -7716,7 +7710,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               runtimeRequest: artifacts.request,
             });
 
-            const resolved = yield* Deferred.await(decision).pipe(
+            const answer = yield* Deferred.await(decision).pipe(
               Effect.ensuring(
                 Ref.update(pendingRuntimeRequests, (current) => {
                   const updated = new Map(current);
@@ -7725,13 +7719,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }),
               ),
             );
-            const remembers = resolved === "acceptForSession" || resolved === "acceptAlways";
-            if (remembers && inCheckout) {
-              return {
-                decision: approvalDecisionToLegacyReviewDecision("accept"),
-              } satisfies CodexSchema.ExecCommandApprovalResponse;
+            const resolved = inCheckout ? codexSingleApproval(answer) : answer;
+            if (resolved === "acceptForSession" || resolved === "acceptAlways") {
+              allowance.add("command");
             }
-            if (remembers) allowance.add("command");
             return {
               decision: approvalDecisionToLegacyReviewDecision(resolved),
             } satisfies CodexSchema.ExecCommandApprovalResponse;

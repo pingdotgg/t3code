@@ -3,6 +3,7 @@ import {
   type EnvironmentMachineKind,
   type VcsRef,
   type ProjectId,
+  ThreadEnvMode,
   type WorktreeSubmodules,
 } from "@t3tools/contracts";
 import { gitCommandErrorDetail, thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -35,8 +36,8 @@ export interface EnvironmentOption {
 export const ADD_TO_MACHINE_LABEL_CLASS =
   "flex min-w-0 items-center gap-1.5 opacity-55 in-data-highlighted:opacity-100 in-data-popup-open:opacity-100";
 
-export const EnvMode = Schema.Literals(["local", "worktree", "auto"]);
-export type EnvMode = typeof EnvMode.Type;
+export type EnvMode = ThreadEnvMode;
+export const isEnvMode = Schema.is(ThreadEnvMode);
 
 const GENERIC_LOCAL_ENVIRONMENT_LABELS = new Set(["local", "local environment"]);
 

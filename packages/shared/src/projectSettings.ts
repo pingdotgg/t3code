@@ -272,11 +272,11 @@ export function resolveNewThreadEnvMode(input: {
 }
 
 /** Worktree mode needs a repository: the project folder, or a folder the project tracks. */
-export function resolveSendEnvMode(input: {
-  readonly requestedEnvMode: ThreadEnvMode;
+export function resolveSendEnvMode<Mode extends ThreadEnvMode>(input: {
+  readonly requestedEnvMode: Mode;
   readonly isGitRepo: boolean;
   readonly tracksGitRepositories?: boolean;
-}): ThreadEnvMode {
+}): Mode | "local" {
   return input.isGitRepo || input.tracksGitRepositories === true ? input.requestedEnvMode : "local";
 }
 

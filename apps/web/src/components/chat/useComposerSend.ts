@@ -1685,9 +1685,7 @@ export function useComposerSend(input: ComposerSendInput) {
                       worktreePath: activeThread.worktreePath,
                       createdAt: activeThread.createdAt,
                       ...(sendGroup ? { group: sendGroup } : {}),
-                      ...(sendEnvMode === "auto" && activeThread.worktreePath === null
-                        ? { autoWorktree: true }
-                        : {}),
+                      ...(startsAuto ? { autoWorktree: true } : {}),
                     },
                   }
                 : {

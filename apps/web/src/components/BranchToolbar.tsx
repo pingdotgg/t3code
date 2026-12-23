@@ -163,7 +163,7 @@ interface BranchToolbarProps {
   onEnvModeChange: (mode: EnvMode) => void;
   envMode: EnvMode;
   /** Lists Auto: a new thread on a provider and server that support it. */
-  offersAutoWorktree?: boolean;
+  offersAutoWorktree: boolean;
   activeThreadBranchOverride?: string | null;
   onActiveThreadBranchOverrideChange?: (branch: string | null) => void;
   startFromOrigin: boolean;
@@ -777,7 +777,7 @@ export const BranchToolbar = memo(function BranchToolbar({
   draftId,
   onEnvModeChange,
   envMode,
-  offersAutoWorktree = false,
+  offersAutoWorktree,
   activeThreadBranchOverride,
   onActiveThreadBranchOverrideChange,
   startFromOrigin,

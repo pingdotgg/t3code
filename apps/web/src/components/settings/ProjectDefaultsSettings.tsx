@@ -21,7 +21,7 @@ import {
 } from "../../state/environments";
 import { firstManagedDenial } from "../../state/managedPolicy";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
-import { resolveEnvModeLabel, WORKTREE_SUBMODULES_LABELS } from "../BranchToolbar.logic";
+import { isEnvMode, resolveEnvModeLabel, WORKTREE_SUBMODULES_LABELS } from "../BranchToolbar.logic";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { runtimeModeConfig, runtimeModeOptions } from "../chat/runtimeModeConfig";
 import { PULL_REQUEST_MERGE_METHOD_LABELS } from "../pullRequest/pullRequestDetail.logic";
@@ -263,14 +263,13 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
         <Select
           value={mixedWorkspace ? null : (effective?.defaultThreadEnvMode ?? null)}
           onValueChange={(value) => {
-            if (value === "local" || value === "worktree" || value === "auto")
-              updateSettings({ defaultThreadEnvMode: value });
+            if (isEnvMode(value)) updateSettings({ defaultThreadEnvMode: value });
           }}
         >
           <SelectTrigger size="sm" aria-label={gt`Default workspace`}>
             <SelectValue>
               {(value: string | null) =>
-                value === "local" || value === "worktree" || value === "auto"
+                isEnvMode(value)
                   ? resolveEnvModeLabel(value, m)
                   : unavailable
                     ? gt({ context: "setting value cannot be read" })`Unavailable`
