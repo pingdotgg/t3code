@@ -391,6 +391,8 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
           const script = yield* runScript(driver, input.env).pipe(Effect.result);
           // OpenCode's Windows install is the only one that runs npm.
           const npmMissing =
+            script._tag === "Success" &&
+            script.success !== 0 &&
             driver === "opencode" &&
             platform === "win32" &&
             (yield* resolveCommandPath("npm", { env: input.env }).pipe(

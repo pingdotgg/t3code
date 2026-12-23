@@ -147,8 +147,11 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
         state: {
           ...current.state,
           methods: current.state.methods ?? [],
-          // A running sign-in keeps its own message, which can hold the code to enter.
-          message: operation === "idle" ? error.detail : current.state.message,
+          // A sign-in keeps its own message: the code to enter, or why it failed or was cancelled.
+          message:
+            operation === "idle" && !["failed", "cancelled"].includes(current.state.phase)
+              ? error.detail
+              : current.state.message,
         },
       })),
     ),

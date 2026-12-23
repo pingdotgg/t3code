@@ -208,12 +208,14 @@ export const make = Effect.fn("OpenCode2Auth.make")(function* (options: {
       answer[field.key] = value;
     }
     const extra = Object.keys(answer).length > 0 ? { answer } : {};
+    // OpenCode's errors can repeat what the user entered, and causes end up in the trace file.
+    let hasSecret = fields.length > 0;
     const failed = (cause: unknown) =>
       new ProviderSetupError({
         instanceId,
         operation: "start",
         detail: `${name} sign-in failed. Try again.`,
-        cause,
+        ...(hasSecret ? {} : { cause }),
       });
     const call = <A, E>(request: Effect.Effect<A, E>) =>
       request.pipe(Effect.timeout(RPC_TIMEOUT), Effect.mapError(failed));
@@ -274,6 +276,7 @@ export const make = Effect.fn("OpenCode2Auth.make")(function* (options: {
                   ).pipe(Effect.asVoid),
               );
               const code = yield* Deferred.await(pasted);
+              hasSecret = true;
               yield* context.verifying;
               yield* call(api.oauth.complete({ ...request, code }));
             } else {
