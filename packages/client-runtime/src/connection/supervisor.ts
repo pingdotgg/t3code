@@ -1531,6 +1531,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   let generation = 0;
   let lastPrepared: PreparedConnection | undefined;
   let lostHost: LostHost | undefined;
+  let hostReturned = false;
   const runAttempt = Effect.fnUntraced(function* (
     attempt: number,
     nextGeneration: number,
@@ -1787,6 +1788,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     lostHost = undefined;
     if (!Option.contains(returned, true)) return yield* Effect.never;
     yield* Effect.sleep(HOST_RETURN_CONNECT_SPREAD_MS * (yield* Random.next));
+    hostReturned = true;
   });
 
   const waitForRetrySignal = Effect.fnUntraced(function* (
@@ -1831,7 +1833,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     let approvalWaits = 0;
     let latestFailure: ConnectionAttemptError | null = null;
     let pendingRetry = Option.none<PendingRetryTrace>();
+    let interruptedRetryAt: bigint | undefined;
     const resetRetryLadder = () => {
+      interruptedRetryAt = undefined;
       failureCount = 0;
       backoffFailures = 0;
       retryAfterWake = false;
@@ -1894,6 +1898,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         },
       );
       replacing = false;
+      const scheduledRetryAt = interruptedRetryAt;
+      interruptedRetryAt = undefined;
       const failedProbe = yield* Ref.getAndSet(probeUnanswered, false);
       if (outcome.established) {
         // A session came up, so no earlier failure describes the connection.
@@ -1954,11 +1960,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       // The first loss of a live session retries almost at once; the ladder
       // still counts it, so a host that keeps dropping sessions backs off.
       const firstLoss = outcome.established && failureCount === 0;
-      failureCount += 1;
+      // A failed early try must not delay recovery, so the retry it came before keeps its time.
+      const resumesRetryAt =
+        outcome.established || error.reason === "approval-pending" ? undefined : scheduledRetryAt;
+      if (resumesRetryAt === undefined) failureCount += 1;
       if (error.reason === "approval-pending") approvalWaits += 1;
       const awaitingApproval =
         error.reason === "approval-pending" && approvalWaits <= APPROVAL_PENDING_FAST_RETRIES;
-      if (!awaitingApproval) backoffFailures += 1;
+      if (!awaitingApproval && resumesRetryAt === undefined) backoffFailures += 1;
       // Use the first jittered delay once without resetting the ladder. Even a wake during
       // every failed attempt must leave a full backoff between accelerated retries.
       retryAfterWake =
@@ -1977,7 +1986,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
                 APPROVAL_PENDING_RETRY_DELAY_MS,
                 retryDelayMs(backoffFailures - 1, yield* Random.next),
               )
-            : retryDelayMs(retryAfterWake ? 0 : backoffFailures - 1, yield* Random.next);
+            : resumesRetryAt !== undefined && !retryAfterWake
+              ? Math.max(
+                  0,
+                  Math.ceil(Number(resumesRetryAt - (yield* Clock.monotonicTimeNanos)) / 1_000_000),
+                )
+              : retryDelayMs(retryAfterWake ? 0 : backoffFailures - 1, yield* Random.next);
       pendingRetry = Option.map(attemptSpan, (previousAttempt) => ({
         previousAttempt,
         failureCount,
@@ -1996,12 +2010,16 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         retryAt: (yield* Clock.currentTimeMillis) + delayMs,
         refusedRouteIds: NO_REFUSED_ROUTES,
       });
+      const retryAtNanos = (yield* Clock.monotonicTimeNanos) + BigInt(delayMs) * 1_000_000n;
+      hostReturned = false;
       const applicationActivated = yield* waitForRetrySignal(
         delayMs,
         lostHost === undefined || !hostMayReturn(error) ? undefined : watchHostReturn(lostHost),
       );
       if (applicationActivated) {
         resetRetryLadder();
+      } else if (hostReturned) {
+        interruptedRetryAt = retryAtNanos;
       }
     }
   });
