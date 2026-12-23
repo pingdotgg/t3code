@@ -699,9 +699,14 @@ function antigravityWindowGroup(window: Pick<ServerProviderUsageWindow, "id" | "
   return { rank: 2, key };
 }
 
+/** `agy` reports dust such as 0.0003% without a reset time on windows that have not started. */
+function hasStarted(window: ServerProviderUsageWindow): boolean {
+  return remainingPercent(window) < 100 || (window.usedPercent > 0 && resetMillis(window) !== null);
+}
+
 /**
  * The windows a Limits page lists. Antigravity's Claude and GPT quotas wait behind "Other models"
- * while all of them read 100% left and the account pool has Gemini quotas to show instead.
+ * while none of them has started and the account pool has Gemini quotas to show instead.
  */
 export function limitPageWindows(pool: LimitPool, showOtherModels: boolean) {
   const windows = displayLimitWindows(pool);
@@ -709,10 +714,10 @@ export function limitPageWindows(pool: LimitPool, showOtherModels: boolean) {
   if (pool.driver !== "antigravity" || ![...groups.values()].some(({ rank }) => rank === 0)) {
     return { windows, hasOtherModels: false };
   }
-  // One spent window keeps its whole family: a fresh 5-hour quota still depends on the weekly one.
+  // One used window keeps its whole family: a fresh 5-hour quota still depends on the weekly one.
   const usedKeys = new Set(
     windows
-      .filter(({ members }) => members.some(({ window }) => remainingPercent(window) < 100))
+      .filter(({ members }) => members.some(({ window }) => hasStarted(window)))
       .map((window) => groups.get(window)?.key),
   );
   const visible = windows.filter((window) => {

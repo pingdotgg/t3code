@@ -664,27 +664,30 @@ export function UsageLimitsSection({
               </View>
             ) : null}
             {hasOtherModels ? (
-              <Menu
-                actions={[
-                  {
-                    id: "other-models",
-                    title: gt`Other models`,
-                    state: showOtherModels ? "on" : "off",
-                  },
-                ]}
-                isAnchoredToRight
-                onPressAction={() =>
-                  void savePreferences({ usageLimitsShowOtherModels: !showOtherModels })
-                }
-              >
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={gt`More actions`}
-                  className="-my-3 -me-3 size-11 items-center justify-center active:opacity-60"
+              // Android presses the menu's own wrapper, so the margins must sit outside it.
+              <View className="-my-[13px] -me-[13px] android:-my-[15px] android:-me-[15px]">
+                <Menu
+                  actions={[
+                    {
+                      id: "other-models",
+                      title: gt`Other models`,
+                      state: showOtherModels ? "on" : "off",
+                    },
+                  ]}
+                  isAnchoredToRight
+                  onPressAction={() =>
+                    void savePreferences({ usageLimitsShowOtherModels: !showOtherModels })
+                  }
                 >
-                  <SymbolView name="ellipsis" size={18} tintColorClassName="accent-icon" />
-                </Pressable>
-              </Menu>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={gt`More actions`}
+                    className="size-[44px] items-center justify-center active:opacity-60 android:size-[48px]"
+                  >
+                    <SymbolView name="ellipsis" size={18} tintColorClassName="accent-icon" />
+                  </Pressable>
+                </Menu>
+              </View>
             ) : null}
           </View>
         );

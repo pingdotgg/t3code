@@ -1138,10 +1138,15 @@ describe("pooled account columns", () => {
   });
 
   it("hides Antigravity's other models only while untouched beside Gemini", () => {
-    const shown = (gemini: readonly number[], other: readonly number[], showOther = false) => {
+    const shown = (
+      gemini: readonly number[],
+      other: readonly number[],
+      showOther = false,
+      reset: { readonly resetsAt?: string } = {},
+    ) => {
       const windows = [
         ...gemini.map((usedPercent, index) => ({ id: `gemini-${index}`, usedPercent })),
-        ...other.map((usedPercent, index) => ({ id: `3p-${index}`, usedPercent })),
+        ...other.map((usedPercent, index) => ({ id: `3p-${index}`, usedPercent, ...reset })),
       ].map((entry) => ({ ...entry, kind: "weekly" as const, label: "Quota" }));
       const agy = provider({
         driver: ProviderDriverKind.make("antigravity"),
@@ -1162,6 +1167,9 @@ describe("pooled account columns", () => {
     expect(shown([40, 10], [0, 0.0003])).toEqual([2, true]);
     expect(shown([40, 10], [0, 0.0003], true)).toEqual([4, true]);
     expect(shown([40, 10], [0, 12])).toEqual([4, false]);
+    // A weekly window that rounds to 100% left has still started once it has a reset time.
+    const started = { resetsAt: "2026-09-08T11:00:00.000Z" };
+    expect(shown([40, 10], [0, 0.2], false, started)).toEqual([4, false]);
     expect(shown([], [0, 0])).toEqual([2, false]);
   });
 });

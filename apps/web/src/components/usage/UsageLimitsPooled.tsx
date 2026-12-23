@@ -36,7 +36,7 @@ import {
 } from "react";
 
 import { ensureLocalApi } from "../../localApi";
-import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { useLocalStorage, writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import {
@@ -872,6 +872,14 @@ function PoolSection({
   );
 }
 
+const SHOW_OTHER_MODELS_KEY = "t3code:usage-limits:show-other-models";
+
+// A choice storage rejects still applies for this session.
+const saveShowOtherModels = (show: boolean) =>
+  writeLocalStorageValue(SHOW_OTHER_MODELS_KEY, show, false, Schema.Boolean, {
+    keepRejected: true,
+  });
+
 export function UsageLimitsPooled({
   presentations,
   now,
@@ -882,11 +890,7 @@ export function UsageLimitsPooled({
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const gt = useGT();
   const m = useMessages();
-  const [showOtherModels, setShowOtherModels] = useLocalStorage(
-    "t3code:usage-limits:show-other-models",
-    false,
-    Schema.Boolean,
-  );
+  const [showOtherModels] = useLocalStorage(SHOW_OTHER_MODELS_KEY, false, Schema.Boolean);
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
@@ -913,7 +917,7 @@ export function UsageLimitsPooled({
               pool={pool}
               now={now}
               showOtherModels={showOtherModels}
-              onShowOtherModelsChange={setShowOtherModels}
+              onShowOtherModelsChange={saveShowOtherModels}
               links={externalLinks.filter((link) => link.driver === pool.driver)}
             />
           </Fragment>
