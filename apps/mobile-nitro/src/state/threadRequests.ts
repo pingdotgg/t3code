@@ -208,7 +208,7 @@ export function submitUserInput(ref: ThreadRef, request: ThreadPendingUserInput)
     });
     if (result._tag === "Success" && selection.modelSelection) {
       // The answer may have steered a running turn instead of consuming the pick.
-      reconcileModelPick(ref, selection.modelSelection, result.value.sequence, () => "unused");
+      reconcileModelPick(ref, selection.modelSelection);
     }
     return result;
   });
