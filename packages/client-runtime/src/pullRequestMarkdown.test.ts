@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type { Root, RootContent } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
@@ -14,6 +14,7 @@ import {
 import {
   changeRequestReferenceAutolinker,
   resolveChangeRequestMediaUrl,
+  resolveRelativeArtifactLink,
 } from "./pullRequestReferences.ts";
 
 const definitionParser = unified().use(remarkParse).use(remarkGfm);
@@ -52,6 +53,14 @@ describe("pull request body segmentation", () => {
         media: "unknown",
       },
       { id: "markdown:2", kind: "markdown", text: "After", sourceOffset: 89 },
+    ]);
+    expect(split("https://github.com/owner/repo/assets/45952064/1a1842fb")).toEqual([
+      {
+        id: "attachment:0",
+        kind: "attachment",
+        url: "https://github.com/owner/repo/assets/45952064/1a1842fb",
+        media: "unknown",
+      },
     ]);
   });
 
@@ -254,6 +263,93 @@ describe("pull request body segmentation", () => {
     }
   });
 
+  it("hides media in a comment that opens after prose, and only there", () => {
+    const old = "https://example.org/old.mp4";
+    const live = { id: "attachment:1", kind: "attachment", url: old, media: "video" };
+    for (const hidden of [old, `TODO\n${old}`, `<video src="${old}"></video>`]) {
+      const comment = `Release preview <!--\n${hidden}\n-->`;
+      expect(split(`${comment}\n\nhttps://example.org/new.mp4`)).toEqual([
+        { id: "markdown:0", kind: "markdown", text: comment, sourceOffset: 0 },
+        { ...live, url: "https://example.org/new.mp4" },
+      ]);
+    }
+    // A comment that ends with its list item, without a closer, hides nothing after the item.
+    const item = "- <!--\n  <video controls></video>";
+    expect(split(`${item}\n\n${old}`)).toEqual([
+      { id: "markdown:0", kind: "markdown", text: item, sourceOffset: 0 },
+      live,
+    ]);
+    // A code span, an escape, a closed comment or a heading that ends the paragraph: no comment.
+    for (const [prose, after] of [
+      ["Preview `<!--`", "-->"],
+      [String.raw`Preview \<!--`, "-->"],
+      ["Preview <!-- note -->", "-->"],
+      ["Preview <!--", "# Heading -->"],
+    ] as const) {
+      expect(split(`${prose}\n${old}\n${after}`)).toEqual([
+        { id: "markdown:0", kind: "markdown", text: prose, sourceOffset: 0 },
+        live,
+        { id: "markdown:2", kind: "markdown", text: after, sourceOffset: prose.length + 29 },
+      ]);
+    }
+  });
+
+  it("asks for no parse of a body whose unclosed openers would make it slow", () => {
+    const old = "https://example.org/old.mp4";
+    const run = `Preview ${"<!-- ".repeat(3000)}`;
+    const heading = "# Heading -->";
+    const comment = `Note <!--\n${old}\n-->`;
+    // Only a parse can hide the second video, so lifting it shows that none ran.
+    const body = `${run}\n${old}\n${heading}\n\n${comment}`;
+    expect(split(body)).toEqual([
+      { id: "markdown:0", kind: "markdown", text: run.trimEnd(), sourceOffset: 0 },
+      { id: "attachment:1", kind: "attachment", url: old, media: "video" },
+      {
+        id: "markdown:2",
+        kind: "markdown",
+        text: `${heading}\n\nNote <!--`,
+        sourceOffset: run.length + old.length + 2,
+      },
+      { id: "attachment:3", kind: "attachment", url: old, media: "video" },
+      { id: "markdown:4", kind: "markdown", text: "-->", sourceOffset: body.length - 3 },
+    ]);
+  });
+
+  it("hides media in a comment after many short paragraphs with any line ending", () => {
+    const old = "https://example.org/old.mp4";
+    for (const eol of ["\n", "\r"]) {
+      const paragraphs = Array.from({ length: 400 }, () => "text <!").join(eol + eol);
+      const body = `${paragraphs}${eol}${eol}Prose <!--${eol}${old}${eol}-->`;
+      const media = split(body).filter((segment) => segment.kind === "attachment");
+      expect(media, JSON.stringify(eol)).toEqual([]);
+    }
+    const item = `- a\n  <div>x</div>\n- Example <!--\n${old}\n-->\n`;
+    // The lookup keeps an item's HTML open to the blank line. Ending it with the item would spend
+    // the parse budget on short pieces, or leave the comment in a piece too long to parse.
+    expect(split(`${item.repeat(33)}\n${"x".repeat(15_000)}`)).toHaveLength(1);
+    for (const html of ["<div>x</div>", "<div>"]) {
+      const fence = `~~~text\n\n${"x".repeat(17_000)}\n~~~`;
+      expect(split(`- a\n  ${html}\n- Example <!--\n${old}\n-->\n${fence}`), html).toHaveLength(1);
+    }
+  });
+
+  it("settles a comment without spending the parse budget of a later code span", () => {
+    const old = "https://example.org/old.mp4";
+    const opener = String.raw`Preview \<!--`;
+    // Past the budget's size the body parses in pieces, and the example fills the budget alone.
+    const example = `${"x".repeat(16320)} Example \`\nhttps://example.org/new.mp4\n\``;
+    expect(split(`${opener}\n${old}\n\n${example}`)).toEqual([
+      { id: "markdown:0", kind: "markdown", text: opener, sourceOffset: 0 },
+      { id: "attachment:1", kind: "attachment", url: old, media: "video" },
+      {
+        id: "markdown:2",
+        kind: "markdown",
+        text: example,
+        sourceOffset: opener.length + old.length + 3,
+      },
+    ]);
+  });
+
   it.each([["a whitespace run inside a line", `a${" ".repeat(1_000_000)}b`]])(
     "splits %s in one pass",
     (_case, body) => {
@@ -426,14 +522,76 @@ describe("change request reference autolinks", () => {
   });
 });
 
+it("resolves relative links against the open report and leaves absolute links to the app", () => {
+  const url = "https://github.com/acme/web/pull/7/artifacts/3";
+  expect(resolveRelativeArtifactLink("#results", url)).toBe(`${url}#results`);
+  expect(resolveRelativeArtifactLink("./4", url)).toBe(
+    "https://github.com/acme/web/pull/7/artifacts/4",
+  );
+  expect(resolveRelativeArtifactLink("https://github.com/acme/web/pull/8", url)).toBeNull();
+});
+
 describe("change request media urls", () => {
   // regression: GitCafe's `/api/attachments/<id>` uploads rendered as missing local files
   it.each([
     ["/api/attachments/attach_1", "https://git.cafe/api/attachments/attach_1"],
     ["docs/a.png", "docs/a.png"],
   ])("resolves %s against the forge", (url, expected) => {
-    expect(resolveChangeRequestMediaUrl(url, "https://git.cafe/pingdotgg/t3code/pulls/31251")).toBe(
-      expected,
+    const changeRequest = {
+      provider: "gitcafe",
+      url: "https://git.cafe/pingdotgg/t3code/pulls/31251",
+    };
+    expect(resolveChangeRequestMediaUrl(url, changeRequest)).toBe(expected);
+  });
+
+  // regression: images written relative to a GitHub pull request page rendered as missing local files
+  it("resolves GitHub's page-relative links against the pull request", () => {
+    const changeRequest = { provider: "github", url: "https://github.com/acme/web/pull/7" };
+    expect(resolveChangeRequestMediaUrl("../blob/abc123/shot.png?raw=true", changeRequest)).toBe(
+      "https://github.com/acme/web/blob/abc123/shot.png?raw=true",
     );
+  });
+
+  // regression: GitLab's project-relative `/uploads/<secret>/<name>` resolved against the origin
+  it.each([
+    [
+      "merge_requests/7",
+      `/uploads/${"0".repeat(32)}/shot.png`,
+      `https://gitlab.example.com/group/Sub/app/uploads/${"0".repeat(32)}/shot.png`,
+    ],
+    [
+      "merge_requests/7",
+      "/-/project/42/uploads/x/a.png",
+      "https://gitlab.example.com/-/project/42/uploads/x/a.png",
+    ],
+    [
+      "issues/3",
+      `/uploads/${"0".repeat(32)}/shot.png`,
+      `https://gitlab.example.com/group/Sub/app/uploads/${"0".repeat(32)}/shot.png`,
+    ],
+  ])("resolves GitLab's %s page link %s against the project", (page, url, expected) => {
+    const changeRequest = {
+      provider: "gitlab",
+      url: `https://gitlab.example.com/group/Sub/app/-/${page}`,
+    };
+    expect(resolveChangeRequestMediaUrl(url, changeRequest)).toBe(expected);
+  });
+
+  it("lifts a video GitLab writes as an image, for clients whose image view cannot play it", () => {
+    const upload = (name: string) => `/uploads/${"0".repeat(32)}/${name}`;
+    const project = "https://gitlab.example.com/group/app";
+    const changeRequest = { provider: "gitlab", url: `${project}/-/merge_requests/7` };
+    const body = `![clip](${upload("clip.mp4")})\n\n![shot](${upload("shot.png")})`;
+    expect(
+      splitPullRequestBody(
+        body,
+        () => [],
+        (url) => resolveChangeRequestMediaUrl(url, changeRequest),
+      ),
+    ).toMatchObject([
+      { kind: "attachment", media: "video", label: "clip", url: project + upload("clip.mp4") },
+      { kind: "markdown", text: `![shot](${upload("shot.png")})` },
+    ]);
+    expect(splitPullRequestBody(body, () => [])).toMatchObject([{ kind: "markdown", text: body }]);
   });
 });

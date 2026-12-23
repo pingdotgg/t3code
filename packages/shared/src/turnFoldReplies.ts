@@ -1,4 +1,4 @@
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { looksLikeInterimNarration } from "./orchestrationV2Timeline.ts";
 
 type AssistantMessagePhase = Extract<
@@ -21,6 +21,8 @@ export type TurnFoldReplyEntry =
       readonly delivery?: AssistantMessageDelivery;
     }
   | { readonly kind: "steer" }
+  /** A settled subagent wake run folded into this turn starts here. */
+  | { readonly kind: "wake" }
   | { readonly kind: "question-answer" }
   | { readonly kind: "interactive-pause" }
   | { readonly kind: "reasoning" }
@@ -177,10 +179,17 @@ function replyBefore(
   return null;
 }
 
+/** A reply long enough to be an answer rather than narration between tool calls. */
+export function isSubstantiveReply(reply: { readonly text: string }): boolean {
+  const text = reply.text.trim();
+  return text.length >= 120 && !isShortInterimNarration(text);
+}
+
 /**
  * Replies a collapsed turn keeps visible besides its last one: mid-turn async
  * notifications, the reply before an answered question, the reply a steer
- * responded to, and the answer a short sign-off followed.
+ * responded to, the answer a subagent wake followed, and the answer a short
+ * sign-off followed.
  */
 export function selectRetainedTurnFoldAssistantIds(
   entries: ReadonlyArray<TurnFoldReplyEntry>,
@@ -213,8 +222,11 @@ export function selectRetainedTurnFoldAssistantIds(
         return pause;
       });
       if (reply === null || reply.phase === "commentary") continue;
-      const text = reply.text.trim();
-      if (crossedPause || (text.length >= 120 && !isShortInterimNarration(text))) {
+      if (crossedPause || isSubstantiveReply(reply)) retained.add(reply.id);
+    }
+    if (entry.kind === "wake") {
+      const reply = replyBefore(entries, index, isAsyncAssistantReply);
+      if (reply !== null && reply.phase !== "commentary" && isSubstantiveReply(reply)) {
         retained.add(reply.id);
       }
     }
@@ -228,6 +240,7 @@ export function selectRetainedTurnFoldAssistantIds(
   let housekeepingTools = 0;
   let workItems = 0;
   const reply = replyBefore(entries, terminalIndex, (skipped) => {
+    if (skipped.kind === "wake") return true;
     if (skipped.kind === "assistant") {
       return isAsyncAssistantReply(skipped) || skipped.text.trim().length < MIN_ANSWER_LENGTH;
     }

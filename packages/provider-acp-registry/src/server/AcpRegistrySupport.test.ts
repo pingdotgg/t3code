@@ -2,21 +2,20 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  ProviderDriverKind,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { AcpRegistrySettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -492,6 +491,91 @@ describe("AcpRegistrySupport", () => {
     );
   });
 
+  it.effect("prunes superseded npm installs that no session, terminal or other server uses", () => {
+    let current = makeAgent({ npx: { package: "@example/acp@1.0.0" } });
+    return Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-acp-registry-prune-npm-",
+      });
+      const toolchain = yield* makeFakeNpmToolchain(cacheDir);
+      yield* fileSystem.remove(`${cacheDir}/tools/example-agent`, { recursive: true });
+      const makeCatalog = (isToolsDirShared: Effect.Effect<boolean>) =>
+        AcpRegistrySupport.makeAcpRegistryCatalog({
+          cacheDir,
+          toolsDir: `${cacheDir}/tools`,
+          registryUrl,
+          isToolsDirShared,
+        }).pipe(Effect.provideService(HostProcess.Environment, toolchain.environment));
+      const installedVersions = fileSystem
+        .readDirectory(`${cacheDir}/tools/example-agent`)
+        .pipe(Effect.map((entries) => entries.toSorted()));
+      const resolveVersion = (
+        catalog: AcpRegistrySupport.AcpRegistryCatalog["Service"],
+        version: string,
+        installableVersion = version,
+      ) =>
+        Effect.suspend(() => {
+          current = { ...makeAgent({ npx: { package: `@example/acp@${version}` } }), version };
+          return catalog.refreshIndex({ maxAgeMs: 0 });
+        }).pipe(
+          Effect.andThen(
+            catalog.resolve(settings(), "/workspace", {
+              ...toolchain.environment,
+              FAKE_NPM_MANIFEST: encodeUnknownJson({
+                name: "@example/acp",
+                version: installableVersion,
+                bin: { "example-agent": "dist/cli.js" },
+              }),
+            }),
+          ),
+        );
+
+      const running = yield* makeCatalog(Effect.succeed(false));
+      const session = yield* Scope.make();
+      yield* resolveVersion(running, "1.0.0").pipe(Scope.provide(session));
+      yield* resolveVersion(running, "2.0.0").pipe(Effect.scoped);
+      expect(yield* installedVersions).toEqual(["1.0.0", "2.0.0"]);
+
+      yield* Scope.close(session, Exit.void);
+      yield* resolveVersion(running, "3.0.0").pipe(Effect.scoped);
+      expect(yield* installedVersions).toEqual(["3.0.0"]);
+
+      yield* AcpRegistrySupport.acpRegistryManagedBinaryDirectories({
+        cacheDir,
+        toolsDir: `${cacheDir}/tools`,
+        platform: "linux",
+        architecture: "x64",
+      });
+      yield* resolveVersion(running, "4.0.0").pipe(Effect.scoped);
+      expect(yield* installedVersions).toEqual(["3.0.0", "4.0.0"]);
+
+      const other = yield* makeCatalog(Effect.succeed(true));
+      yield* resolveVersion(other, "5.0.0").pipe(Effect.scoped);
+      expect(yield* installedVersions).toEqual(["3.0.0", "4.0.0", "5.0.0"]);
+
+      // The other server installs 6.0.0 and exits after this start read the 5.0.0 receipt.
+      let otherServerRunning = true;
+      const starting = yield* makeCatalog(
+        Effect.suspend(() => {
+          if (!otherServerRunning) return Effect.succeed(false);
+          otherServerRunning = false;
+          return resolveVersion(other, "6.0.0").pipe(Effect.scoped, Effect.orDie, Effect.as(false));
+        }),
+      );
+      // A reinstall would fail, so this resolves only if the 6.0.0 install survived the prune.
+      yield* resolveVersion(starting, "6.0.0", "0.0.0").pipe(Effect.scoped);
+      expect(yield* installedVersions).toEqual(["3.0.0", "6.0.0"]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerResolver((request) =>
+          Effect.succeed(HttpClientResponse.fromWeb(request, new Response(makeRegistry(current)))),
+        ),
+      ),
+    );
+  });
+
   it.effect("launches the managed uv command over a PATH command named after the agent", () => {
     const agent = makeAgent({
       uvx: { package: "fast-agent-acp==0.10.1", args: ["--acp"] },
@@ -899,7 +983,6 @@ describe("AcpRegistrySupport", () => {
       name: "Codex Darwin",
     } satisfies AcpRegistrySupport.AcpRegistryAgent;
 
-    const lookups: string[] = [];
     return Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
@@ -910,14 +993,11 @@ describe("AcpRegistrySupport", () => {
         toolsDir: `${cacheDir}/tools`,
         registryUrl,
       }).pipe(
-        Effect.provideService(SpawnExecutableResolution, async (command) => {
-          lookups.push(command);
-          return "/bin/npm";
-        }),
+        // npm is not on PATH; its agents must still be listed.
+        Effect.provideService(SpawnExecutableResolution, async () => undefined),
       );
       const result = yield* resolver.search({ query: "codex" });
 
-      expect(lookups).toEqual(["npm"]);
       expect(result.agents.map((agent) => agent.id)).toEqual(["codex-acp", "other-agent"]);
       expect(result.agents[0]).toMatchObject({
         authors: ["OpenAI", "Zed Industries"],

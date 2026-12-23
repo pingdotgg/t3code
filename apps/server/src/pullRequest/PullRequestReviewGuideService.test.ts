@@ -9,14 +9,11 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Tracer from "effect/Tracer";
-import {
-  ProjectId,
-  SourceControlProviderKind,
-  TextGenerationError,
-  type PullRequestActivity,
-  type PullRequestRef,
-  type RepositoryIdentity,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import type { PullRequestActivity, PullRequestRef } from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import type {
   ProviderChangeRequestDetail,
@@ -183,6 +180,8 @@ const makeService = (input: {
   readonly upperSha: string;
   readonly generate: TextGeneration.TextGeneration["Service"]["generateReviewGuide"];
   readonly stored: Deferred.Deferred<void>;
+  readonly activity?: PullRequestActivity;
+  readonly detail?: Partial<ProviderChangeRequestDetail>;
   readonly identity?: RepositoryIdentity;
   readonly locator?: RepositoryIdentity["locator"];
   readonly worktreesDirectory?: string;
@@ -207,8 +206,9 @@ const makeService = (input: {
       ],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-          getChangeRequest: () => Effect.succeed(changeRequestDetail(input.headSha)),
-          getChangeRequestActivity: () => Effect.succeed(activity),
+          getChangeRequest: () =>
+            Effect.succeed({ ...changeRequestDetail(input.headSha), ...input.detail }),
+          getChangeRequestActivity: () => Effect.succeed(input.activity ?? activity),
           getChangeRequestStack: () => Effect.succeed(stack(input)),
         }),
       ],
@@ -500,5 +500,102 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
       assert.notStrictEqual(result.run?._tag, "Failed", JSON.stringify(result.run));
       assert.strictEqual(result.guide?.headSha, repositories.headSha);
     }),
+  );
+
+  it.effect("includes settled overview threads after inline threads in settled review", () =>
+    Effect.gen(function* () {
+      const repositories = yield* makeRepositories;
+      const settledReview = yield* Deferred.make<string>();
+      const stored = yield* Deferred.make<void>();
+      const makeComment = (id: string, login: string | null, body: string) => ({
+        id,
+        author: login === null ? null : { login, name: null, avatarUrl: null },
+        body,
+        createdAt: "2026-07-01T00:00:00Z",
+        url: null,
+      });
+      const service = yield* makeService({
+        ...repositories,
+        stored,
+        activity: {
+          ...activity,
+          reviewThreads: [
+            {
+              id: "inline-resolved",
+              path: "src/a.ts",
+              line: 3,
+              side: "right",
+              isResolved: true,
+              isOutdated: false,
+              comments: [makeComment("c1", "alice", "Keep inline check.")],
+            },
+          ],
+          overviewThreads: [
+            {
+              id: "overview-resolved",
+              path: null,
+              line: null,
+              side: "right",
+              isResolved: true,
+              isOutdated: false,
+              comments: [makeComment("c2", "bob", "Drop the legacy fallback.")],
+            },
+            {
+              id: "overview-unresolved",
+              path: null,
+              line: null,
+              side: "right",
+              isResolved: false,
+              isOutdated: false,
+              comments: [makeComment("c3", "carol", "Still open.")],
+            },
+            {
+              id: "overview-outdated",
+              path: null,
+              line: null,
+              side: "right",
+              isResolved: false,
+              isOutdated: true,
+              comments: [makeComment("c4", "dave", "Old approach replaced.")],
+            },
+          ],
+        },
+        generate: (input) =>
+          Deferred.succeed(settledReview, input.settledReview).pipe(Effect.as({ stops: [] })),
+      });
+      yield* service.generate(reference);
+      assert.strictEqual(
+        yield* Deferred.await(settledReview),
+        [
+          "- src/a.ts (resolved, alice): Keep inline check.",
+          "- overview (resolved, bob): Drop the legacy fallback.",
+          "- overview (outdated, dave): Old approach replaced.",
+        ].join("\n"),
+      );
+      yield* Deferred.await(stored);
+    }),
+  );
+
+  it.effect.each(["feature", "upper"] as const)(
+    "measures a pull request landed by merging %s from before the merge",
+    (branch) =>
+      Effect.gen(function* () {
+        const repositories = yield* makeRepositories;
+        const { remote } = repositories;
+        yield* git(remote, ["checkout", "--quiet", "stack-base"]);
+        yield* git(remote, ["merge", "--quiet", "--no-ff", "-m", "Land it", branch]);
+        const stored = yield* Deferred.make<void>();
+        const service = yield* makeService({
+          ...repositories,
+          stored,
+          detail: { state: "merged", mergedAt: "2026-07-03T00:00:00Z" },
+          generate: () => Effect.succeed({ stops: [] }),
+        });
+        const runs = yield* watchRuns;
+        yield* runs.generate(service, reference);
+        const result = yield* runs.settled(service, reference);
+        assert.notStrictEqual(result.run?._tag, "Failed", JSON.stringify(result.run));
+        assert.deepStrictEqual(result.guide?.stops[0]?.files, [{ path: "feature.txt" }]);
+      }),
   );
 });

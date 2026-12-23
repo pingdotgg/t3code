@@ -1,4 +1,4 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
@@ -13,6 +13,7 @@ it("parses Retry-After seconds and HTTP dates", () => {
     SourceControlRateLimit.retryAtFromHeader("Thu, 01 Jan 1970 00:02:01 GMT", 1_000),
     121_000,
   );
+  assert.isUndefined(SourceControlRateLimit.retryAtFromHeader("0", 1_000));
   assert.isUndefined(SourceControlRateLimit.retryAtFromHeader("later", 1_000));
 });
 

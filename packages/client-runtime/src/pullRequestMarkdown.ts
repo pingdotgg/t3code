@@ -1,8 +1,8 @@
 import { markdownFlowLineLookup } from "@t3tools/shared/markdownChunks";
 import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
 import * as Effect from "effect/Effect";
-import { Atom } from "effect/reactivity";
-import { GITHUB_EMOJI_ALIASES } from "./githubEmojiAliases.ts";
+import * as Atom from "effect/reactivity/Atom";
+import githubShortcodes from "emojibase-data/en/shortcodes/github.json" with { type: "json" };
 import { sourceControlClients } from "./sourceControlClients.ts";
 
 /** `id` is positional on purpose: the same attachment can be embedded twice in one body. */
@@ -194,6 +194,41 @@ function mayStartInCodeSpan(lines: ReadonlyArray<string>, first: number, index: 
   return false;
 }
 
+/**
+ * The parser reads on from each `<!` and `<?` to its closer, or to the end of its paragraph when
+ * nothing closes it, so a run of unclosed ones costs the square of its length. This is how many
+ * characters of that reading a body may need for a parse to settle a comment in it.
+ */
+const DECLARATION_SCAN_BUDGET = 32 * 1024;
+const DECLARATION_OPENER_PATTERN = /<(?:!--|!\[CDATA\[|[!?])/gu;
+const DECLARATION_CLOSERS: Record<string, string> = {
+  "<!--": "-->",
+  "<![CDATA[": "]]>",
+  "<?": "?>",
+  "<!": ">",
+};
+const BLANK_LINE_BREAK_PATTERN = /\n[ \t]*\r?\n/gu;
+
+/** Counts past a block that ends a paragraph early, which only overstates the reading. */
+function declarationScanFits(source: string): boolean {
+  // A bare `\r` ends a line like `\n`; swapping one for the other keeps every offset.
+  const body = source.replace(/\r(?!\n)/gu, "\n");
+  let budget = DECLARATION_SCAN_BUDGET;
+  let paragraphEnd = 0;
+  for (const opener of body.matchAll(DECLARATION_OPENER_PATTERN)) {
+    if (opener.index >= paragraphEnd) {
+      BLANK_LINE_BREAK_PATTERN.lastIndex = opener.index;
+      paragraphEnd = BLANK_LINE_BREAK_PATTERN.exec(body)?.index ?? body.length;
+    }
+    // `<!-->` closes itself, so the closer is searched from just after `<!`.
+    const rest = body.slice(opener.index + 2, paragraphEnd);
+    const close = rest.indexOf(DECLARATION_CLOSERS[opener[0]]!);
+    budget -= close < 0 ? rest.length : close;
+    if (budget < 0) return false;
+  }
+  return true;
+}
+
 function standaloneMarkdownLink(trimmed: string): { label: string; url: string } | null {
   if (!trimmed.startsWith("[")) return null;
   // A label may nest balanced brackets; an escaped `\]` or one inside a code span never closes it.
@@ -221,11 +256,14 @@ function standaloneMarkdownLink(trimmed: string): { label: string; url: string }
 
 function attachmentFromLine(
   line: string,
+  resolveUrl: ((url: string) => string) | undefined,
 ): Omit<Extract<PullRequestBodySegment, { kind: "attachment" }>, "id" | "kind"> | null {
   const trimmed = line.trim();
-  const link = standaloneMarkdownLink(trimmed);
-  const url = link?.url ?? BARE_URL_PATTERN.exec(trimmed)?.[1];
-  if (url === undefined) return null;
+  const isImage = resolveUrl !== undefined && trimmed.startsWith("![");
+  const link = standaloneMarkdownLink(isImage ? trimmed.slice(1) : trimmed);
+  const source = link?.url ?? BARE_URL_PATTERN.exec(trimmed)?.[1];
+  if (source === undefined) return null;
+  const url = resolveUrl?.(source) ?? source;
   // Only the path names the file: `report?file=demo.mp4` is a page, not a video.
   const path = webUrl(url)?.pathname;
   if (path === undefined) return null;
@@ -234,7 +272,7 @@ function attachmentFromLine(
     : IMAGE_EXTENSION_PATTERN.test(path)
       ? "image"
       : sourceControlClients.mediaUrl(url)?.kind;
-  if (media === undefined) return null;
+  if (media === undefined || (isImage && media !== "video")) return null;
   const label = link?.label.trim();
   return label ? { url, media, label } : { url, media };
 }
@@ -271,7 +309,11 @@ type TableRows = ReadonlyArray<ReadonlyArray<PullRequestBodyTableCell>>;
  * Cells of a table made only of rows and cells, or null when anything else is in it: a caption,
  * text between cells, a nested table. Cell contents are split on their own, so tables never nest.
  */
-function tableRows(html: string, htmlOffset: number): TableRows | null {
+function tableRows(
+  html: string,
+  htmlOffset: number,
+  resolveUrl: ((url: string) => string) | undefined,
+): TableRows | null {
   const rows: PullRequestBodyTableCell[][] = [];
   let row: PullRequestBodyTableCell[] | null = null;
   let cell: { tag: string; contentStart: number } | null = null;
@@ -289,7 +331,7 @@ function tableRows(html: string, htmlOffset: number): TableRows | null {
         return null;
       row!.push({
         header: tag === "th",
-        segments: splitBodyAt(content, htmlOffset + cell.contentStart),
+        segments: splitBodyAt(content, htmlOffset + cell.contentStart, resolveUrl),
       });
       cell = null;
     } else {
@@ -324,6 +366,7 @@ function mediaTableAt(
   lines: ReadonlyArray<string>,
   start: number,
   startOffset: number,
+  resolveUrl: ((url: string) => string) | undefined,
 ): { end: number; rows: TableRows | null } {
   const lastCandidate = Math.min(start + TABLE_MAX_LINES, lines.length) - 1;
   let depth = 0;
@@ -337,7 +380,7 @@ function mediaTableAt(
   }
   if (depth !== 0 || !TABLE_END_PATTERN.test(lines[end]!)) return { end, rows: null };
   // Lifting attachment links out of a table's cells would tear the table apart.
-  const rows = tableRows(lines.slice(start, end + 1).join("\n"), startOffset);
+  const rows = tableRows(lines.slice(start, end + 1).join("\n"), startOffset, resolveUrl);
   const hasMedia = rows?.some((cells) =>
     cells.some((cell) => cell.segments.some((segment) => segment.kind === "attachment")),
   );
@@ -394,11 +437,16 @@ function segmentsWithReferences(segments: ReadonlyArray<PullRequestBodySegment>)
   return count;
 }
 
+/**
+ * `resolveUrl` resolves the forge's root-relative links. With it, a video written as an image, as
+ * GitLab writes its uploads, is lifted too: a native image view cannot play one.
+ */
 export function splitPullRequestBody(
   body: string,
   findDefinitions: FindReferenceDefinitions,
+  resolveUrl?: (url: string) => string,
 ): ReadonlyArray<PullRequestBodySegment> {
-  const segments = splitBodyAt(body, 0);
+  const segments = splitBodyAt(body, 0, resolveUrl);
   // One markdown segment is the whole body, which resolves its own references.
   const whole = segments.length === 1 && segments[0]!.kind === "markdown";
   if (whole || !body.includes("]:")) return segments;
@@ -421,7 +469,11 @@ export function splitPullRequestBody(
 }
 
 /** `baseOffset` is where `body` starts in the whole body, so a table cell's edits write back. */
-function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullRequestBodySegment> {
+function splitBodyAt(
+  body: string,
+  baseOffset: number,
+  resolveUrl: ((url: string) => string) | undefined,
+): ReadonlyArray<PullRequestBodySegment> {
   const segments: PullRequestBodySegment[] = [];
   const markdown: string[] = [];
   let markdownStart = 0;
@@ -433,6 +485,10 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
   } | null = null;
   let openComment = false;
   let openPre = false;
+  // Whether the paragraph so far ends in a `<!--` that nothing closed yet: a comment only if the
+  // parse says so, as a code span, an escape or a block that ends the paragraph can undo it.
+  let commentOpener = false;
+  let commentParseBounded: boolean | undefined;
 
   // Blank lines around a run are dropped, but never leading spaces: four of them open an
   // indented code block, so trimming a run would silently turn code into prose.
@@ -453,11 +509,18 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
 
   const lines = body.replace(/\r(?!\n)/gu, "\n").split("\n");
   let flowLine: ReturnType<typeof markdownFlowLineLookup> | undefined;
+  // A lookup of its own, so settling a comment never spends the parse budget of the checks above.
+  let commentLine: ReturnType<typeof markdownFlowLineLookup> | undefined;
   let tableScannedThrough = -1;
   let lineStart = baseOffset;
   for (let index = 0; index < lines.length; lineStart += lines[index]!.length + 1, index += 1) {
     const line = lines[index]!;
     if (markdown.length === 0) markdownStart = lineStart;
+    const afterCommentOpener = commentOpener;
+    const opener = line.lastIndexOf("<!--");
+    // `<!-->` closes itself, so the closer is searched from just after `<!`.
+    if (opener >= 0) commentOpener = !line.includes("-->", opener + 2);
+    else if (commentOpener) commentOpener = !line.includes("-->") && !BLANK_LINE_PATTERN.test(line);
     if (openPre) {
       openPre = !HTML_PRE_END_PATTERN.test(line);
       markdown.push(line);
@@ -499,7 +562,7 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
       if (canBeProse || canBeIndentedCode || canBeNested) {
         const kind = (flowLine ??= markdownFlowLineLookup(body))(index + 1);
         if (
-          (canBeProse && (kind === "paragraph" || kind === "inline-code")) ||
+          (canBeProse && (kind === "paragraph" || kind === "inline-code" || kind === "comment")) ||
           (canBeIndentedCode && kind === "indented-code") ||
           kind === "code-end"
         ) {
@@ -559,7 +622,7 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
     }
 
     if (index > tableScannedThrough && TABLE_START_PATTERN.test(line)) {
-      const table = mediaTableAt(lines, index, lineStart);
+      const table = mediaTableAt(lines, index, lineStart, resolveUrl);
       tableScannedThrough = table.end;
       if (table.rows !== null) {
         flushMarkdown();
@@ -569,7 +632,7 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
       }
     }
 
-    const bareAttachment = attachmentFromLine(line);
+    const bareAttachment = attachmentFromLine(line, resolveUrl);
     const isVideoTag = STANDALONE_VIDEO_TAG_PATTERN.test(line);
     // Media inside a code span that opened on an earlier line is part of the example. The parse
     // settles it; past its budget the line is lifted as before.
@@ -577,6 +640,16 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
       (bareAttachment !== null || isVideoTag) &&
       mayStartInCodeSpan(lines, index - markdown.length, index) &&
       (flowLine ??= markdownFlowLineLookup(body))(index + 1) === "inline-code"
+    ) {
+      markdown.push(line);
+      continue;
+    }
+    // Media in a comment that opened after prose on an earlier line is hidden with it.
+    if (
+      (bareAttachment !== null || isVideoTag) &&
+      afterCommentOpener &&
+      (commentParseBounded ??= declarationScanFits(body)) &&
+      (commentLine ??= markdownFlowLineLookup(body))(index + 1) === "comment"
     ) {
       markdown.push(line);
       continue;
@@ -621,18 +694,21 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
 }
 let githubEmojiByAlias: ReadonlyMap<string, string> | undefined;
 const githubEmojiAlias = /:([a-z\d_+-]+)(?=:)/gu;
+// emojibase leaves U+FE0F off a single symbol that shows as text without it.
+const textSymbol = /^\P{Emoji_Presentation}$/u;
 
 /** GitHub's `:alias:` emoji in `text`; a colon closes one alias only, so `:tada:tada:` has one. */
 export function githubEmojiAliases(
   text: string,
 ): ReadonlyArray<{ readonly index: number; readonly text: string; readonly emoji: string }> {
   githubEmojiByAlias ??= new Map(
-    GITHUB_EMOJI_ALIASES.trim()
-      .split("\n")
-      .map((line) => {
-        const space = line.indexOf(" ");
-        return [line.slice(0, space), line.slice(space + 1)] as const;
-      }),
+    Object.entries(githubShortcodes).flatMap(([hexcode, aliases]) => {
+      const symbol = String.fromCodePoint(
+        ...hexcode.split("-").map((hex) => Number.parseInt(hex, 16)),
+      );
+      const emoji = textSymbol.test(symbol) ? `${symbol}\uFE0F` : symbol;
+      return [aliases].flat().map((alias) => [alias, emoji] as const);
+    }),
   );
   const found: { index: number; text: string; emoji: string }[] = [];
   let end = 0;
