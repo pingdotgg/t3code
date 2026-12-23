@@ -5,8 +5,10 @@ import {
 } from "@t3tools/contracts";
 import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
 import { oauthCallbackUrl } from "@t3tools/shared/oauthCallback";
+import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Queue from "effect/Queue";
@@ -133,7 +135,6 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
     client: CodexClient.CodexAppServerClient["Service"],
     context: ProviderAuthFlow.ProviderAuthFlowContext,
   ) {
-    yield* context.credentialsChanged;
     yield* context.verifying;
     const read = yield* client
       .request("account/read", { refreshToken: false })
@@ -181,12 +182,28 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
     if (started.type !== "chatgpt" && started.type !== "chatgptDeviceCode")
       return yield* failure("start", "Codex returned an unexpected sign-in response.");
     const { loginId } = started;
+    const awaitCompletion = Effect.gen(function* () {
+      while (true) {
+        const notification = yield* Queue.take(completions);
+        if (notification.loginId == null || notification.loginId === loginId) return notification;
+      }
+    });
     let pending = true;
     yield* Effect.addFinalizer(() =>
       pending
-        ? client
-            .request("account/login/cancel", { loginId })
-            .pipe(Effect.timeout("5 seconds"), Effect.ignore)
+        ? client.request("account/login/cancel", { loginId }).pipe(
+            // Codex also answers "canceled" between saving the account and reporting it, so only
+            // its report shows that nothing was saved.
+            Effect.flatMap(({ status }) =>
+              status === "canceled"
+                ? Effect.map(awaitCompletion, ({ success }) => success)
+                : Effect.succeed(true),
+            ),
+            Effect.timeout("5 seconds"),
+            Effect.orElseSucceed(() => true),
+            Effect.flatMap((saved) => (saved ? context.credentialsChanged : Effect.void)),
+            Effect.ignore,
+          )
         : Effect.void,
     );
 
@@ -213,13 +230,10 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
       yield* context.setInteraction({ type: "deviceCode", id: "deviceCode", url, userCode });
     }
 
-    const awaitCompletion = Effect.gen(function* () {
-      while (true) {
-        const notification = yield* Queue.take(completions);
-        if (notification.loginId == null || notification.loginId === loginId) return notification;
-      }
-    });
-    const completed = yield* Effect.raceFirst(awaitCompletion, stopped(client));
+    // `pending` stays set until the release is done, so a cancel in between still releases.
+    const completed = yield* Effect.raceFirst(awaitCompletion, stopped(client)).pipe(
+      Effect.tap(({ success }) => (success ? context.credentialsChanged : Effect.void)),
+    );
     pending = false;
     if (!completed.success) return yield* loginFailure(completed.error, completed.error);
     yield* confirm(client, context);
@@ -246,9 +260,15 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
     );
     const apiKey = yield* Effect.raceFirst(Deferred.await(submitted), stopped(client));
     // The key is in the request payload, so no Codex error or cause is kept on this failure.
-    yield* client
-      .request("account/login/start", { type: "apiKey", apiKey })
-      .pipe(Effect.mapError(() => failure("start", "Codex did not accept the API key.")));
+    yield* client.request("account/login/start", { type: "apiKey", apiKey }).pipe(
+      // Codex may have saved the key unless it refuses it, even if the request is cancelled.
+      Effect.onExit((exit) =>
+        Exit.isFailure(exit) && isRequestError(Cause.squash(exit.cause))
+          ? Effect.void
+          : context.credentialsChanged,
+      ),
+      Effect.mapError(() => failure("start", "Codex did not accept the API key.")),
+    );
     yield* confirm(client, context);
   });
 

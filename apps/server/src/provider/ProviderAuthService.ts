@@ -22,6 +22,7 @@ import type {
   ProviderAuthController,
   SessionReleaseTiming,
 } from "@t3tools/provider-core/server/auth";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 
 export type { ProviderAuthController } from "@t3tools/provider-core/server/auth";
 
@@ -78,13 +79,19 @@ export class ProviderAuthService extends Context.Service<
   }
 >()("t3/provider/ProviderAuthService") {}
 
-const makeProviderAuthService = Effect.gen(function* () {
+export const makeWithRelease = Effect.fn("ProviderAuthService.makeWithRelease")(function* (
+  release: ProviderSessionManager.ProviderSessionManagerV2Shape["release"],
+  releaseAfterTurn: ProviderSessionManager.ProviderSessionManagerV2Shape["releaseAfterTurn"],
+) {
   const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
-  const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const credentialChanges = yield* Semaphore.make(1);
+  const lastAttempts = new Map<
+    ProviderInstanceId,
+    { readonly flowId: string | null; readonly signedOutBefore: boolean }
+  >();
 
-  const getController = Effect.fn("ProviderAuthService.getController")(function* (
+  const getAuthInstance = Effect.fn("ProviderAuthService.getAuthInstance")(function* (
     instanceId: ProviderInstanceId,
     operation: string,
   ) {
@@ -98,8 +105,37 @@ const makeProviderAuthService = Effect.gen(function* () {
           : "This provider instance is no longer available.",
       });
     }
-    return instance.auth;
+    return { auth: instance.auth, snapshot: instance.snapshot };
   });
+
+  const getController = (instanceId: ProviderInstanceId, operation: string) =>
+    getAuthInstance(instanceId, operation).pipe(Effect.map(({ auth }) => auth));
+
+  // A provider that was signed out when the attempt began and is signed in now got its login some
+  // other way, so the attempt's failure is outdated. A failed account change still applies.
+  const dropOutdatedFailure = (
+    state: ProviderAuthState,
+    snapshot: ProviderInstance["snapshot"],
+  ): Stream.Stream<ProviderAuthState> => {
+    if (
+      (state.phase !== "failed" && state.phase !== "cancelled") ||
+      !lastAttempts.get(state.instanceId)?.signedOutBefore
+    )
+      return Stream.succeed(state);
+    // The yield lets the change subscription start before the read, so no check is missed.
+    return Stream.merge(
+      snapshot.streamChanges,
+      Stream.fromEffect(Effect.yieldNow.pipe(Effect.andThen(snapshot.getSnapshot))),
+    ).pipe(
+      Stream.map((provider): ProviderAuthState =>
+        provider.auth.status === "authenticated"
+          ? { ...state, phase: "idle", flowId: null, message: null }
+          : state,
+      ),
+      Stream.changesWith((previous, next) => previous.phase === next.phase),
+      Stream.takeUntil((next) => next.phase === "idle"),
+    );
+  };
 
   // Invalidate credentials using session bindings; model selection may already point to another provider.
   // A sign-in lets running turns finish first; a sign-out removes the credentials they run on.
@@ -152,16 +188,14 @@ const makeProviderAuthService = Effect.gen(function* () {
                     )
                       return;
                   }
-                  const release = {
+                  const target = {
                     providerSessionId: session.id,
                     reason: "manual_shutdown" as const,
                     detail: "Provider sign-in changed.",
                   };
-                  yield* (
-                    when === "afterTurn"
-                      ? providerSessions.releaseAfterTurn(release)
-                      : providerSessions.release(release)
-                  ).pipe(Effect.tap(() => Effect.sync(() => released.add(session.id))));
+                  yield* (when === "afterTurn" ? releaseAfterTurn(target) : release(target)).pipe(
+                    Effect.tap(() => Effect.sync(() => released.add(session.id))),
+                  );
                 }),
               { discard: true },
             ),
@@ -236,6 +270,7 @@ const makeProviderAuthService = Effect.gen(function* () {
               operation: "import",
               detail: "This provider does not support ChatGPT profile transfer.",
             });
+          lastAttempts.delete(input.instanceId);
           return yield* auth.importProfile(
             input.profile,
             stopSessions(input.instanceId, auth.credentialBinding, "afterTurn"),
@@ -246,15 +281,24 @@ const makeProviderAuthService = Effect.gen(function* () {
     start: Effect.fn("ProviderAuthService.start")(function* (input, ownerSessionId) {
       return yield* credentialChanges.withPermit(
         Effect.gen(function* () {
-          const auth = yield* getController(input.instanceId, "start");
+          const { auth, snapshot } = yield* getAuthInstance(input.instanceId, "start");
           yield* checkSharedBinding(input.instanceId, "start", auth);
-          return yield* auth.start(
+          const before = yield* snapshot.getSnapshot;
+          const state = yield* auth.start(
             ownerSessionId,
             stopSessions(input.instanceId, auth.credentialBinding, "afterTurn"),
             input.methodId,
             input.returnUrl,
             input.callbackMode,
           );
+          // Starting again while a sign-in runs rejoins the same flow.
+          if (lastAttempts.get(input.instanceId)?.flowId !== state.flowId)
+            lastAttempts.set(input.instanceId, {
+              flowId: state.flowId,
+              // Unknown is no proof: until the first check, the account may well be signed in.
+              signedOutBefore: before.auth.status === "unauthenticated",
+            });
+          return state;
         }),
       );
     }),
@@ -297,6 +341,7 @@ const makeProviderAuthService = Effect.gen(function* () {
         Effect.gen(function* () {
           const auth = yield* getController(input.instanceId, "logout");
           yield* checkSharedBinding(input.instanceId, "logout", auth);
+          lastAttempts.delete(input.instanceId);
           return yield* auth.logout(stopSessions(input.instanceId, auth.credentialBinding));
         }),
       );
@@ -314,15 +359,19 @@ const makeProviderAuthService = Effect.gen(function* () {
     subscribe: Function.flow(
       Effect.fn("ProviderAuthService.subscribe")(function* (input, ownerSessionId) {
         const changes = yield* registry.subscribeChanges;
-        const initial = yield* getController(input.instanceId, "subscribe");
+        const initial = yield* getAuthInstance(input.instanceId, "subscribe");
         return Stream.concat(
           Stream.succeed(initial),
           Stream.fromSubscription(changes).pipe(
-            Stream.mapEffect(() => getController(input.instanceId, "subscribe")),
+            Stream.mapEffect(() => getAuthInstance(input.instanceId, "subscribe")),
           ),
         ).pipe(
-          Stream.changesWith((previous, next) => previous === next),
-          Stream.switchMap((auth) => auth.subscribe(ownerSessionId)),
+          Stream.changesWith((previous, next) => previous.auth === next.auth),
+          Stream.switchMap(({ auth, snapshot }) =>
+            auth
+              .subscribe(ownerSessionId)
+              .pipe(Stream.switchMap((state) => dropOutdatedFailure(state, snapshot))),
+          ),
         );
       }),
       Stream.unwrap,
@@ -345,6 +394,7 @@ const makeProviderAuthService = Effect.gen(function* () {
             const auth = yield* getController(input.instanceId, "logout");
             if (!auth.isLogoutPrompt?.(input.text, input.hasAttachments)) return false;
             yield* checkSharedBinding(input.instanceId, "logout", auth);
+            lastAttempts.delete(input.instanceId);
             yield* auth.logout(stopSessions(input.instanceId, auth.credentialBinding));
             return true;
           }),
@@ -352,6 +402,11 @@ const makeProviderAuthService = Effect.gen(function* () {
       },
     ),
   });
+});
+
+const makeProviderAuthService = Effect.gen(function* () {
+  const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+  return yield* makeWithRelease(providerSessions.release, providerSessions.releaseAfterTurn);
 });
 
 export const layer = Layer.effect(

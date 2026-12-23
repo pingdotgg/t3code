@@ -1,6 +1,5 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
@@ -33,9 +32,6 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
 // GitLab allows ~1M-character descriptions; glab's JSON escaping (`\u003c`) can grow one sixfold.
 const MERGE_REQUEST_LIST_MAX_BYTES = 8_000_000;
-const decodeJsonArray = Schema.decodeUnknownExit(
-  Schema.fromJsonString(Schema.Array(Schema.Unknown)),
-);
 
 const gitLabCliExecutionErrorContext = {
   operation: Schema.Literal("execute"),
@@ -340,6 +336,7 @@ export class GitLabCli extends Context.Service<
       readonly cwd: string;
       readonly repository: string;
       readonly visibility: SourceControlRepositoryVisibility;
+      readonly expectedHost?: string;
     }) => Effect.Effect<GitLabRepositoryCloneUrls, GitLabCliError>;
 
     readonly createMergeRequest: (input: {
@@ -482,15 +479,17 @@ function parseRepositoryLookup(repository: string): {
   }
 }
 
-// glab prints a missing project or merge request as a bare 404, and an expired
-// OAuth login as an `invalid_grant` refresh failure without suggesting `glab auth login`.
+// glab prints a missing resource as `404 ... Not Found (HTTP 404)`, or just `HTTP 404` when the
+// response has no message, and an expired OAuth login as an `invalid_grant` refresh failure
+// without suggesting `glab auth login`.
+// A bare "404" is not enough: connection errors echo the request URL, which can contain those digits.
 const classifyGlabFailure = (stderr: string): VcsProcessExitFailureKind | null => {
   const normalized = stderr.toLowerCase();
   if (normalized.includes("glab auth login") || normalized.includes("invalid_grant")) {
     return "authentication";
   }
 
-  if (normalized.includes("not found") || normalized.includes("404")) {
+  if (normalized.includes("not found") || normalized.includes("http 404")) {
     return "not-found";
   }
 
@@ -697,17 +696,10 @@ export const make = Effect.gen(function* () {
         }
         // Only a fork head can match a fork's merge request, so other lookups skip the API calls.
         const records = sourceProjectPaths
-          ? yield* resolveSourceProjectPaths(input.cwd, decoded.success, sourceProjectPaths)
-          : decoded.success;
+          ? yield* resolveSourceProjectPaths(input.cwd, decoded.success.records, sourceProjectPaths)
+          : decoded.success.records;
         items.push(...records.map(toSummaryWithOptionalUpdatedAt));
-        // Count raw entries: the decoder drops invalid ones, which would end paging early.
-        const entries = decodeJsonArray(raw);
-        if (
-          page * pageSize >= limit ||
-          (Exit.isSuccess(entries) && entries.value.length < pageSize)
-        ) {
-          break;
-        }
+        if (page * pageSize >= limit || decoded.success.rawCount < pageSize) break;
         page += 1;
       }
       return items.slice(0, limit);
@@ -786,10 +778,20 @@ export const make = Effect.gen(function* () {
     }),
     createRepository: Effect.fn("GitLabCli.createRepository")(function (input) {
       const { namespacePath, projectPath } = parseRepositoryPath(input.repository);
+      // glab rejects ports and IPv6 in --hostname but accepts them in GITLAB_HOST.
+      const useEnvironment = input.expectedHost?.includes(":");
+      const api =
+        input.expectedHost && !useEnvironment ? ["api", "--hostname", input.expectedHost] : ["api"];
+      // Pinning the default must not relax the checkout's environment-token precautions.
+      const target = {
+        cwd: input.cwd,
+        host: useEnvironment ? input.expectedHost : undefined,
+        callerNamedHost: input.expectedHost === defaultGitLabHost ? undefined : input.expectedHost,
+      };
       const namespaceId: Effect.Effect<number | null, GitLabCliError> = namespacePath
         ? execute({
-            cwd: input.cwd,
-            args: ["api", `namespaces/${encodeURIComponent(namespacePath)}`],
+            ...target,
+            args: [...api, `namespaces/${encodeURIComponent(namespacePath)}`],
           }).pipe(
             Effect.map((result) => result.stdout.trim()),
             Effect.flatMap((raw) =>
@@ -813,9 +815,9 @@ export const make = Effect.gen(function* () {
       return namespaceId.pipe(
         Effect.flatMap((resolvedNamespaceId) =>
           execute({
-            cwd: input.cwd,
+            ...target,
             args: [
-              "api",
+              ...api,
               "--method",
               "POST",
               "projects",

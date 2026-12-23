@@ -90,6 +90,32 @@ describe("stripUnservedToolOutputImageBytes", () => {
     ]);
   });
 
+  it("keeps the image an MCP app receives in its tool result", () => {
+    const panelImage = { type: "image", mimeType: "image/png", data: PNG_BASE64 };
+    const item = toolItem(
+      {
+        t3McpApp: {
+          attachmentId: "mcp-app-html",
+          server: "grafana",
+          tool: "get_panel_image",
+          resourceUri: "ui://mcp-grafana/panel-viewer.html",
+        },
+        result: {
+          content: [panelImage, { type: "text", text: "http://localhost:3000/d/abc?viewPanel=1" }],
+          structuredContent: {
+            deeplink: "http://localhost:3000/d/abc?viewPanel=1",
+            thumbnail: `data:image/png;base64,${PNG_BASE64}`,
+          },
+        },
+      },
+      "mcp__grafana__get_panel_image",
+    );
+
+    const stripped = stripUnservedToolOutputImageBytes(item);
+
+    expect(stripped).toBe(item);
+  });
+
   it("strips every image body when viewedImagePath previews Claude's Read result", () => {
     const item = toolItem(
       {
@@ -119,6 +145,27 @@ describe("stripUnservedToolOutputImageBytes", () => {
     });
   });
 
+  it.each([
+    ["image", { type: "image", mime: "image/png" }],
+    ["file", { type: "file", mime: "image/png", id: "prt_1" }],
+  ])(
+    "strips data-URL image bodies of an ACP Read %s attachment when viewedImagePath previews it",
+    (_, attachment) => {
+      const item = toolItem(
+        {
+          output: "Image read successfully",
+          attachments: [{ ...attachment, url: `data:image/png;base64,${PNG_BASE64}` }],
+        },
+        "Read",
+        "/repo/shot.png",
+      );
+
+      expect(JSON.stringify(outputOf(stripUnservedToolOutputImageBytes(item)))).not.toContain(
+        PNG_BASE64,
+      );
+    },
+  );
+
   it.each([["a non-image path", "/repo/notes.txt"]])(
     "keeps served images when viewedImagePath is %s",
     (_, viewedImagePath) => {
@@ -136,11 +183,11 @@ describe("stripUnservedToolOutputImageBytes", () => {
     const item = toolItem({
       nested: {
         byId: { type: "image", data: "asset-id-42" },
+        dataUrl: { type: "image", data: `data:image/png;base64,${PNG_BASE64}` },
         svg: {
           mimeType: "image/svg+xml",
           data: `<svg xmlns='http://www.w3.org/2000/svg'>${"<circle r='4'/>".repeat(8)}</svg>`,
         },
-        dataUrl: { type: "image", data: `data:image/png;base64,${PNG_BASE64}` },
         remote: { type: "image", source: { type: "url", url: "https://example.test/shot.png" } },
         tiny: { type: "image", data: "AA==", mimeType: "image/png" },
         notImage: { mimeType: "application/pdf", data: PNG_BASE64 },
