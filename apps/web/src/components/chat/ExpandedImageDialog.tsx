@@ -215,7 +215,9 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
     if (!editStatus.saving) exitEdit();
   };
   // Drawing is a layer of its own: Back leaves it first, then closes the preview.
-  useCloseOnBack(editing, cancelEdit);
+  useCloseOnBack(editing && !editStatus.saving, exitEdit);
+  // A save cannot be cancelled. Its own watcher takes that Back, so drawing watches again if it fails.
+  useCloseOnBack(editStatus.saving, () => {});
 
   const navigateImage = (direction: -1 | 1) => {
     if (editing) {
