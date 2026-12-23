@@ -1,5 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts";
+import type {
+  RelayAgentActivityAggregateState,
+  RelayAgentActivityState,
+} from "@t3tools/contracts/relay";
 import { eq } from "drizzle-orm";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -281,6 +285,96 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
               }),
             ),
         ),
+      );
+    },
+  );
+
+  it.effect(
+    "never lets a queued Done overwrite an iOS card that has newer work, and still alerts for it only while it is fresh",
+    () => {
+      const alice = Story.User.ref("user_stale_done");
+      const box = Story.Host.ref("env-stale-done");
+      const iphone = Story.Device.ios("ios-stale-done", { label: "iPhone" });
+      const sentCards = (requests: ReadonlyArray<{ readonly bodyText: string }>) =>
+        requests.map((req) => {
+          const aps = decodeJson(req.bodyText).aps as {
+            readonly alert?: unknown;
+            readonly "content-state": { readonly props: string };
+          };
+          const card = JSON.parse(aps["content-state"].props) as RelayAgentActivityAggregateState;
+          return {
+            alerts: aps.alert !== undefined,
+            activeCount: card.activeCount,
+            threads: card.activities.map((row) => row.threadId),
+          };
+        });
+      const publish = (threadId: string, phase: RelayAgentActivityState["phase"]) => [
+        Story.advance("1 second"),
+        Story.Host.publishActivity(box, threadId, { phase }),
+        Story.ok(),
+      ];
+
+      return story(
+        Story.User.link(alice, box, { managedTunnelsEnabled: false }),
+        Story.User.registerDevice(alice, iphone),
+        Story.ok(),
+        Story.User.registerLiveActivity(alice, iphone, "la-stale-done"),
+        Story.ok(),
+        ...publish("first", "running"),
+        Story.drainApns(),
+        Story.External.clearRecorded("apns"),
+
+        // Another thread starts while the Done is still queued.
+        ...publish("first", "completed"),
+        ...publish("second", "running"),
+        Story.drainApns(),
+        Story.expect(
+          "the card stays on the running thread and the finish alerts once",
+          ({ ctx }) => {
+            const cards = sentCards(ctx.http.apnsRequests);
+            expect(cards.map((card) => card.activeCount)).not.toContain(0);
+            expect(cards.filter((card) => card.alerts)).toHaveLength(1);
+          },
+        ),
+        Story.External.clearRecorded("apns"),
+
+        // Approvals with their own queued alerts must not push the running thread off the card.
+        ...publish("second", "completed"),
+        ...["a", "b", "c", "d", "e"].flatMap((id) => publish(id, "waiting_for_approval")),
+        ...publish("third", "running"),
+        Story.drainApns(),
+        Story.expect("the finish is sent beside the running thread", ({ ctx }) => {
+          expect(sentCards(ctx.http.apnsRequests)[0]).toMatchObject({
+            alerts: true,
+            activeCount: 6,
+            threads: expect.arrayContaining(["second", "third"]),
+          });
+        }),
+        ...["a", "b", "c", "d"].flatMap((id) => publish(id, "running")),
+        ...publish("e", "completed"),
+        Story.drainApns(),
+        Story.External.clearRecorded("apns"),
+
+        // The queue stalls past the two-minute alert window.
+        ...publish("third", "completed"),
+        ...publish("fourth", "running"),
+        Story.advance("3 minutes"),
+        Story.drainApns(),
+        Story.expect("a finish too old to alert takes no slot from running work", ({ ctx }) => {
+          const cards = sentCards(ctx.http.apnsRequests);
+          expect(cards).toHaveLength(1);
+          expect(cards[0]?.alerts).toBe(false);
+          expect(cards[0]?.threads.toSorted()).toEqual(["a", "b", "c", "d", "fourth"]);
+        }),
+        Story.External.clearRecorded("apns"),
+
+        // Four finishes and a new start share one full card.
+        ...["a", "b", "c", "d"].flatMap((id) => publish(id, "completed")),
+        ...publish("fifth", "running"),
+        Story.drainApns(),
+        Story.expect("finishes that fill the card alert once", ({ ctx }) => {
+          expect(sentCards(ctx.http.apnsRequests).filter((card) => card.alerts)).toHaveLength(1);
+        }),
       );
     },
   );
