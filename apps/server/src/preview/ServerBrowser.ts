@@ -612,7 +612,7 @@ const titleChange = (reported: string) =>
 const CLIPBOARD_WORLD = "t3-preview-clipboard";
 // Chromium shares its clipboard across contexts; capture real copy/cut keys in a page-inaccessible world instead.
 const CLIPBOARD_SCRIPT = rawAsset("preview/previewClipboard.raw.js");
-// Shares the clipboard's world: a second one would cost every frame another context.
+// Runs in the clipboard's world: a second one would cost every frame another context.
 const COMPOSITION_SCRIPT = rawAsset("preview/keepComposition.raw.js");
 
 const make = Effect.gen(function* () {
@@ -1383,7 +1383,7 @@ const make = Effect.gen(function* () {
     // The desktop's page is already a normal browser. A popup's first request
     // precedes this override, so its Sec-CH-UA brands still name HeadlessChrome.
     if (!desktop) await contextsProvider.presentAsChrome(cdp, host);
-    await watchTyping(cdp, Boolean(desktop));
+    if (!desktop) await recordCopies(cdp);
     cdp.on("Runtime.bindingCalled", ({ name, executionContextId }) => {
       if (name === TITLE_BINDING) return titleChanged(tab, executionContextId);
     });
@@ -1492,10 +1492,10 @@ const make = Effect.gen(function* () {
       }
       // Same-document navigations (SPA routes) fire no load event.
       if (frame === page.mainFrame() && !tab.loading) void reportLoaded(tab);
-      void watchFrameTyping(tab, frame);
+      if (!desktop) void recordFrameCopies(tab, frame);
     });
     // An adopted popup's frames may have loaded before the tab listened.
-    if (adopted) for (const frame of page.frames()) void watchFrameTyping(tab, frame);
+    if (adopted) for (const frame of page.frames()) void recordFrameCopies(tab, frame);
     page.on("requestfailed", (request) => {
       const errorText = request.failure()?.errorText ?? "";
       pushBounded(tab.networkEntries, {
@@ -1848,25 +1848,19 @@ const make = Effect.gen(function* () {
         : Option.some({ path: download.path, fileName: download.fileName });
     });
 
-  /** The desktop's page has the device's own clipboard, so only streamed pages record copies. */
-  const watchTyping = async (cdp: CDPSession, desktop: boolean) => {
+  const recordCopies = async (cdp: CDPSession) => {
     // Scripts for new documents run only while this session's Page domain is on.
     await cdp.send("Page.enable");
-    if (!desktop)
-      await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
-        source: CLIPBOARD_SCRIPT,
-        worldName: CLIPBOARD_WORLD,
-        runImmediately: true,
-      });
     await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
-      source: COMPOSITION_SCRIPT,
+      // One script: a second would be one more command for every tab and frame to wait for.
+      source: `${CLIPBOARD_SCRIPT}\n${COMPOSITION_SCRIPT}`,
       worldName: CLIPBOARD_WORLD,
       runImmediately: true,
     });
   };
 
-  /** Out-of-process frames need their own session for the page scripts until target closure. */
-  const watchFrameTyping = async (tab: ServerTab, frame: Frame) => {
+  /** Out-of-process frames need their own copy-recording session until target closure. */
+  const recordFrameCopies = async (tab: ServerTab, frame: Frame) => {
     if (frame === tab.page.mainFrame() || tab.frameSessions.has(frame)) return;
 
     const cdp = await tab.page
@@ -1883,9 +1877,9 @@ const make = Effect.gen(function* () {
       if (tab.frameSessions.get(frame) !== cdp) return;
       tab.frameSessions.delete(frame);
 
-      if (!frame.isDetached()) void watchFrameTyping(tab, frame);
+      if (!frame.isDetached()) void recordFrameCopies(tab, frame);
     });
-    await watchTyping(cdp, tab.desktop !== null).catch(constVoid);
+    await recordCopies(cdp).catch(constVoid);
   };
 
   /** Runs an expression in the clipboard world of every frame the session owns. */
@@ -3619,8 +3613,9 @@ const make = Effect.gen(function* () {
         return;
       case "compose": {
         // Chromium owns the composing word, so a correction never reads the page or deletes
-        // by count.
-        if (typeof message.text !== "string") return;
+        // by count. The desktop cannot compose in a preview without giving it the window's
+        // focus, so a desktop tab gets its word whole with the "text" that follows.
+        if (tab.desktop || typeof message.text !== "string") return;
         const text = graphemePrefix(message.text, 1_000);
         await session.send("Input.imeSetComposition", {
           text,

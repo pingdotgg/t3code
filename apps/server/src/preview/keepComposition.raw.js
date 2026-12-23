@@ -48,17 +48,20 @@
     if (!target.isConnected) return false;
     if (around !== undefined) return selectInEditable(target, around);
     const now = target.value;
-    if (now === value) return false;
-    if (offset !== undefined) {
+    if (offset === undefined) {
+      if (now === value) return false;
+    } else {
       const end = now.length - after;
       // A page that changes case rewrites the text around the word too, at the same length.
       const same = (a, b) => a.toLowerCase() === b.toLowerCase();
       const kept =
         same(now.slice(0, offset), value.slice(0, offset)) &&
         same(now.slice(end), value.slice(value.length - after));
-      replaced = { target, at: offset };
-      if (kept && end > offset) {
+      if (kept) {
+        // Nothing between them: the page kept none of the word.
+        if (end <= offset) return false;
         target.setSelectionRange(offset, end);
+        replaced = { target, at: offset };
         return true;
       }
     }
