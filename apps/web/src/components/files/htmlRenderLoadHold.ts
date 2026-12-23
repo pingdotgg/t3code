@@ -10,20 +10,28 @@ export function htmlRenderLoadHold() {
     clearTimeout(timer);
     timer = undefined;
   };
-  const settle = () => {
+  const release = () => {
     settled = true;
-    cancel();
     held?.();
     held = undefined;
   };
   return {
     /** Applies a reported height now, or later when it would shrink the frame of a loading page. */
-    report(shrinks: boolean, apply: () => void) {
-      held = settled || !shrinks ? undefined : apply;
-      if (held === undefined) apply();
-      else timer ??= setTimeout(settle, 30_000);
+    report(frame: HTMLIFrameElement, height: number, apply: () => void) {
+      if (settled || height >= frame.clientHeight) {
+        held = undefined;
+        apply();
+        return;
+      }
+      held = apply;
+      timer ??= setTimeout(release, 30_000);
     },
-    settle,
+    /** The page's own load report arrives after the frame's load event; a held height is older. */
+    onLoad() {
+      settled = true;
+      cancel();
+      if (held !== undefined) timer = setTimeout(release, 100);
+    },
     cancel,
   };
 }

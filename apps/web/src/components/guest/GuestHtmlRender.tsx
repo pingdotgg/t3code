@@ -66,7 +66,7 @@ export function GuestHtmlRender({
       const height = readHtmlRenderContentHeight(event.data);
       if (height !== undefined) {
         const next = followHeight(height, event.timeStamp);
-        loadHold.report(next < frame.clientHeight, () => setContentHeight(next));
+        loadHold.report(frame, next, () => setContentHeight(next));
         return;
       }
       // Only while the reader is using this frame, so a page cannot open links on its own.
@@ -98,7 +98,7 @@ export function GuestHtmlRender({
       <iframe
         ref={frameRef}
         src={src}
-        onLoad={loadHold.settle}
+        onLoad={loadHold.onLoad}
         title={reference.title}
         sandbox="allow-scripts allow-forms allow-popups allow-downloads"
         className="block size-full rounded-lg border border-border"

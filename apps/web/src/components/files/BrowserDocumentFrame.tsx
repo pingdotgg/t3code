@@ -493,7 +493,7 @@ export function HtmlRenderDocument(props: {
     if (size !== undefined) {
       report("hasHeight");
       const height = followHeight(size.height, event.timeStamp);
-      loadHold.report(height < frame.clientHeight, () => props.onContentHeight?.(height, size));
+      loadHold.report(frame, height, () => props.onContentHeight?.(height, size));
       return;
     }
     if (frame.ownerDocument.activeElement !== frame) return;
@@ -553,7 +553,7 @@ export function HtmlRenderDocument(props: {
         loading={props.onUnhandledEscape === undefined ? "lazy" : "eager"}
         onLoad={(event) => {
           setLoaded(true);
-          loadHold.settle();
+          loadHold.onLoad();
           report("hasLoaded");
           const frame = event.currentTarget;
           // A navigation can leave the frame element focused while keys still go to the old document.
