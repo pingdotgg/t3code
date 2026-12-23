@@ -351,10 +351,12 @@ export function AppView(
       props: {
         appPath: heldLink.appPath,
         canContinue,
-        openInAppRemembered: model.promptLinkOpener === "app",
+        opener: model.promptLinkOpener,
       },
       onEmit: (event) =>
-        AppMessage.ChosePromptLinkOpener({ choice: event.choice, remember: event.remember }),
+        event._tag === "ChangedOpener"
+          ? AppMessage.ChangedPromptLinkOpener({ opener: event.opener })
+          : AppMessage.ContinuedPromptLinkHere(),
     });
   }
 

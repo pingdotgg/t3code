@@ -213,10 +213,9 @@ export const AppMessage = UiSchema.TaggedEnum({
   ChangedOperableEnvironments: { environmentIds: Schema.Array(EnvironmentId) },
   RequestedUseInAnotherApp: { environmentId: Schema.NullOr(EnvironmentId) },
   ClosedUseInAnotherApp: {},
-  ChosePromptLinkOpener: {
-    choice: Schema.Literals(["app", "browser"]),
-    remember: Schema.Boolean,
-  },
+  /** The hosted prompt link page's remembered choice changed; null forgets it. */
+  ChangedPromptLinkOpener: { opener: PromptLinkOpener },
+  ContinuedPromptLinkHere: {},
   ReceivedUnlistedThread: { thread: UnlistedThread },
   /** The open thread is one the tag filter hides. */
   ObservedTagHiddenThread: { thread: ScopedThreadRef },

@@ -892,13 +892,13 @@ export const AppNoDeps = Html.component({
       RequestedUseInAnotherApp: ($, { environmentId }) =>
         $.evolve({ useInAnotherApp: { environmentId }, commandPaletteOpen: false }),
       ClosedUseInAnotherApp: ($) => $.evolve({ useInAnotherApp: null }),
-      ChosePromptLinkOpener: ($, { choice, remember }) => {
-        const step = remember
-          ? $.evolve({ promptLinkOpener: choice }).run(storedPromptLinkOpener.save(choice))
-          : $;
-        if (choice === "app") return step;
+      ChangedPromptLinkOpener: ($, { opener }) =>
+        $.evolve({ promptLinkOpener: opener }).run(
+          opener === null ? storedPromptLinkOpener.clear() : storedPromptLinkOpener.save(opener),
+        ),
+      ContinuedPromptLinkHere: ($) => {
         const { patch, clean } = promptLinkContinuation($.model);
-        const continued = step.evolve(patch);
+        const continued = $.evolve(patch);
         return clean === null
           ? continued
           : continued.run(Router.replace(AppRoute, clean).pipe(Command.asNoop));

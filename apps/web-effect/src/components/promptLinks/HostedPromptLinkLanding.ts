@@ -13,6 +13,7 @@ import { msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
+import { PromptLinkOpener } from "./hostedPromptLink.ts";
 import { currentLocale, localeOf, messagesFor } from "../../i18n/messages.ts";
 import {
   Alert,
@@ -116,14 +117,21 @@ class OpenDeepLink extends Command.Service<OpenDeepLink>()("prompt-links/OpenDee
   );
 }
 
-const Msg = UiSchema.TaggedEnum({
+/** The checkbox is on while a choice is saved, or once ticked for the next choice. */
+const remembers = (opener: PromptLinkOpener, model: { readonly rememberNextChoice: boolean }) =>
+  opener !== null || model.rememberNextChoice;
+
+export const HostedPromptLinkLandingMessage = UiSchema.TaggedEnum({
   ToggledRemember: { remember: Schema.Boolean },
   PressedOpenInApp: {},
   PressedContinueHere: {},
 });
+const Msg = HostedPromptLinkLandingMessage;
 
 export const HostedPromptLinkLandingEvents = UiSchema.TaggedEnum({
-  Chose: { choice: Schema.Literals(["app", "browser"]), remember: Schema.Boolean },
+  /** The remembered choice changed; null forgets it. */
+  ChangedOpener: { opener: PromptLinkOpener },
+  ContinuedHere: {},
 });
 
 export const HostedPromptLinkLanding = Html.component({
@@ -131,30 +139,48 @@ export const HostedPromptLinkLanding = Html.component({
   props: Schema.Struct({
     appPath: Schema.String,
     canContinue: Schema.Boolean,
-    openInAppRemembered: Schema.Boolean,
+    /** The choice "Remember my choice" saved, which the checkbox shows and can clear. */
+    opener: PromptLinkOpener,
   }),
-  model: Schema.Struct({ remember: Schema.Boolean }),
+  model: Schema.Struct({
+    lastChoice: PromptLinkOpener,
+    rememberNextChoice: Schema.Boolean,
+  }),
   message: Msg,
   events: HostedPromptLinkLandingEvents,
   reads: { i18n: I18n },
 })
   .make({
-    // A remembered "open in the app" opens it at once.
+    // Only "open in the app" remembered before this page opened opens it; remembering it here
+    // must not.
     init: ($) => {
-      const step = $.set({ remember: false });
+      const step = $.set({ lastChoice: $.props.opener, rememberNextChoice: false });
       const summary = summarize($.props.appPath, messagesFor(currentLocale()));
-      return $.props.openInAppRemembered && summary.ok
+      return $.props.opener === "app" && summary.ok
         ? step.run(OpenDeepLink.make({ url: promptLinkDeepLink($.props.appPath) }))
         : step;
     },
     update: {
-      ToggledRemember: ($, { remember }) => $.evolve({ remember }),
-      PressedOpenInApp: ($) =>
-        $.emit(HostedPromptLinkLandingEvents.Chose({ choice: "app", remember: $.model.remember })),
-      PressedContinueHere: ($) =>
-        $.emit(
-          HostedPromptLinkLandingEvents.Chose({ choice: "browser", remember: $.model.remember }),
+      ToggledRemember: ($, { remember }) =>
+        $.evolve({ rememberNextChoice: remember }).emit(
+          HostedPromptLinkLandingEvents.ChangedOpener({
+            opener: remember ? $.model.lastChoice : null,
+          }),
         ),
+      PressedOpenInApp: ($) => {
+        const step = $.evolve({ lastChoice: "app" });
+        return remembers($.props.opener, $.model)
+          ? step.emit(HostedPromptLinkLandingEvents.ChangedOpener({ opener: "app" }))
+          : step;
+      },
+      PressedContinueHere: ($) => {
+        const step = $.evolve({ lastChoice: "browser" });
+        return (
+          remembers($.props.opener, $.model)
+            ? step.emit(HostedPromptLinkLandingEvents.ChangedOpener({ opener: "browser" }))
+            : step
+        ).emit(HostedPromptLinkLandingEvents.ContinuedHere());
+      },
     },
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
@@ -223,7 +249,7 @@ export const HostedPromptLinkLanding = Html.component({
           h.label.class("mt-4 flex items-center gap-2 text-sm text-muted-foreground").children(
             Checkbox(h, {
               key: "remember",
-              checked: model.remember,
+              checked: remembers(h.props.opener, model),
               onCheckedChange: (remember) => Msg.ToggledRemember({ remember }),
             }),
             m(msg("Remember my choice")),
