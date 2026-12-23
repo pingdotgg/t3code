@@ -173,7 +173,7 @@ export function ProviderInstanceIcon(props: {
   readonly displayName: string;
   readonly accentColor?: string;
   readonly showBadge?: boolean;
-  readonly badgeText?: string;
+  readonly badgeText?: string | undefined;
   readonly surfaceColor?: string;
   /** "corner" keeps the logo centered in a fixed slot; the tab then hangs outside it. */
   readonly badgePlacement?: "inline" | "corner";

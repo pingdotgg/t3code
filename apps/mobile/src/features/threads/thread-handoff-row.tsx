@@ -10,6 +10,7 @@ import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients"
 import {
   normalizeProviderAccentColor,
   resolveProviderInstanceDisplayName,
+  resolveProviderInstanceInitials,
   shouldShowInstanceBadge,
 } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -33,6 +34,7 @@ import { serverEnvironment } from "../../state/server";
 import { ThreadContextDivider } from "./thread-context-divider";
 
 type HandoffProvider = ServerProvider & {
+  readonly displayName: string;
   readonly driverKind: ServerProvider["driver"];
   readonly acpRegistryAgentId: string | undefined;
 };
@@ -165,6 +167,7 @@ export function ThreadHandoffDivider(props: {
       const agentId = instanceConfig?.source === "local" ? undefined : instanceConfig?.agentId;
       return {
         ...provider,
+        displayName: resolveProviderInstanceDisplayName(provider),
         driverKind: provider.driver,
         accentColor: normalizeProviderAccentColor(provider.accentColor),
         acpRegistryAgentId: typeof agentId === "string" ? agentId.trim() || undefined : undefined,
@@ -239,6 +242,7 @@ function HandoffEndpoint(props: {
           displayName={resolveProviderInstanceDisplayName(provider)}
           accentColor={provider.accentColor}
           showBadge
+          badgeText={resolveProviderInstanceInitials(provider, props.providers)}
           surfaceColor={props.surfaceColor}
         />
       ) : (

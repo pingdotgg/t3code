@@ -70,7 +70,9 @@ import {
   brandProviderInstanceEntries,
   deriveProviderInstanceEntries,
   hasInstanceBadge,
+  resolveProviderInstanceInitials,
   shouldShowInstanceBadge,
+  sortProviderInstanceEntries,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
 import { formatShortTimestamp } from "../../timestampFormat";
@@ -270,6 +272,7 @@ function SubagentAvatar({
   iconUrl,
   accentColor,
   showBadge,
+  badgeText,
   anyInstanceBadge,
   status,
   plain,
@@ -279,6 +282,7 @@ function SubagentAvatar({
   iconUrl?: string | undefined;
   accentColor?: string | undefined;
   showBadge: boolean;
+  badgeText?: string | undefined;
   anyInstanceBadge: boolean;
   status?: OrchestrationV2TurnItem["status"] | undefined;
   plain?: boolean | undefined;
@@ -302,6 +306,7 @@ function SubagentAvatar({
           accentColor={accentColor}
           acpRegistryIconUrl={iconUrl}
           showBadge={showBadge}
+          badgeText={badgeText}
           badgePlacement={plain ? "inline" : "corner"}
           size="compact"
           className="z-auto"
@@ -366,6 +371,12 @@ export function EnvironmentSubagentAvatar({
     const entry = all.find((candidate) => candidate.instanceId === providerInstanceId);
     return entry !== undefined && shouldShowInstanceBadge(entry, all);
   });
+  const badgeText = useAtomValue(providersAtom, (providers) => {
+    if (!showBadge) return undefined;
+    const all = sortProviderInstanceEntries(entries(providers));
+    const entry = all.find((candidate) => candidate.instanceId === providerInstanceId);
+    return entry && resolveProviderInstanceInitials(entry, all);
+  });
   const anyInstanceBadge = useAtomValue(providersAtom, (providers) =>
     hasInstanceBadge(entries(providers)),
   );
@@ -382,6 +393,7 @@ export function EnvironmentSubagentAvatar({
       iconUrl={iconUrl}
       accentColor={accentColor}
       showBadge={showBadge}
+      badgeText={badgeText}
       anyInstanceBadge={anyInstanceBadge}
     />
   );
@@ -854,7 +866,9 @@ export function HandoffRow(props: {
   const { from: fromEndpoints, to } = props.endpoints;
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
   const derived = deriveProviderInstanceEntries(props.providers);
-  const entries = settings ? applyProviderInstanceSettings(derived, settings, null) : derived;
+  const entries = sortProviderInstanceEntries(
+    settings ? applyProviderInstanceSettings(derived, settings, null) : derived,
+  );
   return (
     <TimelineSystemDivider
       label={props.pending ? gt`Context handoff pending` : gt`Context handoff`}
@@ -927,6 +941,9 @@ function HandoffEndpoint(props: {
             acpRegistryAgentId={entry?.acpRegistryAgentId}
             acpRegistryIconUrl={entry?.acpRegistryIconUrl}
             showBadge={showBadge}
+            badgeText={
+              showBadge ? resolveProviderInstanceInitials(entry, props.entries) : undefined
+            }
             size="compact"
             indicatorBackground="var(--background)"
           />

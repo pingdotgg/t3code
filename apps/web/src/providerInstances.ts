@@ -118,7 +118,11 @@ export function deriveProviderEntriesByEnvironment(
     const entries = settings ? brandProviderInstanceEntries(derived, settings) : derived;
     byEnvironment.set(
       environmentId,
-      new Map(entries.map((entry) => [entry.instanceId as string, entry] as const)),
+      new Map(
+        sortProviderInstanceEntries(entries).map(
+          (entry) => [entry.instanceId as string, entry] as const,
+        ),
+      ),
     );
   }
   return byEnvironment;
