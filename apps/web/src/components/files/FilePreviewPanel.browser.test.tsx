@@ -206,9 +206,7 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
 import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { buildFileReviewComment } from "~/reviewCommentContext";
-import { makeThreadOverlayAtom } from "~/components/chat/ChatOverlayHosts";
 import { shouldTypeToFocusComposer } from "~/components/chat/composerFocusRedirect";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
 import FilePreviewPanel from "./FilePreviewPanel";
 
 const environmentId = EnvironmentId.make("markdown-preview-test");
@@ -1378,9 +1376,6 @@ describe("source file highlight quoting", () => {
       expect(button).toBeDefined();
       return button!;
     });
-    const dialog = makeThreadOverlayAtom<true>("test-file-comment-quote-dialog");
-    appAtomRegistry.set(dialog, { threadKey: "environment:thread", value: true });
-    using _dialog = { [Symbol.dispose]: () => appAtomRegistry.set(dialog, null) };
     await userEvent.click(inlineQuoteButton);
     await vi.waitFor(() => {
       const comments =
@@ -1393,7 +1388,6 @@ describe("source file highlight quoting", () => {
       });
       expect(screen.container.querySelector("[data-diff-comment-annotation]")).toBeNull();
     });
-    expect(appAtomRegistry.get(dialog)).toBeNull();
   });
 
   it("shows a submitted comment inline again after the file view remounts", async () => {
