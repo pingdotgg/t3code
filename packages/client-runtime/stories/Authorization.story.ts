@@ -281,6 +281,32 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
     },
   );
 
+  it.effect("drops a saved T3 Connect host once the account no longer lists it", () => {
+    const oldIdentity = Story.Host.define("env-before-reinstall", {
+      label: "Mac mini",
+      httpBaseUrl: "https://before-reinstall.example.test",
+      dpopEnabled: true,
+    });
+
+    return Story.make({ name: "relay-host-deregistered", hosts: [oldIdentity] })(
+      Story.advance("10 seconds"),
+      Story.Relay.signIn("account-2"),
+      Story.Relay.linkHost(oldIdentity, {
+        status: "online",
+        checkedAt: "2026-06-06T01:00:00.000Z",
+      }),
+      Story.Relay.refreshDiscovery(),
+      Story.Client.awaitConnected(oldIdentity, { minGeneration: 1 }),
+
+      Story.do("the account deregisters the host", (state) =>
+        state.relay.unlinkHost(oldIdentity.environmentId),
+      ),
+      Story.Relay.refreshDiscovery(),
+      Story.settle(12),
+      Auth.expectRegistryState({ absent: [oldIdentity] }),
+    );
+  });
+
   const lanEndpoint = {
     httpBaseUrl: "http://192.168.1.77:3773",
     wsBaseUrl: "ws://192.168.1.77:3773",
