@@ -3099,6 +3099,8 @@
   "7e8b2685127adcda": [["provider"], " 未安装。你可以现在添加，安装后即可使用。"],
   "3be8ce79df0ae6b8": [["environments"], " 上未安装 ", ["provider"], "。你可以现在添加，在那里安装后即可使用。"],
   "aa30d8b44a042e51": ["添加后，T3 Code 会检查是否已安装 ", ["provider"], "。"],
+  "1fb72ef67210fc7b": "请为此账户输入名称。",
+  "d9fa5c9ce5143da4": ["T3 Code 将名称 ", ["name"], " 用于提供方本身。请为此账户选择其他名称。"],
   "964bf1f1730cb384": ["未安装 ", ["provider"]],
   "a4656c0da1840e7b": ["使用 ", ["names"], " 需要 ", ["providerName"], " ", ["version"], " 或更高版本，但 Homebrew 的 claude-code cask 只有 ", ["latestVersion"], "。请切换到 claude-code@latest cask：", ["command"]],
   "20538d70a2b66a9f": [

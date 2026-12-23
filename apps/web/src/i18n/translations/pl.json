@@ -4713,6 +4713,8 @@
   "7e8b2685127adcda": [["provider"], " nie jest zainstalowany. Możesz dodać go teraz, a zadziała po instalacji."],
   "3be8ce79df0ae6b8": [["provider"], " nie jest zainstalowany w: ", ["environments"], ". Możesz dodać go teraz, a zadziała tam po instalacji."],
   "aa30d8b44a042e51": ["Po dodaniu T3 Code sprawdzi, czy ", ["provider"], " jest zainstalowany."],
+  "1fb72ef67210fc7b": "Wprowadź nazwę dla tego konta.",
+  "d9fa5c9ce5143da4": ["T3 Code używa nazwy ", ["name"], " dla samego dostawcy. Wybierz inną dla tego konta."],
   "d6e51caf0bf1df54": "Zapisano",
   "964bf1f1730cb384": [["provider"], " nie jest zainstalowany"],
   "32fc030f2962f0cf": "Połącz się z tym serwerem, aby sprawdzić wydania.",

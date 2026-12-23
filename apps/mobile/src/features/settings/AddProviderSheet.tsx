@@ -8,6 +8,7 @@ import {
   addProviderTo,
   applyNewProviderInstance,
   chooseNewProvider,
+  hasNewProviderInput,
   hasSignedInAccount,
   MULTIPLE_ACCOUNTS_FAQ_URL,
   type NewProviderDefinition,
@@ -24,16 +25,12 @@ import {
   newProviderSecret,
   type SentProvider,
   updateNewProvider,
+  updateNewProviderSecret,
   updateNewProviderText,
 } from "@t3tools/client-runtime/new-provider";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import {
-  providerSecretDraft,
-  type ProviderSecretSetting,
-  settleProviderSecret,
-} from "@t3tools/client-runtime/provider-secret-forms";
+import { type ProviderSecretSetting } from "@t3tools/client-runtime/provider-secret-forms";
 import type { ProvidersEnvironment } from "@t3tools/client-runtime/providers-matrix";
-import type { SecretSettingDraft } from "@t3tools/client-runtime/secret-request";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT, useMessages } from "gt-react-native";
@@ -43,6 +40,7 @@ import { Keyboard, type ScrollViewInstance, View } from "react-native";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
+import * as Dialog from "../../components/ui/Dialog";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListInputRow } from "../../components/ui/ListInputRow";
@@ -96,11 +94,10 @@ export function AddProviderSheet(props: {
   const { environments } = props;
   const [form, setForm] = useState(() => newProviderForm(environments));
   const [steps, setSteps] = useState<ReadonlyArray<Step>>([]);
-  const [secret, setSecret] = useState<{
-    readonly id: string;
-    readonly draft: SecretSettingDraft;
-    readonly problem?: string | undefined;
-  } | null>(null);
+  const [secret, setSecret] = useState<{ readonly id: string; readonly checked: boolean } | null>(
+    null,
+  );
+  const [discarded, setDiscarded] = useState(false);
   const [scroller] = useState(detailsScroller);
   const [finished, setFinished] = useState(false);
   const [landedShown, setLandedShown] = useState(false);
@@ -178,6 +175,7 @@ export function AddProviderSheet(props: {
           onBack: back("environments"),
           confirm: {
             label: gt`Next`,
+            forward: true,
             disabled: !view.targets.listed.some(({ picked }) => picked),
             onPress: () => setSteps(["environments", "details"]),
           },
@@ -198,6 +196,8 @@ export function AddProviderSheet(props: {
             label: view.targets.complete
               ? gt`Next`
               : gt({ context: "verb, adds a provider" })`Add provider`,
+            forward: view.targets.complete,
+            disabled: view.targets.stuck,
             loading: saving,
             onPress: () => void save(view),
           },
@@ -208,9 +208,7 @@ export function AddProviderSheet(props: {
               saving={saving}
               onChange={setForm}
               scroller={scroller}
-              onOpenSecret={(setting) =>
-                setSecret({ id: setting.id, draft: providerSecretDraft(setting) })
-              }
+              onOpenSecret={({ id }) => setSecret({ id, checked: false })}
             />
           ),
         };
@@ -233,51 +231,39 @@ export function AddProviderSheet(props: {
           onBack: () => setSecret(null),
           confirm: {
             label: gt`Done`,
-            onPress: () => {
-              const settled = settleProviderSecret(opened.setting, secret.draft, opened.sources, m);
-              if ("problem" in settled) {
-                setSecret({ ...secret, problem: settled.problem });
-                return;
-              }
-              const { next } = settled;
-              if (next !== null) setForm((current) => applyNewProviderInstance(current, next));
-              setSecret(null);
-            },
+            onPress: () =>
+              setSecret(opened.problem === undefined ? null : { id: secret.id, checked: true }),
           },
           children: (
             <SheetFormScrollView>
               <SecretValueSections
                 setting={opened.setting}
-                draft={secret.draft}
+                draft={opened.draft}
                 sources={opened.sources}
-                problem={secret.problem}
+                problem={secret.checked || form.attempted ? opened.problem : undefined}
                 saving={false}
-                onChange={(draft) => setSecret({ id: secret.id, draft })}
+                onChange={(draft) => {
+                  setSecret({ id: secret.id, checked: false });
+                  setForm((current) => updateNewProviderSecret(current, secret.id, draft));
+                }}
               />
-              {opened.setting.stored || opened.setting.saved ? (
-                <ListSection>
-                  <ListActionRow
-                    icon="trash"
-                    tone="danger"
-                    label={gt`Clear ${{ field: opened.setting.label }}`}
-                    onPress={() => {
-                      const cleared = opened.setting.save("");
-                      setForm((current) => applyNewProviderInstance(current, cleared));
-                      setSecret(null);
-                    }}
-                  />
-                </ListSection>
-              ) : null}
             </SheetFormScrollView>
           ),
         };
+  const askToDiscard = () =>
+    Dialog.alert(gt`Discard changes?`, gt`Your unsaved changes will be lost.`, [
+      { text: gt`Keep editing`, style: "cancel" },
+      { text: gt`Discard changes`, style: "destructive", onPress: () => setDiscarded(true) },
+    ]);
+  const unsaved = view?.targets.complete !== true && hasNewProviderInput(form, environments);
   const { featured, more } = newProviderOptions(environments);
 
   return (
     <Sheet
       title={gt({ context: "verb, adds a provider" })`Add provider`}
       fullHeight
-      open={!finished}
+      open={!finished && !discarded}
+      onCloseRequest={unsaved ? askToDiscard : undefined}
       dismissDisabled={saving}
       pages={[
         ...(environmentsPage === null ? [] : [environmentsPage]),
@@ -415,11 +401,13 @@ function ProviderDetails(props: {
         <ListSection
           separated
           problem={
-            problems.has("accentColor")
-              ? gt`Enter a color as six hex digits, such as ${{ example: "#2563eb" }}.`
-              : several
-                ? undefined
-                : environmentProblem
+            problems.has("name")
+              ? (view.nameProblem ?? undefined)
+              : problems.has("accentColor")
+                ? gt`Enter a color as six hex digits, such as ${{ example: "#2563eb" }}.`
+                : several
+                  ? undefined
+                  : environmentProblem
           }
           footer={notes.length === 0 ? undefined : notes.join("\n")}
         >
@@ -453,12 +441,11 @@ function ProviderDetails(props: {
         </ListSection>
       </View>
       {hasSignedInAccount(view.picked, draft.driver) ? (
-        <ListSection
-          footer={gt`We do not recommend managing multiple ${{ provider: definition.label }} accounts in T3 Code.`}
-        >
+        <ListSection>
           <ListActionRow
             icon="globe"
             label={gt`More info`}
+            description={gt`We do not recommend managing multiple ${{ provider: definition.label }} accounts in T3 Code.`}
             onPress={() => void tryOpenExternalUrl(MULTIPLE_ACCOUNTS_FAQ_URL, "external-link")}
           />
         </ListSection>
@@ -484,7 +471,7 @@ function ProviderDetails(props: {
         locked={fixed}
         disabled={fixed}
         draft={texts}
-        problems={new Set([...problems].filter((id) => id !== "id"))}
+        problems={new Set([...problems].filter((id) => id !== "id" && id !== "name"))}
         onPlaceSection={scroller.place}
         onOpenSecret={props.onOpenSecret}
         onChangeText={(id, text) =>

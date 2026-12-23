@@ -116,7 +116,9 @@ export function ProvidersScreen() {
                 icon="plus"
                 title={m(msg({ context: "verb, adds a provider" })`Add provider`)}
                 onPress={() => {
-                  startAddProvider(environments, openAdded);
+                  startAddProvider(environments, openAdded, (pages) => {
+                    for (const page of pages) navigation.push(...page);
+                  });
                   navigation.navigate("AddProvider");
                 }}
               />

@@ -6,6 +6,7 @@ import {
 import {
   applyNewProviderInstance,
   chooseNewProvider,
+  hasNewProviderInput,
   hasSignedInAccount,
   MULTIPLE_ACCOUNTS_FAQ_URL,
   type NewProviderDefinition,
@@ -19,13 +20,9 @@ import {
   type NewProviderView,
   toggleNewProviderEnvironment,
   updateNewProvider,
+  updateNewProviderSecret,
   updateNewProviderText,
 } from "@t3tools/client-runtime/new-provider";
-import {
-  providerSecretDraft,
-  settleProviderSecret,
-} from "@t3tools/client-runtime/provider-secret-forms";
-import type { SecretSettingDraft } from "@t3tools/client-runtime/secret-request";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -41,11 +38,13 @@ import { dismissKeyboard } from "../../ui/uikit.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import {
   addProviderEditorAtom,
+  type AddProviderPage,
+  askToDiscardAddProvider,
   closeAddProvider,
   saveAddProvider,
   updateAddProvider,
 } from "./addProviderEditor.ts";
-import { ActionRow, ChoiceRow, FieldRow, Note, SettingsPage } from "./controls.tsx";
+import { ActionRow, ChoiceRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
 import { MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { footerOf, providerConfigSections } from "./ProviderFields.tsx";
 import { useProviderAccounts } from "./providers.ts";
@@ -107,10 +106,21 @@ export function AddProviderScreen() {
   return editor === null ? <Closing /> : <ProviderChoices {...editor} />;
 }
 
-function ProviderChoices({ id, environments, change }: Editor) {
+function ProviderChoices({ id, form, view, environments, change }: Editor) {
   const m = useMessages();
   const navigation = useSettingsNavigation();
-  useEffect(() => () => closeAddProvider(id), [id]);
+  const leave = useEffectEvent(() => {
+    if (view?.targets.complete === true || !hasNewProviderInput(form, environments)) {
+      closeAddProvider(id);
+      return;
+    }
+    const { routes } = navigation.getState();
+    const pages = routes
+      .slice(routes.findIndex(({ name }) => name === "AddProvider"))
+      .map(({ name, params }) => [name, params] as AddProviderPage);
+    void askToDiscardAddProvider(id, pages, m);
+  });
+  useEffect(() => navigation.addListener("beforeRemove", () => leave()), [navigation]);
   const { featured, more } = newProviderOptions(environments);
   const row = (definition: NewProviderDefinition) => (
     <MatrixListRow
@@ -150,6 +160,7 @@ export function AddProviderEnvironmentsScreen() {
       title={m(msg("Where to add it"))}
       confirm={{
         label: m(msg("Next")),
+        forward: true,
         disabled: !view.targets.listed.some(({ picked }) => picked),
         onPress: () => navigation.push("AddProviderDetails"),
       }}
@@ -226,6 +237,8 @@ function ProviderDetails(
   if (draft.instanceIdOverride === null && followed !== view.instanceId) {
     setFollowed(view.instanceId);
   }
+  // Once the details are fixed, the field shows what was sent.
+  const sentName = fixed ? draft.label : "";
   const problems = new Set<NewProviderProblem>(form.attempted ? view.problems : []);
   const environmentProblem = environmentFormProblem(targets, form.attempted && !saving, m);
 
@@ -249,7 +262,14 @@ function ProviderDetails(
     }
     if (sent === null || targets.chosen.length === 0) {
       change((current) => ({ ...current, attempted: true }));
-      setScrollTo({ key: view.problems[0] ?? (several ? "environments" : "accentColor") });
+      const [problem] = view.problems;
+      setScrollTo({
+        // The name shares its section with the color.
+        key:
+          problem === "name"
+            ? "accentColor"
+            : (problem ?? (several ? "environments" : "accentColor")),
+      });
       return;
     }
     if (await saveAddProvider(id, sent, targets)) signIn();
@@ -264,11 +284,13 @@ function ProviderDetails(
       key="accentColor"
       separated
       problem={
-        problems.has("accentColor")
-          ? m(msg`Enter a color as six hex digits, such as ${{ example: "#2563eb" }}.`)
-          : several
-            ? undefined
-            : environmentProblem
+        problems.has("name")
+          ? (view.nameProblem ?? undefined)
+          : problems.has("accentColor")
+            ? m(msg`Enter a color as six hex digits, such as ${{ example: "#2563eb" }}.`)
+            : several
+              ? undefined
+              : environmentProblem
       }
       {...footerOf(
         fixed || view.programNote === null ? undefined : m(view.programNote),
@@ -278,6 +300,7 @@ function ProviderDetails(
       )}
     >
       <FieldRow
+        key={`name:${view.suggestedName}:${sentName}`}
         label={m(msg("Name"))}
         placeholder={m(msg("Name, e.g. Work"))}
         defaultValue={draft.label}
@@ -304,12 +327,14 @@ function ProviderDetails(
       />
     </GroupedSection>,
     hasSignedInAccount(view.picked, draft.driver) ? (
-      <GroupedSection
-        key="accounts"
-        footer={m(
-          msg`We do not recommend managing multiple ${{ provider: definition.label }} accounts in T3 Code.`,
-        )}
-      >
+      <GroupedSection key="accounts">
+        <TextBlock
+          lines={[
+            m(
+              msg`We do not recommend managing multiple ${{ provider: definition.label }} accounts in T3 Code.`,
+            ),
+          ]}
+        />
         <ActionRow
           icon="globe"
           title={m(msg("More info"))}
@@ -338,7 +363,7 @@ function ProviderDetails(
       locked: fixed,
       disabled: fixed,
       draft: texts,
-      problems: new Set([...problems].filter((problem) => problem !== "id")),
+      problems: new Set([...problems].filter((problem) => problem !== "id" && problem !== "name")),
       onOpenSecret: (setting) => navigation.push("AddProviderSecret", { settingId: setting.id }),
       onChangeText: (field, text) =>
         change((current) => updateNewProviderText(current, description.instance, field, text)),
@@ -354,6 +379,8 @@ function ProviderDetails(
         label: targets.complete
           ? m(msg("Next"))
           : m(msg({ context: "verb, adds a provider" })`Add provider`),
+        forward: targets.complete,
+        disabled: targets.stuck,
         busyLabel: saving ? m(msg("Saving…")) : undefined,
         onPress: () => void save(),
       }}
@@ -372,59 +399,42 @@ export function AddProviderSecretScreen() {
   return editor === null || secret === null ? (
     <Closing />
   ) : (
-    <SecretForm secret={secret} change={editor.change} />
+    <SecretForm {...editor} secret={secret} />
   );
 }
 
-function SecretForm(props: {
-  readonly secret: NonNullable<ReturnType<typeof newProviderSecret>>;
-  readonly change: Editor["change"];
-}) {
+function SecretForm({
+  secret,
+  form,
+  change,
+}: Editor & { readonly secret: NonNullable<ReturnType<typeof newProviderSecret>> }) {
   const m = useMessages();
   const navigation = useSettingsNavigation();
-  const { setting, sources } = props.secret;
-  const [draft, setDraft] = useState(() => providerSecretDraft(setting));
-  const [problem, setProblem] = useState<string | undefined>(undefined);
-  const settle = (next: Parameters<typeof applyNewProviderInstance>[1] | null) => {
-    dismissKeyboard();
-    if (next !== null) props.change((form) => applyNewProviderInstance(form, next));
-    navigation.goBack();
-  };
+  const { setting, draft, sources, problem } = secret;
+  const [checked, setChecked] = useState(false);
   return (
     <SheetPage
       title={setting.label}
       confirm={{
         label: m(msg("Done")),
         onPress: () => {
-          const settled = settleProviderSecret(setting, draft, sources, m);
-          if ("problem" in settled) setProblem(settled.problem);
-          else settle(settled.next);
+          dismissKeyboard();
+          if (problem === undefined) navigation.goBack();
+          else setChecked(true);
         },
       }}
     >
-      {[
-        ...secretValueSections(m, {
-          setting,
-          draft,
-          sources,
-          problem,
-          saving: false,
-          onChange: (next: SecretSettingDraft) => {
-            setDraft(next);
-            setProblem(undefined);
-          },
-        }),
-        setting.stored || setting.saved ? (
-          <GroupedSection key="clear">
-            <ActionRow
-              icon="trash"
-              destructive
-              title={m(msg`Clear ${{ field: setting.label }}`)}
-              onPress={() => settle(setting.save(""))}
-            />
-          </GroupedSection>
-        ) : null,
-      ]}
+      {secretValueSections(m, {
+        setting,
+        draft,
+        sources,
+        problem: checked || form.attempted ? problem : undefined,
+        saving: false,
+        onChange: (next) => {
+          setChecked(false);
+          change((current) => updateNewProviderSecret(current, setting.id, next));
+        },
+      })}
     </SheetPage>
   );
 }

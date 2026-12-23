@@ -3,12 +3,16 @@ import {
   ProviderDriverKind,
   type ProviderInstanceConfig,
 } from "@t3tools/contracts/providerInstance";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
 import { settleFormSave, startFormSave } from "./environmentForm.ts";
 import {
   chooseNewProvider,
+  hasNewProviderInput,
+  newProviderSecret,
+  updateNewProviderSecret,
   type NewProviderForm,
   newProviderForm,
   newProviderView,
@@ -65,11 +69,39 @@ describe("new provider", () => {
     });
   });
 
+  it("keeps a secret as typed, and drops a reference once the environments change", () => {
+    const mac = environment("mac");
+    const openCode = { driverKind: ProviderDriverKind.make("opencode"), label: "OpenCode" };
+    const id = "config.serverPassword";
+    let form = chooseNewProvider(newProviderForm([mac]), openCode);
+    expect(hasNewProviderInput(form, [mac])).toBe(false);
+    form = updateNewProviderSecret(form, id, { sourceId: null, text: "typed" });
+    expect(hasNewProviderInput(form, [mac])).toBe(true);
+    expect(newProviderSecret(view(form, mac), id)).toMatchObject({ draft: { text: "typed" } });
+    expect(view(form, mac).sent).toMatchObject({
+      instanceId: "opencode",
+      instance: { displayName: "OpenCode", config: { serverPassword: "typed" } },
+    });
+    form = updateNewProviderSecret(form, id, {
+      sourceId: SecretProviderId.make("vault"),
+      text: "not a reference",
+    });
+    expect(view(form, mac)).toMatchObject({ sent: null, problems: [id] });
+    form = toggleNewProviderEnvironment(form, mac.environmentId);
+    expect(view(form, mac).problems).toEqual([]);
+  });
+
   it("retries only what is missing with the same ID, and counts a write whose reply was lost", () => {
     const mac = environment("mac");
     const mini = environment("mini");
     let form = chooseNewProvider(newProviderForm([mac]), claude);
     form = toggleNewProviderEnvironment(form, mini.environmentId);
+    // Its own name would not tell this account from the one that is already there.
+    expect(view(form, mac, mini)).toMatchObject({ draft: { label: "" }, problems: ["name"] });
+    expect(view(updateNewProvider(form, { label: "Claude" }), mac, mini).problems).toEqual([
+      "name",
+    ]);
+    form = updateNewProvider(form, { label: "Side" });
     const sent = view(form, mac, mini).sent!;
     const choice = settleFormSave(
       startFormSave(form.choice, [mac, mini]),
