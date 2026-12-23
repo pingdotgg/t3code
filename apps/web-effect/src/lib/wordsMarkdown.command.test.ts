@@ -151,6 +151,17 @@ it.each([
 );
 
 it.each([
+  ["~/.zshrc", "~/.zshrc"],
+  ["~/.config/app/settings.json", "~/.config/app/settings.json"],
+  [".github/workflows/ci.yml", ".github/workflows/ci.yml"],
+])(
+  "a fence's info %j titles its code block with a home or dot folder path %j, as apps/web (#62829, #63278)",
+  (meta, title) => {
+    assert.strictEqual(extractFenceTitle(meta), title);
+  },
+);
+
+it.each([
   ["(auth)/[slug]/page.tsx", "(auth)/[slug]/page.tsx"],
   ["[[...slug]].tsx", "[[...slug]].tsx"],
   ["+page.svelte", "+page.svelte"],
