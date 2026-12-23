@@ -62,6 +62,8 @@ export const probeTimeout = (origin: string) =>
   isLocalLoopbackHost(new URL(origin).hostname) ? Duration.seconds(3) : Duration.seconds(10);
 /** How long a listing waits on a link's addresses; a real call still gives a waking peer `probeTimeout`. */
 const LIST_PROBE_TIMEOUT = Duration.seconds(3);
+/** The most a probe adds to its timeout for a name lookup worker that was starting meanwhile. */
+const LOOKUP_START_ALLOWANCE_MS = 10_000;
 
 /** Node's TLS verification code in a failed request's cause chain, if any. */
 const certificateErrorCode = (error: unknown) => {
@@ -295,6 +297,21 @@ const make = Effect.gen(function* () {
       Effect.provideService(HttpClient.HttpClient, peerHttpClient),
     );
 
+  // The lookup worker's start is this machine's delay, not the peer's: a probe it held up
+  // gets that time back, so a peer that answers is not reported as unreachable.
+  const probeDeadline = (timeout: Duration.Duration) =>
+    Effect.suspend(() => {
+      const extend = (counted: number, allowance: number): Effect.Effect<void> =>
+        Effect.suspend(() => {
+          const more = Math.min(peerNames.startingMillis() - counted, allowance);
+          return more <= 0
+            ? Effect.void
+            : Effect.sleep(more).pipe(Effect.andThen(extend(counted + more, allowance - more)));
+        });
+      const counted = peerNames.startingMillis();
+      return Effect.sleep(timeout).pipe(Effect.andThen(extend(counted, LOOKUP_START_ALLOWANCE_MS)));
+    });
+
   /** The environment answering at `origin`, or why nothing there answers as T3 Code. */
   const probe = (origin: string) => {
     const timeout = probeTimeout(origin);
@@ -306,7 +323,9 @@ const make = Effect.gen(function* () {
         schedule: Schedule.spaced("1 second"),
         while: (error) => certificateErrorCode(error) === undefined,
       }),
-      Effect.timeout(timeout),
+      Effect.raceFirst(
+        probeDeadline(timeout).pipe(Effect.andThen(Effect.fail(new Cause.TimeoutError()))),
+      ),
       // No cause: a decode error can carry the response body to the client.
       Effect.mapError((error) => probeFailure(origin, error, timeout)),
     );
@@ -666,7 +685,11 @@ const make = Effect.gen(function* () {
       link.urls.map((url) =>
         answersAs(url, link.environmentId).pipe(Effect.flatMap(Effect.fromOption)),
       ),
-    ).pipe(Effect.timeoutOption(LIST_PROBE_TIMEOUT), Effect.orElseSucceed(Option.none));
+    ).pipe(
+      Effect.asSome,
+      Effect.orElseSucceed(Option.none),
+      Effect.raceFirst(Effect.as(probeDeadline(LIST_PROBE_TIMEOUT), Option.none())),
+    );
     if (Option.isNone(answered)) return { ...link, status: "unreachable" };
     return { ...(yield* withLabel(link, answered.value.label)), status: "reachable" };
   });

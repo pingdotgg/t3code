@@ -9,6 +9,7 @@ import * as Context from "effect/Context";
 import type * as Undici from "undici";
 
 import { loadUndici, makeHttp1Dispatcher } from "../outboundHttp.ts";
+import * as SpawnWorker from "../process/SpawnWorker.ts";
 import type { PeerNameLookupReply, PeerNameLookupRequest } from "./peerNameLookupWorker.ts";
 
 /** A lookup that took longer than this marks its name as slow. */
@@ -26,6 +27,8 @@ export interface PeerNameResolver {
   ) => Promise<ReadonlyArray<NodeDns.LookupAddress>>;
   /** How many lookups it runs at once. */
   readonly concurrent: number;
+  /** Starts what lookups need. Pending while that is still starting; never rejects. */
+  readonly ready?: () => Promise<void> | undefined;
 }
 
 /** Replaces the worker process. Tests set it to hold a lookup the way a slow resolver does. */
@@ -48,7 +51,9 @@ const workerThreadsForPlatform = (platform: NodeJS.Platform): number =>
 export const WORKER_CONCURRENT = DEFAULT_WORKER_THREADS / 2;
 
 interface RunningWorker {
-  readonly process: NodeChildProcess.ChildProcess;
+  readonly process: NodeChildProcess.ChildProcess | ReturnType<typeof SpawnWorker.spawnPiped>;
+  /** Settles once the process exists or could not be made; unset when the start did not wait. */
+  starting: Promise<void> | undefined;
   readonly asked: Map<
     number,
     {
@@ -106,22 +111,46 @@ export const makeWorkerResolver = (host: {
     idleTimer.unref();
   };
 
-  const start = (): RunningWorker => {
-    const started = NodeChildProcess.spawn(
-      host.executable,
-      [...(host.isExecutable ? [] : [entry]), "__peer-name-lookup"],
-      {
+  const launch = () => {
+    const args = [...(host.isExecutable ? [] : [entry]), "__peer-name-lookup"];
+    const env = {
+      ...host.environment,
+      ELECTRON_RUN_AS_NODE: "1",
+      UV_THREADPOOL_SIZE: String(workerThreads),
+    };
+    if (host.platform !== "win32") {
+      return NodeChildProcess.spawn(host.executable, args, {
         stdio: ["pipe", "pipe", "ignore"],
-        windowsHide: true,
-        env: {
-          ...host.environment,
-          ELECTRON_RUN_AS_NODE: "1",
-          UV_THREADPOOL_SIZE: String(workerThreads),
-        },
-      },
-    );
+        env,
+      });
+    }
+    // CreateProcess holds the thread that calls it, for seconds on a busy machine, so a
+    // launcher thread makes the call and this one goes on serving clients.
+    const child = SpawnWorker.spawnPiped(host.executable, args, { windowsHide: true, env });
+    // The worker starts nothing of its own, so ending it needs no taskkill.
+    child.killsTree = false;
+    child.stderr.resume();
+    return child;
+  };
+
+  const start = (): RunningWorker => {
+    const started = launch();
     const asked: RunningWorker["asked"] = new Map();
-    const running: RunningWorker = { process: started, asked };
+    const running: RunningWorker = { process: started, asked, starting: undefined };
+    if (host.platform === "win32") {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      running.starting = promise;
+      const settled = () => {
+        running.starting = undefined;
+        resolve();
+      };
+      started.once("error", settled);
+      started.once("spawn", () => {
+        settled();
+        // Whoever asked for the start may have given up on it since.
+        if (worker === running && asked.size === 0) scheduleIdleShutdown();
+      });
+    }
     const ended = () => {
       if (worker === running) {
         worker = undefined;
@@ -167,6 +196,8 @@ export const makeWorkerResolver = (host: {
           current.process.stdin?.write(`${JSON.stringify(request)}\n`);
         });
 
+  const ready = () => (cannotStart ? undefined : (worker ??= start()).starting);
+
   const close = () => {
     clearIdleTimer();
     const current = worker;
@@ -174,7 +205,7 @@ export const makeWorkerResolver = (host: {
     current?.process.kill();
   };
 
-  return { lookup, concurrent, close, pid: () => worker?.process.pid };
+  return { lookup, concurrent, ready, close, pid: () => worker?.process.pid };
 };
 
 type Waiter = (
@@ -198,6 +229,8 @@ export const make = (resolver: PeerNameResolver, now: () => number) => {
   const slowLimit = Math.max(1, Math.floor(limit / 4));
   const pending = new Map<string, Pending>();
   const slowAt = new Map<string, number>();
+  let starting: { readonly since: number } | undefined;
+  let startedMillis = 0;
 
   const start = (host: string, entry: Pending) => {
     const startedAt = now();
@@ -238,6 +271,21 @@ export const make = (resolver: PeerNameResolver, now: () => number) => {
         waiting.push([host, entry]);
       }
     }
+    // Names wait unstarted for a resolver that is still starting, so the time its start takes
+    // is not held against them as slowness.
+    if (starting === undefined && waiting.length > 0) {
+      const ready = resolver.ready?.();
+      if (ready !== undefined) {
+        const began = { since: time };
+        starting = began;
+        void ready.then(() => {
+          starting = undefined;
+          startedMillis += now() - began.since;
+          admit();
+        });
+      }
+    }
+    if (starting !== undefined) return;
     for (const slow of [false, true]) {
       for (const [host, entry] of waiting) {
         if (slowAt.has(host) !== slow) continue;
@@ -272,7 +320,11 @@ export const make = (resolver: PeerNameResolver, now: () => number) => {
     admit();
   };
 
-  return { lookup };
+  /** How long names have waited for the resolver to start, in all and up to now. */
+  const startingMillis = () =>
+    startedMillis + (starting === undefined ? 0 : now() - starting.since);
+
+  return { lookup, startingMillis };
 };
 
 /**

@@ -125,6 +125,48 @@ it("looks a name up at once while the names of every other peer, never seen befo
   expect(await healthy).toBe("127.0.0.1");
 });
 
+it("holds names back while the resolver starts, and does not call them slow for it", async () => {
+  const start = Promise.withResolvers<void>();
+  let starting: Promise<void> | undefined = start.promise;
+  const lookedUp: Array<string> = [];
+  let time = 0;
+  const names = PeerNameLookup.make(
+    {
+      concurrent: 4,
+      ready: () => starting,
+      lookup: (host) => {
+        lookedUp.push(host);
+        return host.startsWith("slow") ? new Promise(() => {}) : Promise.resolve(LOOPBACK);
+      },
+    },
+    () => time,
+  );
+  const ask = (host: string) =>
+    new Promise<string>((resolve) => {
+      names.lookup(host, {}, (_error, address) => resolve(String(address)));
+    });
+  const asked = ask("healthy.example");
+  expect(lookedUp).toEqual([]);
+  time += 3_500;
+  expect(names.startingMillis()).toBe(3_500);
+  starting = undefined;
+  start.resolve();
+  expect(await asked).toBe("127.0.0.1");
+  expect(names.startingMillis()).toBe(3_500);
+
+  // The one slot for names known to be slow is taken; a name the start held up is not behind it.
+  void ask("slow-0.example");
+  time += 10_001;
+  void ask("slow-1.example");
+  void ask("healthy.example");
+  expect(lookedUp).toEqual([
+    "healthy.example",
+    "slow-0.example",
+    "slow-1.example",
+    "healthy.example",
+  ]);
+});
+
 it("caps the Windows lookup worker pool to avoid committing 2 GiB of thread stacks", () => {
   const base = {
     executable: process.execPath,

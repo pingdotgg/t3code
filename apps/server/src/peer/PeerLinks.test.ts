@@ -428,6 +428,43 @@ it.effect("reaches a peer by host name while unseen slow names are held and more
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect(
+  "lists a peer as reachable when the lookup worker takes longer to start than a probe",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const b = yield* serveB(box);
+        const start = Promise.withResolvers<void>();
+        const startAsked = yield* Deferred.make<void>();
+        let started = false;
+        const a = yield* makeA(laptop).pipe(
+          Effect.provideService(PeerNameLookup.Resolver, {
+            concurrent: 32,
+            ready: () => {
+              if (started) return undefined;
+              Deferred.doneUnsafe(startAsked, Effect.void);
+              return start.promise;
+            },
+            lookup: () => Promise.resolve(LOOPBACK),
+          }),
+        );
+        const pairing = yield* b.auth.issuePairingCredential();
+        yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
+        yield* a.sql`
+        UPDATE peer_environment_links SET urls_json = ${JSON.stringify([byHostName(b)])}
+      `;
+
+        const listing = yield* a.links.list.pipe(Effect.forkScoped);
+        yield* Deferred.await(startAsked);
+        yield* TestClock.adjust(Duration.millis(3_500));
+        started = true;
+        start.resolve();
+        const listed = yield* Fiber.join(listing);
+        expect(listed.map((link) => link.status)).toEqual(["reachable"]);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("lists a peer as reachable at another address while its first one sleeps", () =>
   Effect.scoped(
     Effect.gen(function* () {
