@@ -1134,20 +1134,17 @@ export const make = Effect.gen(function* () {
       }
       // Closing the last window quits here. Ask first, while Cancel can still keep the window.
       event.preventDefault();
-      if (closeCheck === "pending") return;
+      // A second quit request stops the agents, so a close must not add one to a quit that is
+      // already pending, or that began during the lookup.
+      const quitRequested = () =>
+        Ref.getUnsafe(desktopState.quitPending) || Ref.getUnsafe(desktopState.quitting);
+      if (closeCheck === "pending" || quitRequested()) return;
       closeCheck = "pending";
       void runPromise(
         workingAgents.pipe(
           Effect.flatMap((agents) => {
             closeCheck = "none";
-            // A second quit request stops the agents, so a close must not add one to a quit that
-            // already asks, or that began during the lookup.
-            if (
-              window.isDestroyed() ||
-              Ref.getUnsafe(desktopState.askingToQuit) ||
-              Ref.getUnsafe(desktopState.quitting)
-            )
-              return Effect.void;
+            if (window.isDestroyed() || quitRequested()) return Effect.void;
             if (agents > 0) return electronApp.quit;
             closeCheck = "passed";
             return Effect.sync(() => window.close());

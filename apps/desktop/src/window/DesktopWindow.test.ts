@@ -1158,11 +1158,11 @@ describe("DesktopWindow", () => {
         // The shortcut asks to quit while a double-clicked close still looks for agents.
         assert.isTrue(close());
         assert.isTrue(close());
-        yield* Ref.set(state.askingToQuit, true);
+        yield* Ref.set(state.quitPending, true);
         yield* answerWith(1);
         assert.equal(quits, 0);
 
-        yield* Ref.set(state.askingToQuit, false);
+        yield* Ref.set(state.quitPending, false);
         assert.isTrue(close());
         yield* answerWith(1);
         assert.equal(quits, 1);

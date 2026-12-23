@@ -29,8 +29,9 @@ export class DesktopState extends Context.Service<
     readonly quitting: Ref.Ref<boolean>;
     // A plain quit destroyed every window and waits on shutdown; no restart or install owns the exit.
     readonly quitClosedWindows: Ref.Ref<boolean>;
-    // The dialog about working agents is open or about to open.
-    readonly askingToQuit: Ref.Ref<boolean>;
+    // From the lookup before the quit dialog until the app is back to normal, so also while agents
+    // finish in the background. Another quit request in that time stops them.
+    readonly quitPending: Ref.Ref<boolean>;
     // Set by DesktopBackendPool, which is built after the window that also reads it.
     readonly agentWork: Ref.Ref<Effect.Effect<AgentWork>>;
     // Set by DesktopUpdates.configure, which runs before the first backend start.
@@ -44,7 +45,7 @@ const make = Effect.all({
   backendReady: Ref.make(false),
   quitting: Ref.make(false),
   quitClosedWindows: Ref.make(false),
-  askingToQuit: Ref.make(false),
+  quitPending: Ref.make(false),
   agentWork: Ref.make<Effect.Effect<AgentWork>>(
     Effect.succeed({ working: 0, needsInput: 0, complete: true }),
   ),

@@ -320,12 +320,16 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
     const context = yield* Effect.context<DesktopLifecycleRegistrationServices>();
     const runEffect = Effect.runPromiseWith(context);
 
-    const leaveBackground = Effect.sync(() => {
-      const { tray } = quit;
-      if (tray === undefined) return;
+    const returnToRunning = Effect.suspend(() => {
       quit.phase = "running";
+      return Ref.set(state.quitPending, false);
+    });
+    const leaveBackground = Effect.suspend(() => {
+      const { tray } = quit;
+      if (tray === undefined) return Effect.void;
       removeTray(quit);
       tray.restoreWindows();
+      return returnToRunning;
     });
     const open = leaveBackground.pipe(
       Effect.andThen(desktopWindow.activate),
@@ -375,7 +379,7 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
         // Without a tray icon the app stays open, so the agents still finish.
         if (hidden) return;
       }
-      quit.phase = "running";
+      yield* returnToRunning;
       // Elsewhere an app with no window has no way back.
       if (environment.platform !== "darwin") yield* desktopWindow.activate;
     }).pipe(
@@ -388,7 +392,6 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
           ),
         ),
       ),
-      Effect.ensuring(Ref.set(state.askingToQuit, false)),
       Effect.withSpan("desktop.lifecycle.askAboutAgents"),
     );
     yield* electronTheme.onUpdated(() => {
@@ -425,7 +428,7 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
         () => environment.platform === "linux" && Effect.runSyncWith(context)(isInstallActive),
         () => {
           quit.phase = "asking";
-          void runEffect(Ref.set(state.askingToQuit, true).pipe(Effect.andThen(askAboutAgents)));
+          void runEffect(Ref.set(state.quitPending, true).pipe(Effect.andThen(askAboutAgents)));
         },
       );
     });
