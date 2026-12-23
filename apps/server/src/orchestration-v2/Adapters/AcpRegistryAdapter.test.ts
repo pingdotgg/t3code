@@ -1915,6 +1915,51 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect.each(["approval-required", "full-access"] as const)(
+    "asks a multiple-choice permission request as a question in %s",
+    (runtimeMode) =>
+      Effect.gen(function* () {
+        let recordedOutcome: unknown;
+        const reg = yield* openRegistryHarness({
+          settings: { source: "local", commandPath: "cmd", commandArgs: ["acp"] },
+          runtimeMode,
+          continuationEnabled: false,
+          runtime: {
+            initializeResult: defaultAcpInitializeResult({
+              protocolVersion: 1,
+              agentInfo: { name: "Command Code", version: "1.100.1" },
+              agentCapabilities: { loadSession: true },
+            }),
+            onPrompt: Effect.fn("question.onPrompt")(function* (_p, _o, ctrl) {
+              const reply = yield* ctrl.requestPermission({
+                sessionId: ROOT,
+                toolCall: {
+                  toolCallId: "question",
+                  title: "A or B: Which option do you pick: A or B?",
+                  kind: "other",
+                  status: "pending",
+                  rawInput: { question: "Which option do you pick: A or B?", options: ["A", "B"] },
+                },
+                options: [
+                  { optionId: "option_0", name: "A: Select option A.", kind: "allow_once" },
+                  { optionId: "option_1", name: "B: Select option B.", kind: "allow_once" },
+                ],
+              });
+              recordedOutcome = reply.outcome;
+              return END_TURN;
+            }),
+          },
+        });
+        const turn = yield* reg.thread.startTurn("test prompt");
+        const request = yield* Effect.raceFirst(
+          turn.awaitRequest(),
+          turn.awaitTerminal().pipe(Effect.as(undefined)),
+        );
+        assert.isUndefined(recordedOutcome, "answered without asking the user");
+        assert.equal(request?.kind, "user_input");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each(["error", "end_turn"] as const)(
     "hands live Claude child tools to the next run after %s and keeps nested output in the child",
     (stopReason) =>
