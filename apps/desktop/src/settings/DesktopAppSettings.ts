@@ -176,6 +176,7 @@ export class DesktopAppSettings extends Context.Service<
   {
     readonly load: Effect.Effect<DesktopSettings>;
     readonly get: Effect.Effect<DesktopSettings>;
+    readonly getPreferences: Effect.Effect<DesktopSettings>;
     readonly setLocalEnvironmentEnabled: (
       enabled: boolean,
     ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
@@ -215,6 +216,7 @@ export class DesktopAppSettings extends Context.Service<
       DesktopSettingsWriteError
     >;
     readonly applyWslWindowsFallbackInMemory: Effect.Effect<DesktopSettingsChange>;
+    readonly useWindowsForLaunch: Effect.Effect<void>;
   }
 >()("@t3tools/desktop/settings/DesktopAppSettings") {}
 
@@ -459,23 +461,28 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
-  const settingsRef = yield* SynchronizedRef.make(environment.defaultDesktopSettings);
+  const settingsRef = yield* SynchronizedRef.make({
+    settings: environment.defaultDesktopSettings,
+    windowsForLaunch: false,
+  });
   // Writing over a settings file we could not read would erase the preferences it holds.
   const persistenceEnabled = yield* Ref.make(true);
 
-  const updateInMemory = (update: (settings: DesktopSettings) => DesktopSettings) =>
-    SynchronizedRef.modify(settingsRef, (settings) => {
-      const nextSettings = update(settings);
-      return [settingsChange(nextSettings, nextSettings !== settings), nextSettings] as const;
-    });
+  // Only the running backend sees a temporary fallback. Settings and disk keep the user's mode.
+  const getPreferences = Effect.map(SynchronizedRef.get(settingsRef), (state) => state.settings);
+  const get = Effect.map(SynchronizedRef.get(settingsRef), ({ settings, windowsForLaunch }) =>
+    windowsForLaunch ? applyWslWindowsFallback(settings) : settings,
+  );
 
   const persist = (
     update: (settings: DesktopSettings) => DesktopSettings,
+    mode: "settings" | "wsl-mode" = "settings",
   ): Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError> =>
-    SynchronizedRef.modifyEffect(settingsRef, (settings) => {
-      const nextSettings = update(settings);
-      if (nextSettings === settings) {
-        return Effect.succeed([settingsChange(settings, false), settings] as const);
+    SynchronizedRef.modifyEffect(settingsRef, (state) => {
+      const nextSettings = update(state.settings);
+      const windowsForLaunch = mode !== "wsl-mode" && state.windowsForLaunch;
+      if (nextSettings === state.settings && windowsForLaunch === state.windowsForLaunch) {
+        return Effect.succeed([settingsChange(state.settings, false), state] as const);
       }
 
       return Ref.get(persistenceEnabled).pipe(
@@ -496,12 +503,16 @@ export const make = Effect.gen(function* () {
               )
             : Effect.void,
         ),
-        Effect.as([settingsChange(nextSettings, true), nextSettings] as const),
+        Effect.as([
+          settingsChange(nextSettings, true),
+          { settings: nextSettings, windowsForLaunch },
+        ] as const),
       );
     });
 
   return DesktopAppSettings.of({
-    get: SynchronizedRef.get(settingsRef),
+    get,
+    getPreferences,
     load: Effect.gen(function* () {
       const settings = yield* readSettings(fileSystem, environment.desktopSettingsPath).pipe(
         Effect.catch((cause) =>
@@ -515,7 +526,8 @@ export const make = Effect.gen(function* () {
           ),
         ),
       );
-      return yield* SynchronizedRef.setAndGet(settingsRef, settings);
+      yield* SynchronizedRef.set(settingsRef, { settings, windowsForLaunch: false });
+      return settings;
     }).pipe(Effect.withSpan("desktop.settings.load")),
     setMainWindowBounds: Effect.fn("desktop.settings.setMainWindowBounds")(
       function* (bounds, isMaximized) {
@@ -555,7 +567,7 @@ export const make = Effect.gen(function* () {
     }),
     setWslBackendEnabled: Effect.fn("desktop.settings.setWslBackendEnabled")(function* (enabled) {
       yield* Effect.annotateCurrentSpan({ enabled });
-      return yield* persist((settings) => setWslBackendEnabled(settings, enabled));
+      return yield* persist((settings) => setWslBackendEnabled(settings, enabled), "wsl-mode");
     }),
     setWslDistro: Effect.fn("desktop.settings.setWslDistro")(function* (distro) {
       yield* Effect.annotateCurrentSpan({ distro: distro ?? null });
@@ -563,7 +575,7 @@ export const make = Effect.gen(function* () {
     }),
     setWslOnly: Effect.fn("desktop.settings.setWslOnly")(function* (enabled) {
       yield* Effect.annotateCurrentSpan({ enabled });
-      return yield* persist((settings) => setWslOnly(settings, enabled));
+      return yield* persist((settings) => setWslOnly(settings, enabled), "wsl-mode");
     }),
     setLocalEnvironmentEnabled: Effect.fn("desktop.settings.setLocalEnvironmentEnabled")(
       function* (enabled) {
@@ -571,12 +583,20 @@ export const make = Effect.gen(function* () {
         return yield* persist((settings) => setLocalEnvironmentEnabled(settings, enabled));
       },
     ),
-    applyWslWindowsFallback: persist(applyWslWindowsFallback).pipe(
+    applyWslWindowsFallback: persist(applyWslWindowsFallback, "wsl-mode").pipe(
       Effect.withSpan("desktop.settings.applyWslWindowsFallback"),
     ),
-    applyWslWindowsFallbackInMemory: updateInMemory(applyWslWindowsFallback).pipe(
-      Effect.withSpan("desktop.settings.applyWslWindowsFallbackInMemory"),
-    ),
+    applyWslWindowsFallbackInMemory: SynchronizedRef.modify(settingsRef, (state) => {
+      const next = applyWslWindowsFallback(state.settings);
+      return [
+        settingsChange(next, next !== state.settings),
+        { settings: next, windowsForLaunch: false },
+      ] as const;
+    }).pipe(Effect.withSpan("desktop.settings.applyWslWindowsFallbackInMemory")),
+    useWindowsForLaunch: SynchronizedRef.update(settingsRef, (state) => ({
+      ...state,
+      windowsForLaunch: true,
+    })),
   });
 });
 
@@ -586,16 +606,45 @@ export const layerTest = (initialSettings: DesktopSettings = DEFAULT_DESKTOP_SET
   Layer.effect(
     DesktopAppSettings,
     Effect.gen(function* () {
-      const settingsRef = yield* SynchronizedRef.make(initialSettings);
-      const update = (f: (settings: DesktopSettings) => DesktopSettings) =>
-        SynchronizedRef.modify(settingsRef, (settings) => {
-          const nextSettings = f(settings);
-          return [settingsChange(nextSettings, nextSettings !== settings), nextSettings] as const;
+      const settingsRef = yield* SynchronizedRef.make({
+        settings: initialSettings,
+        windowsForLaunch: false,
+      });
+      const getPreferences = Effect.map(
+        SynchronizedRef.get(settingsRef),
+        (state) => state.settings,
+      );
+      const update = (
+        f: (settings: DesktopSettings) => DesktopSettings,
+        mode: "settings" | "wsl-mode" = "settings",
+      ) =>
+        SynchronizedRef.modify(settingsRef, (state) => {
+          const nextSettings = f(state.settings);
+          const windowsForLaunch = mode !== "wsl-mode" && state.windowsForLaunch;
+          if (nextSettings === state.settings && windowsForLaunch === state.windowsForLaunch) {
+            return [settingsChange(state.settings, false), state] as const;
+          }
+          return [
+            settingsChange(nextSettings, true),
+            { settings: nextSettings, windowsForLaunch },
+          ] as const;
         });
 
       return DesktopAppSettings.of({
-        get: SynchronizedRef.get(settingsRef),
-        load: SynchronizedRef.get(settingsRef),
+        get: Effect.map(SynchronizedRef.get(settingsRef), ({ settings, windowsForLaunch }) =>
+          windowsForLaunch ? applyWslWindowsFallback(settings) : settings,
+        ),
+        getPreferences,
+        load: SynchronizedRef.modify(
+          settingsRef,
+          (state) =>
+            [
+              state.settings,
+              state.windowsForLaunch
+                ? { settings: state.settings, windowsForLaunch: false }
+                : state,
+            ] as const,
+        ),
         setMainWindowBounds: Effect.fn("DesktopAppSettings.setMainWindowBounds")((b, max) =>
           update((settings) => setMainWindowBounds(settings, b, max)),
         ),
@@ -615,19 +664,29 @@ export const layerTest = (initialSettings: DesktopSettings = DEFAULT_DESKTOP_SET
           update((settings) => setUpdateMirrorUrl(settings, mirrorUrl)),
         ),
         setWslBackendEnabled: Effect.fn("DesktopAppSettings.setWslBackendEnabled")((enabled) =>
-          update((settings) => setWslBackendEnabled(settings, enabled)),
+          update((settings) => setWslBackendEnabled(settings, enabled), "wsl-mode"),
         ),
         setWslDistro: Effect.fn("DesktopAppSettings.setWslDistro")((distro) =>
           update((settings) => setWslDistro(settings, distro)),
         ),
         setWslOnly: Effect.fn("DesktopAppSettings.setWslOnly")((enabled) =>
-          update((settings) => setWslOnly(settings, enabled)),
+          update((settings) => setWslOnly(settings, enabled), "wsl-mode"),
         ),
         setLocalEnvironmentEnabled: Effect.fn("DesktopAppSettings.setLocalEnvironmentEnabled")(
           (enabled) => update((settings) => setLocalEnvironmentEnabled(settings, enabled)),
         ),
-        applyWslWindowsFallback: update(applyWslWindowsFallback),
-        applyWslWindowsFallbackInMemory: update(applyWslWindowsFallback),
+        applyWslWindowsFallback: update(applyWslWindowsFallback, "wsl-mode"),
+        applyWslWindowsFallbackInMemory: SynchronizedRef.modify(settingsRef, (state) => {
+          const next = applyWslWindowsFallback(state.settings);
+          return [
+            settingsChange(next, next !== state.settings),
+            { settings: next, windowsForLaunch: false },
+          ] as const;
+        }),
+        useWindowsForLaunch: SynchronizedRef.update(settingsRef, (state) => ({
+          ...state,
+          windowsForLaunch: true,
+        })),
       });
     }),
   );

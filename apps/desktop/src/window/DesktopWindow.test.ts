@@ -296,6 +296,7 @@ function layerTest(input: {
   ) => Effect.sync(() => ({ settings: (desktopSettings = fn(desktopSettings)), changed: true }));
   const layerDesktopAppSettings = Layer.mock(DesktopAppSettings.DesktopAppSettings, {
     get: Effect.sync(() => desktopSettings),
+    getPreferences: Effect.sync(() => desktopSettings),
     load: Effect.sync(() => desktopSettings),
     setMainWindowBounds: (bounds, isMaximized) =>
       Effect.gen(function* () {
@@ -317,6 +318,7 @@ function layerTest(input: {
       }),
     setPopoutWindowState: (k, p) => updateSettings((s) => patchPopoutWindowSettings(s, k, p)),
     setToolWindowState: (k, p) => updateSettings((s) => patchToolWindowSettings(s, k, p)),
+    useWindowsForLaunch: Effect.die("unexpected WSL Windows fallback"),
   });
 
   const layerElectronWindow = Layer.succeed(ElectronWindow.ElectronWindow, {

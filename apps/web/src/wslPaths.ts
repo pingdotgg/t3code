@@ -143,6 +143,8 @@ export function applyWslEnvironmentConfiguration<TEnvironmentId extends string>(
   if (
     configuration.enabled &&
     configuration.wslOnly &&
+    // The preference can still be WSL-only while Windows is running for this launch.
+    primaryRunningDistro !== null &&
     primaryEnvironmentId !== null &&
     !candidates.some((candidate) => candidate.environmentId === primaryEnvironmentId)
   ) {
@@ -151,7 +153,7 @@ export function applyWslEnvironmentConfiguration<TEnvironmentId extends string>(
       {
         environmentId: primaryEnvironmentId,
         ...configuredBackend,
-        runningDistro: primaryRunningDistro ?? configuredBackend.runningDistro,
+        runningDistro: primaryRunningDistro,
       },
     ];
   }

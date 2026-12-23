@@ -242,6 +242,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   const setMirrorUrlError = options.setMirrorUrlError;
   const layerSettings = Layer.succeed(DesktopAppSettings.DesktopAppSettings, {
     get: Effect.sync(() => testSettings),
+    getPreferences: Effect.sync(() => testSettings),
     load: Effect.sync(() => testSettings),
     setMainWindowBounds: () => Effect.die("unexpected main window bounds update"),
     setPopoutWindowState: () => Effect.die("unexpected popout window state update"),
@@ -267,6 +268,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     setWslOnly: () => Effect.die("unexpected WSL-only toggle"),
     applyWslWindowsFallback: Effect.die("unexpected WSL Windows fallback"),
     applyWslWindowsFallbackInMemory: Effect.die("unexpected WSL Windows fallback"),
+    useWindowsForLaunch: Effect.die("unexpected WSL Windows fallback"),
   } satisfies DesktopAppSettings.DesktopAppSettings["Service"]);
 
   const updateRestartMarkers = new Set<string>();
