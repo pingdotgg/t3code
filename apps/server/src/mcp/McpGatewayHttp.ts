@@ -1,21 +1,18 @@
-// /mcp/up/<name>: a verbatim relay to the upstream a session was routed to (McpGateway).
-// Only the bytes pass through, never T3's schemas, so foreign payloads and SSE reach the agent
-// as the upstream sent them. The session's T3 bearer stops here; the upstream's own token is
-// added here and goes nowhere else.
-import { mcpServerVariableRecord, type ThreadId } from "@t3tools/contracts";
+// HTTP routes relay bytes verbatim and add the upstream token on the last hop.
+// Claude command routes use the same session check before bridging JSON-RPC to stdio.
+import { mcpServerVariableRecord } from "@t3tools/contracts/agentTools";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import {
-  FetchHttpClient,
-  HttpClient,
-  HttpClientRequest,
-  HttpRouter,
-  HttpServerRequest,
-  HttpServerResponse,
-} from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -100,7 +97,7 @@ const makeHandler = Effect.gen(function* () {
    * recorded when a session is prepared; settings or the thread's switches may have changed since.
    */
   const stillAllowed = Effect.fn("McpGatewayHttp.stillAllowed")(
-    function* (threadId: ThreadId, upstream: McpGateway.McpGatewayUpstream) {
+    function* (threadId: ThreadId, upstream: Parameters<typeof gatewayStillAllows>[2]) {
       return gatewayStillAllows(
         yield* settings.getSettings,
         yield* projections.getThreadShell(threadId),
@@ -145,9 +142,12 @@ const makeHandler = Effect.gen(function* () {
         },
       );
     }
-    const route = yield* gateway.upstream(scope, name);
+    const { threadId, providerSessionId } = scope.thread;
+    const route = name.startsWith("~")
+      ? (yield* gateway.stdio(threadId, providerSessionId))?.get(name)
+      : yield* gateway.upstream(scope, name);
     const allowed =
-      route !== undefined && (yield* stillAllowed(scope.thread.threadId, route.upstream));
+      route && (yield* stillAllowed(threadId, "upstream" in route ? route.upstream : route));
     if (route === undefined || !allowed) {
       yield* Effect.logWarning("mcp-gateway.refused", {
         threadId: scope.thread.threadId,
@@ -156,12 +156,11 @@ const makeHandler = Effect.gen(function* () {
       });
       return HttpServerResponse.empty({ status: 404 });
     }
-    const { upstream } = route;
 
     // An upstream session belongs to the credential it was created for; an unknown one is
     // answered as expired, so the agent starts its own.
     const sessionId = request.headers[SESSION_HEADER];
-    if (sessionId !== undefined && !route.ownsSession(sessionId)) {
+    if (sessionId !== undefined && "ownsSession" in route && !route.ownsSession(sessionId)) {
       return HttpServerResponse.empty({ status: 404 });
     }
 
@@ -177,6 +176,18 @@ const makeHandler = Effect.gen(function* () {
       body = read.value;
     }
 
+    if ("handle" in route) {
+      const current = yield* registry.resolve(bearer);
+      if (
+        current?.thread.threadId !== threadId ||
+        current.thread.providerSessionId !== providerSessionId ||
+        (yield* gateway.stdio(threadId, providerSessionId))?.get(name) !== route ||
+        !(yield* stillAllowed(threadId, route))
+      )
+        return HttpServerResponse.empty({ status: 404 });
+      return yield* route.handle(method, sessionId, body);
+    }
+    const { upstream } = route;
     const forwarded: Record<string, string> = {};
     for (const [header, value] of Object.entries(request.headers)) {
       if (value !== undefined && isForwardedRequestHeader(header)) forwarded[header] = value;
@@ -211,15 +222,6 @@ const makeHandler = Effect.gen(function* () {
       );
     };
 
-    // A handshake that fails is the provider's startup failure, which its adapter shows with a
-    // Sign in card (asking the gateway); a later call fails mid-turn, where only T3 can ask.
-    const handshake = body === undefined || isHandshake(body);
-    const signInRequired = Effect.sync(() => route.setSignInRequired(true)).pipe(
-      Effect.andThen(handshake ? Effect.void : notices.announce(scope.thread.threadId, name)),
-      Effect.as(
-        refuse(401, "mcp_sign_in_required", `Sign in to ${name} in T3 Code, then try again.`),
-      ),
-    );
     /**
      * Authorization as of now, checked right before anything goes upstream: the credential still
      * resolves to this session, the route is still current, and settings still allow it.
@@ -237,9 +239,28 @@ const makeHandler = Effect.gen(function* () {
     /** Runs `work` unless the route ends first; undefined when it did. */
     const whileRouted = <A, E, R>(work: Effect.Effect<A, E, R>) =>
       Effect.raceFirst(
-        work.pipe(Effect.map((value) => ({ value }))),
+        route.active.pipe(
+          Effect.flatMap((active) =>
+            active ? work.pipe(Effect.map((value) => ({ value }))) : Effect.undefined,
+          ),
+        ),
         route.ended.pipe(Effect.as(undefined)),
       );
+
+    const signInRequired = whileRouted(
+      Effect.gen(function* () {
+        route.setSignInRequired(true);
+        // Startup failures live in Settings. Only a failed call mid-turn needs a chat prompt.
+        if (body !== undefined && !isHandshake(body)) {
+          yield* notices.announce(scope.thread.threadId, name);
+        }
+        return refuse(
+          401,
+          "mcp_sign_in_required",
+          `Sign in to ${name} in T3 Code, then try again.`,
+        );
+      }),
+    ).pipe(Effect.map((result) => result?.value ?? revokedResponse));
 
     const token = yield* whileRouted(oauth.accessToken(upstream));
     if (token === undefined) return revokedResponse;
@@ -268,6 +289,7 @@ const makeHandler = Effect.gen(function* () {
       });
       return refuse(502, "mcp_upstream_redirect", `${name} answered with a redirect.`);
     }
+    if (!(yield* route.active)) return revokedResponse;
     const issued = response.headers[SESSION_HEADER];
     if (issued !== undefined && response.status < 300) route.claimSession(issued);
     if (response.status < 300) route.setSignInRequired(false);
@@ -307,10 +329,7 @@ const layerPolicyWatch = Layer.effectDiscard(
   Effect.gen(function* () {
     const settings = yield* ServerSettings.ServerSettingsService;
     const gateway = yield* McpGateway.McpGateway;
-    yield* settings.streamChanges.pipe(
-      Stream.runForEach(() => gateway.policyChanged),
-      Effect.forkScoped,
-    );
+    yield* settings.streamChanges.pipe(Stream.runForEach(gateway.policyChanged), Effect.forkScoped);
   }),
 );
 

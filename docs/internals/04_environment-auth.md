@@ -35,7 +35,9 @@ model.
   the method's scope. Clients hide the secret provider picker from sessions without it.
 - **Project scripts need `orchestration:operate`.** The host runs a saved project script itself,
   on worktree creation and on settle, so saving one needs `orchestration:operate` on top of
-  `settings:write`, whether it arrives in a settings patch or a project update.
+  `settings:write`, whether it arrives in a settings patch or a project update. A scheduled
+  task's gate script is the same kind of host command and rides on the task's
+  `orchestration:operate` save; agents cannot set one because MCP `schedule_task` omits it.
 - **Backward-compatible scope evolution.** Token exchange intersects requested scopes with the
   pairing grant, dropping retired/unknown names and failing before consuming a link if none remain.
   Stored grants are never expanded when scopes split. Auth responses preserve legacy `scopes`
@@ -59,6 +61,9 @@ model.
   picks its own modes, so only a caller at the broadest mode a thread may run in here (full access,
   or an administrator's ceiling below it) can start or change runs, change what workflows store, or
   read webhook paths. Narrower callers can still read runs.
+- **Local MCP commands belong to one provider session.** Only its current credential can use its
+  gateway routes. Worktrees of the same project share discovery replies on disk. Keep credentials,
+  command arguments and environment settings out of those files.
 - **A project's worktree layout commands run only as a person approved them.** The commands come
   from the project folder's `t3.json` and run as the server's OS user, so each runs only after a
   client session holding `terminal:operate` approved its exact text for that project.

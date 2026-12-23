@@ -1,4 +1,5 @@
-import { type AssistantCitation, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
+import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   serializeAssistantCitation,
   withAssistantCitationComment,
@@ -49,6 +50,25 @@ vi.mock(import("../../state/environments"), async (importOriginal) => ({
   useEnvironment: ((environmentId: string | null) =>
     environmentId === environment.environmentId ? environment : null) as never,
 }));
+vi.mock(import("../../state/presentation"), async (importOriginal) => {
+  const actual = await importOriginal();
+  const { Atom } = await import("effect/reactivity");
+  const envPresentation = Atom.make({
+    entry: { target: { label: environment.environmentId } },
+    serverConfig: environment.serverConfig,
+  });
+  const emptyPresentation = Atom.make(null);
+  return {
+    ...actual,
+    environmentPresentations: {
+      ...actual.environmentPresentations,
+      presentationAtom: ((environmentId: string) =>
+        environmentId === environment.environmentId
+          ? envPresentation
+          : emptyPresentation) as typeof actual.environmentPresentations.presentationAtom,
+    },
+  };
+});
 vi.mock(import("../../speech/runEnvironmentSpeech"), () => ({
   runEnvironmentSpeech: Effect.runPromise as never,
 }));
@@ -283,13 +303,13 @@ describe("citation comment voice persistence across thread switches", () => {
     expect(start).not.toBeNull();
     await act(async () => start!.click());
     await vi.waitFor(() =>
-      expect(document.querySelector('button[aria-label="Finish voice input"]')).not.toBeNull(),
+      expect(document.querySelector('button[aria-label="Stop voice input"]')).not.toBeNull(),
     );
   }
 
   async function stopDictation() {
     const finish = document.querySelector<HTMLButtonElement>(
-      'button[aria-label="Finish voice input"]',
+      'button[aria-label="Stop voice input"]',
     );
     expect(finish).not.toBeNull();
     await act(async () => finish!.click());

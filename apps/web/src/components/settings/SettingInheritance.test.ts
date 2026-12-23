@@ -1,4 +1,5 @@
-import { DEFAULT_SERVER_SETTINGS, EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -97,11 +98,41 @@ describe("settingInheritanceLayers", () => {
       ),
     ).toBe(false);
   });
+  it("treats a project's pull request templates override as inherited on the writing row", () => {
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      projectSettingsOverrides: {
+        [projectId]: {
+          sourceControlWritingStyle: {
+            ...DEFAULT_SERVER_SETTINGS.sourceControlWritingStyle,
+            followChangeRequestTemplates: false,
+          },
+        },
+      },
+    };
+    const layers = settingInheritanceLayers(
+      {
+        environmentId,
+        label: "Laptop",
+        projectId,
+        ...resolveProjectSettings(settings, projectId),
+      },
+      settings,
+      "sourceControlWritingStyle",
+      undefined,
+      ["mode", "customInstructions"],
+    );
+    expect(layers.map((layer) => [layer.key, layer.effective])).toEqual([
+      ["project", false],
+      ["environment", false],
+      ["built-in", true],
+    ]);
+  });
 });
 
 describe("settingInheritanceLayers agent feedback", () => {
-  it("labels agent feedback modes as the Labs picker does", () => {
-    const settings = { ...DEFAULT_SERVER_SETTINGS, agentFeedback: { mode: "on-request" as const } };
+  it("labels agent feedback modes for an explicit opt-out and the built-in default", () => {
+    const settings = { ...DEFAULT_SERVER_SETTINGS, agentFeedback: { mode: "off" as const } };
     const layers = settingInheritanceLayers(
       {
         environmentId,
@@ -113,8 +144,8 @@ describe("settingInheritanceLayers agent feedback", () => {
       "agentFeedback",
     );
     expect(layers.map((layer) => [layer.key, layer.value, layer.effective])).toEqual([
-      ["environment", "When I ask", true],
-      ["built-in", "Off", false],
+      ["environment", "Off", true],
+      ["built-in", "When I ask", false],
     ]);
   });
 });

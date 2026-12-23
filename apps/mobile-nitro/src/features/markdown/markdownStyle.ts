@@ -2,7 +2,7 @@ import {
   isMonochromeSourceControlIcon,
   sourceControlClients,
 } from "@t3tools/client-runtime/source-control-clients";
-import { INLINE_CODE_FILE_LINK_REGEX } from "@t3tools/shared/markdownLinks";
+import { inlineCodeFileLinkRegexFor } from "@t3tools/shared/markdownLinks";
 import {
   flattenThemeColor,
   isDarkThemeColor,
@@ -89,7 +89,7 @@ function hostLinkVariants(linkColor: string) {
 }
 
 /** `userBubble` is apps/mobile's user message style: every text role in the bubble's foreground. */
-export type MarkdownStyleVariant = "userBubble";
+export type MarkdownStyleVariant = "userBubble" | "forge";
 
 // Keyed by theme, resolver, and typography key so mounting a row costs no serialization.
 const styleJsons = new WeakMap<Theme, WeakMap<MessageResolver, Map<string, string>>>();
@@ -104,6 +104,7 @@ export function markdownStyleJson(
   resolve: MessageResolver,
   typography?: AppearanceTypography,
   variant?: MarkdownStyleVariant,
+  windowsDrivePaths?: boolean,
 ): string {
   let byResolver = styleJsons.get(theme);
   if (byResolver === undefined) {
@@ -115,11 +116,11 @@ export function markdownStyleJson(
     byTypography = new Map();
     byResolver.set(resolve, byTypography);
   }
-  const cacheKey = `${variant ?? ""}:${typography?.key ?? "default"}`;
+  const cacheKey = `${variant ?? ""}:${typography?.key ?? "default"}:${windowsDrivePaths !== false}`;
   let json = byTypography.get(cacheKey);
   if (json === undefined) {
     if (byTypography.size >= 8) byTypography.clear();
-    json = buildStyleJson(theme, resolve, typography, variant);
+    json = buildStyleJson(theme, resolve, typography, variant, windowsDrivePaths);
     byTypography.set(cacheKey, json);
   }
   return json;
@@ -130,6 +131,7 @@ function buildStyleJson(
   resolve: MessageResolver,
   typography?: AppearanceTypography,
   variant?: MarkdownStyleVariant,
+  windowsDrivePaths?: boolean,
 ): string {
   const sizes = resolveMarkdownFontSizes(
     typography?.appearance.baseFontSize ?? DEFAULT_BASE_FONT_SIZE,
@@ -187,7 +189,7 @@ function buildStyleJson(
     h4: heading(4),
     h5: heading(5),
     h6: heading(6),
-    link: { FontFamily: "", Color: linkColor, Underline: false },
+    link: { FontFamily: "", Color: linkColor, Underline: true },
     strong: { FontFamily: uiBoldFamily, FontWeight: "bold", Color: strongColor },
     emphasis: { FontFamily: "", FontStyle: "italic" },
     strikethrough: { Color: theme.tertiary },
@@ -297,7 +299,8 @@ function buildStyleJson(
   const flat: Record<string, unknown> = {
     codeBlockSyntaxColors: theme.syntax,
     linkVariants: hostLinkVariants(linkColor),
-    inlineCodeLinkPattern: INLINE_CODE_FILE_LINK_REGEX.source,
+    inlineCodeLinkPattern:
+      variant === "forge" ? undefined : inlineCodeFileLinkRegexFor(windowsDrivePaths).source,
     labels: {
       openLink: resolve(msg("Open link")),
       copyLink: resolve(msg("Copy link")),

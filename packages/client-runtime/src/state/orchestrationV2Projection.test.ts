@@ -1,31 +1,34 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
-  type ThreadPullRequestLink,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2PlanArtifact,
-  type OrchestrationV2Run,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2TurnItem,
   EventId,
   MessageId,
   PlanId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   NodeId,
   ProviderThreadId,
   RunId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ExecutionNode,
+  OrchestrationV2PlanArtifact,
+  OrchestrationV2Run,
+  OrchestrationV2ProviderThread,
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import * as DateTime from "effect/DateTime";
 
 import {
   applyOrchestrationV2ProjectionEvent,
   applyOrchestrationV2ThreadTextDelta,
   getProjectionArrayReplacementIndex,
+  restoreCachedProjectionVisibility,
 } from "./orchestrationV2Projection.ts";
 
 const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
@@ -159,6 +162,20 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
       expect(next?.updatedAt).toEqual(emptyProjection.thread.updatedAt);
     },
   );
+
+  it("keeps the thread's activity time when recovery ends leftover work", () => {
+    const item = { ...commandItem("item-stale"), status: "cancelled" as const };
+    const next = applyOrchestrationV2ProjectionEvent(emptyProjection, {
+      id: "recovery-cleanup" as OrchestrationV2DomainEvent["id"],
+      type: "turn-item.updated",
+      threadId,
+      cleanup: true,
+      occurredAt: DateTime.makeUnsafe("2026-06-20T01:00:00.000Z"),
+      payload: item,
+    });
+    expect(next?.turnItems).toEqual([item]);
+    expect(next?.updatedAt).toEqual(emptyProjection.updatedAt);
+  });
 
   it("applies thread lifecycle payloads instead of leaving stale metadata", () => {
     const archivedAt = DateTime.makeUnsafe("2026-06-20T01:00:00.000Z");
@@ -519,6 +536,23 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
     });
     expect(visibleIds(apply(requeued, [dispatchedSteer, starting]))).toEqual([steer.id, reply.id]);
     expect(visibleIds(apply(requeued, [starting, dispatchedSteer]))).toEqual([steer.id, reply.id]);
+    const delivered = apply(requeued, [dispatchedSteer, starting])!;
+    expect(restoreCachedProjectionVisibility(delivered)).toBe(delivered);
+    const stale = {
+      ...delivered,
+      visibleTurnItems: [
+        { ...delivered.visibleTurnItems[0]!, item: { ...steer, text: "old draft" } },
+        delivered.visibleTurnItems[1]!,
+      ],
+    };
+    expect(restoreCachedProjectionVisibility(stale)).toEqual(delivered);
+    expect(
+      restoreCachedProjectionVisibility({
+        ...delivered,
+        visibleTurnItems: requeued!.visibleTurnItems,
+      }),
+    ).toEqual(delivered);
+    expect(restoreCachedProjectionVisibility(requeued!)).toBe(requeued);
     const cancelled = event("run.updated", { ...queuedRun, status: "cancelled" });
     expect(visibleIds(apply(requeued, [cancelled]))).toEqual([reply.id]);
 
@@ -658,6 +692,161 @@ it("does not scan ordering or positions for a streamed replacement", () => {
   expect(next?.visibleTurnItems[0]).toBe(rows[0]);
   expect(items.at(-1)).toMatchObject({ output: "before" });
   expect(rows.at(-1)?.item).toBe(items.at(-1));
+});
+
+function nodeOf(id: string, status: OrchestrationV2ExecutionNode["status"]) {
+  return {
+    id: NodeId.make(id),
+    threadId,
+    runId,
+    parentNodeId: null,
+    rootNodeId: NodeId.make("node-root"),
+    kind: "tool_call",
+    status,
+    countsForRun: true,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    runtimeRequestId: null,
+    checkpointScopeId: null,
+    startedAt: now,
+    completedAt: null,
+  } satisfies OrchestrationV2ExecutionNode;
+}
+
+it("reads loaded history ids once while a long partial thread streams new work", () => {
+  const size = 1000;
+  const added = 20;
+  let idReads = 0;
+  const items = Array.from({ length: size }, (_, index) => {
+    const item = commandItem(`item-${index}`, "before", index);
+    return {
+      ...item,
+      get id() {
+        idReads++;
+        return item.id;
+      },
+    };
+  });
+  const nodes = Array.from({ length: size }, (_, index) => {
+    const node = nodeOf(`node-${index}`, "completed");
+    return {
+      ...node,
+      get id() {
+        idReads++;
+        return node.id;
+      },
+    };
+  });
+  const rows = items.map((item, position) => ({
+    item,
+    position,
+    visibility: "local" as const,
+    sourceThreadId: threadId,
+    get sourceItemId() {
+      idReads++;
+      return TurnItemId.make(`item-${position}`);
+    },
+  }));
+  let projection: OrchestrationV2ThreadProjection | null = {
+    ...emptyProjection,
+    runs: [{ ...run, status: "running" }],
+    nodes,
+    turnItems: items,
+    visibleTurnItems: rows,
+  };
+  const apply = (event: Pick<OrchestrationV2DomainEvent, "type" | "payload">) => {
+    projection = applyOrchestrationV2ProjectionEvent(
+      projection,
+      { id: "live", threadId, occurredAt: now, ...event } as OrchestrationV2DomainEvent,
+      { partialTimeline: true, latestLocalTurnOrdinal: size - 1 },
+    );
+  };
+  for (let index = size; index < size + added; index += 1) {
+    const started = { ...commandItem(`item-${index}`, "", index), status: "running" as const };
+    apply({ type: "turn-item.updated", payload: started });
+    apply({ type: "node.updated", payload: nodeOf(`node-${index}`, "running") });
+    apply({ type: "turn-item.updated", payload: commandItem(`item-${index}`, "done", index) });
+    apply({ type: "node.updated", payload: nodeOf(`node-${index}`, "completed") });
+  }
+
+  expect(projection?.visibleTurnItems).toHaveLength(size + added);
+  expect(projection?.nodes).toHaveLength(size + added);
+  // Each new item still finds its visible position, which reads every row once.
+  expect(idReads, "historical id reads").toBeLessThan(size * (added + 5));
+});
+
+it("matches a full scan for long entity and item arrays across appends, rebuilds and branches", () => {
+  const size = 300;
+  const nodes = [
+    nodeOf("node-0", "pending"),
+    ...Array.from({ length: size }, (_, index) => nodeOf(`node-${index}`, "completed")),
+  ];
+  const items = [
+    commandItem("item-0", "duplicate"),
+    ...Array.from({ length: size }, (_, index) => commandItem(`item-${index}`, "before", index)),
+  ];
+  const base = { ...emptyProjection, runs: [run], nodes, turnItems: items };
+  const upsertFirst = <T extends { readonly id: unknown }>(list: ReadonlyArray<T>, entry: T) => {
+    const index = list.findIndex((candidate) => candidate.id === entry.id);
+    return index === -1 ? [...list, entry] : list.with(index, entry);
+  };
+  const upsertLast = <T extends { readonly id: unknown }>(list: ReadonlyArray<T>, entry: T) => {
+    const index = list.findLastIndex((candidate) => candidate.id === entry.id);
+    return index === -1 ? [...list, entry] : list.with(index, entry);
+  };
+  let step = 0;
+  const update = (projection: OrchestrationV2ThreadProjection, target: number) => {
+    step += 1;
+    const node = nodeOf(`node-${target}`, "running");
+    const item = commandItem(`item-${target}`, `v${step}`, target);
+    let next = projection;
+    for (const event of [
+      { type: "node.updated", payload: node },
+      { type: "turn-item.updated", payload: item },
+    ]) {
+      next = applyOrchestrationV2ProjectionEvent(next, {
+        ...event,
+        id: EventId.make(`event-${step}-${event.type}`),
+        threadId,
+        occurredAt: now,
+      } as OrchestrationV2DomainEvent)!;
+    }
+    return { next, node, item };
+  };
+  let live: OrchestrationV2ThreadProjection = base;
+  let expectedNodes: ReadonlyArray<OrchestrationV2ExecutionNode> = nodes;
+  let expectedItems: ReadonlyArray<OrchestrationV2TurnItem> = items;
+  const liveUpdate = (target: number) => {
+    const { next, node, item } = update(live, target);
+    live = next;
+    expectedNodes = upsertFirst(expectedNodes, node);
+    expectedItems = upsertLast(expectedItems, item);
+  };
+  const expectLive = () => {
+    expect(live.nodes).toEqual(expectedNodes);
+    expect(live.turnItems).toEqual(expectedItems);
+  };
+
+  // Duplicate ids: nodes replace the first match, turn items the last.
+  liveUpdate(0);
+  expectLive();
+  // Appended ids are found past the indexed prefix, then after it is rebuilt.
+  for (let target = size; target < size + 100; target += 1) liveUpdate(target);
+  liveUpdate(size);
+  expectLive();
+  for (let target = size + 100; target < size + 140; target += 1) liveUpdate(target);
+  expect(live.nodes.length - nodes.length).toBeGreaterThan(128);
+  liveUpdate(size + 1);
+  liveUpdate(0);
+  expectLive();
+
+  // A branch from the original base sees none of the live appends.
+  for (const target of [0, size + 1]) {
+    const { next, node, item } = update(base, target);
+    expect(next.nodes).toEqual(upsertFirst(nodes, node));
+    expect(next.turnItems).toEqual(upsertLast(items, item));
+  }
 });
 
 it("restores deduped bodies from the records it already holds, also in a partial timeline", () => {

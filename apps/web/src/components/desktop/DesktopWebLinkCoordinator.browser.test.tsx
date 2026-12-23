@@ -1,7 +1,8 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { AsyncResult, type Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render, stubGlobal } from "../../../test/render";
@@ -231,9 +232,10 @@ it.each([["github.com", "pull/9339/commits"]])(
         "diff",
       );
     });
-    expect(
-      selectThreadDiffPanelSelection(useDiffPanelStore.getState().byThreadKey, threadRef),
-    ).toMatchObject({ kind: "commit", sha });
+    expect(selectThreadDiffPanelSelection(useDiffPanelStore.getState(), threadRef)).toMatchObject({
+      kind: "commit",
+      sha,
+    });
     expect(state.preview).toHaveBeenCalledExactlyOnceWith({
       environmentId,
       input: expect.objectContaining({ cwd: "/workspace/effect", commitSha: sha }),

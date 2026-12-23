@@ -1,12 +1,10 @@
-// @effect-diagnostics globalTimers:off - The release timer runs in web and native clients, outside an Effect runtime.
-import type {
-  EnvironmentId,
-  OrchestrationV2ShellSnapshot,
-  ServerConfig,
-  ThreadId,
-} from "@t3tools/contracts";
+// oxlint-disable effecttsgo/global-timers -- The release timer runs in web and native clients, outside an Effect runtime.
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import { AVAILABLE_CONNECTION_STATE, type SupervisorConnectionState } from "../connection/model.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
@@ -387,6 +385,14 @@ export function stepSteadyShells(
     put(input.environmentId, next);
   }
 
+  // Nothing waits or is owed, as after a quiet resume or reconnect, so no update ends the wait.
+  if (!waitingRows && !owed) {
+    for (const environmentId of ready) {
+      const shell = shells.get(environmentId);
+      if (shell?.mode === "waiting") put(environmentId, { ...shell, mode: "following" });
+    }
+  }
+
   let releaseAt = waitingRows ? releaseBy : null;
   let trailingAt = trailingBy;
   // The trailing update, or a request, ends the wait for what missed the last update.
@@ -514,7 +520,7 @@ export function createSteadyShellAtoms<E>(input: {
     Atom.make((get) => get(input.serverConfigValueAtom(environmentId))?.environment.alwaysOn),
   );
   const now = () => {
-    // @effect-diagnostics-next-line globalDate:off - The release window is wall-clock time.
+    // oxlint-disable-next-line effecttsgo/global-date -- The release window is wall-clock time.
     return Date.now();
   };
   const latestRequestsAtom = Atom.make(0).pipe(
@@ -601,7 +607,7 @@ export function createSteadyShellAtoms<E>(input: {
   /** Whether the environment shows rows that this connection has not refreshed yet. */
   const staleRows = (get: Atom.AtomContext, environmentId: EnvironmentId): boolean => {
     const shell = get(stateAtom).shells.get(environmentId);
-    if (shell === undefined || shell.shown === null) return false;
+    if (!shell?.shown?.threads.length) return false;
     const { status, error } = get(input.shellStateAtom(environmentId));
     // `cached` without an error: the rows came from the device cache or a dropped socket, and
     // this connection has not synchronized them yet, as on a cold start or a missed probe.
@@ -661,7 +667,14 @@ export function createSteadyShellAtoms<E>(input: {
   );
   const syncingEnvironmentIdsAtom = delayedEnvironmentIdsAtom(
     "steady-shells-syncing-environments",
-    (get, environmentId) => get(checkingInAtom(environmentId)) && staleRows(get, environmentId),
+    (get, environmentId) => {
+      if (!get(checkingInAtom(environmentId)) || !staleRows(get, environmentId)) return false;
+      // Keep a sleeping machine's cached rows dim without holding the whole list's sync status.
+      return activeConnection(
+        get(connectionAtom(environmentId)),
+        get(alwaysOnAtom(environmentId)) !== false,
+      );
+    },
   );
 
   const unconfirmedAtom = Atom.family((environmentId: EnvironmentId) =>

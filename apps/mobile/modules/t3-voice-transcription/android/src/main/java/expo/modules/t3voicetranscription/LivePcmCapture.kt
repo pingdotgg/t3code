@@ -174,6 +174,10 @@ internal class LivePcmCapture(
 
   suspend fun awaitFinished() = completion.await().getOrThrow()
 
+  suspend fun awaitMicrophoneStopped() {
+    microphoneStopped.await()
+  }
+
   fun abort() {
     stopping = true
     worker?.cancel()

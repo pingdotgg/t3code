@@ -47,6 +47,31 @@ describe("billable native turn usage", () => {
     });
   });
 
+  it("does not count a response twice after a late Codex snapshot from the previous turn", () => {
+    const state = makeCodexTurnTokenUsageState();
+    const previous = update(breakdown(100, 40, 20));
+    state.activeTurnId = "current";
+    // A restored report can still provide the first baseline, before this turn reports usage.
+    accumulateCodexTurnTokenUsage(state, "previous", previous);
+    accumulateCodexTurnTokenUsage(
+      state,
+      "current",
+      update(breakdown(140, 60, 25), breakdown(30, 15, 4)),
+    );
+    accumulateCodexTurnTokenUsage(state, "previous", previous);
+    accumulateCodexTurnTokenUsage(
+      state,
+      "current",
+      update(breakdown(170, 75, 29), breakdown(30, 15, 4)),
+    );
+    expect(completeCodexTurnTokenUsage(state, "current", true)).toMatchObject({
+      usageStatus: "complete",
+      inputTokens: 70,
+      cachedInputTokens: 35,
+      outputTokens: 9,
+    });
+  });
+
   it("keeps previous responses when compaction resets Codex cumulative counters", () => {
     const state = makeCodexTurnTokenUsageState();
     state.activeTurnId = "turn";

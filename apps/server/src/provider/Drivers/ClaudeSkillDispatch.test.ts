@@ -42,6 +42,9 @@ describe("planClaudeSkillDispatch", () => {
       leadingText: "ok, run /review, then stop.",
       commandText: "/review , then stop.",
     });
+    expect(planClaudeSkillDispatch("请用 $review，$implement。", SKILLS)?.commandText).toBe(
+      "/implement 。",
+    );
   });
 
   it("bounds notes for repeated user-only skills and leaves the native dispatch unannotated", () => {

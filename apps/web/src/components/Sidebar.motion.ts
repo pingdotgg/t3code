@@ -43,8 +43,15 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
   };
   const trimReleasePadding = () => {
     if (!scroller || releasePadding === 0) return;
-    const spare = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
-    if (spare > 0) setReleasePadding(Math.max(0, releasePadding - spare));
+    const top = scroller.scrollTop;
+    const kept = releasePadding - (scroller.scrollHeight - scroller.clientHeight - top);
+    // A short list fills the viewport, so padding shrinks its free space before it adds scroll
+    // range and leaves no spare to measure. Keep it only while the position still needs it.
+    setReleasePadding(0);
+    if (top > scroller.scrollHeight - scroller.clientHeight) {
+      setReleasePadding(kept);
+      scroller.scrollTop = top;
+    }
   };
   const trackScroll = () => {
     const nextTop = scroller?.scrollTop ?? 0;
@@ -162,7 +169,8 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
         const missing = released.scrollTop - (scroller.scrollHeight - scroller.clientHeight);
         if (missing > 0) setReleasePadding(releasePadding + missing);
         scroller.scrollTop = released.scrollTop;
-      } else trimReleasePadding();
+      }
+      trimReleasePadding();
       const next = new Map(
         Array.from(parent.children)
           .filter((node): node is HTMLElement => node instanceof HTMLElement && !exiting.has(node))

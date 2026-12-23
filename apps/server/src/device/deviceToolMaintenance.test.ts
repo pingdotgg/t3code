@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - tests the same standalone script used by local and SSH hosts.
+// oxlint-disable effecttsgo/node-builtin-import -- tests the same standalone script used by local and SSH hosts.
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
