@@ -29,6 +29,27 @@ export function graphemeSegmenter(): Intl.Segmenter {
   return (segmenter ??= new Intl.Segmenter(undefined, { granularity: "grapheme" }));
 }
 
+/** Where the letter holding `text[index]` starts; `index` must be inside `text`. */
+export function graphemeStart(text: string, index: number): number {
+  const segments = graphemeSegmenter().segment(text);
+  let start = segments.containing(index)!.index;
+  while (start > 0 && continuesCluster(text, start)) {
+    start = segments.containing(start - 1)!.index;
+  }
+  return start;
+}
+
+/** Where the letter holding `text[index]` ends; `index` must be inside `text`. */
+export function graphemeEnd(text: string, index: number): number {
+  const segments = graphemeSegmenter().segment(text);
+  let end = index;
+  do {
+    const cluster = segments.containing(end)!;
+    end = cluster.index + cluster.segment.length;
+  } while (end < text.length && continuesCluster(text, end));
+  return end;
+}
+
 /**
  * Up to `limit` UTF-16 units of `text` without splitting a flag, joined emoji or accented letter.
  * A first cluster longer than `limit` is cut between code points so some text is always kept.
@@ -48,11 +69,7 @@ export function graphemePrefix(text: string, limit: number): string {
   }
 
   // Include the code point at the cut without copying a potentially huge tail into ICU.
-  const segments = graphemeSegmenter().segment(text.slice(0, limit + 2));
-  let end = segments.containing(limit)!.index;
-  while (end > 0 && continuesCluster(text, end)) {
-    end = segments.containing(end - 1)!.index;
-  }
+  const end = graphemeStart(text.slice(0, limit + 2), limit);
   return end > 0 ? text.slice(0, end) : text.slice(0, limit).replace(/[\uD800-\uDBFF]$/u, "");
 }
 

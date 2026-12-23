@@ -1,4 +1,4 @@
-import { graphemeSegmenter } from "@t3tools/shared/graphemes";
+import { graphemeEnd, graphemeStart } from "@t3tools/shared/graphemes";
 
 import {
   IsoDateTime,
@@ -367,16 +367,14 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
       segmentStart--;
     }
     const segmentEnd = Math.min(text.length, start + SNIPPET_LENGTH * 2);
-    const grapheme = graphemeSegmenter()
-      .segment(text.slice(segmentStart, segmentEnd))
-      .containing(start - segmentStart);
-    if (grapheme && grapheme.index < start - segmentStart) {
-      const graphemeStart = segmentStart + grapheme.index;
-      const afterGrapheme = graphemeStart + grapheme.segment.length;
+    const around = text.slice(segmentStart, segmentEnd);
+    const beforeGrapheme = segmentStart + graphemeStart(around, start - segmentStart);
+    if (beforeGrapheme < start) {
+      const afterGrapheme = segmentStart + graphemeEnd(around, start - segmentStart);
       if (afterGrapheme <= matchStart) {
         start = afterGrapheme;
-      } else if (matchStart - graphemeStart <= SNIPPET_LEAD) {
-        start = graphemeStart;
+      } else if (matchStart - beforeGrapheme <= SNIPPET_LEAD) {
+        start = beforeGrapheme;
       }
     }
   }
@@ -386,17 +384,14 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
     if (text[rawEnd - 1] === "\r" && text[rawEnd] === "\n") {
       rawEnd++;
     } else if (!hasSimpleGraphemesAround(text, rawEnd)) {
-      const lastRaw = graphemeSegmenter()
-        .segment(text.slice(start, rawEnd + SNIPPET_LENGTH))
-        .containing(rawEnd - start - 1);
-      if (lastRaw) rawEnd = start + lastRaw.index + lastRaw.segment.length;
+      rawEnd = start + graphemeEnd(text.slice(start, rawEnd + SNIPPET_LENGTH), rawEnd - start - 1);
     }
   }
   const shown = sliceWithoutMarks(text, start, rawEnd).replace(/\s+/g, " ").trim();
   // Stop between grapheme clusters: half a flag or a joined emoji draws as another character.
   let end = Math.min(shown.length, SNIPPET_LENGTH - 2);
   if (end < shown.length && !hasSimpleGraphemesAround(shown, end)) {
-    end = graphemeSegmenter().segment(shown).containing(end)?.index ?? end;
+    end = graphemeStart(shown, end);
   }
   const cut = end < shown.length || rawEnd < text.length;
   return `${start > 0 ? "…" : ""}${shown.slice(0, end)}${cut ? "…" : ""}`;
