@@ -147,11 +147,7 @@ import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
 import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
-import {
-  resolveProviderInstanceInitials,
-  shouldShowInstanceBadge,
-  type ProviderInstanceEntry,
-} from "../../providerInstances";
+import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
 import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
 import { InlineButton } from "../ui/button";
 import { Kbd } from "../ui/kbd";
@@ -186,6 +182,7 @@ export type SidebarProviderEntry = Pick<
   | "driverKind"
   | "enabled"
   | "displayName"
+  | "initials"
   | "accentColor"
   | "acpRegistryAgentId"
   | "acpRegistryIconUrl"
@@ -291,11 +288,7 @@ export function SidebarProviderStack(props: {
       acpRegistryAgentId={currentEntry.acpRegistryAgentId}
       acpRegistryIconUrl={currentEntry.acpRegistryIconUrl}
       showBadge={showInstanceBadge}
-      badgeText={
-        showInstanceBadge
-          ? resolveProviderInstanceInitials(currentEntry, props.providerEntryByInstanceId.values())
-          : undefined
-      }
+      badgeText={currentEntry.initials}
       size="compact"
       iconClassName="opacity-60"
     />

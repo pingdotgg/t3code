@@ -15,7 +15,7 @@ export type ThreadListProvider = Pick<
   readonly acpRegistryAgentId?: string | undefined;
 };
 
-function acpRegistryAgentIdFor(config: ServerConfig, provider: ServerProvider) {
+export function acpRegistryAgentIdFor(config: ServerConfig, provider: ServerProvider) {
   if (provider.driver !== "acpRegistry") return undefined;
   const instanceConfig = config.settings.providerInstances?.[provider.instanceId]?.config;
   if (instanceConfig === null || typeof instanceConfig !== "object") return undefined;

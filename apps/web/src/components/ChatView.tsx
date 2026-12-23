@@ -286,7 +286,6 @@ import {
   NO_PROVIDER_MODEL_SELECTION,
   providerInstanceEntriesFor,
   resolveProjectDefaultProviderModelSelection,
-  resolveProviderInstanceInitials,
   shouldShowInstanceBadge,
 } from "../providerInstances";
 import {
@@ -4494,13 +4493,6 @@ export default function ChatView(props: ChatViewProps) {
                                 showInstanceBadge={
                                   selectedProviderEntry !== undefined &&
                                   shouldShowInstanceBadge(
-                                    selectedProviderEntry,
-                                    providerInstanceEntries,
-                                  )
-                                }
-                                badgeText={
-                                  selectedProviderEntry &&
-                                  resolveProviderInstanceInitials(
                                     selectedProviderEntry,
                                     providerInstanceEntries,
                                   )
