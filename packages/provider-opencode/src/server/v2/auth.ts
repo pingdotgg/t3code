@@ -134,7 +134,7 @@ export const make = Effect.fn("OpenCode2Auth.make")(function* (options: {
         .toSorted(
           (a, b) =>
             popularRank(a.integration) - popularRank(b.integration) ||
-            Number(a.method.type !== "oauth") - Number(b.method.type !== "oauth"),
+            Number(a.method.type === "key") - Number(b.method.type === "key"),
         )
         .slice(0, 32)
         .map(({ integration, method, id }): ProviderAuthMethod => ({
