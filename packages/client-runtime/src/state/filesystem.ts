@@ -163,21 +163,34 @@ export function getFilesystemBrowseTabCompletion(
 ): { readonly name: string; readonly isComplete: boolean } | null {
   const lowerQuery = filterQuery.toLowerCase();
   const lowerNormalizedQuery = filterQuery.normalize("NFC").toLowerCase();
+  const foldedQuery = foldSearchText(filterQuery);
+  const startsAsTyped = (entry: FilesystemBrowseEntry) =>
+    entry.name.normalize("NFC").toLowerCase().startsWith(lowerNormalizedQuery);
+  // Names spelled as typed win. Compared in NFC, so a decomposed "é" does not count as a typed "e".
+  const foldAccents = !visibleEntries.some(startsAsTyped);
   const prefixEntries = visibleEntries.filter(
     (entry) =>
+      startsAsTyped(entry) ||
       entry.name.toLowerCase().startsWith(lowerQuery) ||
-      entry.name.normalize("NFC").toLowerCase().startsWith(lowerNormalizedQuery),
+      (foldAccents && foldSearchText(entry.name).startsWith(foldedQuery)),
   );
   const [first, ...rest] = prefixEntries;
   if (first === undefined) return null;
   if (rest.length === 0) return { name: first.name, isComplete: true };
+  const extendsFolded = (name: string) => {
+    const foldedName = foldSearchText(name);
+    return (
+      foldAccents && foldedName.length > foldedQuery.length && foldedName.startsWith(foldedQuery)
+    );
+  };
   const rawName = sharedNamePrefix(prefixEntries, lowerQuery, (entryName) => entryName);
   if (rawName !== null) {
     const lowerNormalizedRawName = rawName.normalize("NFC").toLowerCase();
     if (
       rawName.toLowerCase().startsWith(lowerQuery) ||
       (lowerNormalizedRawName.length > lowerNormalizedQuery.length &&
-        lowerNormalizedRawName.startsWith(lowerNormalizedQuery))
+        lowerNormalizedRawName.startsWith(lowerNormalizedQuery)) ||
+      extendsFolded(rawName)
     )
       return { name: rawName, isComplete: false };
   }
@@ -186,7 +199,8 @@ export function getFilesystemBrowseTabCompletion(
   const composedName = sharedNamePrefix(prefixEntries, lowerNormalizedQuery, (entryName) =>
     entryName.normalize("NFC"),
   );
-  return composedName?.toLowerCase().startsWith(lowerNormalizedQuery)
+  return composedName !== null &&
+    (composedName.toLowerCase().startsWith(lowerNormalizedQuery) || extendsFolded(composedName))
     ? { name: composedName, isComplete: false }
     : null;
 }
