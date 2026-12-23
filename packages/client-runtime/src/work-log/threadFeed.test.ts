@@ -795,6 +795,65 @@ describe("buildThreadFeed", () => {
     expect(fold).toMatchObject({ label: "Worked for 1s", createdAt: "2026-06-20T00:00:02.000Z" });
   });
 
+  it.each(["showAll", "hideAll"] as const)(
+    "leaves time spent waiting on the user out of the run's time (%s)",
+    (toolCallVisibility) => {
+      const present = (
+        request: Partial<OrchestrationV2TurnItem>,
+        latestRun: ThreadFeedLatestRun,
+        settled: boolean,
+      ) => {
+        const items = [
+          userMessage(),
+          command(),
+          {
+            ...base("request", "2026-06-20T00:01:03.000Z", 2),
+            startedAt: DateTime.makeUnsafe("2026-06-20T00:00:03.000Z"),
+            type: "approval_request" as const,
+            requestId: RuntimeRequestId.make("request"),
+            requestKind: "command" as const,
+            ...request,
+          } as OrchestrationV2TurnItem,
+          ...(settled ? [assistantMessage("2026-06-20T00:01:05.000Z")] : []),
+        ];
+        return deriveThreadFeedPresentation(
+          buildThreadFeed(items.map((item, position) => projected(item, position))),
+          latestRun,
+          new Set(),
+          new Set(),
+          settled ? null : latestRun.startedAt,
+          false,
+          undefined,
+          { toolCallVisibility, revealedMessageId: null },
+        );
+      };
+      const startedAt = "2026-06-20T00:00:01.000Z";
+      const live = { runId, status: "running" as const, startedAt, completedAt: null };
+
+      const open = present({ status: "waiting", completedAt: null }, live, false);
+      expect(open.find((row) => row.type === "run-fold")).toMatchObject({
+        label: "Waiting for your input",
+        waitingOnUser: true,
+      });
+      expect(open.some((row) => row.type === "thinking")).toBe(false);
+
+      expect(present({}, live, false).find((row) => row.type === "run-fold")).toMatchObject({
+        label: "Working",
+        workingSince: "2026-06-20T00:01:01.000Z",
+      });
+
+      if (toolCallVisibility === "hideAll") return;
+      const settledRun = {
+        ...live,
+        status: "completed" as const,
+        completedAt: "2026-06-20T00:01:05.000Z",
+      };
+      expect(present({}, settledRun, true).find((row) => row.type === "run-fold")).toMatchObject({
+        label: "Worked for 4s",
+      });
+    },
+  );
+
   it("keeps async answers in question history instead of user bubbles", () => {
     const requestId = RuntimeRequestId.make("question");
     const answer = { requestId, answers: { color: "", sizes: [] }, attachmentsByQuestionId: {} };

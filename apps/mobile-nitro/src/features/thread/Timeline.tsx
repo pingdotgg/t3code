@@ -1026,14 +1026,15 @@ const RunFold = memo(function RunFold(props: {
           );
   const workingSince = entry.workingSince;
   const working = workingSince !== undefined;
-  const nowMs = useSecondClock(working);
+  const timing = working && entry.waitingOnUser !== true;
+  const nowMs = useSecondClock(timing);
   const hasDeferredWork = (entry.deferredWorkItemIds?.length ?? 0) > 0;
   const error =
     !working && hasDeferredWork && props.foldLoadFailed === true
       ? m(msg("Couldn't load work. Tap to retry."))
       : null;
   const loading = !working && entry.expanded && hasDeferredWork && error === null;
-  const label = working
+  const label = timing
     ? m(
         msg`Working for ${{ duration: formatDuration(Math.max(0, nowMs - Date.parse(workingSince)), m) }}`,
       )

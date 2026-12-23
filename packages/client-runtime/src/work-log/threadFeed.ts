@@ -18,6 +18,7 @@ import {
   createSubagentWakeMatcher,
   waitingOnSubagentsLabel,
 } from "../state/subagentRuntime.ts";
+import { recordUserWait, resolveLiveWork, workedMs, type UserWaitsByRun } from "../userWait.ts";
 import { extractToolActivityPresentation } from "./toolPresentation.ts";
 import { getQuestionAnswerHistory, getQuestionTextPreview } from "./userInput.ts";
 import {
@@ -304,6 +305,8 @@ type ThreadFeedEntryContent =
       readonly deferredWorkItemIds?: ReadonlyArray<string>;
       /** Only live turns with agents can toggle their work. */
       readonly workingSince?: string;
+      /** The live run waits on a question or approval: show the label, not the timer. */
+      readonly waitingOnUser?: true;
       readonly agents?: { readonly active: number; readonly total: number };
       readonly agentsOnly?: boolean;
       readonly id: string;
@@ -1358,12 +1361,6 @@ function groupAdjacentActivities(
   return grouped;
 }
 
-function computeElapsedMs(startIso: string, endIso: string): number | null {
-  const start = Date.parse(startIso);
-  const end = Date.parse(endIso);
-  return Number.isFinite(start) && Number.isFinite(end) ? Math.max(0, end - start) : null;
-}
-
 function maxIsoTimestamp(left: string | null, right: string | null): string | null {
   if (left === null) return right;
   if (right === null) return left;
@@ -1578,7 +1575,10 @@ interface FeedRunGroup {
   runless: boolean;
   startBoundary: string | null;
   /** Each steer after the run has output starts a segment at this index into `entries`. */
-  steerSegments: Array<{ startIndex: number; steer: ThreadFeedEntry }>;
+  steerSegments: Array<{
+    startIndex: number;
+    steer: Extract<ThreadFeedEntry, { readonly type: "message" }>;
+  }>;
   /** Each subagent wake run folded into this run starts at this index into `entries`. */
   wakeSegments: Array<{ startIndex: number; runId: RunId }>;
 }
@@ -1736,6 +1736,8 @@ function deriveThreadFeedRunFolds(
   resolve: M,
   retainedAnswerIds: ReadonlySet<string>,
   foldAgents: boolean,
+  /** From the feed before tool visibility filtering: a hidden request still held its run. */
+  userWaits: UserWaitsByRun,
 ): ReadonlyMap<string, ThreadFeedRunFold> {
   const { groupsByRunId, runlessKey, wakeEntryIds } = groupFeedEntriesByRun(
     feed,
@@ -1821,10 +1823,11 @@ function deriveThreadFeedRunFolds(
     ];
     const elapsedMs = runSpans.reduce<number | null>((total, span, index) => {
       const nextStartIndex = runSpans[index + 1]?.startIndex;
+      const waits = userWaits.get(group.runless && index === 0 ? null : span.runId);
       const spanMs =
         latestRun?.runId === span.runId && latestRun.startedAt && latestRun.completedAt
-          ? computeElapsedMs(latestRun.startedAt, latestRun.completedAt)
-          : computeElapsedMs(
+          ? workedMs(latestRun.startedAt, latestRun.completedAt, waits)
+          : workedMs(
               span.start,
               nextStartIndex === undefined
                 ? runEnd
@@ -1832,6 +1835,7 @@ function deriveThreadFeedRunFolds(
                     .slice(span.startIndex, nextStartIndex)
                     .map(feedEntryEnd)
                     .reduce<string | null>(maxIsoTimestamp, null) ?? span.start),
+              waits,
             );
       return total === null || spanMs === null ? null : total + spanMs;
     }, 0);
@@ -1857,9 +1861,10 @@ function deriveThreadFeedRunFolds(
       },
       ...group.steerSegments.map(({ startIndex, steer }, index) => {
         const entries = group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex);
-        const segmentMs = computeElapsedMs(
+        const segmentMs = workedMs(
           steer.createdAt,
           entries.map(feedEntryEnd).reduce<string | null>(maxIsoTimestamp, null) ?? steer.createdAt,
+          userWaits.get(steer.message.runId ?? null),
         );
         return {
           runId: steerFoldRunId(runId, steer.id),
@@ -2516,7 +2521,12 @@ export function deriveThreadFeedPresentation(
   // compaction it asked for.
   const compactionCommandRunIds = new Set<RunId>();
   const compactionItemRunIds = new Set<RunId>();
+  const userWaits: Parameters<typeof recordUserWait>[0] = new Map();
   for (const entry of feed) {
+    if (entry.type === "activity-group") {
+      for (const activity of entry.activities)
+        recordUserWait(userWaits, activity.projectedItem.item);
+    }
     if (
       entry.type === "message" &&
       entry.message.runId !== null &&
@@ -2540,6 +2550,7 @@ export function deriveThreadFeedPresentation(
         resolve,
         new Set([...finalAnswerIds(sourceFeed), ...foldRetainedAssistantIds]),
         display.hasSubagents === true,
+        userWaits,
       );
   const collapsedEntryIds = new Set<string>();
   for (const fold of foldsByAnchorId.values()) {
@@ -2556,13 +2567,14 @@ export function deriveThreadFeedPresentation(
       : undefined;
   const liveRunId =
     activeRunId ?? (runlessPrompt ? RunId.make(`runless:${runlessPrompt.id}`) : null);
+  const liveWork = resolveLiveWork(activeWorkStartedAt, activeRunId, userWaits);
   let liveFold =
     !zen &&
     isWorking &&
-    activeWorkStartedAt !== null &&
+    liveWork.startedAt !== null &&
     liveRunId !== null &&
     !compactionCommandRunIds.has(liveRunId)
-      ? liveRunFoldRow(liveRunId, activeWorkStartedAt, resolve)
+      ? liveRunFoldRow(liveRunId, liveWork.startedAt, liveWork.waitingOnUser, resolve)
       : null;
   const agentsByRun = new Map<RunId, ReturnType<typeof mobileAgentRows>>();
   const agentRunByEntry = new Map<string, RunId>();
@@ -2773,6 +2785,8 @@ export function deriveThreadFeedPresentation(
     activeWorkStartedAt !== null &&
     latestRun?.turnEnded !== true &&
     !replyIsStreaming &&
+    // The live fold already says the run waits on the user, and nothing is thinking then.
+    !(liveWork.waitingOnUser && liveFold !== null) &&
     (activeRunId === null || !compactionCommandRunIds.has(activeRunId)) &&
     !result.some(
       (row) =>
@@ -2801,11 +2815,15 @@ export function deriveThreadFeedPresentation(
         thinkingRow(
           activeWorkStartedAt,
           activeRunId,
-          waitingOn > 0 ? waitingOnSubagentsLabel(waitingOn, resolve) : (zenPreview?.line ?? null),
+          liveWork.waitingOnUser
+            ? resolve(WAITING_ON_USER_LABEL)
+            : waitingOn > 0
+              ? waitingOnSubagentsLabel(waitingOn, resolve)
+              : (zenPreview?.line ?? null),
           waitingOn > 0,
           providerStartingLabel,
           latestRun?.providerStarting?.driver,
-          zenPreview?.streamingSource,
+          liveWork.waitingOnUser ? undefined : zenPreview?.streamingSource,
         ),
       );
     }
@@ -2920,11 +2938,14 @@ function runningSubagentsAtRunTail(feed: ReadonlyArray<ThreadFeedEntry>, runId: 
 
 let cachedLiveRunFoldRow: Extract<ThreadFeedEntry, { readonly type: "run-fold" }> | null = null;
 
-function liveRunFoldRow(runId: RunId, startedAt: string, resolve: M) {
-  const label = resolve(msg("Working"));
+const WAITING_ON_USER_LABEL = msg("Waiting for your input");
+
+function liveRunFoldRow(runId: RunId, startedAt: string, waitingOnUser: boolean, resolve: M) {
+  const label = resolve(waitingOnUser ? WAITING_ON_USER_LABEL : msg("Working"));
   if (
     cachedLiveRunFoldRow?.runId !== runId ||
     cachedLiveRunFoldRow.workingSince !== startedAt ||
+    (cachedLiveRunFoldRow.waitingOnUser ?? false) !== waitingOnUser ||
     cachedLiveRunFoldRow.label !== label
   ) {
     cachedLiveRunFoldRow = {
@@ -2935,6 +2956,7 @@ function liveRunFoldRow(runId: RunId, startedAt: string, resolve: M) {
       label,
       expanded: false,
       workingSince: startedAt,
+      ...(waitingOnUser ? { waitingOnUser: true as const } : {}),
     };
   }
   return cachedLiveRunFoldRow;

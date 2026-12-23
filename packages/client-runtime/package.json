@@ -12,6 +12,7 @@
     "./search-query-history": "./src/searchQueryHistory.ts",
     "./pull-request-diff-fold": "./src/pullRequestDiffFold.ts",
     "./turn-fold-replies": "./src/turnFoldReplies.ts",
+    "./user-wait": "./src/userWait.ts",
     "./highlighting-extensions": "./src/highlightingExtensions.ts",
     "./xml-document": "./src/xmlDocument.ts",
     "./zip/bounded-zip": "./src/zip/boundedZip.ts",

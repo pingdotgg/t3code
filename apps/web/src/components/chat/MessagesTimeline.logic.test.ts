@@ -116,6 +116,51 @@ describe.each(["question", "approval"] as const)("a turn that waited on the user
 
     expect(rows.find((row) => row.kind === "turn-fold")).toMatchObject({ label: "Worked for 5s" });
   });
+
+  it("pauses the live timer while the request is open and resumes it without the wait", () => {
+    const workingRows = (answered: boolean) => {
+      const request = {
+        ...base("request", 1, 2, 62),
+        ...(answered ? {} : { status: "waiting" as const, completedAt: null }),
+      };
+      const items: OrchestrationV2TurnItem[] = [
+        { ...base("before", 0, 1, 2), type: "command_execution", input: "pwd" },
+        kind === "question"
+          ? { ...request, type: "user_input_request", requestId, questions: [] }
+          : { ...request, type: "approval_request", requestId, requestKind: "command" },
+      ];
+      return deriveMessagesTimelineRows({
+        timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
+          visibleTurnItems: items.map((item, position) => ({
+            position,
+            visibility: "local" as const,
+            sourceThreadId: threadId,
+            sourceItemId: item.id,
+            item,
+          })),
+          optimisticMessages: [],
+        }),
+        latestRun: {
+          runId,
+          status: answered ? "running" : "waiting",
+          startedAt: DateTime.formatIso(at(0)),
+          completedAt: null,
+        },
+        runningRunId: runId,
+        isWorking: true,
+        activeTurnStartedAt: DateTime.formatIso(at(0)),
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      });
+    };
+
+    const open = workingRows(false);
+    expect(open.find((row) => row.kind === "working")).toMatchObject({ waitingOnUser: true });
+    expect(open.some((row) => row.kind === "thinking")).toBe(false);
+    const resumed = workingRows(true).find((row) => row.kind === "working");
+    expect(resumed).toMatchObject({ createdAt: DateTime.formatIso(at(60)) });
+    expect(resumed).not.toHaveProperty("waitingOnUser");
+  });
 });
 
 describe("deriveMessagesTimelineRows", () => {

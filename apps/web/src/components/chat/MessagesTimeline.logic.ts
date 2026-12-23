@@ -11,6 +11,12 @@ import {
 } from "@t3tools/client-runtime/worktree-setup";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
+  recordUserWait,
+  resolveLiveWork,
+  workedMs,
+  type UserWaitsByRun,
+} from "@t3tools/client-runtime/user-wait";
+import {
   isLiveSubagentTurnItem,
   countLiveSubagentTurnItems,
   createSubagentWakeMatcher,
@@ -533,11 +539,12 @@ export function resolveTimelineMinimapNavigationInteractive(collapsedWidth: numb
   return collapsedWidth >= TIMELINE_MINIMAP_NAVIGATION_REACH;
 }
 
-function computeElapsedMs(startIso: string, endIso: string): number | null {
-  const start = Date.parse(startIso);
-  const end = Date.parse(endIso);
-  if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
-  return Math.max(0, end - start);
+function timelineUserWaits(timelineEntries: ReadonlyArray<TimelineEntry>): UserWaitsByRun {
+  const waits: Parameters<typeof recordUserWait>[0] = new Map();
+  for (const entry of timelineEntries) {
+    if (entry.kind === "work") recordUserWait(waits, entry.entry.projectedItem?.item);
+  }
+  return waits;
 }
 
 function maxIsoTimestamp(a: string | null, b: string | null): string | null {
@@ -631,6 +638,8 @@ type MessagesTimelineRowContent =
       createdAt: string | null;
       /** A running compaction owns the working row, so its divider appears only once it ends. */
       compacting?: true;
+      /** An open question or approval holds the run, so the row shows that instead of a timer. */
+      waitingOnUser?: true;
     }
   | {
       kind: "thinking";
@@ -640,6 +649,7 @@ type MessagesTimelineRowContent =
       label?: string;
       groupId?: string;
       expanded?: boolean;
+      waitingOnUser?: true;
     }
   | {
       kind: "work-toggle";
@@ -1222,7 +1232,10 @@ interface TurnGroup {
    * Each steer after the turn has produced output starts a new segment at
    * this index into `entries`, so the steer sits between the work it split.
    */
-  steerSegments: Array<{ startIndex: number; steer: TimelineEntry }>;
+  steerSegments: Array<{
+    startIndex: number;
+    steer: Extract<TimelineEntry, { kind: "message" }>;
+  }>;
   /** Each subagent wake run folded into this turn starts at this index into `entries`. */
   wakeSegments: Array<{ startIndex: number; runId: RunId }>;
 }
@@ -1423,6 +1436,8 @@ function deriveTurnFolds(input: {
   runlessWorkActive: boolean;
   liveSubagentEntryIds: ReadonlySet<string>;
   retainedAssistantReplyEntryIds: ReadonlySet<string>;
+  /** From the entries before tool visibility filtering: a hidden request still held its run. */
+  userWaits: UserWaitsByRun;
   resolve: MessageResolver;
 }): ReadonlyMap<string, TurnFold> {
   const interruptedRunIds = new Set<RunId>();
@@ -1553,11 +1568,12 @@ function deriveTurnFolds(input: {
     ];
     const elapsedMs = runSpans.reduce<number | null>((total, span, index) => {
       const latestRun = input.latestRun;
+      const waits = input.userWaits.get(group.runless && index === 0 ? null : span.runId);
       const nextStartIndex = runSpans[index + 1]?.startIndex;
       const spanMs =
         latestRun?.runId === span.runId && latestRun.startedAt && latestRun.completedAt
-          ? computeElapsedMs(latestRun.startedAt, latestRun.completedAt)
-          : computeElapsedMs(
+          ? workedMs(latestRun.startedAt, latestRun.completedAt, waits)
+          : workedMs(
               span.start,
               nextStartIndex === undefined
                 ? turnEnd
@@ -1566,6 +1582,7 @@ function deriveTurnFolds(input: {
                     .filter((entry) => !lateSubagentIds.has(entry.id))
                     .map(timelineEntryEnd)
                     .reduce<string | null>(maxIsoTimestamp, null) ?? span.start),
+              waits,
             );
       return total === null || spanMs === null ? null : total + spanMs;
     }, 0);
@@ -1597,7 +1614,7 @@ function deriveTurnFolds(input: {
       const entries = group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex);
       const anchorEntry = entries[0];
       if (anchorEntry === undefined || !hidesNonCompactionWork(entries)) continue;
-      const segmentMs = computeElapsedMs(
+      const segmentMs = workedMs(
         steer.createdAt,
         entries
           .filter((entry) => !lateSubagentIds.has(entry.id))
@@ -1606,6 +1623,7 @@ function deriveTurnFolds(input: {
             maxIsoTimestamp,
             index === group.steerSegments.length - 1 ? stoppedAt : null,
           ) ?? steer.createdAt,
+        input.userWaits.get(steer.message.runId ?? null),
       );
       foldsByAnchorEntryId.set(anchorEntry.id, {
         runId: RunId.make(`${runId}:steer:${steer.id}`),
@@ -1944,6 +1962,7 @@ function deriveTimelineTurnFolds(
         separateSubagentWakeRunIds(input.latestRun ?? null, activeVisualResponseRunIds),
       ),
     ]),
+    userWaits: timelineUserWaits(input.timelineEntries),
     resolve: m,
   });
 }
@@ -2044,6 +2063,8 @@ export function deriveMessagesTimelineRows(
     input.toolCallVisibility === "zen"
       ? null
       : groupTimelineEntriesByTurn(timelineEntries, undefined, separateWakeRunIds);
+  const userWaits = timelineUserWaits(input.timelineEntries);
+  const liveWork = resolveLiveWork(input.activeTurnStartedAt ?? null, unsettledRunId, userWaits);
   const foldsByAnchorEntryId =
     turnGroups === null
       ? new Map<string, TurnFold>()
@@ -2059,6 +2080,7 @@ export function deriveMessagesTimelineRows(
             ...retainedAssistantReplyIds,
             ...deriveFoldRetainedAssistantEntryIds(input.timelineEntries, separateWakeRunIds),
           ]),
+          userWaits,
           resolve,
         });
   const standaloneTrailingWorkEntryIds =
@@ -2369,9 +2391,9 @@ export function deriveMessagesTimelineRows(
       ...(workingAgents ? { agents: workingAgents } : {}),
       createdAt:
         (compactsOnReturn ? undefined : resumeCompactionEntry?.entry.createdAt) ??
-        input.activeTurnStartedAt ??
-        null,
+        liveWork.startedAt,
       ...(activeCompactionRunId !== null ? { compacting: true as const } : {}),
+      ...(liveWork.waitingOnUser ? { waitingOnUser: true as const } : {}),
     });
   };
   let hasActivityRow = false;
@@ -2954,7 +2976,8 @@ export function deriveMessagesTimelineRows(
     !setupOwnsWorkingSlot &&
     !hasActiveCompaction &&
     !compactionOnlyRunFinished &&
-    (latestToolFailed || (!hasActivityRow && !input.pendingApprovalRequestIds?.size))
+    (latestToolFailed ||
+      (!hasActivityRow && !liveWork.waitingOnUser && !input.pendingApprovalRequestIds?.size))
   ) {
     const failedGroupAnchor = latestToolFailed ? activeWorkAnchor : undefined;
     if (failedGroupAnchor) {
@@ -2967,6 +2990,7 @@ export function deriveMessagesTimelineRows(
         createdAt: input.activeTurnStartedAt ?? null,
         groupId,
         expanded,
+        ...(liveWork.waitingOnUser ? { waitingOnUser: true as const } : {}),
       });
       if (expanded) {
         nextRows.push(expandedWorkGroupRow(groupId, failedGroupAnchor.createdAt, groupedEntries));
@@ -3365,6 +3389,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
       return (
         a.createdAt === (b as typeof a).createdAt &&
         a.compacting === (b as typeof a).compacting &&
+        a.waitingOnUser === (b as typeof a).waitingOnUser &&
         shallow(a.agents, (b as typeof a).agents)
       );
     case "thinking": {
@@ -3372,6 +3397,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
       return (
         a.createdAt === bt.createdAt &&
         a.groupId === bt.groupId &&
+        a.waitingOnUser === bt.waitingOnUser &&
         a.expanded === bt.expanded &&
         a.label === bt.label
       );

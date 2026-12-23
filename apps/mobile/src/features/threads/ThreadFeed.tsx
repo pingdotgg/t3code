@@ -2059,9 +2059,14 @@ function compactionLabel(
 function RunFoldWorking(props: {
   environmentId: EnvironmentId;
   startedAt: string;
+  /** Replaces the timer while the run waits on the user. */
+  waitingLabel: string | undefined;
   rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
 }) {
-  const nowMs = toServerClock(props.environmentId, useVisibleSecondClock(true));
+  const nowMs = toServerClock(
+    props.environmentId,
+    useVisibleSecondClock(props.waitingLabel === undefined),
+  );
   const seconds = Math.floor((nowMs - Date.parse(props.startedAt)) / 1_000);
   const gt = useGT();
   const messages = useMessages();
@@ -2071,9 +2076,11 @@ function RunFoldWorking(props: {
       numberOfLines={1}
       className="shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
     >
-      {gt`Working for ${{
-        duration: seconds > 0 ? formatDuration(seconds * 1_000, messages) : gt`${{ seconds: 0 }}s`,
-      }}`}
+      {props.waitingLabel ??
+        gt`Working for ${{
+          duration:
+            seconds > 0 ? formatDuration(seconds * 1_000, messages) : gt`${{ seconds: 0 }}s`,
+        }}`}
     </Text>
   );
 }
@@ -2141,6 +2148,7 @@ function RunFoldButton({
           <RunFoldWorking
             environmentId={environmentId}
             startedAt={entry.workingSince}
+            waitingLabel={entry.waitingOnUser ? entry.label : undefined}
             rowSizing={rowSizing}
           />
         ) : (
@@ -2443,6 +2451,7 @@ function renderFeedEntry(
             <RunFoldWorking
               environmentId={props.environmentId}
               startedAt={entry.workingSince}
+              waitingLabel={entry.waitingOnUser ? entry.label : undefined}
               rowSizing={props.workRowSizing}
             />
           </View>
