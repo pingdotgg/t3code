@@ -19,10 +19,8 @@ export function turnItemIsWorkspacePreparation(item: OrchestrationV2TurnItem): b
   );
 }
 
-/** A reply withdrawn after a retry replaced it, or a finished thought that never had text. */
-export function turnItemHasNothingToShow(item: OrchestrationV2TurnItem): boolean {
-  if (item.type === "reasoning")
-    return !item.streaming && item.text.trim() === "" && item.textOmitted !== true;
+/** A reply the provider withdrew after a retry replaced it; it has nothing to show. */
+export function turnItemIsWithdrawnReply(item: OrchestrationV2TurnItem): boolean {
   return (
     item.type === "assistant_message" &&
     item.status === "cancelled" &&

@@ -6127,6 +6127,9 @@ interface ActiveClaudeTurnContext {
       { readonly startedAt: DateTime.Utc; readonly ordinal: number; text: string }
     >;
     cutOff?: boolean;
+    // A root tool of this turn is on screen, so clients would keep naming it while Claude thinks.
+    toolShown?: boolean;
+    openThought?: string | undefined;
   };
   // Snapshots repeat message_start input, sometimes as zeros, so only fill gaps in streamed usage.
   // Compaction clears usage without forgetting the root request.
@@ -7902,7 +7905,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const reportStartupPhase = Effect.fn("ClaudeAdapter.reportStartupPhase")(function* (
           requested: string | undefined,
         ) {
-          const phase = requested ?? (nextTurnLaunches() ? "launch" : undefined);
+          const phase =
+            requested ??
+            (Ref.getUnsafe(activeTurn)?.reasoning.openThought !== undefined
+              ? "thinking"
+              : nextTurnLaunches()
+                ? "launch"
+                : undefined);
           if (phase === reportedStartupPhase) return;
           reportedStartupPhase = phase;
           yield* emitProviderEvent({
@@ -10496,6 +10505,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (subagent !== undefined) {
             return yield* startSubagentToolCall(subagentProjectionTarget(subagent), call);
           }
+          input.context.reasoning.toolShown = true;
           return yield* startToolCall({
             ...call,
             context: input.context,
@@ -11179,7 +11189,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               const context = yield* Ref.get(activeTurn);
               if (context === null || context.nativeTurnId !== update.turnId) return;
               const block = context.reasoning.blocks.get(update.itemId);
-              if (block === undefined) return;
+              if (block === undefined || update.text.length === 0) return;
               block.text = update.text;
               const now = yield* DateTime.now;
               yield* emitProviderEvent({
@@ -11634,6 +11644,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ? { ...requested, status: "failed" as const, failure: retryBudgetFailure }
               : requested;
           input.context.steersClosed = true;
+          input.context.reasoning.openThought = undefined;
           if ((yield* Ref.get(activeTurn))?.providerTurnId === input.context.providerTurnId) {
             yield* reportStartupPhase(undefined);
           }
@@ -13368,6 +13379,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (message.type === "stream_event" && !message.parent_tool_use_id) {
             const event = message.event;
             const reasoning = context.reasoning;
+            if (
+              reasoning.openThought !== undefined &&
+              (event.type === "message_start" || event.type === "message_stop")
+            ) {
+              reasoning.openThought = undefined;
+              yield* reportStartupPhase(undefined);
+            }
             if (event.type === "message_start") {
               reasoning.messageId = event.message.id;
               reasoning.streamBlocks.clear();
@@ -13413,9 +13431,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 turnId: context.nativeTurnId,
                 itemId,
                 delta: event.content_block.thinking,
-                // The thinking summary can arrive long after the block starts.
-                emitEmpty: true,
               });
+              // The first text can arrive long after the block starts.
+              if (reasoning.toolShown === true) {
+                reasoning.openThought = itemId;
+                yield* reportStartupPhase(undefined);
+              }
             } else if (
               event.type === "content_block_delta" &&
               event.delta.type === "thinking_delta"
@@ -13521,9 +13542,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 yield* reasoningDeltas.complete({
                   turnId: context.nativeTurnId,
                   itemId,
-                  emitEmpty: reasoning.blocks.get(itemId)?.text === "",
+                  emitEmpty: false,
                 });
                 reasoning.streamBlocks.delete(event.index);
+                if (reasoning.openThought === itemId) {
+                  reasoning.openThought = undefined;
+                  yield* reportStartupPhase(undefined);
+                }
               }
               const textItemId = context.assistant.streamBlocks.get(event.index);
               const textItem =

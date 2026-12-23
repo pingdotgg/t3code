@@ -779,7 +779,7 @@ export const layer: Layer.Layer<
               if (
                 open &&
                 (type === "assistant_message" ||
-                  (type === "reasoning" && input.event.turnItem.text !== "") ||
+                  type === "reasoning" ||
                   type === "proposed_plan") &&
                 !firstOutputAt.has(outputKey)
               ) {

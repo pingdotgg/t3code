@@ -8,7 +8,7 @@ import {
   type TurnFoldReplyEntry,
 } from "../turnFoldReplies.ts";
 import {
-  turnItemHasNothingToShow,
+  turnItemIsWithdrawnReply,
   turnItemIsWorkspacePreparation,
 } from "../state/turnItemPresentation.ts";
 import { formatSubagentDisplayTitle, subagentGroupSummary } from "../state/subagentDisplay.ts";
@@ -333,6 +333,7 @@ export interface ThreadFeedLatestRun {
   readonly startedAt: string | null;
   readonly completedAt: string | null;
   readonly turnEnded?: boolean;
+  readonly thinking?: boolean;
   readonly providerStartingLabel?: string;
   readonly providerStartingLabelMsg?: string | Msg;
   readonly providerStarting?: { readonly driver: string };
@@ -441,6 +442,7 @@ const presentedActivityGroupsCache = new WeakMap<
     readonly activeRunId: RunId | null;
     readonly isWorking: boolean;
     readonly activeTail: boolean;
+    readonly thinking: boolean;
     readonly failedRun: boolean;
     readonly windowsHost: boolean;
     readonly locale: string | undefined;
@@ -1986,6 +1988,7 @@ function latestRunsEqual(left: ThreadFeedLatestRun | null, right: ThreadFeedLate
       left.startedAt === right.startedAt &&
       left.completedAt === right.completedAt &&
       left.turnEnded === right.turnEnded &&
+      left.thinking === right.thinking &&
       // The English label stands for its message, which is a new object on every derivation.
       left.providerStartingLabel === right.providerStartingLabel &&
       left.providerStarting?.driver === right.providerStarting?.driver)
@@ -2738,6 +2741,7 @@ export function deriveThreadFeedPresentation(
         activeRunId,
         isWorking,
         isActiveTailGroup,
+        isActiveTailGroup && latestRun?.thinking === true,
         visibleEntry.type === "activity-group" &&
           visibleEntry.runId !== null &&
           visibleEntry.runId !== activeRunId &&
@@ -2973,6 +2977,7 @@ function appendPresentedFeedEntry(
   activeRunId: RunId | null,
   isWorking: boolean,
   activeTail: boolean,
+  thinking: boolean,
   failedRun: boolean,
   windowsHost: boolean,
   resolve: M,
@@ -3017,6 +3022,7 @@ function appendPresentedFeedEntry(
     cached.activeRunId !== activeRunId ||
     cached.isWorking !== isWorking ||
     cached.activeTail !== activeTail ||
+    cached.thinking !== thinking ||
     cached.failedRun !== failedRun ||
     cached.windowsHost !== windowsHost ||
     cached.locale !== locale ||
@@ -3032,12 +3038,22 @@ function appendPresentedFeedEntry(
       activeRunId,
       isWorking,
       activeTail,
+      thinking,
       failedRun,
       windowsHost,
       resolve,
       locale,
     );
-    cached = { activeRunId, isWorking, activeTail, failedRun, windowsHost, locale, rows };
+    cached = {
+      activeRunId,
+      isWorking,
+      activeTail,
+      thinking,
+      failedRun,
+      windowsHost,
+      locale,
+      rows,
+    };
     presentedActivityGroupsCache.set(entry, cached);
   }
   for (const row of cached.rows) {
@@ -3052,6 +3068,7 @@ function appendActivityGroupRows(
   activeRunId: RunId | null,
   isWorking: boolean,
   activeTail: boolean,
+  thinking: boolean,
   failedRun: boolean,
   windowsHost: boolean,
   resolve: M,
@@ -3092,6 +3109,7 @@ function appendActivityGroupRows(
       activeRunId,
       isWorking,
       activeTail && isTrailingRun,
+      thinking && isTrailingRun,
       windowsHost,
       resolve,
       locale,
@@ -3136,6 +3154,7 @@ function appendToolGroupRows(
   activeRunId: RunId | null,
   isWorking: boolean,
   activeTail: boolean,
+  thinking: boolean,
   windowsHost: boolean,
   resolve: M,
   locale: string | undefined,
@@ -3153,7 +3172,9 @@ function appendToolGroupRows(
     activities.findLast((activity) => activity.projectedItem.item.type !== "notification") ??
     activities.at(-1)!;
   const shimmer = activeTail && (active || latestActivity.status === "success");
-  const singleActivity = activities.length === 1 ? latestActivity : null;
+  const replacedByThinking =
+    thinking && shimmer && !active && latestActivity.workEntry.itemType !== "reasoning";
+  const singleActivity = activities.length === 1 && !replacedByThinking ? latestActivity : null;
   const groupSummary = summarizeToolGroup(
     activities.map((activity) => activity.workEntry),
     resolve,
@@ -3161,7 +3182,7 @@ function appendToolGroupRows(
   );
   let thought = "";
   let streamingThoughtItemId: TurnItemId | undefined;
-  if (live && !expanded) {
+  if (live && !expanded && !replacedByThinking) {
     for (let index = activities.length - 1; index >= 0; index -= 1) {
       const activity = activities[index]!;
       if (activity.workEntry.itemType !== "reasoning") continue;
@@ -3230,9 +3251,10 @@ function appendToolGroupRows(
     latestActivity.workEntry.toolIcon ??
     activities.findLast((activity) => activity.workEntry.toolIcon !== undefined)?.workEntry
       .toolIcon;
-  const summaryToolIcon = live
-    ? resolveWorkEntryToolPresentation(latestActivity.workEntry, undefined, resolve)?.icon
-    : undefined;
+  const summaryToolIcon =
+    live && !replacedByThinking
+      ? resolveWorkEntryToolPresentation(latestActivity.workEntry, undefined, resolve)?.icon
+      : undefined;
   result.push({
     type: "work-toggle",
     id,
@@ -3242,10 +3264,12 @@ function appendToolGroupRows(
     groupId,
     hiddenCount: activities.length,
     expanded,
-    summary,
-    summaryKind: toolGroupSummaryKind(
-      (live ? [latestActivity] : activities).map((activity) => activity.workEntry),
-    ),
+    summary: replacedByThinking ? resolve(msg("Thinking")) : summary,
+    summaryKind: replacedByThinking
+      ? "reasoning"
+      : toolGroupSummaryKind(
+          (live ? [latestActivity] : activities).map((activity) => activity.workEntry),
+        ),
     ...(groupToolSurface ? { toolSurface: groupToolSurface } : {}),
     ...(groupToolIcon ? { toolIcon: groupToolIcon } : {}),
     ...(primarySourceKey ? { toolSourceKey: primarySourceKey } : {}),
@@ -3517,7 +3541,7 @@ export function buildThreadFeed(
     const item = row.item;
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork && !row.workAnchorId) continue;
     if (item.type === "todo_list" || item.type === "checkpoint") continue;
-    if (turnItemHasNothingToShow(item)) continue;
+    if (turnItemIsWithdrawnReply(item)) continue;
     if (
       item.type === "user_message" &&
       item.inputIntent === "queued_turn" &&

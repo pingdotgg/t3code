@@ -552,7 +552,7 @@ function maxIsoTimestamp(a: string | null, b: string | null): string | null {
 
 export type TimelineLatestRun = Pick<
   ThreadRunSummary,
-  "runId" | "status" | "startedAt" | "completedAt" | "turnEnded"
+  "runId" | "status" | "startedAt" | "completedAt" | "turnEnded" | "thinking"
 >;
 
 const INLINE_AGENT_LIMIT = 3;
@@ -2240,26 +2240,21 @@ export function deriveMessagesTimelineRows(
     (latestVisibleToolEntry !== undefined &&
       workEntryIndicatesToolSuccess(latestVisibleToolEntry.entry) &&
       !input.pendingApprovalRequestIds?.size);
-  const latestActiveEntry = activeToolEntries.at(-1);
-  // A thought that has started but has no text yet is not a visible entry, only a live status.
-  const startedThoughtEntry =
-    latestRunningToolEntry === undefined &&
-    latestActiveEntry?.entry.itemType === "reasoning" &&
-    latestActiveEntry.entry.toolLifecycleStatus === "inProgress"
-      ? latestActiveEntry
-      : undefined;
-  const latestToolFailed =
+  const thinkingReplacesTool =
     latestRunningToolEntry === undefined &&
     latestVisibleToolEntry !== undefined &&
-    latestVisibleToolEntry.entry.toolLifecycleStatus !== "declined" &&
-    workEntryDisplayIndicatesToolFailure(latestVisibleToolEntry.entry);
+    ((latestVisibleToolEntry.entry.toolLifecycleStatus !== "declined" &&
+      workEntryDisplayIndicatesToolFailure(latestVisibleToolEntry.entry)) ||
+      (input.latestRun?.thinking === true &&
+        latestVisibleToolEntry.entry.itemType !== "reasoning" &&
+        !input.pendingApprovalRequestIds?.size));
 
   const latestThoughtEntry = visibleActiveToolEntries.findLast(
     (entry) => entry.entry.itemType === "reasoning" && (entry.entry.detail?.trim() ?? "") !== "",
   );
   const activeWorkPlacementEntryId = latestVisibleToolEntry?.id;
   const activeWorkRow =
-    activeWorkAnchor && latestVisibleToolEntry && !latestToolFailed
+    activeWorkAnchor && latestVisibleToolEntry && !thinkingReplacesTool
       ? (() => {
           const groupId = workGroupId(activeWorkAnchor.id);
           return {
@@ -2268,11 +2263,7 @@ export function deriveMessagesTimelineRows(
               ? LIVE_ACTIVITY_ROW_ID
               : `work-live:${activeWorkAnchor.id}`,
             createdAt: activeWorkAnchor.createdAt,
-            entry: (
-              latestRunningToolEntry ??
-              (latestToolKeepsActivityLive ? startedThoughtEntry : undefined) ??
-              latestVisibleToolEntry
-            ).entry,
+            entry: (latestRunningToolEntry ?? latestVisibleToolEntry).entry,
             groupedEntries: visibleActiveToolEntries.map((entry) => entry.entry),
             groupId,
             expanded: input.expandedWorkGroupIds?.has(groupId) ?? false,
@@ -2282,7 +2273,9 @@ export function deriveMessagesTimelineRows(
         })()
       : null;
   const activeWorkEntryIds = new Set(
-    activeWorkRow !== null || latestToolFailed ? activeToolEntries.map((entry) => entry.id) : [],
+    activeWorkRow !== null || thinkingReplacesTool
+      ? activeToolEntries.map((entry) => entry.id)
+      : [],
   );
   // A bare `/compact` turn is the compaction itself: one compaction row stands in for its prompt
   // and working indicator, from the moment the turn starts. Likewise an answered "compact before
@@ -2961,11 +2954,11 @@ export function deriveMessagesTimelineRows(
     !setupOwnsWorkingSlot &&
     !hasActiveCompaction &&
     !compactionOnlyRunFinished &&
-    (latestToolFailed || (!hasActivityRow && !input.pendingApprovalRequestIds?.size))
+    (thinkingReplacesTool || (!hasActivityRow && !input.pendingApprovalRequestIds?.size))
   ) {
-    const failedGroupAnchor = latestToolFailed ? activeWorkAnchor : undefined;
-    if (failedGroupAnchor) {
-      const groupId = workGroupId(failedGroupAnchor.id);
+    const replacedGroupAnchor = thinkingReplacesTool ? activeWorkAnchor : undefined;
+    if (replacedGroupAnchor) {
+      const groupId = workGroupId(replacedGroupAnchor.id);
       const expanded = input.expandedWorkGroupIds?.has(groupId) ?? false;
       const groupedEntries = visibleActiveToolEntries.map((entry) => entry.entry);
       nextRows.push({
@@ -2976,9 +2969,9 @@ export function deriveMessagesTimelineRows(
         expanded,
       });
       if (expanded) {
-        nextRows.push(expandedWorkGroupRow(groupId, failedGroupAnchor.createdAt, groupedEntries));
+        nextRows.push(expandedWorkGroupRow(groupId, replacedGroupAnchor.createdAt, groupedEntries));
       }
-      nextRows.push(...viewedImagesRows(groupId, failedGroupAnchor.createdAt, groupedEntries));
+      nextRows.push(...viewedImagesRows(groupId, replacedGroupAnchor.createdAt, groupedEntries));
     } else {
       const waitingOn =
         unsettledRunId === null

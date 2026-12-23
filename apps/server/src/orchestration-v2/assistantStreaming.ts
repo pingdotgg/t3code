@@ -251,13 +251,6 @@ export function makeAssistantStreamingFilter(
     if (!message) return { delivered: event };
     const key = `${event.type}:${message.id}`;
     if (!message.streaming) return { delivered: event, key, track: null };
-    // A thought without text yet holds nothing back; it only says the agent is thinking.
-    if (
-      message.text === "" &&
-      event.type === "turn_item.updated" &&
-      event.turnItem.type === "reasoning"
-    )
-      return { delivered: event };
     if (mode === "turn") return { delivered: null };
     const previous = tracks.get(key);
     const delivered = previous?.text ?? "";
