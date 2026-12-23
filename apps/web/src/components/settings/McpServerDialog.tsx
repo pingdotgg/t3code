@@ -2,6 +2,7 @@ import {
   draftProblem,
   draftProblemCopy,
   EVERY_AGENT_NOTE,
+  formProjectId,
   initialDraft,
   keepsSavedValue,
   newVariableDraft,
@@ -47,11 +48,11 @@ import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { toastManager } from "../ui/toast";
 import { ArgumentRows } from "./ArgumentRows";
 
-/** Adding, editing and importing an environment's MCP servers, which every agent there gets. */
+/** Adding, editing and importing an environment's MCP servers, or a project's own. */
 export function useMcpServerDialog(options: {
   readonly environmentId: EnvironmentId;
   /** After a server is added, by hand or from an agent's config. */
-  readonly onAdded?: (name: string, config: McpServerConfig) => void;
+  readonly onAdded?: (name: string, config: McpServerConfig, projectId?: ProjectId) => void;
 }) {
   const [session, setSession] = useState<{
     readonly mode: McpServerFormMode;
@@ -82,7 +83,7 @@ export function useMcpServerDialog(options: {
     </Dialog>
   );
   return {
-    add: () => open({ kind: "add" }),
+    add: (projectId?: ProjectId) => open({ kind: "add", projectId }),
     edit: (name: string, config: McpServerConfig, projectId?: ProjectId) =>
       open({ kind: "edit", name, config, projectId }),
     importServer: (server: AgentMcpServer, name: string) => open({ kind: "import", name, server }),
@@ -98,7 +99,7 @@ function McpServerForm({
 }: {
   readonly mode: McpServerFormMode;
   readonly environmentId: EnvironmentId;
-  readonly onAdded?: (name: string, config: McpServerConfig) => void;
+  readonly onAdded?: (name: string, config: McpServerConfig, projectId?: ProjectId) => void;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -157,7 +158,7 @@ function McpServerForm({
       return;
     }
     onClose();
-    if (mode.kind !== "edit") onAdded?.(name, config);
+    if (mode.kind !== "edit") onAdded?.(name, config, formProjectId(mode));
     toastManager.add({
       type: "success",
       title: mode.kind === "edit" ? gt`Saved ${{ server: name }}` : gt`Added ${{ server: name }}`,
@@ -179,7 +180,7 @@ function McpServerForm({
           {mode.kind === "import" ? (
             <T>Every agent gets it from T3 Code. The agent's own config stays as it is.</T>
           ) : (
-            m(mode.kind === "edit" && mode.projectId ? PROJECT_AGENTS_NOTE : EVERY_AGENT_NOTE)
+            m(formProjectId(mode) === undefined ? EVERY_AGENT_NOTE : PROJECT_AGENTS_NOTE)
           )}
         </DialogDescription>
       </DialogHeader>

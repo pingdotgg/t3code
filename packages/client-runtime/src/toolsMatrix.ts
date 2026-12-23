@@ -40,6 +40,7 @@ import {
 } from "./environmentMatrix.ts";
 import {
   draftConfig,
+  formProjectId,
   initialDraft,
   type McpServerDraft,
   type McpServerFormMode,
@@ -724,15 +725,19 @@ export function toolDefinitionEdit(
 }
 
 /** Why no server can be added there, or null when one can. */
-export const toolAddLock = (
-  environment: ToolsEnvironment,
-  projectSelected: boolean,
-): ToolLock | null =>
+const toolAddLock = (environment: ToolsEnvironment, projectSelected: boolean): ToolLock | null =>
   permissionLock(environment) ??
   scopeLock(projectSelected) ??
   (environment.policy?.lockedSettings.includes("mcpServers")
     ? msg`Managed by ${{ organization: environment.policy.organization }}.`
     : null);
+
+/** Why Add server can't add there, to the selected project or else to the environment. */
+export const toolFormAddLock = (
+  environment: ToolsEnvironment,
+  project: ToolsProjectGroup | null,
+): ToolLock | null =>
+  toolAddLock(environment, project !== null && !environment.projectMcpServerEdits);
 
 const agentLock = (environment: ToolsEnvironment, projectSelected: boolean): ToolLock | null =>
   permissionLock(environment) ??
@@ -1121,6 +1126,34 @@ export function toolAddTargets(
     : null;
 }
 
+/** What a form over several environments was opened for. A project's ids differ on each of them. */
+export type ToolFormMode =
+  | Exclude<McpServerFormMode, { kind: "add" }>
+  | {
+      readonly kind: "add";
+      /** The project that gets the server; every project on the environments otherwise. */
+      readonly project?: ToolsProjectGroup | null;
+    };
+
+/** The form's mode on one environment: one for each checkout there of the project it adds to. */
+const modesOn = (
+  mode: ToolFormMode,
+  environmentId: EnvironmentId,
+): ReadonlyArray<McpServerFormMode> =>
+  mode.kind !== "add"
+    ? [mode]
+    : mode.project == null
+      ? [{ kind: "add" }]
+      : mode.project.projects.flatMap((project) =>
+          project.environmentId === environmentId
+            ? [{ kind: "add" as const, projectId: project.id }]
+            : [],
+        );
+
+/** Whether the form saves a project's own server. */
+export const formIsForProject = (mode: ToolFormMode) =>
+  mode.kind === "add" ? mode.project != null : formProjectId(mode) !== undefined;
+
 /** Which environments the form is about, and how its last save went. */
 export type ToolFormChoice = EnvironmentFormChoice<ToolsEnvironment, McpServerDraft>;
 
@@ -1134,7 +1167,7 @@ export const sameServerDraft = (left: McpServerDraft, right: McpServerDraft) =>
  * after a write lands. A draft changed since then hasn't been saved, so it doesn't count.
  */
 function landedAnyway(
-  mode: McpServerFormMode,
+  mode: ToolFormMode,
   environments: ReadonlyArray<ToolsEnvironment>,
   draft: McpServerDraft,
   attempt: ToolFormChoice["attempt"],
@@ -1143,8 +1176,11 @@ function landedAnyway(
   const sent = definitionKey(draftConfig(draft).transport);
   return attempt.outcome.failed.flatMap(({ environment: { environmentId } }) => {
     const now = environments.find((entry) => entry.environmentId === environmentId);
-    const config = configOf(now?.settings?.mcpServers ?? {}, draft.name.trim());
-    return config !== undefined && definitionKey(config.transport) === sent ? [environmentId] : [];
+    const landed = modesOn(mode, environmentId).every((own) => {
+      const config = configOf(siblingServers(now?.settings ?? null, own), draft.name.trim());
+      return config !== undefined && definitionKey(config.transport) === sent;
+    });
+    return landed ? [environmentId] : [];
   });
 }
 
@@ -1153,7 +1189,7 @@ function landedAnyway(
  * opened for, which an edit stays within.
  */
 export function toolFormTargets(
-  mode: McpServerFormMode,
+  mode: ToolFormMode,
   environments: ReadonlyArray<ToolsEnvironment>,
   opened: ReadonlyArray<EnvironmentId>,
   draft: McpServerDraft,
@@ -1162,12 +1198,15 @@ export function toolFormTargets(
   const has = ({ settings }: ToolsEnvironment) =>
     mode.kind !== "add" && configOf(siblingServers(settings, mode), mode.name) !== undefined;
   const targets = environmentFormTargets({
-    environments,
+    environments:
+      mode.kind === "add"
+        ? toolsEnvironmentsInScope(environments, mode.project ?? null)
+        : environments,
     choice,
     landed: landedAnyway(mode, environments, draft, choice.attempt),
     ready: ({ settings }) => settings !== null,
     lock: (environment) =>
-      toolAddLock(environment, false) ??
+      toolFormAddLock(environment, mode.kind === "add" ? (mode.project ?? null) : null) ??
       (mode.kind === "edit"
         ? ((mode.projectId === undefined
             ? null
@@ -1207,7 +1246,7 @@ export function toolFormTargets(
 
 /** The draft a form opens with. A startup switch reads on only when every environment has it on. */
 export function toolFormDraft(
-  mode: McpServerFormMode,
+  mode: ToolFormMode,
   environments: ReadonlyArray<ToolsEnvironment>,
   opened: ReadonlyArray<EnvironmentId>,
 ): McpServerDraft {
@@ -1220,9 +1259,31 @@ export function toolFormDraft(
   return { ...draft, eager, openedEager: eager };
 }
 
-/** The names a draft can't take on any of the chosen environments. */
-export const toolNames = (environments: ReadonlyArray<ToolsEnvironment>): ReadonlySet<string> =>
-  new Set(environments.flatMap(({ settings }) => Object.keys(settings?.mcpServers ?? {})));
+/**
+ * The names a draft can't take on any of the chosen environments. A project's checkouts are written
+ * one by one, so a name stays free while only some have it, just as drafted: a retry finishes those.
+ */
+export function toolNames(
+  mode: ToolFormMode,
+  environments: ReadonlyArray<ToolsEnvironment>,
+  draft: McpServerDraft,
+): ReadonlySet<string> {
+  const drafted = definitionKey(draftConfig(draft).transport);
+  return new Set(
+    environments.flatMap(({ environmentId, settings }) => {
+      const checkouts = modesOn(mode, environmentId).map((own) => siblingServers(settings, own));
+      return checkouts
+        .flatMap((servers) => Object.keys(servers))
+        .filter((name) => {
+          const having = checkouts.flatMap((servers) => configOf(servers, name) ?? []);
+          return (
+            having.length === checkouts.length ||
+            having.some(({ transport }) => definitionKey(transport) !== drafted)
+          );
+        });
+    }),
+  );
+}
 
 /**
  * Saves a form's draft on each environment. An edit starts from that environment's own config, so
@@ -1230,27 +1291,32 @@ export const toolNames = (environments: ReadonlyArray<ToolsEnvironment>): Readon
  */
 export function saveServerDraftTo(
   environments: ReadonlyArray<ToolsEnvironment>,
-  mode: McpServerFormMode,
+  mode: ToolFormMode,
   draft: McpServerDraft,
   commandsFor: EnvironmentCommands,
   /** The environment's settings now, not when the form last rendered. */
   currentSettings: (environmentId: EnvironmentId) => ServerSettings | null,
 ): Promise<EnvironmentWriteOutcome<ToolsEnvironment>> {
   return writeToEnvironments(environments, async ({ environmentId, policy }) => {
-    const current = (name: string) =>
-      configOf(siblingServers(currentSettings(environmentId), mode), name);
-    const config = mode.kind === "edit" ? current(mode.name) : undefined;
-    if (mode.kind === "edit" && config === undefined) return GONE;
-    const { result } = await saveServerDraft(
-      mode.kind === "edit" && config !== undefined ? { ...mode, config } : mode,
-      draft,
-      {
-        ...commandsFor(environmentId),
-        hasServer: (name) => current(name) !== undefined,
-        canSetStartup: canSetMcpStartup(policy),
-      },
-    );
-    return result ?? GONE;
+    const current = (own: McpServerFormMode, name: string) =>
+      configOf(siblingServers(currentSettings(environmentId), own), name);
+    let saved: AtomCommandResult<unknown, unknown> | RefusedWrite = GONE;
+    for (const own of modesOn(mode, environmentId)) {
+      const config = own.kind === "edit" ? current(own, own.name) : undefined;
+      if (own.kind === "edit" && config === undefined) return GONE;
+      const { result } = await saveServerDraft(
+        own.kind === "edit" && config !== undefined ? { ...own, config } : own,
+        draft,
+        {
+          ...commandsFor(environmentId),
+          hasServer: (name) => current(own, name) !== undefined,
+          canSetStartup: canSetMcpStartup(policy),
+        },
+      );
+      saved = result ?? GONE;
+      if ("refused" in saved || saved._tag === "Failure") return saved;
+    }
+    return saved;
   });
 }
 
@@ -1376,15 +1442,55 @@ export const toolsLoading = (environments: ReadonlyArray<ToolsEnvironment>) =>
         (canManage && agents.data === null && agents.failure === null)),
   );
 
+/** A server that was just added in one place, which may ask for a sign-in. */
+export interface AddedServer {
+  readonly name: string;
+  readonly environmentId: EnvironmentId;
+  /** Set for a project's own server. */
+  readonly projectId?: ProjectId;
+}
+
+/** The one place a form added a server to, or null when it was several, and the key of its row. */
+export function addedServer(
+  name: string,
+  environmentIds: ReadonlyArray<EnvironmentId>,
+  project: ToolsProjectGroup | null,
+): { readonly rowKey: string; readonly only: AddedServer | null } {
+  if (project === null) {
+    const [environmentId, ...others] = environmentIds;
+    return {
+      rowKey: name,
+      only: environmentId === undefined || others.length > 0 ? null : { name, environmentId },
+    };
+  }
+  const [checkout, ...others] = project.projects.filter(({ environmentId }) =>
+    environmentIds.includes(environmentId),
+  );
+  return {
+    rowKey: projectRowKey(project.key, name),
+    only:
+      checkout === undefined || others.length > 0
+        ? null
+        : { name, environmentId: checkout.environmentId, projectId: checkout.id },
+  };
+}
+
+export const addedServerSignIn = ({ name, projectId }: AddedServer) => ({
+  gateway: true as const,
+  server: name,
+  ...(projectId === undefined ? {} : { projectId }),
+});
+
 /** Whether a server just added to an environment asks for a sign-in; waits for its first report. */
 export function addedServerReport(
   environment: ToolsEnvironment | undefined,
-  name: string,
+  { name, projectId }: AddedServer,
 ): "waiting" | "sign-in" | "none" {
-  if (environment === undefined || !environment.online || environment.gateway.failure !== null) {
-    return "none";
-  }
-  const server = environment.gateway.data?.servers.find((entry) => entry.name === name);
+  if (environment === undefined || !environment.online) return "none";
+  const read =
+    projectId === undefined ? environment.gateway : (environment.projects.get(projectId) ?? UNREAD);
+  if (read.failure !== null) return "none";
+  const server = read.data?.servers.find((entry) => entry.name === name);
   if (server === undefined) return "waiting";
   return offersMcpSignIn(server) ? "sign-in" : "none";
 }

@@ -22,7 +22,11 @@ import {
 
 /** What the form was opened for: a new server, a saved one, or one from an agent's own config. */
 export type McpServerFormMode =
-  | { readonly kind: "add" }
+  | {
+      readonly kind: "add";
+      /** Set for one project's own server; the environment's otherwise. */
+      readonly projectId?: ProjectId | undefined;
+    }
   | {
       readonly kind: "edit";
       readonly name: string;
@@ -83,11 +87,17 @@ export const newVariableDraft = (): McpVariableDraft => ({
   sensitive: true,
 });
 
+/** The project whose own server the form saves, if it's for one. */
+export const formProjectId = (mode: McpServerFormMode): ProjectId | undefined =>
+  mode.kind === "add" || mode.kind === "edit" ? mode.projectId : undefined;
+
 /** The saved servers the form's belongs with: a project's own, or the environment's. */
-export const siblingServers = (settings: ServerSettings | null, mode: McpServerFormMode) =>
-  mode.kind === "edit" && mode.projectId !== undefined
-    ? projectMcpServerConfigs(settings, mode.projectId)
-    : (settings?.mcpServers ?? {});
+export const siblingServers = (settings: ServerSettings | null, mode: McpServerFormMode) => {
+  const projectId = formProjectId(mode);
+  return projectId === undefined
+    ? (settings?.mcpServers ?? {})
+    : projectMcpServerConfigs(settings, projectId);
+};
 
 export const EVERY_AGENT_NOTE = msg("Every agent in this environment gets it.");
 export const PROJECT_AGENTS_NOTE = msg("Only agents working in this project get it.");
@@ -129,7 +139,7 @@ export const STARTUP_HINT = msg(
   "Agents otherwise start it when they first use one of its tools. Turn this on for a server that watches files or opens a port.",
 );
 
-/** The names a draft can't take: every server's on the environment, except the one being edited. */
+/** The names a draft can't take: every server's defined beside it, except the one being edited. */
 export function takenServerNames(
   mode: McpServerFormMode,
   names: Iterable<string>,
@@ -411,7 +421,7 @@ export async function saveServerDraft(
         : undefined,
   );
   const setsStartup = canSetStartup && draft.kind === "stdio" && draft.eager !== draft.openedEager;
-  const projectId = mode.kind === "edit" ? mode.projectId : undefined;
+  const projectId = formProjectId(mode);
   const previous = mode.kind === "edit" ? mode.config.transport : undefined;
   if (
     previous?.type === "http" &&

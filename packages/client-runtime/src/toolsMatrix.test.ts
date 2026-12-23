@@ -17,8 +17,10 @@ import {
   toolCellActions,
   toolDefinitionEdit,
   toolDefinitions,
+  toolFormAddLock,
   toolFormDraft,
   toolFormTargets,
+  toolNames,
   type ToolsEnvironment,
   writeToolAction,
   sameServerDraft,
@@ -150,6 +152,82 @@ describe("tools matrix", () => {
         setProjectMcpServer: { projectId, name: "docs", server: { ...stdio("own"), eager: false } },
       },
     ]);
+  });
+
+  it("adds a server to every checkout of a project, never leaving two definitions", async () => {
+    const [first, second] = [ProjectId.make("p1"), ProjectId.make("p2")];
+    const stdio = (command: string): McpServerConfig => ({
+      enabled: true,
+      transport: { type: "stdio", command, args: [], env: [] },
+    });
+    const env = (own: Record<string, McpServerConfig>) =>
+      environment("a", {
+        mcpServers: { tracker: stdio("shared") },
+        projectSettingsOverrides: Object.fromEntries(
+          Object.entries(own).map(([id, tracker]) => [id, { mcpServers: { tracker } }]),
+        ),
+      });
+    const project = {
+      key: "g",
+      label: "web",
+      projects: [first, second].map((id) => ({
+        environmentId: EnvironmentId.make("a"),
+        id,
+        workspaceRoot: `/${id}`,
+      })),
+    };
+    const mode = { kind: "add", project } as const;
+    const draft = { ...initialDraft({ kind: "add" }, null), name: "tracker", command: "mine" };
+    const none = env({});
+    const save = async (target: ToolsEnvironment, failing?: ProjectId) => {
+      const written: string[] = [];
+      const outcome = await saveServerDraftTo(
+        [target],
+        mode,
+        draft,
+        () => ({
+          signOut: async () => AsyncResult.success(undefined),
+          save: async ({ setProjectMcpServer }) => {
+            const { projectId } = setProjectMcpServer!;
+            if (projectId === failing) return AsyncResult.failure(Cause.fail("offline"));
+            written.push(projectId);
+            return AsyncResult.success(undefined);
+          },
+        }),
+        () => target.settings,
+      );
+      return { written, outcome };
+    };
+    expect((await save(none)).written).toEqual([first, second]);
+
+    // The second checkout fails. The same draft can finish the save; a changed one can't.
+    const { written, outcome } = await save(none, second);
+    expect(written).toEqual([first]);
+    const partial = env({ [first]: stdio("mine") });
+    expect(toolNames(mode, [partial], draft)).toEqual(new Set());
+    expect(toolNames(mode, [partial], { ...draft, command: "other" })).toEqual(
+      new Set(["tracker"]),
+    );
+    expect((await save(partial)).written).toEqual([first, second]);
+
+    // A checkout's own server is never replaced, and a write whose reply was lost still counts.
+    expect(toolNames(mode, [env({ [first]: stdio("old") })], draft)).toEqual(new Set(["tracker"]));
+    const choice = settleFormSave(
+      environmentFormChoice([none.environmentId]),
+      draft,
+      new Set(),
+      outcome,
+      sameServerDraft,
+    );
+    const targets = (target: ToolsEnvironment) =>
+      toolFormTargets(mode, [target, environment("b", {})], [], draft, choice);
+    expect(targets(partial).landed).toBe(false);
+    expect(targets(env({ [first]: stdio("mine"), [second]: stdio("mine") })).landed).toBe(true);
+
+    // Only the project's environments are listed, and an older one, which drops the save, is locked.
+    expect(targets(none).listed.map((entry) => entry.environment.label)).toEqual(["a"]);
+    expect(toolFormAddLock(none, project)).toBeNull();
+    expect(toolFormAddLock({ ...none, projectMcpServerEdits: false }, project)).not.toBeNull();
   });
 
   it("shows an environment that wasn't read as unknown, never as not added", () => {

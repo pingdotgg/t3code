@@ -13,7 +13,6 @@ import {
   STARTUP_LABEL,
   transportHasStoredSecrets,
   type McpServerDraft,
-  type McpServerFormMode,
   type McpVariableDraft,
 } from "@t3tools/client-runtime/mcp-server-form";
 import {
@@ -25,12 +24,14 @@ import {
   toggleFormEnvironment,
 } from "@t3tools/client-runtime/environment-form";
 import {
+  formIsForProject,
   saveServerDraftTo,
   toolFormDraft,
   toolFormTargets,
   toolNames,
   sameServerDraft,
   type ToolFormChoice,
+  type ToolFormMode,
 } from "@t3tools/client-runtime/tools-matrix";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT, useMessages } from "gt-react-native";
@@ -54,7 +55,7 @@ import { toolCommands, useAllToolsEnvironments } from "./tools";
 type FormSection = ReturnType<typeof draftProblemSection> | "environments";
 
 export interface McpServerForm {
-  readonly mode: McpServerFormMode;
+  readonly mode: ToolFormMode;
   /** The environments it saves to until the user picks others. An edit stays within them. */
   readonly environmentIds: ReadonlyArray<EnvironmentId>;
 }
@@ -78,7 +79,7 @@ export function McpServerSheet(props: {
   const fixedNote = environmentFormFixedNote(targets);
   const [attempted, setAttempted] = useState(false);
   const environmentProblem = environmentFormProblem(targets, attempted && !saving, m);
-  const taken = takenServerNames(mode, toolNames(chosen));
+  const taken = takenServerNames(mode, toolNames(mode, chosen, draft));
   // Another client or an agent can remove the server while this is open, and saving would add it
   // back. Once gone it stays gone, so a replacement with the same name is never overwritten.
   const [removed, setRemoved] = useState(false);
@@ -240,13 +241,11 @@ export function McpServerSheet(props: {
             footer={[
               mode.kind === "import"
                 ? gt`Every agent gets it from T3 Code. The agent's own config stays as it is.`
-                : listed.length > 1
-                  ? gt`Every agent on the environments you choose gets it.`
-                  : m(
-                      mode.kind === "edit" && mode.projectId
-                        ? PROJECT_AGENTS_NOTE
-                        : EVERY_AGENT_NOTE,
-                    ),
+                : formIsForProject(mode)
+                  ? m(PROJECT_AGENTS_NOTE)
+                  : listed.length > 1
+                    ? gt`Every agent on the environments you choose gets it.`
+                    : m(EVERY_AGENT_NOTE),
               ...(mode.kind === "copy" && transportHasStoredSecrets(mode.transport)
                 ? [
                     gt`Secrets stay on the environment that has them, so enter them again for this one.`,

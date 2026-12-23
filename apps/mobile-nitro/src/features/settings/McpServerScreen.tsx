@@ -20,7 +20,7 @@ import {
   startFormSave,
   toggleFormEnvironment,
 } from "@t3tools/client-runtime/environment-form";
-import { sameServerDraft } from "@t3tools/client-runtime/tools-matrix";
+import { formIsForProject, sameServerDraft } from "@t3tools/client-runtime/tools-matrix";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
@@ -186,11 +186,11 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
           footer={[
             mode.kind === "import"
               ? m(msg("Every agent gets it from T3 Code. The agent's own config stays as it is."))
-              : several
-                ? m(msg("Every agent on the environments you choose gets it."))
-                : m(
-                    mode.kind === "edit" && mode.projectId ? PROJECT_AGENTS_NOTE : EVERY_AGENT_NOTE,
-                  ),
+              : formIsForProject(mode)
+                ? m(PROJECT_AGENTS_NOTE)
+                : several
+                  ? m(msg("Every agent on the environments you choose gets it."))
+                  : m(EVERY_AGENT_NOTE),
             ...(mode.kind === "copy" && transportHasStoredSecrets(mode.transport)
               ? [
                   m(

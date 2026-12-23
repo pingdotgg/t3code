@@ -87,6 +87,7 @@ export function useTools(everywhere = false) {
     environments,
     online: environments.filter((environment) => environment.online),
     rows: buildToolRows(environments, groups, project),
+    project,
     projectSelected: project !== null,
   };
 }

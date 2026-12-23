@@ -121,9 +121,9 @@ can still use it.
 
 ## Per project
 
-Ask an agent to add a server for one project only, or to switch one off there. Select the project
-in **Settings → Tools** to see the servers it adds, edit or remove one, or sign in to or out of it. In the
-file, `projectSettingsOverrides`, keyed by project id, changes these for one project:
+Select the project in **Settings → Tools** to add a server for that project only, or to edit, sign in
+to or remove one it has. You can also ask an agent to add one, or to switch an environment server off
+there. In the file, `projectSettingsOverrides`, keyed by project id, changes these for one project:
 
 ```json
 {

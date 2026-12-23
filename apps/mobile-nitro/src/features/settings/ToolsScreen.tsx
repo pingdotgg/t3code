@@ -1,12 +1,16 @@
 import {
   ADDED_SIGN_IN_LIMIT_MS,
+  type AddedServer,
+  addedServer,
   addedServerReport,
+  addedServerSignIn,
   gatewayOffNote,
   refreshToolsEnvironment,
-  toolAddLock,
+  toolFormAddLock,
   toolRowNote,
   toolsLoading,
   type ToolsEnvironment,
+  type ToolsProjectGroup,
   unreadToolsEnvironments,
 } from "@t3tools/client-runtime/tools-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -41,14 +45,12 @@ export function ToolsScreen() {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const environmentMenu = useSettingsEnvironmentMenu();
-  const { environments, online, rows, projectSelected } = useTools();
-  const addable = online.filter(
-    (environment) => toolAddLock(environment, projectSelected) === null,
-  );
+  const { environments, online, rows, project } = useTools();
+  const addable = online.filter((environment) => toolFormAddLock(environment, project) === null);
   const addLock =
     addable.length > 0 || online[0] === undefined || online[0].settings === null
       ? null
-      : toolAddLock(online[0], projectSelected);
+      : toolFormAddLock(online[0], project);
   const open = (serverKey: string, everywhere = false) =>
     navigation.push("ToolsServer", { serverKey, everywhere });
   const onAdded = useAddedServerSignIn(environments, open);
@@ -97,9 +99,9 @@ export function ToolsScreen() {
               disabled={addable.length === 0}
               onPress={() => {
                 startMcpServerEditor({
-                  mode: { kind: "add" },
+                  mode: { kind: "add", project },
                   environmentIds: addable.map(({ environmentId }) => environmentId),
-                  onAdded,
+                  onAdded: (name, environmentIds) => onAdded(name, environmentIds, project),
                 });
                 navigation.navigate("McpServer");
               }}
@@ -149,13 +151,10 @@ export function useAddedServerSignIn(
   openServer: (key: string, everywhere: boolean) => void,
 ) {
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
-  const [added, setAdded] = useState<{
-    readonly name: string;
-    readonly environmentId: EnvironmentId;
-  } | null>(null);
+  const [added, setAdded] = useState<AddedServer | null>(null);
   const [signIn, setSignIn] = useState<typeof added>(null);
   const environment = useToolsEnvironment(added?.environmentId ?? null);
-  const report = added === null ? "waiting" : addedServerReport(environment, added.name);
+  const report = added === null ? "waiting" : addedServerReport(environment, added);
   if (added !== null && report !== "waiting") {
     setAdded(null);
     if (report === "sign-in") setSignIn(added);
@@ -169,17 +168,22 @@ export function useAddedServerSignIn(
     if (signIn === null || !navigation.isFocused() || isMcpSignInSheetOpen()) return;
     openMcpSignInSheet({
       environmentId: signIn.environmentId,
-      target: { gateway: true, server: signIn.name },
+      target: addedServerSignIn(signIn),
     });
   }, [signIn, navigation]);
-  return (name: string, environmentIds: ReadonlyArray<EnvironmentId>) => {
-    if (environmentIds.length === 1) {
-      setAdded({ name, environmentId: environmentIds[0]! });
+  return (
+    name: string,
+    environmentIds: ReadonlyArray<EnvironmentId>,
+    project: ToolsProjectGroup | null = null,
+  ) => {
+    const { rowKey, only } = addedServer(name, environmentIds, project);
+    if (only !== null) {
+      setAdded(only);
       return;
     }
     if (!navigation.isFocused()) return;
     openServer(
-      name,
+      rowKey,
       environmentIds.some((id) => !shown.some(({ environmentId }) => environmentId === id)),
     );
   };

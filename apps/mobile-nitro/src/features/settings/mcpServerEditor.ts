@@ -2,13 +2,13 @@ import {
   draftProblem,
   isBlankVariable,
   type McpServerDraft,
-  type McpServerFormMode,
   takenServerNames,
 } from "@t3tools/client-runtime/mcp-server-form";
 import { environmentFormChoice } from "@t3tools/client-runtime/environment-form";
 import {
   saveServerDraftTo,
   type ToolFormChoice,
+  type ToolFormMode,
   toolFormDraft,
   toolFormTargets,
   toolNames,
@@ -22,7 +22,7 @@ import { serverEnvironment } from "../../state/server.ts";
 import { readToolsEnvironments, toolCommands } from "./tools.ts";
 
 interface McpServerEditorTarget {
-  readonly mode: McpServerFormMode;
+  readonly mode: ToolFormMode;
   /** The environments it saves to until the user picks others. An edit stays within them. */
   readonly environmentIds: ReadonlyArray<EnvironmentId>;
   /** After a server was added everywhere it was meant to go. */
@@ -109,7 +109,10 @@ export function editorTargets(
   );
   return {
     ...targets,
-    problem: draftProblem(editor.draft, takenServerNames(editor.mode, toolNames(targets.chosen))),
+    problem: draftProblem(
+      editor.draft,
+      takenServerNames(editor.mode, toolNames(editor.mode, targets.chosen, editor.draft)),
+    ),
   };
 }
 

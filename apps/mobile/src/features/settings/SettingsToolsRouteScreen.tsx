@@ -1,11 +1,15 @@
 import {
   ADDED_SIGN_IN_LIMIT_MS,
+  type AddedServer,
+  addedServer,
   addedServerReport,
+  addedServerSignIn,
   gatewayOffNote,
-  toolAddLock,
+  toolFormAddLock,
   toolRowNote,
   toolsLoading,
   type ToolsEnvironment,
+  type ToolsProjectGroup,
 } from "@t3tools/client-runtime/tools-matrix";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useIsFocused, useNavigation } from "@react-navigation/native";
@@ -38,15 +42,13 @@ export function SettingsToolsRouteScreen() {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const environmentMenu = useSettingsEnvironmentMenu();
-  const { environments, online, rows, projectSelected } = useTools();
+  const { environments, online, rows, project } = useTools();
   const [form, setForm] = useState<McpServerForm | null>(null);
-  const addable = online.filter(
-    (environment) => toolAddLock(environment, projectSelected) === null,
-  );
+  const addable = online.filter((environment) => toolFormAddLock(environment, project) === null);
   const addLock =
     addable.length > 0 || online[0] === undefined || online[0].settings === null
       ? null
-      : toolAddLock(online[0], projectSelected);
+      : toolFormAddLock(online[0], project);
   const footer = [addLock, gatewayOffNote(online)].flatMap((line) => line ?? []);
   const open = (serverKey: string, everywhere = false) =>
     pushSettingsPage(navigation, "SettingsToolsServer", { serverKey, everywhere });
@@ -96,7 +98,7 @@ export function SettingsToolsRouteScreen() {
                 disabled={addable.length === 0}
                 onPress={() =>
                   setForm({
-                    mode: { kind: "add" },
+                    mode: { kind: "add", project },
                     environmentIds: addable.map(({ environmentId }) => environmentId),
                   })
                 }
@@ -106,7 +108,11 @@ export function SettingsToolsRouteScreen() {
         )}
       </ScrollView>
       {form === null ? null : (
-        <McpServerSheet form={form} onAdded={signIn.added} onClose={() => setForm(null)} />
+        <McpServerSheet
+          form={form}
+          onAdded={(name, environmentIds) => signIn.added(name, environmentIds, project)}
+          onClose={() => setForm(null)}
+        />
       )}
       {signIn.sheet}
     </SettingsScreen>
@@ -125,10 +131,7 @@ export function useAddedServerSignIn(
 ) {
   const navigation = useNavigation();
   const focused = useIsFocused();
-  const [added, setAdded] = useState<{
-    readonly name: string;
-    readonly environmentId: EnvironmentId;
-  } | null>(null);
+  const [added, setAdded] = useState<AddedServer | null>(null);
   const [signingIn, setSigningIn] = useState<{
     readonly environmentId: EnvironmentId;
     readonly target: McpSignInTarget;
@@ -137,7 +140,7 @@ export function useAddedServerSignIn(
     readonly shown: boolean;
   } | null>(null);
   const environment = useToolsEnvironment(added?.environmentId ?? null);
-  const report = added === null ? "waiting" : addedServerReport(environment, added.name);
+  const report = added === null ? "waiting" : addedServerReport(environment, added);
   // Kept until the form has left the screen, and until an opening sign-in turns out to be there.
   const settled = !formOpen && (signingIn === null || signingIn.shown);
   if (added !== null && (report === "none" || (report === "sign-in" && settled))) {
@@ -145,7 +148,7 @@ export function useAddedServerSignIn(
     if (report === "sign-in" && signingIn === null && focused) {
       setSigningIn({
         environmentId: added.environmentId,
-        target: { gateway: true, server: added.name },
+        target: addedServerSignIn(added),
         request: 0,
         shown: false,
       });
@@ -165,15 +168,20 @@ export function useAddedServerSignIn(
     return () => clearTimeout(timer);
   }, [unshown]);
   return {
-    added: (name: string, environmentIds: ReadonlyArray<EnvironmentId>) => {
-      if (environmentIds.length === 1) {
-        setAdded({ name, environmentId: environmentIds[0]! });
+    added: (
+      name: string,
+      environmentIds: ReadonlyArray<EnvironmentId>,
+      project: ToolsProjectGroup | null = null,
+    ) => {
+      const { rowKey, only } = addedServer(name, environmentIds, project);
+      if (only !== null) {
+        setAdded(only);
         return;
       }
       // Read now: a save can finish long after the render it started in.
       if (!navigation.isFocused()) return;
       openServer(
-        name,
+        rowKey,
         environmentIds.some((id) => !shown.some(({ environmentId }) => environmentId === id)),
       );
     },
