@@ -959,22 +959,21 @@ export const layerAttachmentUploadRoute = HttpRouter.add(
       });
     }
 
-    // The store reads the body only after it accepts the upload, so a refused upload is not read
-    // and keeps its time limit. The request stream stays in the route scope until the response
-    // is sent.
+    // The request stream stays in the route scope until the response is sent.
     const scope = yield* Effect.scope;
-    const stored = yield* storeAttachmentUpload(
-      claims,
-      Stream.fromPull(
-        Effect.suspend(() => {
-          if (large) allowLongUpload(NodeHttpServerRequest.toIncomingMessage(request));
-          return Stream.toPull(request.stream);
-        }).pipe(Effect.provideService(Scope.Scope, scope)),
-      ),
+    const body = Stream.fromPull(
+      Effect.suspend(() => {
+        if (large) allowLongUpload(NodeHttpServerRequest.toIncomingMessage(request));
+        return Stream.toPull(request.stream);
+      }).pipe(Effect.provideService(Scope.Scope, scope)),
     );
-    return stored.ok
-      ? HttpServerResponse.empty({ status: 204 })
-      : HttpServerResponse.text(stored.detail, { status: stored.status });
+    const stored = yield* storeAttachmentUpload(claims, body);
+    if (stored.ok) return HttpServerResponse.empty({ status: 204 });
+    // A browser reads the answer only after it has sent the whole body. The server closes the
+    // connection when much of the body is unread, and the client then never sees the reason.
+    // Without a Content-Length the rest of the body has no known end.
+    if (contentLengthHeader !== undefined) yield* Stream.runDrain(body).pipe(Effect.ignore);
+    return HttpServerResponse.text(stored.detail, { status: stored.status });
   }),
   SIGNED_URL_ROUTE_OPTIONS,
 );
