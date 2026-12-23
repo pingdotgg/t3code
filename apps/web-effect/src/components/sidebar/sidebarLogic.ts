@@ -716,7 +716,8 @@ export const searchNamedPullRequest = (thread: SidebarThread, query: string) =>
 /**
  * Ranks threads for the sidebar filter with the palette's thread matcher, as client-runtime's
  * `searchThreadList`: by title, branch, pull request, project (`projectTitleOf`) and machine
- * (`environmentLabelOf`), at most `limit` of them.
+ * (`environmentLabelOf`), at most `limit` of them. `contextOnly` marks a thread matched only by its
+ * project or machine name.
  */
 export function searchThreads(input: {
   readonly threads: ReadonlyArray<SidebarThread>;
@@ -727,7 +728,7 @@ export function searchThreads(input: {
   readonly projectTitleOf: (thread: SidebarThread) => string | null;
   readonly environmentLabelOf: (thread: SidebarThread) => string | null;
   readonly limit?: number;
-}): ReadonlyArray<SidebarThread> {
+}): ReadonlyArray<{ readonly thread: SidebarThread; readonly contextOnly: boolean }> {
   const query = foldSearchQuery(input.query.trim());
   if (query.length === 0) return [];
   const candidates = input.threads.filter(
@@ -743,7 +744,7 @@ export function searchThreads(input: {
       // A list filter, as on web: a pick would move rows unexplained.
       { ...options, picks: false },
     ),
-  ).map(({ item }) => item);
+  ).map(({ item, match }) => ({ thread: item, contextOnly: match.contextOnly === true }));
   return input.limit === undefined ? ranked : ranked.slice(0, input.limit);
 }
 

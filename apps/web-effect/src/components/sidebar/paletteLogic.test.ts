@@ -22,11 +22,11 @@ const project = (id: string, title: string, workspaceRoot: string): SidebarProje
   ref: { environmentId: LOCAL_ENVIRONMENT_ID, projectId: ProjectId.make(id) },
 });
 
-const thread = (title: string) =>
+const thread = (title: string, projectId = "app") =>
   sidebarThreadOf({
     id: ThreadId.make(`thread-${title}`),
     environmentId: LOCAL_ENVIRONMENT_ID,
-    projectId: ProjectId.make("app"),
+    projectId: ProjectId.make(projectId),
     title,
     status: "idle",
     provider: ProviderInstanceId.make("devReplay"),
@@ -88,6 +88,28 @@ describe("command palette rows", () => {
       .find((group) => group.id === "messages")
       ?.items.at(0);
     assert.strictEqual(row?.context, "\u2067פרויקט 2\u2069");
+  });
+
+  it("put a thread whose message names the searched project above that project's threads, as apps/web (#62632)", () => {
+    const mention = thread("Tune the cache", "other");
+    const groups = buildPaletteGroups(
+      input({
+        projects: [
+          project("app", "codething-mvp", "/work/app"),
+          project("other", "infra", "/work/infra"),
+        ],
+        threads: [thread("Port the sidebar"), thread("Wire keybindings"), mention],
+        query: "codething",
+        messageMatches: [
+          { thread: mention.ref, snippet: "deploy codething today", messageId: "m-1", quality: 1 },
+        ],
+      }),
+    );
+    const threads = groups.find((group) => group.id === "threads")?.items ?? [];
+    assert.strictEqual(threads[0]?.thread, mention);
+    assert.strictEqual(threads[0]?.match?.snippet, "deploy codething today");
+    assert.lengthOf(threads, 3);
+    assert.isUndefined(groups.find((group) => group.id === "messages"));
   });
 
   it("name a scratch thread's project in the app language unless renamed, as apps/web (#51697)", () => {

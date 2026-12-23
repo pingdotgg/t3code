@@ -5,6 +5,7 @@ import type { ThreadGroup } from "@t3tools/contracts";
 import {
   foldSearchQuery,
   isMessagePhraseMatch,
+  isMessageWordMatch,
   isWholeNameMatch,
   PALETTE_MESSAGE_LIMIT,
   rankSearchGroups,
@@ -107,6 +108,7 @@ import {
 import { inProjectOrder } from "./appsWebSidebar.ts";
 import { findForMessageMatch, type MessageFind } from "./messageFind.ts";
 import { type MessageOrder, nextMessageOrder, rankMessageKeys } from "./messageOrder.ts";
+import { insertLead, leadFor } from "@t3tools/client-runtime/state/thread-search";
 import { SidebarOperation, type ThreadMessageMatch } from "./sidebarSchema.ts";
 
 export const RECENT_THREAD_LIMIT = 12;
@@ -466,7 +468,7 @@ export interface PaletteGroup {
   readonly id: string;
   readonly label: string;
   readonly items: ReadonlyArray<PaletteItem>;
-  /** The "In messages" group's row order, which the palette keeps to hold the rows in place. */
+  /** The message matches' row order, which the palette keeps to hold the rows in place. */
   readonly order?: MessageOrder;
 }
 
@@ -2008,7 +2010,12 @@ function searchGroups(
     input.query.trim(),
     rankedKeys,
     PALETTE_MESSAGE_LIMIT,
+    (key) => {
+      const candidate = candidateByKey.get(key);
+      return candidate?.item.secondary !== true && isMessageWordMatch(candidate?.quality);
+    },
   );
+  const leadKey = leadFor(order, input.query);
   const messages = order.keys.slice(0, order.shown).flatMap((key) => {
     const entry = candidateByKey.get(key);
     return entry === undefined ? [] : [entry];
@@ -2036,6 +2043,8 @@ function searchGroups(
   const threadsMatch = ranked.some(({ group }) => group.id === "threads");
   const wholeNames: PaletteGroup[] = [];
   const groups: PaletteGroup[] = [];
+  // Rows matched only by their project or machine name, which a leading message match goes above.
+  const byNameOnly = new Set<PaletteItem>();
   for (const { group, ranked: items } of ranked) {
     const limit =
       group.id === "threads"
@@ -2055,11 +2064,12 @@ function searchGroups(
       if (!wholeName && item.thread && phraseThreads.has(item.thread)) continue;
       const explain = "explain" in match ? match.explain : undefined;
       const hint = item.thread && typeof explain === "function" ? explain() : undefined;
-      (wholeName ? exact : rest).push(
+      const shown =
         hint && item.thread
           ? { ...item, hint, context: threadRowContext(input, item.thread, hint.text) }
-          : item,
-      );
+          : item;
+      (wholeName ? exact : rest).push(shown);
+      if ("contextOnly" in match && match.contextOnly === true) byNameOnly.add(shown);
     }
     if (exact.length > 0)
       wholeNames.push({ id: `${group.id}-exact`, label: group.label, items: exact });
@@ -2082,10 +2092,17 @@ function searchGroups(
   );
   const phrases: PaletteItem[] = [];
   const others: PaletteItem[] = [];
+  // apps/web: the leading message match joins the threads, above those matched only by name.
+  const leads =
+    leadKey !== null &&
+    groups.some(
+      (group) => group.id === "threads" && group.items.some((row) => byNameOnly.has(row)),
+    );
+  let lead: PaletteItem | undefined;
   for (const { thread, item, ...match } of messages) {
     if (listed.has(thread)) continue;
     listed.add(thread);
-    (phraseThreads.has(thread) ? phrases : others).push({
+    const row = {
       ...item,
       context: threadRowContext(input, thread, null),
       match: { source: match.source, snippet: match.snippet, query },
@@ -2094,13 +2111,20 @@ function searchGroups(
         thread: thread.ref,
         find: findForMessageMatch(match, input.query.trim()),
       },
-    });
+    };
+    if (phraseThreads.has(thread)) phrases.push(row);
+    else if (leads && threadKey(thread.ref) === leadKey) lead = row;
+    else others.push(row);
   }
   const label = m(msg("In messages"));
   return [
     ...wholeNames,
     ...(phrases.length > 0 ? [{ id: "message-phrases", label, items: phrases, order }] : []),
-    ...groups,
+    ...groups.map((group) =>
+      lead === undefined || group.id !== "threads"
+        ? group
+        : { ...group, items: insertLead(group.items, lead, (row) => byNameOnly.has(row)), order },
+    ),
     ...(others.length > 0 ? [{ id: "messages", label, items: others, order }] : []),
   ];
 }

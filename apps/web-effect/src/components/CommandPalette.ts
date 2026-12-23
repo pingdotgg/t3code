@@ -2722,8 +2722,9 @@ const messageOrderNow = (
   lock: boolean,
 ): CommandPaletteModel["messageOrder"] => {
   if ($.model.query.trim().length === 0) return $.model.messageOrder;
+  // Any group listing message matches carries their order, the leading one's too.
   const order = groupsFor($.props, $.model, messagesFor($.reads.i18n.locale), $.queries).find(
-    (group) => group.id === "messages",
+    (group) => group.order !== undefined,
   )?.order;
   if (order === undefined) return $.model.messageOrder;
   return lock ? lockedMessageOrder(order) : order;

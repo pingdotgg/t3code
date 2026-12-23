@@ -22,9 +22,14 @@ export function nextMessageOrder(
   query: string,
   ranked: ReadonlyArray<string>,
   limit: number,
+  /** apps/web's `canLead`: whether a match may lead the rows matched only by name. */
+  canLead?: (key: string) => boolean,
 ): MessageOrder {
   const locked = previous !== null && previous.query === query && previous.locked;
-  const order = nextShownOrder(previous, query, ranked, limit, { locked });
+  const order = nextShownOrder(previous, query, ranked, limit, {
+    locked,
+    ...(canLead === undefined ? {} : { canLead }),
+  });
   return order === previous ? previous : { ...order, locked };
 }
 

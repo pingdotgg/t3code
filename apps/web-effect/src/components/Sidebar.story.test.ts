@@ -1107,6 +1107,32 @@ describe("Sidebar", () => {
     assert.strictEqual(s.current.pending.length, 0);
   });
 
+  it("a thread whose message names the searched project goes above the project's threads, as apps/web (#62632)", () => {
+    const mention = sidebarThreadOf({
+      ...thread("thread-3", "Tune the cache", "2026-11-26T01:00:00.000Z"),
+      projectId: ProjectId.make("proj-2"),
+    });
+    const start = { ...props, threads: [...threads, mention] };
+    const s = story(start).send(SidebarMessage.UpdatedSearch({ value: "codething" }));
+    s.loaded("messageSearch", searchArgs(s)[0]!, {
+      matches: [
+        { thread: mention.ref, snippet: "deploy codething today", source: "user", quality: 1 },
+      ],
+      threads: [],
+    });
+    const derived = ctxOf(start, s.model, {
+      reads: { ...SHELVES, i18n: { locale: "en" }, now: NOW },
+      queries: s.queries,
+    }).derived;
+    // Both of codething-mvp's threads match only by its name; the message says more.
+    assert.deepStrictEqual(
+      derived.searchResults.map((row) => row.ref),
+      [mention.ref, first!.ref, second!.ref],
+    );
+    assert.strictEqual(derived.leadMatch?.snippet, "deploy codething today");
+    assert.deepStrictEqual(derived.messageResults, []);
+  });
+
   it("searches messages from two letters on, and keeps a failed search's error", () => {
     const results = {
       matches: [

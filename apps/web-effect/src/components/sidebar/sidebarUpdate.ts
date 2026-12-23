@@ -1119,9 +1119,12 @@ export const commitRename = SidebarDef.update(($) => {
 
 /** Opens `thread`; a row listed for a message match opens find on it, as the palette does. */
 export const selectedThreadEvent = (ctx: Ctx, thread: ScopedThreadRef) => {
-  const match = ctx.derived.searching
-    ? ctx.derived.messageResults.find((result) => sameThreadRef(result.thread.ref, thread))
-    : undefined;
+  const lead = ctx.derived.leadMatch;
+  const match = !ctx.derived.searching
+    ? undefined
+    : lead !== null && sameThreadRef(lead.thread.ref, thread)
+      ? lead
+      : ctx.derived.messageResults.find((result) => sameThreadRef(result.thread.ref, thread));
   return SidebarEvents.SelectedThread({
     thread,
     ...(match === undefined ? {} : { find: findForMessageMatch(match, ctx.model.search.trim()) }),
