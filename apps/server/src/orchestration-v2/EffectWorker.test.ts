@@ -231,6 +231,7 @@ it.effect("an exhausted Antigravity Claude/GPT pool holds only that pool's subag
         .acquire(instance, threadId, RunAttemptId.make(attempt), slot, model)
         .pipe(Effect.flatMap((admission) => admission.valid));
     assert.isTrue(yield* launch("gemini", "gemini-4-neon").pipe(Effect.scoped));
+    assert.isTrue(yield* launch("default", "antigravity-default").pipe(Effect.scoped));
     const sonnet = yield* launch("sonnet", "claude-sonnet-5-5").pipe(Effect.forkScoped);
     yield* TestClock.adjust("59 minutes");
     assert.isUndefined(sonnet.pollUnsafe());
@@ -238,7 +239,20 @@ it.effect("an exhausted Antigravity Claude/GPT pool holds only that pool's subag
     assert.isTrue(yield* Fiber.join(sonnet));
   }).pipe(
     Effect.scoped,
-    Effect.provide(DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty))),
+    Effect.provide(
+      DelegateLaunches.layer.pipe(
+        Layer.provide(
+          Layer.effect(
+            ProviderInstanceRegistry.ProviderInstanceRegistry,
+            Effect.map(ProviderInstanceRegistry.ProviderInstanceRegistry, (empty) => {
+              const models = [{ slug: "gemini-4-neon", aliases: ["antigravity-default"] }];
+              const instance = { snapshot: { getSnapshot: Effect.succeed({ models }) } };
+              return { ...empty, getInstance: () => Effect.succeed(instance as never) };
+            }),
+          ).pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
+        ),
+      ),
+    ),
   ),
 );
 

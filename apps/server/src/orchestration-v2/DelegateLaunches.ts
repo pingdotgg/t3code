@@ -154,6 +154,7 @@ interface Job {
   readonly checkout: string | undefined;
   readonly instanceId: ProviderInstanceId;
   readonly model: string | undefined;
+  readonly slug: string | undefined;
   account: Account;
   readonly attemptId: RunAttemptId;
   readonly slot: LaunchSlot;
@@ -321,7 +322,8 @@ function limit(account: Account, now: number, until = now) {
   });
 }
 
-function modelBlocked({ modelResets }: Account, model: string | undefined) {
+// A usage window meters the model an alias such as a saved default points to.
+function modelBlocked({ modelResets }: Account, model: string | undefined, slug = model) {
   return (
     model &&
     modelResets.size &&
@@ -331,7 +333,7 @@ function modelBlocked({ modelResets }: Account, model: string | undefined) {
         .some(
           ({ model: window }) =>
             typeof window === "object" &&
-            (window.modelIds?.includes(model) ?? windowLimitsModel(window, model)),
+            (window.modelIds?.includes(model) ?? windowLimitsModel(window, slug ?? model)),
         ))
   );
 }
@@ -342,7 +344,7 @@ function nextJob(account: Account, waiting: ReadonlySet<string>) {
   let retry: Job | undefined;
   for (const job of account.pending) {
     if (job.checkout && waiting.has(job.checkout)) continue;
-    if (modelBlocked(account, job.model)) continue;
+    if (modelBlocked(account, job.model, job.slug)) continue;
     if (job.grantOrder !== undefined) {
       if (job.grantOrder < (retry?.grantOrder ?? Infinity)) retry = job;
       continue;
@@ -771,7 +773,7 @@ const make = Effect.gen(function* () {
         for (const { slug, aliases = [] } of (yield* snapshot.getSnapshot).models)
           for (const model of [slug, ...aliases]) {
             const pool = accounts.get(launchKey(key, model));
-            if (pool && (quotaDeadline(pool.quota) > now || modelBlocked(pool, model)))
+            if (pool && (quotaDeadline(pool.quota) > now || modelBlocked(pool, model, slug)))
               blocked.push([instanceId, model]);
           }
       }
@@ -781,6 +783,11 @@ const make = Effect.gen(function* () {
       function* (instanceId, parent, attemptId, slot, model, checkout) {
         const ready = yield* Deferred.make<void>();
         const { key, provider } = yield* accountKey(instanceId);
+        const instance = yield* instances.getInstance(instanceId);
+        const models = instance ? (yield* instance.snapshot.getSnapshot).models : [];
+        const slug =
+          models.find((entry) => model !== undefined && entry.aliases?.includes(model))?.slug ??
+          model;
         const job = yield* Effect.acquireRelease(
           Effect.sync(() => {
             movePending((id) => (id === instanceId ? key : undefined));
@@ -792,6 +799,7 @@ const make = Effect.gen(function* () {
               parentTurn: sequence,
               instanceId,
               model,
+              slug,
               account,
               attemptId,
               slot,
@@ -841,7 +849,7 @@ const make = Effect.gen(function* () {
             !launch ||
             launch.phase === "stale" ||
             account.quota?.reset ||
-            modelBlocked(account, model)
+            modelBlocked(account, model, slug)
           )
             return false;
           if (launch.phase === "starting") return true;
