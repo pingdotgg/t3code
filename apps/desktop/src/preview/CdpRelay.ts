@@ -164,6 +164,8 @@ export function createCdpRelayConnection(
   const sessions = new Map<string, "browser" | "page">([[PAGE_SESSION_ID, "page"]]);
   const extraNetworkEnabled = new Set<string>();
   const extraRuntimeEnabled = new Set<string>();
+  // Playwright's own session continues any paused request it hears of, before the one that paused it can.
+  const fetchEnabled = new Set<string>();
   // Chromium sends a binding's calls only to the session that added it; the shared debugger sends them to all.
   const bindingsBySession = new Map<string, Set<string>>();
   // Each page session holds one unacknowledged frame and keeps the newest one skipped meanwhile.
@@ -249,6 +251,7 @@ export function createCdpRelayConnection(
           sessions.delete(sessionId);
           extraNetworkEnabled.delete(sessionId);
           extraRuntimeEnabled.delete(sessionId);
+          fetchEnabled.delete(sessionId);
           bindingsBySession.delete(sessionId);
           unackedFrames.delete(sessionId);
           skippedFrames.delete(sessionId);
@@ -283,6 +286,8 @@ export function createCdpRelayConnection(
       if (command.method === "Network.enable") extraNetworkEnabled.add(owner);
       else if (command.method === "Runtime.enable") extraRuntimeEnabled.add(owner);
     }
+    if (child === undefined && command.method === "Fetch.enable")
+      fetchEnabled.add(command.sessionId!);
     const binding = command.params?.["name"];
     if (child === undefined && typeof binding === "string") {
       const sessionId = command.sessionId!;
@@ -462,6 +467,7 @@ export function createCdpRelayConnection(
       for (const [id, kind] of sessions) {
         if (kind !== "page") continue;
         if (binding !== undefined && !bindingsBySession.get(id)?.has(binding)) continue;
+        if (method.startsWith("Fetch.") && !fetchEnabled.has(id)) continue;
         if (id !== PAGE_SESSION_ID) {
           if (EXTRA_PAGE_NETWORK_EVENTS.has(method) && !extraNetworkEnabled.has(id)) continue;
           if (EXTRA_PAGE_RUNTIME_EVENTS.has(method) && !extraRuntimeEnabled.has(id)) continue;

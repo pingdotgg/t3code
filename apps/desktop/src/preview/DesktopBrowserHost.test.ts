@@ -378,6 +378,8 @@ describe("DesktopBrowserHost", () => {
 
       expect(reply).toMatchObject({ type: "cdp" });
       expect(decodeCdpReply((reply as { message: string }).message).id).toBe(2);
+      // Requests the relay paused would otherwise wait forever on the shared debugger.
+      expect(debuggee.methods).toContain("Fetch.disable");
     }),
   );
 

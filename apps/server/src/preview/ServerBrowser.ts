@@ -1402,7 +1402,7 @@ const make = Effect.gen(function* () {
     // Desktop tabs keep the desktop shell's own handling of HTTP auth.
     await installPdfDocumentNavigation(cdp, {
       handleAuthRequests: !desktop,
-      redirectAsset: desktop ? null : redirectAsset,
+      redirectAsset,
     });
     // The desktop's page is already a normal browser. A popup's first request
     // precedes this override, so its Sec-CH-UA brands still name HeadlessChrome.
@@ -1606,10 +1606,12 @@ const make = Effect.gen(function* () {
     updateFileChooserInterception(tab);
     // Popups become tabs and keep `window.opener`, so sign-in popups can report back.
     page.on("popup", (popup) => void adoptPopup(tab, popup));
-    // A popup's first request precedes interception, so one for this server's file may have failed.
-    const failedUrl = adopted
-      ? (await cdp.send("Page.getFrameTree")).frameTree.frame.unreachableUrl
-      : undefined;
+    // A popup's or desktop page's first request precedes interception, so one for this server's
+    // file may have failed.
+    const failedUrl =
+      adopted || desktop
+        ? (await cdp.send("Page.getFrameTree")).frameTree.frame.unreachableUrl
+        : undefined;
     const failedAssetUrl = failedUrl && (await redirectAsset?.(failedUrl)) ? failedUrl : undefined;
     const key = tabKey(tab.threadId, tab.tabId);
     if (closedPendingTabs.delete(key)) {

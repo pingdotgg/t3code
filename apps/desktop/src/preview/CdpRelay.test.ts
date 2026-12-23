@@ -412,17 +412,21 @@ describe("CDP relay reconnects", () => {
     const extraA = written.find((m) => m["id"] === 2)?.["result"] as { sessionId: string };
     const extraB = written.find((m) => m["id"] === 3)?.["result"] as { sessionId: string };
     relay.receive(JSON.stringify({ id: 4, method: "Network.enable", sessionId: extraA.sessionId }));
+    relay.receive(JSON.stringify({ id: 5, method: "Fetch.enable", sessionId: extraA.sessionId }));
     await settle();
     written.length = 0;
 
     relay.event("Network.requestWillBeSent", { requestId: "r1" }, "");
     relay.event("Runtime.consoleAPICalled", { args: [] }, "");
     relay.event("Page.loadEventFired", { timestamp: 1 }, "");
+    relay.event("Fetch.requestPaused", { requestId: "p1" }, "");
 
     const bySession = (method: string) =>
       written.filter((m) => m["method"] === method).map((m) => m["sessionId"]);
     expect(bySession("Network.requestWillBeSent")).toEqual(["t3-preview-page", extraA.sessionId]);
     expect(bySession("Runtime.consoleAPICalled")).toEqual(["t3-preview-page"]);
+    // Playwright's session would continue the request before the one that paused it can.
+    expect(bySession("Fetch.requestPaused")).toEqual([extraA.sessionId]);
     expect(bySession("Page.loadEventFired")).toEqual([
       "t3-preview-page",
       extraA.sessionId,

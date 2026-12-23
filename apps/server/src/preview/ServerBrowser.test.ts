@@ -79,7 +79,10 @@ const fakeContextsLayer = Layer.succeed(ServerBrowser.ServerBrowserContextsProvi
       context.page.viewportSize.mockReturnValue(null);
       const browser = { close: vi.fn(async () => {}) };
       desktopConnections.push({ endpoint, context, browser });
-      return { browser: browser as unknown as Browser, page: context.page as unknown as Page };
+      return {
+        browser: browser as unknown as Browser,
+        page: realDesktopPageOverride ?? (context.page as unknown as Page),
+      };
     },
     async clearProfile() {},
     async close() {
@@ -379,6 +382,7 @@ function makeEncoderPage() {
 const contexts: ReturnType<typeof makeContext>[] = [];
 let encoderPageOverride: Page | undefined;
 let realContextOverride: BrowserContext | undefined;
+let realDesktopPageOverride: Page | undefined;
 const contextRequests: Array<{ profileId: string; isolated: boolean }> = [];
 let heldStill: (() => Promise<void>) | null = null;
 let pageCopy = "";
@@ -563,6 +567,7 @@ beforeEach(() => {
   shownDesktopTabs.clear();
   desktopRendersNext = false;
   desktopPageUrl = "about:blank";
+  realDesktopPageOverride = undefined;
   desktopSizeAnswer = null;
   desktopDetachReady = Promise.withResolvers<void>();
   desktopReleased = Promise.withResolvers<void>();
@@ -4414,6 +4419,14 @@ it.live(
         const [page] = realContextOverride.pages();
         yield* Effect.promise(() => page!.click("a"));
         expect(yield* settle).toMatchObject(loaded(`${base}/child.html`));
+
+        // A desktop starts its page's first load itself, before the server connects to it.
+        const desktopPage = yield* Effect.promise(() => realContextOverride!.newPage());
+        realDesktopPageOverride = desktopPage;
+        desktopRendersNext = true;
+        yield* Effect.promise(() => desktopPage.goto(`${base}/desktop.html`).catch(() => null));
+        yield* open(`${base}/desktop.html`);
+        expect(yield* settle).toMatchObject(loaded(`${base}/desktop.html`));
 
         // Another site's link with the same path is not this server's to answer.
         yield* open(`${base}x/report.html`);

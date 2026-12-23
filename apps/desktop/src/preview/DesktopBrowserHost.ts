@@ -555,6 +555,8 @@ export const make = Effect.gen(function* () {
   };
 
   const dropRelay = (tab: AttachedTab) => {
+    // The debugger outlives the relay, and requests it paused would wait forever for an answer.
+    if (tab.relay) void tab.debuggee.debugger.sendCommand("Fetch.disable").catch(() => {});
     tab.relay = null;
     tab.downloadCompletions.clear();
     tab.screencasts.clear();
