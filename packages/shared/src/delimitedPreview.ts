@@ -243,7 +243,12 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
         const afterTab = tabPending;
         tabPending = false;
         if (afterTab && char !== "," && char !== ";") tabs++;
-        if (char === '"' && (recordStart || fieldSeparator || (tabLed && afterTab))) {
+        if (
+          char === '"' &&
+          (recordStart ||
+            fieldSeparator ||
+            (afterTab && (tabLed || (inHeader && commas + semicolons === 0))))
+        ) {
           quote = "quoted";
           continue;
         }

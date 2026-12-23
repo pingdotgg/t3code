@@ -96,6 +96,11 @@ describe("delimited file previews", () => {
   it.each<[string, "," | ";" | "\t", string, boolean?]>([
     ["tab cells holding commas", "\t", "Region\tCity\tSales\nWest\tReno, NV\t1\nEast\tTroy, NY\t2"],
     ["quoted tab cells", "\t", '"Name"\t"Note"\r\n"Al"\t"Austin, TX\nsecond, line"\r\n'],
+    [
+      "quoted tab header cells holding separators",
+      "\t",
+      'Id\t"City, State"\t"Size; cm"\n1\t"Troy, NY"\t"3,5"\n',
+    ],
     ["tab file with an empty last cell", "\t", "City\tPopulation\nReno, NV\t264165\nTroy, NY\t\n"],
     ["tab file with a plain row", "\t", "Item\tQty\nTea\t2,5\nTotal\nMilk\t1"],
     ["tab file cut off inside a record", "\t", "a\tb\tc\n1\t2\n3, 4", false],
