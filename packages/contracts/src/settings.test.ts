@@ -432,4 +432,13 @@ it("drops malformed or future composer shortcut entries without resetting other 
       action: "insert",
     },
   ]);
+
+  for (const malformed of [null, "bad", { id: "not-an-array" }] as const) {
+    const fallback = decodeClientSettings({
+      speechCorrectionWord: "keep",
+      composerShortcuts: malformed,
+    });
+    expect(fallback.speechCorrectionWord).toBe("keep");
+    expect(fallback.composerShortcuts).toEqual([]);
+  }
 });

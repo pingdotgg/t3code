@@ -4550,7 +4550,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (
         activeElement instanceof Node &&
         ((composerSurface && composerSurface.contains(activeElement)) ||
-          (composerForm && composerForm.contains(activeElement)))
+          (composerForm && composerForm.contains(activeElement)) ||
+          (shortcutChipsHost && shortcutChipsHost.contains(activeElement)))
       ) {
         return;
       }
@@ -5109,6 +5110,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
   };
   const handleActivateShortcutChipStable = useStableCallback(handleActivateShortcutChip);
+  const handleShortcutChipsFocusCaptureStable = useStableCallback(() => {
+    if (composerBlurFrameRef.current !== null) {
+      window.cancelAnimationFrame(composerBlurFrameRef.current);
+      composerBlurFrameRef.current = null;
+    }
+    setIsComposerFocused(true);
+  });
   const shortcutChipsElement =
     shortcutChips.length > 0 ? (
       <ComposerSkillShortcuts
@@ -5116,6 +5124,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         centered={isDraftHeroState}
         sendDisabled={shortcutSendDisabled}
         onActivate={handleActivateShortcutChipStable}
+        onFocusCapture={handleShortcutChipsFocusCaptureStable}
+        onBlurCapture={scheduleComposerCollapseCheckStable}
       />
     ) : null;
   const composerForm = (

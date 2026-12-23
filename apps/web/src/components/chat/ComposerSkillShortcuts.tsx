@@ -11,6 +11,8 @@ interface ComposerSkillShortcutsProps {
   readonly centered: boolean;
   readonly sendDisabled: boolean;
   readonly onActivate: (chip: ResolvedComposerShortcutChip, mode: "send" | "insert") => void;
+  readonly onFocusCapture?: (() => void) | undefined;
+  readonly onBlurCapture?: (() => void) | undefined;
 }
 
 export function ComposerSkillShortcuts({
@@ -18,6 +20,8 @@ export function ComposerSkillShortcuts({
   centered,
   sendDisabled,
   onActivate,
+  onFocusCapture,
+  onBlurCapture,
 }: ComposerSkillShortcutsProps) {
   const gt = useGT();
 
@@ -29,6 +33,8 @@ export function ComposerSkillShortcuts({
       data-chat-composer-shortcuts="true"
       role="group"
       aria-label={gt`Quick skill and prompt chips`}
+      onFocusCapture={onFocusCapture}
+      onBlurCapture={onBlurCapture}
       className={cn(
         "pointer-events-none flex flex-wrap items-center gap-1.5 pb-2",
         centered ? "justify-center pb-2.5" : "justify-start px-1",

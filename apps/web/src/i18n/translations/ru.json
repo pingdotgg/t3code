@@ -8838,6 +8838,7 @@
   "81083c4f4060a7d5": "Skill",
   "bcbf13de7a2bbf52": "Prompt",
   "3a224734af901f53": "Chip label cannot exceed 60 characters.",
+  "69b01cdb350d6688": "Skill name cannot exceed 4,000 characters.",
   "089d443dbecea297": "Prompt label cannot exceed 60 characters.",
   "bcffa1b9ec2d1c52": "Prompt text cannot exceed 4,000 characters.",
   "6a1e48bbd800a25f": "Cleared pinned quick chips",

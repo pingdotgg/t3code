@@ -160,14 +160,21 @@ export function ComposerShortcutsSettingsSection() {
     updateSettings({ composerShortcuts: [...next] });
   };
 
-  const pinSkill = (skillName: string, displayLabel?: string) => {
+  const pinSkill = (skillName: string, displayLabel?: string): boolean => {
     const trimmed = skillName.trim().replace(/^\$/u, "");
-    if (trimmed.length === 0 || !canAddMore) return;
-    if (pinnedSkillKeys.has(normalizeSkillKey(trimmed))) return;
+    if (trimmed.length === 0 || !canAddMore) return false;
+    if (pinnedSkillKeys.has(normalizeSkillKey(trimmed))) return false;
     const label = displayLabel?.trim() || trimmed;
     if (label.length > 60) {
       toastManager.add({ type: "error", title: gt`Chip label cannot exceed 60 characters.` });
-      return;
+      return false;
+    }
+    if (trimmed.length > 4_000) {
+      toastManager.add({
+        type: "error",
+        title: gt`Skill name cannot exceed 4,000 characters.`,
+      });
+      return false;
     }
     saveShortcuts([
       ...pinnedShortcuts,
@@ -178,6 +185,7 @@ export function ComposerShortcutsSettingsSection() {
         value: trimmed,
       },
     ]);
+    return true;
   };
 
   const addCustomPrompt = () => {
@@ -259,10 +267,11 @@ export function ComposerShortcutsSettingsSection() {
     if (previous.length === 0) return;
     invalidateComposerShortcutsUndo();
     const clearGeneration = shortcutMutationGeneration;
-    updateSettings({ composerShortcuts: [] });
+    const clearedShortcuts: ComposerShortcutEntry[] = [];
+    updateSettings({ composerShortcuts: clearedShortcuts });
     unsubscribeUndoClearWatch = subscribeClientSettings(() => {
       if (shortcutMutationGeneration !== clearGeneration) return;
-      if (getClientSettings().composerShortcuts.length > 0) {
+      if (getClientSettings().composerShortcuts !== clearedShortcuts) {
         invalidateComposerShortcutsUndo();
       }
     });
@@ -279,7 +288,7 @@ export function ComposerShortcutsSettingsSection() {
         onClick: () => {
           if (
             shortcutMutationGeneration !== clearGeneration ||
-            getClientSettings().composerShortcuts.length > 0
+            getClientSettings().composerShortcuts !== clearedShortcuts
           ) {
             invalidateComposerShortcutsUndo();
             return;
@@ -637,8 +646,9 @@ export function ComposerShortcutsSettingsSection() {
                       variant="outline"
                       disabled={manualSkillName.trim().length === 0}
                       onClick={() => {
-                        pinSkill(manualSkillName);
-                        setManualSkillName("");
+                        if (pinSkill(manualSkillName)) {
+                          setManualSkillName("");
+                        }
                       }}
                     >
                       <PlusIcon />

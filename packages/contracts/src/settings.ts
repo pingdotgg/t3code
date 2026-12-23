@@ -499,11 +499,14 @@ const ComposerShortcutEntry = Schema.Struct({
 });
 export type ComposerShortcutEntry = typeof ComposerShortcutEntry.Type;
 const decodeComposerShortcutEntryOption = Schema.decodeUnknownOption(ComposerShortcutEntry);
-const ComposerShortcutEntries = Schema.Array(Schema.Unknown).pipe(
+const ComposerShortcutEntries = Schema.Unknown.pipe(
   Schema.decodeTo(
     Schema.Array(ComposerShortcutEntry).check(Schema.isMaxLength(MAX_PINNED_COMPOSER_SHORTCUTS)),
     SchemaTransformation.transformEffect({
       decode: (entries) => {
+        if (!Array.isArray(entries)) {
+          return Effect.succeed<ReadonlyArray<ComposerShortcutEntry>>([]);
+        }
         const valid: ComposerShortcutEntry[] = [];
         for (const entry of entries) {
           if (valid.length >= MAX_PINNED_COMPOSER_SHORTCUTS) break;
@@ -514,7 +517,7 @@ const ComposerShortcutEntries = Schema.Array(Schema.Unknown).pipe(
         }
         return Effect.succeed<ReadonlyArray<ComposerShortcutEntry>>(valid);
       },
-      encode: (entries) => Effect.succeed<ReadonlyArray<unknown>>(entries),
+      encode: (entries) => Effect.succeed<unknown>(entries),
     }),
   ),
 );
