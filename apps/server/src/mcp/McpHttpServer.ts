@@ -17,6 +17,9 @@ import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import type * as SchemaIssue from "effect/SchemaIssue";
+import * as SchemaParser from "effect/SchemaParser";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import type * as Types from "effect/Types";
@@ -720,8 +723,7 @@ const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.U
 
 /**
  * Rejects top-level arguments the advertised schema does not list, naming them, and the same inside
- * `delegate_task`'s `target`, where a dropped key runs the task on another model. Other nested objects stay
- * lenient: the advertised schema merges tagged unions, so strict decoding would reject keys agents were shown.
+ * `delegate_task`'s `target`. Other nested keys are refused by `decodeAsAdvertised`, which names their path only.
  */
 const advertisedArgumentsOnly = (tool: Tool.Any) => {
   const { properties } = advertisedJsonSchema(tool);
@@ -753,18 +755,84 @@ const advertisedArgumentsOnly = (tool: Tool.Any) => {
   );
 };
 
-/** Decode with the advertised JSON codec, which permits null for optional fields that the raw schema rejects. */
+const unknownKeyPaths = (
+  issue: SchemaIssue.Issue,
+  path: ReadonlyArray<PropertyKey> = [],
+): ReadonlyArray<ReadonlyArray<PropertyKey>> => {
+  switch (issue._tag) {
+    case "UnexpectedKey":
+      return [path];
+    case "Pointer":
+      return unknownKeyPaths(issue.issue, [...path, ...issue.path]);
+    case "Encoding":
+    case "Filter":
+      return unknownKeyPaths(issue.issue, path);
+    case "Composite":
+    case "AnyOf":
+      return issue.issues.flatMap((inner) => unknownKeyPaths(inner, path));
+    default:
+      return [];
+  }
+};
+
+const withoutNullAt = (value: unknown, [key, ...rest]: ReadonlyArray<PropertyKey>): unknown => {
+  if (Array.isArray(value)) {
+    return value.map((item, index) => (index === key ? withoutNullAt(item, rest) : item));
+  }
+  if (!Predicate.isObject(value)) return value;
+  return Object.fromEntries(
+    Object.entries(value).flatMap(([name, item]) => {
+      if (name !== key) return [[name, item]];
+      if (rest.length > 0) return [[name, withoutNullAt(item, rest)]];
+      return item === null ? [] : [[name, item]];
+    }),
+  );
+};
+
+/**
+ * Leaves out nested nulls under keys the call does not use. The advertised schema merges tagged unions, so an
+ * agent that sends null for each field it leaves unset also sends the keys of the other variants.
+ */
+const dropUnusedNulls = (codec: Schema.ConstraintDecoder<unknown>) => {
+  const decodeStrictly = SchemaParser.decodeUnknownEffect(codec, {
+    onExcessProperty: "error",
+    errors: "all",
+  });
+  return SchemaTransformation.transformEffect({
+    decode: (input: { readonly [key: string]: unknown }) =>
+      decodeStrictly(input).pipe(
+        Effect.match({
+          onSuccess: () => input,
+          onFailure: (issue) =>
+            unknownKeyPaths(issue).reduce<unknown>(withoutNullAt, input) as typeof input,
+        }),
+      ),
+    encode: Effect.succeed,
+  });
+};
+
+/**
+ * Decode with the advertised JSON codec, which permits null for optional fields that the raw schema rejects.
+ * Unknown nested keys are refused unless a tool opts out, so a dropped setting never looks applied. That
+ * includes a key of another union variant, which the advertised schema shows but the call would ignore.
+ */
 const decodeAsAdvertised = <Tools extends Record<string, Tool.Any>>(
   toolkit: Toolkit.Toolkit<Tools>,
 ): Toolkit.Toolkit<Tools> =>
   Toolkit.make(
-    ...Object.values(toolkit.tools).map((tool) =>
-      tool.setParameters(
-        advertisedArgumentsOnly(tool).pipe(
-          Schema.decodeTo(Schema.toCodecJson(tool.parametersSchema)),
-        ),
-      ),
-    ),
+    ...Object.values(toolkit.tools).map((tool) => {
+      const codec = Schema.toCodecJson(tool.parametersSchema);
+      // `Tool.Any` hides that tool parameters decode without services.
+      const unusedNulls = dropUnusedNulls(codec as unknown as Schema.ConstraintDecoder<unknown>);
+      return tool
+        .setParameters(
+          advertisedArgumentsOnly(tool).pipe(
+            Schema.decodeTo(Schema.Record(Schema.String, Schema.Unknown), unusedNulls),
+            Schema.decodeTo(codec),
+          ),
+        )
+        .annotate(Tool.Strict, Tool.getStrictMode(tool) ?? true);
+    }),
   ) as unknown as Toolkit.Toolkit<Tools>;
 
 const parameterValidationMessage = (error: unknown) =>

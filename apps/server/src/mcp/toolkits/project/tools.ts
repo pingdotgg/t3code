@@ -254,6 +254,8 @@ const ThreadImportTool = Tool.make("t3_thread_import", {
 })
   .annotate(Tool.Destructive, true)
   .annotate(Tool.Idempotent, true)
+  // A newer environment may send nested fields this one does not know yet; the move must still land.
+  .annotate(Tool.Strict, false)
   // A linked environment's handoff calls this; nothing else is offered it.
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.linkedCallersOnly);
 
