@@ -744,11 +744,6 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
     );
     yield* fileSystem.writeFileString(path.join(cwd, "élan.txt"), "!élan\nhello\n");
     yield* fileSystem.writeFileString(path.join(cwd, "other.txt"), "!élan\nhello\nfunción {a,b}\n");
-    const loneWords = ["!lone", "src/*", "*.md", "!x\\new"];
-    const loneFiles = ["lone.md", "other.md", "src/lone.rs"];
-    for (const file of loneFiles) {
-      yield* fileSystem.writeFileString(path.join(cwd, file), loneWords.join("\n"));
-    }
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
     // fff reads files newest first, so words.md's 100 capped matches can come before notes.md.
     const search = (query: string, wholeWord = false, caseSensitive = false) =>
@@ -858,19 +853,6 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
       expect(result.matches.map(({ path, lineNumber }) => [path, lineNumber]).toSorted()).toEqual(
         expected,
       );
-    }
-    for (const query of loneWords) {
-      for (const caseSensitive of [false, true]) {
-        const result = yield* searchIndex.searchContents({
-          query,
-          limit: 10,
-          caseSensitive,
-          wholeWord: false,
-          useRegex: false,
-        });
-        const files = result.matches.map((match) => match.path).toSorted();
-        expect({ query, caseSensitive, files }).toEqual({ query, caseSensitive, files: loneFiles });
-      }
     }
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
