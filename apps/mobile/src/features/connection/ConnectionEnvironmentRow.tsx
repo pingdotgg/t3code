@@ -15,7 +15,7 @@ import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { useState } from "react";
+import { useState, type SetStateAction } from "react";
 import { Platform, Pressable, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -69,16 +69,19 @@ export function ConnectionEnvironmentRow(props: {
   readonly onSetEnabled: (environmentId: EnvironmentId, enabled: boolean) => void;
   readonly onSetPinned?: (environmentId: EnvironmentId, pinned: boolean) => void;
   readonly draftUrl?: UrlDraft | undefined;
-  readonly onDraftUrlChange?: (environmentId: EnvironmentId, draft: UrlDraft | undefined) => void;
+  readonly onDraftUrlChange?: (
+    environmentId: EnvironmentId,
+    draft: SetStateAction<UrlDraft | undefined>,
+  ) => void;
   readonly onUpdate: (
     environmentId: EnvironmentId,
-    updates: { readonly displayUrl: string },
+    updates: { readonly displayUrl: string; readonly routeId: string | undefined },
   ) => Promise<AtomCommandResult<unknown, unknown>>;
 }) {
   const gt = useGT();
   const m = useMessages();
   const [localDraft, setLocalDraft] = useState<UrlDraft>();
-  const setDraft = (next: UrlDraft | undefined) => {
+  const setDraft = (next: SetStateAction<UrlDraft | undefined>) => {
     setLocalDraft(next);
     props.onDraftUrlChange?.(props.environment.environmentId, next);
   };
@@ -92,6 +95,8 @@ export function ConnectionEnvironmentRow(props: {
   const savedRoute = presentation === null ? undefined : savedBearerRoute(presentation.entry);
   const canRetry = savedRoute !== undefined;
   const savedRouteId = savedRoute && connectionRouteId(savedRoute.target);
+  // Dropped for good: pairing the same address again brings its route id back.
+  if (localDraft !== undefined && localDraft.routeId !== savedRouteId) setLocalDraft(undefined);
   const draft = props.draftUrl ?? localDraft;
   const url =
     draft !== undefined && draft.routeId === savedRouteId
@@ -113,9 +118,10 @@ export function ConnectionEnvironmentRow(props: {
     const trimmedUrl = url.trim();
     const result = await props.onUpdate(props.environment.environmentId, {
       displayUrl: trimmedUrl,
+      routeId: savedRouteId,
     });
     if (AsyncResult.isSuccess(result)) {
-      setDraft(undefined);
+      setDraft((current) => (current === draft ? undefined : current));
       props.onToggle();
       return;
     }

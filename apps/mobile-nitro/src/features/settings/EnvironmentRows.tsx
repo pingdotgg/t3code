@@ -338,6 +338,8 @@ export function ConnectionEnvironmentRow(props: {
   const savedUrl = (savedRoute && routeHttpBaseUrl(savedRoute)) ?? displayUrl;
   const savedRouteId = savedRoute && connectionRouteId(savedRoute.target);
   const [draft, setDraft] = useState<{ routeId: string | undefined; url: string } | null>(null);
+  // Dropped for good: pairing the same address again brings its route id back.
+  if (draft !== null && draft.routeId !== savedRouteId) setDraft(null);
   const url = draft !== null && draft.routeId === savedRouteId ? draft.url : savedUrl;
   const status = useConnectionStatus(presentation);
   const connection = presentation.connection;
@@ -355,10 +357,11 @@ export function ConnectionEnvironmentRow(props: {
   const save = async () => {
     const result = await runAtomCommand(appAtomRegistry, updateBearerConnection, {
       environmentId,
+      routeId: savedRouteId,
       httpBaseUrl: url.trim(),
     });
     if (result._tag === "Success") {
-      setDraft(null);
+      setDraft((current) => (current === draft ? null : current));
       props.onToggle();
       return;
     }

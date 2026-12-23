@@ -1,14 +1,17 @@
 import { useGT } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 
+import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
+import { connectionRouteId, savedBearerRoute } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { Fragment, useState } from "react";
+import { Fragment, useState, type SetStateAction } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
+import { environmentPresentations } from "../../state/presentation";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import type { UrlDraft } from "./ConnectionEnvironmentRow";
 import { LocalEnvironmentList } from "./LocalEnvironmentList";
@@ -37,8 +40,18 @@ export function ConnectionsRouteScreen() {
   const handleToggle = (environmentId: EnvironmentId) => {
     setExpandedId((prev) => (prev === environmentId ? null : environmentId));
   };
-  const handleDraftUrlChange = (environmentId: EnvironmentId, nextUrl: UrlDraft | undefined) => {
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const staleDraft = (Object.keys(draftUrls) as EnvironmentId[]).find((environmentId) => {
+    const presentation = presentations.get(environmentId);
+    const route = presentation && savedBearerRoute(presentation.entry);
+    return draftUrls[environmentId]?.routeId !== (route && connectionRouteId(route.target));
+  });
+  const handleDraftUrlChange = (
+    environmentId: EnvironmentId,
+    update: SetStateAction<UrlDraft | undefined>,
+  ) => {
     setDraftUrls((prev) => {
+      const nextUrl = typeof update === "function" ? update(prev[environmentId]) : update;
       if (nextUrl === undefined) {
         if (!(environmentId in prev)) return prev;
         const next = { ...prev };
@@ -48,6 +61,8 @@ export function ConnectionsRouteScreen() {
       return prev[environmentId] === nextUrl ? prev : { ...prev, [environmentId]: nextUrl };
     });
   };
+
+  if (staleDraft !== undefined) handleDraftUrlChange(staleDraft, undefined);
 
   return (
     <View collapsable={false} className="flex-1 bg-sheet">

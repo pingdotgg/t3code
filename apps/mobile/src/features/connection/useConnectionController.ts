@@ -96,10 +96,11 @@ export function useConnectionController() {
     setEnvironmentPinnedMutation({ environmentId, pinned });
   const updateEnvironment = (
     environmentId: EnvironmentId,
-    updates: { readonly displayUrl: string },
+    updates: { readonly displayUrl: string; readonly routeId: string | undefined },
   ) =>
     updateBearer({
       environmentId,
+      routeId: updates.routeId,
       httpBaseUrl: updates.displayUrl,
     });
 
