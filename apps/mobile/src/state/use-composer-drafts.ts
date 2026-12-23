@@ -1881,7 +1881,7 @@ export function releaseComposerDraftModelSelection(
     const existing = current[draftKey];
     // A newer pick, even of the same model, is still waiting for its own reply.
     if (existing?.modelSelection !== modelSelection) return current;
-    const { modelSelection: _modelSelection, ...draft } = existing;
+    const { modelSelection: _modelSelection, sentModelPick: _sent, ...draft } = existing;
     return withComposerDraft(current, draftKey, draft);
   });
 }
@@ -1976,7 +1976,7 @@ export function subscribeComposerDraftModelReconciliation(input: {
         let next = current;
         for (const [key, matchedDraft] of matches) {
           if (next[key] !== matchedDraft) continue;
-          const { modelSelection: _modelSelection, ...draft } = matchedDraft;
+          const { modelSelection: _modelSelection, sentModelPick: _sent, ...draft } = matchedDraft;
           next = withComposerDraft(next, key, draft);
         }
         return next;

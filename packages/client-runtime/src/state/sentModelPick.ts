@@ -25,12 +25,15 @@ export function watchSentModelPick(input: {
 }): () => void {
   const { sent } = input;
   const runsAtom = Atom.make((get) => get(input.threadAtom)?.projection.runs);
+  // The sent message's run is among the newest, and keeps its place while it waits in the queue.
+  let index = -1;
   const startedAtom = Atom.make((get) => {
     const runs = get(runsAtom);
-    return (
-      runs !== undefined &&
-      !runs.some((run) => run.status === "queued" && run.userMessageId === sent.messageId)
-    );
+    if (runs === undefined) return false;
+    if (runs[index]?.userMessageId !== sent.messageId) {
+      index = runs.findLastIndex((run) => run.userMessageId === sent.messageId);
+    }
+    return runs[index]?.status !== "queued";
   });
   const settledAtom = Atom.make((get) => {
     if (get(input.sequenceAtom) < sent.sequence || !get(startedAtom)) return false;

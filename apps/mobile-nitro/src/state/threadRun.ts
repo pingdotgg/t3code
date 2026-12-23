@@ -74,7 +74,6 @@ import {
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
-  releaseSavedModelPick,
   threadEnvironment,
 } from "./threads.ts";
 
@@ -172,7 +171,6 @@ export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelec
   if (thread === null) return null;
   const { projection } = thread;
   const runtime = deriveThreadRuntime(projection);
-  const resumableRunId = deriveResumableRunId(projection, runtime);
   const workflow = appAtomRegistry.get(environmentThreadDetails.queueWorkflowAtom(ref));
   const command =
     <W, A, E>(atom: Parameters<typeof runAtomCommand<W, A, E>>[1]) =>
@@ -185,7 +183,7 @@ export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelec
       runtimeMode: projection.thread.runtimeMode,
       interactionMode: projection.thread.interactionMode,
     },
-    resumableRunId,
+    resumableRunId: deriveResumableRunId(projection, runtime),
     queueHeld: workflow?.isHeld === true,
     runtimeMode: projection.thread.runtimeMode,
     interactionMode: projection.thread.interactionMode,
@@ -197,11 +195,7 @@ export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelec
     startTurn: command(threadEnvironment.startTurn),
     resumeQueue: command(threadEnvironment.resumeThreadQueue),
   });
-  if (result._tag === "Success") {
-    // Without a run to continue, only the queue resumed and the pick was not sent.
-    if (resumableRunId !== null && modelSelection) releaseSavedModelPick(ref, modelSelection);
-    armLiveActivityForThread(ref);
-  }
+  if (result._tag === "Success") armLiveActivityForThread(ref);
   return result;
 }
 
