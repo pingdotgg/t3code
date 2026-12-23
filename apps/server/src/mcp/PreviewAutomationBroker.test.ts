@@ -161,6 +161,38 @@ it.effect("keeps the active tab when evaluate returns a tabId in page data", () 
   }),
 );
 
+it.effect("does not remember an explicitly targeted evaluate tab", () =>
+  Effect.gen(function* () {
+    const broker = yield* makeBroker;
+    const activeTabId = PreviewTabId.make("tab-active");
+    const explicitTabId = PreviewTabId.make("tab-explicit");
+    const routedRequests: RoutedRequest[] = [];
+    const requests = requestsFrom(yield* broker.connect(makeHost()));
+    yield* Stream.runForEach(requests, (request) => {
+      routedRequests.push(request);
+      return broker.respond({
+        clientId: "client-1",
+        connectionId: request.connectionId,
+        requestId: request.requestId,
+        ok: true,
+        result: request.operation === "open" ? { tabId: activeTabId } : { value: 3 },
+      });
+    }).pipe(Effect.forkScoped);
+    yield* Effect.yieldNow;
+
+    yield* broker.invoke({ scope, operation: "open", input: { reuseExistingTab: false } });
+    yield* broker.invoke({
+      scope,
+      operation: "evaluate",
+      input: { expression: "data" },
+      tabId: explicitTabId,
+    });
+    yield* broker.invoke({ scope, operation: "snapshot", input: {} });
+
+    expect(routedRequests[2]?.tabId).toBe(activeTabId);
+  }),
+);
+
 const reasonPrefix = `Error: ${"a".repeat(492)}`;
 const longReason = `${reasonPrefix}😀\n    at <anonymous>:1:7`;
 
