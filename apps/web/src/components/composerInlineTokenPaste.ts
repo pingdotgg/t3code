@@ -17,18 +17,13 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 
 import { restorePastedMarkdownLinks } from "@t3tools/shared/markdownClipboard";
-import { pasteAsTextOf } from "~/lib/renderedCopy";
+import { normalizePastedText, pasteAsTextOf } from "~/lib/renderedCopy";
 import { readThreadShell } from "~/state/entities";
 
 const threadTitle = (ref: ScopedThreadRef) => readThreadShell(ref)?.title;
 
-// Matches ProseMirror's default clipboard parser, which a custom handlePaste bypasses. A leading
-// BOM is not content, and kept it would stop a first-line fence from opening a code block.
 export function readPastedPlainText(clipboardData: Pick<DataTransfer, "getData">): string {
-  return clipboardData
-    .getData("text/plain")
-    .replace(/^\uFEFF/, "")
-    .replace(/\r\n?/g, "\n");
+  return normalizePastedText(clipboardData.getData("text/plain"));
 }
 
 export function readPastedComposerClipboard(

@@ -22,7 +22,8 @@ describe("unstyledMarkdown", () => {
     ["# 1. First steps", "1\\. First steps"],
     ["intro\n**-** item", "intro\n\\- item"],
     ["- **1.** x", "1\\. x"],
-    ["- item\n  # Tight heading\n  more", "- item\n  # Tight heading\n  more"],
+    ["# Release notes\nSome **bold** text", "Release notes\n\nSome bold text"],
+    ["- item\n  # Tight heading\n  more", "- item\n\n  Tight heading\n\n  more"],
   ])("%j", (markdown, expected) => {
     expect(unstyledMarkdown(markdown)).toBe(expected);
   });

@@ -33,7 +33,7 @@ import {
   isMarkdownFileLinkLabel,
   shouldRenderMarkdownImageAsFileLink,
 } from "@t3tools/shared/markdownLinks";
-import { rememberRenderedCopy } from "~/lib/renderedCopy";
+import { normalizePastedText, rememberRenderedCopy } from "~/lib/renderedCopy";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
 import { unstyledMarkdown } from "@t3tools/shared/markdownUnstyled";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
@@ -395,7 +395,12 @@ function copyEnclosedMarkdown(event: ClipboardEvent, container: HTMLElement, mar
   event.clipboardData.clearData();
   event.clipboardData.setData("text/plain", text);
   const view = ownerDocument.defaultView;
-  if (view) rememberRenderedCopy(text, () => join(unstyledMarkdown(markdown)), view);
+  if (view)
+    rememberRenderedCopy(
+      text,
+      () => normalizePastedText(join(unstyledMarkdown(normalizePastedText(markdown)))),
+      view,
+    );
 }
 
 // LegendList unmounts rows that leave its draw distance, which moves the start of a selection

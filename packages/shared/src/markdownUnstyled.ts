@@ -27,9 +27,9 @@ const STYLES = new Set(["strong", "emphasis", "delete"]);
 export function unstyledMarkdown(markdown: string): string {
   // Remark positions start after a byte order mark; clipboard readers strip it before this.
   if (markdown.startsWith("\uFEFF") || !/[#*_~=-]/.test(markdown)) return markdown;
-  const cuts: Array<{ start: number; end: number }> = [];
+  const cuts: Array<{ start: number; end: number; insert?: string }> = [];
   const blockStarts = new Set<number>();
-  const cutAround = (node: Parents) => {
+  const cutAround = (node: Parents, insertAfter = "") => {
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
     const first = node.children[0]?.position?.start.offset;
@@ -37,20 +37,21 @@ export function unstyledMarkdown(markdown: string): string {
     if (start === undefined || end === undefined || first === undefined || last === undefined) {
       return;
     }
-    cuts.push({ start, end: first }, { start: last, end });
+    cuts.push({ start, end: first }, { start: last, end, insert: insertAfter });
   };
   const visit = (node: Nodes, previous?: Nodes, next?: Nodes) => {
     if (node.type === "paragraph" && node.position?.start.offset !== undefined) {
       blockStarts.add(node.position.start.offset);
     }
     if (node.type === "heading" && node.position) {
-      const before = previous?.position?.end.line;
-      const after = next?.position?.start.line;
-      // Without a blank line the bare text would join the block beside it, so it stays a heading.
-      if (before !== node.position.start.line - 1 && after !== node.position.end.line + 1) {
-        blockStarts.add(node.position.start.offset!);
-        cutAround(node);
+      const start = node.position.start.offset!;
+      // Without a blank line the bare text would join the block beside it, so one is added.
+      if (previous?.position?.end.line === node.position.start.line - 1) {
+        const lineStart = markdown.lastIndexOf("\n", start - 1) + 1;
+        cuts.push({ start: lineStart, end: lineStart, insert: "\n" });
       }
+      blockStarts.add(start);
+      cutAround(node, next?.position?.start.line === node.position.end.line + 1 ? "\n" : "");
     } else if (node.type === "list" && !node.ordered) {
       for (const item of node.children) {
         const start = item.position?.start.offset;
@@ -86,7 +87,7 @@ export function unstyledMarkdown(markdown: string): string {
   // Where a cut left text at the start of a line, which may now read as a list, quote or heading.
   const exposed: number[] = [];
   for (const cut of cuts) {
-    if (cut.start < at || cut.end <= cut.start) continue;
+    if (cut.start < at || (cut.end <= cut.start && !cut.insert)) continue;
     pieces.push(markdown.slice(at, cut.start));
     length += cut.start - at;
     let before = cut.start;
@@ -97,6 +98,10 @@ export function unstyledMarkdown(markdown: string): string {
       (before > at && markdown[before - 1] === "\n")
     ) {
       exposed.push(length);
+    }
+    if (cut.insert) {
+      pieces.push(cut.insert);
+      length += cut.insert.length;
     }
     at = cut.end;
   }

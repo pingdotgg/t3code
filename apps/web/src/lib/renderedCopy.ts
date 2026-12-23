@@ -1,6 +1,12 @@
 let renderedCopy: { readonly text: string; readonly unstyled: () => string } | null = null;
 const watched = new WeakSet<EventTarget>();
 
+// Matches ProseMirror's default clipboard parser, which a custom handlePaste bypasses. A leading
+// BOM is not content, and kept it would stop a first-line fence from opening a code block.
+export function normalizePastedText(text: string): string {
+  return text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+}
+
 /** For clipboard writes that fire no copy event; a watched window hears the others. */
 export function forgetRenderedCopy(): void {
   renderedCopy = null;
@@ -17,7 +23,8 @@ export function rememberRenderedCopy(
   unstyled: () => string,
   view: EventTarget,
 ): void {
-  renderedCopy = { text, unstyled };
+  // A paste reads the clipboard normalized, so a file with CRLF line ends must match that.
+  renderedCopy = { text: normalizePastedText(text), unstyled };
   if (watched.has(view)) return;
   watched.add(view);
   // Capture runs before the handler that remembers, so only a later copy forgets.

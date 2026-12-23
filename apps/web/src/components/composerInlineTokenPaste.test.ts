@@ -81,9 +81,11 @@ describe("readPasteAsText", () => {
   it("drops the styling of a rendered copy only while the clipboard is known to hold it", () => {
     const source = "# Heading\n\nsome **bold**";
     const view = new EventTarget();
-    const paste = () => readPasteAsText({ getData: () => source }).text;
+    // A file with CRLF line ends is copied as it is and read back normalized.
+    const copied = source.replaceAll("\n", "\r\n");
+    const paste = () => readPasteAsText({ getData: () => copied }).text;
     expect(paste()).toBe(source);
-    rememberRenderedCopy(source, () => "Heading\n\nsome bold", view);
+    rememberRenderedCopy(copied, () => "Heading\n\nsome bold", view);
     expect(paste()).toBe("Heading\n\nsome bold");
     // Another tab or app may have copied the same characters as literal text.
     view.dispatchEvent(new Event("blur"));
