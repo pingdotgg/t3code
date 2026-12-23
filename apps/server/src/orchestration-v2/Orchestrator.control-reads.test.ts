@@ -1776,7 +1776,7 @@ it.effect("drops a stale question wake", () =>
   }).pipe(Effect.provide(DelegatedTaskQuestionReactor.layer.pipe(Layer.provideMerge(layerTest)))),
 );
 
-it.effect("an answered question reads only the parent's queued runs", () => {
+it.effect("a delegated question reads neither the parent's nor the task's old records", () => {
   const parentThreadId = ThreadId.make("thread:answered-question-parent");
   const decodedParentRuns: Array<OrchestrationV2Run["status"]> = [];
   const layer = makeTestLayer((store) => ({
@@ -1798,6 +1798,7 @@ it.effect("an answered question reads only the parent's queued runs", () => {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const reactor = yield* DelegatedTaskQuestionReactor.DelegatedTaskQuestionReactor;
     const eventSink = yield* EventSink.EventSinkV2;
+    const sql = yield* SqlClient.SqlClient;
     yield* orchestrator.dispatch({
       type: "thread.create",
       commandId: CommandId.make("create-answered-question-parent"),
@@ -1859,99 +1860,6 @@ it.effect("an answered question reads only the parent's queued runs", () => {
         resolvedAt: null,
       },
     } satisfies OrchestrationV2DomainEvent;
-    yield* eventSink.write({ events: [question] });
-    yield* reactor.handle(question);
-    // A question answered before it ever woke the parent has nothing queued to cancel.
-    const resolved = {
-      ...question,
-      id: EventId.make("event:answered-question-resolved"),
-      payload: {
-        ...question.payload,
-        id: RuntimeRequestId.make("request:answered-before-wake"),
-        status: "resolved" as const,
-        resolvedAt: now,
-      },
-    };
-    yield* eventSink.write({ events: [resolved] });
-
-    decodedParentRuns.length = 0;
-    yield* reactor.handle(resolved);
-    assert.deepEqual(
-      decodedParentRuns.filter((status) => status !== "queued"),
-      [],
-    );
-  }).pipe(Effect.provide(DelegatedTaskQuestionReactor.layer.pipe(Layer.provideMerge(layer))));
-});
-
-it.effect("a delegated question reads neither the parent's nor the task's old records", () =>
-  Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
-    const reactor = yield* DelegatedTaskQuestionReactor.DelegatedTaskQuestionReactor;
-    const eventSink = yield* EventSink.EventSinkV2;
-    const sql = yield* SqlClient.SqlClient;
-    const parentThreadId = ThreadId.make("thread:old-tasks-question-parent");
-    yield* orchestrator.dispatch({
-      type: "thread.create",
-      commandId: CommandId.make("create-old-tasks-question-parent"),
-      threadId: parentThreadId,
-      projectId: ProjectId.make("project:old-tasks-question"),
-      title: "Parent",
-      modelSelection,
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: null,
-      createdBy: "user",
-      creationSource: "web",
-    });
-    yield* orchestrator.dispatch({
-      type: "message.dispatch",
-      commandId: CommandId.make("start-old-tasks-question-parent"),
-      threadId: parentThreadId,
-      messageId: MessageId.make("message:old-tasks-question-parent"),
-      text: "Delegate the proof",
-      attachments: [],
-      dispatchMode: { type: "start_immediately" },
-      createdBy: "user",
-      creationSource: "web",
-    });
-    const parentRun = (yield* projections.getThreadProjection(parentThreadId)).runs[0]!;
-    yield* orchestrator.dispatch({
-      type: "delegated_task.request",
-      commandId: CommandId.make("delegate-old-tasks-question-task"),
-      parentThreadId,
-      parentRunId: parentRun.id,
-      parentNodeId: parentRun.rootNodeId!,
-      task: "Capture the proof",
-      completionWake: "settled_only",
-      modelSelection,
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      createdBy: "agent",
-      creationSource: "mcp",
-    });
-    const task = (yield* projections.getThreadProjection(parentThreadId)).subagents[0]!;
-    const childRun = (yield* projections.getThreadRecords(task.childThreadId!, ["runs"])).runs[0]!;
-    const now = yield* DateTime.now;
-    const question = {
-      id: EventId.make("event:old-tasks-question"),
-      type: "runtime-request.updated",
-      threadId: task.childThreadId!,
-      runId: childRun.id,
-      occurredAt: now,
-      payload: {
-        id: RuntimeRequestId.make("request:old-tasks-question"),
-        nodeId: childRun.rootNodeId!,
-        providerTurnId: null,
-        nativeRequestRef: null,
-        kind: "user_input",
-        status: "pending",
-        responseCapability: { type: "message" },
-        createdAt: now,
-        resolvedAt: null,
-      },
-    } satisfies OrchestrationV2DomainEvent;
     // An older task of the parent and an older step of the child; reading either fails.
     yield* sql`INSERT INTO orchestration_v2_projection_subagents
       (subagent_id, thread_id, run_id, parent_node_id, provider, origin, status, updated_at,
@@ -1974,11 +1882,31 @@ it.effect("a delegated question reads neither the parent's nor the task's old re
     yield* eventSink.write({ events: [question] });
     yield* reactor.handle(question);
     assert.equal(yield* wakeStatus, "queued");
+    // A question answered before it ever woke the parent has nothing queued to cancel.
+    const resolved = {
+      ...question,
+      id: EventId.make("event:answered-question-resolved"),
+      payload: {
+        ...question.payload,
+        id: RuntimeRequestId.make("request:answered-before-wake"),
+        status: "resolved" as const,
+        resolvedAt: now,
+      },
+    };
+    yield* eventSink.write({ events: [resolved] });
+
+    decodedParentRuns.length = 0;
+    yield* reactor.handle(resolved);
+    assert.deepEqual(
+      decodedParentRuns.filter((status) => status !== "queued"),
+      [],
+    );
+
     // Cancelling the wake reads the parent's tasks itself.
     yield* sql`DELETE FROM orchestration_v2_projection_subagents
       WHERE subagent_id = 'obsolete-task'`;
     const settled = {
-      id: EventId.make("event:old-tasks-question-settled"),
+      id: EventId.make("event:answered-question-settled"),
       type: "subagent.updated",
       threadId: parentThreadId,
       runId: parentRun.id,
@@ -1988,8 +1916,8 @@ it.effect("a delegated question reads neither the parent's nor the task's old re
     yield* eventSink.write({ events: [settled] });
     yield* reactor.handle(settled);
     assert.equal(yield* wakeStatus, "cancelled");
-  }).pipe(Effect.provide(DelegatedTaskQuestionReactor.layer.pipe(Layer.provideMerge(layerTest)))),
-);
+  }).pipe(Effect.provide(DelegatedTaskQuestionReactor.layer.pipe(Layer.provideMerge(layer))));
+});
 
 it.effect("ending a wait on a delegated task does not read the parent's old messages", () =>
   Effect.gen(function* () {
