@@ -113,6 +113,9 @@ jobs:
       - name: Check generated Linear GraphQL operations
         run: vp run --filter @t3tools/issue-tracker-linear generate --check
 
+      - name: Check generated HTML preview assets
+        run: vp run html-render:generate --check
+
       - name: Check i18n catalogs
         run: vp run i18n:check
 
@@ -198,40 +201,7 @@ jobs:
         if: ${{ !cancelled() && steps.electron.outcome == 'success' && steps.apt.outcome == 'success' && needs.changes.outputs.build != 'false' }}
         run: vp run build:desktop
 
-      - name: Verify preload bundle output
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: node apps/desktop/scripts/verify-preload-bundle.mjs
-
-      # Release-only otherwise; build-exe rejects imports a single-executable cannot resolve.
-      - name: Build CLI single-executable
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: |
-          node apps/server/scripts/cli.ts build-exe
-          apps/server/dist-exe/t3 --version
-
-      # The release launch check, run unpackaged against the same old-state fixture, for
-      # startup and sidebar changes. Packaging and signing stay release-only.
-      - name: Open the seeded thread in the built desktop app
-        id: desktop_launch
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && needs.changes.outputs.desktop_launch != 'false' }}
-        timeout-minutes: 4
-        run: |
-          electron=$(node -p "require('./apps/desktop/node_modules/electron')")
-          xvfb-run -a node scripts/smoke-desktop-app.ts --executable "$electron" --app apps/desktop \
-            --artifacts-dir "$RUNNER_TEMP/desktop-launch-check"
-
-      - name: Upload desktop launch check
-        if: ${{ failure() && steps.desktop_launch.outcome == 'failure' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: desktop-launch-check
-          path: ${{ runner.temp }}/desktop-launch-check
-          if-no-files-found: ignore
-
-      # Browser tests run source modules; this boots the production chunk graph. The
-      # desktop build above already produced apps/web/dist, and the client waits about
-      # 15s for a session that never comes, so this runs here instead of in Test Web,
-      # which gates the whole run. Chromium comes from the cache Test Web shares.
+      # Chromium for the built web client's boot check, from the cache Test Web shares.
       - name: Resolve Playwright version
         id: playwright_version
         if: ${{ !cancelled() && steps.build.outcome == 'success' && needs.changes.outputs.test_web != 'false' }}
@@ -258,10 +228,83 @@ jobs:
             node apps/web/node_modules/playwright/cli.js install-deps chromium
           fi
 
-      - name: Boot the built web client
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && needs.changes.outputs.test_web != 'false' }}
-        timeout-minutes: 3
-        run: node apps/web/scripts/verify-built-boot.ts
+      # These only read the build output and write to separate places, so they run at once.
+      # A check added here must not write to a dist directory another one reads.
+      - name: Verify build outputs
+        id: verify_build
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 5
+        env:
+          RUN_DESKTOP_LAUNCH: ${{ needs.changes.outputs.desktop_launch }}
+          RUN_WEB_BOOT: ${{ needs.changes.outputs.test_web }}
+        run: |
+          log_dir=$(mktemp -d)
+          declare -A names logs
+          # Names the check just started in the background, which logs to $log_dir/$1.
+          started() { logs[$!]="$log_dir/$1"; names[$!]="$2"; }
+
+          # A check that can hang stops before the step timeout so its log still prints. These
+          # first two only read a built file, and knip does not see a script behind `timeout`.
+          (
+            node apps/desktop/scripts/verify-preload-bundle.mjs
+          ) > "$log_dir/preload" 2>&1 &
+          started preload "Verify preload bundle output"
+
+          (
+            node apps/web/scripts/verify-eager-chunks.ts
+          ) > "$log_dir/eager-chunks" 2>&1 &
+          started eager-chunks "Check the web app's startup chunk budget"
+
+          # Release-only otherwise; build-exe rejects imports a single-executable cannot resolve.
+          (
+            timeout -k 10 3m node apps/server/scripts/cli.ts build-exe
+            timeout -k 10 30 apps/server/dist-exe/t3 --version
+          ) > "$log_dir/build-exe" 2>&1 &
+          started build-exe "Build CLI single-executable"
+
+          # The release launch check, run unpackaged against the same old-state fixture, for
+          # startup and sidebar changes. Packaging and signing stay release-only.
+          if [ "$RUN_DESKTOP_LAUNCH" != "false" ]; then
+            (
+              electron=$(node -p "require('./apps/desktop/node_modules/electron')")
+              timeout -k 10 4m xvfb-run -a node scripts/smoke-desktop-app.ts --executable "$electron" \
+                --app apps/desktop --artifacts-dir "$RUNNER_TEMP/desktop-launch-check"
+            ) > "$log_dir/desktop-launch" 2>&1 &
+            started desktop-launch "Open the seeded thread in the built desktop app"
+          fi
+
+          # Browser tests run source modules; this boots the production chunk graph. The desktop
+          # build already produced apps/web/dist, so it runs here instead of in Test Web, which
+          # gates the whole run.
+          if [ "$RUN_WEB_BOOT" != "false" ]; then
+            (
+              timeout -k 10 3m node apps/web/scripts/verify-built-boot.ts
+            ) > "$log_dir/web-boot" 2>&1 &
+            started web-boot "Boot the built web client"
+          fi
+
+          failed=0
+          for _ in "${!names[@]}"; do
+            status=0
+            wait -n -p pid || status=$?
+            echo "::group::${names[$pid]} (exit $status)"
+            cat "${logs[$pid]}"
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then
+              echo "::error::${names[$pid]} failed with exit code $status"
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+      # The launch check writes this directory only when it fails.
+      - name: Upload desktop launch check
+        if: ${{ failure() && steps.verify_build.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-launch-check
+          path: ${{ runner.temp }}/desktop-launch-check
+          if-no-files-found: ignore
 
   # Everything except `t3` (apps/server) and the web app, which has its own job
   # below. `--parallel` drops the package dependency ordering that `vp run`
@@ -547,8 +590,8 @@ jobs:
         # One process per file spends ~2s starting before its tests run; one file per vCPU overlaps that.
         run: >-
           vp run test:cached -- --shard ${{ matrix.shard }}/${{ strategy.job-total }} --concurrency 4
-          --uncached apps/server/integration/transferBudgetV2.integration.test.ts
-          --uncached apps/server/integration/wireTransferBenchmark.integration.test.ts
+          --uncached apps/server/benchmarks/transferBudgetV2.integration.test.ts
+          --uncached apps/server/benchmarks/wireTransferBenchmark.integration.test.ts
           --verify-hits 1 apps/server
 
       - name: Save Vitest module cache
@@ -558,7 +601,7 @@ jobs:
           path: node_modules/.vitest-cache
           key: vitest-modules-server-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
 
-      # integration/transferBudgetV2.integration.test.ts writes the report; exactly one shard
+      # benchmarks/transferBudgetV2.integration.test.ts writes the report; exactly one shard
       # produces these files. Gating the upload on their presence keeps a
       # single `thread-transfer-results` artifact per run, which is the name
       # thread-transfer-report.yml resolves.

@@ -20,7 +20,7 @@ import {
   acpChangedPathsOfToolCall,
 } from "@t3tools/provider-acp/server/clientPolicy";
 import type {
-  AcpAdapterV2Flavor,
+  AcpAdapterFlavor,
   AcpApprovalPresentation,
   AcpPromptSteerBoundary,
 } from "@t3tools/provider-acp/server/adapter";
@@ -192,15 +192,115 @@ const isAskQuestionField = Schema.is(
 const isOtherField = Schema.is(
   Schema.Struct({ type: Schema.Literal("string"), title: Schema.Literal("Other") }),
 );
+const isAskQuestionChoiceEntry = Schema.is(
+  Schema.Struct({
+    const: Schema.String,
+    title: Schema.optional(Schema.String),
+    description: Schema.optional(Schema.String),
+  }),
+);
 const ASK_QUESTION_ID = /^q\d+$/;
+
+function rawAskQuestionChoiceEntries(property: unknown):
+  | ReadonlyArray<{
+      readonly const: string;
+      readonly title?: string;
+      readonly description?: string;
+    }>
+  | undefined {
+  if (!Predicate.isObject(property)) return undefined;
+  // Selection limits stay with the shared parser, which enforces them.
+  if (property.minItems !== undefined || property.maxItems !== undefined) return undefined;
+  const entries =
+    property.type === "string"
+      ? property.oneOf
+      : property.type === "array" && Predicate.isObject(property.items)
+        ? property.items.anyOf
+        : undefined;
+  if (!Array.isArray(entries) || entries.length === 0) return undefined;
+  return entries.every(isAskQuestionChoiceEntry) ? entries : undefined;
+}
+
+/** Disambiguate colliding ask_question labels while keeping their text readable. */
+function buildAskQuestionOptions(
+  entries: ReadonlyArray<{
+    readonly const: string;
+    readonly title?: string;
+    readonly description?: string;
+  }>,
+): {
+  readonly options: Array<UserInputQuestion["options"][number]>;
+  readonly labelToConst: ReadonlyMap<string, string>;
+} {
+  const baseLabels = entries.map((entry) => {
+    const titled = entry.title?.trim();
+    if (titled) return titled;
+    const raw = entry.const.trim();
+    return raw || JSON.stringify(entry.const);
+  });
+  const counts = new Map<string, number>();
+  for (const label of baseLabels) counts.set(label, (counts.get(label) ?? 0) + 1);
+  const used = new Set<string>();
+  for (const label of baseLabels) {
+    if (counts.get(label) === 1) used.add(label);
+  }
+  const labelToConst = new Map<string, string>();
+  const options = entries.map((entry, index) => {
+    const base = baseLabels[index]!;
+    let label = base;
+    if ((counts.get(base) ?? 0) > 1) {
+      let suffix = index + 1;
+      label = `${base} (${suffix})`;
+      while (used.has(label)) {
+        suffix += 1;
+        label = `${base} (${suffix})`;
+      }
+    }
+    used.add(label);
+    labelToConst.set(label, entry.const);
+    const description = entry.description?.trim() || label;
+    return { label, description };
+  });
+  return { options, labelToConst };
+}
+
+const ATTACHMENT_REFERENCE_LINE =
+  /^Attached (?:file|image) "(?:\\.|[^"\\])*": "(?:\\.|[^"\\])*"(?: \(text extracted to: "(?:\\.|[^"\\])*"\))?$/;
+
+function isAttachmentReferenceBlock(value: string): boolean {
+  return (
+    value.length > 0 && value.split("\n").every((line) => ATTACHMENT_REFERENCE_LINE.test(line))
+  );
+}
+
+function splitSingleSelectAttachmentAnswer(
+  answer: string,
+  labelToConst: ReadonlyMap<string, string>,
+): { readonly constValue: string; readonly attachments: string } | undefined {
+  let best:
+    | { readonly length: number; readonly constValue: string; readonly attachments: string }
+    | undefined;
+  for (const [label, constValue] of labelToConst) {
+    if (best !== undefined && label.length <= best.length) continue;
+    const prefix = `${label}\n\n`;
+    if (!answer.startsWith(prefix)) continue;
+    const attachments = answer.slice(prefix.length);
+    if (isAttachmentReferenceBlock(attachments)) {
+      best = { length: label.length, constValue, attachments };
+    }
+  }
+  return best === undefined
+    ? undefined
+    : { constValue: best.constValue, attachments: best.attachments };
+}
 
 /**
  * agy's ask_question sends each question as choice `qN` with an "Other" text field `qN_other`,
- * the question in the field's title, keys in lexical order (q1, q10, q2), and a count in the
- * message.
+ * 1-based string option indices (`"1"`, `"2"`, ...), the question in the field's title, keys in
+ * lexical order (q1, q10, q2), and a count in the message.
  */
 export const extractAntigravityElicitationForm: NonNullable<
-  AcpAdapterV2Flavor["extractElicitationForm"]
+  AcpAdapterFlavor["extractElicitationForm"]
 > = (request) => {
   if (request.mode !== "form" || !isAskQuestionForm(request.requestedSchema)) return undefined;
   const form = parseElicitationForm(request.requestedSchema, request.message);
@@ -216,19 +316,113 @@ export const extractAntigravityElicitationForm: NonNullable<
   );
   const folded = new Set([...multiSelectValues.keys()].map((id) => `${id}_other`));
   const visible = form.questions.filter((question) => !folded.has(question.id));
+  const isAskQuestion =
+    visible.length > 0 &&
+    visible.every(
+      (question) =>
+        ASK_QUESTION_ID.test(question.id) &&
+        question.options.length > 0 &&
+        isOtherField(properties[`${question.id}_other`]),
+    );
   const ordered = visible.every((question) => ASK_QUESTION_ID.test(question.id))
     ? visible.toSorted((left, right) => Number(left.id.slice(1)) - Number(right.id.slice(1)))
     : visible;
+  // Options are answered by label only when every question's choices can be: a form that mixes
+  // label-keyed and value-keyed options would misroute the value-keyed answers.
+  const builtOptions = isAskQuestion
+    ? ordered.map((question) => {
+        const entries = rawAskQuestionChoiceEntries(properties[question.id]);
+        return entries === undefined ? undefined : buildAskQuestionOptions(entries);
+      })
+    : [];
+  const labelToConstByQuestion = new Map<string, ReadonlyMap<string, string>>();
+  const answerByLabel = isAskQuestion && builtOptions.every((built) => built !== undefined);
   const questions = ordered.map((parsed, index) => {
-    const question = multiSelectValues.has(parsed.id)
+    let question = multiSelectValues.has(parsed.id)
       ? { ...parsed, allowCustomAnswer: true }
       : parsed;
     const field = properties[question.id];
+    const built = answerByLabel ? builtOptions[index] : undefined;
+    if (built !== undefined) {
+      labelToConstByQuestion.set(question.id, built.labelToConst);
+      question = { ...question, options: built.options };
+    }
     if (!isAskQuestionField(field) || field.description?.trim() || !field.title.trim()) {
       return question;
     }
     return { ...question, header: `Question ${index + 1}`, question: field.title.trim() };
   });
+  if (answerByLabel) {
+    const rawRequired = (request.requestedSchema as { readonly required?: unknown }).required;
+    const required = new Set(
+      Array.isArray(rawRequired)
+        ? rawRequired.filter((id): id is string => typeof id === "string")
+        : [],
+    );
+    return {
+      questions,
+      respond: (answers) => {
+        const content: Record<string, EffectAcpSchema.ElicitationContentValue> = {};
+        for (const question of questions) {
+          const answer = Object.hasOwn(answers, question.id) ? answers[question.id] : undefined;
+          const labelToConst = labelToConstByQuestion.get(question.id);
+          const otherId = `${question.id}_other`;
+          if (answer === undefined || labelToConst === undefined) {
+            if (required.has(question.id) || required.has(otherId)) return { action: "cancel" };
+            continue;
+          }
+          if (question.multiSelect) {
+            if (typeof answer === "string") {
+              if (answer.length > 0) content[otherId] = answer;
+            } else if (Array.isArray(answer)) {
+              const selected: string[] = [];
+              const extra: string[] = [];
+              for (const item of answer) {
+                if (typeof item !== "string") continue;
+                const mapped = labelToConst.get(item);
+                if (mapped !== undefined) {
+                  if (!selected.includes(mapped)) selected.push(mapped);
+                } else if (item.length > 0) {
+                  extra.push(item);
+                }
+              }
+              if (selected.length > 0 || answer.length === 0) content[question.id] = selected;
+              if (extra.length > 0) content[otherId] = extra.join("\n");
+            }
+            if (required.has(question.id) && !Object.hasOwn(content, question.id)) {
+              return { action: "cancel" };
+            }
+          } else if (typeof answer === "string") {
+            const mapped = labelToConst.get(answer);
+            if (mapped !== undefined) {
+              content[question.id] = mapped;
+            } else {
+              const split = splitSingleSelectAttachmentAnswer(answer, labelToConst);
+              if (split !== undefined) {
+                content[question.id] = split.constValue;
+                content[otherId] = split.attachments;
+              } else if (answer.length > 0) {
+                content[otherId] = answer;
+              }
+            }
+            if (
+              required.has(question.id) &&
+              !Object.hasOwn(content, question.id) &&
+              !Object.hasOwn(content, otherId)
+            ) {
+              return { action: "cancel" };
+            }
+          } else if (required.has(question.id)) {
+            return { action: "cancel" };
+          }
+          if (required.has(otherId) && !Object.hasOwn(content, otherId)) {
+            return { action: "cancel" };
+          }
+        }
+        return { action: "accept", content };
+      },
+    };
+  }
   return {
     questions,
     respond: (answers) => {
@@ -678,6 +872,46 @@ function antigravityUpdateSteps(
   );
 }
 
+const isAntigravityConversationId = Schema.is(Schema.String.check(Schema.isUUID()));
+
+/**
+ * `agy acp` forwards concurrent child subagent tool calls onto the root session with
+ * `toolCallId = "<childConversationId>:<toolCallId>"`. Returns the child conversation ID when
+ * the prefix is a conversation UUID distinct from `sessionId` and followed by a non-empty call ID.
+ */
+export function antigravityChildToolSessionId(
+  toolCallId: string,
+  sessionId: string,
+): string | undefined {
+  const separator = toolCallId.indexOf(":");
+  if (separator <= 0) return undefined;
+  const suffix = toolCallId.slice(separator + 1);
+  if (suffix.trim().length === 0) return undefined;
+  const prefix = toolCallId.slice(0, separator);
+  if (!isAntigravityConversationId(prefix)) return undefined;
+  if (prefix.toLowerCase() === sessionId.trim().toLowerCase()) return undefined;
+  return prefix;
+}
+
+/**
+ * True when an ACP session update carries a forwarded child-conversation tool call
+ * (`tool_call`, `tool_call_update`, or `tool_call_content_chunk`). The child's own transcript
+ * projects its work into the subagent thread, so parent-stream delivery should ignore these.
+ */
+export function isAntigravityForwardedChildToolUpdate(
+  notification: EffectAcpSchema.SessionNotification,
+): boolean {
+  const update = notification.update;
+  if (
+    update.sessionUpdate !== "tool_call" &&
+    update.sessionUpdate !== "tool_call_update" &&
+    update.sessionUpdate !== "tool_call_content_chunk"
+  ) {
+    return false;
+  }
+  return antigravityChildToolSessionId(update.toolCallId, notification.sessionId) !== undefined;
+}
+
 /**
  * agy reports its update_steps checklist only as tool calls, never as ACP `plan` updates. Each
  * call carrying steps becomes a plan update; its other updates name it by id only and are dropped.
@@ -689,6 +923,9 @@ export function makeAntigravityUpdateStepsPlans() {
   ): EffectAcpSchema.SessionNotification | undefined => {
     const update = notification.update;
     if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") {
+      return notification;
+    }
+    if (isAntigravityForwardedChildToolUpdate(notification)) {
       return notification;
     }
     const key = `${notification.sessionId}\u0000${update.toolCallId}`;
@@ -1306,6 +1543,9 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
   let replyEndsInText = false;
   // That answer is final, so the adapter no longer reports it as a reply a new steer follows.
   let answeredSteer = false;
+  // `usage_update` precedes the tool calls of its own model step, so a reply that ended in text is
+  // complete only once the next step starts without one.
+  let awaitingOwnToolCall = false;
   return {
     onSteerQueued: ({ previousPromptSettled, hasPendingSteers, hasAssistantReply }) => {
       if (!replyOpen && !hasPendingSteers && (hasAssistantReply || answeredSteer)) {
@@ -1330,7 +1570,10 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
         replyOpen = false;
         const answered = replyEndsInText;
         replyEndsInText = false;
+        const previousReplyComplete = awaitingOwnToolCall && !answered;
+        awaitingOwnToolCall = answered;
         if (hasPendingSteers) return "mark_reply_complete";
+        if (previousReplyComplete) return "finalize_substantive_reply";
         if (!answeringSteer || !answered) return "none";
         answeringSteer = false;
         answeredSteer = true;
@@ -1338,6 +1581,7 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
       }
       if (
         !ingestsOutput ||
+        isAntigravityForwardedChildToolUpdate(notification) ||
         ((update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") &&
           isKnownToolCall)
       ) {
@@ -1349,14 +1593,32 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
       if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
         replyEndsInText = false;
       }
-      if (!hasCompletedPreSteerReply || !hasPendingSteers) return "none";
+      const previousReplyComplete =
+        awaitingOwnToolCall &&
+        (update.sessionUpdate === "agent_message_chunk" ||
+          update.sessionUpdate === "agent_thought_chunk");
+      awaitingOwnToolCall = false;
+      if (!hasCompletedPreSteerReply || !hasPendingSteers) {
+        return previousReplyComplete ? "finalize_substantive_reply" : "none";
+      }
       answeringSteer = true;
       return "release_deferred";
     },
-    onPermissionRequest: ({ hasPendingSteers, hasCompletedPreSteerReply, isKnownToolCall }) => {
-      if (isKnownToolCall) return "none";
+    onPermissionRequest: ({
+      request,
+      hasPendingSteers,
+      hasCompletedPreSteerReply,
+      isKnownToolCall,
+    }) => {
+      if (
+        isKnownToolCall ||
+        antigravityChildToolSessionId(request.toolCall.toolCallId, request.sessionId) !== undefined
+      ) {
+        return "none";
+      }
       replyOpen = true;
       answeredSteer = false;
+      awaitingOwnToolCall = false;
       if (!hasCompletedPreSteerReply || !hasPendingSteers) return "none";
       answeringSteer = true;
       return "release_deferred";
@@ -1364,11 +1626,22 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
     onUserInputRequest: ({ hasPendingSteers, hasCompletedPreSteerReply }) => {
       replyOpen = true;
       answeredSteer = false;
+      awaitingOwnToolCall = false;
       if (!hasCompletedPreSteerReply || !hasPendingSteers) return "none";
       answeringSteer = true;
       return "release_deferred";
     },
-    onReplyResumed: () => {
+    onReplyResumed: (answeredRequest) => {
+      // Answering a background subagent's request resumes that subagent, not this reply.
+      if (
+        answeredRequest !== undefined &&
+        antigravityChildToolSessionId(
+          answeredRequest.toolCall.toolCallId,
+          answeredRequest.sessionId,
+        ) !== undefined
+      ) {
+        return;
+      }
       replyOpen = true;
       answeredSteer = false;
     },

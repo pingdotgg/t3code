@@ -4,7 +4,7 @@ import type {
 } from "../orchestration-v2/ProjectionStore.ts";
 import {
   CommandId,
-  type EnvironmentId,
+  EnvironmentId,
   isProviderNativeSubagentThread,
   isRuntimeModeAbove,
   OrchestratorMcpFailure,
@@ -23,11 +23,15 @@ import {
   threadLinkRefs,
 } from "@t3tools/shared/threadLinks";
 import { hasPendingBackgroundSubagent } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
+import * as Option from "effect/Option";
 
 import type { OrchestratorV2Error } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import { fencingLinkOrigin } from "./linkOrigin.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
@@ -96,6 +100,24 @@ export const threadNotFound = Effect.fn("OrchestratorMcpService.threadNotFound")
   threadId: ThreadId,
   message: string,
 ) {
+  if ((threadId as string) === (scope.environmentId as string)) {
+    return yield* new OrchestratorMcpFailure({
+      code: "thread_not_found",
+      message: `\`${threadId}\` is this environment's id, not a thread id. In \`t3-thread://v2/<environmentId>/<threadId>\`, pass the final segment as \`threadId\`.`,
+    });
+  }
+  const peerLinks = yield* Effect.serviceOption(PeerLinks.PeerLinks);
+  if (Option.isSome(peerLinks)) {
+    const linked = yield* peerLinks.value
+      .get(EnvironmentId.make(threadId))
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    if (Option.isSome(linked)) {
+      return yield* new OrchestratorMcpFailure({
+        code: "thread_not_found",
+        message: `\`${threadId}\` is a linked environment's id, not a thread id. Pass it as \`environmentId\`, and pass the final segment of \`t3-thread://v2/<environmentId>/<threadId>\` as \`threadId\`.`,
+      });
+    }
+  }
   let suggested: ThreadId | null = null;
   for (const candidate of candidateThreadIds(threadId, scope.environmentId)) {
     const shell = yield* threads.getThreadShell(candidate).pipe(Effect.orElseSucceed(() => null));
@@ -142,7 +164,8 @@ export const dispatchFailure = (
   error._tag === "OrchestratorProviderSelectionBusyError"
     ? new OrchestratorMcpFailure({ code: "invalid_request", message: error.message })
     : error._tag === "OrchestratorSteerBlockedByQuestionError" ||
-        error._tag === "OrchestratorSubagentThreadReadOnlyError"
+        error._tag === "OrchestratorSubagentThreadReadOnlyError" ||
+        error._tag === "OrchestratorThreadMovedError"
       ? new OrchestratorMcpFailure({ code: "thread_not_sendable", message: error.message })
       : (error._tag === "OrchestratorDispatchError" ||
             error._tag === "OrchestratorCommandRejectedError") &&
@@ -152,7 +175,12 @@ export const dispatchFailure = (
             code: "orchestration_error",
             message: Array.from(error.cause).slice(0, 1000).join(""),
           })
-        : unavailable();
+        : error._tag === "OrchestratorCommandPreviouslyRejectedError"
+          ? new OrchestratorMcpFailure({
+              code: "orchestration_error",
+              message: Array.from(error.detail).slice(0, 1000).join(""),
+            })
+          : unavailable();
 
 export interface CallerLimits {
   readonly runtimeMode: RuntimeMode;
@@ -384,6 +412,18 @@ export const validateThreadWaitTimeoutMs = (
   }
   return Effect.succeed(timeoutMs);
 };
+
+/** A fixed-length id, so a long key fits in the scratch folder name derived from it. */
+export const launchCommandId = Effect.fn("mcp.launchCommandId")(function* (
+  namespace: string,
+  key: string,
+) {
+  const crypto = yield* Digest.Digest;
+  // oxlint-disable-next-line effecttsgo/global-json-in-effect -- a JSON pair keeps the caller apart from the key.
+  const bytes = new TextEncoder().encode(JSON.stringify([namespace, key]));
+  const digest = yield* crypto.digest(Digest.sha256, bytes).pipe(Effect.mapError(unavailable));
+  return CommandId.make(`mcp:launch:${Hex.encode(digest)}`);
+});
 
 export const newCommandId = Effect.fn("mcp.newCommandId")(function* () {
   const random = yield* SecureRandom.SecureRandom;

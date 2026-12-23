@@ -3,22 +3,25 @@ import {
   pullRequestAnchorMatchesUrl,
 } from "@t3tools/shared/pullRequestAnchor";
 import { PullRequestEntryRow } from "./PullRequestEntryRow";
-import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
+import { PullRequestBodyToggle } from "./PullRequestBodyToggle";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import IconGitCommit from "@tabler/icons-react-native/IconGitCommit";
 import {
   pullRequestConversationThreads,
   type PullRequestActivity,
   type PullRequestComment,
+  type SourceControlProviderKind,
 } from "@t3tools/contracts";
 import { StackActions, type NavigationProp } from "@react-navigation/native";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { useMemo, useState, type ComponentProps, type ReactNode } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { parseMarkdownDocument } from "../../lib/markdownDocument";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
-import { byTimestamp, relativeTime } from "../../lib/time";
+import { isGitLabApprovalWithdrawal } from "@t3tools/client-runtime/pull-request-activity-filter";
+import { orderByTime } from "@t3tools/client-runtime/time-order";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { PullRequestAvatar } from "./PullRequestPresentation";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { PullRequestCommentFooter } from "./PullRequestReactions";
@@ -72,6 +75,7 @@ function TimelineEvent(props: {
 }
 
 type CommentActions = {
+  readonly provider: SourceControlProviderKind | undefined;
   readonly permissions: ComponentProps<typeof PullRequestCommentFooter>["permissions"];
   readonly onChanged: () => void;
 };
@@ -98,24 +102,49 @@ function TimelineComment({
     [comment.body, messages],
   );
   const preview = content.preview;
+  const hasBody = Boolean(preview.trim() || content.attachments.length);
+  const collapsed = hasBody && long && !expanded;
+  const toggle =
+    hasBody && long ? (
+      <PullRequestBodyToggle
+        expanded={expanded}
+        fadeColor={colors["--color-grouped-card"]}
+        onPress={() => setExpanded(!expanded)}
+      />
+    ) : null;
   const state = normalizedReviewState(comment.reviewState);
   const approved = state === "APPROVED";
+  const historical = comment.approvalConfirmed === false;
   const changes = state === "CHANGES_REQUESTED";
   return (
     <TimelineEvent
       icon={approved ? "checkmark" : changes ? "doc.text" : "text.bubble"}
-      tone={approved ? "success" : changes ? "danger" : undefined}
+      tone={approved && !historical ? "success" : changes ? "danger" : undefined}
     >
       <View accessible accessibilityRole="header" className="flex-row items-center gap-2">
         <PullRequestAvatar actor={comment.author} size={22} />
         <View className="min-w-0 flex-1">
           <Text className="text-sm">
-            {approved ? (
+            {historical ? (
+              <T>
+                <Text className="font-t3-medium">
+                  <Var>{comment.author?.login ?? gt`Unknown author`}</Var>
+                </Text>
+                <Text className="text-foreground-muted"> previously approved</Text>
+              </T>
+            ) : approved ? (
               <T>
                 <Text className="font-t3-medium">
                   <Var>{comment.author?.login ?? gt`Unknown author`}</Var>
                 </Text>
                 <Text className="text-foreground-muted"> approved</Text>
+              </T>
+            ) : isGitLabApprovalWithdrawal(comment, actions.provider) ? (
+              <T>
+                <Text className="font-t3-medium">
+                  <Var>{comment.author?.login ?? gt`Unknown author`}</Var>
+                </Text>
+                <Text className="text-foreground-muted"> withdrew approval</Text>
               </T>
             ) : changes ? (
               <T>
@@ -135,7 +164,7 @@ function TimelineComment({
           </Text>
         </View>
         <Text className="text-2xs text-foreground-tertiary">
-          {relativeTime(comment.createdAt, undefined, messages)}
+          {formatCompactRelativeTime(comment.createdAt, messages)}
         </Text>
       </View>
       {comment.path ? (
@@ -143,7 +172,7 @@ function TimelineComment({
           {comment.path}
         </Text>
       ) : null}
-      {preview.trim() || content.attachments.length ? (
+      {hasBody ? (
         <View
           className={
             linked
@@ -151,91 +180,23 @@ function TimelineComment({
               : "gap-2 overflow-hidden rounded-2xl bg-grouped-card p-3"
           }
         >
-          <View style={long && !expanded ? { maxHeight: 240, overflow: "hidden" } : undefined}>
+          <View style={collapsed ? { maxHeight: 240, overflow: "hidden" } : undefined}>
             <PullRequestMarkdown
-              markdown={
-                long && !expanded ? collapsedTimelineCommentMarkdown(comment.body) : comment.body
-              }
+              markdown={collapsed ? collapsedTimelineCommentMarkdown(comment.body) : comment.body}
               imageGroupMarkdown={comment.body}
             />
           </View>
-          {long && !expanded ? (
-            <View
-              pointerEvents="none"
-              style={[
-                StyleSheet.absoluteFill,
-                { top: undefined, bottom: 0, left: 0, right: 0, height: 80, zIndex: 1 },
-              ]}
-            >
-              <Svg width="100%" height={80}>
-                <Defs>
-                  <LinearGradient
-                    id="comment-fade"
-                    x1="0"
-                    y1="0"
-                    x2="0"
-                    y2="80"
-                    gradientUnits="userSpaceOnUse"
-                  >
-                    <Stop offset="0" stopColor={colors["--color-grouped-card"]} stopOpacity={0} />
-                    <Stop
-                      offset="0.5"
-                      stopColor={colors["--color-grouped-card"]}
-                      stopOpacity={0.94}
-                    />
-                    <Stop
-                      offset="0.72"
-                      stopColor={colors["--color-grouped-card"]}
-                      stopOpacity={1}
-                    />
-                    <Stop offset="1" stopColor={colors["--color-grouped-card"]} stopOpacity={1} />
-                  </LinearGradient>
-                </Defs>
-                <Rect width="100%" height="100%" fill="url(#comment-fade)" />
-              </Svg>
-              <View
-                style={{
-                  position: "absolute",
-                  bottom: 0,
-                  left: 0,
-                  right: 0,
-                  height: 22,
-                  backgroundColor: colors["--color-grouped-card"],
-                }}
-              />
-            </View>
-          ) : null}
-          {long ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ expanded }}
-              onPress={() => setExpanded(!expanded)}
-              hitSlop={8}
-              style={
-                !expanded
-                  ? { position: "absolute", bottom: 2, left: 12, right: 12, height: 44, zIndex: 2 }
-                  : undefined
-              }
-              className="flex-row items-center justify-center gap-1 py-2 active:opacity-70"
-            >
-              <Text className="text-xs font-t3-medium text-foreground">
-                {expanded ? gt`Show less` : gt`Show more`}
-              </Text>
-              <SymbolView
-                name={expanded ? "chevron.up" : "chevron.down"}
-                size={10}
-                tintColorClassName="accent-foreground"
-              />
-            </Pressable>
-          ) : null}
+          {collapsed ? toggle : null}
         </View>
       ) : null}
       <PullRequestCommentFooter
+        collapsed={collapsed}
         params={params}
         comment={comment}
         permissions={actions.permissions}
         onChanged={actions.onChanged}
       />
+      {expanded ? toggle : null}
     </TimelineEvent>
   );
 }
@@ -253,7 +214,7 @@ export function pullRequestTimelineRows(
   const discussionIds = new Set(
     threads.flatMap((thread) => thread.comments.map((comment) => comment.id)),
   );
-  const events = [
+  const unordered = [
     ...activity.comments
       .filter((comment) => !discussionIds.has(comment.id))
       .map((comment) => ({
@@ -290,7 +251,7 @@ export function pullRequestTimelineRows(
             </Text>
             {thread.comments[0] ? (
               <Text className="text-2xs text-foreground-tertiary">
-                {relativeTime(thread.comments[0].createdAt, undefined, resolve)}
+                {formatCompactRelativeTime(thread.comments[0].createdAt, resolve)}
               </Text>
             ) : null}
           </View>
@@ -368,7 +329,8 @@ export function pullRequestTimelineRows(
         </TimelineEvent>
       ),
     })),
-  ].sort(byTimestamp(newestFirst));
+  ];
+  const events = orderByTime(unordered, (event) => event.date, newestFirst);
   if (activity.commentsTruncated || activity.reviewThreadsTruncated)
     events.push({
       key: "truncated",

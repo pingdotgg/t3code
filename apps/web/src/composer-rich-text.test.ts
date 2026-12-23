@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { parseInlineMarkdown } from "./composer-rich-text";
+import { parseInlineMarkdown } from "@t3tools/client-runtime/composer-editor/rich-text";
 
 describe("composer rich text markdown", () => {
   it("preserves unmatched markers, escaped markers, and identifiers", () => {
@@ -29,6 +29,21 @@ describe("composer rich text markdown", () => {
     "keeps a delimiter run between a letter and punctuation literal in %j",
     (text) => {
       expect(parseInlineMarkdown(text)).toEqual([{ text, marks: [] }]);
+    },
+  );
+
+  it.each([
+    ["use 2*x and ", "*this*", " one", "this", "italic"],
+    ["a**b and ", "**bold**", " here", "bold", "bold"],
+    ["x~~y and ", "~~gone~~", " ok", "gone", "strike"],
+  ] as const)(
+    "pairs a closer with the nearest opener after %j",
+    (before, styled, after, text, mark) => {
+      expect(parseInlineMarkdown(before + styled + after)).toEqual([
+        { text: before, marks: [] },
+        { text, marks: [mark] },
+        { text: after, marks: [] },
+      ]);
     },
   );
 
