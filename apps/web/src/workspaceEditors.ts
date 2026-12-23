@@ -1,146 +1,158 @@
+import { useAtomValue } from "@effect/atom-react";
 import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   WORKSPACE_EDITORS,
-  isWorkspaceEditor,
+  findWorkspaceEditor,
+  opensStandaloneFile,
+  opensWorkspaceFile,
   type EditorId,
-  type WorkspaceEditor,
 } from "@t3tools/contracts/editor";
-import type { FilesystemGetMetadataResult } from "@t3tools/contracts/filesystem";
-import { joinPath } from "@t3tools/shared/fileLinks";
+import type { ExecutionEnvironmentPlatformOs } from "@t3tools/contracts/environment";
 import {
-  fileBasename,
-  isSameOrInsideProjectPath,
-  isWindowsAbsolutePath,
-  normalizeProjectPathForComparison,
-} from "@t3tools/shared/path";
+  FILESYSTEM_METADATA_BATCH_LIMIT,
+  type FilesystemGetMetadataResult,
+} from "@t3tools/contracts/filesystem";
+import { joinPath } from "@t3tools/shared/fileLinks";
+import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 
 import { filesystemEnvironment } from "./state/filesystem";
 import { useEnvironmentQueryData, useEnvironmentQueryRefresh } from "./state/query";
+import { serverEnvironment } from "./state/server";
 import { useEnvironmentScope } from "./state/session";
 import { useAtomQueryRunner } from "./state/use-atom-query-runner";
 
-export const workspaceMarkerPaths = (workspaceRoot: string): ReadonlyArray<string> =>
-  WORKSPACE_EDITORS.map(({ marker }) =>
-    joinPath(workspaceRoot, marker, isWindowsAbsolutePath(workspaceRoot) ? "\\" : "/"),
+export type EditorTarget = { readonly path: string; readonly isFile: boolean };
+
+type EditorsForTargetInput = {
+  readonly availableEditors: ReadonlyArray<EditorId>;
+  readonly target: EditorTarget | null;
+};
+
+type WorkspaceMarker = { readonly editor: EditorId; readonly path: string };
+
+const enclosingDirectories = ({ path, isFile }: EditorTarget): ReadonlyArray<string> => {
+  const isWindows = isWindowsAbsolutePath(path);
+  const [, root = "", rest = ""] =
+    (isWindows
+      ? /^([a-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+[\\/]?)(.*)$/is
+      : /^(\/|~\/)(.*)$/s
+    ).exec(path) ?? [];
+  if (root === "") return [];
+  const segments = rest.split(isWindows ? /[\\/]/ : "/").filter((segment) => segment !== "");
+  if (segments.some((segment) => segment === "." || segment === "..")) return [];
+  const separator = isWindows ? "\\" : "/";
+  const directories = isFile ? segments.slice(0, -1) : segments;
+  return Array.from({ length: directories.length + 1 }, (_, depth) =>
+    joinPath(root, directories.slice(0, directories.length - depth).join(separator), separator),
   );
-
-export const editorsForWorkspace = (
-  availableEditors: ReadonlyArray<EditorId>,
-  markers: FilesystemGetMetadataResult["entries"],
-): ReadonlyArray<EditorId> => {
-  const marked = new Set<EditorId>(
-    WORKSPACE_EDITORS.flatMap(({ id }, index) =>
-      markers[index]?.kind === "directory" ? [id] : [],
-    ),
-  );
-  return availableEditors.filter((id) => !isWorkspaceEditor(id) || marked.has(id));
 };
 
-// Workspace editors open their workspace root or a supported file inside it, nothing else.
-type WorkspaceEditorTarget =
-  | { readonly kind: "workspace" }
-  | { readonly kind: "other" }
-  | { readonly kind: "file"; readonly path: string };
-
-export const workspaceEditorTarget = (input: {
-  readonly path: string;
-  readonly workspaceRoot: string | null | undefined;
-  readonly isFile: boolean;
-}): WorkspaceEditorTarget => {
-  if (!input.workspaceRoot) return { kind: "other" };
-  if (input.isFile) {
-    // A `.` or `..` segment can step outside the root while the text still starts with it.
-    const hasDotSegment = input.path.split(/[\\/]/).some((part) => part === "." || part === "..");
-    return !hasDotSegment && isSameOrInsideProjectPath(input.workspaceRoot, input.path)
-      ? { kind: "file", path: input.path }
-      : { kind: "other" };
-  }
-  const isRoot =
-    normalizeProjectPathForComparison(input.path) ===
-    normalizeProjectPathForComparison(input.workspaceRoot);
-  return isRoot ? { kind: "workspace" } : { kind: "other" };
-};
-
-const fileExtension = (path: string): string => {
-  const name = fileBasename(path);
-  const dot = name.lastIndexOf(".");
-  return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
-};
-
-const opensTarget = (editor: WorkspaceEditor, target: WorkspaceEditorTarget): boolean => {
-  switch (target.kind) {
-    case "workspace":
-      return true;
-    case "other":
-      return false;
-    case "file":
-      return editor.fileExtensions?.includes(fileExtension(target.path)) ?? true;
-  }
+export const workspaceMarkers = ({
+  availableEditors,
+  target,
+}: EditorsForTargetInput): ReadonlyArray<WorkspaceMarker> => {
+  if (target === null) return [];
+  const separator = isWindowsAbsolutePath(target.path) ? "\\" : "/";
+  return WORKSPACE_EDITORS.filter(
+    (editor) =>
+      availableEditors.includes(editor.id) &&
+      (!target.isFile || opensWorkspaceFile(editor, target.path)),
+  )
+    .flatMap((editor) =>
+      enclosingDirectories(target).map((directory) => ({
+        editor: editor.id,
+        path: joinPath(directory, editor.marker, separator),
+      })),
+    )
+    .slice(0, FILESYSTEM_METADATA_BATCH_LIMIT);
 };
 
 export const editorsForTarget = (
-  editors: ReadonlyArray<EditorId>,
-  target: WorkspaceEditorTarget,
-): ReadonlyArray<EditorId> =>
-  editors.filter((id) => {
-    const editor = WORKSPACE_EDITORS.find((candidate) => candidate.id === id);
-    return editor === undefined || opensTarget(editor, target);
+  input: EditorsForTargetInput & {
+    readonly platform: ExecutionEnvironmentPlatformOs | undefined;
+    readonly markerEntries: FilesystemGetMetadataResult["entries"];
+  },
+): ReadonlyArray<EditorId> => {
+  const { availableEditors, target, platform, markerEntries } = input;
+  const enclosed = new Set(
+    workspaceMarkers(input).flatMap(({ editor }, index) =>
+      markerEntries[index]?.kind === "directory" ? [editor] : [],
+    ),
+  );
+  return availableEditors.filter((id) => {
+    const editor = findWorkspaceEditor(id);
+    if (editor === undefined || enclosed.has(id)) return true;
+    return target !== null && target.isFile && opensStandaloneFile(editor, target.path, platform);
   });
+};
 
-const NO_MARKERS: FilesystemGetMetadataResult["entries"] = [];
+const NO_MARKER_ENTRIES: FilesystemGetMetadataResult["entries"] = [];
 
-const markerQuery = (input: {
-  readonly environmentId: EnvironmentId | null;
-  readonly availableEditors: ReadonlyArray<EditorId>;
-  readonly workspaceRoot: string | null | undefined;
-  readonly canRead: boolean;
-}) =>
-  input.environmentId !== null &&
-  input.workspaceRoot &&
-  input.canRead &&
-  input.availableEditors.some(isWorkspaceEditor)
-    ? {
-        environmentId: input.environmentId,
-        input: { paths: workspaceMarkerPaths(input.workspaceRoot) },
-      }
-    : null;
+const markerQuery = (
+  input: EditorsForTargetInput & {
+    readonly environmentId: EnvironmentId | null;
+    readonly canRead: boolean;
+  },
+) => {
+  if (input.environmentId === null || !input.canRead) return null;
+  const paths = workspaceMarkers(input).map(({ path }) => path);
+  return paths.length === 0 ? null : { environmentId: input.environmentId, input: { paths } };
+};
 
-export function useEditorsForWorkspace(
+const useServerPlatform = (environmentId: EnvironmentId | null) =>
+  useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.platform.os,
+  );
+
+export function useEditorsForTarget(
   environmentId: EnvironmentId | null,
   availableEditors: ReadonlyArray<EditorId>,
-  workspaceRoot: string | null | undefined,
+  target: EditorTarget | null,
 ): { readonly editors: ReadonlyArray<EditorId>; readonly refresh: () => void } {
   const canRead = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
-  const query = markerQuery({ environmentId, availableEditors, workspaceRoot, canRead });
+  const platform = useServerPlatform(environmentId);
+  const query = markerQuery({ environmentId, availableEditors, target, canRead });
   const atom = query === null ? null : filesystemEnvironment.getMetadata(query);
   const markers = useEnvironmentQueryData(atom);
   const { refresh } = useEnvironmentQueryRefresh(atom);
   return {
-    editors: editorsForWorkspace(availableEditors, markers?.entries ?? NO_MARKERS),
+    editors: editorsForTarget({
+      availableEditors,
+      target,
+      platform,
+      markerEntries: markers?.entries ?? NO_MARKER_ENTRIES,
+    }),
     refresh,
   };
 }
 
-// Reads the markers on every call, since a vault folder can appear or go while a menu stays mounted.
-export function useWorkspaceEditorsLookup(
+export type EditorsForTargetLookup = (
+  input: EditorsForTargetInput & { readonly timeoutMs?: number },
+) => Promise<ReadonlyArray<EditorId>>;
+
+export function useEditorsForTargetLookup(
   environmentId: EnvironmentId | null,
-): (
-  availableEditors: ReadonlyArray<EditorId>,
-  workspaceRoot: string | undefined,
-) => Promise<ReadonlyArray<EditorId>> {
+): EditorsForTargetLookup {
   const canRead = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
+  const platform = useServerPlatform(environmentId);
   const getMetadata = useAtomQueryRunner(filesystemEnvironment.getMetadata, {
     reportFailure: false,
     refresh: true,
   });
-  return async (availableEditors, workspaceRoot) => {
-    const query = markerQuery({ environmentId, availableEditors, workspaceRoot, canRead });
-    if (query === null) return editorsForWorkspace(availableEditors, NO_MARKERS);
-    const result = await getMetadata(query);
-    return editorsForWorkspace(
-      availableEditors,
-      result._tag === "Success" ? result.value.entries : NO_MARKERS,
+  return async ({ availableEditors, target, timeoutMs }) => {
+    const resolveEditors = (markerEntries: FilesystemGetMetadataResult["entries"]) =>
+      editorsForTarget({ availableEditors, target, platform, markerEntries });
+    const query = markerQuery({ environmentId, availableEditors, target, canRead });
+    if (query === null) return resolveEditors(NO_MARKER_ENTRIES);
+    const lookup = getMetadata(query).then((result) =>
+      resolveEditors(result._tag === "Success" ? result.value.entries : NO_MARKER_ENTRIES),
     );
+    if (timeoutMs === undefined) return lookup;
+    const timeout = new Promise<ReadonlyArray<EditorId>>((resolve) =>
+      setTimeout(() => resolve(resolveEditors(NO_MARKER_ENTRIES)), timeoutMs),
+    );
+    return Promise.race([lookup, timeout]);
   };
 }

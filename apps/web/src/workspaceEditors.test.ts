@@ -1,44 +1,71 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  editorsForTarget,
-  editorsForWorkspace,
-  workspaceEditorTarget,
-  workspaceMarkerPaths,
-} from "./workspaceEditors";
+import { editorsForTarget, workspaceMarkers, type EditorTarget } from "./workspaceEditors";
+
+const availableEditors = ["vscode", "obsidian"] as const;
+const markerPaths = (target: EditorTarget) =>
+  workspaceMarkers({ availableEditors, target }).map(({ path }) => path);
+
+const offersObsidian = (input: {
+  readonly target: EditorTarget;
+  readonly vault?: string;
+  readonly platform?: "darwin" | "linux";
+}) =>
+  editorsForTarget({
+    availableEditors,
+    target: input.target,
+    platform: input.platform ?? "linux",
+    markerEntries: markerPaths(input.target).map((path) =>
+      path === `${input.vault}/.obsidian` ? { kind: "directory" } : null,
+    ),
+  }).includes("obsidian");
 
 describe("workspace editors", () => {
-  it("checks for the vault folder at the workspace root", () => {
-    expect(workspaceMarkerPaths("/home/me/notes/")).toEqual(["/home/me/notes/.obsidian"]);
-    expect(workspaceMarkerPaths("C:\\Users\\me\\notes")).toEqual([
-      "C:\\Users\\me\\notes\\.obsidian",
+  it("checks every enclosing directory for a vault, nearest first", () => {
+    expect(markerPaths({ path: "/notes/work/", isFile: false })).toEqual([
+      "/notes/work/.obsidian",
+      "/notes/.obsidian",
+      "/.obsidian",
     ]);
+    expect(markerPaths({ path: "~/notes/Daily.md", isFile: true })).toEqual([
+      "~/notes/.obsidian",
+      "~/.obsidian",
+    ]);
+    expect(markerPaths({ path: "C:\\notes\\Daily.md", isFile: true })).toEqual([
+      "C:\\notes\\.obsidian",
+      "C:\\.obsidian",
+    ]);
+    expect(markerPaths({ path: "\\\\host\\share\\notes", isFile: false })).toEqual([
+      "\\\\host\\share\\notes\\.obsidian",
+      "\\\\host\\share\\.obsidian",
+    ]);
+    expect(markerPaths({ path: "/notes/../tmp/report.md", isFile: true })).toEqual([]);
+    expect(markerPaths({ path: "/notes/script.py", isFile: true })).toEqual([]);
   });
 
-  it("offers an installed Obsidian only when the vault folder is a directory", () => {
-    const installed = ["vscode", "obsidian", "file-manager"] as const;
-    expect(editorsForWorkspace(installed, [{ kind: "directory" }])).toEqual(installed);
-    expect(editorsForWorkspace(installed, [{ kind: "file", byteLength: 0 }])).toEqual([
-      "vscode",
-      "file-manager",
-    ]);
-    expect(editorsForWorkspace(installed, [])).toEqual(["vscode", "file-manager"]);
-    expect(editorsForWorkspace(["vscode"], [{ kind: "directory" }])).toEqual(["vscode"]);
-  });
-  it("opens Obsidian on the vault root and native files inside it, nothing else", () => {
-    const editors = ["vscode", "obsidian"] as const;
+  it("offers Obsidian for folders and native files anywhere inside a vault", () => {
+    const vault = "/notes";
     const target = (path: string, isFile: boolean) =>
-      editorsForTarget(editors, workspaceEditorTarget({ path, workspaceRoot: "/notes", isFile }));
+      offersObsidian({ vault, target: { path, isFile } });
 
-    expect(target("/notes/", false)).toEqual(editors);
-    expect(target("/notes/daily", false)).toEqual(["vscode"]);
-    expect(target("/notes/Daily.MD", true)).toEqual(editors);
-    expect(target("/notes/board.canvas", true)).toEqual(editors);
-    expect(target("/notes/script.py", true)).toEqual(["vscode"]);
-    expect(target("/notes/.gitignore", true)).toEqual(["vscode"]);
-    expect(target("/notes/md", true)).toEqual(["vscode"]);
-    expect(target("/tmp/report.md", true)).toEqual(["vscode"]);
-    expect(target("/notes-archive/Daily.md", true)).toEqual(["vscode"]);
-    expect(target("/notes/../tmp/report.md", true)).toEqual(["vscode"]);
+    expect(target("/notes", false)).toBe(true);
+    expect(target("/notes/work/project", false)).toBe(true);
+    expect(target("/notes/work/project/board.canvas", true)).toBe(true);
+    expect(target("/notes/work/Daily.MD", true)).toBe(true);
+    expect(target("/notes/script.py", true)).toBe(false);
+    expect(target("/notes/.gitignore", true)).toBe(false);
+    expect(target("/notes-archive/Daily.md", true)).toBe(false);
+  });
+
+  it("offers Obsidian outside a vault only for Markdown files on macOS", () => {
+    const readme = { path: "/repo/README.md", isFile: true };
+    expect(offersObsidian({ target: readme, platform: "darwin" })).toBe(true);
+    expect(offersObsidian({ target: readme, platform: "linux" })).toBe(false);
+    expect(
+      offersObsidian({ target: { path: "/repo/logo.png", isFile: true }, platform: "darwin" }),
+    ).toBe(false);
+    expect(offersObsidian({ target: { path: "/repo", isFile: false }, platform: "darwin" })).toBe(
+      false,
+    );
   });
 });

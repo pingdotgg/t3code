@@ -3,7 +3,6 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as NodePath from "@effect/platform-node/NodePath";
 import {
   EDITORS,
-  editorOpenUrl,
   ExternalLauncherError,
   ExternalLauncherBrowserSpawnError,
   ExternalLauncherCommandNotFoundError,
@@ -15,7 +14,11 @@ import {
   ExternalLauncherUnsupportedTargetError,
   type EditorId,
   type FileManagerRevealKind,
+  findWorkspaceEditor,
   type LaunchEditorInput,
+  opensStandaloneFile,
+  type WorkspaceEditor,
+  workspaceEditorUrl,
 } from "@t3tools/contracts/editor";
 import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
@@ -1188,8 +1191,8 @@ const launchEditor = Effect.fn("externalLauncher.launchEditor")(function* (
   // Clients send `~/` host paths as written, and launches run without a shell to expand them.
   const home = yield* HostProcess.HomeDirectory;
   const cwd = expandHomePath(input.cwd, home);
-  const openUrl = editorOpenUrl(input.editor, cwd);
-  if (openUrl !== undefined) return yield* launchUrlEditor(input.editor, cwd, openUrl);
+  const workspaceEditor = findWorkspaceEditor(input.editor);
+  if (workspaceEditor !== undefined) return yield* launchWorkspaceEditor(workspaceEditor, cwd);
   const projectRoot =
     input.projectRoot === undefined ? undefined : expandHomePath(input.projectRoot, home);
   const launch = yield* resolveEditorLaunch({ ...input, cwd, projectRoot });
@@ -1354,19 +1357,71 @@ const launchBrowser = Effect.fn("externalLauncher.launchBrowser")(function* (
   return yield* spawnBrowser(WSL_POWERSHELL_COMMAND);
 });
 
-// URL editors open on the desktop session like other editors, unlike ordinary browser launches.
-const launchUrlEditor = Effect.fn("externalLauncher.launchUrlEditor")(function* (
-  editor: EditorId,
+const isDirectory = Effect.fn("externalLauncher.isDirectory")(function* (
   target: string,
-  url: string,
-): Effect.fn.Return<void, ExternalLauncherError, ChildProcessSpawner.ChildProcessSpawner> {
-  const { launch } = yield* resolveBrowserLaunch(url);
+): Effect.fn.Return<boolean, never, FileSystem.FileSystem> {
+  const fs = yield* FileSystem.FileSystem;
+  return yield* fs.stat(target).pipe(
+    Effect.map((info) => info.type === "Directory"),
+    Effect.orElseSucceed(() => false),
+  );
+});
+
+const findEnclosingWorkspace = Effect.fn("externalLauncher.findEnclosingWorkspace")(function* (
+  directory: string,
+  marker: string,
+): Effect.fn.Return<string | undefined, never, FileSystem.FileSystem | Path.Path> {
+  const path = yield* Path.Path;
+  if (yield* isDirectory(path.join(directory, marker))) return directory;
+  const parent = path.dirname(directory);
+  return parent === directory ? undefined : yield* findEnclosingWorkspace(parent, marker);
+});
+
+const resolveWorkspaceEditorLaunch = Effect.fn("externalLauncher.resolveWorkspaceEditorLaunch")(
+  function* (
+    editor: WorkspaceEditor,
+    target: string,
+  ): Effect.fn.Return<ProcessLaunch, never, FileSystem.FileSystem | Path.Path> {
+    const path = yield* Path.Path;
+    const platform = yield* HostProcess.Platform;
+    const targetIsDirectory = yield* isDirectory(target);
+    const workspace = yield* findEnclosingWorkspace(
+      targetIsDirectory ? target : path.dirname(target),
+      editor.marker,
+    );
+    if (
+      workspace === undefined &&
+      !targetIsDirectory &&
+      opensStandaloneFile(editor, target, platform)
+    ) {
+      return {
+        command: "open",
+        args: ["-a", editor.label, target],
+        options: DETACHED_IGNORE_STDIO_OPTIONS,
+      };
+    }
+    const opened = targetIsDirectory ? (workspace ?? target) : target;
+    return (yield* resolveBrowserLaunch(workspaceEditorUrl(editor, opened))).launch;
+  },
+);
+
+// Workspace editors open on the desktop session like other editors, unlike ordinary browser launches.
+const launchWorkspaceEditor = Effect.fn("externalLauncher.launchWorkspaceEditor")(function* (
+  editor: WorkspaceEditor,
+  cwd: string,
+): Effect.fn.Return<
+  void,
+  ExternalLauncherError,
+  ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
+> {
+  const target = (yield* Path.Path).resolve(cwd);
+  const launch = yield* resolveWorkspaceEditorLaunch(editor, target);
   yield* launchProcess(
     { ...launch, options: { ...launch.options, env: yield* readGraphicalSessionEnv() } },
-    // The URL and its launch arguments carry the path as a query string, so only the cause keeps them.
+    // Launch arguments repeat the target path, so only the cause keeps them.
     (cause) =>
       new ExternalLauncherEditorSpawnError({
-        editor,
+        editor: editor.id,
         target,
         command: launch.command,
         args: [],

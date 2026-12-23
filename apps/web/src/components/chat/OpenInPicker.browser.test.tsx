@@ -123,7 +123,6 @@ async function setup() {
           openFavoriteEditorShortcutLabel={null}
           availableEditors={availableEditors}
           openInCwd={openInCwd}
-          workspaceRoot={null}
           fileManagerAction={fileManagerAction}
           displayMode={panel ? "panel" : "toolbar"}
           compact={!panel}
@@ -283,7 +282,6 @@ describe("thread pop-out windows", () => {
             openFavoriteEditorShortcutLabel={null}
             availableEditors={editors}
             openInCwd="/work/main-project"
-            workspaceRoot={null}
             displayMode="toolbar"
             compact
           />
@@ -294,7 +292,6 @@ describe("thread pop-out windows", () => {
                 openFavoriteEditorShortcutLabel={null}
                 availableEditors={editors}
                 openInCwd="/work/popout-file.ts"
-                workspaceRoot={null}
                 openInCwdIsFile
                 displayMode="toolbar"
                 compact

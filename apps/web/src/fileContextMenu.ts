@@ -27,12 +27,7 @@ import { useEnvironmentScope } from "./state/session";
 import { shellEnvironment } from "./state/shell";
 import { useAtomCommand } from "./state/use-atom-command";
 import { toastManager } from "./components/ui/toast";
-import {
-  editorsForTarget,
-  editorsForWorkspace,
-  useWorkspaceEditorsLookup,
-  workspaceEditorTarget,
-} from "./workspaceEditors";
+import { useEditorsForTargetLookup } from "./workspaceEditors";
 import { useAtomValue } from "@effect/atom-react";
 import { msg, useMessages } from "gt-react";
 
@@ -133,7 +128,7 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
   const remoteHost = remoteOpen.state.mode === "remote-links" ? remoteOpen.state.host : null;
 
   const localEditors = useAtomValue(configAtom, (config) => config?.availableEditors);
-  const lookupWorkspaceEditors = useWorkspaceEditorsLookup(environmentId);
+  const lookupEditorsForTarget = useEditorsForTargetLookup(environmentId);
   const availableEditors = isLocalExec
     ? (localEditors ?? [])
     : mode === "remote-links"
@@ -155,23 +150,6 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
     editorIds: availableEditors,
   };
   const editorIcons = useEditorMenuIcons(availableEditors);
-  // Each open reads the target's own workspace markers, which can change while the menu is mounted.
-  const capabilitiesFor = async (
-    target: FileContextMenuTarget,
-    absolutePath: string,
-    lookup: Promise<ReadonlyArray<EditorId>>,
-  ): Promise<FileContextMenuCapabilities> => ({
-    ...capabilities,
-    editorIds: editorsForTarget(
-      await lookup,
-      workspaceEditorTarget({
-        path: absolutePath,
-        workspaceRoot: target.workspaceRoot,
-        isFile: target.isDirectory !== true,
-      }),
-    ),
-  });
-
   const editorFailureTitle = (editor: EditorId) =>
     resolve(msg`Could not open in ${{ editor: EDITOR_LABEL_BY_ID.get(editor) ?? editor }}`);
 
@@ -193,13 +171,10 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
     if (reveal && capabilities.revealLabel === undefined) return;
     // Only workspace editors depend on markers, so others skip the lookup.
     const allowedEditors = isWorkspaceEditor(editor)
-      ? (
-          await capabilitiesFor(
-            target,
-            absolutePath,
-            lookupWorkspaceEditors(capabilities.editorIds, target.workspaceRoot),
-          )
-        ).editorIds
+      ? await lookupEditorsForTarget({
+          availableEditors: capabilities.editorIds,
+          target: { path: absolutePath, isFile: target.isDirectory !== true },
+        })
       : capabilities.editorIds;
     if (action !== "open" && !reveal && !allowedEditors.includes(editor)) return;
 
@@ -236,18 +211,6 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
     });
   };
 
-  // A reconnecting server must not hold the menu, so a slow lookup leaves workspace editors out.
-  const lookupWithinMenuDelay = (target: FileContextMenuTarget) =>
-    Promise.race([
-      lookupWorkspaceEditors(capabilities.editorIds, target.workspaceRoot),
-      new Promise<ReadonlyArray<EditorId>>((resolve) =>
-        setTimeout(
-          () => resolve(editorsForWorkspace(capabilities.editorIds, [])),
-          WORKSPACE_EDITOR_LOOKUP_TIMEOUT_MS,
-        ),
-      ),
-    ]);
-
   const buildItems = async (target: FileContextMenuTarget) => {
     const absolutePath = resolveFileContextMenuAbsolutePath(target);
     return buildFileContextMenuItems({
@@ -255,7 +218,14 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
       capabilities:
         absolutePath === null
           ? capabilities
-          : await capabilitiesFor(target, absolutePath, lookupWithinMenuDelay(target)),
+          : {
+              ...capabilities,
+              editorIds: await lookupEditorsForTarget({
+                availableEditors: capabilities.editorIds,
+                target: { path: absolutePath, isFile: target.isDirectory !== true },
+                timeoutMs: WORKSPACE_EDITOR_LOOKUP_TIMEOUT_MS,
+              }),
+            },
       editorIcons,
       resolve,
     });

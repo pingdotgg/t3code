@@ -188,11 +188,141 @@ export const DevinIcon: Icon = (props) => (
   </svg>
 );
 
-export const ObsidianIcon: Icon = (props) => (
-  <svg viewBox="0 0 24 24" fill="#7C3AED" {...props}>
-    <path d="M19.355 18.538a68.967 68.959 0 0 0 1.858-2.954.81.81 0 0 0-.062-.9c-.516-.685-1.504-2.075-2.042-3.362-.553-1.321-.636-3.375-.64-4.377a1.707 1.707 0 0 0-.358-1.05l-3.198-4.064a3.744 3.744 0 0 1-.076.543c-.106.503-.307 1.004-.536 1.5-.134.29-.29.6-.446.914l-.31.626c-.516 1.068-.997 2.227-1.132 3.59-.124 1.26.046 2.73.815 4.481.128.011.257.025.386.044a6.363 6.363 0 0 1 3.326 1.505c.916.79 1.744 1.922 2.415 3.5zM8.199 22.569c.073.012.146.02.22.02.78.024 2.095.092 3.16.29.87.16 2.593.64 4.01 1.055 1.083.316 2.198-.548 2.355-1.664.114-.814.33-1.735.725-2.58l-.01.005c-.67-1.87-1.522-3.078-2.416-3.849a5.295 5.295 0 0 0-2.778-1.257c-1.54-.216-2.952.19-3.84.45.532 2.218.368 4.829-1.425 7.531zM5.533 9.938c-.023.1-.056.197-.098.29L2.82 16.059a1.602 1.602 0 0 0 .313 1.772l4.116 4.24c2.103-3.101 1.796-6.02.836-8.3-.728-1.73-1.832-3.081-2.55-3.831zM9.32 14.01c.615-.183 1.606-.465 2.745-.534-.683-1.725-.848-3.233-.716-4.577.154-1.552.7-2.847 1.235-3.95.113-.235.223-.454.328-.664.149-.297.288-.577.419-.86.217-.47.379-.885.46-1.27.08-.38.08-.72-.014-1.043-.095-.325-.297-.675-.68-1.06a1.6 1.6 0 0 0-1.475.36l-4.95 4.452a1.602 1.602 0 0 0-.513.952l-.427 2.83c.672.59 2.328 2.316 3.335 4.711.09.21.175.43.253.653z" />
-  </svg>
-);
+export const ObsidianIcon: Icon = (props) => {
+  const id = useId();
+  return (
+    <svg {...props} fill="none" viewBox="0 0 512 512">
+      <radialGradient
+        id={`${id}-obsidian-bottom-left`}
+        cx="0"
+        cy="0"
+        gradientTransform="matrix(-59 -225 150 -39 161.4 470)"
+        gradientUnits="userSpaceOnUse"
+        r="1"
+      >
+        <stop offset="0" stopColor="#fff" stopOpacity=".4" />
+        <stop offset="1" stopOpacity=".1" />
+      </radialGradient>
+      <radialGradient
+        id={`${id}-obsidian-top-right`}
+        cx="0"
+        cy="0"
+        gradientTransform="matrix(50 -379 280 37 360 374.2)"
+        gradientUnits="userSpaceOnUse"
+        r="1"
+      >
+        <stop offset="0" stopColor="#fff" stopOpacity=".6" />
+        <stop offset="1" stopColor="#fff" stopOpacity=".1" />
+      </radialGradient>
+      <radialGradient
+        id={`${id}-obsidian-top-left`}
+        cx="0"
+        cy="0"
+        gradientTransform="matrix(69 -319 218 47 175.4 307)"
+        gradientUnits="userSpaceOnUse"
+        r="1"
+      >
+        <stop offset="0" stopColor="#fff" stopOpacity=".8" />
+        <stop offset="1" stopColor="#fff" stopOpacity=".4" />
+      </radialGradient>
+      <radialGradient
+        id={`${id}-obsidian-bottom-right`}
+        cx="0"
+        cy="0"
+        gradientTransform="matrix(-96 -163 187 -111 335.3 512.2)"
+        gradientUnits="userSpaceOnUse"
+        r="1"
+      >
+        <stop offset="0" stopColor="#fff" stopOpacity=".3" />
+        <stop offset="1" stopOpacity=".3" />
+      </radialGradient>
+      <radialGradient
+        id={`${id}-obsidian-top-edge`}
+        cx="0"
+        cy="0"
+        gradientTransform="matrix(-36 166 -112 -24 310 128.2)"
+        gradientUnits="userSpaceOnUse"
+        r="1"
+      >
+        <stop offset="0" stopColor="#fff" stopOpacity="0" />
+        <stop offset="1" stopColor="#fff" stopOpacity=".2" />
+      </radialGradient>
+      <radialGradient
+        id={`${id}-obsidian-left-edge`}
+        cx="0"
+        cy="0"
+        gradientTransform="matrix(88 89 -190 187 111 220.2)"
+        gradientUnits="userSpaceOnUse"
+        r="1"
+      >
+        <stop offset="0" stopColor="#fff" stopOpacity=".2" />
+        <stop offset="1" stopColor="#fff" stopOpacity=".4" />
+      </radialGradient>
+      <radialGradient
+        id={`${id}-obsidian-bottom-edge`}
+        cx="0"
+        cy="0"
+        gradientTransform="matrix(9 130 -276 20 215 284)"
+        gradientUnits="userSpaceOnUse"
+        r="1"
+      >
+        <stop offset="0" stopColor="#fff" stopOpacity=".2" />
+        <stop offset="1" stopColor="#fff" stopOpacity=".3" />
+      </radialGradient>
+      <radialGradient
+        id={`${id}-obsidian-middle-edge`}
+        cx="0"
+        cy="0"
+        gradientTransform="matrix(-198 -104 327 -623 400 399.2)"
+        gradientUnits="userSpaceOnUse"
+        r="1"
+      >
+        <stop offset="0" stopColor="#fff" stopOpacity=".2" />
+        <stop offset=".5" stopColor="#fff" stopOpacity=".2" />
+        <stop offset="1" stopColor="#fff" stopOpacity=".3" />
+      </radialGradient>
+
+      <path
+        d="M382.3 475.6c-3.1 23.4-26 41.6-48.7 35.3-32.4-8.9-69.9-22.8-103.6-25.4l-51.7-4a34 34 0 0 1-22-10.2l-89-91.7a34 34 0 0 1-6.7-37.7s55-121 57.1-127.3c2-6.3 9.6-61.2 14-90.6 1.2-7.9 5-15 11-20.3L248 8.9a34.1 34.1 0 0 1 49.6 4.3L386 125.6a37 37 0 0 1 7.6 22.4c0 21.3 1.8 65 13.6 93.2 11.5 27.3 32.5 57 43.5 71.5a17.3 17.3 0 0 1 1.3 19.2 1494 1494 0 0 1-44.8 70.6c-15 22.3-21.9 49.9-25 73.1z"
+        fill="#6c31e3"
+      />
+      <path
+        d="M165.9 478.3c41.4-84 40.2-144.2 22.6-187-16.2-39.6-46.3-64.5-70-80-.6 2.3-1.3 4.4-2.2 6.5L60.6 342a34 34 0 0 0 6.6 37.7l89.1 91.7a34 34 0 0 0 9.6 7z"
+        fill={`url(#${id}-obsidian-bottom-left)`}
+      />
+      <path
+        d="M278.4 307.8c11.2 1.2 22.2 3.6 32.8 7.6 34 12.7 65 41.2 90.5 96.3 1.8-3.1 3.6-6.2 5.6-9.2a1536 1536 0 0 0 44.8-70.6 17 17 0 0 0-1.3-19.2c-11-14.6-32-44.2-43.5-71.5-11.8-28.2-13.5-72-13.6-93.2 0-8.1-2.6-16-7.6-22.4L297.6 13.2a34 34 0 0 0-1.5-1.7 96 96 0 0 1 2 54 198.3 198.3 0 0 1-17.6 41.3l-7.2 14.2a171 171 0 0 0-19.4 71c-1.2 29.4 4.8 66.4 24.5 115.8z"
+        fill={`url(#${id}-obsidian-top-right)`}
+      />
+      <path
+        d="M278.4 307.8c-19.7-49.4-25.8-86.4-24.5-115.9a171 171 0 0 1 19.4-71c2.3-4.8 4.8-9.5 7.2-14.1 7.1-13.9 14-27 17.6-41.4a96 96 0 0 0-2-54A34.1 34.1 0 0 0 248 9l-105.4 94.8a34.1 34.1 0 0 0-10.9 20.3l-12.8 85-.5 2.3c23.8 15.5 54 40.4 70.1 80a147 147 0 0 1 7.8 24.8c28-6.8 55.7-11 82.1-8.3z"
+        fill={`url(#${id}-obsidian-top-left)`}
+      />
+      <path
+        d="M333.6 511c22.7 6.2 45.6-12 48.7-35.4a187 187 0 0 1 19.4-63.9c-25.6-55-56.5-83.6-90.4-96.3-36-13.4-75.2-9-115 .7 8.9 40.4 3.6 93.3-30.4 162.2 4 1.8 8.1 3 12.5 3.3 0 0 24.4 2 53.6 4.1 29 2 72.4 17.1 101.6 25.2z"
+        fill={`url(#${id}-obsidian-bottom-right)`}
+      />
+      <g clipRule="evenodd" fillRule="evenodd">
+        <path
+          d="M254.1 190c-1.3 29.2 2.4 62.8 22.1 112.1l-6.2-.5c-17.7-51.5-21.5-78-20.2-107.6a174.7 174.7 0 0 1 20.4-72c2.4-4.9 8-14.1 10.5-18.8 7.1-13.7 11.9-21 16-33.6 5.7-17.5 4.5-25.9 3.8-34.1 4.6 29.9-12.7 56-25.7 82.4a177.1 177.1 0 0 0-20.7 72z"
+          fill={`url(#${id}-obsidian-top-edge)`}
+        />
+        <path
+          d="M194.3 293.4c2.4 5.4 4.6 9.8 6 16.5L195 311c-2.1-7.8-3.8-13.4-6.8-20-17.8-42-46.3-63.6-69.7-79.5 28.2 15.2 57.2 39 75.7 81.9z"
+          fill={`url(#${id}-obsidian-left-edge)`}
+        />
+        <path
+          d="M200.6 315.1c9.8 46-1.2 104.2-33.6 160.9 27.1-56.2 40.2-110.1 29.3-160z"
+          fill={`url(#${id}-obsidian-bottom-edge)`}
+        />
+        <path
+          d="M312.5 311c53.1 19.9 73.6 63.6 88.9 100-19-38.1-45.2-80.3-90.8-96-34.8-11.8-64.1-10.4-114.3 1l-1.1-5c53.2-12.1 81-13.5 117.3 0z"
+          fill={`url(#${id}-obsidian-middle-edge)`}
+        />
+      </g>
+    </svg>
+  );
+};
 
 export const VisualStudioCode: Icon = (props) => {
   const id = useId();

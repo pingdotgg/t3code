@@ -37,11 +37,7 @@ import {
 } from "./threadDetailsPanelStyles";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useComposerMenuState } from "./useComposerMenuState";
-import {
-  editorsForTarget,
-  useEditorsForWorkspace,
-  workspaceEditorTarget,
-} from "../../workspaceEditors";
+import { useEditorsForTarget } from "../../workspaceEditors";
 
 type OpenInOption = EditorIconOption & { label: string };
 
@@ -68,7 +64,6 @@ export const OpenInPicker = memo(function OpenInPicker({
   openFavoriteEditorShortcutLabel,
   availableEditors,
   openInCwd,
-  workspaceRoot,
   openInCwdIsFile = false,
   compact = false,
   enableShortcut = true,
@@ -79,7 +74,6 @@ export const OpenInPicker = memo(function OpenInPicker({
   openFavoriteEditorShortcutLabel: string | null;
   availableEditors: ReadonlyArray<EditorId>;
   openInCwd: string | null;
-  workspaceRoot: string | null;
   openInCwdIsFile?: boolean;
   compact?: boolean;
   enableShortcut?: boolean;
@@ -106,14 +100,10 @@ export const OpenInPicker = memo(function OpenInPicker({
   // Remote editors run on the viewing machine; only desktop can probe that PATH.
   const effectiveEditors = remote.mode === "local-exec" ? availableEditors : remoteCapableEditors;
   const [preferredEditor, setPreferredEditor] = usePreferredEditor(effectiveEditors);
-  const workspaceEditors = useEditorsForWorkspace(
+  const targetEditors = useEditorsForTarget(
     environmentId,
     effectiveEditors,
-    remote.mode === "local-exec" ? workspaceRoot : null,
-  );
-  const menuEditors = editorsForTarget(
-    workspaceEditors.editors,
-    workspaceEditorTarget({ path: openInCwd ?? "", workspaceRoot, isFile: openInCwdIsFile }),
+    openInCwd === null ? null : { path: openInCwd, isFile: openInCwdIsFile },
   );
   const isEditorUnavailable = (editor: EditorId | null) =>
     editor === "file-manager" && fileManagerAction === "unavailable";
@@ -154,7 +144,7 @@ export const OpenInPicker = memo(function OpenInPicker({
   };
 
   const backgroundThread = use(BackgroundThreadContext);
-  const options = resolveOpenInOptions(navigator.platform, menuEditors, messages);
+  const options = resolveOpenInOptions(navigator.platform, targetEditors.editors, messages);
   const primaryOption = options.find(({ value }) => value === preferredEditor) ?? null;
   const primaryLabel = isPanel
     ? primaryOption
@@ -281,7 +271,7 @@ export const OpenInPicker = memo(function OpenInPicker({
       <Menu
         open={menuOpen}
         onOpenChange={(open) => {
-          if (open) workspaceEditors.refresh();
+          if (open) targetEditors.refresh();
           setMenuOpen(open);
         }}
       >

@@ -263,7 +263,7 @@ it.effect.skipIf(windowsHost)(
 );
 
 it.effect.skipIf(windowsHost)(
-  "offers Obsidian only when its app is installed and opens it through its URL handler",
+  "offers Obsidian only when its app is installed and opens vault items by URL and loose notes by app",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -283,7 +283,7 @@ it.effect.skipIf(windowsHost)(
               onSpawn: (command) => spawned.push(command),
             }),
           ),
-          Effect.provideService(HostProcess.HomeDirectory, "/Users/server"),
+          Effect.provideService(HostProcess.HomeDirectory, home),
         );
       const resolveEditors = ExternalLauncher.ExternalLauncher.pipe(
         Effect.flatMap((launcher) => launcher.resolveAvailableEditors()),
@@ -293,16 +293,29 @@ it.effect.skipIf(windowsHost)(
       yield* fs.makeDirectory(path.join(home, "Applications", "Obsidian.app"), { recursive: true });
       assert.include(yield* run(resolveEditors), "obsidian");
 
-      yield* run(
-        ExternalLauncher.ExternalLauncher.pipe(
-          Effect.flatMap((launcher) =>
-            launcher.launchEditor({ editor: "obsidian", cwd: "~/vault/Daily note #1.md" }),
+      const vault = path.join(home, "vault");
+      yield* fs.makeDirectory(path.join(vault, ".obsidian"), { recursive: true });
+      yield* fs.makeDirectory(path.join(vault, "work"));
+      yield* fs.writeFileString(path.join(vault, "work", "Daily note #1.md"), "");
+      yield* fs.writeFileString(path.join(home, "README.md"), "");
+      const launch = (cwd: string) =>
+        run(
+          ExternalLauncher.ExternalLauncher.pipe(
+            Effect.flatMap((launcher) => launcher.launchEditor({ editor: "obsidian", cwd })),
           ),
-        ),
-      );
+        );
+      yield* launch("~/vault/work/Daily note #1.md");
+      yield* launch("~/vault/work");
+      yield* launch("~/README.md");
+
+      const vaultUrl = `obsidian://open?path=${encodeURIComponent(vault)}`;
       assert.deepEqual(
         spawned.map((command) => [command.command, ...command.args]),
-        [["open", "obsidian://open?path=%2FUsers%2Fserver%2Fvault%2FDaily%20note%20%231.md"]],
+        [
+          ["open", `${vaultUrl}%2Fwork%2FDaily%20note%20%231.md`],
+          ["open", vaultUrl],
+          ["open", "-a", "Obsidian", path.join(home, "README.md")],
+        ],
       );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

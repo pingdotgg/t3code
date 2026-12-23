@@ -12,12 +12,18 @@ type EditorDefinition = {
   readonly launchStyle: EditorLaunchStyle;
   readonly remoteScheme?: string;
   readonly jetbrainsProductCode?: string;
-  // Offered only for a workspace whose root holds this directory, and never as the default.
+  // Offered only at or below a directory that holds this one, and never as the default.
   readonly workspaceMarker?: string;
   // Opened through the OS URL handler as `<openUrl>?path=<absolute path>`.
   readonly openUrl?: string;
-  // Lowercase extensions a workspace editor opens itself; any file when omitted.
+  // Lowercase extensions a workspace editor opens itself.
   readonly fileExtensions?: ReadonlyArray<string>;
+  readonly standaloneFiles?: StandaloneFiles;
+};
+
+type StandaloneFiles = {
+  readonly extensions: ReadonlyArray<string>;
+  readonly platforms: ReadonlyArray<string>;
 };
 
 export const EDITORS = [
@@ -186,6 +192,7 @@ export const EDITORS = [
       "mov",
       "mkv",
     ],
+    standaloneFiles: { extensions: ["md"], platforms: ["darwin"] },
   },
 ] as const satisfies ReadonlyArray<EditorDefinition>;
 
@@ -194,8 +201,11 @@ export type EditorId = typeof EditorId.Type;
 
 export type WorkspaceEditor = {
   readonly id: EditorId;
+  readonly label: string;
   readonly marker: string;
-  readonly fileExtensions: ReadonlyArray<string> | undefined;
+  readonly openUrl: string;
+  readonly fileExtensions: ReadonlyArray<string>;
+  readonly standaloneFiles: StandaloneFiles;
 };
 
 export const WORKSPACE_EDITORS: ReadonlyArray<WorkspaceEditor> = EDITORS.flatMap((editor) =>
@@ -203,22 +213,38 @@ export const WORKSPACE_EDITORS: ReadonlyArray<WorkspaceEditor> = EDITORS.flatMap
     ? [
         {
           id: editor.id,
+          label: editor.label,
           marker: editor.workspaceMarker,
-          fileExtensions: "fileExtensions" in editor ? editor.fileExtensions : undefined,
+          openUrl: editor.openUrl,
+          fileExtensions: editor.fileExtensions,
+          standaloneFiles: editor.standaloneFiles,
         },
       ]
     : [],
 );
 
-export const isWorkspaceEditor = (id: EditorId): boolean =>
-  WORKSPACE_EDITORS.some((editor) => editor.id === id);
+export const findWorkspaceEditor = (id: EditorId): WorkspaceEditor | undefined =>
+  WORKSPACE_EDITORS.find((editor) => editor.id === id);
 
-export const editorOpenUrl = (id: EditorId, absolutePath: string): string | undefined => {
-  const editor = EDITORS.find((candidate) => candidate.id === id);
-  return editor !== undefined && "openUrl" in editor
-    ? `${editor.openUrl}?path=${encodeURIComponent(absolutePath)}`
-    : undefined;
-};
+export const isWorkspaceEditor = (id: EditorId): boolean => findWorkspaceEditor(id) !== undefined;
+
+const fileExtension = (path: string): string =>
+  /[^\\/]\.([^.\\/]+)$/.exec(path)?.[1]?.toLowerCase() ?? "";
+
+export const opensWorkspaceFile = (editor: WorkspaceEditor, path: string): boolean =>
+  editor.fileExtensions.includes(fileExtension(path));
+
+export const opensStandaloneFile = (
+  editor: WorkspaceEditor,
+  path: string,
+  platform: string | undefined,
+): boolean =>
+  platform !== undefined &&
+  editor.standaloneFiles.platforms.includes(platform) &&
+  editor.standaloneFiles.extensions.includes(fileExtension(path));
+
+export const workspaceEditorUrl = (editor: WorkspaceEditor, absolutePath: string): string =>
+  `${editor.openUrl}?path=${encodeURIComponent(absolutePath)}`;
 
 export const FileManagerRevealKind = Schema.Literals(["finder", "file-explorer", "files"]);
 export type FileManagerRevealKind = typeof FileManagerRevealKind.Type;

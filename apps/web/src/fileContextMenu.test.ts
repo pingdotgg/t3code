@@ -35,13 +35,20 @@ vi.mock(import("./workspaceEditors"), async (original) => {
   const actual = await original();
   return {
     ...actual,
-    useWorkspaceEditorsLookup: () => async (editors, root) =>
+    useEditorsForTargetLookup: () => async (input) =>
       state.lookupPending
         ? new Promise(() => {})
-        : actual.editorsForWorkspace(
-            editors,
-            root !== undefined && state.vaultRoots.includes(root) ? [{ kind: "directory" }] : [],
-          ),
+        : actual.editorsForTarget({
+            ...input,
+            platform: "linux",
+            markerEntries: actual
+              .workspaceMarkers(input)
+              .map(({ path }) =>
+                state.vaultRoots.some((root) => path === `${root}/.obsidian`)
+                  ? { kind: "directory" }
+                  : null,
+              ),
+          }),
   };
 });
 vi.mock("./editorMenuIcons", () => ({ useEditorMenuIcons: () => new Map() }));
@@ -127,7 +134,7 @@ describe("useFileContextMenu", () => {
       ],
     ]);
   });
-  it("offers Obsidian only when the target's own root is a vault", async () => {
+  it("offers Obsidian only when a vault encloses the target", async () => {
     state.remoteOpen = { state: { mode: "local-exec" }, isResolved: true };
     state.config.availableEditors = ["obsidian", "file-manager"];
     state.openInEditor.mockClear();
@@ -136,14 +143,15 @@ describe("useFileContextMenu", () => {
       (await menu.buildItems(target)).some((item) => item.id === "open-with");
 
     const subfolder = { ...BASE_TARGET, filePath: "notes", isDirectory: true };
-    // Each target checks its own repository, as in a multi-repo diff.
     const otherRepo = { ...BASE_TARGET, filePath: "Daily.md", workspaceRoot: "/workspace/other" };
     expect(await offersObsidian(otherRepo)).toBe(false);
     state.vaultRoots = ["/workspace/other"];
     expect(await offersObsidian(otherRepo)).toBe(true);
     state.vaultRoots = ["/workspace/project"];
-    await menu.activate("editor:obsidian", subfolder);
+    await menu.activate("editor:obsidian", otherRepo);
     expect(state.openInEditor).not.toHaveBeenCalled();
+    await menu.activate("editor:obsidian", subfolder);
+    expect(state.openInEditor).toHaveBeenCalledOnce();
     state.config.availableEditors = ["cursor", "file-manager"];
   });
 

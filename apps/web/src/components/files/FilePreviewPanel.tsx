@@ -2021,7 +2021,6 @@ function FilePreviewPanelContent({
               availableEditors={availableEditors}
               enableShortcut={openInShortcutEnabled}
               openInCwd={absolutePath}
-              workspaceRoot={cwd}
               openInCwdIsFile={file.isFile}
               compact
               fileManagerAction={fileManagerAction}
