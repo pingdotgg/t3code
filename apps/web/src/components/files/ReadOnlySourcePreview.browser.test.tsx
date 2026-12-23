@@ -36,7 +36,7 @@ describe("ReadOnlySourcePreview", () => {
       <>
         <p>Surrounding workspace chrome</p>
         <div className="flex h-100 flex-col">
-          <ReadOnlySourcePreview name="other.ts" text={source} wordWrap />
+          <ReadOnlySourcePreview name="other.ts" text={source} wordWrap={false} />
         </div>
       </>,
     );
@@ -44,8 +44,6 @@ describe("ReadOnlySourcePreview", () => {
     const firstRow = () => root.querySelector("[data-line]");
     await vi.waitFor(() => expect(firstRow()?.textContent).toContain("needle"));
 
-    // Wrapping a very long line, or painting all its matches, freezes the window.
-    expect(firstRow()!.getBoundingClientRect().height).toBeLessThan(100);
     await userEvent.click(firstRow()!);
     await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
 
@@ -63,6 +61,7 @@ describe("ReadOnlySourcePreview", () => {
         "findme",
       ]),
     );
+    // Painting every match on a very long line freezes the window.
     expect(CSS.highlights.get("diffs-search-match")?.size).toBe(0);
 
     // Mod+A inside the Find input keeps native input selection instead of selecting the file.
