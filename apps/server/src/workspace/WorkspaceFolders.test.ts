@@ -6,10 +6,14 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { EventId, ProjectId, type ProjectTrackedFolder } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -17,6 +21,11 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
 import * as WorkspaceFolders from "./WorkspaceFolders.ts";
+
+const isWithin = (path: Path.Path, root: string, target: string) => {
+  const relative = path.relative(root, target);
+  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+};
 
 const projectId = ProjectId.make("project:workspace-folders");
 
@@ -117,6 +126,60 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
           [repo],
         );
       }
+    }),
+  );
+
+  // A headless macOS service waits about 5 s in open() for each TCC-protected folder in `~`, then
+  // gets EPERM. Each wait holds one of libuv's 4 threads, which every other fs call queues behind.
+  it.effect("does not hold every libuv thread on folders whose listing stalls", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* makeTempDir;
+      const protectedFolders = ["Desktop", "Documents", "Downloads", "Movies", "Music", "Pictures"];
+      for (const name of protectedFolders) {
+        yield* fs.makeDirectory(path.join(home, name));
+      }
+      yield* fs.makeDirectory(path.join(home, "code", "api", ".git"), { recursive: true });
+      const isProtected = (target: string) =>
+        protectedFolders.some((name) => isWithin(path, path.join(home, name), target));
+      const denied = (method: string, target: string) =>
+        PlatformError.systemError({
+          _tag: "PermissionDenied",
+          module: "FileSystem",
+          method,
+          pathOrDescriptor: target,
+        });
+      const firstStall = yield* Deferred.make<void>();
+      let inFlight = 0;
+      let peak = 0;
+      const discovery = yield* WorkspaceFolders.discoverFolders(home).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          stat: (target) =>
+            isProtected(target) ? Effect.fail(denied("stat", target)) : fs.stat(target),
+          readDirectoryEntries: (directory) =>
+            isProtected(directory)
+              ? Effect.gen(function* () {
+                  inFlight += 1;
+                  peak = Math.max(peak, inFlight);
+                  yield* Deferred.succeed(firstStall, undefined);
+                  yield* Effect.sleep("5 seconds");
+                  inFlight -= 1;
+                  return yield* denied("readDirectoryEntries", directory);
+                })
+              : fs.readDirectoryEntries(directory),
+        }),
+        Effect.forkChild,
+      );
+      yield* Deferred.await(firstStall);
+      yield* TestClock.adjust("1 minute");
+      const found = yield* Fiber.join(discovery);
+      assert.deepEqual(
+        found.map((entry) => entry.path),
+        [path.join(home, "code", "api")],
+      );
+      assert.isBelow(peak, 4);
     }),
   );
 
@@ -458,6 +521,82 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       assert.deepEqual(
         found.map((folder) => folder.path),
         [path.join(workspaceRoot, "code")],
+      );
+    }),
+  );
+
+  it.effect("skips ignored packages and reads each .gitmodules once per discovery", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tmp = yield* makeTempDir;
+      const root = path.join(tmp, "project");
+      const gitDir = path.join(tmp, "metadata");
+      for (const folder of [
+        ".git",
+        "apps/web/.git",
+        "packages/big/.git",
+        "packages/small/.git",
+        "vendor/a/.git",
+        "vendor/b",
+        "vendor/c",
+      ]) {
+        yield* fs.makeDirectory(path.join(root, folder), { recursive: true });
+      }
+      for (const entry of ["objects", "refs"]) {
+        yield* fs.makeDirectory(path.join(gitDir, entry), { recursive: true });
+      }
+      yield* fs.writeFileString(path.join(gitDir, "HEAD"), "ref: refs/heads/main\n");
+      const submodules = ["libs/one", "libs/two", "libs/three"];
+      for (const submodule of submodules) {
+        const checkout = path.join(root, submodule);
+        yield* fs.makeDirectory(checkout, { recursive: true });
+        yield* fs.writeFileString(path.join(checkout, ".git"), `gitdir: ${gitDir}\n`);
+      }
+      const gitmodules = path.join(root, ".gitmodules");
+      yield* fs.writeFileString(
+        gitmodules,
+        submodules
+          .map((submodule) => `[submodule "${submodule}"]\n\tpath = ${submodule}\n`)
+          .join(""),
+      );
+      // A link to a file, as agent repos keep for instructions, says nothing about ignored folders.
+      yield* fs.writeFileString(path.join(root, "AGENTS.md"), "");
+      yield* fs.symlink(path.join(root, "AGENTS.md"), path.join(root, "CLAUDE.md"));
+      yield* fs.writeFileString(
+        path.join(root, "t3.json"),
+        JSON.stringify({ ignoreRepositories: ["vendor", "packages/big"] }),
+      );
+      const vendor = path.join(root, "vendor");
+      const big = path.join(root, "packages", "big");
+      let ignoredProbes = 0;
+      let gitmodulesReads = 0;
+      const found = yield* WorkspaceFolders.discoverFolders(root).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          stat: (target) => {
+            if (
+              (isWithin(path, vendor, target) && target !== path.join(vendor, ".git")) ||
+              isWithin(path, big, target)
+            ) {
+              ignoredProbes += 1;
+            }
+            return fs.stat(target);
+          },
+          readFileString: (target, encoding) => {
+            if (target === gitmodules) gitmodulesReads += 1;
+            return fs.readFileString(target, encoding);
+          },
+        }),
+      );
+      assert.deepEqual(
+        found.map((folder) => folder.path),
+        [path.join(root, "apps", "web"), path.join(root, "packages", "small")],
+      );
+      assert.deepEqual(
+        { ignoredProbes, gitmodulesReads },
+        { ignoredProbes: 0, gitmodulesReads: 1 },
+        "discovery probed ignored packages or reread .gitmodules",
       );
     }),
   );
