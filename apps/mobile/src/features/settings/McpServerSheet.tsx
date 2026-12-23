@@ -21,8 +21,8 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, McpServerConfig } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
-import { useRef, useState, type ReactNode, type Ref } from "react";
-import { Keyboard, Platform, ScrollView, View, type ScrollViewInstance } from "react-native";
+import { useRef, useState } from "react";
+import { Keyboard, View, type ScrollViewInstance } from "react-native";
 
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
@@ -31,7 +31,8 @@ import { ListRow } from "../../components/ui/ListRow";
 import { ListSection } from "../../components/ui/ListSection";
 import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { Sheet } from "../../components/ui/Sheet";
-import { SHEET_BAR_OVERLAP, useSheetContentBottomInset } from "../../components/ui/useBarInset";
+import { SheetFormScrollView } from "../../components/ui/SheetFormScrollView";
+import { SHEET_BAR_OVERLAP } from "../../components/ui/useBarInset";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -179,7 +180,7 @@ export function McpServerSheet(props: {
       }
       onClose={props.onClose}
     >
-      <FormScrollView ref={scroll}>
+      <SheetFormScrollView ref={scroll}>
         {mode.kind === "add" ? (
           <ListSection title={gt`How T3 Code reaches it`} separated>
             <ListChoiceRow
@@ -344,8 +345,8 @@ export function McpServerSheet(props: {
                       secret
                       stored={draft.oauth.secretSaved}
                       placeholder={gt`Only if the client has one`}
-                      // iOS offers to save a masked field that leaves the screen with text in it.
-                      value={saving && Platform.OS === "ios" ? "" : draft.oauth.clientSecret}
+                      value={draft.oauth.clientSecret}
+                      saving={saving}
                       disabled={saving}
                       onChangeText={(clientSecret) => updateOauth({ clientSecret })}
                     />,
@@ -372,33 +373,8 @@ export function McpServerSheet(props: {
             </ListSection>
           </View>
         ) : null}
-      </FormScrollView>
+      </SheetFormScrollView>
     </Sheet>
-  );
-}
-
-function FormScrollView({
-  ref,
-  children,
-}: {
-  readonly ref?: Ref<ScrollViewInstance>;
-  readonly children: ReactNode;
-}) {
-  const paddingBottom = useSheetContentBottomInset();
-  return (
-    <ScrollView
-      ref={ref}
-      className="flex-1 bg-sheet-solid"
-      contentInsetAdjustmentBehavior="automatic"
-      automaticallyAdjustKeyboardInsets
-      // Lets the first section scroll clear of the bar.
-      scrollToOverflowEnabled
-      contentContainerClassName="gap-6 px-5 pt-4"
-      contentContainerStyle={{ paddingBottom }}
-      keyboardShouldPersistTaps="handled"
-    >
-      {children}
-    </ScrollView>
   );
 }
 
@@ -414,7 +390,7 @@ function VariablePage(props: {
   const { variable, http } = props;
   const saved = keepsSavedValue(variable);
   return (
-    <FormScrollView>
+    <SheetFormScrollView>
       <ListSection separated problem={props.problem} footer={m(VARIABLE_REFERENCE_HINT)}>
         <ListInputRow
           label={gt`Name`}
@@ -454,6 +430,6 @@ function VariablePage(props: {
           onPress={props.onRemove}
         />
       </ListSection>
-    </FormScrollView>
+    </SheetFormScrollView>
   );
 }
