@@ -766,11 +766,13 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     });
     return yield* endpointRuntime.withLinkStateLock(
       Effect.gen(function* () {
-        const [runtimeBytes, markerBytes] = yield* Effect.all([
+        const [runtimeBytes, markerBytes, revoked] = yield* Effect.all([
           secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
           secrets.get(CLOUD_ENDPOINT_CONFIRMED_ORIGIN),
+          secrets.get(CLOUD_LINK_REVOKED),
         ]);
-        if (Option.isNone(runtimeBytes)) return false;
+        // Registration clears the mark and starts the tunnel if the relay still accepts the link.
+        if (Option.isNone(runtimeBytes) || Option.isSome(revoked)) return false;
         const config = Option.getOrNull(decodeRuntimeConfig(bytesToString(runtimeBytes.value)));
         if (config === null || config.providerKind !== "cloudflare_tunnel") return false;
         // The tunnel's ingress targets the origin the relay confirmed, and another process can
@@ -1113,7 +1115,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       );
   });
 
-  /** Keep credentials: clock skew can cause 401s. A relink during the request returns false without marking; accepted registration clears the mark. */
+  /** Stops the tunnel but keeps credentials: clock skew can cause 401s. A relink during the request returns false without marking; accepted registration clears the mark. */
   const markLinkRevoked = (credential: string, cause: RelayRequestError) =>
     endpointRuntime.withLinkStateLock(
       Effect.gen(function* () {
@@ -1126,6 +1128,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
           { cause },
         );
         yield* secrets.set(CLOUD_LINK_REVOKED, stringToBytes("true"));
+        yield* endpointRuntime.applyConfig(null);
         return true;
       }),
     );

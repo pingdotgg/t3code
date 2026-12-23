@@ -489,7 +489,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
     }).pipe(run);
   });
 
-  it.effect("marks a link the relay rejects as revoked without dropping or replacing it", () => {
+  it.effect("marks a link the relay rejects as revoked and stops its tunnel", () => {
     const { values, applyConfigCalls, requests, run } = makeReleaseHarness(
       [tunnelSecret, ...linkSecrets, [CLOUD_CLI_DESIRED_LINK_SECRET, "managed"]],
       {
@@ -514,7 +514,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
       expect((yield* link.linkState()).linkRevoked).toBe(true);
 
       expect(requests).toHaveLength(1);
-      expect(applyConfigCalls).toEqual([]);
+      expect(applyConfigCalls).toEqual([null]);
       expect(values.has(RELAY_ENVIRONMENT_CREDENTIAL_SECRET)).toBe(true);
       expect(values.has(CLOUD_ENDPOINT_RUNTIME_CONFIG)).toBe(true);
     }).pipe(run);
@@ -950,7 +950,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
       expect(error).toMatchObject({ _tag: "RelayRequestError", rejection });
       expect(CloudLink.shouldRetryCloudLink(error)).toBe(false);
       expect(requests).toHaveLength(1);
-      expect(applyConfigCalls).toEqual([]);
+      expect(applyConfigCalls).toEqual([null]);
     }).pipe(run);
   });
 
