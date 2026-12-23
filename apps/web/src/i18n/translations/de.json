@@ -5019,6 +5019,7 @@
   "0cd7bc65f49511c7": "Plan im Arbeitsbereich gespeichert",
   "bc3810ca405aacce": [["path"], " ersetzen?"],
   "7d180bdae23ce0f2": "Im Arbeitsbereich gibt es unter diesem Pfad bereits eine Datei mit anderem Inhalt. Dieser Inhalt geht verloren.",
+  "4a6083f69fa4b338": "Dieser Server ist zu alt, um zu prüfen, ob unter diesem Pfad eine Datei liegt. Falls ja, geht ihr Inhalt verloren.",
   "63dd1b5421a581ed": "Plan konnte nicht gespeichert werden",
   "a5f71ece2dcb7510": "Beim Speichern ist ein Fehler aufgetreten.",
   "aa777039f667dfd0": "Plan",

@@ -2580,6 +2580,7 @@
   "0cd7bc65f49511c7": "Plan zapisany w obszarze roboczym",
   "bc3810ca405aacce": ["Zastąpić ", ["path"], "?"],
   "7d180bdae23ce0f2": "W obszarze roboczym pod tą ścieżką jest już plik o innej zawartości. Ta zawartość zostanie utracona.",
+  "4a6083f69fa4b338": "Ten serwer jest zbyt stary, aby sprawdzić, czy pod tą ścieżką jest plik. Jeśli jest, jego zawartość zostanie utracona.",
   "9fe83290bcd5dfea": "Zastąp",
   "63dd1b5421a581ed": "Nie udało się zapisać planu",
   "16f96e4020f1904a": "Proponowany plan",

@@ -571,7 +571,8 @@ export const ProjectWriteFileInput = Schema.Struct({
   // Omitted, it replaces what is there.
   ifRevisions: Schema.optional(Schema.Array(Schema.String)),
   // A file already there with text other than `contents` stays as it is and the write fails with
-  // `already_exists`. Older servers ignore this and replace the file.
+  // `already_exists`. Send it only to a server with the `projectFileCreateOnly` capability: older
+  // ones ignore it and replace the file.
   createOnly: Schema.optional(Schema.Boolean),
 });
 export type ProjectWriteFileInput = typeof ProjectWriteFileInput.Type;

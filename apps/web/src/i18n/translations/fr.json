@@ -4885,6 +4885,7 @@
   "0cd7bc65f49511c7": "Plan enregistré dans l’espace de travail",
   "bc3810ca405aacce": ["Remplacer ", ["path"], " ?"],
   "7d180bdae23ce0f2": "L’espace de travail contient déjà un fichier avec un autre contenu à ce chemin. Ce contenu sera perdu.",
+  "4a6083f69fa4b338": "Ce serveur est trop ancien pour vérifier si un fichier existe à ce chemin. S’il y en a un, son contenu sera perdu.",
   "63dd1b5421a581ed": "Impossible d’enregistrer le plan",
   "a5f71ece2dcb7510": "Une erreur s’est produite lors de l’enregistrement.",
   "aa777039f667dfd0": "Plan",

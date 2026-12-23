@@ -4854,6 +4854,7 @@
   "0cd7bc65f49511c7": "Plan guardado en el espacio de trabajo",
   "bc3810ca405aacce": ["¿Reemplazar ", ["path"], "?"],
   "7d180bdae23ce0f2": "El espacio de trabajo ya tiene un archivo con otro contenido en esa ruta. Ese contenido se perderá.",
+  "4a6083f69fa4b338": "Este servidor es demasiado antiguo para comprobar si hay un archivo en esa ruta. Si lo hay, se perderá su contenido.",
   "63dd1b5421a581ed": "No se pudo guardar el plan",
   "a5f71ece2dcb7510": "Se produjo un error al guardar.",
   "aa777039f667dfd0": "Plan",

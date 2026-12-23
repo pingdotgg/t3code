@@ -2567,6 +2567,7 @@
   "0cd7bc65f49511c7": "Plano salvo no workspace",
   "bc3810ca405aacce": ["Substituir ", ["path"], "?"],
   "7d180bdae23ce0f2": "O workspace já tem um arquivo com outro conteúdo nesse caminho. Esse conteúdo será perdido.",
+  "4a6083f69fa4b338": "Este servidor é antigo demais para verificar se há um arquivo nesse caminho. Se houver, o conteúdo dele será perdido.",
   "9fe83290bcd5dfea": "Substituir",
   "63dd1b5421a581ed": "Não foi possível salvar o plano",
   "16f96e4020f1904a": "Plano proposto",

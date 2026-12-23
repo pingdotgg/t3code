@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { isProjectFileAlreadyThere } from "@t3tools/client-runtime/state/projects";
+import { projectFileReplaceWarning } from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -60,10 +60,11 @@ export function ProposedPlanCard(props: {
       Dialog.alert(gt`Plan saved to workspace`, result.value.relativePath);
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
-      if (isProjectFileAlreadyThere(error)) {
+      const replaceWarning = projectFileReplaceWarning(error);
+      if (replaceWarning !== null) {
         void Dialog.confirm({
           title: gt`Replace ${{ path: relativePath }}?`,
-          message: gt`The workspace already has a file with other contents at this path. They will be lost.`,
+          message: m(replaceWarning),
           confirmText: gt({ context: "verb, replaces a file" })`Replace`,
           destructive: true,
           onConfirm: () => void save(relativePath, true),

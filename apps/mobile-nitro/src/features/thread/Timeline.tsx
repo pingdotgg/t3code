@@ -8,7 +8,7 @@ import {
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
-import { isProjectFileAlreadyThere } from "@t3tools/client-runtime/state/projects";
+import { projectFileReplaceWarning } from "@t3tools/client-runtime/state/projects";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import {
   type SubagentThreadTarget,
@@ -1771,14 +1771,11 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
       alert(mNow(msg("Plan saved to workspace")), result.value.relativePath);
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
-      if (isProjectFileAlreadyThere(error)) {
+      const replaceWarning = projectFileReplaceWarning(error);
+      if (replaceWarning !== null) {
         const confirmed = await confirmAlert({
           title: mNow(msg`Replace ${{ path: relativePath }}?`),
-          message: mNow(
-            msg(
-              "The workspace already has a file with other contents at this path. They will be lost.",
-            ),
-          ),
+          message: mNow(replaceWarning),
           confirmTitle: mNow(msg({ context: "verb, replaces a file" })`Replace`),
           destructive: true,
         });

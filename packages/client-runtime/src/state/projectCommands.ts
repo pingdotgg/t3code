@@ -19,8 +19,9 @@ import { Atom, AtomRegistry } from "effect/reactivity";
 import {
   type EnvironmentRpcInput,
   type EnvironmentRpcSuccess,
+  currentSession,
   request,
-  requestGuarded,
+  requestInSession,
 } from "../rpc/client.ts";
 import type { EnvironmentProject } from "./models.ts";
 import {
@@ -98,9 +99,28 @@ export class ScratchProjectNotLoadedError extends Schema.TaggedError<ScratchProj
 
 const isProjectWriteFileError = Schema.is(ProjectWriteFileError);
 
-/** A `createOnly` write found another file at its path and left it alone. */
-export const isProjectFileAlreadyThere = (error: unknown): boolean =>
-  isProjectWriteFileError(error) && error.failure === "already_exists";
+class ProjectFileCreateUnsupportedError extends Schema.TaggedError<ProjectFileCreateUnsupportedError>()(
+  "ProjectFileCreateUnsupportedError",
+  { relativePath: Schema.String },
+) {
+  override get message(): string {
+    return `The server cannot create '${this.relativePath}' without replacing a file already there.`;
+  }
+}
+const isProjectFileCreateUnsupportedError = Schema.is(ProjectFileCreateUnsupportedError);
+
+/** What a person confirms before a refused `createOnly` write is sent again without it, as `msg()` text. */
+export function projectFileReplaceWarning(error: unknown): string | null {
+  if (isProjectWriteFileError(error) && error.failure === "already_exists")
+    return msg(
+      "The workspace already has a file with other contents at this path. They will be lost.",
+    );
+  if (isProjectFileCreateUnsupportedError(error))
+    return msg(
+      "This server is too old to check for a file at this path. If there is one, its contents will be lost.",
+    );
+  return null;
+}
 
 const FILE_CACHE_IDLE_TTL_MS = 5 * 60_000;
 
@@ -275,12 +295,21 @@ export function createProjectEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) =>
           JSON.stringify([environmentId, input.cwd, input.relativePath]),
       },
-      execute: (input) =>
-        requestGuarded(WS_METHODS.projectsWriteFile, input).pipe(
-          Effect.tap((result) =>
-            Effect.forEach(writtenFilePaths(input, result), fileMetadata.invalidate),
-          ),
-        ),
+      execute: Effect.fn("ProjectCommands.writeFile")(function* (
+        input: EnvironmentRpcInput<typeof WS_METHODS.projectsWriteFile>,
+      ) {
+        const session = yield* currentSession();
+        if (input.createOnly === true) {
+          const { environment } = yield* session.initialConfig;
+          if (environment.capabilities.projectFileCreateOnly !== true)
+            return yield* new ProjectFileCreateUnsupportedError({
+              relativePath: input.relativePath,
+            });
+        }
+        const result = yield* requestInSession(session, WS_METHODS.projectsWriteFile, input);
+        yield* Effect.forEach(writtenFilePaths(input, result), fileMetadata.invalidate);
+        return result;
+      }),
       onSuccess: ({ environmentId, input }, registry, result) =>
         Effect.sync(() => {
           // A diff can be rooted at a nested repository inside the editor's workspace.

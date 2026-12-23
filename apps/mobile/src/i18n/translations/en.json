@@ -2567,6 +2567,7 @@
   "0cd7bc65f49511c7": "Plan saved to workspace",
   "bc3810ca405aacce": ["Replace ", ["path"], "?"],
   "7d180bdae23ce0f2": "The workspace already has a file with other contents at this path. They will be lost.",
+  "4a6083f69fa4b338": "This server is too old to check for a file at this path. If there is one, its contents will be lost.",
   "9fe83290bcd5dfea": "Replace",
   "63dd1b5421a581ed": "Could not save plan",
   "16f96e4020f1904a": "Proposed plan",

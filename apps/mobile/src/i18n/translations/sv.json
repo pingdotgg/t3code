@@ -2567,6 +2567,7 @@
   "0cd7bc65f49511c7": "Planen sparades i arbetsytan",
   "bc3810ca405aacce": ["Ersätta ", ["path"], "?"],
   "7d180bdae23ce0f2": "Arbetsytan har redan en fil med annat innehåll på den sökvägen. Det innehållet går förlorat.",
+  "4a6083f69fa4b338": "Den här servern är för gammal för att kontrollera om det finns en fil på den sökvägen. Om det finns en går innehållet förlorat.",
   "9fe83290bcd5dfea": "Ersätt",
   "63dd1b5421a581ed": "Kunde inte spara planen",
   "16f96e4020f1904a": "Föreslagen plan",

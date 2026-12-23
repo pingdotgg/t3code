@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { isProjectFileAlreadyThere } from "@t3tools/client-runtime/state/projects";
+import { projectFileReplaceWarning } from "@t3tools/client-runtime/state/projects";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo, useState, useId, type ComponentProps } from "react";
@@ -177,12 +177,10 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
       }
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
-        if (isProjectFileAlreadyThere(error)) {
+        const replaceWarning = projectFileReplaceWarning(error);
+        if (replaceWarning !== null) {
           const confirmed = await requestConfirmDialog(
-            [
-              gt`Replace ${{ path: relativePath }}?`,
-              gt`The workspace already has a file with other contents at this path. They will be lost.`,
-            ].join("\n"),
+            [gt`Replace ${{ path: relativePath }}?`, messages(replaceWarning)].join("\n"),
             { variant: "destructive" },
             // Focus can move to another window while the save runs.
             ownerWindow,
