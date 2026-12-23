@@ -104,9 +104,28 @@ function defaultKeybinding(command: KeybindingRule["command"], key: string): Key
   return rule;
 }
 
+// A config that is past the stable bracket pair already met Ctrl+Tab, so a Tab rule it lacks was
+// deleted. Both directions count: deleting one of the two must not bring it back.
+function hasEditedThreadSwitching(saved: ReadonlyArray<KeybindingRule>): boolean {
+  const stable = [
+    defaultKeybinding("thread.next", "mod+shift+]"),
+    defaultKeybinding("thread.previous", "mod+shift+["),
+  ];
+  const tabKeys = new Set(["ctrl+tab", "ctrl+shift+tab"]);
+  return saved.some((entry) => {
+    const shortcut = parseKeybindingShortcut(entry.key);
+    if (tabKeys.has((shortcut && encodeShortcut(shortcut)) ?? entry.key)) return true;
+    return (
+      stable.some((rule) => rule.command === entry.command) &&
+      !stable.some((rule) => isSameKeybindingRule(entry, rule))
+    );
+  });
+}
+
 const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
   readonly id: string;
   readonly match: KeybindingRule;
+  readonly skipIf?: (saved: ReadonlyArray<KeybindingRule>) => boolean;
   readonly add?: KeybindingRule;
   readonly replaceWith?: KeybindingRule;
 }> = [
@@ -119,6 +138,20 @@ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
     id: "thread.previous:ctrl+shift+tab",
     match: { key: "ctrl+shift+tab", command: "thread.recent.previous", when: "isDesktop" },
     replaceWith: defaultKeybinding("thread.previous", "ctrl+shift+tab"),
+  },
+  // Stable releases before 0.1.17 saved only the bracket rules, so the two entries above match
+  // nothing there, and 0.1.17 recorded their IDs anyway. These need their own.
+  {
+    id: "thread.next:add-ctrl+tab",
+    match: defaultKeybinding("thread.next", "mod+shift+]"),
+    skipIf: hasEditedThreadSwitching,
+    add: defaultKeybinding("thread.next", "ctrl+tab"),
+  },
+  {
+    id: "thread.previous:add-ctrl+shift+tab",
+    match: defaultKeybinding("thread.previous", "mod+shift+["),
+    skipIf: hasEditedThreadSwitching,
+    add: defaultKeybinding("thread.previous", "ctrl+shift+tab"),
   },
   {
     id: "composer.sendBackground:mod+enter",
@@ -505,7 +538,9 @@ const make = Effect.gen(function* () {
     }),
   );
 
-  const syncDefaultKeybindingsOnStartup = upsertSemaphore.withPermits(1)(
+  // Returns the migration record instead of writing it when the config needed no rewrite, so a
+  // start does not wait on a synced write that every install would pay for one late shortcut.
+  const syncDefaultKeybindings = upsertSemaphore.withPermits(1)(
     Effect.gen(function* () {
       const appliedMigrationIds = yield* readAppliedMigrationIds;
       const pendingLateDefaults = LATE_DEFAULT_KEYBINDINGS.filter(
@@ -563,8 +598,10 @@ const make = Effect.gen(function* () {
         }
         missingDefaults.push(defaultRule);
       }
-      const matchedDefaults = pendingLateDefaults.filter(({ match }) =>
-        customConfig.some((entry) => isSameKeybindingRule(entry, match)),
+      const matchedDefaults = pendingLateDefaults.filter(
+        ({ match, skipIf }) =>
+          customConfig.some((entry) => isSameKeybindingRule(entry, match)) &&
+          !skipIf?.(customConfig),
       );
       for (const { add } of matchedDefaults) {
         if (
@@ -616,7 +653,8 @@ const make = Effect.gen(function* () {
       const replacements = matchedDefaults.filter(
         ({ add, replaceWith }) => replaceWith && (!add || defaultsToAppend.includes(add)),
       );
-      if (defaultsToAppend.length > 0 || replacements.length > 0) {
+      const rewritesConfig = defaultsToAppend.length > 0 || replacements.length > 0;
+      if (rewritesConfig) {
         // With no issues every entry decoded, so the written-back raw entries line up by index.
         const updatedConfig = customConfig.map(
           (entry, index) =>
@@ -628,14 +666,18 @@ const make = Effect.gen(function* () {
       const settledLateDefaults = pendingLateDefaults.filter(
         (late) => !late.add || !skippedDefaults.includes(late.add),
       );
-      if (settledLateDefaults.length > 0) {
-        yield* recordAppliedMigrations([
-          ...appliedMigrationIds,
-          ...settledLateDefaults.map((late) => late.id),
-        ]);
-      }
       yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);
+      if (settledLateDefaults.length === 0) return;
+      const record = recordAppliedMigrations([
+        ...appliedMigrationIds,
+        ...settledLateDefaults.map((late) => late.id),
+      ]);
+      if (!rewritesConfig) return record;
+      yield* record;
     }),
+  );
+  const syncDefaultKeybindingsOnStartup = syncDefaultKeybindings.pipe(
+    Effect.flatMap((record) => record ?? Effect.void),
   );
 
   const startWatcher = Effect.gen(function* () {
@@ -761,7 +803,10 @@ const make = Effect.gen(function* () {
 
     const startup = Effect.gen(function* () {
       yield* startWatcher;
-      yield* syncDefaultKeybindingsOnStartup;
+      const migrationRecord = yield* syncDefaultKeybindings;
+      if (migrationRecord) {
+        yield* migrationRecord.pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(watcherScope));
+      }
       yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);
       const initialState = yield* loadConfigStateFromCacheOrDisk;
       yield* Ref.set(lastEmittedStateRef, initialState);

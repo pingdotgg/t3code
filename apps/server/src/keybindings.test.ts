@@ -289,6 +289,47 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
     }).pipe(Effect.provide(layerKeybindings())),
   );
 
+  it.effect("adds Ctrl+Tab to stable configs that already recorded the first migrations", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      const stable: readonly KeybindingRule[] = [
+        { key: "mod+shift+[", command: "thread.previous" },
+        { key: "mod+shift+]", command: "thread.next" },
+      ];
+      const next: KeybindingRule = { key: "ctrl+tab", command: "thread.next", when: "isDesktop" };
+      const previous: KeybindingRule = {
+        key: "ctrl+shift+tab",
+        command: "thread.previous",
+        when: "isDesktop",
+      };
+      const keybindings = yield* Keybindings.Keybindings;
+      const tabRulesAfterSync = Effect.gen(function* () {
+        yield* keybindings.syncDefaultKeybindingsOnStartup;
+        const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
+        return persisted.filter((rule) => rule.key.endsWith("+tab"));
+      });
+      // What 0.1.17 left behind: the first Ctrl+Tab migrations recorded, nothing added.
+      const tabRulesAfterUpgrade = Effect.fnUntraced(function* (rules: readonly KeybindingRule[]) {
+        yield* writeKeybindingsConfig(keybindingsConfigPath, rules);
+        yield* fileSystem.writeFileString(
+          path.join(path.dirname(keybindingsConfigPath), "keybindings-migrations"),
+          "thread.next:ctrl+tab\nthread.previous:ctrl+shift+tab\n",
+        );
+        return yield* tabRulesAfterSync;
+      });
+      assert.deepEqual(yield* tabRulesAfterUpgrade(stable), [next, previous]);
+
+      // Deleting them afterwards sticks.
+      yield* writeKeybindingsConfig(keybindingsConfigPath, stable);
+      assert.deepEqual(yield* tabRulesAfterSync, []);
+
+      // One direction deleted on 0.1.17 is a choice, not a stable upgrade.
+      assert.deepEqual(yield* tabRulesAfterUpgrade([...stable, previous]), [previous]);
+    }).pipe(Effect.provide(layerKeybindings())),
+  );
+
   it.effect("moves configs saved with Cmd+Shift+3/4 usage shortcuts to the macOS ones", () =>
     Effect.gen(function* () {
       const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
