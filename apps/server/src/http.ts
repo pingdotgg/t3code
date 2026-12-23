@@ -17,6 +17,8 @@ import {
 } from "@t3tools/shared/mcpApp";
 import {
   FILE_PREVIEW_SCROLL_SCRIPT,
+  HTML_DOCUMENT_END_PARAM,
+  HTML_DOCUMENT_END_SCRIPT,
   HTML_RENDER_ESCAPE_SCRIPT,
   HTML_RENDER_FULLSCREEN_PARAM,
 } from "@t3tools/shared/htmlRender";
@@ -282,7 +284,8 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     readonly file?: OpenMediaFile;
     readonly renderIntent?: "mcp-app" | "file-preview";
     readonly mcpAppDocumentProof?: string;
-    readonly forwardHtmlEscape?: boolean;
+    /** Markup that goes after an inline HTML page. */
+    readonly appendedHtml?: string;
   },
   rangeHeader?: string,
   ifRangeHeader?: string,
@@ -341,7 +344,7 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     }
   }
   if (
-    asset.forwardHtmlEscape &&
+    asset.appendedHtml &&
     !asset.download &&
     headers["Content-Type"] === "text/html; charset=utf-8"
   ) {
@@ -352,7 +355,7 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     return HttpServerResponse.stream(
       fs
         .stream(asset.path)
-        .pipe(Stream.concat(Stream.make(new TextEncoder().encode(HTML_RENDER_ESCAPE_SCRIPT)))),
+        .pipe(Stream.concat(Stream.make(new TextEncoder().encode(asset.appendedHtml)))),
       { headers },
     );
   }
@@ -902,8 +905,12 @@ export const layerAssetRoute = HttpRouter.add(
         ),
       );
     }
+    const { searchParams } = url.value;
+    const appendedHtml =
+      (searchParams.has(HTML_RENDER_FULLSCREEN_PARAM) ? HTML_RENDER_ESCAPE_SCRIPT : "") +
+      (searchParams.has(HTML_DOCUMENT_END_PARAM) ? HTML_DOCUMENT_END_SCRIPT : "");
     return yield* assetFileResponse(
-      { ...asset, forwardHtmlEscape: url.value.searchParams.has(HTML_RENDER_FULLSCREEN_PARAM) },
+      { ...asset, appendedHtml },
       request.method === "GET" ? request.headers.range : undefined,
       request.headers["if-range"],
       request.method === "HEAD" ? "HEAD" : "GET",

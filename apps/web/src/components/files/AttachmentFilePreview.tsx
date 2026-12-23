@@ -1,4 +1,5 @@
-import { usePreparedConnection } from "~/state/session";
+import { htmlDocumentEndUrl } from "@t3tools/shared/htmlRender";
+import { readEnvironmentReportsHtmlDocumentEnd } from "~/state/entities";
 import { pageAttemptUrl } from "@t3tools/client-runtime/state/assets";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { useAtomValue } from "@effect/atom-react";
@@ -127,9 +128,15 @@ function cancelDetachedVideo(video: HTMLVideoElement | null) {
     });
 }
 
-// A frame also fires `load` for the error page of a cut download. The connection then goes at about
-// the same moment, so a load counts once the connection has outlived it by this long.
-const FRAME_LOAD_SETTLE_MS = 5_000;
+interface RemoteFile {
+  readonly url: string | null;
+  /** Reconnects that gave the same URL again, as an HTML attachment's can. */
+  readonly repeats: number;
+  /** The server can tell when an HTML page has arrived in full. */
+  readonly reportsEnd: boolean;
+}
+
+const NO_REMOTE_FILE: RemoteFile = { url: null, repeats: 0, reportsEnd: false };
 
 export function AttachmentFilePreview(props: {
   name: string;
@@ -233,11 +240,7 @@ export function AttachmentFilePreview(props: {
   const [saving, setSaving] = useState(false);
   const [attaching, setAttaching] = useState(false);
   const [localUrl, setLocalUrl] = useState<{ file: Blob; url: string } | null>(null);
-  /** `repeats` counts the reconnects that gave the same URL again, as an HTML attachment's can. */
-  const [remote, setRemote] = useState<{ readonly url: string | null; readonly repeats: number }>({
-    url: null,
-    repeats: 0,
-  });
+  const [remote, setRemote] = useState<RemoteFile>(NO_REMOTE_FILE);
   const [reconnects, setReconnects] = useState(0);
   const [renderedPreferred, setRendered] = useState(true);
   const rendered = renderedPreferred && props.sourceOnly !== true;
@@ -251,12 +254,15 @@ export function AttachmentFilePreview(props: {
   const openRequest = useRef<string | null>(null);
   /** The URL whose bytes a viewer that downloads for itself has read. */
   const loadedViewerUrl = useRef<string | null>(null);
-  /** Pending while a frame has loaded but its connection may yet turn out to be lost. */
-  const frameLoadTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const isConnected = usePreparedConnection(props.asset?.environmentId ?? null)._tag === "Some";
   /** A large text's download is tried once more by itself, as `downloadWithRetry` does for others. */
   const retriedDownload = useRef(false);
   const reauthorize = useEffectEvent(() => refresh());
+  const reportsDocumentEnd = useEffectEvent(
+    () =>
+      resource?._tag === "attachment" &&
+      props.asset !== undefined &&
+      readEnvironmentReportsHtmlDocumentEnd(props.asset.environmentId),
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- creates a URL for the local file and revokes it on cleanup
   useEffect(() => {
     const file = props.file;
@@ -305,7 +311,7 @@ export function AttachmentFilePreview(props: {
           throw new Error(readMessages()(msg("Reconnect to the environment and try again.")));
         authorizedAt.current = Date.now();
         if (target !== url) {
-          setRemote({ url: target, repeats: 0 });
+          setRemote({ ...NO_REMOTE_FILE, url: target });
           return;
         }
       }
@@ -352,13 +358,14 @@ export function AttachmentFilePreview(props: {
   useEffect(() => {
     if (props.file) return;
     // Losing or regaining the connection changes `refresh`, not the file: what is open stays, and
-    // reconnecting loads again only what has not finished.
+    // reconnecting loads again only what has not finished. An HTML file whose server cannot tell
+    // loads again only from a new URL.
     const isOpen = openRequest.current === request;
     if (isOpen && isLoaded()) return;
     let cancelled = false;
     if (!isOpen) {
       openRequest.current = null;
-      setRemote({ url: null, repeats: 0 });
+      setRemote(NO_REMOTE_FILE);
       setError(null);
     }
     void refresh()
@@ -371,9 +378,11 @@ export function AttachmentFilePreview(props: {
         authorizedAt.current = Date.now();
         openRequest.current = request;
         setError(null);
+        const reportsEnd = reportsDocumentEnd();
         setRemote((current) => ({
           url: next,
           repeats: current.url === next ? current.repeats + 1 : 0,
+          reportsEnd,
         }));
         if (isOpen) setReconnects((value) => value + 1);
       })
@@ -386,7 +395,6 @@ export function AttachmentFilePreview(props: {
       });
     return () => {
       cancelled = true;
-      clearTimeout(frameLoadTimer.current);
     };
   }, [props.file, refresh, request]);
   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
@@ -441,10 +449,6 @@ export function AttachmentFilePreview(props: {
 
   const handleViewerLoad = () => {
     loadedViewerUrl.current = url;
-  };
-  const handleFrameLoad = () => {
-    clearTimeout(frameLoadTimer.current);
-    if (isConnected) frameLoadTimer.current = setTimeout(handleViewerLoad, FRAME_LOAD_SETTLE_MS);
   };
 
   const body = failure ? (
@@ -535,7 +539,11 @@ export function AttachmentFilePreview(props: {
     </Suspense>
   ) : kind === "pdf" || (kind === "html" && rendered) ? (
     <BrowserDocumentFrame
-      src={kind === "html" ? pageAttemptUrl(url, remote.repeats) : url}
+      src={
+        kind === "html" && remote.reportsEnd && !props.file
+          ? pageAttemptUrl(htmlDocumentEndUrl(url), remote.repeats)
+          : url
+      }
       title={props.name}
       pdf={kind === "pdf"}
       isLocalFile={isLocalFile}
@@ -545,7 +553,6 @@ export function AttachmentFilePreview(props: {
       documentId={kind === "html" ? props.name : undefined}
       reconnects={reconnects}
       onComplete={handleViewerLoad}
-      onFrameLoad={handleFrameLoad}
       // Each mount signs or creates a new URL, so the URL cannot identify the file across visits.
       // A draft keeps its Blob key after upload, so finishing the upload does not reload the PDF.
       documentKey={

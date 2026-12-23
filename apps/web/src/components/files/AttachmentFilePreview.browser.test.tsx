@@ -1,6 +1,7 @@
 import DocumentPages, { sanitizeDocumentHtml } from "./DocumentPages";
 import { act, fakeTimers, render, stubGlobal, type Screen } from "../../../test/render";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { HTML_DOCUMENT_END_SCRIPT, isHtmlDocumentEnd } from "@t3tools/shared/htmlRender";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 import { isMacPlatform } from "~/lib/utils";
@@ -33,18 +34,11 @@ vi.mock(import("~/assets/assetUrls"), async (original) => ({
   },
   useAssetUrlState: assetUrlState,
 }));
-let isConnected = false;
-vi.mock(import("~/state/session"), async (original) => {
-  const actual = await original();
-  const { Option } = await import("effect");
-  return {
-    ...actual,
-    usePreparedConnection: (environmentId) =>
-      isConnected
-        ? Option.some({ httpBaseUrl: "http://localhost" } as never)
-        : actual.usePreparedConnection(environmentId),
-  };
-});
+let reportsDocumentEnd = false;
+vi.mock(import("~/state/entities"), async (original) => ({
+  ...(await original()),
+  readEnvironmentReportsHtmlDocumentEnd: () => reportsDocumentEnd,
+}));
 // Hands each document pdf.js opens to the PDF test, which awaits its load instead of a poll window.
 vi.mock(import("./pdfDocument"), async (original) => {
   const actual = await original();
@@ -919,41 +913,49 @@ it("keeps an open HTML page while disconnected and loads it again after reconnec
     refresh.mockResolvedValue(second!);
     await screen.rerender(preview());
     await vi.waitFor(() => expect(sources(screen)).toEqual([second]));
-    // The server signs the same URL for a while, so the reconnect itself has to start a new load.
-    refreshers = new WeakMap();
-    await screen.rerender(preview());
-    await vi.waitFor(() => expect(sources(screen)).toEqual([`${second}?attempt=1`]));
   } finally {
     URL.revokeObjectURL(first!);
     URL.revokeObjectURL(second!);
   }
 });
 
-it("keeps a finished HTML page through a reconnect", async () => {
+it("loads an HTML page again at the same URL after a reconnect only until all of it has arrived", async () => {
   using reset = new DisposableStack();
-  reset.defer(() => (isConnected = false));
-  isConnected = true;
-  const url = URL.createObjectURL(new Blob(["done"], { type: "text/html" }));
-  reset.defer(() => URL.revokeObjectURL(url));
-  refresh.mockReset().mockResolvedValue(url);
-  using _timers = fakeTimers();
+  reset.defer(() => (reportsDocumentEnd = false));
+  reportsDocumentEnd = true;
+  const cut = "data:text/html,cut";
+  const whole = `data:text/html,${encodeURIComponent(`whole${HTML_DOCUMENT_END_SCRIPT}`)}`;
+  const arrived = vi.fn();
+  const onMessage = (event: MessageEvent) => isHtmlDocumentEnd(event.data) && arrived();
+  window.addEventListener("message", onMessage);
+  reset.defer(() => window.removeEventListener("message", onMessage));
+  refresh.mockReset().mockResolvedValue(cut);
   const preview = () => (
     <AttachmentFilePreview
       name="report.html"
       mimeType="text/html"
-      sizeBytes={4}
+      sizeBytes={5}
       asset={{ environmentId: EnvironmentId.make("test"), attachmentId: "page" }}
     />
   );
   await using screen = await render(preview());
-  const frame = await vi.waitUntil(() => screen.container.querySelector("iframe"));
-  await vi.waitUntil(() => vi.getTimerCount() > 0);
-  await act(async () => vi.advanceTimersByTime(5_000));
-  refreshers = new WeakMap();
-  await screen.rerender(preview());
-  expect(refresh).toHaveBeenCalledTimes(1);
-  expect(screen.container.querySelector("iframe")).toBe(frame);
-  expect(frame.src).toBe(url);
+  const reconnect = () => {
+    refreshers = new WeakMap();
+    return screen.rerender(preview());
+  };
+  const sources = () =>
+    [...screen.container.querySelectorAll("iframe")].map((frame) => frame.getAttribute("src"));
+  await vi.waitFor(() => expect(sources()).toEqual([`${cut}?t3-document-end=1`]));
+  await reconnect();
+  await vi.waitFor(() => expect(sources()).toEqual([`${cut}?t3-document-end=1&attempt=1`]));
+
+  refresh.mockResolvedValue(whole);
+  await reconnect();
+  await vi.waitFor(() => expect(arrived).toHaveBeenCalled());
+  await vi.waitFor(() => expect(sources()).toEqual([`${whole}?t3-document-end=1`]));
+  refresh.mockClear();
+  await reconnect();
+  expect(refresh).not.toHaveBeenCalled();
 });
 
 it("stays in HTML source mode when the file cannot be decoded", async () => {

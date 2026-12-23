@@ -4,9 +4,11 @@ import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@t3tools/con
 import {
   HTML_RENDER_COLUMN_WIDTH,
   HTML_RENDER_FULLSCREEN_PARAM,
+  htmlDocumentEndUrl,
   htmlRenderFileName,
   htmlRenderFitHeight,
   type HtmlRenderReference,
+  reportsHtmlDocumentEnd,
 } from "@t3tools/shared/htmlRender";
 import { T, useGT, Var } from "gt-react";
 import { Maximize2Icon } from "lucide-react";
@@ -16,6 +18,7 @@ import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
 import { useOpenAssetUrlState } from "~/assets/openAssetUrl";
 import { environmentCatalog } from "~/connection/catalog";
+import { readEnvironmentReportsHtmlDocumentEnd } from "~/state/entities";
 
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { Button } from "../ui/button";
@@ -26,6 +29,14 @@ import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const MIN_URL_LIFE_MS = 5 * 60_000;
+
+/** A page's URL that tells when all of it has arrived, where the server can. */
+const pageUrl = (environmentId: EnvironmentId, url: string) =>
+  readEnvironmentReportsHtmlDocumentEnd(environmentId) ? htmlDocumentEndUrl(url) : url;
+
+/** A new try, only of a page that can tell it is unfinished. */
+const retryUrl = (url: string, attempt: number) =>
+  reportsHtmlDocumentEnd(url) ? pageAttemptUrl(url, attempt) : url;
 
 function fullscreenSrc(url: string) {
   const src = new URL(url, window.location.href);
@@ -45,7 +56,10 @@ function ExpandedHtmlRender(
   const [page, setPage] = useState({ src: props.src, reconnects });
   const [completeSrc, setCompleteSrc] = useState<string | null>(null);
   if (page.reconnects !== reconnects && page.src !== completeSrc && assetUrl._tag === "Success") {
-    setPage({ src: pageAttemptUrl(fullscreenSrc(assetUrl.url), reconnects), reconnects });
+    setPage({
+      src: retryUrl(fullscreenSrc(pageUrl(environmentId, assetUrl.url)), reconnects),
+      reconnects,
+    });
   }
   return (
     <HtmlRenderDialog {...dialog} src={page.src} onComplete={() => setCompleteSrc(page.src)} />
@@ -99,11 +113,11 @@ export function HtmlRenderFrame(props: {
   const [loaded, setLoaded] = useState<{ src: string; expiresAt: number } | null>(null);
   const assetUrl = useLongLivedAssetUrl(loaded === null ? props.environmentId : null, resource);
   if (loaded === null && assetUrl._tag === "Success") {
-    setLoaded({ src: assetUrl.url, expiresAt: assetUrl.expiresAt });
+    setLoaded({ src: pageUrl(props.environmentId, assetUrl.url), expiresAt: assetUrl.expiresAt });
   }
   const [attempt, setAttempt] = useState(0);
   const [isComplete, setIsComplete] = useState(false);
-  const src = loaded === null ? null : pageAttemptUrl(loaded.src, attempt);
+  const src = loaded === null ? null : retryUrl(loaded.src, attempt);
   const failed = loaded === null && assetUrl._tag === "Failure";
   const refresh = useAssetUrlRefresh(props.environmentId, resource);
   const [expandedSrc, setExpandedSrc] = useState<string | null>(null);
@@ -122,7 +136,7 @@ export function HtmlRenderFrame(props: {
     <div ref={observeBox} className="group/html-render relative" style={{ height }}>
       {src !== null ? (
         <>
-          {isComplete ? null : (
+          {isComplete || !reportsHtmlDocumentEnd(src) ? null : (
             <NewSessionListener
               environmentId={props.environmentId}
               onSession={() => {
@@ -160,7 +174,10 @@ export function HtmlRenderFrame(props: {
                     const url =
                       loaded !== null && loaded.expiresAt - Date.now() > MIN_URL_LIFE_MS
                         ? src
-                        : await refresh().catch(() => null);
+                        : await refresh().then(
+                            (next) => next && pageUrl(props.environmentId, next),
+                            () => null,
+                          );
                     if (url !== null) {
                       setExpandedSrc(fullscreenSrc(url));
                     } else
