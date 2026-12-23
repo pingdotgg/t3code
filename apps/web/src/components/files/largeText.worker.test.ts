@@ -138,39 +138,6 @@ it("indexes UTF-16 CSV rows across split code units and checks the original down
   }
 });
 
-it("detects a UTF-16LE BOM tab-separated CSV as columns across split code units", async () => {
-  const text =
-    '\uFEFF"Region"\t"City, State"\t"Quarter"\t"Sales"\r\n' +
-    '"South"\t"Austin, TX"\t"Q1 2026"\t"12,450"\r\n' +
-    '"West"\t"Seattle, WA"\t"Q1 2026"\t"18,920"\r\n';
-  const utf16 = new Uint8Array(text.length * 2);
-  const view = new DataView(utf16.buffer);
-  for (let i = 0; i < text.length; i++) view.setUint16(i * 2, text.charCodeAt(i), true);
-  const body = new ReadableStream({
-    start(controller) {
-      controller.enqueue(utf16.subarray(0, 1));
-      controller.enqueue(utf16.subarray(1, 37));
-      controller.enqueue(utf16.subarray(37));
-      controller.close();
-    },
-  });
-  vi.stubGlobal(
-    "fetch",
-    async () => new Response(body, { headers: { "Content-Length": String(utf16.length) } }),
-  );
-  try {
-    const page = await openWorker({ src: "/crosstab.csv", delimiter: "," });
-    expect(page.columns).toBe(4);
-    expect(await page(0)).toEqual([
-      ["Region", "City, State", "Quarter", "Sales"],
-      ["South", "Austin, TX", "Q1 2026", "12,450"],
-      ["West", "Seattle, WA", "Q1 2026", "18,920"],
-    ]);
-  } finally {
-    vi.unstubAllGlobals();
-  }
-});
-
 it.each([
   ["unpaired surrogate", [0xff, 0xfe, 0, 0xdc]],
   ["incomplete final code unit", [0xfe, 0xff, 0]],

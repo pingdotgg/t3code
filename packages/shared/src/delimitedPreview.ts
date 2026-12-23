@@ -174,11 +174,12 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
     }
     // Quoted evidence counts only for tabs here, so a ragged comma file holding semicolons stays comma.
     if (dataRecords > 1) return quotedViable() === "\t" ? "\t" : bestViable();
+    // Tab-separated cells often hold commas or semicolons, so those don't rule out a ragged tab file.
+    if (recordTabs > 0 && tabsLead(headerCommas, headerSemicolons, headerTabs)) return "\t";
     // Comma-free records that both hold semicolons are a ragged semicolon file, not one column.
-    if (headerCommas === 0 && recordCommas === 0 && headerSemicolons > 0 && recordSemicolons > 0)
-      return ";";
-    // Tab-separated cells often hold commas, so commas here don't rule out a ragged tab file.
-    return tabsLead(headerCommas, headerSemicolons, headerTabs) && recordTabs > 0 ? "\t" : ",";
+    return headerCommas === 0 && recordCommas === 0 && headerSemicolons > 0 && recordSemicolons > 0
+      ? ";"
+      : ",";
   }
 
   function quotedViable(): CsvDelimiter | undefined {
