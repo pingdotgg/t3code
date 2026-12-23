@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as EffectAcpErrors from "effect-acp/errors";
 
-import { extractFxSubagentUpdate, fxSubagentOutcome } from "./adapter.ts";
+import { extractFxSubagentUpdate, fxPromptFailure, fxSubagentOutcome } from "./adapter.ts";
 
 describe("fx subagent replies", () => {
   it.each([0])("recovers incomplete Unicode escapes after %i literal backslashes", (slashes) => {
@@ -68,5 +69,64 @@ describe("fx subagent messages", () => {
     expect(
       extractFxSubagentUpdate(messageCall(report("failed", "Subagent failed: HTTP 400"))),
     ).toMatchObject({ status: "failed", result: "Subagent failed: HTTP 400" });
+  });
+});
+
+describe("fxPromptFailure", () => {
+  it("preserves allowlisted compaction, credential, and -32602 rejection messages while delegating unknown errors", () => {
+    const noContext = fxPromptFailure(
+      new EffectAcpErrors.AcpRequestError({
+        code: -32600,
+        errorMessage: "No context to compact.",
+        method: "session/prompt",
+      }),
+    );
+    expect(noContext?.class).toBe("validation_error");
+    expect(noContext?.message).toBe("No context to compact.");
+
+    const codexLogin = fxPromptFailure(
+      new EffectAcpErrors.AcpRequestError({
+        code: -32600,
+        errorMessage: "fx needs a Codex subscription login for this model. Run fx login codex.",
+        method: "session/prompt",
+      }),
+    );
+    expect(codexLogin?.class).toBe("permission_error");
+    expect(codexLogin?.message).toBe(
+      "fx needs a Codex subscription login for this model. Run fx login codex.",
+    );
+
+    const googleLogin = fxPromptFailure(
+      new EffectAcpErrors.AcpRequestError({
+        code: -32600,
+        errorMessage:
+          "fx needs a Google login or Gemini API key for this model. Run fx login google, fx login google --api-key, or set GEMINI_API_KEY.",
+        method: "session/prompt",
+      }),
+    );
+    expect(googleLogin?.class).toBe("permission_error");
+    expect(googleLogin?.message).toBe(
+      "fx needs a Google login or Gemini API key for this model. Run fx login google, fx login google --api-key, or set GEMINI_API_KEY.",
+    );
+
+    const invalidParams = fxPromptFailure(
+      new EffectAcpErrors.AcpRequestError({
+        code: -32602,
+        errorMessage: "Image attachments are not supported by this model.",
+        method: "session/prompt",
+      }),
+    );
+    expect(invalidParams?.class).toBe("provider_error");
+    expect(invalidParams?.code).toBe("-32602");
+    expect(invalidParams?.message).toBe("Image attachments are not supported by this model.");
+
+    const unknown = fxPromptFailure(
+      new EffectAcpErrors.AcpRequestError({
+        code: -32603,
+        errorMessage: "Internal stack detail",
+        method: "session/prompt",
+      }),
+    );
+    expect(unknown).toBeUndefined();
   });
 });

@@ -188,6 +188,61 @@ export function extractFxSubagentUpdate(
   };
 }
 
+const FX_UNCERTAIN_COMPACTION_MESSAGE =
+  "Compaction could not confirm saved context. Reopen the session before retrying.";
+
+/** Safe, fixed compaction and credential messages returned by `fx acp`. */
+const FX_COMPACTION_FAILURE_MESSAGES = new Set([
+  "No context to compact.",
+  "Compaction blocked by hook.",
+  "Compaction cannot steer a running turn",
+  FX_UNCERTAIN_COMPACTION_MESSAGE,
+  "Context is too large to compact. Choose a model with a larger context window.",
+  "Compaction was not started. Check authentication.",
+  "Compaction failed.",
+]);
+
+const FX_AUTH_FAILURE_MESSAGES = new Set([
+  "fx needs access to Vercel AI Gateway. Run fx login to sign in, fx login vercel --api-key to use an API key, or set AI_GATEWAY_API_KEY.",
+  "fx needs a Codex subscription login for this model. Run fx login codex.",
+  "fx needs a Grok subscription login for this model. Run fx login grok.",
+  "fx needs a Google login or Gemini API key for this model. Run fx login google, fx login google --api-key, or set GEMINI_API_KEY.",
+  "Sign in with Google again: run fx login google.",
+  "Your saved Google sign-in is damaged. Run fx login google to sign in again.",
+]);
+
+function isFxUncertainCompactionError(cause: unknown): boolean {
+  return isAcpRequestError(cause) && cause.errorMessage === FX_UNCERTAIN_COMPACTION_MESSAGE;
+}
+
+export function fxPromptFailure(cause: unknown) {
+  if (!isAcpRequestError(cause)) return undefined;
+  if (FX_AUTH_FAILURE_MESSAGES.has(cause.errorMessage)) {
+    return makeProviderFailure({
+      cause,
+      message: cause.errorMessage,
+      code: String(cause.code),
+      class: "permission_error",
+    });
+  }
+  if (FX_COMPACTION_FAILURE_MESSAGES.has(cause.errorMessage)) {
+    return makeProviderFailure({
+      cause,
+      message: cause.errorMessage,
+      code: String(cause.code),
+      class: cause.code === -32600 ? "validation_error" : "provider_error",
+    });
+  }
+  if (cause.code === -32602) {
+    return makeProviderFailure({
+      class: "provider_error",
+      message: cause.errorMessage,
+      code: String(cause.code),
+    });
+  }
+  return undefined;
+}
+
 export interface FxAdapterOptions {
   readonly instanceId: Parameters<typeof makeAcpAdapter>[0]["instanceId"];
   readonly settings: FxSettings;
@@ -241,14 +296,9 @@ function makeFxAcpAdapterFlavor(options: FxAdapterOptions): AcpAdapterFlavor {
     lockSessionModeToPolicy: true,
     sessionModeForPolicy: fxSessionModeForPolicy,
     permissionDisposition: fxPermissionDisposition,
-    promptFailure: (cause) =>
-      isAcpRequestError(cause) && cause.code === -32602
-        ? makeProviderFailure({
-            class: "provider_error",
-            message: cause.errorMessage,
-            code: String(cause.code),
-          })
-        : undefined,
+    compactViaAdvertisedCommand: true,
+    promptFailure: fxPromptFailure,
+    restartRuntimeAfterPromptError: isFxUncertainCompactionError,
     extractSubagentUpdate: extractFxSubagentUpdate,
     // fx ends a prompt only once its subagents are quiet, so a child still shown running then
     // sends no report, e.g. under a `never` rule the clipped answer cut off.
