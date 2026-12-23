@@ -1936,6 +1936,7 @@ export const layer: Layer.Layer<
       // An undelivered send stays in the retry handoff until a prompt reaches the provider.
       const earlierRuns = projection.runs.filter((source) => source.ordinal < followUp.ordinal);
       let firstSend = followUp;
+      const unsentRuns: Array<typeof run> = [];
       let previous = earlierRuns.pop();
       while (
         previous !== undefined &&
@@ -1946,6 +1947,7 @@ export const layer: Layer.Layer<
         !deliveredRunIds().has(previous.id)
       ) {
         firstSend = previous;
+        unsentRuns.push(previous);
         previous = earlierRuns.pop();
       }
       const eligibleReply = (reply: typeof message) =>
@@ -1989,10 +1991,14 @@ export const layer: Layer.Layer<
           turnItemRunIds: [previous.id],
           turnItemTypes: ["user_message", "assistant_message", "user_input_request"],
         });
-        const original =
-          firstSend === followUp
-            ? providerMessage
-            : yield* projectionStore.getRunMessage(threadId, firstSend.id);
+        // The retry handoff carries every unsent message, so each may be the reply to this report.
+        const replies = [
+          providerMessage,
+          ...(yield* Effect.forEach(unsentRuns, (unsent) =>
+            projectionStore.getRunMessage(threadId, unsent.id),
+          )),
+        ];
+        const original = replies.at(-1);
         if (
           original &&
           eligibleReply(original) &&
@@ -2004,13 +2010,16 @@ export const layer: Layer.Layer<
               item.providerThreadId === previous.providerThreadId,
           );
           // Beside this report, a "yes" to a question another run asked could pass for approving it.
-          const repliesToReport = [original, providerMessage].some(
-            ({ id }) =>
-              !id.startsWith("async-answer:") ||
-              turnItems.some(
-                (item) =>
-                  item.type === "user_input_request" && id === `async-answer:${item.requestId}`,
-              ),
+          const repliesToReport = replies.some(
+            (reply) =>
+              reply !== undefined &&
+              eligibleReply(reply) &&
+              (!reply.id.startsWith("async-answer:") ||
+                turnItems.some(
+                  (item) =>
+                    item.type === "user_input_request" &&
+                    reply.id === `async-answer:${item.requestId}`,
+                )),
           );
           if (
             repliesToReport &&
