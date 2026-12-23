@@ -28,6 +28,7 @@ const STOP_HIT = 44;
 export const TREE_TEXT_INSET = PAD_X + MARK + MARK_GAP;
 
 export interface TreeRowStop {
+  readonly accessibilityTitle: string;
   readonly disabled: boolean;
   readonly onPress: () => void;
 }
@@ -153,6 +154,7 @@ export function TreeRow(props: TreeRowProps) {
               onPress={() => {
                 if (!stop.disabled) stop.onPress();
               }}
+              accessibilityTitle={stop.accessibilityTitle}
               layout={STOP_HIT_LAYOUT}
             >
               <View
@@ -170,7 +172,11 @@ export function TreeRow(props: TreeRowProps) {
               </View>
             </Pressable>
             {onPress === undefined ? null : (
-              <Pressable onPress={onPress} layout={DISCLOSURE_HIT_LAYOUT}>
+              <Pressable
+                onPress={onPress}
+                accessibilityTitle={props.title}
+                layout={DISCLOSURE_HIT_LAYOUT}
+              >
                 {disclosure}
               </Pressable>
             )}
