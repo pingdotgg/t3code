@@ -231,6 +231,8 @@ const withHarness = <A, E>(
     readonly noReconnect?: boolean;
     /** Another thread still works on the shared provider session. */
     readonly othersWorking?: boolean;
+    /** The thread's own next turn is starting and has not marked the session busy yet. */
+    readonly turnStarting?: boolean;
   },
   body: (input: {
     readonly service: McpSignIn.McpSignIn["Service"];
@@ -349,7 +351,12 @@ const withHarness = <A, E>(
   return Effect.gen(function* () {
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const gateway = yield* McpGateway.McpGateway;
-    yield* seedThread({ id: threadId, providerThreadId, providerSessionId });
+    yield* seedThread({
+      id: threadId,
+      providerThreadId,
+      providerSessionId,
+      runningRun: options.turnStarting === true,
+    });
     yield* providerSessions.open({
       threadId,
       providerSessionId,
@@ -502,15 +509,17 @@ it.effect("checks the server against current settings, and spares a session alre
   }),
 );
 
-it.effect("keeps a provider session another thread still works on", () =>
-  withHarness({ enabled: true, othersWorking: true }, ({ service, calls }) =>
-    Effect.gen(function* () {
-      yield* service.start(input);
-      yield* service.complete({ ...input, callbackUrl });
-      assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
-      assert.strictEqual(calls.released(), 0);
-    }),
-  ),
+it.effect.each([{ othersWorking: true }, { turnStarting: true }])(
+  "keeps a provider session a turn still needs (%o)",
+  (options) =>
+    withHarness({ enabled: true, ...options }, ({ service, calls }) =>
+      Effect.gen(function* () {
+        yield* service.start(input);
+        yield* service.complete({ ...input, callbackUrl });
+        assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
+        assert.strictEqual(calls.released(), 0);
+      }),
+    ),
 );
 
 /** Settings → Tools: the environment's servers, with an OAuth double that remembers sign-ins. */
