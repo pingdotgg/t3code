@@ -409,8 +409,14 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       ownerKey: owner,
       attachRecording: rawAudio
         ? async (uri, { signal }) => {
-            // The draft switched to a model without audio input while recording.
-            if (live() && latestRef.current.input.acceptsAudio !== true) return "transcribe";
+            // The draft switched to a model without audio input while recording. Without a
+            // transcription destination the clip is attached as before, so it is not lost.
+            if (
+              live() &&
+              latestRef.current.input.acceptsAudio !== true &&
+              latestRef.current.session?.key.grantId
+            )
+              return "transcribe";
             const response = await fetch(uri, { signal });
             const samples = new Float32Array(await response.arrayBuffer());
             signal.throwIfAborted();
@@ -639,18 +645,23 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       latestRef.current.destinationSession === destinationSession &&
       latestRef.current.input.ownerKey === owner &&
       !latestRef.current.input.disabled;
+    // Stops a recording that is starting; a kept recording waiting for its retry survives setup.
+    const stopStarting = () => {
+      const { phase } = destinationSession.state;
+      if (phase === "preparing" || phase === "recording") destinationSession.cancel();
+    };
     const handleStatus = async (latestStatus: EnvironmentSpeechStatus) => {
       if (!stillCurrent()) return;
       setStatus({ prepared, value: latestStatus });
       if (!latestStatus.supported) {
-        destinationSession.cancel();
+        stopStarting();
         toastManager.add({
           type: "error",
           title: m(msg("Voice input is not available")),
           description: latestStatus.reason,
         });
       } else if (latestStatus.state === "missing-model") {
-        destinationSession.cancel();
+        stopStarting();
         await loadSetupCatalog(prepared, latestStatus.modelId, latestStatus.benchmarkTier, request);
       }
     };

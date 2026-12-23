@@ -819,7 +819,7 @@ it("transcribes a raw recording when the model stops accepting audio before it e
   }
 });
 
-it("keeps a raw recording for its draft when nothing can transcribe it after a model switch", async () => {
+it("attaches a raw recording after a model switch when no destination can transcribe it", async () => {
   setup();
   const key = "t3code:voice-raw-audio:v1";
   localStorage.setItem(key, "true");
@@ -830,13 +830,7 @@ it("keeps a raw recording for its draft when nothing can transcribe it after a m
     await screen.rerender(<Probe />);
     using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array(160).buffer));
     await act(() => mocks.voice.stop());
-    await vi.waitFor(() => expect(mocks.voice.state.errorCode).toBe("unavailable"));
-    expect(mocks.committed).not.toHaveBeenCalled();
-    // Back on a model that takes audio, the next press attaches the same clip.
-    await screen.rerender(<Probe acceptsAudio />);
-    await act(() => mocks.voice.start());
     await vi.waitFor(() => expect(mocks.committed).toHaveBeenCalledOnce());
-    expect(mocks.microphoneRequests).toEqual(["apple-speech"]);
     expect(mocks.voice.state.phase).toBe("idle");
   } finally {
     localStorage.removeItem(key);
@@ -866,6 +860,37 @@ it("keeps a raw recording for its draft when its fallback transcription cannot b
     await vi.waitFor(() => expect(mocks.committed).toHaveBeenCalledOnce());
     expect(mocks.microphoneRequests).toEqual(["env-a"]);
     expect(mocks.voice.state.phase).toBe("idle");
+  } finally {
+    localStorage.removeItem(key);
+  }
+});
+
+it("keeps a fallen-back raw recording while its missing model is set up, then transcribes it", async () => {
+  setup({ destination: "env-a" });
+  mocks.transcripts = [
+    new VoiceTranscriptionError({ code: "preparation-failed", message: "Model missing" }),
+  ];
+  const key = "t3code:voice-raw-audio:v1";
+  localStorage.setItem(key, "true");
+  try {
+    await using screen = await render(<Probe acceptsAudio />);
+    await act(() => mocks.voice.start());
+    // The destination's model is missing; the text-only draft's status probe sees it.
+    mocks.modelState = "missing-model";
+    await screen.rerender(<Probe />);
+    using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array(160).buffer));
+    await act(() => mocks.voice.stop());
+    await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("error"));
+    // The mic press opens setup without dropping the clip.
+    await act(() => mocks.voice.start());
+    await vi.waitFor(() => expect(mocks.voice.setup.open).toBe(true));
+    expect(mocks.voice.state.phase).toBe("error");
+    mocks.modelState = "ready";
+    await act(() => mocks.voice.start());
+    await vi.waitFor(() =>
+      expect(mocks.committed).toHaveBeenCalledExactlyOnceWith("dictated", expect.anything()),
+    );
+    expect(mocks.microphoneRequests).toEqual(["env-a"]);
   } finally {
     localStorage.removeItem(key);
   }
