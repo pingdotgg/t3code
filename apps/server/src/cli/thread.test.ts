@@ -585,8 +585,8 @@ it.effect(
       const projects = [
         { id: ProjectId.make("current-project"), title: "Current", workspaceRoot: cwd },
         { id: ProjectId.make("home-project"), title: "Home", workspaceRoot: home },
-        { id: ProjectId.make("intended-project"), title: "Intended", workspaceRoot },
         { id: ProjectId.make("alias-project"), title: "Alias", workspaceRoot: aliasRoot },
+        { id: ProjectId.make("intended-project"), title: "Intended", workspaceRoot },
         { id: ProjectId.make("nested-project"), title: "Nested", workspaceRoot: nestedRoot },
         {
           id: ProjectId.make("absent-project"),
@@ -638,6 +638,7 @@ it.effect(
         [path.join(aliasRoot, "absent"), "absent-project"],
         [path.join(workspaceRoot, "absent", "plan.ts"), "physical-absent-project"],
         [path.join(cwd, "outside", "absent", "new.ts"), "outside-absent-project"],
+        [path.join(cwd, "models"), "intended-project"],
         [path.join(cwd, "models", "new.ts"), "intended-project"],
         [".", "current-project"],
         ["~/My Project", "intended-project"],
@@ -1139,6 +1140,16 @@ it.live("resolves a path inside a git worktree of the project's repository to th
     assert.strictEqual(aliased._tag, "ThreadUsageError");
     assert.include(aliased.message, "sample (project-sample)");
     assert.include(aliased.message, "sample-alias (project-alias)");
+
+    const otherRoot = path.join(root, "other-alias");
+    yield* Effect.promise(() => NodeFSP.symlink(repo, otherRoot, "junction"));
+    const other = project("project-other", otherRoot);
+    for (const file of ["pkg/index.ts", "pkg/new.ts"]) {
+      const error = yield* Effect.flip(resolveFrom([alias, other], repo, file));
+      assert.strictEqual(error._tag, "ThreadUsageError");
+      assert.include(error.message, "sample-alias (project-alias)");
+      assert.include(error.message, "other-alias (project-other)");
+    }
 
     // A moved checkout stays listed as prunable, even once its old path exists again.
     yield* fileSystem.rename(feature, path.join(root, "moved-feature"));

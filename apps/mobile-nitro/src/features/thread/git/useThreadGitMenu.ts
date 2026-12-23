@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { compactBranchLabel, resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
+import type { ThreadOutline } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
@@ -127,7 +127,7 @@ export function quickActionIcon(kind: string, action: string | undefined): strin
  */
 export function useThreadGitMenu(input: {
   readonly threadRef: ScopedThreadRef;
-  readonly projection: ThreadStructure | null;
+  readonly projection: ThreadOutline | null;
   readonly navigation: StackNavigationProp<DetailRoutes>;
   readonly onOpenReview?: () => void;
   readonly onOpenGitOverview?: () => void;
