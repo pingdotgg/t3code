@@ -11186,12 +11186,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         Effect.timeoutOption("5 minutes"),
         // Moved aside first, as a thread could still take a folder that is being emptied.
         Effect.ensuring(
-          runGit("GitVcsDriver.createWorktree.drop", cwd, [
-            "worktree",
-            "move",
-            folder,
-            unused,
-          ]).pipe(
+          Effect.sync(() => earlyWorktrees.get(cwd) === early && earlyWorktrees.delete(cwd)).pipe(
+            Effect.andThen(
+              runGit("GitVcsDriver.createWorktree.drop", cwd, ["worktree", "move", folder, unused]),
+            ),
             Effect.as(unused),
             Effect.orElseSucceed(() => folder),
             Effect.flatMap((path) => removeWorktree({ cwd, path, force: true })),
