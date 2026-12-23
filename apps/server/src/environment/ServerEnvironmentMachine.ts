@@ -1,4 +1,4 @@
-import { EnvironmentMachineKind } from "@t3tools/contracts";
+import { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -74,14 +74,18 @@ function machineKindFromAppleProductName(name: string): EnvironmentMachineKind |
   return null;
 }
 
+function namesVirtualMachine(sysVendor: string | null, productName: string | null): boolean {
+  const vendorAndProduct = `${sysVendor ?? ""} ${productName ?? ""}`.toLowerCase();
+  return VIRTUALIZATION_MARKERS.some((marker) => vendorAndProduct.includes(marker));
+}
+
 function machineKindFromDmi(input: {
   readonly chassisType: string | null;
   readonly sysVendor: string | null;
   readonly productName: string | null;
 }): EnvironmentMachineKind | null {
   const productName = input.productName ?? "";
-  const vendorAndProduct = `${input.sysVendor ?? ""} ${productName}`.toLowerCase();
-  if (VIRTUALIZATION_MARKERS.some((marker) => vendorAndProduct.includes(marker))) {
+  if (namesVirtualMachine(input.sysVendor, input.productName)) {
     return "cloud";
   }
   const appleKind = machineKindFromAppleProductName(productName);
@@ -142,6 +146,27 @@ const detectLinuxMachineKind = Effect.fn("detectLinuxMachineKind")(function* () 
     return "linux";
   }
   return machineKindFromDmi({ chassisType, sysVendor, productName });
+});
+
+/**
+ * Whether this is a Linux virtual machine. Unlike the machine kind, no setting overrides it, because
+ * it decides what the server exposes. The CPU flag catches x86 hosts whose DMI names no known vendor.
+ */
+export const isLinuxVirtualMachine = Effect.fn("isLinuxVirtualMachine")(function* () {
+  const [kernelRelease, sysVendor, productName, cpuInfo] = yield* Effect.all([
+    readOptionalFile(KERNEL_RELEASE_PATH),
+    readOptionalFile(`${DMI_ROOT}/sys_vendor`),
+    readOptionalFile(`${DMI_ROOT}/product_name`),
+    readOptionalFile("/proc/cpuinfo"),
+  ]);
+  // WSL runs on the user's own Windows machine.
+  if (kernelRelease?.toLowerCase().includes("microsoft")) return false;
+  // Every Linux host can read its CPU info, so a failed read must not open the LAN.
+  return (
+    cpuInfo === null ||
+    namesVirtualMachine(sysVendor, productName) ||
+    /^flags\s*:.*\bhypervisor\b/m.test(cpuInfo)
+  );
 });
 
 // Overrides detection, e.g. for staged demos on a VM that should read as a laptop.

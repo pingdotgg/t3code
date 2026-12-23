@@ -1,5 +1,6 @@
 import { thrownErrorMessage } from "../errors/translatable.ts";
-import { MessageId, type ProviderUploadFeedbackResult } from "@t3tools/contracts";
+import { MessageId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderUploadFeedbackResult } from "@t3tools/contracts/provider";
 
 import {
   isAtomCommandInterrupted,

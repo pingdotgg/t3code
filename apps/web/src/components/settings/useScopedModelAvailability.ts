@@ -1,8 +1,6 @@
-import {
-  isProviderCheckoutInvestigationCapable,
-  type ProviderInstanceId,
-  type UnifiedSettings,
-} from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { isProviderCheckoutInvestigationCapable } from "@t3tools/contracts/server";
+import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import {
   matchingScopedModel,
   scopedModelSelectionsAreMixed,

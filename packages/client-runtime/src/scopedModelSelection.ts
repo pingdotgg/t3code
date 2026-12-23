@@ -1,16 +1,19 @@
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  defaultInstanceIdForDriver,
-  isProviderCheckoutInvestigationCapable,
-  resolveReportedProviderEnabled,
-  textGeneratorForSelection,
-  type EnvironmentId,
-  type ModelSelection,
-  type ProjectId,
   type ProviderInstanceId,
+  defaultInstanceIdForDriver,
+} from "@t3tools/contracts/providerInstance";
+import {
   type ServerProvider,
+  isProviderCheckoutInvestigationCapable,
+} from "@t3tools/contracts/server";
+import {
   type ServerSettings,
   type ServerSettingsPatch,
-} from "@t3tools/contracts";
+  resolveReportedProviderEnabled,
+  textGeneratorForSelection,
+} from "@t3tools/contracts/settings";
 import * as Equal from "effect/Equal";
 import { scopedProjectKey } from "./environment/scoped.ts";
 
