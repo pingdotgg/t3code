@@ -198,7 +198,7 @@ interface ClaudeHarnessOptions {
   readonly title?: string;
   readonly modelSelection?: ModelSelection;
   readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
-  readonly promptSuggestions?: boolean;
+  readonly promptSuggestions?: Effect.Effect<boolean>;
   readonly backgroundCompaction?: boolean;
 }
 
@@ -292,7 +292,7 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
     providerSessionId: ProviderSessionId.make("provider-session-claude-test"),
     modelSelection: baseModelSelection,
     runtimePolicy: baseRuntimePolicy,
-    promptSuggestions: Effect.succeed(options.promptSuggestions === true),
+    promptSuggestions: options.promptSuggestions ?? Effect.succeed(false),
     backgroundCompaction: Effect.succeed(options.backgroundCompaction === true),
   });
   const thread = yield* harness.ensureThread({
@@ -2709,6 +2709,76 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
   );
 
   it.effect.each([
+    { card: "an approval", run: "its run", toolName: "Bash", toolInput: { command: "echo probe" } },
+    {
+      card: "an approval",
+      run: "a user's run that starts first",
+      toolName: "Bash",
+      toolInput: { command: "echo probe" },
+    },
+    {
+      card: "a question",
+      run: "its run",
+      toolName: "AskUserQuestion",
+      toolInput: {
+        questions: [
+          {
+            header: "Target",
+            question: "Where should this deploy?",
+            options: [
+              { label: "Production", description: "Deploy to production." },
+              { label: "Staging", description: "Deploy to staging." },
+            ],
+            multiSelect: false,
+          },
+        ],
+      },
+    },
+  ])("a turn Claude started on its own asks for $card in $run", ({ run, toolName, toolInput }) =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({ runtimePolicy: { runtimeMode: "approval-required" } });
+      yield* h.startTurn("Start the build.");
+      yield* h.claude.emitAndWait(wakeTaskStarted);
+      yield* h.finishTurn();
+      const toolUseID = "toolu-wake-ask";
+      yield* h.claude.emitAll([
+        wakeNotification,
+        wakeTurnInit,
+        F.assistantToolUse({ id: toolUseID, name: toolName, input: toolInput }),
+      ]);
+      // Claude asks before T3 opens the run.
+      const answer = yield* h.claude
+        .requestToolPermission({ toolName, toolInput, toolUseID })
+        .pipe(Effect.forkScoped);
+      yield* h.awaitContinuation(1);
+      const attemptId = RunAttemptId.make("attempt-next");
+      if (run === "its run") yield* h.startWakeTurn(undefined, { attemptId });
+      else yield* h.startTurn("And the tests?", { attemptId });
+      const request = yield* Effect.raceFirst(
+        h.harness.awaitRequest(),
+        Fiber.join(answer).pipe(Effect.map((refused) => assert.fail(JSON.stringify(refused)))),
+      );
+      const turn = h.lastProviderTurn();
+      assert.equal(request.providerTurnId, turn.id);
+      // T3 stores a turn's request only after it knows the turn.
+      const events = h.harness.events();
+      assert.isBelow(
+        events.findIndex(
+          (e) => e.type === "provider_turn.updated" && e.providerTurn.id === turn.id,
+        ),
+        events.findIndex((e) => e.type === "runtime_request.updated"),
+      );
+      yield* h.runtime.respondToRuntimeRequest({
+        requestId: request.id,
+        ...(toolName === "Bash"
+          ? { decision: "accept" as const }
+          : { answers: { "Where should this deploy?": "Staging" } }),
+      });
+      assert.equal((yield* Fiber.join(answer))?.behavior, "allow");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
     { card: "an approval", toolName: "Bash", toolInput: { command: "echo probe" } },
     {
       card: "a question",
@@ -3318,6 +3388,36 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
     // A notification copied from the source does not account for a new enqueue in the copy.
     const inherited = { ...system, uuid: "n0", forkedFrom: { messageUuid: "s0" } };
     assert.isFalse(isUnused(copy(inherited, enqueue(notification), enqueue("/compact")), "s1"));
+  });
+
+  it("discards a failed copy that only holds Claude's notice that it is a copy", () => {
+    // Recorded from Claude Code 2.1.355: this notice has isMeta and no promptSource.
+    const notice =
+      "<task-notification>\n<task-id>bg</task-id>\n<note>This conversation is a copy. This background work belongs to the original conversation, and its result goes there. Don't wait for it here.</note>\n</task-notification>";
+    const rows = [
+      { type: "user", uuid: "c1", parentUuid: null, forkedFrom: { messageUuid: "s1" } },
+      { type: "custom-title", customTitle: CLAUDE_COMPACTION_TITLE, sessionId: "copy" },
+      { type: "queue-operation", operation: "enqueue", sessionId: "copy", content: notice },
+      { type: "queue-operation", operation: "dequeue", sessionId: "copy" },
+      {
+        type: "user",
+        uuid: "n1",
+        parentUuid: "c1",
+        isSidechain: false,
+        sessionId: "copy",
+        isMeta: true,
+        origin: { kind: "task-notification" },
+        queueTranscriptOnly: true,
+        rowSource: "harness",
+        message: { role: "user", content: notice },
+      },
+      { type: "queue-operation", operation: "enqueue", sessionId: "copy", content: "/compact" },
+      { type: "queue-operation", operation: "dequeue", sessionId: "copy" },
+    ];
+    const { entries } = readClaudeTranscriptText(
+      rows.map((row) => encodeJsonString(row)).join("\n"),
+    );
+    assert.isTrue(isUnusedClaudeCompaction(entries, "s1"));
   });
 
   it("cuts compaction only where every tool call has its result and copies a self-contained tail", () => {
@@ -5188,6 +5288,43 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("keeps Claude's inline command preview and the path to the saved output", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Check the build log");
+      const id = "bash-saved";
+      const stdout = "build log line\n".repeat(2000);
+      const path = "/home/user/.claude/projects/example/tool-results/build.txt";
+      yield* h.claude.emitAndWait(
+        F.assistantToolUse({ id, name: "Bash", input: { command: "cat build.log" } }),
+      );
+      yield* h.claude.emitAndWait(
+        F.toolResult(
+          { toolUseId: id, content: "Output too large" },
+          {
+            toolUseResult: {
+              stdout,
+              stderr: "",
+              interrupted: false,
+              persistedOutputPath: path,
+              persistedOutputSize: 200000,
+            },
+          },
+        ),
+      );
+      yield* h.finishTurn("Checked");
+      const item = h.harness
+        .eventsOf("turn_item.updated")
+        .map((e) => e.turnItem)
+        .findLast((i) => i.nativeItemRef?.nativeId === id);
+      assert.deepInclude(item, {
+        type: "command_execution",
+        output: stdout,
+        savedOutputPath: path,
+      });
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #61662 a failed Claude command records its exit code
   it.effect("records the exit code of a failed Claude Bash command", () =>
     Effect.gen(function* () {
@@ -6898,9 +7035,10 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
 
   it.effect("only changes Claude prompt suggestions when the query can safely resume", () =>
     Effect.gen(function* () {
+      const promptSuggestions = yield* Ref.make(true);
       let serverListening = true;
       const h = yield* makeClaudeHarness({
-        promptSuggestions: true,
+        promptSuggestions: Ref.get(promptSuggestions),
         query: { hasListeningServer: Effect.sync(() => serverListening) },
       });
       const agent = { createdBy: "agent", creationSource: "mcp" } as const;
@@ -6918,14 +7056,49 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       const resumed = h.claude.latestOptions();
       assert.isTrue(resumed?.promptSuggestions);
       assert.equal(resumed?.resume, NATIVE_SESSION);
-      yield* h.claude.emitAndWait(wakeTaskStarted);
       yield* h.finishTurn();
 
       yield* h.startTurn("Check the build.", agent);
       assert.strictEqual(h.claude.latestOptions(), resumed);
+      assert.equal(h.claude.processCount(), 2);
       yield* h.finishTurn();
       yield* h.claude.emitAndWait(F.promptSuggestion("Check the logs"));
       assert.isEmpty(h.harness.eventsOf("prompt_suggestion.updated"));
+
+      const followUp = yield* h.startTurn("Ship it.");
+      assert.strictEqual(h.claude.latestOptions(), resumed);
+      assert.equal(h.claude.processCount(), 2);
+      yield* h.finishTurn();
+      yield* h.claude.emit(F.promptSuggestion("Tag the release"));
+      assert.deepEqual(yield* h.harness.awaitEventOf("prompt_suggestion.updated"), {
+        type: "prompt_suggestion.updated",
+        driver: ClaudeAdapter.CLAUDE_PROVIDER,
+        threadId: h.threadId,
+        runId: followUp.runId,
+        text: "Tag the release",
+      });
+
+      yield* Ref.set(promptSuggestions, false);
+      yield* h.startTurn("Pause suggestions.");
+      assert.equal(h.claude.processCount(), 3);
+      assert.isFalse(h.claude.latestOptions()?.promptSuggestions);
+      yield* h.finishTurn();
+
+      yield* Ref.set(promptSuggestions, true);
+      yield* h.startTurn("Resume suggestions.");
+      const reenabled = h.claude.latestOptions();
+      assert.equal(h.claude.processCount(), 4);
+      assert.isTrue(reenabled?.promptSuggestions);
+      yield* h.claude.emitAndWait(wakeTaskStarted);
+      yield* h.finishTurn();
+
+      yield* Ref.set(promptSuggestions, false);
+      yield* h.startTurn("Check again.");
+      assert.strictEqual(h.claude.latestOptions(), reenabled);
+      assert.equal(h.claude.processCount(), 4);
+      yield* h.finishTurn();
+      yield* h.claude.emitAndWait(F.promptSuggestion("Check the logs"));
+      assert.lengthOf(h.harness.eventsOf("prompt_suggestion.updated"), 1);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
@@ -6933,7 +7106,7 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     "asks Claude for prompt suggestions only on user-driven threads (%s)",
     (lineage) =>
       Effect.gen(function* () {
-        const h = yield* makeClaudeHarness({ promptSuggestions: true });
+        const h = yield* makeClaudeHarness({ promptSuggestions: Effect.succeed(true) });
         const parentThreadId = ThreadId.make("thread-claude-suggestion-parent");
         const offered = lineage === "root" || lineage === "mcp";
         const turn = yield* h.startTurn("Add a subtract function.", {
@@ -9871,7 +10044,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         const settingsPath = NodePath.join(directory, "settings.json");
         yield* fileSystem.writeFileString(settingsPath, "{}");
         const h = yield* makeClaudeHarness({
-          promptSuggestions: true,
+          promptSuggestions: Effect.succeed(true),
           settings: { ...DEFAULT_CLAUDE_SETTINGS, launchArgs: `--settings "${settingsPath}"` },
         });
 
@@ -11744,6 +11917,41 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
           [],
         );
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps rejected and cancelled SendUserMessage calls out of the replies", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Send me the report.");
+      yield* h.claude.emitAll([
+        F.assistantToolUse({
+          id: "rejected-call",
+          name: "SendUserMessage",
+          input: { message: "Not delivered" },
+        }),
+        F.toolResult({ toolUseId: "rejected-call", content: "File not found", isError: true }),
+        F.assistantToolUse({
+          id: "cancelled-call",
+          name: "SendUserMessage",
+          input: { message: "Never sent" },
+        }),
+        F.toolResult(
+          { toolUseId: "cancelled-call", content: "Cancelled" },
+          { toolResultMeta: [{ id: "cancelled-call", non_execution_kind: "cancelled" }] },
+        ),
+        F.assistantText("The report could not be sent."),
+        F.result({ result: "The report could not be sent." }),
+      ]);
+      assert.equal((yield* h.awaitTerminal(1)).status, "completed");
+      const replies = new Set(
+        h.harness
+          .eventsOf("turn_item.updated")
+          .flatMap(({ turnItem }) =>
+            turnItem.type === "assistant_message" ? [turnItem.text] : [],
+          ),
+      );
+      assert.deepEqual([...replies], ["The report could not be sent."]);
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   describe("native goals", () => {
