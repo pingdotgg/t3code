@@ -10,13 +10,15 @@ export function useWorkspaceListContentStyle(
 ): ViewStyle {
   const { left, right } = useSafeAreaInsets();
   if (Platform.OS === "android") {
-    // Size against the list during rotation. The width limit includes the cutout padding.
+    // Window dimensions can stay stale after a rotation, so size against the list itself.
+    // Equal padding keeps the rows centered when only one side has a cutout.
+    const sideInset = Math.max(left, right);
     return {
       width: "100%",
-      maxWidth: ANDROID_READING_MAX_WIDTH + left + right,
+      maxWidth: ANDROID_READING_MAX_WIDTH + sideInset * 2,
       alignSelf: "center",
-      paddingLeft: left,
-      paddingRight: right,
+      paddingLeft: sideInset,
+      paddingRight: sideInset,
     };
   }
   const gutter = sidebar ? 8 : 0;
