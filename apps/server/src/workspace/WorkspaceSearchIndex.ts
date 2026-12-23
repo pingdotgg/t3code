@@ -494,11 +494,24 @@ function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">)
     };
   }
   // fff's plain mode turns `\\n` into a newline and drops a leading escape before `/`, `*` or `!`.
-  if (SIGNIFICANT_REGEX_WHITESPACE.test(input.query) || /\\n|(?:^|\s)\\[*!/]/.test(input.query)) {
+  if (SIGNIFICANT_REGEX_WHITESPACE.test(input.query) || /\\n|(?:^|\s)\\[*!/]/i.test(input.query)) {
     return {
       searchQuery: foldCaseForFffLiteralQuery(input.query, input.caseSensitive),
       regexMode: true,
     };
+  }
+  const lone = input.query.trim();
+  if (!/\s/.test(lone) && isGrepFilterWord(lone)) {
+    const text = lone
+      .split("\\")
+      .map((part) =>
+        input.caseSensitive
+          ? Array.from(part, escapeRegExp).join("")
+          : foldCaseForLiteralSearch(part),
+      )
+      .join("\\x5c")
+      .replaceAll("\\n", "\\\\n");
+    return { searchQuery: `\\x00{0}${text}`, regexMode: true };
   }
   if (input.caseSensitive) return { searchQuery: input.query, regexMode: false };
   return foldsCase(input.query)
@@ -2829,8 +2842,12 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         fallbackError !== undefined;
       if (retryPage && fallbackError !== undefined) {
         regexFallbackError = stripInternalRegexFlags(fallbackError);
+        wordQuery = undefined;
+        const previousSearchQuery = searchQuery;
+        const previousRegexMode = regexMode;
         ({ searchQuery, regexMode } = buildContentSearchQuery({ ...input, useRegex: false }));
-        continue;
+        if (searchQuery !== previousSearchQuery || regexMode !== previousRegexMode) continue;
+        retryPage = false;
       }
 
       const visibleItems = result.items.filter(

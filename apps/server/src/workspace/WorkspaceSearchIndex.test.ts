@@ -634,6 +634,7 @@ it.live("keeps literal whitespace and escapes in plain content searches", () =>
     const cwd = yield* fileSystem.makeTempDirectoryScoped({
       prefix: "t3-search-literal-whitespace-",
     });
+    yield* fileSystem.makeDirectory(path.join(cwd, "src"));
     yield* fileSystem.writeFileString(
       path.join(cwd, "search.ts"),
       [
@@ -655,9 +656,17 @@ it.live("keeps literal whitespace and escapes in plain content searches", () =>
         "foo *x",
         "é\\/api",
         "é/api",
+        "c:\\new",
+        "foo\\N",
       ].join("\n") + "\n",
     );
     yield* fileSystem.writeFileString(path.join(cwd, "other.txt"), "  return\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "nul.txt"), "nul\u0000x\n");
+    const loneWords = ["!lone", "src/*", "*.md"];
+    const loneFiles = ["lone.md", "other.md", "src/lone.rs"];
+    for (const file of loneFiles) {
+      yield* fileSystem.writeFileString(path.join(cwd, file), loneWords.join("\n"));
+    }
 
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
     const search = (query: string, caseSensitive = false) =>
@@ -671,7 +680,7 @@ it.live("keeps literal whitespace and escapes in plain content searches", () =>
           ),
         );
 
-    expect(yield* search("foo\\n")).toEqual(["search.ts:1"]);
+    expect(yield* search("foo\\n")).toEqual(["search.ts:1", "search.ts:20"]);
     expect(yield* search("foo\\n", true)).toEqual(["search.ts:1"]);
     expect(yield* search("  return")).toEqual(["other.txt:1", "search.ts:2"]);
     expect(yield* search("  return", true)).toEqual(["other.txt:1", "search.ts:2"]);
@@ -686,6 +695,30 @@ it.live("keeps literal whitespace and escapes in plain content searches", () =>
     expect(yield* search("\\*x")).toEqual(["search.ts:11", "search.ts:15"]);
     expect(yield* search("\\!x")).toEqual(["search.ts:13"]);
     expect(yield* search("foo \\*x")).toEqual(["search.ts:15"]);
+    expect(yield* search("C:\\New")).toEqual(["search.ts:19"]);
+    expect(yield* search("foo\\N")).toEqual(["search.ts:1", "search.ts:20"]);
+    expect(
+      yield* searchIndex.searchContents({
+        query: "nul\u0000x",
+        limit: 10,
+        caseSensitive: false,
+        wholeWord: true,
+        useRegex: false,
+      }),
+    ).toMatchObject({ matches: [] });
+    for (const query of loneWords) {
+      const result = yield* searchIndex.searchContents({
+        query,
+        limit: 10,
+        caseSensitive: false,
+        wholeWord: false,
+        useRegex: false,
+      });
+      expect({ query, paths: result.matches.map((match) => match.path).toSorted() }).toEqual({
+        query,
+        paths: loneFiles,
+      });
+    }
     // Queries containing only spaces or tabs remain out of scope because the web input never sends them.
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
