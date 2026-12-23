@@ -1,5 +1,8 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { ThreadRowProviderInstance } from "@t3tools/client-runtime/state/thread-provider-instance";
+import type {
+  ThreadRowProviderInstance,
+  ThreadRowSubagents,
+} from "@t3tools/client-runtime/state/thread-provider-instance";
 import {
   resolveSidebarRowLines,
   type SidebarRowLayout,
@@ -82,6 +85,19 @@ const INLINE_ROW_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
   gap: 4,
+};
+const SUBAGENTS_PILL_LAYOUT = {
+  ...INLINE_ROW_LAYOUT,
+  gap: 6,
+  height: METADATA_LINE_HEIGHT,
+  paddingHorizontal: 6,
+};
+const SUBAGENTS_PILL_FILL_LAYOUT = {
+  position: "absolute" as const,
+  top: 0,
+  right: 0,
+  bottom: 0,
+  left: 0,
 };
 const PROVIDER_ROW_LAYOUT = {
   flexDirection: "row" as const,
@@ -205,7 +221,8 @@ export interface ThreadRowItemContent {
     readonly iconUrl: string | undefined;
     readonly nameLabel: string | null;
   } | null;
-  readonly subagents: number;
+  /** Subagents the thread is running. */
+  readonly subagents: ThreadRowSubagents | null;
   readonly timeLabel: string;
 }
 
@@ -439,13 +456,44 @@ export function renderThreadRowToken(
       );
     }
     case "subagents": {
-      if (content.subagents <= 0) return null;
-      return (
-        <View layout={INLINE_ROW_LAYOUT}>
-          <Icon name="robot" size={12} color={tertiary} opacity={opacity} />
+      const { subagents } = content;
+      if (!subagents || subagents.total <= 0) return null;
+      const countText = (count: number) =>
+        count > 1 ? (
           <Text fontSize={13} lineHeight={METADATA_LINE_HEIGHT} color={tertiary} style={dimStyle}>
-            {String(content.subagents)}
+            {String(count)}
           </Text>
+        ) : null;
+      return (
+        <View layout={SUBAGENTS_PILL_LAYOUT}>
+          <View
+            layout={SUBAGENTS_PILL_FILL_LAYOUT}
+            style={{
+              background: foreground,
+              cornerRadius: METADATA_LINE_HEIGHT / 2,
+              opacity: 0.1 * opacity,
+            }}
+          />
+          {subagents.byProvider.map(({ instanceId, provider, count }) => (
+            <View key={instanceId} layout={INLINE_ROW_LAYOUT}>
+              <ProviderInstanceIcon
+                driver={provider.driverKind}
+                size={12}
+                iconUrl={provider.iconUrl}
+                displayName={provider.displayName}
+                accentColor={provider.accentColor}
+                showBadge={provider.showBadge}
+                opacity={opacity}
+              />
+              {countText(count)}
+            </View>
+          ))}
+          {subagents.other > 0 ? (
+            <View layout={INLINE_ROW_LAYOUT}>
+              <Icon name="robot" size={12} color={tertiary} opacity={opacity} />
+              {countText(subagents.other)}
+            </View>
+          ) : null}
         </View>
       );
     }

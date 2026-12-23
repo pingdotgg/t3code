@@ -120,7 +120,22 @@ function useSampleChipContent(): ThreadRowItemContent {
       iconUrl: null,
       nameLabel: null,
     },
-    subagents: 2,
+    subagents: {
+      total: 2,
+      byProvider: [
+        {
+          instanceId: FALLBACK_PROVIDER_INSTANCE_ID,
+          provider: {
+            driverKind: FALLBACK_PROVIDER.driver,
+            displayName: "Codex",
+            showBadge: false,
+            iconUrl: undefined,
+          },
+          count: 2,
+        },
+      ],
+      other: 0,
+    },
     timeLabel: formatCompactRelativeTime(
       new Date(SAMPLE_NOW - 3 * HOUR).toISOString(),
       m,

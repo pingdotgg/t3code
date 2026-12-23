@@ -168,6 +168,8 @@ type PendingBackgroundWorkTurnItem = {
   readonly title: string | null;
   /** Shell readers join the owner, even when its provider thread belongs to a child app thread. */
   readonly owningProviderInstanceId?: OrchestrationV2ProviderThread["providerInstanceId"];
+  /** The instance running a subagent, which a delegate can take from another provider. */
+  readonly providerInstanceId?: OrchestrationV2ProviderThread["providerInstanceId"];
   readonly runId?: OrchestrationV2Run["id"] | string | null;
   readonly nativeItemRef?: {
     readonly nativeId: string | null;
@@ -395,19 +397,28 @@ export function derivePendingBackgroundWork(input: {
 }
 
 /** Active subagents currently running on a thread, whether or not the parent run is still active. */
-export function deriveRunningSubagentCount(input: {
+export function deriveRunningSubagents(input: {
   readonly latestRun?: PendingBackgroundWorkRun | null | undefined;
   readonly providerThreads: ReadonlyArray<PendingBackgroundWorkProviderThread>;
   readonly turnItems: ReadonlyArray<PendingBackgroundWorkTurnItem>;
   readonly activeProviderThreadId?: string | null;
   /** Excludes rolled-back runs; optional only when the caller already filtered them, as SQL shell reads do. */
   readonly runs?: ReadonlyArray<PendingBackgroundWorkRun>;
-}): number {
+}): {
+  readonly count: number;
+  readonly providers: NonNullable<OrchestrationV2ThreadShell["runningSubagentProviders"]>;
+} {
   if (input.latestRun?.status === "rolled_back") {
-    return 0;
+    return { count: 0, providers: [] };
   }
 
-  const byTaskId = new Map<string, string | null>();
+  const byTaskId = new Map<
+    string,
+    {
+      readonly childKey: string | null;
+      readonly providerInstanceId: OrchestrationV2ProviderThread["providerInstanceId"] | undefined;
+    }
+  >();
   const providerThreads =
     input.activeProviderThreadId === undefined || input.activeProviderThreadId === null
       ? input.providerThreads
@@ -419,10 +430,11 @@ export function deriveRunningSubagentCount(input: {
         continue;
       }
       const existing = byTaskId.get(task.taskId);
-      if (existing === undefined) {
-        byTaskId.set(task.taskId, task.childThreadId ?? null);
-      } else if (existing === null && task.childThreadId != null) {
-        byTaskId.set(task.taskId, task.childThreadId);
+      if (existing === undefined || (existing.childKey === null && task.childThreadId != null)) {
+        byTaskId.set(task.taskId, {
+          childKey: task.childThreadId ?? null,
+          providerInstanceId: providerThread.providerInstanceId,
+        });
       }
     }
   }
@@ -434,21 +446,38 @@ export function deriveRunningSubagentCount(input: {
     const taskId = nativeTaskIdFromTurnItem(item);
     const existing = byTaskId.get(taskId);
     const childKey = subagentChildKey(item);
-    if (existing === undefined || (existing === null && childKey !== null)) {
-      byTaskId.set(taskId, childKey);
+    if (existing === undefined || (existing.childKey === null && childKey !== null)) {
+      byTaskId.set(taskId, {
+        childKey,
+        // A linked environment's instance id can name a different account here.
+        providerInstanceId: item.remoteChild
+          ? undefined
+          : (item.providerInstanceId ?? existing?.providerInstanceId),
+      });
     }
   }
 
   const childKeys = new Set<string>();
+  const countByProvider = new Map<OrchestrationV2ProviderThread["providerInstanceId"], number>();
   let count = 0;
-  for (const childKey of byTaskId.values()) {
+  for (const { childKey, providerInstanceId } of byTaskId.values()) {
     if (childKey !== null) {
       if (childKeys.has(childKey)) continue;
       childKeys.add(childKey);
     }
     count += 1;
+    if (providerInstanceId !== undefined) {
+      countByProvider.set(providerInstanceId, (countByProvider.get(providerInstanceId) ?? 0) + 1);
+    }
   }
-  return count;
+  return {
+    count,
+    // Sorted, so the badge keeps its order and a reread in another row order is not a change.
+    providers: Array.from(countByProvider, ([providerInstanceId, count]) => ({
+      providerInstanceId,
+      count,
+    })).sort((a, b) => (a.providerInstanceId < b.providerInstanceId ? -1 : 1)),
+  };
 }
 
 export function pullRequestWatchTaskId(

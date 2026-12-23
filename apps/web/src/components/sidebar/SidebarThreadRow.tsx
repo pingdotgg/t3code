@@ -27,6 +27,7 @@ import {
 import { type EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
 import {
   formatWorkingDurationLabel,
+  resolveRunningSubagents,
   resolveThreadProviderStack,
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
@@ -270,6 +271,8 @@ const DIMMED_PROJECT_ICON_CLASS_NAME =
 export function SidebarProviderStack(props: {
   thread: SidebarThreadSummary;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
+  /** Set beside the running subagents badge, so the lead stands out from the agents it runs. */
+  emphasized?: boolean;
 }) {
   const stack = resolveThreadProviderStack(props.thread);
   const currentInstanceId = stack[stack.length - 1]!;
@@ -288,7 +291,7 @@ export function SidebarProviderStack(props: {
       acpRegistryIconUrl={currentEntry.acpRegistryIconUrl}
       showBadge={showInstanceBadge}
       size="compact"
-      iconClassName="opacity-60"
+      iconClassName={props.emphasized ? "" : "opacity-60"}
     />
   );
   if (stack.length === 1) {
@@ -315,6 +318,82 @@ export function SidebarProviderStack(props: {
       })}
       {current}
     </span>
+  );
+}
+
+/** Each provider running subagents for the thread, with how many it runs. */
+function SidebarSubagentsBadge(props: {
+  thread: SidebarThreadSummary;
+  providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
+}) {
+  const gt = useGT();
+  const { total, byProvider, other } = resolveRunningSubagents(props.thread, (instanceId) =>
+    props.providerEntryByInstanceId.get(instanceId),
+  );
+  const label = gt`${plural(
+    { count: total },
+    {
+      one: part`${n} subagent running`,
+      other: part`${n} subagents running`,
+    },
+  )}`;
+  const groups = byProvider.map(({ instanceId, provider, count }) => ({
+    key: instanceId as string,
+    name: provider.displayName,
+    count,
+    icon: (
+      <ProviderInstanceIcon
+        driverKind={provider.driverKind}
+        displayName={provider.displayName}
+        accentColor={provider.accentColor}
+        acpRegistryAgentId={provider.acpRegistryAgentId}
+        acpRegistryIconUrl={provider.acpRegistryIconUrl}
+        showBadge={shouldShowInstanceBadge(provider, props.providerEntryByInstanceId.values())}
+        size="compact"
+        iconClassName="size-3"
+      />
+    ),
+  }));
+  if (other > 0) {
+    groups.push({
+      key: "",
+      name: gt`Other`,
+      count: other,
+      icon: <BotIcon aria-hidden className="size-3 shrink-0 text-icon-muted" />,
+    });
+  }
+  // An older server sends only the total, which the label already says.
+  const listed = byProvider.length > 0 ? groups : [];
+  return (
+    <SharedTooltipTrigger
+      render={
+        <span
+          role="img"
+          aria-label={[label, ...listed.map(({ name, count }) => `${name} ${count}`)].join(", ")}
+          className="inline-flex h-4 shrink-0 items-center gap-1.5 rounded-full bg-foreground/9 px-1.5 text-secondary-label text-xs tabular-nums"
+        />
+      }
+      side="top"
+      label={
+        <>
+          {label}
+          {listed.map(({ key, icon, name, count }) => (
+            <span key={key} className="flex items-center gap-1.5">
+              {icon}
+              {name}
+              <span className="ms-auto ps-4 tabular-nums">{count}</span>
+            </span>
+          ))}
+        </>
+      }
+    >
+      {groups.map(({ key, icon, count }) => (
+        <span key={key} className="inline-flex items-center gap-1">
+          {icon}
+          {count > 1 ? count : null}
+        </span>
+      ))}
+    </SharedTooltipTrigger>
   );
 }
 
@@ -1608,33 +1687,19 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     <SidebarProviderStack
       thread={thread}
       providerEntryByInstanceId={props.providerEntryByInstanceId}
+      emphasized={
+        (thread.runningSubagentCount ?? 0) > 0 &&
+        !props.layout.hidden.some((token) => token.id === "subagents")
+      }
     />
   );
   const activityTime = <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />;
-  const runningSubagents = thread.runningSubagentCount ?? 0;
-  const subagentsLabel = gt`${plural(
-    { count: runningSubagents },
-    {
-      one: part`${n} subagent running`,
-      other: part`${n} subagents running`,
-    },
-  )}`;
   const subagentsBadge =
-    runningSubagents > 0 ? (
-      <SharedTooltipTrigger
-        render={
-          <span
-            role="img"
-            aria-label={subagentsLabel}
-            className="inline-flex shrink-0 items-center gap-1 text-secondary-label text-xs"
-          />
-        }
-        side="top"
-        label={subagentsLabel}
-      >
-        <BotIcon aria-hidden className="size-3.5 shrink-0 text-icon-muted" />
-        {runningSubagents}
-      </SharedTooltipTrigger>
+    (thread.runningSubagentCount ?? 0) > 0 ? (
+      <SidebarSubagentsBadge
+        thread={thread}
+        providerEntryByInstanceId={props.providerEntryByInstanceId}
+      />
     ) : null;
   // The status takes the time's place, wherever the layout puts the time.
   const statusNode = pendingSync ? (

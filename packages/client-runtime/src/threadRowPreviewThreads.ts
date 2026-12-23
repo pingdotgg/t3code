@@ -299,6 +299,9 @@ function previewThread(
       taskId: `preview-task-${index}-${task}`,
       kind: "subagent" as const,
     })),
+    runningSubagentCount: spec.subagents,
+    runningSubagentProviders:
+      spec.subagents > 0 ? [{ providerInstanceId, count: spec.subagents }] : [],
     activityRunStartedAt: running ? at(spec.minutesAgo) : undefined,
     lastError: spec.status === "failed" ? "The build cache could not be restored." : null,
     pendingRuntimeRequest:

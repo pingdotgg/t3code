@@ -111,7 +111,7 @@ import {
 import {
   deriveBlockedOnThreadWait,
   derivePendingBackgroundWork,
-  deriveRunningSubagentCount,
+  deriveRunningSubagents,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -2418,7 +2418,7 @@ export function threadShellFromProjection(
     runs,
     pullRequests: projection.thread.pullRequests,
   });
-  const runningSubagentCount = deriveRunningSubagentCount({
+  const runningSubagents = deriveRunningSubagents({
     latestRun,
     providerThreads: projection.providerThreads,
     turnItems: projection.turnItems,
@@ -2513,9 +2513,7 @@ export function threadShellFromProjection(
       (plan) => plan.kind === "proposed_plan" && plan.status === "active",
     ),
     pendingBackgroundTasks: [...pendingBackgroundTasks],
-    ...(runningSubagentCount > 0 || pendingBackgroundTasks.some((task) => task.kind === "subagent")
-      ? { runningSubagentCount }
-      : {}),
+    ...runningSubagentShellFields(runningSubagents, pendingBackgroundTasks),
     providerInstanceHistory: providerInstanceHistoryForShell({
       threadId: projection.thread.id,
       providerThreads: projection.providerThreads,
@@ -2550,6 +2548,16 @@ export function threadShellFromProjection(
     limitRecovery: projection.thread.limitRecovery ?? null,
     deletedAt: projection.thread.deletedAt,
   };
+}
+
+/** A pending subagent row needs an explicit 0, or clients count it as running. */
+function runningSubagentShellFields(
+  running: ReturnType<typeof deriveRunningSubagents>,
+  pendingBackgroundTasks: OrchestrationV2ThreadShell["pendingBackgroundTasks"],
+): Pick<OrchestrationV2ThreadShell, "runningSubagentCount" | "runningSubagentProviders"> {
+  return running.count > 0 || pendingBackgroundTasks?.some((task) => task.kind === "subagent")
+    ? { runningSubagentCount: running.count, runningSubagentProviders: running.providers }
+    : {};
 }
 
 function providerInstanceHistoryForShell(input: {
@@ -2704,7 +2712,7 @@ type ShellThreadState = {
   readonly latestUserAuthoredMessageAt: DateTime.Utc | null;
   readonly hasActionableProposedPlan: boolean;
   readonly pendingBackgroundTasks: OrchestrationV2ThreadShell["pendingBackgroundTasks"];
-  readonly runningSubagentCount: number;
+  readonly runningSubagents: ReturnType<typeof deriveRunningSubagents>;
   readonly providerInstanceHistory: OrchestrationV2ThreadShell["providerInstanceHistory"];
   readonly goal: OrchestrationV2ThreadShell["goal"];
   readonly itemCount: number;
@@ -2801,10 +2809,7 @@ function shellFromState(input: {
     latestUserAuthoredMessageAt: input.state.latestUserAuthoredMessageAt,
     hasActionableProposedPlan: input.state.hasActionableProposedPlan,
     pendingBackgroundTasks: input.state.pendingBackgroundTasks,
-    ...(input.state.runningSubagentCount > 0 ||
-    (input.state.pendingBackgroundTasks?.some((task) => task.kind === "subagent") ?? false)
-      ? { runningSubagentCount: input.state.runningSubagentCount }
-      : {}),
+    ...runningSubagentShellFields(input.state.runningSubagents, input.state.pendingBackgroundTasks),
     providerInstanceHistory: input.state.providerInstanceHistory,
     goal: input.state.goal,
     itemCount: input.state.itemCount,
@@ -13224,7 +13229,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             pullRequests: thread.pullRequests,
           }),
         ];
-        const runningSubagentCount = deriveRunningSubagentCount({
+        const runningSubagents = deriveRunningSubagents({
           latestRun: latestRunForBackground,
           providerThreads,
           turnItems: pendingTurnItems.filter((item) => item.owedDelivery !== true),
@@ -13262,7 +13267,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           latestUserAuthoredMessageAt,
           hasActionableProposedPlan: row.has_actionable_proposed_plan === 1,
           pendingBackgroundTasks,
-          runningSubagentCount,
+          runningSubagents,
           providerInstanceHistory: providerInstanceHistoryForShell({
             threadId: thread.id,
             providerThreads: providerThreadsByThreadId.get(thread.id) ?? [],

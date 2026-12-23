@@ -231,6 +231,7 @@ export interface EnvironmentThreadShell {
     NonNullable<OrchestrationV2ThreadShell["pendingBackgroundTasks"]>[number]
   >;
   readonly runningSubagentCount?: number;
+  readonly runningSubagentProviders?: OrchestrationV2ThreadShell["runningSubagentProviders"];
   readonly providerInstanceHistory: ReadonlyArray<ProviderInstanceId>;
   readonly goal: OrchestrationV2ProviderGoal | null;
   readonly itemCount: number;
@@ -419,6 +420,7 @@ export function presentThreadShell(
     runningSubagentCount:
       thread.runningSubagentCount ??
       (thread.pendingBackgroundTasks ?? []).filter((task) => task.kind === "subagent").length,
+    runningSubagentProviders: thread.runningSubagentProviders ?? [],
     providerInstanceHistory: thread.providerInstanceHistory ?? [],
     goal: thread.goal ?? null,
     itemCount: thread.itemCount,
@@ -471,6 +473,36 @@ export function resolveThreadProviderStack(
   const current = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
   const previous = thread.providerInstanceHistory.filter((instanceId) => instanceId !== current);
   return [...previous.slice(-(THREAD_PROVIDER_STACK_LIMIT - 1)), current];
+}
+
+export interface RunningSubagents<Provider> {
+  readonly total: number;
+  readonly byProvider: ReadonlyArray<{
+    readonly instanceId: ProviderInstanceId;
+    readonly provider: Provider;
+    readonly count: number;
+  }>;
+  /** Running subagents with no known provider: all of them on an older server. */
+  readonly other: number;
+}
+
+/** A thread's running subagents split by provider, for the badge on its row. */
+export function resolveRunningSubagents<Provider>(
+  thread: Pick<EnvironmentThreadShell, "runningSubagentCount" | "runningSubagentProviders">,
+  resolveProvider: (instanceId: ProviderInstanceId) => Provider | null | undefined,
+): RunningSubagents<Provider> {
+  const total = thread.runningSubagentCount ?? 0;
+  const byProvider = (thread.runningSubagentProviders ?? []).flatMap(
+    ({ providerInstanceId, count }) => {
+      const provider = resolveProvider(providerInstanceId);
+      return provider == null ? [] : [{ instanceId: providerInstanceId, provider, count }];
+    },
+  );
+  return {
+    total,
+    byProvider,
+    other: Math.max(0, total - byProvider.reduce((sum, entry) => sum + entry.count, 0)),
+  };
 }
 
 /**

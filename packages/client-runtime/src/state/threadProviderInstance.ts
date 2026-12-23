@@ -2,9 +2,14 @@ import {
   resolveOfficialAcpRegistryIconUrl,
   type EnvironmentId,
   type ProviderDriverKind,
+  type ProviderInstanceId,
 } from "@t3tools/contracts";
 
-import type { EnvironmentThreadShell } from "./models.ts";
+import {
+  resolveRunningSubagents,
+  type EnvironmentThreadShell,
+  type RunningSubagents,
+} from "./models.ts";
 import {
   normalizeProviderAccentColor,
   resolveProviderInstanceDisplayName,
@@ -25,10 +30,38 @@ export function resolveThreadProviderInstance(
   providers: ReadonlyArray<ThreadListProvider> | undefined,
   thread: EnvironmentThreadShell,
 ): ThreadRowProviderInstance | null {
-  if (providers === undefined) return null;
-  const instanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
-  const snapshot = providers.find((provider) => provider.instanceId === instanceId);
-  if (!snapshot) return null;
+  return resolveRowProviderInstance(
+    providers,
+    thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId,
+  );
+}
+
+/** What a thread row's running subagents badge shows. */
+export type ThreadRowSubagents = RunningSubagents<
+  ThreadRowProviderInstance & { readonly iconUrl: string | undefined }
+>;
+
+export function resolveThreadRowSubagents(
+  providers: ReadonlyArray<ThreadListProvider> | undefined,
+  thread: EnvironmentThreadShell,
+): ThreadRowSubagents {
+  return resolveRunningSubagents(thread, (instanceId) => {
+    const instance = resolveRowProviderInstance(providers, instanceId);
+    return (
+      instance && {
+        ...instance,
+        iconUrl: providers?.find((provider) => provider.instanceId === instanceId)?.iconUrl,
+      }
+    );
+  });
+}
+
+function resolveRowProviderInstance(
+  providers: ReadonlyArray<ThreadListProvider> | undefined,
+  instanceId: ProviderInstanceId,
+): ThreadRowProviderInstance | null {
+  const snapshot = providers?.find((provider) => provider.instanceId === instanceId);
+  if (!providers || !snapshot) return null;
   const entry = {
     driverKind: snapshot.driver,
     displayName: resolveProviderInstanceDisplayName(snapshot),

@@ -12,7 +12,9 @@ import type { ThreadListProvider } from "../../state/thread-list-environments";
 export {
   createThreadRowProviderInstanceResolver,
   resolveThreadProviderInstance,
+  resolveThreadRowSubagents,
   type ThreadRowProviderInstance,
+  type ThreadRowSubagents,
 } from "@t3tools/client-runtime/state/thread-provider-instance";
 
 export function useThreadRowProviderInstanceResolver(

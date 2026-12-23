@@ -1,7 +1,11 @@
 import type { ThreadGroupRow } from "@t3tools/client-runtime/state/thread-groups";
 import { useAtomValue } from "@effect/atom-react";
 import * as Dialog from "../../components/ui/Dialog";
-import type { ThreadRowProviderInstance } from "./thread-provider-instance";
+import {
+  resolveThreadRowSubagents,
+  type ThreadRowProviderInstance,
+  type ThreadRowSubagents,
+} from "./thread-provider-instance";
 import {
   THREAD_LIST_FOLDER_ROW_CONTENT_CLASS_NAME,
   THREAD_LIST_GROUP_INSETS,
@@ -1162,7 +1166,7 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
     environmentLabel: props.environmentLabel,
     environmentMachine: props.environmentMachine,
     agents: null,
-    subagents: 0,
+    subagents: null,
     timeLabel: "",
     metrics,
     tone: {
@@ -2193,7 +2197,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           earlier: providerStack.slice(0, -1),
         }
       : null,
-    subagents: thread.runningSubagentCount ?? 0,
+    subagents: resolveThreadRowSubagents(props.providers, thread),
     timeLabel,
     metrics,
     tone: {
@@ -2759,7 +2763,7 @@ export interface ThreadRowItemContent {
     readonly earlier?: ReadonlyArray<ThreadListProvider>;
   } | null;
   /** Subagents the thread is running. */
-  readonly subagents: number;
+  readonly subagents: ThreadRowSubagents | null;
   readonly timeLabel: string;
   readonly metrics: ThreadRowMetrics;
   readonly tone: {
@@ -2983,13 +2987,41 @@ export function threadRowItemNode(
           ) : null}
         </View>
       ) : null;
-    case "subagents":
-      return content.subagents > 0 ? (
-        <View className="flex-row items-center gap-1">
-          <SymbolView name="robot" size={12} tintColorClassName={tone.icon} />
-          <Text className={cn("font-mono text-xs", tone.text)}>{content.subagents}</Text>
+    case "subagents": {
+      const { subagents } = content;
+      if (!subagents || subagents.total <= 0) return null;
+      return (
+        <View
+          className="flex-row items-center gap-1.5 rounded-full bg-foreground/10 px-1.5"
+          style={{ height: content.metrics.metadataLineHeight }}
+        >
+          {subagents.byProvider.map(({ instanceId, provider, count }) => (
+            <View key={instanceId} className="flex-row items-center gap-1">
+              <ProviderInstanceIcon
+                iconUrl={provider.iconUrl}
+                provider={provider.driverKind}
+                size={12}
+                displayName={provider.displayName}
+                accentColor={provider.accentColor}
+                showBadge={provider.showBadge}
+                surfaceColor={tone.providerSurfaceColor}
+              />
+              {count > 1 ? (
+                <Text className={cn("font-mono text-xs", tone.text)}>{count}</Text>
+              ) : null}
+            </View>
+          ))}
+          {subagents.other > 0 ? (
+            <View className="flex-row items-center gap-1">
+              <SymbolView name="robot" size={12} tintColorClassName={tone.icon} />
+              {subagents.other > 1 ? (
+                <Text className={cn("font-mono text-xs", tone.text)}>{subagents.other}</Text>
+              ) : null}
+            </View>
+          ) : null}
         </View>
-      ) : null;
+      );
+    }
     case "time":
       return content.timeLabel ? (
         <Text className={cn("text-xs tabular-nums", tone.time)}>{content.timeLabel}</Text>

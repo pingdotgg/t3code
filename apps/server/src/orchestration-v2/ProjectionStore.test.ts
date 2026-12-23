@@ -2382,6 +2382,10 @@ it.effect(
           assert.equal(shell?.status, "running");
           assert.deepEqual(shell?.pendingBackgroundTasks, []);
           assert.equal(shell?.runningSubagentCount, expected);
+          assert.deepEqual(
+            shell?.runningSubagentProviders,
+            expected === undefined ? undefined : [{ providerInstanceId, count: expected }],
+          );
         }
       });
 

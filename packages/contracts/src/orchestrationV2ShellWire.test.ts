@@ -507,6 +507,10 @@ describe("compact shell wire codec", () => {
     });
     const active = makeFullThreadShell("thread:subagents-active", {
       runningSubagentCount: 3,
+      runningSubagentProviders: [
+        { providerInstanceId: claudeInstance, count: 2 },
+        { providerInstanceId: codexInstance, count: 1 },
+      ],
     });
     const snapshot: OrchestrationV2ShellHttpSnapshot = {
       schemaVersion: 1,

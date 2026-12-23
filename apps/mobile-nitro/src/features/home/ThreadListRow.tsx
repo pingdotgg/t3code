@@ -38,6 +38,7 @@ import type { ThreadGroupRow } from "@t3tools/client-runtime/state/thread-groups
 import type { ThreadListProvider } from "@t3tools/client-runtime/state/thread-list-environments";
 import {
   providerInstanceNameLabel,
+  resolveThreadRowSubagents,
   type ThreadRowProviderInstance,
 } from "@t3tools/client-runtime/state/thread-provider-instance";
 import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
@@ -796,7 +797,7 @@ function slimIssuesContent(
     environmentLabel: null,
     environmentMachine: undefined,
     agents: null,
-    subagents: 0,
+    subagents: null,
     timeLabel: "",
   };
 }
@@ -879,7 +880,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
         environmentLabel: context.environmentLabel,
         environmentMachine: context.machine,
         agents: provider,
-        subagents: thread.runningSubagentCount ?? 0,
+        subagents: resolveThreadRowSubagents(context.providers, thread),
         timeLabel: props.timeLabel,
       }}
       status={
