@@ -25,6 +25,7 @@ import {
   ThreadMarkdownImageUnavailable,
 } from "../threads/ThreadMarkdownImage";
 import { ThreadMarkdownVideo } from "../threads/ThreadMarkdownVideo";
+import { isMarkdownImageLink } from "../../lib/markdownImageSources";
 import { markdownFileEmbedLabel, resolveMarkdownMediaPreview } from "../../lib/markdownMedia";
 import {
   normalizeNativeMarkdownUrl,
@@ -240,8 +241,9 @@ export function FileMarkdownPreview(props: {
   const onImagePress = (href: string) => {
     openMedia(href, true);
   };
-  const onLinkPress = (href: string) => {
-    if (!openMedia(href)) void tryOpenWebLink(href, "markdown-link");
+  const onLinkPress = (markdown: string, href: string) => {
+    if (!openMedia(href, isMarkdownImageLink(markdown, href)))
+      void tryOpenWebLink(href, "markdown-link");
   };
 
   const refreshControl = props.onRefresh ? (
@@ -262,7 +264,7 @@ export function FileMarkdownPreview(props: {
           false,
         )
       }
-      onLinkPress={onLinkPress}
+      onLinkPress={(href) => onLinkPress(markdown, href)}
       renderImage={renderImage}
       resolveImageSource={resolveImageSource}
       onImagePress={onImagePress}
