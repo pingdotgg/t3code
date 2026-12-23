@@ -224,7 +224,7 @@ function IssueLabelPicker({
               {candidate.description ? (
                 <span className="text-muted-foreground">
                   {" "}
-                  · <bdi>{candidate.description}</bdi>
+                  · <bdi dir={textDirection(candidate.description)}>{candidate.description}</bdi>
                 </span>
               ) : null}
             </span>
@@ -548,6 +548,7 @@ export function IssueDetailPanel({
     lineBreaks: false,
     threadRef,
     repository: null,
+    projectId: reference.projectId,
   };
 
   const timeline: ReadonlyArray<TimelineItem> = [
