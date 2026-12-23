@@ -4171,6 +4171,7 @@
   "234204b40d0639b7": "正在合并…",
   "ca9c72bbeb3220e5": ["合并此 ", ["term", "select", { "cr": "change request", "mr": "MR", "other": "PR" }], "（", ["method", "select", { "fastForward": "快进", "merge": "合并", "other": "合并", "rebase": "变基", "squash": "压缩合并" }], "）"],
   "29271645ae45d161": ["停止关注 #", ["number"]],
+  "eb73917662d3ca8e": ["关注 #", ["number"], " 的更改"],
   "4d9d14fdf6313400": ["合并 ", ["term", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }], "？"],
   "2dd3fb51c232f8b1": ["这会使用", ["method", "select", { "fastForward": "快进", "merge": "合并", "other": "合并", "rebase": "变基", "squash": "压缩合并" }], "方式合并 #", ["number"], "。"],
   "a6ec8d86cc659ddc": ["与 ", { "i": 1, "v": "v" }, " 存在合并冲突"],

@@ -1,10 +1,11 @@
 import { ThreadDetailsMoreButton } from "./ThreadDetailsControl";
-import type {
-  EnvironmentId,
-  ProjectId,
-  ScopedThreadRef,
-  ThreadPullRequestLink,
-  VcsStatusResult,
+import {
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type ProjectId,
+  type ScopedThreadRef,
+  type ThreadPullRequestLink,
+  type VcsStatusResult,
 } from "@t3tools/contracts";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
@@ -12,6 +13,7 @@ import {
   resolveThreadPullRequestChains,
   threadPullRequestKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
+import { canStartThreadPullRequestWatch } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import { useMessages } from "gt-react";
 import type { ComponentProps, MouseEvent as ReactMouseEvent } from "react";
 
@@ -22,7 +24,8 @@ import {
 } from "@t3tools/client-runtime/change-request-links";
 
 import type { ComposerThreadTarget } from "~/composerDraftStore";
-import { useProjects, useQuietThreadShell } from "~/state/entities";
+import { useProjects, useQuietThreadShell, useServerConfigs } from "~/state/entities";
+import { useEnvironmentScopeDenied } from "~/state/session";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { setThreadDetailsExpanded, useThreadDetailsExpanded } from "~/threadDetailsExpandedStore";
@@ -42,7 +45,7 @@ function ThreadDetailsPrLinkRow({
   link,
   onOpen,
   onActed,
-  onStopWatching,
+  watch,
   composerTarget,
 }: {
   environmentId: EnvironmentId;
@@ -50,7 +53,7 @@ function ThreadDetailsPrLinkRow({
   link: ThreadPullRequestLink;
   onOpen: (event: ReactMouseEvent<HTMLElement>) => void;
   onActed?: (() => void) | undefined;
-  onStopWatching?: (() => void) | undefined;
+  watch?: ComponentProps<typeof ThreadDetailsPrRow>["watch"];
   composerTarget?: ComposerThreadTarget | undefined;
 }) {
   const m = useMessages();
@@ -75,7 +78,7 @@ function ThreadDetailsPrLinkRow({
       project={project}
       label={`#${link.number}${pr?.title ? `: ${pr.title}` : ""}`}
       onOpen={onOpen}
-      onStopWatching={onStopWatching}
+      watch={watch}
       composerTarget={composerTarget}
       {...(onActed ? { onActed } : {})}
     />
@@ -87,6 +90,7 @@ function ThreadDetailsPrRows({
   projectId,
   links,
   currentLink,
+  canStartWatch,
   onOpenLink,
   ...row
 }: ComponentProps<typeof ThreadDetailsPrRow> & {
@@ -94,25 +98,31 @@ function ThreadDetailsPrRows({
   projectId: ProjectId | null;
   links: ReadonlyArray<ThreadPullRequestLink>;
   currentLink: ThreadPullRequestLink | null;
+  canStartWatch: boolean;
   onOpenLink: (event: ReactMouseEvent<HTMLElement>, url: string) => void;
 }) {
   const expanded = useThreadDetailsExpanded(threadRef, "pullRequests");
-  const watch = useAtomCommand(threadEnvironment.watchPullRequest, { reportFailure: true });
-  const stopWatching = (link: ThreadPullRequestLink | null) =>
-    link?.watch === undefined
-      ? undefined
-      : () =>
-          void watch({
-            environmentId: threadRef.environmentId,
-            input: {
-              threadId: threadRef.threadId,
-              host: link.host,
-              repository: link.repository,
-              number: link.number,
-              watching: false,
-            },
-          });
-  const currentRow = <ThreadDetailsPrRow {...row} onStopWatching={stopWatching(currentLink)} />;
+  const setWatching = useAtomCommand(threadEnvironment.watchPullRequest, { reportFailure: true });
+  const watchOf = (link: ThreadPullRequestLink | null) => {
+    if (link === null) return undefined;
+    const watching = link.watch !== undefined;
+    if (!watching && !canStartWatch) return undefined;
+    return {
+      watching,
+      onToggle: () =>
+        void setWatching({
+          environmentId: threadRef.environmentId,
+          input: {
+            threadId: threadRef.threadId,
+            host: link.host,
+            repository: link.repository,
+            number: link.number,
+            watching: !watching,
+          },
+        }),
+    };
+  };
+  const currentRow = <ThreadDetailsPrRow {...row} watch={watchOf(currentLink)} />;
   const rest =
     currentLink === null
       ? []
@@ -141,7 +151,7 @@ function ThreadDetailsPrRows({
               link={link}
               onOpen={(event) => onOpenLink(event, link.url)}
               onActed={row.onActed}
-              onStopWatching={stopWatching(link)}
+              watch={watchOf(link)}
               composerTarget={row.composerTarget}
             />
           ))}
@@ -175,6 +185,15 @@ export function ThreadDetailsThreadPrRows({
     branchSourceControlProvider,
   );
   const openPrLink = useOpenPrLink(threadRef);
+  const supportsWatch =
+    useServerConfigs().get(threadRef.environmentId)?.environment.capabilities
+      .threadPullRequestWatch === true;
+  const operateDenied = useEnvironmentScopeDenied(
+    threadRef.environmentId,
+    AuthOrchestrationOperateScope,
+  );
+  const canStartWatch =
+    supportsWatch && !operateDenied && thread !== null && canStartThreadPullRequestWatch(thread);
   const { currentLink, pr, number, url } = displayed;
   const projects = useProjects();
   const parsed =
@@ -196,6 +215,7 @@ export function ThreadDetailsThreadPrRows({
       projectId={thread?.projectId ?? null}
       links={thread?.pullRequests ?? []}
       currentLink={currentLink}
+      canStartWatch={canStartWatch}
       onOpenLink={openPrLink}
       environmentId={threadRef.environmentId}
       pr={pr}

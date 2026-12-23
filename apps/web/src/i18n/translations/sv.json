@@ -4820,6 +4820,7 @@
   "234204b40d0639b7": "Mergar...",
   "ca9c72bbeb3220e5": ["Merga den här ", ["term", "select", { "cr": "ändringsbegäran", "mr": "merge requesten", "other": "pull requesten" }], " (", ["method", "select", { "fastForward": "fast-forward", "merge": "merge", "other": "merge", "rebase": "rebase", "squash": "squash" }], ")"],
   "29271645ae45d161": ["Sluta bevaka #", ["number"]],
+  "eb73917662d3ca8e": ["Bevaka ändringar i #", ["number"]],
   "4d9d14fdf6313400": ["Merga ", ["term", "select", { "cr": "ändringsbegäran", "mr": "merge requesten", "other": "pull requesten" }], "?"],
   "2dd3fb51c232f8b1": ["Det här mergar #", ["number"], " med ", ["method", "select", { "fastForward": "fast-forward", "merge": "merge", "other": "merge", "rebase": "rebase", "squash": "squash" }], "."],
   "a6ec8d86cc659ddc": ["Merge-konflikter med ", { "i": 1, "v": "v" }],

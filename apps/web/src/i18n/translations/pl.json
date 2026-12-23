@@ -5565,6 +5565,7 @@
   "234204b40d0639b7": "Scalanie...",
   "ca9c72bbeb3220e5": ["Scal ", ["term", "select", { "cr": "to zgłoszenie zmian", "mr": "ten merge request", "other": "ten pull request" }], " (", ["method", "select", { "fastForward": "fast-forward", "merge": "merge", "other": "merge", "rebase": "rebase", "squash": "squash" }], ")"],
   "29271645ae45d161": ["Zakończ obserwację #", ["number"]],
+  "eb73917662d3ca8e": ["Obserwuj zmiany w #", ["number"]],
   "4d9d14fdf6313400": ["Scalić ", ["term", "select", { "cr": "zgłoszenie zmian", "mr": "merge request", "other": "pull request" }], "?"],
   "2dd3fb51c232f8b1": ["To scala #", ["number"], " metodą ", ["method", "select", { "fastForward": "fast-forward", "merge": "merge", "other": "merge", "rebase": "rebase", "squash": "squash" }], "."],
   "a6ec8d86cc659ddc": ["Scalenie koliduje z ", { "i": 1, "v": "v" }],

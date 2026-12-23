@@ -5093,6 +5093,7 @@
   "234204b40d0639b7": "Fusion...",
   "ca9c72bbeb3220e5": ["Fusionner cette ", ["term", "select", { "cr": "demande de modification", "mr": "merge request", "other": "pull request" }], " (", ["method", "select", { "fastForward": "fast-forward", "merge": "merge", "other": "merge", "rebase": "rebase", "squash": "squash" }], ")"],
   "29271645ae45d161": ["Arrêter de surveiller #", ["number"]],
+  "eb73917662d3ca8e": ["Surveiller les changements de #", ["number"]],
   "4d9d14fdf6313400": ["Fusionner la ", ["term", "select", { "cr": "demande de modification", "mr": "merge request", "other": "pull request" }], " ?"],
   "2dd3fb51c232f8b1": ["Cette action fusionne #", ["number"], " avec ", ["method", "select", { "fastForward": "fast-forward", "merge": "merge", "other": "merge", "rebase": "rebase", "squash": "squash" }], "."],
   "a6ec8d86cc659ddc": ["Conflits de fusion avec ", { "i": 1, "v": "v" }],

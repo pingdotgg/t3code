@@ -98,7 +98,7 @@ export function ThreadDetailsPrRow({
   label,
   onOpen,
   onActed,
-  onStopWatching,
+  watch,
   composerTarget,
 }: {
   environmentId: EnvironmentId;
@@ -110,7 +110,7 @@ export function ThreadDetailsPrRow({
   label: string;
   onOpen: (event: ReactMouseEvent<HTMLElement>) => void;
   onActed?: () => void;
-  onStopWatching?: (() => void) | undefined;
+  watch?: { watching: boolean; onToggle: () => void } | undefined;
   /** Fix and Resolve write here instead of checking the pull request out in a new thread. */
   composerTarget?: ComposerThreadTarget | undefined;
 }) {
@@ -513,10 +513,9 @@ export function ThreadDetailsPrRow({
               }
             : null;
 
-  const watching =
-    onStopWatching !== undefined && (detail?.state ?? pr?.state ?? "open") === "open";
+  const watchToggle = (detail?.state ?? pr?.state ?? "open") === "open" ? watch : undefined;
   const watchControl = (part: "secondary" | "icon") =>
-    watching ? (
+    watchToggle ? (
       <SharedTooltipTrigger
         render={
           <ThreadDetailsControl
@@ -525,26 +524,38 @@ export function ThreadDetailsPrRow({
             size="sm"
             part={part}
             className="group/watch"
-            aria-label={gt`Stop watching #${{ number }}`}
-            onClick={onStopWatching}
+            tone={watchToggle.watching ? "default" : "muted"}
+            aria-label={
+              watchToggle.watching
+                ? gt`Stop watching #${{ number }}`
+                : gt`Watch #${{ number }} for changes`
+            }
+            onClick={watchToggle.onToggle}
           />
         }
         label={
-          <>
+          watchToggle.watching ? (
             <T>
               Watching: the agent wakes when checks finish, someone comments, or the branch
               conflicts. Click to stop.
             </T>
-          </>
+          ) : (
+            gt`Watch for changes`
+          )
         }
       >
-        <EyeIcon
-          aria-hidden
-          className={cn(part === "icon" ? "size-3.5" : "size-4", "group-hover/watch:hidden")}
-        />
+        {watchToggle.watching ? (
+          <EyeIcon
+            aria-hidden
+            className={cn(part === "icon" ? "size-3.5" : "size-4", "group-hover/watch:hidden")}
+          />
+        ) : null}
         <EyeOffIcon
           aria-hidden
-          className={cn(part === "icon" ? "size-3.5" : "size-4", "hidden group-hover/watch:block")}
+          className={cn(
+            part === "icon" ? "size-3.5" : "size-4",
+            watchToggle.watching && "hidden group-hover/watch:block",
+          )}
         />
       </SharedTooltipTrigger>
     ) : null;
@@ -586,7 +597,7 @@ export function ThreadDetailsPrRow({
 
   return (
     <>
-      {detail !== null && (showChecks || trailingAction !== null || watching) ? (
+      {detail !== null && (showChecks || trailingAction !== null || watchToggle) ? (
         <div className="pb-1.5">
           {openRow(detail.title, "row", true)}
           <div className="flex h-5 min-w-0 items-center gap-0.5 ps-9 pe-2.5 text-xs text-muted-foreground pointer-coarse:h-8">
@@ -629,7 +640,7 @@ export function ThreadDetailsPrRow({
             ) : null}
           </div>
         </div>
-      ) : watching ? (
+      ) : watchToggle ? (
         <div className={THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS}>
           {openRow(label, "primary")}
           <span aria-hidden="true" className={THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS} />
