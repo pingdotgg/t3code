@@ -1635,6 +1635,30 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("keeps a background subagent running and stoppable when its parent's turn fails", () =>
+    Effect.gen(function* () {
+      const { harness, thread, session } = yield* openResumed([
+        ...launchedAndRunning,
+        execFail({ type: "provider.invalid-request", message: "Bad request" }),
+        ...interruptSeq(CHILD),
+        execInt(CHILD),
+      ]);
+      const { turn, terminal } = yield* thread.turn("hi");
+      assert.equal(terminal.status, "failed");
+      assert.isTrue(
+        yield* session.hasPendingBackgroundWorkForThread!(thread.currentProviderThread()),
+      );
+      assert.equal(harness.subagents().find((s) => s.title === "Sleep")?.status, "running");
+      assert.lengthOf(thread.currentProviderThread().pendingBackgroundTasks ?? [], 1);
+      if (terminal.status === "failed") assert.isTrue(terminal.childTurnsContinue);
+      yield* turn.interrupt({ requestRuntimeRestart: true });
+      yield* harness.awaitEventOf(
+        "subagent.updated",
+        (e) => e.subagent.title === "Sleep" && e.subagent.status === "interrupted",
+      );
+    }),
+  );
+
   it.effect("stops a foreground subagent's background subagent after the turn ended", () =>
     Effect.gen(function* () {
       const offered = yield* Deferred.make<void>();
