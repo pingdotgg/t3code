@@ -594,3 +594,46 @@ it("notifies like the sidebar when the filtered project has not loaded", async (
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
 });
+
+it("notifies when a side chat finishes", async () => {
+  await using app = setup();
+  const sideChat = (latestTurn: (typeof thread)["latestTurn"], hasPendingApprovals = false) => ({
+    status: "live",
+    snapshot: Option.some({
+      threads: [
+        toV2ThreadShell({ ...thread, id: "parent" }),
+        {
+          ...toV2ThreadShell({
+            ...thread,
+            id: "side-chat",
+            title: "Side question",
+            latestTurn,
+            hasPendingApprovals,
+          }),
+          lineage: {
+            rootThreadId: "parent",
+            parentThreadId: "parent",
+            relationshipToParent: "fork",
+            sideChat: true,
+          },
+        },
+      ],
+    }),
+  });
+  state.shells.set("one", sideChat(thread.latestTurn));
+  app.start();
+  // Its requests notify through the parent, so only the result is its own.
+  state.shells.set("one", sideChat(thread.latestTurn, true));
+  state.shells.set(
+    "one",
+    sideChat({ turnId: "turn", state: "completed", completedAt: "2026-09-13T07:00:01.000Z" }),
+  );
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  expect(TestNotification.sent[0]?.title).toBe("Thread completed");
+  expect(TestNotification.sent[0]?.options.body).toBe("Side question");
+  TestNotification.sent[0]!.dispatchEvent(new Event("click"));
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: EnvironmentId.make("one"), threadId: "parent" },
+  });
+});

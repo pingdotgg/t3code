@@ -307,6 +307,13 @@ import {
   threadFeedEntryMatchesSource,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
+  expandRunFold,
+  INITIAL_RUN_FOLDS,
+  runFoldsAfterLatestRunChange,
+  toggleRunFold,
+  type RunFolds,
+} from "@t3tools/client-runtime/work-log/run-folds";
+import {
   historyGapSeamsByRow,
   INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
   transitionThreadHistoryAutoLoad,
@@ -3743,17 +3750,18 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     readonly copiedRowId: string | null;
     readonly expandedWorkGroups: Record<string, boolean>;
     readonly expandedWorkRows: Record<string, boolean>;
-    readonly expandedTurnIds: ReadonlySet<RunId>;
+    readonly runFolds: RunFolds;
     readonly revealedMessageId: MessageId | null;
   }>({
     copiedRowId: null,
     expandedWorkGroups: {},
     expandedWorkRows: {},
-    expandedTurnIds: new Set(),
+    runFolds: INITIAL_RUN_FOLDS,
     revealedMessageId: null,
   });
-  const { copiedRowId, expandedWorkGroups, expandedWorkRows, expandedTurnIds, revealedMessageId } =
+  const { copiedRowId, expandedWorkGroups, expandedWorkRows, runFolds, revealedMessageId } =
     interactionState;
+  const expandedTurnIds = runFolds.expandedRunIds;
   const markdownLinkRequest = useRef<AbortController | null>(null);
   const onInlinePlaybackStart = () => {
     markdownLinkRequest.current?.abort();
@@ -4667,7 +4675,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   if (jumpRunId && !expandedTurnIds.has(jumpRunId)) {
     setInteractionState((current) => ({
       ...current,
-      expandedTurnIds: new Set(current.expandedTurnIds).add(jumpRunId),
+      runFolds: expandRunFold(current.runFolds, jumpRunId),
     }));
   }
   const handedOffSetup =
@@ -5014,27 +5022,16 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     historyLeadingItemId,
     historyLoading,
   ]);
-  // An interrupted run unfolds; a run that is no longer latest folds back.
   const [previousLatestRun, setPreviousLatestRun] = useState(props.latestRun);
   if (previousLatestRun !== props.latestRun) {
     setPreviousLatestRun(props.latestRun);
     const latest = props.latestRun;
     const previous = previousLatestRun;
     if (latest && previous) {
-      if (latest.runId !== previous.runId) {
-        if (expandedTurnIds.has(previous.runId)) {
-          setInteractionState((current) => {
-            const next = new Set(current.expandedTurnIds);
-            next.delete(previous.runId);
-            return { ...current, expandedTurnIds: next };
-          });
-        }
-      } else if (previous.status === "running" && latest.status === "interrupted") {
-        setInteractionState((current) => ({
-          ...current,
-          expandedTurnIds: new Set(current.expandedTurnIds).add(latest.runId),
-        }));
-      }
+      setInteractionState((current) => {
+        const next = runFoldsAfterLatestRunChange(current.runFolds, previous, latest);
+        return next === current.runFolds ? current : { ...current, runFolds: next };
+      });
     }
   }
 
@@ -5084,14 +5081,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     });
   };
 
+  const working = props.activeWorkStartedAt !== null || props.runlessWorkActive === true;
   const captureDisclosurePosition = (anchorKey: string, pauseLiveFollow = false) => {
     const list = listRef.current;
-    const working = props.activeWorkStartedAt !== null || props.runlessWorkActive === true;
     if (list && (pauseLiveFollow || !(working && list.getState().isFollowingEnd))) {
       list.cancelScroll();
       list.anchorVisibleContent({ key: anchorKey });
     }
-    if (list && !reduceMotion) {
+    if (list && !working && !reduceMotion) {
       const state = list.getState();
       const anchorIndex = state.indexByKey(anchorKey);
       if (anchorIndex !== undefined) {
@@ -5130,7 +5127,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const preserveDisclosurePosition = useStableCallback(captureDisclosurePosition);
 
   const handleItemSizeChanged = (info: { readonly itemKey: string; readonly size: number }) => {
-    if (disclosureMotionRef.current && !disclosureMotionRef.current.playing) {
+    // A stream can resize rows every frame. Let an idle toggle finish if work starts mid-hold.
+    if (!working && disclosureMotionRef.current && !disclosureMotionRef.current.playing) {
       settleDisclosureAfterLayout();
     }
     const reflowAnchor = reflowAnchorRef.current;
@@ -5253,15 +5251,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
 
   const onToggleTurnFold = (runId: RunId) => {
     preserveDisclosurePosition(`run-fold:${runId}`);
-    setInteractionState((current) => {
-      const next = new Set(current.expandedTurnIds);
-      if (next.has(runId)) {
-        next.delete(runId);
-      } else {
-        next.add(runId);
-      }
-      return { ...current, expandedTurnIds: next };
-    });
+    setInteractionState((current) => ({
+      ...current,
+      runFolds: toggleRunFold(current.runFolds, runId),
+    }));
   };
 
   const onPressPreview = useStableCallback((source: FilePreviewSource) => {

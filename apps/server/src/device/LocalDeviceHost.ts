@@ -240,13 +240,9 @@ const hubEnvironment = Effect.fn("LocalDeviceHost.hubEnvironment")(function* (
           Effect.orElseSucceed(() => ""),
         ),
     );
-    // The hub passes -gpu auto, which headless macOS renders in software at several times the CPU.
-    // A later -gpu wins, and one the user set comes after this default.
-    const gpu =
-      platform === "darwin" && !/(?:^|\s)-gpu\b/.test(env.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS ?? "")
-        ? "-gpu host"
-        : "";
-    const overrides = [...cameraArgs, gpu].filter(Boolean).join(" ");
+    // The hub's headless -gpu auto selects software rendering even on GPU-equipped Macs and PCs.
+    const gpu = platform === "win32" || platform === "darwin" ? "-gpu host" : "";
+    const overrides = [gpu, ...cameraArgs].filter(Boolean).join(" ");
     if (overrides) {
       env.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS = [overrides, env.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS]
         .filter(Boolean)

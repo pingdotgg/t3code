@@ -161,6 +161,8 @@ export function HtmlRenderWebView(props: {
         // with vertical overflow hold vertical drags until they reach an edge.
         nestedScrollEnabled={props.nested && overflow.y}
         overScrollMode={props.nested ? "never" : "always"}
+        // iOS asks about subframes too, and the default list cancels srcdoc iframes.
+        originWhitelist={["http://*", "https://*", "about:srcdoc"]}
         onShouldStartLoadWithRequest={(request) =>
           request.isTopFrame === false ||
           withoutFragment(request.url) === withoutFragment(props.uri)

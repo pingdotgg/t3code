@@ -21,7 +21,7 @@ Devices run on the environment's server machine (or an SSH/Simlock device host):
 
 Restart the environment server after installing SDK tools or changing `PATH` / `SERVE_EMU_FFMPEG`.
 
-On macOS, Android Emulators render with the Mac's GPU (`-gpu host`). To use another mode, set it in `EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS` on the device host, such as `-gpu swiftshader_indirect`.
+On macOS and Windows, T3 Code requests the host GPU for smoother Android emulator graphics. If the emulator fails to start or shows a black screen, set `EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS="-gpu auto"` on the host to restore automatic selection. Restart the environment server (for SSH devices, turn device support off and on), then power off and restart any running emulator.
 
 ## Agents and devices
 
