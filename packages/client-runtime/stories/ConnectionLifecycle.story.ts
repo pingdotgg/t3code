@@ -6,8 +6,13 @@ import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
-import { PrimaryConnectionRegistration } from "../src/connection/catalog.ts";
-import { PrimaryConnectionTarget } from "../src/connection/model.ts";
+import {
+  BearerConnectionCredential,
+  BearerConnectionProfile,
+  BearerConnectionRegistration,
+  PrimaryConnectionRegistration,
+} from "../src/connection/catalog.ts";
+import { BearerConnectionTarget, PrimaryConnectionTarget } from "../src/connection/model.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { Auth, Connection } = Story;
@@ -707,6 +712,79 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
             }),
           );
           expect([...(yield* Fiber.join(sizes))]).toEqual([0, boxes.length]);
+        }),
+      ),
+    );
+  });
+
+  it.effect("keeps a published platform environment unused until its credential is saved", () => {
+    const define = (name: string) =>
+      Story.Host.define(`env-platform-${name}`, {
+        label: name,
+        httpBaseUrl: `https://${name}.example.test`,
+      });
+    const primary = define("primary");
+    const first = define("first");
+    const second = define("second");
+    const connectionIdOf = (box: typeof first) => `bearer:${box.environmentId}`;
+
+    return Story.make({ name: "platform-credential-before-use", hosts: [primary, first, second] })(
+      Story.do("hold the first save and use the environment queued behind it", (state) =>
+        Effect.gen(function* () {
+          const registry = state.registry();
+          const saving = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          const order: Array<string> = [];
+          state.storage.beforeCredentialPut = (connectionId) =>
+            connectionId === connectionIdOf(first)
+              ? Deferred.succeed(saving, undefined).pipe(Effect.andThen(Deferred.await(release)))
+              : Effect.sync(() => {
+                  order.push("saved");
+                });
+
+          const primaryHost = state.host(primary);
+          yield* state.platform.setPlatformRegistrations([
+            new PrimaryConnectionRegistration({
+              target: new PrimaryConnectionTarget({
+                environmentId: primaryHost.environmentId,
+                label: primaryHost.descriptor.label,
+                httpBaseUrl: primaryHost.httpBaseUrl,
+                wsBaseUrl: primaryHost.wsBaseUrl,
+              }),
+            }),
+            ...[first, second].map((box) => {
+              const host = state.host(box);
+              const connectionId = connectionIdOf(box);
+              const { environmentId } = host;
+              const { label } = host.descriptor;
+              return new BearerConnectionRegistration({
+                target: new BearerConnectionTarget({ environmentId, label, connectionId }),
+                profile: new BearerConnectionProfile({
+                  connectionId,
+                  environmentId,
+                  label,
+                  httpBaseUrl: host.httpBaseUrl,
+                  wsBaseUrl: host.wsBaseUrl,
+                }),
+                credential: new BearerConnectionCredential({ token: `${environmentId}-token` }),
+              });
+            }),
+          ]);
+          yield* Deferred.await(saving);
+
+          expect((yield* SubscriptionRef.get(registry.entries)).size).toBe(3);
+          const used = yield* registry
+            .run(
+              second.environmentId,
+              Effect.sync(() => order.push("used")),
+            )
+            .pipe(Effect.forkChild({ startImmediately: true }));
+          // The primary does not wait for the held save.
+          yield* state.awaitState(primary.environmentId, (s) => s.phase === "connected");
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(used);
+          expect(order).toEqual(["saved", "used"]);
+          yield* state.awaitState(second.environmentId, (s) => s.phase === "connected");
         }),
       ),
     );
