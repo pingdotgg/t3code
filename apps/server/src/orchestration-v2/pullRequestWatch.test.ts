@@ -1083,6 +1083,7 @@ describe("evaluatePullRequestWatch", () => {
     }
     // Hosts still count the told status as pending, and watching again starts from their answer.
     const waiting = evaluate(watch({ awaitingBaseline: "all" }), alone, noRemarks, 0);
+    assert.deepEqual(waiting.changes, []);
     const told = evaluate(waiting.next, alone, noRemarks, 60 * 60_000);
     const again = { ...told.next, checksPending: true };
     assert.deepEqual(anHourLater(again, alone).flat(), []);
