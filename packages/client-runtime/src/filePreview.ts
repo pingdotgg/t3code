@@ -36,6 +36,15 @@ export async function readFilePreviewSize(
   }
 }
 
+/** The text of a file that is valid UTF-8, or null: legacy encodings fail the strict decode. */
+export function decodeUtf8(bytes: ArrayBuffer | Uint8Array<ArrayBuffer>): string | null {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
 const RETRY_DELAY_MS = 2_000;
 
 const refusals = new WeakSet<Error>();
