@@ -66,7 +66,6 @@ export function useThreadServersMenu(
   if (servers.length === 0) return null;
   return {
     id: "thread-servers",
-    title: gt({ context: "thread details section: running dev servers" })`Servers`,
     inline: true,
     items: servers.map((server) => ({
       id: `stop-server-${server.pid}:${server.port}`,
