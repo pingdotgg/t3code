@@ -52,6 +52,9 @@ const setup = (options: {
   return { align, layer };
 };
 
+const collect = (batches: SpeechAligner.AlignmentSession["finish"]) =>
+  Stream.runCollect(batches).pipe(Effect.map((all) => all.flat()));
+
 const spoken = (text: string, words: ReadonlyArray<{ start: number; end: number }>) =>
   words.map((word) => text.slice(word.start, word.end));
 
@@ -86,18 +89,20 @@ it.effect("aligns each stretch once its audio is complete and spreads what it ca
     const first = { start: 0, end: 20 };
     const second = { start: 21, end: 30 };
     expect(
-      yield* session.push({ pcm: silence(1), rate: RATE, startSeconds: 0, span: first }),
+      yield* collect(session.push({ pcm: silence(1), rate: RATE, startSeconds: 0, span: first })),
     ).toEqual([]);
     expect(
-      yield* session.push({ pcm: silence(1.5), rate: RATE, startSeconds: 1, span: first }),
+      yield* collect(session.push({ pcm: silence(1.5), rate: RATE, startSeconds: 1, span: first })),
     ).toEqual([]);
     // The second stretch's audio arriving completes the first.
-    const words = yield* session.push({
-      pcm: silence(2),
-      rate: RATE,
-      startSeconds: 3,
-      span: second,
-    });
+    const words = yield* collect(
+      session.push({
+        pcm: silence(2),
+        rate: RATE,
+        startSeconds: 3,
+        span: second,
+      }),
+    );
     expect(fake.align).toHaveBeenCalledTimes(1);
     const request = fake.align.mock.calls[0]![0];
     expect(request.text).toBe("alpha beta gamma");
@@ -114,11 +119,46 @@ it.effect("aligns each stretch once its audio is complete and spreads what it ca
     expect(words[2]!.startSeconds).toBeCloseTo(ENCODER_DELAY + 1, 6);
     expect(words[2]!.endSeconds).toBeCloseTo(ENCODER_DELAY + 1.6, 6);
 
-    const rest = yield* session.finish;
+    const rest = yield* collect(session.finish);
     expect(fake.align.mock.calls[1]![0].text).toBe("delta");
     expect(spoken(text, rest)).toEqual(["設定", "delta."]);
     expect(rest[0]!.startSeconds).toBeCloseTo(3 + ENCODER_DELAY, 6);
     expect(rest[1]!.startSeconds).toBeCloseTo(3 + ENCODER_DELAY + 0.9, 6);
+  }).pipe(Effect.provide(fake.layer));
+});
+
+it.effect("times a long stretch's first words while its audio is still arriving", () => {
+  const heard = (count: number) =>
+    Array.from({ length: count }, (_, index) => ["word", index * 0.5, index * 0.5 + 0.4] as const);
+  const fake = setup({ installed: true, aligned: [heard(13), heard(11)] });
+  return Effect.gen(function* () {
+    const aligner = yield* SpeechAligner.SpeechAligner;
+    const text = Array.from({ length: 20 }, () => "word").join(" ");
+    const span = { start: 0, end: text.length };
+    const session = (yield* aligner.session(text, "en"))!;
+    expect(
+      yield* collect(session.push({ pcm: silence(7), rate: RATE, startSeconds: 0, span })),
+    ).toEqual([]);
+    const first = yield* collect(
+      session.push({ pcm: silence(3), rate: RATE, startSeconds: 7, span }),
+    );
+    // Nine words are timed; the four after them are aligned along as a guard and timed later.
+    const window = fake.align.mock.calls[0]![0];
+    expect(window.text.split(" ")).toHaveLength(13);
+    expect(window.audio.samples.length).toBe(Math.ceil(64 * 0.12 * RATE));
+    expect(first.map((word) => word.start)).toEqual([0, 5, 10, 15, 20, 25, 30, 35, 40]);
+    expect(first[8]!.endSeconds).toBeCloseTo(ENCODER_DELAY + 4.4, 6);
+
+    // The rest is timed from the audio after the last timed word.
+    const rest = yield* collect(session.finish);
+    const remaining = fake.align.mock.calls[1]![0];
+    expect(remaining.text.split(" ")).toHaveLength(11);
+    expect(remaining.audio.samples.length).toBe(5.6 * RATE);
+    expect(rest.map((word) => word.start)).toEqual(
+      Array.from({ length: 11 }, (_, index) => 45 + index * 5),
+    );
+    expect(rest[0]!.startSeconds).toBeCloseTo(ENCODER_DELAY + 4.4, 6);
+    expect(rest[1]!.startSeconds).toBeCloseTo(ENCODER_DELAY + 4.9, 6);
   }).pipe(Effect.provide(fake.layer));
 });
 
@@ -131,22 +171,26 @@ it.effect("estimates a stretch's words when alignment fails", () => {
     const aligner = yield* SpeechAligner.SpeechAligner;
     const text = "Alpha.\nBeta.";
     const session = (yield* aligner.session(text, "auto"))!;
-    yield* session.push({
-      pcm: silence(2),
-      rate: RATE,
-      startSeconds: 0,
-      span: { start: 0, end: 6 },
-    });
-    const estimated = yield* session.push({
-      pcm: silence(1),
-      rate: RATE,
-      startSeconds: 2,
-      span: { start: 7, end: 12 },
-    });
+    yield* collect(
+      session.push({
+        pcm: silence(2),
+        rate: RATE,
+        startSeconds: 0,
+        span: { start: 0, end: 6 },
+      }),
+    );
+    const estimated = yield* collect(
+      session.push({
+        pcm: silence(1),
+        rate: RATE,
+        startSeconds: 2,
+        span: { start: 7, end: 12 },
+      }),
+    );
     expect(spoken(text, estimated)).toEqual(["Alpha."]);
     expect(estimated[0]!.startSeconds).toBeCloseTo(ENCODER_DELAY, 6);
     expect(estimated[0]!.endSeconds).toBeCloseTo(ENCODER_DELAY + 2, 6);
-    const timed = yield* session.finish;
+    const timed = yield* collect(session.finish);
     expect(timed[0]!.startSeconds).toBeCloseTo(2 + ENCODER_DELAY + 0.2, 6);
   }).pipe(Effect.provide(fake.layer));
 });
@@ -167,14 +211,16 @@ it.effect("keeps CJK sentence spans split without whitespace", () => {
     const text = "こんにちは。元気ですか？";
     const [first, second] = speechSentenceSpans(text);
     const session = (yield* aligner.session(text, "ja"))!;
-    yield* session.push({ pcm: silence(1), rate: RATE, startSeconds: 0, span: first! });
-    const firstWords = yield* session.push({
-      pcm: silence(1),
-      rate: RATE,
-      startSeconds: 1,
-      span: second!,
-    });
-    const secondWords = yield* session.finish;
+    yield* collect(session.push({ pcm: silence(1), rate: RATE, startSeconds: 0, span: first! }));
+    const firstWords = yield* collect(
+      session.push({
+        pcm: silence(1),
+        rate: RATE,
+        startSeconds: 1,
+        span: second!,
+      }),
+    );
+    const secondWords = yield* collect(session.finish);
     expect(spoken(text, firstWords)).toEqual(["こんにちは。"]);
     expect(spoken(text, secondWords)).toEqual(["元気ですか？"]);
     expect(fake.align).not.toHaveBeenCalled();

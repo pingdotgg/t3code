@@ -173,11 +173,11 @@ it.effect("times PCM-only audio with the aligner and ends timings once it has fi
     const session = vi.fn(() =>
       Effect.succeed({
         push: (part: SpeechAligner.AlignmentAudio) =>
-          Effect.sync(() => {
+          Stream.sync(() => {
             pushed.push(part);
             return [word(0)];
           }),
-        finish: Deferred.await(finishing).pipe(Effect.as([word(5)])),
+        finish: Stream.fromEffect(Deferred.await(finishing).pipe(Effect.as([word(5)]))),
       }),
     );
     yield* Effect.gen(function* () {
@@ -275,10 +275,8 @@ it.effect("reports the loudness of PCM audio on the MP3's clock, shifted with a 
         // "this" is timed at the start of the second frame, so a lead-in is cut there.
         const session = () =>
           Effect.succeed({
-            push: () => Effect.succeed([]),
-            finish: Effect.succeed([
-              { start: 5, end: 9, startSeconds: 1152 / 44100, endSeconds: 1 },
-            ]),
+            push: () => Stream.empty,
+            finish: Stream.make([{ start: 5, end: 9, startSeconds: 1152 / 44100, endSeconds: 1 }]),
           });
         return yield* Effect.gen(function* () {
           const streams = yield* SpeechSynthesisStreams.SpeechSynthesisStreams;

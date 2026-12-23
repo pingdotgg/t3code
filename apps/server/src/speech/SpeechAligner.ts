@@ -2,6 +2,7 @@ import type { SpeechSynthesisWord } from "@t3tools/contracts/readAloud";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
 import type { SpeechSpan } from "./localSynthesisWorker.ts";
@@ -36,10 +37,46 @@ export type AlignmentAudio = {
 
 /** Times one reply's words from its audio, a stretch of text at a time as the audio arrives. */
 export type AlignmentSession = {
-  /** Returns the words of the stretch before `audio`'s, once its audio is complete. */
-  readonly push: (audio: AlignmentAudio) => Effect.Effect<ReadonlyArray<SpeechSynthesisWord>>;
+  /**
+   * The words `audio` completes, in batches as each is timed: the first words of its own stretch
+   * once enough of a long one is here, and the rest of the stretch before it.
+   */
+  readonly push: (audio: AlignmentAudio) => Stream.Stream<ReadonlyArray<SpeechSynthesisWord>>;
   /** Times the words of the last stretch. */
-  readonly finish: Effect.Effect<ReadonlyArray<SpeechSynthesisWord>>;
+  readonly finish: Stream.Stream<ReadonlyArray<SpeechSynthesisWord>>;
+};
+
+// A cloud voice speaks up to 1,000 characters as one stretch, which would be timed only once all
+// of it has arrived and been aligned. A long stretch is timed a window of words at a time instead,
+// from the audio that is sure to hold them. The guard words after a window are aligned with it
+// and timed again with the next: they take the error where the audio and the text given end apart.
+const FIRST_WINDOW_CHARACTERS = 40;
+const WINDOW_CHARACTERS = 120;
+const GUARD_CHARACTERS = 20;
+// Until a window has measured the voice: slower than speech at the lowest speed setting.
+const SLOWEST_SECONDS_PER_CHARACTER = 0.12;
+const WINDOW_AUDIO_MARGIN = 1.25;
+
+type Window = {
+  /** Words the window times, then guard words, and the audio aligned to both. */
+  readonly count: number;
+  readonly guard: number;
+  readonly samples: number;
+};
+
+type Stretch = {
+  readonly span: SpeechSpan;
+  readonly rate: number;
+  readonly startSeconds: number;
+  readonly words: ReadonlyArray<{ readonly start: number; readonly end: number }>;
+  readonly spellings: ReadonlyArray<string | undefined>;
+  readonly parts: Int16Array[];
+  samples: number;
+  /** Words already timed, and the samples before the first word that is not. */
+  timed: number;
+  consumed: number;
+  /** The next window; none once the words left are timed with the stretch's end. */
+  window: Window | undefined;
 };
 
 export class SpeechAligner extends Context.Service<
@@ -111,34 +148,69 @@ const make = Effect.gen(function* () {
     const code = language.toLowerCase().split("-")[0]!;
     // The romanized text carries no language of its own; the code is only recorded.
     const alignmentLanguage = code === "auto" ? "und" : code;
-    let pending: AlignmentAudio[] = [];
+    let current: Stretch | undefined;
 
-    const alignSpan = Effect.fnUntraced(function* (parts: ReadonlyArray<AlignmentAudio>) {
-      const [first] = parts;
-      if (!first) return [];
-      const span = first.span;
-      const rate = first.rate;
-      const length = parts.reduce((total, part) => total + part.pcm.length, 0);
+    const windowOf = (stretch: Stretch): Window | undefined => {
+      const { words, spellings, timed } = stretch;
+      const first = words[timed];
+      if (!first) return undefined;
+      const size = timed === 0 ? FIRST_WINDOW_CHARACTERS : WINDOW_CHARACTERS;
+      const last = words.findIndex(
+        (word, index) => index >= timed && word.end - first.start >= size,
+      );
+      if (last < 0) return undefined;
+      const guard = words.findIndex(
+        (word, index) => index > last && word.end - words[last]!.end >= GUARD_CHARACTERS,
+      );
+      // Both need a word the aligner can place: the window to be timed, the guard to end it.
+      if (
+        guard < 0 ||
+        !spellings.slice(timed, last + 1).some(Boolean) ||
+        !spellings.slice(last + 1, guard + 1).some(Boolean)
+      )
+        return undefined;
+      const said = first.start - words[0]!.start;
+      const secondsPerCharacter =
+        stretch.consumed > 0 && said > 0
+          ? (stretch.consumed / stretch.rate / said) * WINDOW_AUDIO_MARGIN
+          : SLOWEST_SECONDS_PER_CHARACTER;
+      return {
+        count: last + 1 - timed,
+        guard: guard - last,
+        samples: Math.ceil((words[guard]!.end - first.start) * secondsPerCharacter * stretch.rate),
+      };
+    };
+
+    /** Times the next `count` untimed words from the next `length` samples of untimed audio. */
+    const timeWords = Effect.fnUntraced(function* (
+      stretch: Stretch,
+      count: number,
+      length: number,
+    ) {
       const samples = new Float32Array(length);
+      let skip = stretch.consumed;
       let offset = 0;
-      for (const part of parts) {
-        for (let index = 0; index < part.pcm.length; index++)
-          samples[offset + index] = part.pcm[index]! / 0x8000;
-        offset += part.pcm.length;
+      for (const part of stretch.parts) {
+        if (offset === length) break;
+        if (skip >= part.length) {
+          skip -= part.length;
+          continue;
+        }
+        for (let index = skip; index < part.length && offset < length; index++)
+          samples[offset++] = part[index]! / 0x8000;
+        skip = 0;
       }
-      const startSeconds = first.startSeconds + MP3_ENCODER_DELAY_SAMPLES / rate;
-      const bounds = { startSeconds, endSeconds: startSeconds + length / rate };
-      const words = textWords(text.slice(span.start, span.end)).map((word) => ({
-        start: span.start + word.start,
-        end: span.start + word.end,
-      }));
-      const spellings = words.map((word) => alignerSpelling(text.slice(word.start, word.end)));
+      const startSeconds =
+        stretch.startSeconds + (stretch.consumed + MP3_ENCODER_DELAY_SAMPLES) / stretch.rate;
+      const bounds = { startSeconds, endSeconds: startSeconds + length / stretch.rate };
+      const words = stretch.words.slice(stretch.timed, stretch.timed + count);
+      const spellings = stretch.spellings.slice(stretch.timed, stretch.timed + count);
       const spelled = spellings.map((spelling) => !!spelling);
       const transcript = spellings.filter((spelling) => !!spelling).join(" ");
       const aligned = transcript
         ? yield* local
             .align({
-              audio: { samples, sampleRate: rate, channels: 1 },
+              audio: { samples, sampleRate: stretch.rate, channels: 1 },
               text: transcript,
               language: alignmentLanguage,
               options: ALIGNMENT_OPTIONS,
@@ -151,30 +223,96 @@ const make = Effect.gen(function* () {
         : [];
       // Without a time for every word it spelled, the words are spread over the audio instead.
       const complete = aligned.length === spelled.filter(Boolean).length;
-      return timeSpanWords(
-        text,
-        words,
-        complete ? spelled : spelled.map(() => false),
-        complete ? aligned : [],
-        bounds,
+      return {
+        complete,
+        startSeconds,
+        words: timeSpanWords(
+          text,
+          words,
+          complete ? spelled : spelled.map(() => false),
+          complete ? aligned : [],
+          bounds,
+        ),
+      };
+    });
+
+    // The windows whose audio is already here, one batch of words each, so the first is out
+    // before the later ones are aligned.
+    const windows = (stretch: Stretch): Stream.Stream<ReadonlyArray<SpeechSynthesisWord>> =>
+      Stream.suspend(() => {
+        const window = stretch.window;
+        if (!window || stretch.samples - stretch.consumed < window.samples) return Stream.empty;
+        return Stream.fromEffect(
+          timeWords(stretch, window.count + window.guard, window.samples).pipe(
+            Effect.map(({ complete, startSeconds, words }) => {
+              // The stretch's end times whatever a failed window leaves.
+              if (!complete) {
+                stretch.window = undefined;
+                return [];
+              }
+              const timed = words.slice(0, window.count);
+              const cut = Math.round((timed.at(-1)!.endSeconds - startSeconds) * stretch.rate);
+              stretch.consumed += Math.min(Math.max(cut, 0), window.samples);
+              stretch.timed += window.count;
+              stretch.window = windowOf(stretch);
+              return timed;
+            }),
+          ),
+        ).pipe(Stream.concat(windows(stretch)));
+      });
+
+    const rest = (stretch: Stretch) =>
+      windows(stretch).pipe(
+        Stream.concat(
+          Stream.fromEffect(
+            Effect.suspend(() =>
+              timeWords(
+                stretch,
+                stretch.words.length - stretch.timed,
+                stretch.samples - stretch.consumed,
+              ),
+            ).pipe(Effect.map(({ words }) => words)),
+          ),
+        ),
       );
-    });
 
-    const push = Effect.fnUntraced(function* (audio: AlignmentAudio) {
-      const current = pending[0];
-      const done =
-        current && (current.span.start !== audio.span.start || current.span.end !== audio.span.end)
-          ? pending
-          : undefined;
-      if (done) pending = [];
-      pending.push(audio);
-      return done ? yield* alignSpan(done) : [];
-    });
+    const push = (audio: AlignmentAudio) =>
+      Stream.suspend(() => {
+        const done =
+          current &&
+          (current.span.start !== audio.span.start || current.span.end !== audio.span.end)
+            ? current
+            : undefined;
+        if (done) current = undefined;
+        if (!current) {
+          const words = textWords(text.slice(audio.span.start, audio.span.end)).map((word) => ({
+            start: audio.span.start + word.start,
+            end: audio.span.start + word.end,
+          }));
+          current = {
+            span: audio.span,
+            rate: audio.rate,
+            startSeconds: audio.startSeconds,
+            words,
+            spellings: words.map((word) => alignerSpelling(text.slice(word.start, word.end))),
+            parts: [],
+            samples: 0,
+            consumed: 0,
+            timed: 0,
+            window: undefined,
+          };
+          current.window = windowOf(current);
+        }
+        const stretch = current;
+        stretch.parts.push(audio.pcm);
+        stretch.samples += audio.pcm.length;
+        return done ? Stream.concat(rest(done), windows(stretch)) : windows(stretch);
+      });
 
-    const finish = Effect.suspend(() => {
-      const done = pending;
-      pending = [];
-      return alignSpan(done);
+    const finish = Stream.suspend(() => {
+      const done = current;
+      current = undefined;
+      return done ? rest(done) : Stream.empty;
     });
 
     return { push, finish } satisfies AlignmentSession;
