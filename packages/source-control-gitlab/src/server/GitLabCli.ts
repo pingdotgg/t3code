@@ -19,7 +19,9 @@ import {
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
+import { combinedAuthOutput } from "@t3tools/source-control-core/server/discovery";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
+import { parseGitLabAuthStatusHosts } from "./gitLabAuthStatus.ts";
 import {
   decodeGitLabMergeRequestJson,
   decodeGitLabMergeRequestListJson,
@@ -330,6 +332,8 @@ export class GitLabCli extends Context.Service<
     readonly getRepositoryCloneUrls: (input: {
       readonly cwd: string;
       readonly repository: string;
+      /** Set for a merge request's repository, which glab looks up on the checkout's host. */
+      readonly host?: string;
     }) => Effect.Effect<GitLabRepositoryCloneUrls, GitLabCliError>;
 
     readonly createRepository: (input: {
@@ -506,6 +510,9 @@ export const WITHOUT_ENVIRONMENT_TOKEN = Object.fromEntries(
   ENVIRONMENT_TOKEN_VARIABLES.map((name) => [name, ""]),
 );
 
+/** Each names glab's default host, which then is the user's own choice. */
+const DEFAULT_HOST_VARIABLES = ["GITLAB_HOST", "GITLAB_URI", "GL_HOST"] as const;
+
 export const hasEnvironmentToken = (environment: NodeJS.ProcessEnv) =>
   ENVIRONMENT_TOKEN_VARIABLES.some((name) => environment[name]?.trim());
 
@@ -528,7 +535,7 @@ export const make = Effect.gen(function* () {
   const defaultHostname = defaultGitLabHost.replace(/:\d+$/, "");
 
   // With no host named, glab picks one from the checkout's remotes.
-  const checkoutHasOtherHost = (cwd: string) =>
+  const checkoutHasRemote = (cwd: string, matches: (hostname: string) => boolean) =>
     process
       .run({
         operation: "GitLabCli.remotes",
@@ -541,7 +548,7 @@ export const make = Effect.gen(function* () {
         Effect.map((result) =>
           result.stdout.split("\n").some((line) => {
             const remote = parseGitRemoteHost(line.trim().split(/\s+/)[1] ?? "");
-            return remote !== null && remote.hostname !== defaultHostname;
+            return remote !== null && matches(remote.hostname);
           }),
         ),
         Effect.orElseSucceed(() => true),
@@ -556,7 +563,8 @@ export const make = Effect.gen(function* () {
     const withholdToken =
       namedHosts.length > 0
         ? namedHosts.some((host) => hostOf(host) !== defaultGitLabHost)
-        : hasEnvironmentToken(environment) && (yield* checkoutHasOtherHost(input.cwd));
+        : hasEnvironmentToken(environment) &&
+          (yield* checkoutHasRemote(input.cwd, (hostname) => hostname !== defaultHostname));
     return yield* process
       .run({
         operation: "GitLabCli.execute",
@@ -584,6 +592,41 @@ export const make = Effect.gen(function* () {
         error,
       ),
     );
+
+  const configuredLogins = (cwd: string, args: ReadonlyArray<string>) =>
+    process
+      .run({
+        operation: "GitLabCli.configuredLogins",
+        command: "glab",
+        args: ["auth", "status", ...args],
+        cwd,
+        allowNonZeroExit: true,
+        timeoutMs: DEFAULT_TIMEOUT_MS,
+      })
+      .pipe(
+        Effect.map((status) =>
+          parseGitLabAuthStatusHosts(combinedAuthOutput(status)).filter((entry) => entry.hasLogin),
+        ),
+        Effect.mapError((error) =>
+          GitLabCliCommandError.fromVcsError({ operation: "execute", command: "glab", cwd }, error),
+        ),
+      );
+
+  // glab sends a path with no host to gitlab.com even when its only login is on another server.
+  // A failed probe fails the lookup: gitlab.com can have an unrelated project at the same path.
+  const onlySignedInHost = Effect.fn("GitLabCli.onlySignedInHost")(function* (cwd: string) {
+    if (
+      hasEnvironmentToken(environment) ||
+      DEFAULT_HOST_VARIABLES.some((name) => environment[name]?.trim()) ||
+      (yield* checkoutHasRemote(cwd, (hostname) => /(?:^|\.)gitlab\.com$/.test(hostname)))
+    )
+      return undefined;
+    // `glab auth status` waits on every host, so a gitlab.com login is ruled out on its own first.
+    const publicLogins = yield* configuredLogins(cwd, ["--hostname", "gitlab.com"]);
+    if (publicLogins.some((entry) => entry.host === "gitlab.com")) return undefined;
+    const logins = yield* configuredLogins(cwd, []);
+    return logins.length === 1 ? logins[0]?.configuredHost : undefined;
+  });
 
   const executeMergeRequest = (input: {
     readonly cwd: string;
@@ -734,10 +777,13 @@ export const make = Effect.gen(function* () {
         ),
       );
     }),
-    getRepositoryCloneUrls: Effect.fn("GitLabCli.getRepositoryCloneUrls")(function (input) {
+    getRepositoryCloneUrls: Effect.fn("GitLabCli.getRepositoryCloneUrls")(function* (input) {
       const { host, projectPath } = parseRepositoryLookup(input.repository);
-      return execute({
+      const signedInHost =
+        host === null && input.host === undefined ? yield* onlySignedInHost(input.cwd) : undefined;
+      return yield* execute({
         cwd: input.cwd,
+        host: signedInHost,
         ...(host === null ? {} : { callerNamedHost: host }),
         args: [
           "api",

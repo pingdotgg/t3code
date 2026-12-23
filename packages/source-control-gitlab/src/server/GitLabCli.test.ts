@@ -284,15 +284,19 @@ layer("GitLabCli.layer", (it) => {
     },
   ])("looks up $repository by its project path", ({ repository, args, env }) =>
     Effect.gen(function* () {
-      mockedRun.mockReturnValueOnce(
+      mockedRun.mockImplementation(({ command, args }) =>
         Effect.succeed(
           processOutput(
-            JSON.stringify({
-              path_with_namespace: "group/project",
-              web_url: "https://sourcecontrol.example.com/group/project",
-              http_url_to_repo: "https://sourcecontrol.example.com/group/project.git",
-              ssh_url_to_repo: "git@sourcecontrol.example.com:group/project.git",
-            }),
+            command === "git"
+              ? ""
+              : args[0] === "auth"
+                ? "gitlab.com\n  ✓ Logged in to gitlab.com as sample\n"
+                : JSON.stringify({
+                    path_with_namespace: "group/project",
+                    web_url: "https://sourcecontrol.example.com/group/project",
+                    http_url_to_repo: "https://sourcecontrol.example.com/group/project.git",
+                    ssh_url_to_repo: "git@sourcecontrol.example.com:group/project.git",
+                  }),
           ),
         ),
       );
