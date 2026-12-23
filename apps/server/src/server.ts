@@ -1,6 +1,5 @@
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as DatabaseMigrationProgress from "./persistence/DatabaseMigrationProgress.ts";
-import type { RelayManagedEndpointRuntimeConfig } from "@t3tools/contracts/relay";
 import * as Random from "effect/Random";
 import * as EnvironmentKeys from "./cloud/environmentKeys.ts";
 import * as AssetSigner from "./assets/AssetSigner.ts";
@@ -20,12 +19,14 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentHttpApi, type RepositoryIdentity } from "@t3tools/contracts";
+import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -38,7 +39,6 @@ import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "./background/HostPowerMonitor.ts";
 import * as KeepAwake from "./background/KeepAwake.ts";
 import * as ServerConfig from "./config.ts";
-import packageJson from "../package.json" with { type: "json" };
 import { withRootRequestSpans, withUntracedRequests } from "./http.ts";
 import * as ServerHttp from "./http.ts";
 import {
@@ -47,8 +47,7 @@ import {
   keepIdleConnections,
   rejectRequestsUntilServing,
 } from "./httpResponseErrorGuard.ts";
-import { pointServicePathAtRuntime, resolveLauncherPath } from "./cloud/pinnedRuntime.ts";
-import { fixPath } from "./os-jank.ts";
+import { claimLoopback, needsLoopbackClaim } from "./loopbackClaim.ts";
 import * as Ws from "./ws.ts";
 import * as AgentScopeLive from "./process/agentScope.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
@@ -57,6 +56,9 @@ import * as ProcessLauncher from "./process/ProcessLauncher.ts";
 import * as SpawnWorker from "./process/SpawnWorker.ts";
 import * as NodePtyAdapter from "./terminal/NodePtyAdapter.ts";
 import * as PullRequestHttp from "./pullRequest/http.ts";
+import * as PreviewHttp from "./preview/http.ts";
+import * as ThreadBrowser from "./preview/ThreadBrowser.ts";
+import * as SpeechCleanupTagger from "./speech/cleanup/CleanupTagger.ts";
 import * as SpeechModelStore from "./speech/SpeechModelStore.ts";
 import * as LocalSpeechSynthesis from "./speech/LocalSpeechSynthesis.ts";
 import * as MathSpeech from "./speech/MathSpeech.ts";
@@ -89,11 +91,13 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as OpenCodeRuntime from "@t3tools/provider-opencode/server/OpenCodeRuntime";
 import * as OpenCodeServerLedger from "@t3tools/provider-opencode/server/OpenCodeServerLedger";
 import * as ProviderHostLive from "./provider/ProviderHostLive.ts";
+import * as ProviderAutoUpdate from "./provider/ProviderAutoUpdate.ts";
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
+import * as ThreadCommandExecutor from "./orchestration-v2/ThreadCommandExecutor.ts";
 import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
 import * as SourceControlBuiltInDrivers from "./sourceControl/builtInDrivers.ts";
 import * as SourceControlSignIn from "./sourceControl/SourceControlSignIn.ts";
@@ -138,6 +142,7 @@ import * as PreviewBrowser from "./preview/PreviewBrowser.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
+import * as HomeWidgets from "./homeWidgets.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServerOwnership from "./serverOwnership.ts";
@@ -188,8 +193,10 @@ import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as Observability from "./observability/Observability.ts";
 import * as HeapSnapshot from "./observability/HeapSnapshot.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
+import * as HealthTelemetry from "./telemetry/HealthTelemetry.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
+import * as PrivateNetworkListener from "./environment/PrivateNetworkListener.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as AuthHttp from "./auth/http.ts";
 import * as ReplayMarkers from "./auth/replayMarkers.ts";
@@ -235,6 +242,7 @@ import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
 import * as DesktopAppUpdate from "./desktopUpdate/DesktopAppUpdate.ts";
 import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
+import * as HistoryReads from "./diagnostics/HistoryReads.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
@@ -246,7 +254,7 @@ import * as ResourceMonitorBinary from "./resourceTelemetry/ResourceMonitorBinar
 import * as ProcessGroupMetrics from "./resourceTelemetry/ProcessGroupMetrics.ts";
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
 import * as AntigravityUsage from "./provider/Drivers/AntigravityUsage.ts";
-import { MuseUsageHome } from "@t3tools/provider-muse/server";
+import * as MuseUsageHome from "@t3tools/provider-muse/server/MuseUsageHome";
 import * as CursorAccountReader from "@t3tools/provider-cursor/server/CursorAccountReader";
 import * as CursorUsageAccounts from "@t3tools/provider-cursor/server/CursorUsageAccounts";
 import * as UsageService from "./usage/UsageService.ts";
@@ -259,6 +267,8 @@ import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
 import * as ThreadSettlementService from "./orchestration-v2/ThreadSettlementService.ts";
 import * as IdleCompactionService from "./orchestration-v2/IdleCompactionService.ts";
+import { OrchestratorV2 } from "./orchestration-v2/Orchestrator.ts";
+import * as BackgroundCompactionService from "./orchestration-v2/BackgroundCompactionService.ts";
 import * as ThreadPullRequestService from "./orchestration-v2/ThreadPullRequestService.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as RunFinalizationService from "./orchestration-v2/RunFinalizationService.ts";
@@ -282,8 +292,7 @@ const HTTP_ROUTER_CONFIG = {
 // Skip Effect's default 20 s grace; WebSocket scope finalizers already close connections gracefully.
 const HTTP_PREEMPTIVE_SHUTDOWN_GRACE_MS = 0;
 const layerResourceAttribution = ResourceAttribution.layer;
-const layerApplicationObservability = EventLoopMonitor.layer.pipe(
-  Layer.provideMerge(Observability.layer),
+const layerApplicationObservability = Observability.layer.pipe(
   Layer.provideMerge(layerResourceAttribution),
 );
 
@@ -397,7 +406,6 @@ const layerRelayClient = Layer.unwrap(
 
 // NodeServices and NodeHttpServer each output Node's own spawner and file system, so each is
 // followed by these.
-const layerSpawner = SpawnWorker.layerServer.pipe(Layer.provide(NodeServices.layer));
 const layerFileSystem = AsarSafeFileSystem.layer.pipe(Layer.provide(NodeServices.layer));
 
 const layerHttpServer = Layer.unwrap(
@@ -414,7 +422,8 @@ const layerHttpServer = Layer.unwrap(
     });
     yield* ManagedLimits.closeTailscaleServeTo(policy, { host: bindHost, port: config.port });
     const runSync = Effect.runSyncWith(yield* Effect.context<never>());
-    return NodeHttpServer.layer(
+    let httpServer: NodeHttp.Server | undefined;
+    const layerListen = NodeHttpServer.layer(
       () => {
         const server = rejectRequestsUntilServing(
           exemptLongUploadsFromRequestTimeout(
@@ -425,6 +434,7 @@ const layerHttpServer = Layer.unwrap(
         if (config.privateNetworkOnly) {
           runSync(closeNonPrivateNetworkConnections(server));
         }
+        httpServer = server;
         return server;
       },
       {
@@ -437,7 +447,17 @@ const layerHttpServer = Layer.unwrap(
         // `threshold` when context takeover is disabled).
         websocket: { perMessageDeflate: true },
       },
-    ).pipe(Layer.merge(layerSpawner), Layer.merge(layerFileSystem));
+    );
+    const layerServe = needsLoopbackClaim(yield* HostProcess.Platform, bindHost)
+      ? Layer.effectDiscard(Effect.suspend(() => claimLoopback(httpServer!))).pipe(
+          Layer.provideMerge(layerListen),
+        )
+      : layerListen;
+    return PrivateNetworkListener.layer(() => httpServer!).pipe(
+      Layer.provideMerge(layerServe),
+      Layer.merge(SpawnWorker.layerServer),
+      Layer.merge(layerFileSystem),
+    );
   }),
 ).pipe(
   Layer.provide(ManagedPolicy.layer),
@@ -448,7 +468,7 @@ const layerHttpServer = Layer.unwrap(
 const layerPlatformServices = DocumentText.layer.pipe(
   Layer.provideMerge(ProcessLauncher.layerServer),
   Layer.provideMerge(
-    Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, layerSpawner, layerFileSystem),
+    Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SpawnWorker.layerServer, layerFileSystem),
   ),
 );
 
@@ -717,6 +737,14 @@ const layerIdleCompactionWorker = Layer.effectDiscard(
   IdleCompactionService.make.pipe(Effect.flatMap((service) => service.start())),
 ).pipe(Layer.provide(ProjectionStoreV2.layer));
 
+const layerBackgroundCompactionWorker = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const orchestrator = yield* OrchestratorV2;
+    const service = yield* BackgroundCompactionService.make;
+    yield* service.start(orchestrator.streamReactorEvents("withTurnItems"));
+  }),
+).pipe(Layer.provide(ProjectionStoreV2.layer));
+
 const layerThreadPullRequestWorker = Layer.effectDiscard(
   ThreadPullRequestService.make.pipe(Effect.flatMap((service) => service.start())),
 ).pipe(Layer.provide(layerPullRequestService));
@@ -773,7 +801,9 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   HeldHooksWaker.layer,
   layerThreadSettlementWorker,
   layerIdleCompactionWorker,
-  StorageCleanup.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
+  StorageCleanup.layer.pipe(
+    Layer.provide(Layer.merge(ProjectionStoreV2.layer, ThreadCommandExecutor.layer)),
+  ),
   DatabaseStorage.layer.pipe(
     Layer.provide(ProjectionMaintenance.layer),
     Layer.provide(layerServerRestart),
@@ -817,6 +847,31 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ProviderInstallation.layer,
   ReplayMarkers.layer,
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      // A removed or disabled server won't start again to report recovery.
+      const changes = yield* settings.subscribeChanges;
+      let previous = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => undefined));
+      yield* changes.pipe(
+        Stream.runForEach((current) => {
+          const before = previous;
+          previous = current;
+          return sessions.clearStartupFailures(({ name, definedBy, projectId }) => {
+            if (definedBy === "agent") return isAgentMcpServerOff(current, name);
+            if (before === undefined) return false;
+            const config = (value: typeof current) =>
+              projectId === null
+                ? value.mcpServers[name]
+                : value.projectSettingsOverrides[projectId]?.mcpServers?.[name];
+            return JSON.stringify(config(before)) !== JSON.stringify(config(current));
+          });
+        }),
+        Effect.forkScoped,
+      );
+    }),
+  ),
 ).pipe(
   Layer.provideMerge(layerOrchestrationApplication),
   // One hub, which the feeders above and the workflow store inside the runtime publish to.
@@ -830,13 +885,13 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(SecretCheck.layer),
   Layer.provideMerge(SecretResolver.layer),
   // Above the settings it writes when a theme is applied.
-  Layer.provideMerge(EnvironmentTheme.layer),
+  Layer.provideMerge(Layer.merge(EnvironmentTheme.layer, HomeWidgets.layer)),
   Layer.provideMerge(layerServerSettings),
   Layer.provideMerge(layerSourceControlProviderRegistry),
   Layer.provideMerge(layerGit),
   Layer.provideMerge(layerVcs),
   Layer.provideMerge(Layer.mergeAll(layerTerminal, layerPreview, layerDevice)),
-  Layer.provideMerge(layerPersistence),
+  Layer.provideMerge(HistoryReads.layer.pipe(Layer.provideMerge(layerPersistence))),
   Layer.provideMerge(Layer.mergeAll(Keybindings.layer, UsageLimitSources.layer)),
   Layer.provideMerge(ProviderRegistry.layer),
   Layer.provideMerge(
@@ -917,10 +972,31 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   Layer.provideMerge(TraceDiagnostics.layer),
   Layer.provideMerge(TriageService.layer.pipe(Layer.provide(GitVcsDriver.layer))),
   // Layers memoize by reference, so this is the same policy the settings layer reads.
-  Layer.provideMerge(AnalyticsService.layer.pipe(Layer.provide(ManagedPolicy.layer))),
+  // The event loop monitor reports stalls to analytics, so it is built over it.
+  Layer.provideMerge(
+    Layer.merge(
+      EventLoopMonitor.layer,
+      // The receiver is the one the other layers share: a layer is built once per reference.
+      HealthTelemetry.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
+    ).pipe(
+      Layer.provideMerge(
+        // The secret store lets analytics read the linked account again after an opt-in.
+        AnalyticsService.layer.pipe(
+          Layer.provide(ManagedPolicy.layer),
+          Layer.provide(layerServerSettings),
+          Layer.provide(ServerSecretStore.layer),
+        ),
+      ),
+    ),
+  ),
   Layer.provideMerge(layerExternalLauncher),
-  Layer.provideMerge(RemoteOpenTargets.layer),
-  Layer.provideMerge(DirectEndpoints.layer.pipe(Layer.provide(layerServerEnvironment))),
+  Layer.provideMerge(RemoteOpenTargets.layer.pipe(Layer.provide(ProcessRunner.layer))),
+  Layer.provideMerge(
+    DirectEndpoints.layer.pipe(
+      Layer.provide(layerServerEnvironment),
+      Layer.provide(layerCloudManagedEndpointRuntime.pipe(Layer.provide(ManagedPolicy.layer))),
+    ),
+  ),
   Layer.provideMerge(ServerLifecycleEvents.layer),
   // GitVcsDriver.layer is memoized and some of its build sites live outside this file, so the
   // fetch interval goes in context here, before the first build captures it.
@@ -945,6 +1021,7 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provide(CloudHttp.layer),
       Layer.provide(OrchestrationHttp.layer),
       Layer.provide(PullRequestHttp.layer),
+      Layer.provide(PreviewHttp.layer.pipe(Layer.provide(ThreadBrowser.layer))),
       Layer.provide(ProjectHttp.layer),
       Layer.provide(speechHttpApiLayer),
       Layer.provide(ServerHttp.layerServerEnvironmentHttpApi),
@@ -991,6 +1068,8 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.effectDiscard(
     ThreadHandoff.ThreadHandoff.pipe(Effect.flatMap((handoff) => handoff.start_())),
   ),
+  // Shares the WebSocket's ProviderMaintenanceRunner, so its updates queue behind manual ones.
+  ProviderAutoUpdate.layer,
 ).pipe(
   Layer.provide(
     PullRequestReviewGuideService.layer.pipe(Layer.provide(PullRequestReviewGuides.layer)),
@@ -1030,7 +1109,10 @@ const layerMakeRoutes = Layer.mergeAll(
     SpeechSynthesisStreams.layer.pipe(
       Layer.provideMerge(
         Layer.mergeAll(
-          SpeechService.layer.pipe(Layer.provide(layerServerSettings)),
+          SpeechService.layer.pipe(
+            Layer.provide(layerServerSettings),
+            Layer.provide(SpeechCleanupTagger.layer),
+          ),
           SpeechAligner.layer.pipe(Layer.provideMerge(LocalSpeechSynthesis.layer)),
           MathSpeech.layer,
         ).pipe(Layer.provide(SpeechModelStore.layer)),
@@ -1044,18 +1126,23 @@ const layerMakeRoutes = Layer.mergeAll(
   ),
   Layer.provide(layerServerSettings),
   Layer.provide(PreviewAutomationBroker.layer),
-  Layer.provide(ServerSelfUpdate.layer.pipe(Layer.provide(layerDesktopAppUpdate))),
+  Layer.provide(
+    ServerSelfUpdate.layer.pipe(
+      Layer.provide(layerDesktopAppUpdate),
+      Layer.provide(ServerSecretStore.layer),
+    ),
+  ),
   Layer.provide(ProviderMaintenanceRunner.layer),
   Layer.provide(layerCommandReadiness),
   Layer.provide(ServerHttp.layerBrowserApiCors),
   Layer.provide(ServerHttp.layerHttpCompression),
 );
 
-const layerMakeServer = Layer.unwrap(
+/** `serverStartup.ts` provides the ownership and prepares the environment these services copy. */
+export const layerApplication = Layer.unwrap(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
-    // Before anything opens the database: one server per T3 home.
-    const ownership = yield* ServerOwnership.acquireServerOwnership(config.serverRuntimeStatePath);
+    const ownership = yield* ServerOwnership.ServerOwnership;
     const activation = yield* Deferred.make<void>();
     const awaitActivation = Deferred.await(activation);
     const layerActivation = Layer.succeed(ServerActivation.ServerActivation, awaitActivation);
@@ -1065,12 +1152,6 @@ const layerMakeServer = Layer.unwrap(
     const cloudLinkParked = yield* Deferred.make<void>();
     const routesReady = yield* Deferred.make<void>();
     const layerLauncher = ServiceLauncherClient.layer;
-
-    // fixPath rewrites PATH, so pin the launcher the shell chose before it does.
-    const invokedAs = (yield* resolveLauncherPath) ?? (yield* HostProcess.InvokedAs);
-    // Before fixPath: its login shell probe inherits PATH.
-    yield* pointServicePathAtRuntime(config.baseDir, packageJson.version);
-    yield* fixPath({ shellEnvironmentPrepared: config.shellEnvironmentPrepared });
 
     const layerHttpListening = Layer.effectDiscard(
       Effect.gen(function* () {
@@ -1107,13 +1188,28 @@ const layerMakeServer = Layer.unwrap(
           serviceManaged: launcher.managed,
           managedPolicy: yield* ManagedPolicy.loadedPolicy(yield* ManagedPolicy.ManagedPolicy),
         });
-        yield* ownership
-          .publish(state)
-          .pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Failed to persist server runtime state", { cause }),
-            ),
-          );
+        // A failed write must stay eligible for the next identical reachability check.
+        let published: typeof state | undefined;
+        const publish = Effect.fn("Server.publishRuntimeState")(
+          function* (next: typeof state) {
+            if (Equal.equals(published, next)) return;
+            yield* ownership.publish(next);
+            published = next;
+          },
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Failed to persist server runtime state", { cause }),
+          ),
+        );
+        yield* publish(state);
+
+        // The CLI can read this machine's public address without creating a client session.
+        const reachability = yield* ConnectReachability.ConnectReachability;
+        yield* reachability.tunnelChanges.pipe(
+          Stream.runForEach((connectTunnel) =>
+            publish(connectTunnel ? { ...state, connectTunnel } : state),
+          ),
+          Effect.forkScoped,
+        );
       }),
     );
     const layerTailscaleServe = config.tailscaleServeEnabled
@@ -1178,16 +1274,19 @@ const layerMakeServer = Layer.unwrap(
             const localOrigin = `http://${loopbackUrlHostForAddress(address)}:${address.port}`;
             const endpointRuntime = yield* CloudManagedEndpointRuntime.CloudManagedEndpointRuntime;
             const runManagedTunnelRecovery = yield* makeManagedTunnelRecovery({
-              recover: (config: RelayManagedEndpointRuntimeConfig) =>
+              recover: (config, { onRelayRequest }) =>
                 cloudLink.recoverManagedTunnel(localOrigin, config, {
                   retryRuntimeFailures: true,
+                  onRelayRequest,
                 }),
               isRetryable: (error) =>
                 CloudLink.shouldRetryCloudLink(error) &&
                 error._tag !== "CloudLinkEndpointUnavailableError",
             });
-            const recoverManagedTunnel = (config: RelayManagedEndpointRuntimeConfig) =>
-              runManagedTunnelRecovery(config).pipe(
+            const recoverManagedTunnel = (
+              request: CloudManagedEndpointRuntime.CloudManagedEndpointRecoveryRequest,
+            ) =>
+              runManagedTunnelRecovery(request.config, request).pipe(
                 Effect.tap((recovered) =>
                   recovered ? Effect.logInfo("T3 Connect managed tunnel recovered") : Effect.void,
                 ),
@@ -1383,11 +1482,12 @@ const layerMakeServer = Layer.unwrap(
       Layer.tap(() => Deferred.succeed(routesReady, undefined).pipe(Effect.orDie)),
     );
     const layerServerApplication = Layer.mergeAll(
+      // Discard unused forks before runtime shutdown closes the provider connections.
+      layerBackgroundCompactionWorker,
       layerRoutes,
       layerHttpListening,
       layerDesktopReadySignal,
       layerRuntimeState.pipe(Layer.provide(layerLauncher)),
-      layerTailscaleServe,
       layerCloudDesiredLinkReconcile,
       HeapSnapshot.layer,
     );
@@ -1395,20 +1495,27 @@ const layerMakeServer = Layer.unwrap(
     return layerServerApplication.pipe(
       Layer.provide(CloudLink.layer.pipe(Layer.provideMerge(ConnectReachability.layer))),
       Layer.provideMerge(layerRuntimeServices),
+      // Serve and session recovery can shut down together while the HTTP listener still owns its port.
+      Layer.merge(layerTailscaleServe),
       // One gateway for the sessions that route through it and the /mcp/up route that serves them.
       Layer.provideMerge(
         McpGateway.layer.pipe(
           Layer.provideMerge(McpClientOAuth.layer.pipe(Layer.provide(ServerSecretStore.layer))),
         ),
       ),
-      Layer.provideMerge(AgentMcpServers.layer),
+      Layer.provideMerge(AgentMcpServers.layer.pipe(Layer.provide(layerServerSettings))),
       Layer.provideMerge(McpServerIcons.layer),
       Layer.provideMerge(McpSessionRegistry.layer.pipe(Layer.provide(layerServerEnvironment))),
       Layer.provide(layerActivation),
       Layer.provideMerge(
-        RelayTracing.layerServerRelayBroker.pipe(Layer.provide(ManagedPolicy.layer)),
+        RelayTracing.layerServerRelayBroker.pipe(
+          Layer.provide(ManagedPolicy.layer),
+          Layer.provide(layerServerSettings),
+        ),
       ),
-      Layer.provideMerge(layerHttpServer),
+      Layer.provideMerge(
+        Layer.merge(layerHttpServer, ServiceLauncherClient.layerReportTrialMigrations),
+      ),
       Layer.provide(DatabaseMigrationProgress.layer),
       Layer.provide(layerApplicationObservability),
       Layer.provideMerge(FetchHttpClient.layer),
@@ -1416,14 +1523,6 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(AgentScopeLive.layer),
       Layer.provideMerge(layerPlatformServices),
       Layer.provideMerge(FeatureFlags.layer),
-      Layer.provide(Layer.succeed(HostProcess.InvokedAs, invokedAs)),
     );
   }),
-).pipe(Layer.provide(ProcessRunner.layer));
-
-export const runServer = Layer.launch(
-  // For the layers above whose spawner requirement is not met by one of them.
-  layerMakeServer.pipe(
-    Layer.provide(ProcessLauncher.layerServer.pipe(Layer.provide(layerSpawner))),
-  ),
 );

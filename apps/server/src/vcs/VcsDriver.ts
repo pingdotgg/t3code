@@ -1,5 +1,6 @@
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
+import type * as Scope from "effect/Scope";
 
 import type {
   VcsError,
@@ -20,6 +21,8 @@ export interface VcsCaptureCheckpointInput {
   readonly previousCheckpointRef?: CheckpointRef;
   /** Folders below `cwd` (relative, `/`-separated) that other checkpoints own, such as nested clones. */
   readonly excludePaths?: ReadonlyArray<string>;
+  /** A slow first add can prepare blobs for a future snapshot without publishing a checkpoint. */
+  readonly onStagingTimeout?: (prepare: Effect.Effect<void, VcsError>) => void;
 }
 
 /**
@@ -93,6 +96,7 @@ export interface VcsDeleteCheckpointRefsInput {
 }
 
 export interface VcsCheckpointOps {
+  readonly prepareCheckpoint?: (cwd: string) => Effect.Effect<void>;
   /** The range from `previousCheckpointRef`, or null when there is none to compare with. */
   readonly captureCheckpoint: (
     input: VcsCaptureCheckpointInput,
@@ -131,6 +135,11 @@ export interface VcsCheckpointOps {
   readonly restoreCheckpoint: (
     input: VcsRestoreCheckpointInput,
   ) => Effect.Effect<boolean, VcsError>;
+  /**
+   * Copies the index of the folder's repository and its populated submodules until the scope closes.
+   * The returned effect puts the copies back; an index it cannot copy or put back is left alone.
+   */
+  readonly saveIndex: (cwd: string) => Effect.Effect<Effect.Effect<void>, never, Scope.Scope>;
   readonly diffCheckpoints: (input: VcsDiffCheckpointsInput) => Effect.Effect<string, VcsError>;
   readonly listAuthoredPaths: (
     input: VcsListAuthoredPathsInput,

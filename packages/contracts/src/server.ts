@@ -13,9 +13,11 @@ import {
   NonNegativeInt,
   PositiveInt,
   ProjectId,
+  ProviderThreadId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { canonicalJsonDigest } from "./canonicalDigest.ts";
 import {
   KeybindingCommand,
   KeybindingValue,
@@ -39,6 +41,7 @@ import {
   ServerSettingsFullWire,
   ServerSettingsWirePatch,
   SparseServerSettings,
+  TelemetryTier,
   decodeSparseServerSettings,
 } from "./settings.ts";
 import { DesktopUpdateChannelSchema } from "./ipc.ts";
@@ -84,6 +87,8 @@ export const ServerProviderAuth = Schema.Struct({
   workspaceId: Schema.optional(TrimmedNonEmptyString),
   /** Origin of the custom endpoint the instance sends its requests to. */
   endpoint: Schema.optional(TrimmedNonEmptyString),
+  /** The instance's routing could not be read, so it may send its requests to a custom endpoint. */
+  endpointUnknown: Schema.optional(Schema.Boolean),
 });
 export type ServerProviderAuth = typeof ServerProviderAuth.Type;
 
@@ -100,6 +105,7 @@ export const ServerProviderModel = Schema.Struct({
   // False when the provider can run this model in sessions but not for
   // application text generation. Absent means supported.
   supportsTextGeneration: Schema.optional(Schema.Boolean),
+  supportsAudioInput: Schema.optional(Schema.Boolean),
   capabilities: Schema.NullOr(ModelCapabilities),
 });
 export type ServerProviderModel = typeof ServerProviderModel.Type;
@@ -149,6 +155,8 @@ export type ServerProviderSkill = typeof ServerProviderSkill.Type;
 
 export const ServerProviderWorkspaceSnapshot = Schema.Struct({
   cwd: TrimmedNonEmptyString,
+  /** The directory scanned in place of `cwd` while its folder was missing. */
+  fallbackCwd: Schema.optionalKey(TrimmedNonEmptyString),
   checkedAt: IsoDateTime,
   slashCommands: Schema.Array(ServerProviderSlashCommand),
   slashCommandsPending: Schema.optional(Schema.Boolean),
@@ -267,7 +275,20 @@ export const ServerProviderUpdateState = Schema.Struct({
 });
 export type ServerProviderUpdateState = typeof ServerProviderUpdateState.Type;
 
+export const McpStartupFailure = Schema.Struct({
+  name: Schema.String,
+  canDisable: Schema.Boolean,
+  definedBy: Schema.Literals(["agent", "settings", "project"]),
+  projectId: Schema.NullOr(ProjectId),
+  // An agent's OAuth flow needs the session that reported the failure.
+  signIn: Schema.optionalKey(
+    Schema.Struct({ threadId: ThreadId, providerThreadId: ProviderThreadId }),
+  ),
+});
+export type McpStartupFailure = typeof McpStartupFailure.Type;
+
 export const ServerProvider = Schema.Struct({
+  mcpStartupFailures: Schema.optionalKey(Schema.Array(McpStartupFailure)),
   // Only instanceId is stable enough for provider routing.
   instanceId: ProviderInstanceId,
   driver: ProviderDriverKind,
@@ -282,6 +303,8 @@ export const ServerProvider = Schema.Struct({
   supportedRuntimeModes: Schema.optional(ForwardCompatibleArray(RuntimeMode)),
   supportsConversationRollback: Schema.optional(Schema.Boolean),
   supportsTextGeneration: Schema.optional(Schema.Boolean),
+  /** Its text generation can read a checkout, which review guides need. */
+  investigatesCheckout: Schema.optional(Schema.Boolean),
   setup: Schema.optional(
     Schema.Struct({
       canAuthenticate: Schema.Boolean,
@@ -414,12 +437,17 @@ export function compactProviderModelCapabilities<T extends ProviderWithModelCata
 } {
   const counts = new Map<string, number>();
   const descriptorsByKey = new Map<string, ReadonlyArray<ProviderOptionDescriptor>>();
+  const keyByDescriptors = new Map<ReadonlyArray<ProviderOptionDescriptor>, string>();
   const visitModels = (models: ReadonlyArray<ServerProviderModel> | undefined) => {
     if (models === undefined) return;
     for (const model of models) {
       const descriptors = model.capabilities?.optionDescriptors;
       if (descriptors === undefined || descriptors.length === 0) continue;
-      const key = JSON.stringify(descriptors);
+      let key = keyByDescriptors.get(descriptors);
+      if (key === undefined) {
+        key = JSON.stringify(descriptors);
+        keyByDescriptors.set(descriptors, key);
+      }
       counts.set(key, (counts.get(key) ?? 0) + 1);
       if (!descriptorsByKey.has(key)) descriptorsByKey.set(key, descriptors);
     }
@@ -452,7 +480,8 @@ export function compactProviderModelCapabilities<T extends ProviderWithModelCata
     const next = models.map((model) => {
       const descriptors = model.capabilities?.optionDescriptors;
       if (descriptors === undefined || descriptors.length === 0) return model;
-      const profileId = profileIdByKey.get(JSON.stringify(descriptors));
+      const key = keyByDescriptors.get(descriptors);
+      const profileId = key === undefined ? undefined : profileIdByKey.get(key);
       if (profileId === undefined) return model;
       changed = true;
       const { optionDescriptors: _omitted, ...restCapabilities } = model.capabilities!;
@@ -728,8 +757,94 @@ export const isProviderAvailable = (snapshot: ServerProvider): boolean =>
 export const isProviderTextGenerationCapable = (snapshot: ServerProvider): boolean =>
   snapshot.supportsTextGeneration !== false;
 
+/** Legacy servers omit this field; keep existing behavior until the server reports it. */
+export const isProviderCheckoutInvestigationCapable = (snapshot: ServerProvider): boolean =>
+  snapshot.investigatesCheckout !== false;
+
 export const OtlpEndpointSource = Schema.Literals(["environment", "bootstrap", "settings"]);
 export type OtlpEndpointSource = typeof OtlpEndpointSource.Type;
+
+export const TelemetryLockSource = Schema.Literals(["managed_policy", "environment"]);
+export type TelemetryLockSource = typeof TelemetryLockSource.Type;
+
+export const ServerTelemetryStatus = Schema.Struct({
+  /** The tier this host runs at, after managed policy and environment variables. */
+  effectiveTier: TelemetryTier,
+  /** The saved choice. It differs from `effectiveTier` while a lock overrides it. */
+  configuredTier: TelemetryTier,
+  /** Present while a managed policy or the environment decides the tier. */
+  lockedBy: Schema.optionalKey(TelemetryLockSource),
+  /** The environment variable (such as `DO_NOT_TRACK`) or the policy's organization. */
+  lockDetail: Schema.optionalKey(TrimmedNonEmptyString),
+  /**
+   * True while a desktop host waits for the user's login shell, which can hold an opt-out.
+   * Nothing leaves the host until then. Not a saved choice and not a lock.
+   */
+  paused: Schema.optionalKey(Schema.Boolean),
+});
+export type ServerTelemetryStatus = typeof ServerTelemetryStatus.Type;
+
+/** What telemetry may leave a host right now. */
+export const sendingTelemetryTier = (status: ServerTelemetryStatus): TelemetryTier =>
+  status.paused === true ? "off" : status.effectiveTier;
+
+export class TelemetryLockedError extends Schema.TaggedError<TelemetryLockedError>()(
+  "TelemetryLockedError",
+  {
+    lockedBy: TelemetryLockSource,
+    lockDetail: Schema.optionalKey(TrimmedNonEmptyString),
+    effectiveTier: TelemetryTier,
+  },
+) {
+  override get message(): string {
+    return `Telemetry is locked to ${this.effectiveTier} by ${
+      this.lockDetail ??
+      (this.lockedBy === "managed_policy" ? "a managed policy" : "the environment")
+    }.`;
+  }
+}
+
+export const ServerSetTelemetryTierInput = Schema.Struct({
+  tier: TelemetryTier,
+  /** When the user made the choice. Defaults to now. */
+  updatedAt: Schema.optionalKey(IsoDateTime),
+  /**
+   * `fleet_sync` carries a choice from another device or host. It can only lower the tier, and
+   * it loses to a newer choice saved on this host.
+   */
+  source: Schema.optionalKey(Schema.Literal("fleet_sync")),
+  /**
+   * True when the user reviewed this host and chose to send more from it. Without it the host
+   * keeps its tier when the write would raise it, also when the host was lowered in the meantime.
+   */
+  raise: Schema.optionalKey(Schema.Boolean),
+});
+export type ServerSetTelemetryTierInput = typeof ServerSetTelemetryTierInput.Type;
+
+export const ClientErrorSource = Schema.Literals([
+  "window.error",
+  "window.unhandledrejection",
+  "router.error",
+  "react.error_boundary",
+]);
+export type ClientErrorSource = typeof ClientErrorSource.Type;
+
+/** An automatic client error report: closed categories and app frames, never free text. */
+export const ServerReportClientErrorInput = Schema.Struct({
+  runtime: Schema.Literals(["web", "desktop"]),
+  source: ClientErrorSource,
+  /** An error class name such as `TypeError`, never its message. */
+  errorTag: Schema.String.check(Schema.isPattern(/^[A-Za-z_$][\w$.]{0,63}$/)),
+  /** App source files or bundle chunks with a line, such as `assets/index-abc.js:1`. */
+  appFrames: Schema.optionalKey(
+    Schema.Array(
+      Schema.String.check(
+        Schema.isPattern(/^(?:apps|packages|dist|assets)\/[A-Za-z0-9_./-]{1,200}(?::\d{1,7})?$/),
+      ),
+    ).check(Schema.isMaxLength(8)),
+  ),
+});
+export type ServerReportClientErrorInput = typeof ServerReportClientErrorInput.Type;
 
 export const ServerObservability = Schema.Struct({
   logsDirectoryPath: TrimmedNonEmptyString,
@@ -755,6 +870,8 @@ export const ServerObservability = Schema.Struct({
   ),
   /** Relay tracing policy for browsers opened from this server. */
   relayTracingAllowed: Schema.optionalKey(Schema.Boolean),
+  /** This host's telemetry tier and any lock. Absent on servers from before the three tiers. */
+  telemetry: Schema.optionalKey(ServerTelemetryStatus),
 });
 export type ServerObservability = typeof ServerObservability.Type;
 
@@ -897,6 +1014,8 @@ export const ServerProcessDiagnosticsEntry = Schema.Struct({
   rssBytes: NonNegativeInt,
   elapsed: TrimmedNonEmptyString,
   command: TrimmedNonEmptyString,
+  /** Display name. Servers that omit it may send arguments in `command`. */
+  name: Schema.optionalKey(TrimmedNonEmptyString),
   depth: NonNegativeInt,
   childPids: Schema.Array(PositiveInt),
 });
@@ -940,6 +1059,8 @@ export const ServerProcessResourceHistorySummary = Schema.Struct({
   pid: PositiveInt,
   ppid: NonNegativeInt,
   command: TrimmedNonEmptyString,
+  /** Display name. Servers that omit it may send arguments in `command`. */
+  name: Schema.optionalKey(TrimmedNonEmptyString),
   depth: NonNegativeInt,
   isServerRoot: Schema.Boolean,
   firstSeenAt: Schema.DateTimeUtc,
@@ -1079,7 +1200,6 @@ export type ServerEventLoopStall = typeof ServerEventLoopStall.Type;
 /** The boolean `T3CODE_FEATURE_FLAGS` a server started with. Unset flags are off. */
 export const ServerFeatureFlags = Schema.Struct({
   secretProviders: Schema.optionalKey(Schema.Boolean),
-  tanstackSource: Schema.optionalKey(Schema.Boolean),
 });
 export type ServerFeatureFlags = typeof ServerFeatureFlags.Type;
 
@@ -1089,6 +1209,8 @@ export const ServerConfig = Schema.Struct({
   cwd: TrimmedNonEmptyString,
   /** The machine's own name, which file URIs from its shells may carry. Older servers omit it. */
   hostname: Schema.optionalKey(Schema.String),
+  /** The server user's home folder, which `~/` file links name. Older servers omit it. */
+  homeDirectory: Schema.optionalKey(Schema.String),
   keybindingsConfigPath: TrimmedNonEmptyString,
   keybindings: ResolvedKeybindingsConfig,
   issues: ServerConfigIssues,
@@ -1129,6 +1251,10 @@ export const ServerConfig = Schema.Struct({
   secretReferences: Schema.optionalKey(Schema.Boolean),
   /** A secret request card may be answered with a secret provider reference. */
   secretRequestReferences: Schema.optionalKey(Schema.Boolean),
+  /** `secrets.storePasted` keeps a key pasted into the composer out of chat. */
+  pastedSecretFiles: Schema.optionalKey(Schema.Boolean),
+  /** `secrets.storePasted` may read the key through a secret provider reference. */
+  pastedSecretReferences: Schema.optionalKey(Schema.Boolean),
   scratchWorkspaceRoot: Schema.optionalKey(TrimmedNonEmptyString),
   newProjectsRoot: Schema.optionalKey(TrimmedNonEmptyString),
   /**
@@ -1264,8 +1390,15 @@ export const ServerConfigProviderStatusDeltasPayload = Schema.Struct({
 export type ServerConfigProviderStatusDeltasPayload =
   typeof ServerConfigProviderStatusDeltasPayload.Type;
 
+/** Sent with a settings push when the host's telemetry status changes. Older servers send none. */
+const TelemetryStatusPush = {
+  telemetry: Schema.optionalKey(ServerTelemetryStatus),
+  relayTracingAllowed: Schema.optionalKey(Schema.Boolean),
+};
+
 export const ServerConfigSettingsUpdatedPayload = Schema.Struct({
   settings: ServerSettingsFullWire,
+  ...TelemetryStatusPush,
 });
 export type ServerConfigSettingsUpdatedPayload = typeof ServerConfigSettingsUpdatedPayload.Type;
 
@@ -1283,6 +1416,119 @@ export const ServerConfigStreamCompactSnapshotEvent = Schema.Struct({
 });
 export type ServerConfigStreamCompactSnapshotEvent =
   typeof ServerConfigStreamCompactSnapshotEvent.Type;
+
+export const ServerConfigStreamSnapshotUnchangedEvent = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("snapshotUnchanged"),
+  serverTime: Schema.optionalKey(IsoDateTime),
+  lastEventLoopStall: Schema.optionalKey(ServerEventLoopStall),
+  providerCheckStamps: Schema.optionalKey(ForwardCompatibleArray(ServerProviderCheckStamp)),
+});
+export type ServerConfigStreamSnapshotUnchangedEvent =
+  typeof ServerConfigStreamSnapshotUnchangedEvent.Type;
+
+function normalizeProviderForSnapshotDigest(provider: ServerProvider) {
+  const {
+    checkedAt: _checkedAt,
+    loadedCatalogDigest: _loadedCatalogDigest,
+    slashCommands,
+    skills,
+    usageLimits,
+    versionAdvisory,
+    ...rest
+  } = provider;
+  return {
+    ...rest,
+    ...(provider.catalogDigest !== undefined ? {} : { slashCommands, skills }),
+    ...(usageLimits === undefined ? {} : { usageLimits: { ...usageLimits, checkedAt: undefined } }),
+    ...(versionAdvisory === undefined
+      ? {}
+      : { versionAdvisory: { ...versionAdvisory, checkedAt: undefined } }),
+  };
+}
+
+const encodeServerSettingsJson = Schema.encodeSync(Schema.toCodecJson(ServerSettings));
+
+/**
+ * Deterministic digest of a `ServerConfig` snapshot, excluding per-connect transient fields,
+ * stream-only fields, provider `checkedAt` stamps, and client-loaded machine catalogs when
+ * `catalogDigest` stands for them.
+ */
+export function serverConfigSnapshotDigest(config: ServerConfig): string {
+  const {
+    serverTime: _serverTime,
+    lastEventLoopStall: _lastEventLoopStall,
+    environmentThemes: _environmentThemes,
+    usageLimitSources: _usageLimitSources,
+    hostPressure: _hostPressure,
+    providers,
+    settings,
+    ...rest
+  } = config;
+  return canonicalJsonDigest({
+    ...rest,
+    settings: encodeServerSettingsJson(settings),
+    providers: providers.map(normalizeProviderForSnapshotDigest),
+  });
+}
+
+function serverConfigProviderCheckStamps(
+  providers: ReadonlyArray<ServerProvider>,
+): ServerProviderCheckStamp[] {
+  return providers.map((provider) => ({
+    instanceId: provider.instanceId,
+    checkedAt: provider.checkedAt,
+    ...(provider.usageLimits === undefined
+      ? {}
+      : { usageLimitsCheckedAt: provider.usageLimits.checkedAt }),
+    ...(provider.versionAdvisory === undefined
+      ? {}
+      : { versionAdvisoryCheckedAt: provider.versionAdvisory.checkedAt }),
+  }));
+}
+
+/** The reply to a subscriber whose `knownConfigDigest` matches `config`. */
+export function serverConfigSnapshotUnchangedEvent(
+  config: ServerConfig,
+): ServerConfigStreamSnapshotUnchangedEvent {
+  const providerCheckStamps = serverConfigProviderCheckStamps(config.providers);
+  return {
+    version: 1,
+    type: "snapshotUnchanged",
+    ...(config.serverTime === undefined ? {} : { serverTime: config.serverTime }),
+    ...(config.lastEventLoopStall === undefined
+      ? {}
+      : { lastEventLoopStall: config.lastEventLoopStall }),
+    ...(providerCheckStamps.length > 0 ? { providerCheckStamps } : {}),
+  };
+}
+
+/** Rebuilds an initial `ServerConfig` from a cached copy plus a `snapshotUnchanged` reply. */
+export function expandSnapshotUnchangedConfig(
+  cachedConfig: ServerConfig,
+  event: ServerConfigStreamSnapshotUnchangedEvent,
+): ServerConfig {
+  const {
+    environmentThemes: _themes,
+    usageLimitSources: _sources,
+    hostPressure: _pressure,
+    lastEventLoopStall: _stall,
+    serverTime: _serverTime,
+    ...base
+  } = cachedConfig;
+  const providers =
+    event.providerCheckStamps !== undefined && event.providerCheckStamps.length > 0
+      ? applyServerProviderCheckStamps(base.providers, event.providerCheckStamps)
+      : base.providers;
+  return {
+    ...base,
+    providers,
+    ...(event.lastEventLoopStall === undefined
+      ? {}
+      : { lastEventLoopStall: event.lastEventLoopStall }),
+    ...(event.serverTime === undefined ? {} : { serverTime: event.serverTime }),
+  };
+}
 
 export const ServerConfigStreamKeybindingsUpdatedEvent = Schema.Struct({
   version: Schema.Literal(1),
@@ -1319,7 +1565,7 @@ export type ServerConfigStreamSettingsUpdatedEvent =
 export const ServerConfigStreamSettingsPatchedEvent = Schema.Struct({
   version: Schema.Literal(1),
   type: Schema.Literal("settingsPatched"),
-  payload: ServerSettingsWirePatch,
+  payload: Schema.Struct({ ...ServerSettingsWirePatch.fields, ...TelemetryStatusPush }),
 });
 export type ServerConfigStreamSettingsPatchedEvent =
   typeof ServerConfigStreamSettingsPatchedEvent.Type;
@@ -1395,6 +1641,7 @@ export type ServerConfigStreamCheckStampsUpdatedEvent =
 export const ServerConfigStreamEvent = Schema.Union([
   ServerConfigStreamSnapshotEvent,
   ServerConfigStreamCompactSnapshotEvent,
+  ServerConfigStreamSnapshotUnchangedEvent,
   ServerConfigStreamKeybindingsUpdatedEvent,
   ServerConfigStreamProviderStatusesEvent,
   ServerConfigStreamProviderStatusDeltasEvent,
@@ -1503,6 +1750,7 @@ export class ServerProviderUpdateError extends Schema.TaggedError<ServerProvider
 export const DatabaseMigrationProgress = Schema.Struct({
   current: Schema.Int.check(Schema.isGreaterThan(0)),
   total: Schema.Int.check(Schema.isGreaterThan(0)),
+  long: Schema.optionalKey(Schema.Boolean),
 });
 export type DatabaseMigrationProgress = typeof DatabaseMigrationProgress.Type;
 

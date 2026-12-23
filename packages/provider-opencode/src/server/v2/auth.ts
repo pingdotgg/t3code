@@ -268,7 +268,7 @@ export const make = Effect.fn("OpenCode2Auth.make")(function* (options: {
             if (attempt.mode === "code") {
               const pasted = yield* Deferred.make<string>();
               yield* context.setInteraction(
-                { ...browser, acceptsCallback: true },
+                { ...browser, acceptsCallback: true, callbackKind: "code" },
                 undefined,
                 (value) =>
                   Deferred.succeed(

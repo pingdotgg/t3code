@@ -9,7 +9,7 @@ import {
   ProviderSetupError,
   type ProviderSetupInput,
 } from "@t3tools/contracts";
-import { detectOpenCodeDatabaseGeneration } from "@t3tools/provider-opencode/server";
+import { detectOpenCodeDatabaseGeneration } from "@t3tools/provider-opencode/server/database";
 import { OpenCodeSettings } from "@t3tools/provider-opencode/settings";
 import { resolveCommandPath } from "@t3tools/shared/shell";
 import type { VendorCliInstallDriver } from "@t3tools/shared/vendorCliInstall";

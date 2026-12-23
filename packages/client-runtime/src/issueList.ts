@@ -7,10 +7,12 @@ import type {
   IssueListSort,
   IssueScopeRef,
   IssueTrackerSummary,
+  ProjectId,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
 
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { pullRequestFilterProjects } from "./pullRequestProjectFilter.ts";
 import { mergeIssueListPage } from "./state/issues.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
 import type { EnvironmentProject } from "./state/shell.ts";
@@ -64,6 +66,8 @@ function freshIssuePage(answer: IssueListResult, list: string): HeldIssuePage {
   };
 }
 
+type IssueListKeys = string | ReadonlyMap<EnvironmentId, string>;
+
 /**
  * Continuations are laid over the first page they continue. A new first page of the same list
  * (`list` names its filters) keeps showing the pages held, marked `rereading`, until
@@ -72,10 +76,11 @@ function freshIssuePage(answer: IssueListResult, list: string): HeldIssuePage {
 export function holdIssuePages(
   answers: ReadonlyArray<readonly [EnvironmentId, IssueListResult]>,
   pages: ReadonlyMap<EnvironmentId, HeldIssuePage>,
-  list = "",
+  keys: IssueListKeys = "",
 ): ReadonlyMap<EnvironmentId, HeldIssuePage> {
   const next = new Map<EnvironmentId, HeldIssuePage>();
   for (const [environmentId, answer] of answers) {
+    const list = typeof keys === "string" ? keys : (keys.get(environmentId) ?? "");
     const previous = pages.get(environmentId);
     next.set(
       environmentId,
@@ -95,7 +100,7 @@ export function holdIssuePages(
 export function applyIssueContinuations(
   pages: ReadonlyMap<EnvironmentId, HeldIssuePage>,
   answers: ReadonlyArray<readonly [EnvironmentId, IssueListResult]>,
-  list: string,
+  keys: IssueListKeys,
   continuations: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly page: HeldIssuePage;
@@ -103,7 +108,7 @@ export function applyIssueContinuations(
     readonly cursors?: IssueListCursors;
   }>,
 ): ReadonlyMap<EnvironmentId, HeldIssuePage> {
-  const held = holdIssuePages(answers, pages, list);
+  const held = holdIssuePages(answers, pages, keys);
   let updated: Map<EnvironmentId, HeldIssuePage> | undefined;
   for (const { environmentId, page, result, cursors } of continuations) {
     const current = held.get(environmentId);
@@ -233,6 +238,9 @@ export function issueOrder(sort: IssueListSort) {
   return (left: IssueListEntry, right: IssueListEntry) => date(right) - date(left);
 }
 
+const issueScopeKey = ({ host, scope }: Pick<IssueScopeRef, "host" | "scope">) =>
+  `${host} ${scope}`.toLowerCase();
+
 export function groupIssues(
   held: ReadonlyMap<EnvironmentId, HeldIssuePage>,
   query: string,
@@ -249,6 +257,12 @@ export function groupIssues(
     }
   >();
   const listed = new Set<string>();
+  // A saved list can be weeks old, so it adds nothing to a scope that another environment answered.
+  const answered = new Set(
+    [...held.values()].flatMap(({ answer }) =>
+      "saved" in answer ? [] : (answer.scopes ?? answer.entries).map(issueScopeKey),
+    ),
+  );
   const reported = new Map<string, EnvironmentId>();
   const needle = query.toLowerCase();
   for (const [environmentId, page] of held) {
@@ -263,7 +277,7 @@ export function groupIssues(
     for (const entry of page.entries) {
       const key = issueTrackerKey(entry);
       const group = byTracker.get(key);
-      if (!group) continue;
+      if (!group || ("saved" in page.answer && answered.has(issueScopeKey(entry)))) continue;
       // A tracker that cannot search is narrowed here instead.
       if (
         needle.length > 0 &&
@@ -314,6 +328,8 @@ export function issueFilterScopes(
   // accounts, or two servers, may both have an ENG team, so those are deduplicated per server only.
   const fromRepository = new Set<IssueScopeRef>();
   for (const [environmentId, page] of held) {
+    // Offering a saved scope would ask its tracker before the list has answered.
+    if ("saved" in page.answer) continue;
     for (const project of projects) {
       if (project.environmentId !== environmentId) continue;
       for (const { tracker: kind, host, scope } of sourceControlClients.issueBindings(
@@ -388,6 +404,41 @@ export function unofferedIssueFilters(
     labels: filters.labels.filter((name) => !offered.labels.some((label) => label.name === name)),
     assignee: offered.assignees.some((actor) => actor.login === login) ? null : filters.assignee,
   };
+}
+
+/** A single project selected in an issue list's project filter. */
+export interface IssueProjectFilter {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+}
+
+type IssueFilterProject = Parameters<typeof pullRequestFilterProjects>[0][number];
+
+export function issueProjectChoiceKey(environmentId: EnvironmentId, projectId: ProjectId): string {
+  return JSON.stringify([environmentId, projectId]);
+}
+
+/**
+ * One choice per project on an issues-capable environment: projects on one repository can read
+ * different Linear or Jira bindings, and scratch projects stay since Settings can bind one.
+ */
+export function issueProjectChoices<Project extends IssueFilterProject>(
+  projects: ReadonlyArray<Project>,
+  input: {
+    readonly environmentLabels: ReadonlyMap<EnvironmentId, string>;
+    readonly servesIssues: (environmentId: EnvironmentId) => boolean;
+    readonly selected?: IssueProjectFilter | null | undefined;
+  },
+) {
+  const isSelected = (project: Project) =>
+    project.id === input.selected?.projectId &&
+    project.environmentId === input.selected?.environmentId;
+  return pullRequestFilterProjects(
+    projects
+      .filter((project) => input.servesIssues(project.environmentId) || isSelected(project))
+      .map((project) => ({ ...project, repositoryIdentity: null })),
+    input.environmentLabels,
+  );
 }
 
 /** A pasted wall of text searches by its start rather than failing the server's 200-unit limit. */

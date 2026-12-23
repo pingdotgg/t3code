@@ -332,8 +332,28 @@ export function HostedBrowserWebview(props: {
     const bridge = window.desktopBridge?.preview;
     if (!clientSettingsHydrated || !bridge || !serverDriven) return;
     withDesktopTab(runtimeTabId, () => bridge.setShown(runtimeTabId, shown));
+    // Registration can already have reported the new visibility before the old effect cleans up.
+    if (!shown) return;
     return () => withDesktopTab(runtimeTabId, () => bridge.setShown(runtimeTabId, false));
   }, [clientSettingsHydrated, runtimeTabId, serverDriven, shown]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a guest outside the panel, hidden or in picture-in-picture, enters the host's top layer on HTML fullscreen and covers the app, so the host exits it
+  useEffect(() => {
+    const webview = webviewRef.current;
+    if (active || !webview) return;
+    const exitGuestFullscreen = () => {
+      if (document.fullscreenElement === webview) void document.exitFullscreen().catch(() => {});
+    };
+    exitGuestFullscreen();
+    document.addEventListener("fullscreenchange", exitGuestFullscreen);
+    return () => document.removeEventListener("fullscreenchange", exitGuestFullscreen);
+  }, [
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The webview mounts once settings and config load, and remounts after a crash; the listener follows the element.
+    clientSettingsHydrated,
+    config,
+    active,
+    webviewGeneration,
+  ]);
 
   // Captures copy the guest's raster, which a scaled guest only keeps at full detail on request.
   const fullDetail = backgroundActivity || pictureInPicture || recordingActive;

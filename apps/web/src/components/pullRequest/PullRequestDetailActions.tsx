@@ -14,11 +14,11 @@ import {
   MessageSquareIcon,
   PlayIcon,
 } from "lucide-react";
-import { msg, Select, select, T, useGT } from "gt-react";
-import { useState, type ReactNode } from "react";
+import { useMessages, msg, Select, T, useGT } from "gt-react";
+import { useId, useState, type ReactNode } from "react";
 
 import { AnimatedWidth } from "~/components/AnimatedWidth";
-import { m } from "~/i18n/messages";
+
 import { cn } from "~/lib/utils";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -38,7 +38,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
 import { readableFailure, type resolvePullRequestPrimaryControl } from "./pullRequestDetail.logic";
 import { PullRequestGlyph } from "./pullRequestIcons";
-import type { resolvePullRequestState } from "./pullRequestPresentation";
+import { ApprovalNote, type resolvePullRequestState } from "./pullRequestPresentation";
 import type { PickableEnvironment } from "./pullRequestProjectAssignment.logic";
 import {
   pullRequestReviewKey,
@@ -84,7 +84,9 @@ export function ActOnEnvironmentPicker({
                 kind={environment.machine ?? "server"}
                 className="size-3.5 shrink-0"
               />
-              <span className="truncate">{environment.label}</span>
+              <span dir="auto" className="truncate">
+                {environment.label}
+              </span>
             </span>
           </MenuRadioItem>
         ))}
@@ -247,6 +249,7 @@ export function PullRequestPrimaryAction({
   const gt = useGT();
   const inlineConfirm = useInlineActionConfirm(pullRequestKey);
   const actionPending = pendingAction !== null;
+  const autoMergeButtonLabel = gt`Auto-merge`;
   return (
     <>
       {autoMergeArmed && primaryAction !== "auto-merge-armed" ? (
@@ -318,14 +321,14 @@ export function PullRequestPrimaryAction({
                 <AnimatedWidth className="@max-[30rem]/pr-header:hidden">
                   <span className="grid">
                     <span aria-hidden className="invisible col-start-1 row-start-1">
-                      {pendingAutoMergeLabel}
+                      {autoMergeButtonLabel}
                     </span>
                     <span className="col-start-1 row-start-1">
                       {pendingAction === "enable-auto-merge"
                         ? gt`Enabling...`
                         : inlineConfirm.isArmed("enable-auto-merge")
                           ? gt`Confirm auto-merge?`
-                          : pendingAutoMergeLabel}
+                          : autoMergeButtonLabel}
                     </span>
                   </span>
                 </AnimatedWidth>
@@ -480,10 +483,10 @@ export function PullRequestApproveAction({
   reference,
   pullRequestKey,
   headSha,
-  term,
   viewerReview,
   reviewsReadAt,
   emphasized,
+  approvalAdvisory,
   onFinishReview,
   onApproved,
 }: {
@@ -491,15 +494,17 @@ export function PullRequestApproveAction({
   reference: PullRequestRef;
   pullRequestKey: string;
   headSha: string | undefined;
-  term: ChangeRequestTermKind;
   viewerReview: "approve" | "approved";
   reviewsReadAt: number;
   emphasized: boolean;
+  approvalAdvisory: boolean;
   onFinishReview: () => void;
   onApproved: () => void;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const inlineConfirm = useInlineActionConfirm(pullRequestKey);
+  const approvalNoteId = useId();
   const [pending, setPending] = useState(false);
   // Holds the approved state until a subsequent activity read lands or the head moves;
   // `readAt` latches on the first render after completion so mid-flight refreshes do not clear it.
@@ -525,6 +530,17 @@ export function PullRequestApproveAction({
     reportFailure: false,
   });
   const variant = emphasized ? "default" : "outline";
+  const tooltip = (label: string) => {
+    if (!approvalAdvisory) return label;
+    return (
+      <>
+        {label}
+        <span className="mt-0.5 block text-muted-foreground">
+          <ApprovalNote />
+        </span>
+      </>
+    );
+  };
 
   // A started draft is finished in the composer so one-click approve never leaves it behind.
   if (pendingComments.length > 0 || summaryStarted) {
@@ -550,16 +566,23 @@ export function PullRequestApproveAction({
   }
 
   if (viewerReview === "approved" || approvedHead !== null) {
-    const approvedLabel = gt({ context: "review outcome" })`Approved`;
+    const approvedLabel = gt`You approved`;
     return (
       <SharedTooltipTrigger
+        key="approved"
         render={
-          <Badge size="control" variant="success" role="img" aria-label={approvedLabel}>
+          <Badge
+            size="control"
+            variant="outline"
+            role="img"
+            aria-label={approvedLabel}
+            tabIndex={approvalAdvisory ? 0 : undefined}
+          >
             <CheckIcon aria-hidden className="size-3.5" />
             <span className="@max-[30rem]/pr-header:hidden">{approvedLabel}</span>
           </Badge>
         }
-        label={approvedLabel}
+        label={tooltip(approvedLabel)}
       />
     );
   }
@@ -591,16 +614,7 @@ export function PullRequestApproveAction({
       setApprovedHead({ sha: headSha, readAt: null });
       toastManager.add({
         type: "success",
-        title: m(
-          msg`${select(
-            { term },
-            {
-              mr: "Merge request",
-              cr: "Change request",
-              other: "Pull request",
-            },
-          )} approved`,
-        ),
+        title: m(msg("Review submitted")),
       });
     }
     onApproved();
@@ -619,6 +633,7 @@ export function PullRequestApproveAction({
             disabled={pending}
             {...inlineConfirm.props("approve-review", () => void approve())}
             aria-label={label}
+            aria-describedby={approvalAdvisory ? approvalNoteId : undefined}
           >
             <CheckIcon aria-hidden className="size-3.5" />
             <AnimatedWidth className={cn(!armed && !pending && "@max-[30rem]/pr-header:hidden")}>
@@ -630,9 +645,15 @@ export function PullRequestApproveAction({
               </span>
             </AnimatedWidth>
           </Button>
+          {/* The tooltip anchors to the wrapper for disabled hover, so the button needs its own. */}
+          {approvalAdvisory ? (
+            <span id={approvalNoteId} hidden>
+              <ApprovalNote />
+            </span>
+          ) : null}
         </span>
       }
-      label={label}
+      label={tooltip(label)}
     />
   );
 }

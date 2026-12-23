@@ -1,7 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  ComposerContextId,
   ContextTransferId,
+  EnvironmentId,
   MessageId,
   ProjectId,
   ProviderInstanceId,
@@ -16,6 +19,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import * as ServerConfig from "../config.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
@@ -23,6 +27,8 @@ import { ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
 const layerTest = ContextHandoffService.layer.pipe(
   Layer.provide(IdAllocator.layer),
   Layer.provide(NodeCrypto.layerSecureRandom),
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-" })),
+  Layer.provide(NodeServices.layer),
 );
 
 function importedItem(
@@ -130,10 +136,47 @@ it.layer(layerTest)("ContextHandoffService legacy import", (it) => {
 });
 
 it.layer(layerTest)("ContextHandoffService token cap", (it) => {
-  it.effect("retains a long reply within the configured token cap", () =>
+  it.effect("keeps a long answer and its Reply link within the token cap", () =>
     Effect.gen(function* () {
       const service = yield* ContextHandoffService.ContextHandoffServiceV2;
       const replyText = "Detailed plan.\n".repeat(1_400);
+      const answer = importedItem({
+        role: "assistant",
+        id: "long-reply",
+        text: replyText,
+        ordinal: 2,
+      });
+      const reply = importedItem({
+        role: "user",
+        id: "reply",
+        text: "[Plan](t3-context://v1/response/plan) Use that.",
+        ordinal: 3,
+      });
+      if (reply.type !== "user_message") return assert.fail("Expected a user message");
+      const response = {
+        version: 1,
+        kind: "response",
+        contextId: ComposerContextId.make("plan"),
+        label: "Plan",
+        itemId: answer.id,
+        citation: {
+          version: 1,
+          environmentId: EnvironmentId.make("local"),
+          threadId: answer.threadId,
+          messageId: MessageId.make("message:long-reply"),
+          text: "Detailed plan.",
+          start: 0,
+          end: 14,
+          prefix: "",
+          suffix: "",
+        },
+      } as const;
+      const removed = { ...response, contextId: ComposerContextId.make("removed") };
+      const items = [
+        importedItem({ role: "user", id: "request", text: "Write a plan", ordinal: 1 }),
+        answer,
+        { ...reply, context: { version: 1, records: [response, removed] } as const },
+      ];
       const handoff = yield* service.prepareProviderHandoff({
         threadId: ThreadId.make("thread:legacy-context"),
         targetRunId: RunId.make("run:handoff"),
@@ -145,17 +188,117 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
         coveredRunOrdinals: { from: 1, to: 1 },
         createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
         strategy: "full_thread_summary",
-        items: [
-          importedItem({ role: "user", id: "request", text: "Write a plan", ordinal: 1 }),
-          importedItem({ role: "assistant", id: "long-reply", text: replyText, ordinal: 2 }),
-        ],
+        items,
       });
+      const mergeBack = yield* service.prepareForkDelta({
+        sourceThreadId: ThreadId.make("thread:legacy-context"),
+        targetThreadId: ThreadId.make("thread:parent"),
+        targetRunId: RunId.make("run:merge-back"),
+        transferId: null,
+        fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+        toProviderThreadId: ProviderThreadId.make("provider-thread:target"),
+        fromProviderInstanceId: ProviderInstanceId.make("codex"),
+        toProviderInstanceId: ProviderInstanceId.make("codex"),
+        coveredRunOrdinals: { from: 1, to: 1 },
+        deltaItems: items,
+        createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
+      });
+      const expected = [
+        "Write a plan",
+        replyText,
+        reply.text +
+          '\n[Reply plan: t3_thread_read({"threadId":"thread:legacy-context","environmentId":"local","itemId":"turn-item:long-reply"})]',
+      ];
       assert.deepEqual(
         handoff.history?.messages.map((message) => message.text),
-        ["Write a plan", replyText],
+        expected,
+      );
+      assert.deepEqual(
+        mergeBack.history?.messages.map((message) => message.text),
+        expected,
       );
       assert.equal(handoff.history?.omittedItems, 0);
     }),
+  );
+
+  it.effect(
+    "preserves attached Thread context sources across provider handoff and fork delta",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+        const attachedThreadId = ThreadId.make(
+          "mcp:launch:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        );
+        const contextId = ComposerContextId.make(
+          "thread_mcp-launch-0123456789abcdef0123456789abcd-1a2b3c4d5e6f7890",
+        );
+        const followUp = importedItem({
+          role: "user",
+          id: "attached-thread",
+          text: `Coordinate with [Example attached thread](t3-context://v1/thread/${contextId}).`,
+          ordinal: 1,
+        });
+        if (followUp.type !== "user_message") return assert.fail("Expected a user message");
+        const attached = {
+          version: 1,
+          kind: "thread",
+          contextId,
+          label: "Example attached thread",
+          environmentId: EnvironmentId.make("env-remote"),
+          threadId: attachedThreadId,
+          title: "Example attached thread",
+        } as const;
+        const unreferenced = {
+          ...attached,
+          contextId: ComposerContextId.make("thread_removed"),
+          threadId: ThreadId.make("thread:removed"),
+        } as const;
+        const items = [
+          {
+            ...followUp,
+            context: { version: 1, records: [attached, attached, unreferenced] } as const,
+          },
+        ];
+        const handoff = yield* service.prepareProviderHandoff({
+          threadId: ThreadId.make("thread:legacy-context"),
+          targetRunId: RunId.make("run:handoff-thread-context"),
+          transferId: null,
+          fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+          toProviderThreadId: ProviderThreadId.make("provider-thread:target"),
+          fromProviderInstanceId: ProviderInstanceId.make("codex"),
+          toProviderInstanceId: ProviderInstanceId.make("antigravity"),
+          coveredRunOrdinals: { from: 1, to: 1 },
+          createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
+          strategy: "full_thread_summary",
+          items,
+        });
+        const mergeBack = yield* service.prepareForkDelta({
+          sourceThreadId: ThreadId.make("thread:legacy-context"),
+          targetThreadId: ThreadId.make("thread:parent"),
+          targetRunId: RunId.make("run:merge-back-thread-context"),
+          transferId: null,
+          fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+          toProviderThreadId: ProviderThreadId.make("provider-thread:target"),
+          fromProviderInstanceId: ProviderInstanceId.make("codex"),
+          toProviderInstanceId: ProviderInstanceId.make("codex"),
+          coveredRunOrdinals: { from: 1, to: 1 },
+          deltaItems: items,
+          createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
+        });
+        const expected = [
+          followUp.text +
+            `\n[Thread ${contextId}: t3_thread_read({"threadId":"${attachedThreadId}","environmentId":"env-remote"})]`,
+        ];
+        assert.deepEqual(
+          handoff.history?.messages.map((message) => message.text),
+          expected,
+        );
+        assert.deepEqual(
+          mergeBack.history?.messages.map((message) => message.text),
+          expected,
+        );
+        assert.include(handoff.summaryText, expected[0]!);
+      }),
   );
 });
 
@@ -276,6 +419,7 @@ it.effect("inherited history stops at a missing fork ancestor", () =>
     };
     const items = yield* ContextHandoffService.readInheritedHandoffItems(
       {
+        getBoundedHandoffItems: () => Effect.succeed([]),
         getForkSourceRunIds: () => Effect.succeed([]),
         getThreadRecords: (missing) =>
           Effect.fail(new ProjectionStoreThreadNotFoundError({ threadId: missing })),
@@ -380,6 +524,12 @@ const readClearFork = Effect.fn(function* (
       Effect.succeed(
         threadId === clearSourceId ? [clearAncestorRunId] : sourceRuns.map((run) => run.id),
       ),
+    getBoundedHandoffItems: (threadId: ThreadId) =>
+      Effect.succeed(
+        threadId === clearAncestorId
+          ? [clearUserItem("anc", clearAncestorId, clearAncestorRunId, "ancestor history", 1)]
+          : sourceItems,
+      ),
     getThreadRecords: (threadId: ThreadId) =>
       Effect.succeed(
         (threadId === clearAncestorId
@@ -387,15 +537,11 @@ const readClearFork = Effect.fn(function* (
               thread: clearThread(clearAncestorId, null),
               runs: [clearRun(clearAncestorRunId, clearAncestorId, 1)],
               attempts: [],
-              turnItems: [
-                clearUserItem("anc", clearAncestorId, clearAncestorRunId, "ancestor history", 1),
-              ],
             }
           : {
               thread: sourceThread,
               runs: sourceRuns,
               attempts: [],
-              turnItems: sourceItems,
             }) as never,
       ),
   };
@@ -405,7 +551,7 @@ const readClearFork = Effect.fn(function* (
     sourceRuns.at(-1)!,
     fork,
   );
-  return items.map((item) => (item.type === "user_message" ? item.text : ""));
+  return items.map((item) => ("type" in item && item.type === "user_message" ? item.text : ""));
 });
 
 it.effect("portable fork history stops at /clear (freshContext) and drops ancestor history", () =>

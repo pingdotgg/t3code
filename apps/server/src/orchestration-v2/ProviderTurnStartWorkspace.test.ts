@@ -1,11 +1,13 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { EventId, ProjectId, ThreadId } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import * as ServerConfig from "../config.ts";
@@ -22,10 +24,10 @@ import * as WorktreeRestore from "../workspace/restoreMissingWorktree.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
-import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
+import { withTurnStartLease } from "../workspace/workspaceLease.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { layerRealGit } from "./ProviderTurnStartService.testkit.ts";
+import { layerRealGit } from "../../testkit/ProviderTurnStartFixtures.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
 
 const layerProjectMetadata = ProjectEnrichmentService.layer.pipe(
@@ -34,8 +36,8 @@ const layerProjectMetadata = ProjectEnrichmentService.layer.pipe(
   Layer.provideMerge(WorkspacePaths.layer),
 );
 const layerRestore = WorktreeRestore.layerThreadWorktreeRestore.pipe(
-  Layer.provide(RuntimeLayer.layerProjectService.pipe(Layer.provide(layerProjectMetadata))),
-  Layer.provide(
+  Layer.provideMerge(RuntimeLayer.layerProjectService.pipe(Layer.provide(layerProjectMetadata))),
+  Layer.provideMerge(
     TaskFolders.layer.pipe(
       Layer.provide(
         Layer.mergeAll(TaskFolderStore.layer, ProjectionStore.layer, LayoutCommandApprovals.layer),
@@ -46,6 +48,7 @@ const layerRestore = WorktreeRestore.layerThreadWorktreeRestore.pipe(
 );
 
 const layerTest = layerRestore.pipe(
+  Layer.provideMerge(TaskFolderStore.layer),
   Layer.provideMerge(ProjectStore.layer),
   Layer.provideMerge(layerRealGit),
   Layer.provideMerge(ServerSettings.layerTest()),
@@ -205,6 +208,8 @@ it.effect(
           base: "",
         },
         detached: { tip: baseTip, file: null, upstream: null, base: "main" },
+        // An orphan branch has no commit to start from, so the remote default wins.
+        unborn: { tip: baseTip, file: null, upstream: null, base: "main" },
         "detached-no-remote": { tip: projectTip, file: "project.txt", upstream: null, base: "" },
       };
       // Reuse the workflow across turns so recovery cannot select a cached project branch.
@@ -243,7 +248,11 @@ it.effect(
           yield* git(workspaceRoot, ["remote", "rename", "upstream", "origin"]);
           yield* git(workspaceRoot, ["push", "origin", "--delete", "feature/restore"]);
         }
+        if (scenario === "unborn") {
+          yield* git(workspaceRoot, ["switch", "--orphan", "gh-pages"]);
+        }
         if (scenario === "detached-no-remote") {
+          yield* git(workspaceRoot, ["switch", "--detach", "project-current"]);
           yield* git(workspaceRoot, ["remote", "remove", "origin"]);
         }
         yield* fileSystem.remove(worktreePath, { recursive: true });
@@ -290,9 +299,12 @@ it.effect(
 it.effect("leaves a managed non-Git directory with user files intact", () =>
   Effect.gen(function* () {
     const { fs, path, worktreePath, restore, thread } = yield* fixture;
+    const findRemovedWorktree = yield* WorktreeRestore.makeFindRemovedWorktree();
     yield* fs.makeDirectory(path.join(worktreePath, "node_modules"), { recursive: true });
+    assert.deepStrictEqual(yield* findRemovedWorktree(thread), Option.some(worktreePath));
     const notes = path.join(worktreePath, "notes.md");
     yield* fs.writeFileString(notes, "keep me");
+    assert.isTrue(Option.isNone(yield* findRemovedWorktree(thread)));
     yield* restore.restore(thread);
     assert.equal(yield* fs.readFileString(notes), "keep me");
     assert.isFalse(yield* fs.exists(path.join(worktreePath, ".git")));
@@ -340,6 +352,9 @@ it.effect("recreates missing Scratch folders only in the Scratch root", () =>
     const worktreePath = path.join(scratch, "notes");
     yield* restore.restore({ ...thread, projectId, worktreePath, branch: null });
     assert.deepEqual(yield* fs.readDirectory(worktreePath), []);
+    // Initialize Git in the Scratch root gives its threads a branch.
+    const findRemovedWorktree = yield* WorktreeRestore.makeFindRemovedWorktree();
+    assert.isTrue(Option.isNone(yield* findRemovedWorktree({ worktreePath, branch: "main" })));
     const outside = path.join(workspaceRoot, "notes");
     yield* restore.restore({ ...thread, worktreePath: outside, branch: null });
     assert.isFalse(yield* fs.exists(outside));
@@ -352,7 +367,7 @@ it.effect(
     Effect.gen(function* () {
       const { fs, path, worktreePath, restore, thread } = yield* fixture;
       const entered = yield* Deferred.make<void>();
-      const started = yield* withWorkspaceLease(
+      const started = yield* withTurnStartLease(
         worktreePath,
         Effect.gen(function* () {
           const starting = yield* restore
@@ -377,31 +392,117 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect(
-  "hands the checkout left by a failed post-checkout hook to the next restore for setup",
-  () =>
+it.effect("leaves setup pending when a task folder's own folder is recreated", () =>
+  Effect.gen(function* () {
+    const { fs, path, workspaceRoot, worktreePath, restore, thread } = yield* fixture;
+    const store = yield* TaskFolderStore.TaskFolderStore;
+    yield* store.put({
+      root: worktreePath,
+      projectId: thread.projectId,
+      projectRoot: workspaceRoot,
+      anchor: workspaceRoot,
+      projectPath: worktreePath,
+      projectIsWorktree: true,
+      repositories: [],
+    });
+    yield* restore.restore(thread);
+    assert.isTrue(yield* fs.exists(path.join(worktreePath, ".git")));
+    assert.equal((yield* restore.pendingSetup(thread))?.worktreePath, worktreePath);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("leaves setup alone when only a plain task folder's repository is recreated", () =>
+  Effect.gen(function* () {
+    const { fs, path, baseDir, workspaceRoot, worktreePath, restore, thread } = yield* fixture;
+    const store = yield* TaskFolderStore.TaskFolderStore;
+    const api = path.join(worktreePath, "api");
+    yield* fs.makeDirectory(worktreePath, { recursive: true });
+    yield* store.put({
+      root: worktreePath,
+      projectId: thread.projectId,
+      projectRoot: baseDir,
+      anchor: baseDir,
+      projectPath: worktreePath,
+      projectIsWorktree: false,
+      repositories: [{ repositoryPath: workspaceRoot, worktreePath: api, name: "api" }],
+    });
+    yield* restore.restore(thread);
+    assert.isTrue(yield* fs.exists(path.join(api, ".git")));
+    assert.isUndefined(yield* restore.pendingSetup(thread));
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each([
+  "restart",
+  "restart without submodule marker",
+  "setup marker write failure",
+  "cancel during setup marker write",
+] as const)(
+  "runs setup once in the retained checkout after a failed post-checkout hook (%s)",
+  (scenario) =>
     Effect.gen(function* () {
       const { fs, path, git, workspaceRoot, worktreePath, restore, thread } = yield* fixture;
       const hooks = path.join(workspaceRoot, ".git", "hooks");
       const hook = path.join(hooks, "post-checkout");
+      if (scenario !== "restart") yield* git(workspaceRoot, ["branch", thread.branch]);
       yield* fs.makeDirectory(hooks, { recursive: true });
       yield* fs.writeFileString(hook, "#!/bin/sh\nexit 1\n");
       yield* fs.chmod(hook, 0o755);
-      const failed = yield* Effect.flip(restore.restore(thread));
-      assert.equal(failed._tag, "WorktreeRecreateError");
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      const setupDir = path.join(stateDir, "pending-worktree-setup");
+      if (scenario === "setup marker write failure") {
+        yield* fs.makeDirectory(stateDir, { recursive: true });
+        yield* fs.writeFileString(setupDir, "block marker creation");
+      }
+      if (scenario === "cancel during setup marker write") {
+        const writing = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const recreate = yield* WorktreeRestore.makeRestoreMissingWorktree((checkout) =>
+          Deferred.succeed(writing, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.andThen(restore.markSetupPending(checkout)),
+          ),
+        );
+        const restoring = yield* recreate(thread).pipe(Effect.forkChild());
+        yield* Deferred.await(writing);
+        const cancelling = yield* Fiber.interrupt(restoring).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(cancelling);
+        const stopped = yield* Fiber.await(restoring);
+        assert.isTrue(stopped._tag === "Failure" && Cause.hasInterrupts(stopped.cause));
+      } else {
+        const failed = yield* Effect.flip(restore.restore(thread));
+        assert.equal(failed._tag, "WorktreeRecreateError");
+      }
       assert.equal(yield* git(worktreePath, ["branch", "--show-current"]), thread.branch);
-      assert.isUndefined(yield* restore.pendingSetup(thread));
+      if (scenario !== "restart") {
+        // Simulate a failed Git admin directory write without relying on Unix permissions.
+        const admin = yield* git(worktreePath, ["rev-parse", "--absolute-git-dir"]);
+        yield* fs.remove(path.join(admin, "t3-submodules-pending"));
+      }
 
       const notes = path.join(worktreePath, "notes.md");
       yield* fs.writeFileString(notes, "kept in the original checkout");
-      yield* Effect.gen(function* () {
-        const restarted = yield* WorktreeRestore.ThreadWorktreeRestore;
-        yield* restarted.restore(thread);
+      const retry = Effect.gen(function* () {
+        const service = yield* WorktreeRestore.ThreadWorktreeRestore;
+        yield* service.restore(thread);
         assert.equal(yield* fs.readFileString(notes), "kept in the original checkout");
-        assert.equal((yield* restarted.pendingSetup(thread))?.worktreePath, worktreePath);
-        yield* restarted.setupDone(worktreePath);
-        yield* restarted.restore(thread);
-        assert.isUndefined(yield* restarted.pendingSetup(thread));
-      }).pipe(Effect.provide(Layer.fresh(layerRestore)));
+        assert.equal((yield* service.pendingSetup(thread))?.worktreePath, worktreePath);
+        const setupFile = path.join(worktreePath, "setup-ready");
+        const setup = fs.writeFileString(setupFile, "ready");
+        yield* service.runSetupOnce(
+          worktreePath,
+          setup.pipe(Effect.andThen(service.setupDone(worktreePath))),
+          { recreated: false },
+        );
+        assert.equal(yield* fs.readFileString(setupFile), "ready");
+        yield* service.restore(thread);
+        assert.isUndefined(yield* service.pendingSetup(thread));
+      });
+      yield* scenario === "setup marker write failure"
+        ? retry
+        : retry.pipe(Effect.provide(Layer.fresh(layerRestore)));
     }).pipe(Effect.provide(layerTest)),
 );
