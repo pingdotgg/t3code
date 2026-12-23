@@ -6,25 +6,24 @@ import {
   supportsSharedSettingsSync,
 } from "@t3tools/client-runtime/state/shared-settings";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadEnvMode, WorktreeSubmodules } from "@t3tools/contracts/environment";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   type AgentFeedbackMode,
-  AuthSettingsWriteScope,
-  isManagedSettingPath,
+  type ProjectScopedServerSettingKey,
+  type ResponseStreamingMode,
+  type ServerSettings,
+  type ServerSettingsPatch,
   codexMcpToolApprovalKey,
   BranchNamingMode,
   DEFAULT_SERVER_SETTINGS,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
-  type EnvironmentId,
-  type ProjectScopedServerSettingKey,
-  type ResponseStreamingMode,
-  type RuntimeMode,
-  type ServerSettings,
-  type ServerSettingsPatch,
-  type ThreadEnvMode,
-  type WorktreeSubmodules,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { msg, part, plural, type Msg } from "gt-i18n";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
@@ -445,7 +444,8 @@ export function ServerSettingsScreen() {
   const theme = useTheme();
   const m = useMessages();
   const environmentMenu = useSettingsEnvironmentMenu();
-  const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsScopeFilter();
+  const { selectedTargets, scopeConfigPending, projectGroups, selectedProjectKey } =
+    useSettingsScopeFilter();
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
   const projectSelected = selectedProjectKey !== null;
   const projectMembers = projectSelected
@@ -561,9 +561,11 @@ export function ServerSettingsScreen() {
         {navBar}
         <SettingsPage lazy>
           <Note>
-            {projectSelected
-              ? m(msg("Select a project with a checkout on a connected environment."))
-              : m(msg("Connect an environment to change its settings."))}
+            {scopeConfigPending
+              ? m(msg("Loading…"))
+              : projectSelected
+                ? m(msg("Select a project with a checkout on a connected environment."))
+                : m(msg("Connect an environment to change its settings."))}
           </Note>
         </SettingsPage>
       </View>
@@ -723,6 +725,19 @@ export function ServerSettingsScreen() {
             {choices("defaultThreadEnvMode", m(msg("Default workspace")), WORKSPACE_CHOICES, true)}
             {choices("defaultRuntimeMode", m(msg("Default permissions")), RUNTIME_MODE_CHOICES)}
             {choices("responseStreamingMode", m(msg("Response streaming")), STREAMING_CHOICES)}
+            {projectSelected ? null : (
+              <GroupedSection>
+                {toggle(
+                  "promptSuggestionsEnabled",
+                  m(msg("Suggest next prompt")),
+                  m(
+                    msg(
+                      "Show a predicted next message in the empty composer after a turn, for providers that support it. Tab uses it on web and desktop, Space on mobile. Each is an extra cached request on your plan. Open threads may need a restart to pick up a change.",
+                    ),
+                  ),
+                )}
+              </GroupedSection>
+            )}
             <GroupedSection title={m(msg("Preview browser"))}>
               {toggle(
                 "enableAgentBrowserAccess",

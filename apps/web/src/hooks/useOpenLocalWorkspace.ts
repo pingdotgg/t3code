@@ -4,14 +4,14 @@ import {
   inferProjectTitleFromPath,
 } from "@t3tools/client-runtime/state/projects";
 import { useAtomValue } from "@effect/atom-react";
-import type { DesktopAppActivationRequest } from "@t3tools/contracts";
+import type { DesktopAppActivationRequest } from "@t3tools/contracts/desktopAppActivation";
 import { useMessages, msg } from "gt-react";
 
 import { handleDesktopAppActivationRequest } from "../desktopAppActivation";
 
 import { newProjectId } from "../lib/utils";
 import { readProjects, waitForProject } from "../state/entities";
-import { useEnvironment } from "../state/environments";
+import { readEnvironment, useEnvironmentConnectedWithConfig } from "../state/environments";
 import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { projectEnvironment } from "../state/projects";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
@@ -28,21 +28,21 @@ import { useNewThreadHandler } from "./useHandleNewThread";
  */
 export function useOpenLocalWorkspace() {
   const m = useMessages();
-  const localEnvironment = useEnvironment(useAtomValue(localEnvironmentIdAtom));
+  const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
+  const localConnectedWithConfig = useEnvironmentConnectedWithConfig(localEnvironmentId);
   const createProject = useAtomCommand(projectEnvironment.create, { reportFailure: false });
   const updateProject = useOrchestrationCommand(projectEnvironment.update, {
     label: "project unarchive",
   });
   const openThread = useNewThreadHandler();
-  const shellHasSnapshot = useEnvironmentShellHasSnapshot(localEnvironment?.environmentId ?? null);
-  const ready =
-    localEnvironment?.connection.phase === "connected" &&
-    localEnvironment.serverConfig !== null &&
-    shellHasSnapshot;
+  const shellHasSnapshot = useEnvironmentShellHasSnapshot(localEnvironmentId);
+  const ready = localConnectedWithConfig && shellHasSnapshot;
 
   const open = (request: DesktopAppActivationRequest) =>
     handleDesktopAppActivationRequest(request, {
       getTarget: () => {
+        if (localEnvironmentId === null) return null;
+        const localEnvironment = readEnvironment(localEnvironmentId);
         if (
           localEnvironment?.connection.phase !== "connected" ||
           localEnvironment.serverConfig === null
