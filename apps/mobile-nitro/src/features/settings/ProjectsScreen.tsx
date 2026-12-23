@@ -16,8 +16,8 @@ import {
   type EnvironmentThreadShell,
   shellSnapshotSequence,
 } from "@t3tools/client-runtime/state/shell";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, plural, part } from "gt-i18n";
 import { useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
