@@ -1,6 +1,7 @@
 import { type M, getMessages, msg } from "gt-react";
 
 import { translatableError } from "@t3tools/client-runtime/errors";
+import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { base64Bytes } from "~/lib/base64";
 
 export type AttachPreviewFile = (readFile: () => Promise<File>) => Promise<void>;
@@ -149,6 +150,19 @@ export async function mediaBlobToPng(blob: Blob): Promise<Blob> {
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+/** Image markup with the original bytes inline, so a rich text paste keeps a GIF's animation. */
+export async function mediaBlobToHtml(blob: Blob): Promise<Blob> {
+  const type = imageMimeTypeFromBytes(new Uint8Array(await blob.slice(0, 12).arrayBuffer()));
+  const reader = new FileReader();
+  const loaded = new Promise<void>((resolve, reject) => {
+    reader.onload = () => resolve();
+    reader.onerror = () => reject(reader.error);
+  });
+  reader.readAsDataURL(new Blob([blob], { type: type ?? "image/gif" }));
+  await loaded;
+  return new Blob([`<img src="${String(reader.result)}">`], { type: "text/html" });
 }
 
 export async function readMediaPng(src: string): Promise<Blob> {

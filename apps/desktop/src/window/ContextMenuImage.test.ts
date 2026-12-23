@@ -10,6 +10,7 @@ import { copyContextMenuImage, copyPngToClipboard, copySourceGif } from "./Conte
 const native = vi.hoisted(() => ({
   fetch: vi.fn(),
   createFromBuffer: vi.fn(),
+  read: vi.fn(),
   write: vi.fn(),
   image: { isEmpty: vi.fn(() => false), toPNG: vi.fn(() => Buffer.from("png")) },
 }));
@@ -17,7 +18,7 @@ const native = vi.hoisted(() => ({
 vi.mock("electron", () => ({
   net: { fetch: native.fetch },
   nativeImage: { createFromBuffer: native.createFromBuffer },
-  clipboard: { write: native.write },
+  clipboard: { read: native.read, write: native.write },
   ClipboardItem: class {
     readonly blobs: Record<string, Blob>;
     constructor(blobs: Record<string, Blob>) {
@@ -33,6 +34,7 @@ const contents = {
   copyImageAt: vi.fn(),
   executeJavaScriptInIsolatedWorld: vi.fn(),
   mainFrame,
+  session: { fetch: vi.fn() },
 };
 const params = {
   x: 12,
@@ -61,6 +63,14 @@ function trackTempFilePath(filePath: string): string {
   return filePath;
 }
 
+// What Chromium's own image copy leaves on the clipboard.
+const nativeCopyOf = (srcURL: string) => [
+  {
+    types: ["text/html", "image/png"],
+    getType: async () => new Blob([`<img src="${srcURL.replaceAll("&", "&amp;")}"/>`]),
+  },
+];
+
 const copyImage = (overrides: Partial<typeof params> = {}, platform: NodeJS.Platform = "linux") =>
   copyContextMenuImage(
     contents as unknown as Electron.WebContents,
@@ -76,6 +86,7 @@ beforeEach(() => {
   native.createFromBuffer.mockReturnValue(native.image);
   native.fetch.mockResolvedValue(new Response(Uint8Array.from(sourcePng)));
   native.write.mockResolvedValue(undefined);
+  native.read.mockResolvedValue([]);
   contents.executeJavaScriptInIsolatedWorld.mockRejectedValue(
     new Error("Image could not be decoded"),
   );
@@ -179,6 +190,7 @@ it.each([
   async (_, targetFrame, srcURL, fileName) => {
     native.fetch.mockResolvedValue(new Response(Uint8Array.from(animatedGif)));
     if (targetFrame === mainFrame) {
+      native.read.mockResolvedValue(nativeCopyOf(srcURL));
       contents.executeJavaScriptInIsolatedWorld.mockResolvedValueOnce(
         Uint8Array.from(animatedGif).buffer,
       );
@@ -187,7 +199,6 @@ it.each([
 
     await copyImage({ frame: targetFrame, srcURL }, "darwin");
 
-    expect(contents.copyImageAt).not.toHaveBeenCalled();
     expect(native.write).toHaveBeenCalledOnce();
     const blobs = writtenBlobs();
     expect(await blobBytes(blobs[rawFormat("com.compuserve.gif")])).toEqual(animatedGif);
@@ -224,6 +235,50 @@ it("serializes overlapping clipboard writes so an older GIF copy never commits l
   expect(started).toEqual(["gif", "png"]);
   const gifUrl = (await blobBytes(writtenBlobs(0)[rawFormat("public.file-url")])).toString("utf8");
   trackTempFilePath(NodeURL.fileURLToPath(gifUrl));
+});
+
+it("preserves a main-frame GIF the page may show but not fetch", async () => {
+  const srcURL = "https://cdn.example.com/party.gif?a=1&b=2";
+  native.read.mockResolvedValue(nativeCopyOf(srcURL));
+  contents.session.fetch.mockResolvedValue(new Response(Uint8Array.from(animatedGif)));
+  contents.executeJavaScriptInIsolatedWorld
+    .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    .mockResolvedValueOnce(Uint8Array.from(sourcePng).buffer);
+
+  await copyImage({ frame: mainFrame, srcURL }, "darwin");
+
+  const blobs = writtenBlobs();
+  const fileUrl = (await blobBytes(blobs[rawFormat("public.file-url")])).toString("utf8");
+  trackTempFilePath(NodeURL.fileURLToPath(fileUrl));
+  expect(await blobBytes(blobs[rawFormat("com.compuserve.gif")])).toEqual(animatedGif);
+});
+
+it("copies a main-frame image at once and keeps text copied while its source loads", async () => {
+  vi.useFakeTimers();
+  try {
+    const srcURL = "https://example.com/party.gif";
+    const source = Promise.withResolvers<ArrayBuffer>();
+    contents.copyImageAt.mockImplementationOnce(() => {
+      native.read.mockResolvedValue(nativeCopyOf(srcURL));
+    });
+    contents.executeJavaScriptInIsolatedWorld
+      .mockReturnValueOnce(source.promise)
+      .mockResolvedValueOnce(Uint8Array.from(sourcePng).buffer);
+
+    const copy = copyImage({ frame: mainFrame, srcURL });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(contents.copyImageAt).toHaveBeenCalledWith(12, 34);
+
+    native.read.mockResolvedValue([{ types: ["text/plain"] }]);
+    source.resolve(Uint8Array.from(animatedGif).buffer);
+    await vi.runAllTimersAsync();
+    await copy;
+
+    expect(contents.executeJavaScriptInIsolatedWorld).toHaveBeenCalledTimes(2);
+    expect(native.write).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("copies a non-GIF main-frame image natively, once", async () => {

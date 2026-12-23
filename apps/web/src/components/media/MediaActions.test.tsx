@@ -9,7 +9,7 @@ const state = vi.hoisted(() => ({
   download: vi.fn(),
   blob: vi.fn(),
   blobToPng: vi.fn(),
-  png: vi.fn(),
+  blobToHtml: vi.fn(),
   showMenu: vi.fn(),
   openFile: vi.fn(),
   clipboard: vi.fn(),
@@ -53,9 +53,9 @@ vi.mock("../../rpc/atomRegistry", () => ({
 }));
 vi.mock("./mediaContent", () => ({
   downloadMedia: state.download,
+  mediaBlobToHtml: state.blobToHtml,
   mediaBlobToPng: state.blobToPng,
   readMediaBlob: state.blob,
-  readMediaPng: state.png,
 }));
 vi.mock("../ui/tooltip", () => ({
   Tooltip: "Tooltip",
@@ -123,7 +123,7 @@ beforeEach(() => {
   state.download.mockReset().mockResolvedValue(undefined);
   state.blob.mockReset().mockResolvedValue(new Blob(["png"], { type: "image/png" }));
   state.blobToPng.mockReset().mockResolvedValue(new Blob(["png"], { type: "image/png" }));
-  state.png.mockReset().mockResolvedValue(new Blob(["png"], { type: "image/png" }));
+  state.blobToHtml.mockReset().mockResolvedValue(new Blob(["html"], { type: "text/html" }));
   state.showMenu.mockReset().mockResolvedValue(null);
   state.openFile.mockReset();
   state.copyText.mockReset().mockResolvedValue(true);
@@ -152,7 +152,27 @@ it("saves the original image and copies the decoded preview", async () => {
   await copyImage();
 
   expect(state.download).toHaveBeenCalledWith("https://host.test/scan.tiff", "scan.tiff");
-  expect(state.png).toHaveBeenCalledWith("blob:decoded-preview");
+  expect(state.blob).toHaveBeenCalledWith("blob:decoded-preview");
+  expect(Object.keys(state.clipboard.mock.calls[0]?.[0][0].items)).toEqual(["image/png"]);
+});
+
+it("copies a GIF in the browser as a PNG and as markup that keeps its animation", async () => {
+  const gif = new Blob(["GIF89a"], { type: "image/gif" });
+  state.blob.mockResolvedValue(gif);
+  const { copyImage } = useMediaActions({
+    kind: "image",
+    name: "party.gif",
+    src: "https://host.test/party.gif",
+  });
+
+  await copyImage();
+
+  expect(Object.keys(state.clipboard.mock.calls[0]?.[0][0].items)).toEqual([
+    "image/png",
+    "text/html",
+  ]);
+  expect(state.blob).toHaveBeenCalledOnce();
+  expect(state.blobToHtml.mock.calls[0]?.[0]).toBe(gif);
 });
 
 it("copies through the desktop main process, which works while the window is unfocused", async () => {

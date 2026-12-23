@@ -3,6 +3,8 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Joins the temporary directory and sanitized .gif filename.
 import * as NodePath from "node:path";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Waits for copyImageAt, which has no completion signal, outside any Effect.
+import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeURL from "node:url";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import * as Electron from "electron";
@@ -155,11 +157,13 @@ async function writeGifClipboard(
     readonly fileName?: string | undefined;
   },
   copy: number,
+  mayReplace: () => Promise<boolean> = async () => true,
 ): Promise<void> {
   const temp = await writeTempGifFile(input.gif, input.fileName);
   let committed = false;
   try {
     await enqueueClipboardWrite(copy, async () => {
+      if (!(await mayReplace())) return;
       await Electron.clipboard.write([
         gifClipboardItem({
           gif: input.gif,
@@ -222,6 +226,10 @@ async function readSourceImage(srcURL: string): Promise<Buffer> {
     redirect: "error",
     signal: AbortSignal.timeout(10_000),
   });
+  return readImageBody(response);
+}
+
+async function readImageBody(response: Response, gifOnly = false): Promise<Buffer> {
   if (!response.ok || Number(response.headers.get("content-length")) > MAX_IMAGE_BYTES) {
     await response.body?.cancel();
     throw new Error("Image request failed or exceeded the size limit");
@@ -235,6 +243,10 @@ async function readSourceImage(srcURL: string): Promise<Buffer> {
     while (true) {
       const chunk = await reader.read();
       if (chunk.done) break;
+      if (gifOnly && byteLength === 0 && !isGif(chunk.value)) {
+        await reader.cancel();
+        throw new Error("Image is not a GIF");
+      }
       byteLength += chunk.value.byteLength;
       if (byteLength > MAX_IMAGE_BYTES) {
         await reader.cancel();
@@ -253,14 +265,32 @@ async function readMainFrameGif(
   contents: Electron.WebContents,
   srcURL: string,
 ): Promise<Buffer | null> {
-  const bytes: unknown = await contents.executeJavaScriptInIsolatedWorld(1002, [
-    {
-      code: readGifScript
-        .replace("__maxBytes__", String(MAX_IMAGE_BYTES))
-        .replace("__src__", () => JSON.stringify(srcURL)),
-    },
-  ]);
-  return bytes instanceof ArrayBuffer ? Buffer.from(bytes) : null;
+  try {
+    const bytes: unknown = await contents.executeJavaScriptInIsolatedWorld(1002, [
+      {
+        code: readGifScript
+          .replace("__maxBytes__", String(MAX_IMAGE_BYTES))
+          .replace("__src__", () => JSON.stringify(srcURL)),
+      },
+    ]);
+    return bytes instanceof ArrayBuffer ? Buffer.from(bytes) : null;
+  } catch (cause) {
+    // An <img> can show an image that CORS or CSP keeps the page from fetching.
+    if (contents.isDestroyed() || !/^https?:/i.test(srcURL)) throw cause;
+    const response = await contents.session.fetch(srcURL, {
+      credentials: "include",
+      signal: AbortSignal.timeout(10_000),
+    });
+    return readImageBody(response, true);
+  }
+}
+
+// copyImageAt also writes `<img src>` markup, which no later copy of anything else leaves behind.
+async function clipboardHoldsImage(srcURL: string): Promise<boolean> {
+  const [item] = await Electron.clipboard.read();
+  if (!item?.types.includes("text/html")) return false;
+  const html = await (await item.getType("text/html")).text();
+  return html.includes(`src="${srcURL.replaceAll("&", "&amp;")}"`);
 }
 
 async function decodeImageToPng(contents: Electron.WebContents, bytes: Buffer): Promise<Buffer> {
@@ -286,22 +316,26 @@ export async function copyContextMenuImage(
   if (contents.isDestroyed() || !frame || frame.isDestroyed()) return;
   const copy = ++latestCopy;
   const isCurrent = () => !contents.isDestroyed() && !frame.isDestroyed() && copy === latestCopy;
-  const copyGif = (gif: Buffer, png: Buffer) =>
-    writeGifClipboard({ gif, png, platform, fileName: fileNameFromUrl(params.srcURL) }, copy);
+  const copyGif = (gif: Buffer, png: Buffer, mayReplace?: () => Promise<boolean>) =>
+    writeGifClipboard(
+      { gif, png, platform, fileName: fileNameFromUrl(params.srcURL) },
+      copy,
+      mayReplace,
+    );
 
   if (frame === contents.mainFrame) {
-    // copyImageAt flattens a GIF to one frame, so check the source first and write the clipboard once:
-    // a later replacement could overwrite whatever the user copied in between.
+    // Copy now, as a slow source must not hold back the image or land on top of a newer copy.
+    // copyImageAt flattens a GIF, so replace its result only while the clipboard still holds it.
+    await enqueueClipboardWrite(copy, async () => contents.copyImageAt(params.x, params.y));
     const gif = await readMainFrameGif(contents, params.srcURL).catch(() => null);
-    const png =
-      gif !== null && hasSafeGifDimensions(gif) && isCurrent()
-        ? await decodeImageToPng(contents, gif).catch(() => null)
-        : null;
-    if (gif !== null && png !== null && isCurrent()) {
-      await copyGif(gif, png);
-    } else if (isCurrent()) {
-      await enqueueClipboardWrite(copy, async () => contents.copyImageAt(params.x, params.y));
+    if (gif === null || !hasSafeGifDimensions(gif) || !isCurrent()) return;
+    const png = await decodeImageToPng(contents, gif);
+    const holdsCopy = () => clipboardHoldsImage(params.srcURL);
+    // copyImageAt does not report when it is done, and a large image takes a moment to encode.
+    for (let wait = 0; wait < 20 && isCurrent() && !(await holdsCopy()); wait++) {
+      await NodeTimersPromises.setTimeout(100);
     }
+    if (isCurrent()) await copyGif(gif, png, holdsCopy);
     return;
   }
 

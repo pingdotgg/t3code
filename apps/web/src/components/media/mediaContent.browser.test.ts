@@ -1,7 +1,7 @@
 import { setLocale } from "gt-react";
 import { expect, it, vi } from "vite-plus/test";
 
-import { readMediaBlob } from "./mediaContent";
+import { mediaBlobToHtml, readMediaBlob } from "./mediaContent";
 
 it("reports a failed fetch in the language on screen when it fails", async () => {
   await setLocale("en");
@@ -18,4 +18,13 @@ it("reports a failed fetch in the language on screen when it fails", async () =>
   response.resolve(new Response(null, { status: 404 }));
 
   await expect(read).rejects.toThrow("Die Datei konnte nicht abgerufen werden (HTTP 404).");
+});
+
+it("keeps the original GIF bytes in copied markup", async () => {
+  const source = "R0lGODlhAQABAIAAAAAAAP///yH5BAAAAAAALAAAAAABAAEAAAICRAEAOw==";
+  const gif = new Blob([Uint8Array.from(atob(source), (char) => char.charCodeAt(0))]);
+
+  const html = await (await mediaBlobToHtml(gif)).text();
+
+  expect(html).toBe(`<img src="data:image/gif;base64,${source}">`);
 });

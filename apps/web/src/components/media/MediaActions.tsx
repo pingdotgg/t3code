@@ -35,7 +35,7 @@ import { environmentSession, readPreparedConnection } from "../../state/session"
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { downloadMedia, mediaBlobToPng, readMediaBlob, readMediaPng } from "./mediaContent";
+import { downloadMedia, mediaBlobToHtml, mediaBlobToPng, readMediaBlob } from "./mediaContent";
 import { focusedClipboard } from "../../threadPopoutStore";
 
 export interface MediaActionSource {
@@ -131,10 +131,19 @@ export function useMediaActions(source: MediaActionSource) {
       );
     }
     // Start the clipboard write in the user gesture; fetching/decoding may finish later.
-    const png = source.copyImageSrc
-      ? readMediaPng(source.copyImageSrc)
-      : actionUrl().then(readMediaPng);
-    await focusedClipboard().write([new ClipboardItem({ "image/png": png })]);
+    const blob = (source.copyImageSrc ? Promise.resolve(source.copyImageSrc) : actionUrl()).then(
+      readMediaBlob,
+    );
+    await focusedClipboard().write([
+      new ClipboardItem({
+        "image/png": blob.then(mediaBlobToPng),
+        // Browsers cannot write image/gif, and Chrome asks for permission to write "web image/gif".
+        // The formats are fixed before the bytes arrive, so the name decides.
+        ...(/\.gif$/i.test(mediaFileName(source))
+          ? { "text/html": blob.then(mediaBlobToHtml) }
+          : {}),
+      }),
+    ]);
   };
   const readAttachmentFile = async () => {
     const blob = await readMediaBlob(await actionUrl());

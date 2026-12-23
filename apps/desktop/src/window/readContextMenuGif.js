@@ -1,8 +1,9 @@
 // Runs in the page so renderer-owned sources (blob: URLs) and its HTTP cache are reachable.
 // Resolves to the GIF bytes, or null as soon as the header shows the image is not a GIF.
+// Rejects when the page cannot read the image at all.
 (async (src, maxBytes) => {
   const response = await fetch(src, { cache: "force-cache", signal: AbortSignal.timeout(10_000) });
-  if (!response.ok || !response.body) return null;
+  if (!response.ok || !response.body) throw new Error("Image request failed");
   const reader = response.body.getReader();
   const chunks = [];
   let length = 0;
