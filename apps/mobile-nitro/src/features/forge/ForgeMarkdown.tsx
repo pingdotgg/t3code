@@ -39,7 +39,7 @@ import type { ImageGalleryItem } from "../files/FilePreviews.tsx";
 import { VideoFilePreview } from "../files/VideoFilePreview.tsx";
 import { Markdown, type MarkdownImage } from "../markdown/Markdown.tsx";
 import { useTimelineEmbedWidth } from "../thread/embedWidth.ts";
-import { openThreadPullRequest } from "../thread/git/threadGit.ts";
+import { openForgeLink } from "../thread/git/threadGit.ts";
 import { displaySize } from "../thread/ViewedImages.tsx";
 import {
   forgeGalleryIndex,
@@ -330,7 +330,7 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
       } else if (WEB_URL.test(url)) {
         const web = url.startsWith("//") ? `https:${url}` : url;
         if (environmentId === undefined || projectId === undefined) openUrl(web);
-        else openThreadPullRequest(navigation, { environmentId, projectId }, web);
+        else void openForgeLink(navigation, { environmentId, projectId }, web);
       } else if (/^(?:mailto|tel):/i.test(url)) {
         openUrl(url);
       }

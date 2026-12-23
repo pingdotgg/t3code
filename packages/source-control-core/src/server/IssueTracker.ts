@@ -20,6 +20,7 @@ import type {
   IssueReaction,
   IssueReactionContent,
   IssueSummary,
+  IssueSummaryRetry,
   IssueTemplateList,
   IssueTrackerKind,
   IssueTrackerScope,
@@ -139,7 +140,7 @@ export interface IssueTrackerApi {
   /** Summaries for the requested keys only. Omit issues the viewer cannot read. */
   readonly getIssueSummaries?: (
     input: IssueScopeTarget & { readonly keys: ReadonlyArray<string> },
-  ) => Effect.Effect<ReadonlyArray<TrackerIssueSummary>, IssueTrackerError>;
+  ) => Effect.Effect<ReadonlyArray<TrackerIssueSummary | IssueSummaryRetry>, IssueTrackerError>;
 
   /** The issue with its first page of conversation, in one read where the tracker allows. */
   readonly getIssue: (input: IssueTarget) => Effect.Effect<TrackerIssueDetail, IssueTrackerError>;

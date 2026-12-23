@@ -62,6 +62,7 @@ import {
   useIssueAccess,
   useIssueConnected,
 } from "./issueAccess.ts";
+import { issueAssigneeForDisplay } from "@t3tools/client-runtime/issue-presentation";
 import { issueStatus, issueTimeline } from "./issuePresentation.ts";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
@@ -260,7 +261,7 @@ function Identity(props: Rows["identity"]) {
           <View key={actor.login} layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
             <Avatar actor={actor} size={18} />
             <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
-              {actor.login}
+              {issueAssigneeForDisplay(actor, detail.tracker).login}
             </Text>
           </View>
         ))}

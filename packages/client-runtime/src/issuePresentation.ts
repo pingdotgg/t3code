@@ -1,11 +1,24 @@
 import {
   issueTrackerScopeKey,
+  type IssueActor,
   type IssueDetail,
   type IssueEvent,
   type ThreadIssueLink,
 } from "@t3tools/contracts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+
+/** Plane's login is an opaque member id. Keep it for selection and show the name first. */
+export function issueAssigneeForDisplay(actor: IssueActor, tracker: string) {
+  return tracker === "plane" && actor.name
+    ? { ...actor, login: actor.name, name: actor.login }
+    : actor;
+}
+
+export function issueAssigneeOption(actor: IssueActor, tracker: string) {
+  const { login, name } = issueAssigneeForDisplay(actor, tracker);
+  return { title: login, ...(name ? { subtitle: name } : {}) };
+}
 
 type IssueKeyFields = Pick<IssueDetail, "scope" | "displayKey">;
 
@@ -18,12 +31,14 @@ export function issueDisplayKey(issue: IssueKeyFields) {
   return issueKeyIncludesScope(issue) ? issue.displayKey : `${issue.scope} ${issue.displayKey}`;
 }
 
-/** iOS fits a choice on one line, so the repository shows only when the issues are from several. */
+/** Keep choices short, but qualify keys like WEB-14 when they can span workspaces. */
 export function issueChoiceLabels(issues: ReadonlyArray<ThreadIssueLink>) {
   const sameScope = issues.every((issue) => issue.scope === issues[0]?.scope);
-  return issues.map(
-    (issue) => `${sameScope ? issue.displayKey : issueDisplayKey(issue)} · ${issue.title}`,
-  );
+  return issues.map(({ scope, displayKey, title }) => {
+    const key =
+      sameScope || displayKey.startsWith(`${scope}-`) ? displayKey : `${scope} ${displayKey}`;
+    return `${key} · ${title}`;
+  });
 }
 
 /** "completed" → "Completed"; a reason the tracker spells with a dash reads as words. */

@@ -89,7 +89,7 @@ import {
   rewriteInlineMarkdownImageUrls,
 } from "../markdown/markdownDocument.ts";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
-import { openThreadPullRequest } from "./git/threadGit.ts";
+import { openForgeLink } from "./git/threadGit.ts";
 import { hasMentionCandidates, type MentionLinkTarget, useMentionLinks } from "./mentionLinks.ts";
 import {
   type MessageLinkMenuItemId,
@@ -435,7 +435,7 @@ function openMessageLink(
         ?.projection.thread.projectId;
       if (projectId == null) openUrl(target.url);
       else {
-        openThreadPullRequest(
+        void openForgeLink(
           navigation,
           { environmentId: threadRef.environmentId, projectId },
           target.url,

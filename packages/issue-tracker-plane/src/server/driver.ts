@@ -1,3 +1,4 @@
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import { issueTrackerScopeKey, type IssueActor, type IssueState } from "@t3tools/contracts";
 import type {
@@ -14,17 +15,23 @@ const identifier = (scope: string) => issueTrackerScopeKey(scope).toUpperCase();
 const keyProject = (key: string) => /^([a-z0-9_]+)-[1-9]\d*$/i.exec(key)?.[1]?.toUpperCase();
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
-function actor(user: PlaneApi.User): IssueActor {
-  const name = [user.first_name, user.last_name].filter(Boolean).join(" ").trim();
-  return {
-    login: user.display_name?.trim() || user.email?.trim() || user.id,
-    name: name || null,
-    avatarUrl: user.avatar_url || null,
-  };
-}
+const userName = (user: PlaneApi.User) =>
+  user.display_name?.trim() ||
+  [user.first_name, user.last_name].filter(Boolean).join(" ").trim() ||
+  user.email?.trim();
 
-const author = (user: PlaneApi.User | string | null) =>
-  typeof user === "string" ? { login: user, name: null, avatarUrl: null } : user && actor(user);
+// Picks retain assignees by login. Display names need not be unique in Plane.
+const assignee = (user: PlaneApi.User): IssueActor => ({
+  login: user.id,
+  name: userName(user) || null,
+  avatarUrl: user.avatar_url || null,
+});
+
+function author(user: PlaneApi.User | string | null): IssueActor | null {
+  if (!user) return null;
+  if (typeof user === "string") return { login: user, name: null, avatarUrl: null };
+  return { login: userName(user) || user.id, name: null, avatarUrl: user.avatar_url || null };
+}
 
 function stateOf(state: PlaneApi.State): IssueState {
   const { group, name } = state;
@@ -54,7 +61,7 @@ function summary(
     title: item.name,
     state: stateOf(item.state),
     author: author(item.created_by),
-    assignees: item.assignees.map(actor),
+    assignees: item.assignees.map(assignee),
     labels: item.labels.map(label),
     createdAt: item.created_at,
     updatedAt: item.updated_at,
@@ -108,9 +115,12 @@ const selection = Effect.fn("Plane.selection")(function* (
     const choices = input.assignees.length ? yield* account.members(projectId) : [];
     result.assignees = [];
     for (const name of input.assignees) {
-      const matches = choices.filter(
-        (user) => user.id === name || same(actor(user).login, name) || same(user.email ?? "", name),
-      );
+      const member = choices.find((user) => user.id === name);
+      const matches = member
+        ? [member]
+        : choices.filter(
+            (user) => same(user.display_name?.trim() ?? "", name) || same(user.email ?? "", name),
+          );
       if (matches.length !== 1)
         return yield* PlaneApi.fail(
           "assignees",
@@ -196,7 +206,7 @@ export const make = Effect.gen(function* () {
       const me = yield* account.me;
       const projects = yield* account.projectList;
       return {
-        account: actor(me).login,
+        account: userName(me) || me.id,
         workspace: account.workspace,
         scopes: projects.map((p) => ({
           key: `${account.workspace}/${p.identifier.toUpperCase()}`,
@@ -283,9 +293,11 @@ export const make = Effect.gen(function* () {
         Effect.fnUntraced(function* (key) {
           const result = yield* account.summary(key).pipe(Effect.result);
           if (result._tag === "Success") return [summary(account, scope, result.success)];
-          // A throttled lookup must not hide later cache hits from the same batch.
-          if (result.failure.reason === "rate-limited" || result.failure.reason === "not-found")
-            return [];
+          if (result.failure.reason === "not-found") return [];
+          if (result.failure.reason === "rate-limited" && result.failure.retryAt !== undefined) {
+            const delay = result.failure.retryAt - (yield* Clock.currentTimeMillis);
+            return [{ key, retryAfterMs: Math.max(1000, delay) }];
+          }
           return yield* result.failure;
         }),
         { concurrency: 4 },
@@ -305,7 +317,7 @@ export const make = Effect.gen(function* () {
           account.states(item.project),
           comments(account, item).pipe(Effect.result),
           account.me.pipe(
-            Effect.map((user) => actor(user).login),
+            Effect.map((user) => user.id),
             Effect.orElseSucceed(() => null),
           ),
         ],
@@ -379,7 +391,7 @@ export const make = Effect.gen(function* () {
       });
       return {
         labels: labels.map(label),
-        assignees: members.map((user) => ({ id: user.id, ...actor(user) })),
+        assignees: members.map((user) => ({ id: user.id, ...assignee(user) })),
         truncated: false,
       };
     }),

@@ -15,6 +15,7 @@ import {
   type IssueRef,
   type IssueState,
   type IssueSummary,
+  type IssueSummaryRetry,
   type IssueCandidatesInput,
   type ThreadIssueLink,
 } from "@t3tools/contracts";
@@ -52,7 +53,7 @@ class IssueSummaryRequest extends Request.Class<
     session: RpcSession;
     supervisor: EnvironmentSupervisor.EnvironmentSupervisor["Service"];
   },
-  IssueSummary | null,
+  IssueSummary | IssueSummaryRetry | null,
   | Effect.Error<RpcSession["initialConfig"]>
   | Effect.Error<ReturnType<typeof requestInSession<typeof WS_METHODS.issuesSummaries>>>
 > {}
@@ -375,7 +376,14 @@ export function createIssueEnvironmentAtoms<R, E>(
     execute: Effect.fnUntraced(function* (ref: IssueRef) {
       const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
       const session = yield* currentSession();
-      return yield* Effect.request(new IssueSummaryRequest({ ref, session, supervisor }), resolver);
+      const read = Effect.request(new IssueSummaryRequest({ ref, session, supervisor }), resolver);
+      // Mounted badges don't re-read on staleness. Batch only deferred keys again after reset.
+      let item = yield* read;
+      while (item && "retryAfterMs" in item) {
+        yield* Effect.sleep(item.retryAfterMs);
+        item = yield* read;
+      }
+      return item;
     }),
   });
   type DetailRequest = ReturnType<typeof request<typeof WS_METHODS.issuesDetail>>;
@@ -396,7 +404,7 @@ export function createIssueEnvironmentAtoms<R, E>(
         if (
           current?.updatedAt !== issue.updatedAt ||
           current.state.category !== issue.state.category ||
-          current.commentCount !== issue.commentCount
+          (target.input.tracker !== "plane" && current.commentCount !== issue.commentCount)
         ) {
           registry.refresh(linked);
         }

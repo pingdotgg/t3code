@@ -36,6 +36,7 @@ import {
   type IssueSetStateInput,
   type IssueSummariesInput,
   type IssueSummary,
+  type IssueSummaryRetry,
   type IssueTemplateList,
   type IssueTrackerSummary,
   type IssueTrackerProjectBinding,
@@ -205,7 +206,7 @@ export class IssueService extends Context.Service<
     readonly list: (input: IssueListInput) => Effect.Effect<IssueListResult, IssueError>;
     readonly summaries: (
       input: IssueSummariesInput,
-    ) => Effect.Effect<ReadonlyArray<IssueSummary>, IssueError>;
+    ) => Effect.Effect<ReadonlyArray<IssueSummary | IssueSummaryRetry>, IssueError>;
     readonly detail: (input: IssueDetailInput) => Effect.Effect<IssueDetail, IssueError>;
     readonly linkMetadata: (input: IssueRef) => Effect.Effect<TrackerIssueLink, IssueError>;
     readonly comments: (
@@ -665,7 +666,7 @@ const make = Effect.gen(function* () {
       scope,
       keys: input.keys,
     }).pipe(Effect.mapError(toIssueError("summaries")));
-    return items.map((item) => ({ ...item, tracker, host, scope }));
+    return items.map((item) => ("retryAfterMs" in item ? item : { ...item, tracker, host, scope }));
   });
 
   const detail: IssueService["Service"]["detail"] = (input) =>

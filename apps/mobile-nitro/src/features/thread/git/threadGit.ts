@@ -1,6 +1,11 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { resolveChangeRequestLinkTarget } from "@t3tools/client-runtime/change-request-links";
-import { type AtomCommandResult, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { isStandaloneIssueLink, resolveIssueLinkTarget } from "@t3tools/client-runtime/issue-links";
+import {
+  type AtomCommandResult,
+  executeAtomQuery,
+  runAtomCommand,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   changeRequestTerminologyFor,
   createVcsStatusRevalidationAtomFamily,
@@ -37,6 +42,7 @@ import {
   readEnvironmentScope,
   useEnvironmentScope,
 } from "../../../state/server.ts";
+import { issueTrackerEnvironment } from "../../../state/sourceControl.ts";
 import { workspaceConnections } from "../../../state/threadList.ts";
 import {
   environmentProjects,
@@ -386,7 +392,7 @@ export function runThreadGitAction(
       const { toast } = result.value;
       const prUrl = toast.cta.kind === "open_pr" ? toast.cta.url : undefined;
       showResult(toast.title, toast.description, prUrl, () => {
-        if (prUrl) void openThreadPullRequest(navigation, target, prUrl);
+        if (prUrl) void openForgeLink(navigation, target, prUrl);
       });
       return result;
     },
@@ -445,34 +451,63 @@ export function termKind(status: VcsStatusResult | null): TermKind {
   return singular === "merge request" ? "mr" : singular === "change request" ? "cr" : "pr";
 }
 
-/** Opens a change request in its PR screen when a project here reads it, else in Safari. */
-export function openThreadPullRequest(
+let latestLinkPress = 0;
+
+/** Open change requests and bound tracker links here, falling back to Safari. */
+export async function openForgeLink(
   navigation: Navigation,
   target: Pick<ThreadGitTarget, "environmentId" | "projectId">,
   url: string,
 ) {
+  const press = ++latestLinkPress;
+  const { environmentId } = target;
   const projects = appAtomRegistry.get(environmentProjects.projectsAtom);
   const link = resolveChangeRequestLinkTarget({
     url,
     projects,
     configLoaded: (environmentId) =>
       appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)) !== null,
-    environmentId: target.environmentId,
+    environmentId,
     projectId: target.projectId as never,
     lendHostProject: true,
   });
-  if (link === null) {
-    openUrl(url);
+  if (link) {
+    navigation.push("PullRequest", {
+      environmentId,
+      projectId: link.project.id,
+      repository: link.repository,
+      number: link.number,
+      title: `#${link.number}`,
+      ...(link.host === undefined ? {} : { host: link.host }),
+    });
     return;
   }
-  navigation.push("PullRequest", {
-    environmentId: target.environmentId,
-    projectId: link.project.id,
-    repository: link.repository,
-    number: link.number,
-    title: `#${link.number}`,
-    ...(link.host === undefined ? {} : { host: link.host }),
-  });
+  if (
+    isStandaloneIssueLink(url) &&
+    appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId))?.environment.capabilities
+      .issues
+  ) {
+    const connections = await executeAtomQuery(
+      appAtomRegistry,
+      issueTrackerEnvironment.connections({ environmentId, input: {} }),
+      { reportFailure: false, reportDefect: false },
+    );
+    if (press !== latestLinkPress) return;
+    const issue =
+      connections._tag === "Success" &&
+      resolveIssueLinkTarget({
+        url,
+        projects: projects.filter((project) => project.environmentId === environmentId),
+        preferredProjectId: target.projectId,
+        trackers: connections.value,
+      });
+    if (issue) {
+      const { key, ...ref } = issue.ref;
+      navigation.push("Issue", { ...ref, environmentId, issueKey: key, title: key, url });
+      return;
+    }
+  }
+  openUrl(url);
 }
 
 export function openExistingPullRequest(
@@ -493,7 +528,7 @@ export function openExistingPullRequest(
     );
     return;
   }
-  openThreadPullRequest(navigation, target, url);
+  void openForgeLink(navigation, target, url);
 }
 
 function confirmableAction(action: GitActionRequestInput["action"]) {

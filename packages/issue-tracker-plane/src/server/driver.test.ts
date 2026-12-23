@@ -155,7 +155,7 @@ describe("Plane", () => {
         if (url.pathname === root + "/work-items/ENG-7/") return item;
         if (url.pathname === path + "/states/") return page([todo, done]);
         if (url.pathname === path + "/labels/") return page([bug]);
-        if (url.pathname === path + "/members/") return [alex];
+        if (url.pathname === path + "/members/") return [alex, { ...alex, id: "u2" }];
         if (url.pathname === root + "/projects/") return projects;
         if (url.pathname === detail + "comments/")
           return page(
@@ -179,7 +179,7 @@ describe("Plane", () => {
       expect(issue.states[1]).toMatchObject({ category: "closed", closeReason: "completed" });
       yield* api.setState!({ ...target, state: "Deleted" }).pipe(Effect.flip);
       yield* api.setState!({ ...target, state: "Shipped" });
-      yield* api.update!({ ...target, labels: [], assignees: ["Alex"] });
+      yield* api.update!({ ...target, labels: [], assignees: [issue.assignees[0]!.login, "u2"] });
       yield* api.comment!({ ...target, body: "**Fixed** <Button>" });
       const created = yield* api.create!({
         ...target,
@@ -195,7 +195,7 @@ describe("Plane", () => {
           .map((call) => [call.method, call.url.pathname, call.body]),
       ).toEqual([
         ["PATCH", detail, { state: "s2" }],
-        ["PATCH", detail, { labels: [], assignees: ["u"] }],
+        ["PATCH", detail, { labels: [], assignees: ["u", "u2"] }],
         [
           "POST",
           detail + "comments/",
@@ -222,10 +222,13 @@ describe("Plane", () => {
       };
       const scope = "tasks.example:8443/acme/ENG";
       const { tracker, calls } = fakePlane(
-        ({ url }) => ({
-          ...item,
-          sequence_id: Number(url.pathname.split("-").at(-1)?.replace("/", "")),
-        }),
+        ({ url }) =>
+          url.pathname === root + "/projects/"
+            ? projects
+            : {
+                ...item,
+                sequence_id: Number(url.pathname.split("-").at(-1)?.replace("/", "")),
+              },
         credential,
       );
       const api = yield* tracker;
@@ -235,13 +238,14 @@ describe("Plane", () => {
         keys: Array.from({ length: 64 }, (_, i) => "ENG-" + (i + 1)),
       });
       const [first, second] = yield* Effect.all([read, read], { concurrency: 2 });
-      expect(first).toHaveLength(50);
-      expect(second).toHaveLength(50);
+      expect(first.filter((row) => "state" in row)).toHaveLength(50);
+      expect(second).toEqual(first);
       expect(
-        (yield* api.getIssueSummaries!({ ...target, scope, keys: ["ENG-63", "ENG-7"] })).map(
-          (row) => row.key,
-        ),
-      ).toEqual(["ENG-7"]);
+        yield* api.getIssueSummaries!({ ...target, scope, keys: ["ENG-63", "ENG-7"] }),
+      ).toMatchObject([
+        { key: "ENG-63", retryAfterMs: 60_000 },
+        { key: "ENG-7", title: item.name },
+      ]);
       expect(calls).toHaveLength(50);
       expect(
         calls.every(
@@ -249,6 +253,17 @@ describe("Plane", () => {
             call.url.origin === "https://tasks.example:8443" && call.url.searchParams.has("fields"),
         ),
       ).toBe(true);
+      const scan = yield* api
+        .listIssues({
+          ...target,
+          scope,
+          limit: 50,
+          state: "open",
+          sort: "updated",
+          involvement: "all",
+        })
+        .pipe(Effect.flip);
+      expect(scan.reason).toBe("rate-limited");
       expect(yield* api.getIssueLink!({ ...target, scope })).toMatchObject({
         url: "https://tasks.example:8443/acme/browse/ENG-7/",
       });

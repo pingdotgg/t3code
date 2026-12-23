@@ -1,5 +1,9 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { issueEventSentence, issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
+import {
+  issueAssigneeForDisplay,
+  issueEventSentence,
+  issueWriteAccess,
+} from "@t3tools/client-runtime/issue-presentation";
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
 import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
 import {
@@ -346,7 +350,11 @@ function IssueAssigneePicker({
     >
       {(candidate) => (
         <>
-          <PullRequestActorLabel actor={candidate} tooltip={false} className="min-w-0 flex-1" />
+          <PullRequestActorLabel
+            actor={issueAssigneeForDisplay(candidate, detail.tracker)}
+            tooltip={false}
+            className="min-w-0 flex-1"
+          />
           {isSelected(draft, candidate.id, issueAssigneeHeld(detail, candidate)) ? (
             <CheckIcon
               aria-label={gt({ context: "person is assigned to the issue" })`Assigned`}
@@ -953,7 +961,10 @@ export function IssueDetailPanel({
                 </span>
               ) : (
                 detail.assignees.map((actor) => (
-                  <PullRequestActorLabel key={actor.login} actor={actor} />
+                  <PullRequestActorLabel
+                    key={actor.login}
+                    actor={issueAssigneeForDisplay(actor, detail.tracker)}
+                  />
                 ))
               )}
               {detail.capabilities.assignees ? (

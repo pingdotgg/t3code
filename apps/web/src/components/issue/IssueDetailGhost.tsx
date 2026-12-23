@@ -1,3 +1,4 @@
+import { issueAssigneeForDisplay } from "@t3tools/client-runtime/issue-presentation";
 import type { IssueListEntry } from "@t3tools/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
@@ -93,7 +94,10 @@ export function IssueDetailGhost({ seed }: { seed?: IssueListEntry | null }) {
               </span>
             ) : null}
             {seed.assignees.map((actor) => (
-              <PullRequestActorLabel key={actor.login} actor={actor} />
+              <PullRequestActorLabel
+                key={actor.login}
+                actor={issueAssigneeForDisplay(actor, seed.tracker)}
+              />
             ))}
           </div>
         </>

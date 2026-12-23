@@ -1,3 +1,4 @@
+import { issueAssigneeOption } from "@t3tools/client-runtime/issue-presentation";
 import {
   issueAssigneeHeld,
   issueAssigneesAfterPicks,
@@ -111,8 +112,7 @@ export function IssueAssigneesScreen() {
       onQueryChange={setQuery}
       candidates={candidates.map((candidate) => ({
         key: candidate.id,
-        title: candidate.login,
-        ...(candidate.name ? { subtitle: candidate.name } : {}),
+        ...issueAssigneeOption(candidate, params.tracker),
         leading: candidate.avatarUrl ? (
           <RemoteImage url={candidate.avatarUrl} size={24} />
         ) : (

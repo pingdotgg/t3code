@@ -146,6 +146,13 @@ export const IssueSummariesInput = Schema.Struct({
 });
 export type IssueSummariesInput = typeof IssueSummariesInput.Type;
 
+/** A throttled key can be retried independently of the rest of its batch. */
+export const IssueSummaryRetry = Schema.Struct({
+  key: TrimmedNonEmptyString,
+  retryAfterMs: PositiveInt,
+});
+export type IssueSummaryRetry = typeof IssueSummaryRetry.Type;
+
 export const IssueListEntry = Schema.Struct({
   ...IssueSummary.fields,
   projectId: ProjectId,

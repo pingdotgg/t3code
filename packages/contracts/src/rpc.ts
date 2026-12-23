@@ -238,6 +238,7 @@ import {
   IssueSetStateInput,
   IssueSummariesInput,
   IssueSummary,
+  IssueSummaryRetry,
   IssueTemplateList,
   IssueTrackerBindProjectInput,
   IssueTrackerConnectInput,
@@ -1643,7 +1644,7 @@ const WsIssuesListRpc = Rpc.make(WS_METHODS.issuesList, {
 
 const WsIssuesSummariesRpc = Rpc.make(WS_METHODS.issuesSummaries, {
   payload: IssueSummariesInput,
-  success: Schema.Array(IssueSummary),
+  success: Schema.Array(Schema.Union([IssueSummary, IssueSummaryRetry])),
   error: IssueRpcError,
 });
 

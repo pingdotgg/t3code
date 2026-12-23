@@ -1,3 +1,4 @@
+import { issueAssigneeOption } from "@t3tools/client-runtime/issue-presentation";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useAtom } from "@effect/atom-react";
 import {
@@ -97,8 +98,7 @@ export function IssueAssigneesScreen({ route }: StaticScreenProps<IssueParams>) 
       onQueryChange={setQuery}
       candidates={candidates.map((candidate) => ({
         key: candidate.id,
-        title: candidate.login,
-        ...(candidate.name ? { subtitle: candidate.name } : {}),
+        ...issueAssigneeOption(candidate, route.params.tracker),
         leading: <PullRequestAvatar actor={candidate} size={24} />,
         // Sent when the sheet closes; a failure puts the tracker's answer back.
         selected: isSelected(draft, candidate.id, held(candidate)),

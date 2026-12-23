@@ -85,14 +85,14 @@ export function fail(
   operation: string,
   detail: string,
   reason: IssueTrackerError["reason"] = "failed",
-  retryAt?: number,
+  options?: { retryAt?: number; cause?: unknown },
 ) {
   return new IssueTrackerError({
     tracker: PLANE_KIND,
     operation,
     reason,
     detail,
-    ...(retryAt === undefined ? {} : { retryAt }),
+    ...options,
   });
 }
 
@@ -126,7 +126,9 @@ export const make = Effect.gen(function* () {
       const root = `/workspaces/${slug}`;
       const budget = yield* Cache.get(budgets, token);
       const limited = (operation: string, at: number) =>
-        fail(operation, `Plane's rate limit was reached. ${retryHint(at)}`, "rate-limited", at);
+        fail(operation, `Plane's rate limit was reached. ${retryHint(at)}`, "rate-limited", {
+          retryAt: at,
+        });
 
       const send = Effect.fn("PlaneApi.send")(function* <S extends Schema.Top>(
         operation: string,
@@ -155,8 +157,13 @@ export const make = Effect.gen(function* () {
             value === undefined ? [] : [[key, String(value)] as const],
           ),
         });
-        const unreachable = () =>
-          fail(operation, "Could not reach Plane. Check the instance URL and network connection.");
+        const unreachable = (cause: unknown) =>
+          fail(
+            operation,
+            "Could not reach Plane. Check the instance URL and network connection.",
+            "failed",
+            { cause },
+          );
         return yield* Effect.gen(function* () {
           const response = yield* http
             .execute(
@@ -197,16 +204,18 @@ export const make = Effect.gen(function* () {
               `Plane returned HTTP ${status}. Check the workspace slug and request.`,
             );
           return yield* HttpClientResponse.schemaBodyJson(schema)(response).pipe(
-            Effect.mapError(() =>
+            Effect.mapError((cause) =>
               fail(
                 operation,
                 "Plane returned an unexpected response. Check the instance URL and API version.",
+                "failed",
+                { cause },
               ),
             ),
           );
         }).pipe(
           Effect.timeout("20 seconds"),
-          Effect.mapError((error) => (Cause.isTimeoutError(error) ? unreachable() : error)),
+          Effect.mapError((error) => (Cause.isTimeoutError(error) ? unreachable(error) : error)),
         );
       });
 
@@ -270,6 +279,7 @@ export const make = Effect.gen(function* () {
         list: Effect.fn("PlaneApi.list")(function* (id: string, identifier: string, query: Query) {
           const data = yield* send("list", Items, items(id), {
             query: { ...query, fields, expand },
+            background: true,
           });
           for (const item of data.results)
             yield* Cache.set(summaries, `${identifier}-${item.sequence_id}`, item);
