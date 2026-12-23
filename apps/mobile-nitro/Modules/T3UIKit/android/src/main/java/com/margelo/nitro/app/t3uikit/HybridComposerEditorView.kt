@@ -485,6 +485,7 @@ class ComposerEditText(context: Context) : EditText(context) {
   private var activeChips: Array<ComposerChip> = emptyArray()
   private var downX = 0f
   private var downY = 0f
+  private var touchDragged = false
   private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
 
   init {
@@ -631,8 +632,17 @@ class ComposerEditText(context: Context) : EditText(context) {
       MotionEvent.ACTION_DOWN -> {
         downX = event.x
         downY = event.y
+        touchDragged = false
       }
+      // Latched until the touch ends, so sliding back within slop does not re-arm the long press.
+      MotionEvent.ACTION_MOVE ->
+        touchDragged = touchDragged || (
+          event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER &&
+            (abs(event.x - downX) >= touchSlop || abs(event.y - downY) >= touchSlop)
+          )
+      MotionEvent.ACTION_CANCEL -> touchDragged = false
       MotionEvent.ACTION_UP -> {
+        touchDragged = false
         if (abs(event.x - downX) < touchSlop && abs(event.y - downY) < touchSlop) {
           val hit = findChipAt(event.x, event.y)
           if (hit != null) {
@@ -644,6 +654,9 @@ class ComposerEditText(context: Context) : EditText(context) {
     }
     return super.onTouchEvent(event)
   }
+
+  // Touch drops a pending long press only if a drag scrolls, so at a scroll limit it would select.
+  override fun performLongClick(): Boolean = !touchDragged && super.performLongClick()
 
   override fun onTextContextMenuItem(id: Int): Boolean {
     if (id == android.R.id.paste || id == android.R.id.pasteAsPlainText) {

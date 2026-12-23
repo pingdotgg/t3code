@@ -10,6 +10,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunId,
@@ -42,14 +43,19 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import {
   makeMessage,
+  makeProviderSession,
+  makeProviderThread,
   makeRun,
   makeThread,
+  makeTurnItem,
   messageUpdatedEvent,
+  providerThreadUpdatedEvent,
   runEvent,
   threadCreatedEvent,
   turnItemUpdatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
 const driver = ProviderDriverKind.make("codex");
@@ -493,8 +499,8 @@ it.effect(
   },
 );
 
-/** A named wait on a queued message that Send now moved into the running turn. */
-const waitForPromotedMessage = Effect.gen(function* () {
+/** A queued message that Send now moved into the running turn, and named waits on it. */
+const promotedMessage = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const sink = yield* EventSink.EventSinkV2;
   const now = yield* DateTime.now;
@@ -542,55 +548,133 @@ const waitForPromotedMessage = Effect.gen(function* () {
       turnItemUpdatedEvent("steer", steer),
     ],
   });
-  const waiter = yield* threads
-    .waitForThread({
-      threadId: thread.id,
-      projectId: thread.projectId,
-      runId: original.id,
-      untilDelegatedWorkSettled: true,
-      timeoutMs: 15_000,
-    })
-    .pipe(Effect.forkChild);
-  yield* TestClock.adjust(0);
-  return { sink, now, active, message, steer, waiter };
+  const wait = Effect.fnUntraced(function* (
+    options: Pick<
+      Parameters<typeof threads.waitForThread>[0],
+      "questionCursor" | "untilDelegatedWorkSettled" | "untilStarted"
+    > = {},
+  ) {
+    const waiter = yield* threads
+      .waitForThread({
+        threadId: thread.id,
+        projectId: thread.projectId,
+        runId: original.id,
+        timeoutMs: 15_000,
+        ...options,
+      })
+      .pipe(Effect.forkChild);
+    yield* TestClock.adjust(0);
+    return waiter;
+  });
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const hasUnreadSteer = orchestrator.hasUnreadSteer;
+  const sawUnread = yield* Deferred.make<void>();
+  vi.spyOn(orchestrator, "hasUnreadSteer").mockImplementation((...args) =>
+    hasUnreadSteer(...args).pipe(
+      Effect.tap((unread) => (unread ? Deferred.succeed(sawUnread, undefined) : Effect.void)),
+    ),
+  );
+  const retry = makeRun(active.threadId, RunId.make("retry"), now, {
+    ordinal: 3,
+    userMessageId: message.id,
+    status: "queued",
+  });
+  const requeue = sink.write({
+    events: [
+      runEvent("retry", "run.created", retry),
+      messageUpdatedEvent("requeued", { ...message, runId: retry.id }),
+      turnItemUpdatedEvent("steer-requeued", {
+        ...steer,
+        runId: retry.id,
+        inputIntent: "queued_turn",
+      }),
+    ],
+  });
+  const endHost = sink.write({
+    events: [
+      runEvent("active-done", "run.updated", { ...active, status: "completed", completedAt: now }),
+    ],
+  });
+  const endRetry = sink.write({
+    events: [
+      runEvent("retry-done", "run.updated", {
+        ...retry,
+        status: "completed",
+        startedAt: now,
+        completedAt: now,
+      }),
+    ],
+  });
+  return {
+    sink,
+    now,
+    active,
+    steer,
+    wait,
+    retry,
+    requeue,
+    endHost,
+    endRetry,
+    sawUnread: Deferred.await(sawUnread),
+  };
 });
+
+it.effect.each([
+  { label: "", options: {} },
+  { label: " when its question cursor changed", options: { questionCursor: "answered" } },
+])("waitForThread holds an ended host for its unread promoted message$label", ({ options }) =>
+  Effect.gen(function* () {
+    const { wait, retry, requeue, endHost, endRetry, sawUnread } = yield* promotedMessage;
+    yield* endHost;
+    const waiter = yield* wait(options);
+    const premature = yield* Effect.raceFirst(Fiber.join(waiter), sawUnread);
+    expect(premature).toBeUndefined();
+    yield* requeue;
+    yield* endRetry;
+    expect(yield* Fiber.join(waiter)).toMatchObject({ timedOut: false, run: { id: retry.id } });
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect("waitForThread untilStarted settles on an ended host with an unread message", () =>
+  Effect.gen(function* () {
+    const { wait, active, endHost } = yield* promotedMessage;
+    yield* endHost;
+    const waiter = yield* wait({ untilStarted: true });
+    yield* TestClock.adjust(15_000);
+    expect(yield* Fiber.join(waiter)).toMatchObject({ timedOut: false, run: { id: active.id } });
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect("waitForThread sees a declined promoted message cancelled while its host runs", () =>
+  Effect.gen(function* () {
+    const { sink, now, wait, retry, requeue } = yield* promotedMessage;
+    const waiter = yield* wait();
+    yield* requeue;
+    yield* sink.write({
+      events: [
+        runEvent("retry-cancelled", "run.updated", {
+          ...retry,
+          status: "cancelled",
+          completedAt: now,
+        }),
+      ],
+    });
+    expect(yield* Fiber.join(waiter)).toMatchObject({
+      timedOut: false,
+      run: { id: retry.id, status: "cancelled" },
+    });
+  }).pipe(Effect.provide(makeLayer())),
+);
 
 it.effect(
   "waitForThread follows a promoted message back to the queue when steering is declined",
   () =>
     Effect.gen(function* () {
-      const { sink, now, active, message, steer, waiter } = yield* waitForPromotedMessage;
-      const retry = makeRun(active.threadId, RunId.make("retry"), now, {
-        ordinal: 3,
-        userMessageId: message.id,
-        status: "queued",
-      });
-      yield* sink.write({
-        events: [
-          runEvent("retry", "run.created", retry),
-          messageUpdatedEvent("requeued", { ...message, runId: retry.id }),
-          turnItemUpdatedEvent("steer-requeued", {
-            ...steer,
-            runId: retry.id,
-            inputIntent: "queued_turn",
-          }),
-          runEvent("active-done", "run.updated", {
-            ...active,
-            status: "completed",
-            completedAt: now,
-          }),
-        ],
-      });
-      yield* sink.write({
-        events: [
-          runEvent("retry-done", "run.updated", {
-            ...retry,
-            status: "completed",
-            startedAt: now,
-            completedAt: now,
-          }),
-        ],
-      });
+      const { wait, retry, requeue, endHost, endRetry } = yield* promotedMessage;
+      const waiter = yield* wait({ untilDelegatedWorkSettled: true });
+      yield* requeue;
+      yield* endHost;
+      yield* endRetry;
       const waited = yield* Fiber.join(waiter);
       expect(waited.run?.id).toBe(retry.id);
       expect(waited.resultRun?.id).toBe(retry.id);
@@ -599,15 +683,8 @@ it.effect(
 
 it.effect("waitForThread settles once Stop discards the promoted message's unread steer", () =>
   Effect.gen(function* () {
-    const { sink, now, active, steer, waiter } = yield* waitForPromotedMessage;
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const hasUnreadSteer = orchestrator.hasUnreadSteer;
-    const sawUnread = yield* Deferred.make<void>();
-    vi.spyOn(orchestrator, "hasUnreadSteer").mockImplementation((...args) =>
-      hasUnreadSteer(...args).pipe(
-        Effect.tap((unread) => (unread ? Deferred.succeed(sawUnread, undefined) : Effect.void)),
-      ),
-    );
+    const { sink, now, active, steer, wait, sawUnread } = yield* promotedMessage;
+    const waiter = yield* wait({ untilDelegatedWorkSettled: true });
     yield* sink.write({
       events: [
         runEvent("active-stopped", "run.updated", {
@@ -617,7 +694,7 @@ it.effect("waitForThread settles once Stop discards the promoted message's unrea
         }),
       ],
     });
-    yield* Deferred.await(sawUnread);
+    yield* sawUnread;
     yield* sink.write({
       events: [
         turnItemUpdatedEvent("steer-discarded", {
@@ -630,6 +707,153 @@ it.effect("waitForThread settles once Stop discards the promoted message's unrea
     const waited = yield* Fiber.join(waiter);
     expect(waited).toMatchObject({ timedOut: false, resultRun: { id: active.id } });
   }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect(
+  "waitForThread holds a run whose awaited command a restart cut after a later message",
+  () =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const sink = yield* EventSink.EventSinkV2;
+      const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+      const now = yield* DateTime.now;
+      const thread = makeThread(ThreadId.make("thread:restart-wait"), now);
+      const session = makeProviderSession(ProviderSessionId.make("session:restart-wait"), now);
+      const providerThreadId = ProviderThreadId.make("provider-thread:restart-wait");
+      const awaiting = makeRun(thread.id, RunId.make("awaiting"), now, { providerThreadId });
+      const later = makeRun(thread.id, RunId.make("later"), now, { ordinal: 2, providerThreadId });
+      yield* sink.write({
+        events: [
+          threadCreatedEvent("thread", thread),
+          {
+            id: EventId.make("session"),
+            type: "provider-session.attached",
+            threadId: thread.id,
+            driver: session.driver,
+            providerInstanceId: session.providerInstanceId,
+            occurredAt: now,
+            payload: session,
+          },
+          ...[awaiting, later].flatMap((run) => [
+            runEvent(`run:${run.id}`, "run.created", run),
+            messageUpdatedEvent(
+              `message:${run.id}`,
+              makeMessage(thread.id, run.userMessageId, now, { role: "user", runId: run.id }),
+            ),
+          ]),
+          providerThreadUpdatedEvent(
+            "roster",
+            makeProviderThread(thread.id, providerThreadId, now, {
+              providerSessionId: session.id,
+              nativeThreadRef: { driver, nativeId: "native-thread", strength: "strong" },
+              lastRunOrdinal: 2,
+              pendingBackgroundTasks: [
+                { taskId: "build", kind: "command", awaited: true, runId: awaiting.id },
+              ],
+            }),
+          ),
+        ],
+      });
+      const wait = threads.waitForThread({
+        threadId: thread.id,
+        projectId: thread.projectId,
+        runId: awaiting.id,
+        untilDelegatedWorkSettled: true,
+        timeoutMs: 15_000,
+      });
+      const waiter = yield* wait.pipe(Effect.forkChild);
+      yield* TestClock.adjust(0);
+
+      yield* recovery.reconcile("startup");
+      yield* TestClock.adjust(15_000);
+
+      // The restart continuation, still to run, restarts the command and gives the final reply.
+      const waited = yield* Fiber.join(waiter);
+      expect(waited.resultRun?.id).toBeUndefined();
+      expect(waited.timedOut).toBe(true);
+
+      const continuation = makeRun(thread.id, RunId.make("continuation"), now, {
+        ordinal: 3,
+        providerThreadId,
+        restartContinuationOfRunId: later.id,
+      });
+      yield* sink.commitCommand({
+        commandId: CommandId.make("continued"),
+        threadId: thread.id,
+        commandType: "message.dispatch",
+        acceptedAt: now,
+        events: [runEvent("run:continuation", "run.created", continuation)],
+        effects: [],
+        cancelUnsettledEffects: {
+          effectTypes: ["provider-runtime.continue"],
+          reason: "The continuation ran.",
+        },
+      });
+      expect((yield* wait).resultRun?.id).toBe(continuation.id);
+
+      // Claude reports each stopped shell after resuming. Those wakes have no report of their own.
+      const wakes = ["wake-1", "wake-2"].map((id, index) =>
+        makeRun(thread.id, RunId.make(id), now, { ordinal: 4 + index, providerThreadId }),
+      );
+      const reply = (run: typeof continuation, text: string) =>
+        turnItemUpdatedEvent(
+          `reply:${run.id}`,
+          makeTurnItem(thread.id, TurnItemId.make(`reply:${run.id}`), now, {
+            type: "assistant_message",
+            messageId: MessageId.make(`answer:${run.id}`),
+            runId: run.id,
+            text,
+            streaming: false,
+          }),
+        );
+      yield* sink.write({
+        events: [
+          reply(continuation, "FINAL"),
+          ...wakes.flatMap((wake) => [
+            runEvent(`run:${wake.id}`, "run.created", wake),
+            messageUpdatedEvent(
+              `message:${wake.id}`,
+              makeMessage(thread.id, wake.userMessageId, now, {
+                role: "user",
+                runId: wake.id,
+                notification: {
+                  source: { kind: "background_task" },
+                  outcome: "updated",
+                  summary: "Background activity updated",
+                },
+              }),
+            ),
+          ]),
+        ],
+      });
+      const named = yield* wait;
+      yield* sink.write({ events: wakes.map((wake) => reply(wake, "  ")) });
+      const waitUnscoped = threads.waitForThread({
+        threadId: thread.id,
+        projectId: thread.projectId,
+        untilDelegatedWorkSettled: true,
+        timeoutMs: 1000,
+      });
+      const unscoped = yield* waitUnscoped;
+      expect([named.resultRun?.id, unscoped.resultRun?.id]).toEqual([
+        continuation.id,
+        continuation.id,
+      ]);
+
+      // A question steered into the last wake went unanswered; FINAL is not its answer.
+      yield* sink.write({
+        events: [
+          messageUpdatedEvent(
+            "steer",
+            makeMessage(thread.id, MessageId.make("steer"), now, {
+              role: "user",
+              runId: RunId.make("wake-2"),
+            }),
+          ),
+        ],
+      });
+      expect((yield* waitUnscoped).resultRun?.id).toBe("wake-2");
+    }).pipe(Effect.provide(makeLayer())),
 );
 
 it.effect("forceStopThread refuses once a newer run has started without killing anything", () => {
