@@ -21,11 +21,14 @@ import type { ProviderUsageLimitsReport } from "@t3tools/provider-core/server/sn
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
 import { makeMuseAdapter } from "./adapter.ts";
@@ -39,6 +42,7 @@ import {
   type FakeMuse,
 } from "./fakeMuseHost.ts";
 import type { MuseItem, MuseSubscriptionUsage } from "./protocol.ts";
+import { museWorkspaceRoot } from "./sdk.ts";
 
 const INSTANCE_ID = ProviderInstanceId.make("muse_work");
 const THREAD_ID = ThreadId.make("thread-muse-test");
@@ -294,6 +298,32 @@ describe("MuseAdapter", () => {
       Effect.scoped,
       Effect.provide(MUSE_TEST_LAYER),
     ),
+  );
+
+  it.effect.skipIf(!symlinksSupported)(
+    "sends one root when extra roots name a link and its target",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const repo = yield* fs.makeTempDirectoryScoped({ prefix: "t3-muse-repo-" });
+        const base = yield* fs.makeTempDirectoryScoped({ prefix: "t3-muse-roots-" });
+        const target = path.join(base, "target");
+        const link = path.join(base, "link");
+        yield* fs.makeDirectory(target);
+        yield* fs.symlink(target, link);
+        const fake = yield* makeMuse();
+        const { thread } = yield* openMuse(fake, {
+          runtimePolicy: { cwd: repo, workspace: { folders: [], extraRoots: [link, target] } },
+        });
+        yield* startTurn(thread, fake);
+        const turnStart = fake.calls.find((call) => call.method === "turn/start");
+        // WorkspaceFolders lists a link and its target; Muse rejects a turn that repeats a root.
+        assert.deepStrictEqual(turnStart?.params.workspaceRoots, [
+          yield* museWorkspaceRoot(repo),
+          yield* museWorkspaceRoot(target),
+        ]);
+      }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
   it.effect("stops at a Meta usage limit until every exhausted window resets", () =>
@@ -967,6 +997,39 @@ describe("MuseAdapter", () => {
       }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
+  it.effect("keeps the command and description when Muse only sends the result", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const { harness, thread } = yield* openMuse(fake);
+      const { nativeId: turnId } = yield* startTurn(thread, fake);
+      const item = { itemId: "shell", turnId, kind: "toolCall" };
+      yield* fake.emit("item/started", {
+        turnId,
+        item: {
+          ...item,
+          revision: 1,
+          status: "inProgress",
+          tool: "bash",
+          args: JSON.stringify({ command: "pwd", description: "Show working directory" }),
+        },
+      });
+      yield* fake.emit("item/completed", {
+        turnId,
+        item: { ...item, revision: 2, status: "completed", visibleOutput: "/workspace" },
+      });
+      const { turnItem } = yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (event) => event.turnItem.status === "completed",
+      );
+      assert.include(turnItem, {
+        type: "command_execution",
+        input: "pwd",
+        description: "Show working directory",
+        output: "/workspace",
+      });
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
   it.effect("projects native todos with stable identity and removes cancelled steps", () =>
     Effect.gen(function* () {
       const fake = yield* makeMuse();
@@ -1125,5 +1188,57 @@ describe("MuseAdapter", () => {
         { nativeId: "child-session-1", roster: [] },
       ]);
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect(
+    "settles an unlaunched subagent without childSessionId as failed when its turn completes",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* makeMuse();
+        const { harness, thread } = yield* openMuse(fake);
+        const { nativeId, turn } = yield* startTurn(thread, fake);
+        yield* fake.emit("item/started", {
+          turnId: nativeId,
+          item: {
+            itemId: "failed-spawn-subagent",
+            kind: "subagent",
+            revision: 1,
+            status: "inProgress",
+            turnId: nativeId,
+            subagentId: "subagent-57",
+            objective: "Failed spawn task",
+          },
+        });
+        yield* harness.awaitEventOf(
+          "subagent.updated",
+          (event) =>
+            event.subagent.nativeTaskRef?.nativeId === "subagent-57" &&
+            event.subagent.status === "running",
+        );
+        assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+
+        yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "completed" });
+        assert.strictEqual((yield* turn.awaitTerminal()).status, "completed");
+
+        const settledSubagent = harness
+          .subagents()
+          .findLast((sub) => sub.nativeTaskRef?.nativeId === "subagent-57");
+        assert.strictEqual(settledSubagent?.status, "failed");
+        assert.isNotNull(settledSubagent?.completedAt);
+        assert.strictEqual(settledSubagent?.childThreadId, null);
+
+        const settledItem = harness
+          .eventsOf("turn_item.updated")
+          .findLast(
+            (event) =>
+              event.turnItem.type === "subagent" &&
+              event.turnItem.nativeItemRef?.nativeId === "subagent-57",
+          );
+        assert.strictEqual(settledItem?.turnItem.status, "failed");
+
+        const latestThread = harness.eventsOf("provider_thread.updated").at(-1)?.providerThread;
+        assert.deepStrictEqual(latestThread?.pendingBackgroundTasks ?? [], []);
+        assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+      }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 });

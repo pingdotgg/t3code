@@ -1,6 +1,7 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as NodeDgram from "node:dgram";
 import * as NodeDns from "node:dns";
 import * as NodeOS from "node:os";
 import * as NodeSea from "node:sea";
@@ -167,6 +168,50 @@ export const TunnelAddresses = Context.Reference<Effect.Effect<ReadonlySet<strin
               ),
           ),
       ),
+  },
+);
+
+export const NetworkInterfaces = Context.Reference<
+  () => ReturnType<typeof NodeOS.networkInterfaces>
+>("@t3tools/shared/HostProcess/NetworkInterfaces", {
+  defaultValue: () => NodeOS.networkInterfaces,
+});
+
+// A UDP connect only asks the OS for its route and sends nothing. The target is a documentation
+// address, because a DNS server such as 1.1.1.1 can have its own route past a VPN.
+const readInternetAddress = Effect.promise(async () => {
+  const socket = NodeDgram.createSocket("udp4");
+  try {
+    await new Promise<void>((resolve, reject) => {
+      socket.once("error", reject);
+      // Without a route this callback gets the error and no "error" event follows.
+      socket.connect(443, "192.0.2.1", (error?: Error) => (error ? reject(error) : resolve()));
+    });
+    return socket.address().address;
+  } finally {
+    socket.close();
+  }
+}).pipe(Effect.catchCause(() => Effect.undefined));
+
+/** The local IPv4 address new internet connections use; undefined offline and on Windows. */
+export const InternetAddress = Context.Reference<Effect.Effect<string | undefined>>(
+  "@t3tools/shared/HostProcess/InternetAddress",
+  {
+    // Not tried on Windows yet: the UDP bind may make its firewall ask the user.
+    defaultValue: () =>
+      Effect.flatMap(isWindows, (windows) => (windows ? Effect.undefined : readInternetAddress)),
+  },
+);
+
+export const AvailableMemoryBytes = Context.Reference<() => number>(
+  "@t3tools/shared/HostProcess/AvailableMemoryBytes",
+  { defaultValue: () => process.availableMemory },
+);
+
+export const TotalMemoryBytes = Context.Reference<() => number>(
+  "@t3tools/shared/HostProcess/TotalMemoryBytes",
+  {
+    defaultValue: () => NodeOS.totalmem,
   },
 );
 

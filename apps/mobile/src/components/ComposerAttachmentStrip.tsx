@@ -1,4 +1,5 @@
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
+import { resolveMarkedText } from "@t3tools/client-runtime/errors";
 import { FilePreviewGallery, useFilePreviewGallery } from "./ui/FilePreviewGallery";
 import { composerImageGallery } from "../lib/composerImageGallery";
 import { SymbolView } from "./ui/AppSymbol";
@@ -68,6 +69,7 @@ type ComposerAttachmentThumbnailProps = {
 
 export function ComposerAttachmentThumbnail(props: ComposerAttachmentThumbnailProps) {
   const gt = useGT();
+  const m = useMessages();
   const upload = useComposerAttachmentUploadState(props.environmentId, props.attachment.id);
   const { attachment } = props;
   const duration = attachment.type === "file" ? voiceMessageDuration(attachment) : null;
@@ -99,7 +101,13 @@ export function ComposerAttachmentThumbnail(props: ComposerAttachmentThumbnailPr
               ? gt`Retry uploading ${{ name }}`
               : gt`Uploading ${{ name }}, ${{ percent: wholeUploadPercent(upload.progress) }}%`
           }
-          accessibilityHint={upload.status === "failed" ? upload.reason : undefined}
+          accessibilityHint={
+            upload.status === "failed"
+              ? upload.i18nMessage
+                ? resolveMarkedText(upload.i18nMessage, m)
+                : upload.reason
+              : undefined
+          }
           disabled={upload.status !== "failed"}
           onPress={() =>
             props.environmentId &&

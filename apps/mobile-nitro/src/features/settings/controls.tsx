@@ -1,29 +1,46 @@
 import { Platform } from "nitro-ui-core";
 import { msg } from "gt-i18n";
-import { useState, type ReactNode } from "react";
+import { plainTypedText } from "@t3tools/client-runtime/typed-text";
+import { useRef, useState, type ReactNode } from "react";
 import { type RefreshControl, Text, TextInput, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { SecureTextField } from "../../ui/SecureTextField.tsx";
+import { rem } from "../../ui/typography.ts";
 import { useTheme } from "../../ui/theme.ts";
 
 export const NOT_AVAILABLE_YET = msg("Not available yet");
 
-/** A settings page body: grouped sections on the screen color, inset like the RN app. */
+/**
+ * A settings page body: grouped sections inset like the RN app's, on its page color: the sheet on
+ * iOS (beside the list in a split view, or pushed over it) and the screen color on Android.
+ */
+// apps/mobile's settings pages: gap-6 px-5 pt-4 at its 14 pt rem on iOS.
+export const SETTINGS_SECTION_GAP = Platform.OS === "ios" ? rem(1.5) : 28;
+
 export function SettingsPage(props: {
   readonly children: ReactNode;
   readonly refreshControl?: RefreshControl;
+  /** See ScrollPage. */
+  readonly lazy?: boolean;
+  /** See ScrollPage. */
+  readonly scrollTo?: { readonly key: string } | null;
+  /** Space between children; 0 when each child is one row of a section that spaces itself. */
+  readonly gap?: number;
 }) {
   const theme = useTheme();
   return (
     <ScrollPage
-      gap={28}
-      paddingTop={16}
+      gap={props.gap ?? SETTINGS_SECTION_GAP}
+      paddingTop={Platform.OS === "ios" ? rem(1) : 16}
       paddingBottom={24}
-      paddingHorizontal={16}
-      background={theme.screen}
+      paddingHorizontal={Platform.OS === "ios" ? rem(1.25) : 16}
+      background={Platform.OS === "ios" ? theme.sheetSolid : theme.screen}
+      lazy={props.lazy === true}
+      scrollTo={props.scrollTo ?? null}
       {...(props.refreshControl === undefined ? {} : { refreshControl: props.refreshControl })}
     >
       {props.children}
@@ -200,11 +217,14 @@ export function ConfirmRow(props: {
   readonly detail?: string;
   readonly disabled?: boolean;
   readonly destructive?: boolean;
+  /** Runs on the first tap, for an action that must confirm exactly what was shown then. */
+  readonly onArm?: () => void;
   readonly onConfirm: () => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const [armed, setArmed] = useState(false);
+  if (props.disabled === true && armed) setArmed(false);
   const iconTint =
     props.disabled === true ? theme.tertiary : props.destructive ? theme.danger : theme.icon;
   const textTint =
@@ -242,6 +262,7 @@ export function ConfirmRow(props: {
     <Pressable
       onPress={() => {
         if (!armed) {
+          props.onArm?.();
           setArmed(true);
           return;
         }
@@ -261,9 +282,11 @@ export function ActionRow(props: {
   readonly busyTitle?: string;
   readonly busy?: boolean;
   readonly disabled?: boolean;
+  readonly destructive?: boolean;
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
+  const danger = props.destructive === true ? theme.danger : undefined;
   const inert = props.disabled === true || props.busy === true;
   const content = (
     <View
@@ -276,10 +299,10 @@ export function ActionRow(props: {
         paddingRight: 18,
       }}
     >
-      <Icon name={props.icon} size={22} color={inert ? theme.tertiary : theme.icon} />
+      <Icon name={props.icon} size={22} color={inert ? theme.tertiary : (danger ?? theme.icon)} />
       <Text
         fontSize={17}
-        color={inert ? theme.tertiary : theme.foreground}
+        color={inert ? theme.tertiary : (danger ?? theme.foreground)}
         numberOfLines={0}
         layout={{ flex: 1 }}
       >
@@ -290,22 +313,131 @@ export function ActionRow(props: {
   return inert ? content : <Pressable onPress={props.onPress}>{content}</Pressable>;
 }
 
-/** A labelled single-line field inside a grouped card. */
+/**
+ * A text field as a row of a grouped card, with its label leading. The input is uncontrolled: give
+ * the row a new key to replace its text.
+ */
 export function FieldRow(props: {
-  readonly placeholder: string;
+  readonly label?: string;
+  readonly placeholder?: string;
   readonly defaultValue: string;
   readonly multiline?: boolean;
+  readonly disabled?: boolean;
+  /** For names, paths and addresses: undoes the keyboard's smart punctuation. */
+  readonly verbatim?: boolean;
+  /** Masks the text, with an eye to show it. */
+  readonly secret?: boolean;
+  /** The environment holds a value it doesn't send; typing replaces it. */
+  readonly stored?: boolean;
   readonly onChange: (text: string) => void;
 }) {
-  return (
-    <View layout={{ paddingLeft: 18, paddingRight: 18, paddingTop: 6, paddingBottom: 6 }}>
-      <TextInput
-        defaultValue={props.defaultValue}
-        placeholder={props.placeholder}
-        multiline={props.multiline === true}
-        onTextChanged={(change) => props.onChange(change.text)}
-        layout={props.multiline === true ? { minHeight: 96 } : { height: 44 }}
+  const theme = useTheme();
+  const m = useMessages();
+  const focus = useRef<(() => void) | null>(null);
+  const { label } = props;
+  const multiline = props.multiline === true;
+  const disabled = props.disabled === true;
+  const placeholder =
+    props.stored === true ? m(msg("Saved. Type to replace it.")) : (props.placeholder ?? "");
+  const input =
+    props.secret === true ? (
+      <SecretInput
+        value={props.defaultValue}
+        placeholder={placeholder}
+        disabled={disabled}
+        onChange={props.onChange}
+        onMount={(next) => {
+          focus.current = next;
+        }}
       />
+    ) : (
+      <TextInput
+        ref={(view) => {
+          focus.current = view === null ? null : () => void view.focus();
+        }}
+        defaultValue={props.defaultValue}
+        placeholder={placeholder}
+        multiline={multiline}
+        onTextChanged={(change) => props.onChange(change.text)}
+        {...(disabled || props.verbatim === true
+          ? {
+              onBeforeTextChange: (edit) =>
+                disabled ? edit.text : plainTypedText(edit.text, edit.proposedText),
+            }
+          : {})}
+        layout={multiline ? { minHeight: 96 } : { height: label === undefined ? 44 : 48 }}
+        style={{ opacity: disabled ? 0.5 : 1 }}
+      />
+    );
+  if (label === undefined) {
+    return (
+      <View layout={{ paddingLeft: 18, paddingRight: 18, paddingTop: 6, paddingBottom: 6 }}>
+        {input}
+      </View>
+    );
+  }
+  return (
+    <View layout={{ flexDirection: "row", alignItems: "center", minHeight: 48, paddingRight: 18 }}>
+      <Pressable
+        disabled={disabled}
+        onPress={() => focus.current?.()}
+        layout={{
+          width: 134,
+          minHeight: 48,
+          justifyContent: "center",
+          paddingLeft: 18,
+          paddingRight: 12,
+          paddingTop: 6,
+          paddingBottom: 6,
+        }}
+      >
+        <Text fontSize={17} color={theme.foreground} numberOfLines={0}>
+          {label}
+        </Text>
+      </Pressable>
+      <View layout={{ flex: 1 }}>{input}</View>
+    </View>
+  );
+}
+
+const HIDDEN_VALUE = "••••••••";
+
+/**
+ * The native masked field starts empty, so a value typed before it was mounted (marked secret
+ * afterwards, or its row was hidden) shows as dots in the placeholder. It stays until it's replaced,
+ * or cleared with the button only such a value has.
+ */
+function SecretInput(props: {
+  readonly value: string;
+  readonly placeholder: string;
+  readonly disabled: boolean;
+  readonly onChange: (text: string) => void;
+  readonly onMount: (focus: (() => void) | null) => void;
+}) {
+  const theme = useTheme();
+  const [typed, setTyped] = useState(false);
+  return (
+    <View layout={{ flexDirection: "row", alignItems: "center" }}>
+      <View layout={{ flex: 1 }}>
+        <SecureTextField
+          placeholder={props.value === "" ? props.placeholder : HIDDEN_VALUE}
+          editable={!props.disabled}
+          onMount={(view) => props.onMount(view === null ? null : () => view.focusField())}
+          onChangeText={(text) => {
+            setTyped(true);
+            props.onChange(text);
+          }}
+        />
+      </View>
+      {props.value === "" || typed ? null : (
+        <Pressable
+          disabled={props.disabled}
+          onPress={() => props.onChange("")}
+          layout={{ width: 32, height: 44, justifyContent: "center", alignItems: "center" }}
+        >
+          <Icon name="xmark" size={15} color={theme.muted} />
+        </Pressable>
+      )}
     </View>
   );
 }

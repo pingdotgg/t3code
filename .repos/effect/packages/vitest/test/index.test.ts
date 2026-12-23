@@ -229,6 +229,77 @@ describe("layer", () => {
     })
   })
 
+  describe("anonymous layer with nested suites", () => {
+    class Resource extends Context.Service<Resource, { readonly open: boolean }>()("NestedResource") {}
+
+    // Each scenario records its own acquisitions, so either can run alone.
+    const makeResource = () => {
+      const resources: Array<{ open: boolean }> = []
+      const layer = Layer.effect(Resource)(
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            const resource = { open: true }
+            resources.push(resource)
+            return resource
+          }),
+          (resource) => Effect.sync(() => resource.open = false)
+        )
+      )
+      return { resources, layer }
+    }
+
+    describe("shared", { concurrent: false }, () => {
+      const { layer, resources } = makeResource()
+      const assertOpen = Effect.map(Resource, (resource) => expect(resource.open).toEqual(true))
+      afterAll(() => {
+        expect(resources.map((resource) => resource.open)).toEqual([false])
+      })
+
+      // A fresh layer is not memoized, so nested blocks must reuse the built services.
+      it.layer(Layer.fresh(layer), { excludeTestServices: true })((it) => {
+        it.layer(Layer.empty)("nested layer", (it) => {
+          it.effect("shares the resource", () => assertOpen)
+        })
+        it.effect("direct", () => assertOpen)
+        describe("nested describe", () => {
+          it.effect("runs before the release", () => assertOpen)
+        })
+      })
+    })
+
+    describe("released after nested blocks", () => {
+      const { layer, resources } = makeResource()
+      const openOnRelease: Array<boolean> = []
+      afterAll(() => {
+        expect(openOnRelease).toEqual([true])
+        expect(resources.map((resource) => resource.open)).toEqual([false])
+      })
+
+      it.layer(layer)((it) => {
+        it.layer(Layer.effectDiscard(
+          Effect.flatMap(
+            Resource,
+            (resource) => Effect.addFinalizer(() => Effect.sync(() => openOnRelease.push(resource.open)))
+          )
+        ))((it) => {
+          it.effect("uses both layers", () => Effect.void)
+        })
+      })
+    })
+
+    describe("built before a nested test", () => {
+      const { layer, resources } = makeResource()
+
+      it.layer(layer)((it) => {
+        describe("nested describe", () => {
+          it("builds the layer before the test", () => {
+            expect(resources).toHaveLength(1)
+          })
+        })
+      })
+    })
+  })
+
   describe("anonymous layer next to a Vitest fixture", () => {
     const withValue = it.extend("value", () => 1)
 

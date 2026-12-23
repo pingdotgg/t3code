@@ -1,4 +1,3 @@
-import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
 import {
@@ -45,9 +44,6 @@ import {
   MenuSeparator,
   MenuShortcut,
   MenuTrigger,
-  MenuSub,
-  MenuSubTrigger,
-  MenuSubPopup,
 } from "./ui/menu";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
@@ -66,8 +62,6 @@ const NO_FILE_SCRIPTS: ReadonlyArray<T3ProjectFileScript> = [];
 
 interface ProjectScriptsControlProps {
   displayMode?: "toolbar" | "panel";
-  presentation?: "toolbar" | "menu";
-  onRequestMenuClose?: () => void;
   environmentId: EnvironmentId;
   scripts: ReadonlyArray<ProjectScript>;
   fileScripts?: ReadonlyArray<T3ProjectFileScript>;
@@ -88,8 +82,6 @@ interface ProjectScriptsControlProps {
 
 export default function ProjectScriptsControl({
   displayMode = "toolbar",
-  presentation = "toolbar",
-  onRequestMenuClose,
   environmentId,
   scripts,
   fileScripts = NO_FILE_SCRIPTS,
@@ -106,19 +98,14 @@ export default function ProjectScriptsControl({
   const ActionGroup = isPanel ? "div" : Group;
   const panelAnchorRef = React.useRef<HTMLDivElement | null>(null);
   const keybindings =
-    useAtomValue(serverEnvironment.configValueAtom(environmentId))?.keybindings ??
-    DEFAULT_RESOLVED_KEYBINDINGS;
-  const [actionsMenuOpen, setActionsMenuOpen] = useState({
-    presentation,
-    scripts: false,
-    imports: false,
-  });
-  if (actionsMenuOpen.presentation !== presentation) {
-    setActionsMenuOpen({ presentation, scripts: false, imports: false });
-  }
+    useAtomValue(
+      serverEnvironment.configValueAtom(environmentId),
+      (config) => config?.keybindings,
+    ) ?? DEFAULT_RESOLVED_KEYBINDINGS;
+  const [actionsMenuOpen, setActionsMenuOpen] = useState({ scripts: false, imports: false });
   const openActionsMenu = (menus: { scripts: boolean; imports: boolean }) => {
     if (menus.scripts || menus.imports) onActionsMenuOpen?.();
-    setActionsMenuOpen({ presentation, ...menus });
+    setActionsMenuOpen(menus);
   };
   const [editorRequest, setEditorRequest] = useState<ProjectScriptEditorRequest | null>(null);
   const editorRequestIdRef = React.useRef(0);
@@ -145,8 +132,7 @@ export default function ProjectScriptsControl({
 
   const openEditDialog = (script: ProjectScript) => {
     editorRequestIdRef.current += 1;
-    onRequestMenuClose?.();
-    setActionsMenuOpen({ presentation, scripts: false, imports: false });
+    setActionsMenuOpen({ scripts: false, imports: false });
     setEditorRequest(editorRequestForScript(script, keybindings));
   };
 
@@ -172,7 +158,7 @@ export default function ProjectScriptsControl({
     const result = await onAddScript(payload);
     if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
 
-    const message = thrownErrorMessage(squashAtomCommandFailure(result), m);
+    const message = thrownErrorMessage(squashAtomCommandFailure(result), messages);
     if (requestId !== editorRequestIdRef.current) {
       toastManager.add(
         stackedThreadToast({
@@ -201,7 +187,6 @@ export default function ProjectScriptsControl({
         </MenuGroupLabel>
         {importableScripts.map((fileScript) => (
           <MenuItem
-            density={presentation === "menu" ? "touch" : "default"}
             key={`${fileScript.name} ${fileScript.command}`}
             onClick={() => void importFileScript(fileScript)}
           >
@@ -230,7 +215,6 @@ export default function ProjectScriptsControl({
         );
         return (
           <MenuItem
-            density={presentation === "menu" ? "touch" : "default"}
             key={script.id}
             className="group"
             disabled={!onRunScript}
@@ -249,17 +233,12 @@ export default function ProjectScriptsControl({
               )}
             </MenuItemLabel>
             <span className="relative ms-auto flex h-6 min-w-6 items-center justify-end">
-              {shortcutLabel &&
-                (presentation === "menu" ? (
-                  <MenuShortcut className="ms-0 mr-7">{shortcutLabel}</MenuShortcut>
-                ) : (
-                  <span className="transition-opacity group-hover:opacity-0 group-focus-visible:opacity-0">
-                    <MenuShortcut className="ms-0">{shortcutLabel}</MenuShortcut>
-                  </span>
-                ))}
-              <span
-                className={`absolute right-0 top-1/2 flex -translate-y-1/2 ${presentation === "menu" ? "" : "opacity-0 pointer-events-none transition-opacity group-hover:opacity-100 group-hover:pointer-events-auto group-focus-visible:opacity-100 group-focus-visible:pointer-events-auto"}`}
-              >
+              {shortcutLabel && (
+                <span className="transition-opacity group-hover:opacity-0 group-focus-visible:opacity-0">
+                  <MenuShortcut className="ms-0">{shortcutLabel}</MenuShortcut>
+                </span>
+              )}
+              <span className="absolute right-0 top-1/2 flex -translate-y-1/2 opacity-0 pointer-events-none transition-opacity group-hover:opacity-100 group-hover:pointer-events-auto group-focus-visible:opacity-100 group-focus-visible:pointer-events-auto">
                 <Button
                   type="button"
                   variant="ghost"
@@ -284,7 +263,7 @@ export default function ProjectScriptsControl({
         );
       })}
       {importMenuItems}
-      <MenuItem density={presentation === "menu" ? "touch" : "default"} onClick={openAddDialog}>
+      <MenuItem onClick={openAddDialog}>
         <PlusIcon className="size-4" />
         <MenuItemLabel>{isPanel ? gt`Add project script` : gt`Add action`}</MenuItemLabel>
       </MenuItem>
@@ -293,51 +272,7 @@ export default function ProjectScriptsControl({
 
   return (
     <>
-      {presentation === "menu" ? (
-        <>
-          {primaryScript && (
-            <MenuItem
-              density={presentation === "menu" ? "touch" : "default"}
-              disabled={!onRunScript}
-              onClick={() => onRunScript?.(primaryScript)}
-            >
-              <ScriptIcon icon={primaryScript.icon} className="size-4" />
-              <MenuItemLabel>
-                <T>
-                  Run <Var>{primaryScriptLabel}</Var>
-                </T>
-              </MenuItemLabel>
-              <MenuShortcut>
-                {shortcutLabelForCommand(keybindings, commandForProjectScript(primaryScript.id))}
-              </MenuShortcut>
-            </MenuItem>
-          )}
-          {scripts.length > 0 || importableScripts.length > 0 ? (
-            <MenuSub
-              open={actionsMenuOpen.scripts}
-              onOpenChange={(open) => openActionsMenu({ scripts: open, imports: false })}
-            >
-              <MenuSubTrigger density="touch">
-                <ScriptIcon icon="play" className="size-4" />
-                <MenuItemLabel>
-                  <T>Project actions</T>
-                </MenuItemLabel>
-              </MenuSubTrigger>
-              <MenuSubPopup>{scriptItems}</MenuSubPopup>
-            </MenuSub>
-          ) : (
-            <MenuItem
-              density={presentation === "menu" ? "touch" : "default"}
-              onClick={openAddDialog}
-            >
-              <PlusIcon className="size-4" />
-              <MenuItemLabel>
-                <T>Add project action…</T>
-              </MenuItemLabel>
-            </MenuItem>
-          )}
-        </>
-      ) : primaryScript ? (
+      {primaryScript ? (
         <ActionGroup
           role="group"
           aria-label={gt`Project scripts`}
@@ -371,6 +306,7 @@ export default function ProjectScriptsControl({
               {...(isPanel ? { className: THREAD_DETAILS_PANEL_ICON_CLASS } : {})}
             />
             <span
+              dir="auto"
               className={cn(
                 "sr-only @3xl/header-actions:not-sr-only @3xl/header-actions:ml-0.5",
                 isPanel &&
