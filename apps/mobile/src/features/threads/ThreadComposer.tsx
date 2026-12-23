@@ -548,16 +548,16 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const maxAudioBytes =
     props.serverConfig?.environment.capabilities.fileAttachments?.maxUploadBytes;
-  const acceptsAudio =
-    hasEnvironmentVoiceCapture &&
-    maxAudioBytes !== undefined &&
+  const modelAcceptsAudio =
     findSelectedModel(selectedProviderStatus ?? undefined, currentModelSelection.model)
       ?.supportsAudioInput === true;
+  const acceptsAudio =
+    hasEnvironmentVoiceCapture && maxAudioBytes !== undefined && modelAcceptsAudio;
   const composerLocked = props.interactionLocked === true || queuedEdit?.saving === true;
   const voiceInput = useVoiceInputController({
     disabled: composerLocked,
     ownerKey: composerDraftKey,
-    acceptsAudio,
+    modelAcceptsAudio,
     recordingHandler:
       acceptsAudio && rawAudioEnabled
         ? (uri, { signal, durationMillis }) =>
