@@ -165,6 +165,14 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
   const showStackedLeft =
     contentWidth - 48 - estimateSuffixWidth(`${metricSuffix} ↗`) - stackedHeaderGap >= 64;
 
+  // Rows too small for "left" or "used" show a bare percentage, so the footer names the mode. It
+  // comes first because a narrow footer clips at the end.
+  const footerMode =
+    (layout === "compact" || (layout === "stacked" && !showStackedLeft)) &&
+    shown.some((line) => line.type === "window")
+      ? `% ${metricSuffix} · `
+      : "";
+
   const low = (remaining: number) => remaining <= 10;
   const timeLeft = (account: WidgetLimitAccount) =>
     account.resetsAt && account.durationMs
@@ -514,7 +522,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
           modifiers={[height(footer)]}
         >
           {props.checkedAt
-            ? text.asOf.replace(
+            ? `${footerMode}${text.asOf.replace(
                 "{time}",
                 new Date(props.checkedAt).toLocaleString(undefined, {
                   hour: "numeric",
@@ -522,7 +530,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
                   month: "short",
                   day: "numeric",
                 }),
-              )
+              )}`
             : text.tapToConnect}
         </Text>
       </Column>
