@@ -87,7 +87,7 @@ internal object AttachmentImporter {
     allowedImageMimes: Set<String>,
     treatImagesOnlyAsImage: Boolean,
   ): PickedAttachment? {
-    val mime = resolveMimeType(context, uri, displayName, allowedImageMimes)
+    val mime = resolveMimeType(context, uri, displayName)
     val cacheRoot = File(context.cacheDir, "t3code").apply { mkdirs() }
     val outDir = File(cacheRoot, ATTACHMENTS_REL_DIR).apply { mkdirs() }
 
@@ -415,12 +415,7 @@ internal object AttachmentImporter {
     return uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "attachment"
   }
 
-  private fun resolveMimeType(
-    context: Context,
-    uri: Uri,
-    displayName: String,
-    allowedImageMimes: Set<String>,
-  ): String {
+  private fun resolveMimeType(context: Context, uri: Uri, displayName: String): String {
     val reported =
       if (uri.scheme == "content") context.contentResolver.getType(uri)?.takeIf { it.isNotBlank() } else null
     val isGeneric = reported?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT) in GENERIC_MIME_TYPES
@@ -428,8 +423,8 @@ internal object AttachmentImporter {
     val ext = displayName.substringAfterLast('.', "").lowercase(Locale.ROOT)
     val inferred = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
     if (reported == null) return inferred ?: "application/octet-stream"
-    // Only pictures that attach as images: SVG, DNG and other files keep their original bytes.
-    return inferred?.takeIf { it in allowedImageMimes || it in HEIC_MIME_TYPES } ?: reported
+    // Only HEIC needs conversion: resizing another picture could drop its animation or original bytes.
+    return inferred?.takeIf { it in HEIC_MIME_TYPES } ?: reported
   }
 
   private fun extensionFor(displayName: String, mime: String, fallback: String): String {
