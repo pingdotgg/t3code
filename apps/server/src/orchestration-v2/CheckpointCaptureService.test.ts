@@ -1167,6 +1167,8 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         yield* thread.write(`${root}/api/README.md`, "# by hand\n");
         yield* thread.write(`${root}/docs/README.md`, "# by hand\n");
         assert.deepEqual(yield* thread.turn(3, Effect.void), [
+          ready("api", 3, []),
+          ready("docs", 3, []),
           missingRoot(0, false),
           missingRoot(3, true),
         ]);
@@ -1181,6 +1183,21 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           }),
         );
         assert.deepInclude(committed, ready("web", 4, ["src/main.ts"]));
+        // Commits pulled between turns are nobody's edits, so they still record nothing.
+        const upstream = `${root}/upstream`;
+        yield* thread.git(root, "clone", `${root}/web`, upstream);
+        yield* thread.write(`${upstream}/pulled.ts`, "export {};\n");
+        yield* thread.git(upstream, "add", ".");
+        yield* thread.git(upstream, "config", "user.email", "test@test.com");
+        yield* thread.git(upstream, "config", "user.name", "Test");
+        yield* thread.git(upstream, "commit", "-m", "upstream");
+        const branch = yield* thread.git(`${root}/web`, "branch", "--show-current");
+        yield* thread.git(`${root}/web`, "remote", "add", "origin", upstream);
+        yield* thread.git(`${root}/web`, "pull", "--ff-only", "origin", branch);
+        assert.deepEqual(yield* thread.turn(5, Effect.void), [
+          missingRoot(0, false),
+          missingRoot(5, true),
+        ]);
       }),
     ),
   );
@@ -1230,6 +1247,10 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         yield* thread.write(`${clone}/README.md`, "# by hand\n");
         yield* thread.turn(2, Effect.void);
         assert.deepEqual(yield* repositoryDiffs(1, 2), []);
+        // The whole thread ends at what the folder holds now, not at the turn before the edit.
+        const [whole] = yield* repositoryDiffs(0, 2);
+        assert.include(whole, "+# by hand");
+        assert.notInclude(whole, "+# clone");
         // A file edited both before and during the turn shows only the turn's edit.
         yield* thread.write(`${clone}/README.md`, "# by hand again\n");
         yield* thread.turn(3, thread.write(`${clone}/README.md`, "# third\n"));

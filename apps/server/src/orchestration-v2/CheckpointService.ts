@@ -784,6 +784,49 @@ export const layer: Layer.Layer<
           ),
         );
 
+    // A pull or rebase can change thousands of files the turn did not write. Null when Git fails.
+    const listChangedFiles = (
+      input: Pick<Parameters<CheckpointServiceV2Shape["capture"]>[0], "scope" | "excludePaths">,
+      refs: Parameters<typeof checkpointStore.listAuthoredPaths>[0],
+    ) =>
+      Effect.all([
+        checkpointStore.diffCheckpoints({
+          ...refs,
+          fallbackFromToHead: false,
+          ignoreWhitespace: false,
+          format: "numstat",
+          // An earlier checkpoint can predate a nested folder getting its own scope.
+          ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
+        }),
+        checkpointStore.listAuthoredPaths(refs).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("orchestration V2 checkpoint authored paths failed", {
+              scopeId: input.scope.id,
+              checkpointRef: refs.toCheckpointRef,
+              cause: String(cause),
+            }).pipe(Effect.as(null)),
+          ),
+        ),
+      ]).pipe(
+        Effect.map(([diff, authoredPaths]) =>
+          parseTurnDiffFilesFromNumstat(diff)
+            .filter((file) => !isGitImport(file, authoredPaths))
+            .map((file) => ({
+              path: file.path,
+              kind: "modified",
+              additions: file.additions,
+              deletions: file.deletions,
+            })),
+        ),
+        Effect.catch((cause) =>
+          Effect.logWarning("orchestration V2 checkpoint diff summary failed", {
+            scopeId: input.scope.id,
+            checkpointRef: refs.toCheckpointRef,
+            cause: String(cause),
+          }).pipe(Effect.as(null)),
+        ),
+      );
+
     const captureSummarized = (
       input: Parameters<CheckpointServiceV2Shape["capture"]>[0] & {
         /** The commit a clean folder matches, which then needs no staging to snapshot. */
@@ -925,49 +968,10 @@ export const layer: Layer.Layer<
             toCheckpointRef: checkpointRef,
             ...(range === undefined || range === null ? {} : { range }),
           };
-          // A pull or rebase can change thousands of files the turn did not write.
           const files =
             !previousExists || range?.unchanged === true
               ? []
-              : yield* Effect.all([
-                  checkpointStore.diffCheckpoints({
-                    ...refs,
-                    fallbackFromToHead: false,
-                    ignoreWhitespace: false,
-                    format: "numstat",
-                    // An earlier checkpoint can predate a nested folder getting its own scope.
-                    ...(input.excludePaths === undefined
-                      ? {}
-                      : { excludePaths: input.excludePaths }),
-                  }),
-                  checkpointStore.listAuthoredPaths(refs).pipe(
-                    Effect.catch((cause) =>
-                      Effect.logWarning("orchestration V2 checkpoint authored paths failed", {
-                        scopeId: input.scope.id,
-                        checkpointRef,
-                        cause: String(cause),
-                      }).pipe(Effect.as(null)),
-                    ),
-                  ),
-                ]).pipe(
-                  Effect.map(([diff, authoredPaths]) =>
-                    parseTurnDiffFilesFromNumstat(diff)
-                      .filter((file) => !isGitImport(file, authoredPaths))
-                      .map((file) => ({
-                        path: file.path,
-                        kind: "modified",
-                        additions: file.additions,
-                        deletions: file.deletions,
-                      })),
-                  ),
-                  Effect.catch((cause) =>
-                    Effect.logWarning("orchestration V2 checkpoint diff summary failed", {
-                      scopeId: input.scope.id,
-                      checkpointRef,
-                      cause: String(cause),
-                    }).pipe(Effect.as(null)),
-                  ),
-                );
+              : yield* listChangedFiles(input, refs);
 
           return {
             checkpoint: makeCheckpoint({
@@ -1325,12 +1329,27 @@ export const layer: Layer.Layer<
         return Option.some({ baseline, checkpoint });
       }
       yield* noteRepositoryState(id, settled);
+      const recorded = Option.some({ baseline, checkpoint });
+      if (
+        summaryFailed ||
+        checkpoint.files.length > 0 ||
+        (baseline !== null && baseline.status !== "ready")
+      ) {
+        return recorded;
+      }
       // A pull or a commit of what was already there moves the snapshot and lists no file.
-      return !summaryFailed &&
-        checkpoint.files.length === 0 &&
-        (baseline === null || baseline.status === "ready")
-        ? Option.none()
-        : Option.some({ baseline, checkpoint });
+      if (input.turnStart === undefined) return Option.none();
+      // Edits from before the turn are not its own, but a diff across turns and a rewind read the
+      // folder's contents from the last recorded checkpoint, so this one has to be recorded.
+      const editedBefore = yield* listChangedFiles(input, {
+        cwd,
+        fromCheckpointRef: yield* checkpointRefFor({
+          scopeId: id,
+          ordinalWithinScope: baselineOrdinal,
+        }),
+        toCheckpointRef: CheckpointRef.make(input.turnStart),
+      });
+      return editedBefore?.length === 0 ? Option.none() : recorded;
     });
 
     const discardRepositorySnapshots: CheckpointServiceV2Shape["discardRepositorySnapshots"] =
