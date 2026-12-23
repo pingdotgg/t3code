@@ -305,6 +305,7 @@ it.effect(
     Effect.gen(function* () {
       const scope = scopeFor("turn-start", "/repo/shared");
       const looking = yield* Deferred.make<void>();
+      const exited = yield* Deferred.make<void>();
       const layerTest = CheckpointService.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
@@ -313,8 +314,12 @@ it.effect(
             checkpointStoreTestLayer({
               isGitRepository: () => Effect.succeed(true),
               captureCheckpoint: () => Effect.succeed(null),
+              // A Git process that outlives its kill also holds up the interruption.
               captureTurnStart: () =>
-                Deferred.succeed(looking, undefined).pipe(Effect.andThen(Effect.never)),
+                Deferred.succeed(looking, undefined).pipe(
+                  Effect.andThen(Effect.never),
+                  Effect.onInterrupt(() => Deferred.await(exited)),
+                ),
             }),
           ),
         ),
@@ -347,7 +352,7 @@ it.effect(
         assert.isUndefined(checkpoint.pollUnsafe());
         yield* TestClock.adjust("2 seconds");
         assert.strictEqual((yield* Fiber.join(checkpoint)).status, "ready");
-      }).pipe(Effect.provide(layerTest));
+      }).pipe(Effect.ensuring(Deferred.succeed(exited, undefined)), Effect.provide(layerTest));
     }),
 );
 

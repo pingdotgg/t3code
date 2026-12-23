@@ -973,8 +973,12 @@ export const layer: Layer.Layer<
         const turn = idleScopes.get(input.scope.id);
         let turnStart: string | undefined;
         if (turn?.start !== undefined && turn.ordinal === input.ordinalWithinScope) {
-          // Not under the folder's lock: another thread's message can be waiting for that.
-          const start = yield* Deferred.await(turn.start);
+          // Not under the folder's lock: another thread's message can be waiting for that. The
+          // snapshot's own limit ends only once Git has exited, which can take seconds more.
+          const start = yield* Deferred.await(turn.start).pipe(
+            Effect.timeoutOption(TURN_START_BUDGET),
+            Effect.map(Option.getOrNull),
+          );
           const firstCall = Math.min(...turn.calls.values());
           if (start !== null && start.at < firstCall) turnStart = start.commit;
         }
