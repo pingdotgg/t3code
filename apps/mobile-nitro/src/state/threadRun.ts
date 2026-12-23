@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import {
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
@@ -16,16 +17,20 @@ import {
 } from "@t3tools/client-runtime/state/thread-execution";
 import { runStopRequested } from "@t3tools/client-runtime/state/thread-workflows";
 import {
-  type ChatAttachment,
-  type ComposerContextRecord,
   type EnvironmentId,
-  MessageId,
-  type ModelSelection,
-  type OrchestrationMessageContext,
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type RunId,
   type ThreadId,
-} from "@t3tools/contracts";
+  MessageId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  type ChatAttachment,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+} from "@t3tools/contracts/chatAttachment";
+import type {
+  ComposerContextRecord,
+  OrchestrationMessageContext,
+} from "@t3tools/contracts/composerContext";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
@@ -33,8 +38,9 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { trimMessageText } from "@t3tools/shared/model";
 import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
+import { useMemo } from "react";
 
 import { armLiveActivityForLocalWork } from "../features/notifications/pushRegistration.ts";
 import { inlineReferencedAttachmentIds } from "../features/thread/userMessageText.ts";
@@ -52,14 +58,24 @@ import {
 import {
   clearComposerDraft,
   composerDraftsAtom,
+  composerDraftsReadyAtom,
+  isEmptyComposerDraft,
   moveComposerDraft,
   queuedEditDraftKey,
   readComposerDraft,
   restoreComposerDraft,
   setComposerDraftText,
+  waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
 import { environmentCatalog } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
+import {
+  moveReviewComments,
+  readPendingReviewComments,
+  reviewCommentsReadyAtom,
+  reviewCommentThreadKeysAtom,
+  waitForReviewCommentsLoaded,
+} from "./reviewComments.ts";
 import {
   environmentProjects,
   environmentThreadDetails,
@@ -89,27 +105,34 @@ const IDLE: ThreadRunControls = {
 };
 
 export function useThreadRunControls(ref: ThreadRef): ThreadRunControls {
-  const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(ref));
   const workflow = useAtomValue(environmentThreadDetails.queueWorkflowAtom(ref));
   const queuedCount = useAtomValue(environmentThreadDetails.queuedCountAtom(ref));
-  if (thread === null) return { ...IDLE, queuedCount };
-  const { projection } = thread;
-  const runtime = deriveThreadStructureRuntime(projection);
-  const busy = threadRuntimeIsActive(runtime);
-  const activeRunId = busy ? (runtime?.activeRunId ?? null) : null;
-  return {
-    busy,
-    interruptibleRunId: threadRuntimeHasInterruptibleRun(runtime)
-      ? (runtime?.activeRunId ?? null)
-      : null,
-    canSteer: canSteerRun(projection, workflow, activeRunId),
-    canResume: canResumeThread(
-      projection,
-      deriveResumableRunId(projection, runtime),
-      workflow?.isHeld === true,
-    ),
-    queuedCount,
-  };
+  const canPromoteToSteer = workflow?.canPromoteToSteer === true;
+  const queueHeld = workflow?.isHeld === true;
+  // Read as one held value, so a tool call's start and finish does not render the screen.
+  const select = useMemo(
+    () => (projection: ThreadStructure | null) => {
+      if (projection === null) return null;
+      const runtime = deriveThreadStructureRuntime(projection);
+      const busy = threadRuntimeIsActive(runtime);
+      const activeRunId = busy ? (runtime?.activeRunId ?? null) : null;
+      return {
+        busy,
+        interruptibleRunId: threadRuntimeHasInterruptibleRun(runtime)
+          ? (runtime?.activeRunId ?? null)
+          : null,
+        canSteer: canSteerRun(projection, { canPromoteToSteer }, activeRunId),
+        canResume: canResumeThread(
+          projection,
+          deriveResumableRunId(projection, runtime),
+          queueHeld,
+        ),
+      };
+    },
+    [canPromoteToSteer, queueHeld],
+  );
+  const controls = useAtomValue(environmentThreadDetails.structureValueAtom(ref, select));
+  return { ...(controls ?? IDLE), queuedCount };
 }
 
 function canSteerRun(
@@ -351,7 +374,7 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
     // A cleared edit has nothing to put back, so it can only be discarded.
     threadDraftEmpty:
       (recoveredText.trim() !== "" || attachments.length > 0) &&
-      threadDraft.text.trim() === "" &&
+      isEmptyComposerDraft(threadDraft) &&
       readDraftAttachments(key).length === 0,
   });
   if (exit !== "kept") {
@@ -364,15 +387,18 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
 }
 
 const unsentDraftKeysAtom = Atom.make((get) => {
-  const keys = new Set(get(draftAttachmentKeysAtom));
+  if (!get(composerDraftsReadyAtom) || !get(reviewCommentsReadyAtom)) return [];
+  const keys = new Set([...get(draftAttachmentKeysAtom), ...get(reviewCommentThreadKeysAtom)]);
   for (const [key, draft] of Object.entries(get(composerDraftsAtom))) {
-    if (draft.text.trim() !== "" || draft.records.length > 0) keys.add(key);
+    if (!isEmptyComposerDraft(draft)) keys.add(key);
   }
   return [...keys];
 });
 
-/** Takes a thread's unsent draft and attachments along when it moves to another machine. */
+/** Takes a thread's unsent draft, attachments and review comments along when it moves to another machine. */
 export function installMovedThreadDrafts(): () => void {
+  void waitForComposerDraftsLoaded();
+  void waitForReviewCommentsLoaded();
   return subscribeMovedThreadDrafts({
     registry: appAtomRegistry,
     draftKeysAtom: unsentDraftKeysAtom,
@@ -384,14 +410,20 @@ export function installMovedThreadDrafts(): () => void {
       const toKey = threadKey(to);
       const destination = readComposerDraft(toKey);
       if (
-        destination.text.trim() !== "" ||
-        destination.records.length > 0 ||
-        readDraftAttachments(toKey).length > 0
+        !isEmptyComposerDraft(destination) ||
+        readDraftAttachments(toKey).length > 0 ||
+        readPendingReviewComments(to).length > 0
       ) {
         return;
       }
-      moveComposerDraft(fromKey, toKey);
-      moveDraftAttachments(fromKey, toKey, to.environmentId);
+      const source = readComposerDraft(fromKey);
+      Atom.batch(() => {
+        if (source.text !== "" || source.records.length > 0) {
+          moveComposerDraft(fromKey, toKey);
+        }
+        moveDraftAttachments(fromKey, toKey, to.environmentId);
+        moveReviewComments(from, to);
+      });
     },
   });
 }
