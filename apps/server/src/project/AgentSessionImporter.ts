@@ -25,6 +25,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Number from "effect/Number";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -46,6 +47,13 @@ const IMPORT_EVENT_PREFIX = "agent-session-import:v2";
 const THREAD_METADATA_BATCH_SIZE = 10_000;
 const CLAUDE_SESSION_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+type ImportOutcome = "imported" | "existing" | "thread-diverged" | "thread-deleting" | "failed";
+type ImportSkipReason =
+  | AgentSessionScanner.AgentSessionSkipReason
+  | "thread-diverged"
+  | "thread-deleting"
+  | "failed";
 
 class AgentSessionUnresumableSessionError extends Schema.TaggedError<AgentSessionUnresumableSessionError>()(
   "AgentSessionUnresumableSessionError",
@@ -223,12 +231,13 @@ const make = Effect.gen(function* () {
     const outcomes = scanner.recentThreads(project.workspaceRoot, completedSources);
     const importedThreadIds = new Set<ThreadId>();
     let importedCount = 0;
-    let skippedCount = 0;
+    const skipped = new Map<ImportSkipReason, number>();
+    const skip = (reason: ImportSkipReason) => skipped.set(reason, (skipped.get(reason) ?? 0) + 1);
 
     yield* Stream.runForEach(outcomes, (outcome) =>
       Effect.gen(function* () {
         if (outcome._tag === "Skipped") {
-          skippedCount += 1;
+          skip(outcome.reason);
           return;
         }
         const source = outcome.source;
@@ -246,7 +255,7 @@ const make = Effect.gen(function* () {
           return;
         }
 
-        const imported = yield* Effect.gen(function* () {
+        const imported: ImportOutcome = yield* Effect.gen(function* () {
           const thread = outcome.thread;
           if (
             thread.source === "claudeAgent" &&
@@ -301,7 +310,7 @@ const make = Effect.gen(function* () {
                   runs,
                 } = yield* orchestrator.getThreadRecords(threadId, ["messages", "runs"]);
                 if (lockedThread.deletedAt !== null || lockedThread.historyOrigin !== "v1_import") {
-                  return false;
+                  return "thread-diverged" as const;
                 }
                 const changed = thread.messages.flatMap((message, index) =>
                   stored[index]?.role === message.role && stored[index]?.text === message.text
@@ -311,7 +320,7 @@ const make = Effect.gen(function* () {
                 if (changed.length === 0 && stored.length === thread.messages.length) {
                   yield* persistRuntime;
                   yield* runtimes.recordImportedTranscript({ threadId, source });
-                  return true;
+                  return "imported" as const;
                 }
                 if (runs.length > 0) {
                   // Turns run here shift positions against a capped transcript window, so match
@@ -327,9 +336,9 @@ const make = Effect.gen(function* () {
                     unmatched.set(key, left - 1);
                     return left > 0;
                   });
-                  return holdsAll ? null : false;
+                  return holdsAll ? ("existing" as const) : ("thread-diverged" as const);
                 }
-                if (stored.length > thread.messages.length) return false;
+                if (stored.length > thread.messages.length) return "thread-diverged" as const;
                 const events = [
                   ...(thread.omittedMessageCount > 0
                     ? [
@@ -353,12 +362,12 @@ const make = Effect.gen(function* () {
                 });
                 yield* persistRuntime;
                 yield* runtimes.recordImportedTranscript({ threadId, source });
-                return true;
+                return "imported" as const;
               }),
             );
-            if (current !== true) return current;
+            if (current !== "imported") return current;
             importedThreadIds.add(threadId);
-            return null;
+            return "existing" as const;
           }
 
           const model = thread.model ?? DEFAULT_MODEL_BY_PROVIDER[driver] ?? DEFAULT_MODEL;
@@ -489,29 +498,36 @@ const make = Effect.gen(function* () {
                   });
                 }),
               );
-          if (committed === null) return false;
-          if (committed.length === 0) return null;
+          if (committed === null) return "thread-deleting" as const;
+          if (committed.length === 0) return "existing" as const;
           yield* persistRuntime;
           yield* runtimes.recordImportedTranscript({ threadId, source });
-          return true;
+          return "imported" as const;
         }).pipe(
           Effect.catch((cause) =>
             Effect.logWarning("Could not import an agent session", {
               provider: outcome.thread.source,
               sessionId: outcome.thread.providerSessionId,
               cause,
-            }).pipe(Effect.as(false)),
+            }).pipe(Effect.as("failed" as const)),
           ),
         );
-        if (imported === true) {
+        if (imported === "imported") {
           importedThreadIds.add(threadId);
           importedCount += 1;
-        } else if (imported === false) {
-          skippedCount += 1;
+        } else if (imported !== "existing") {
+          skip(imported);
         }
       }),
     );
+    if (skipped.size > 0) {
+      yield* Effect.logWarning("Skipped agent sessions during import", {
+        projectId: input.projectId,
+        skipped: Object.fromEntries(skipped),
+      });
+    }
 
+    const skippedCount = Number.sumAll(skipped.values());
     return { importedCount, skippedCount } satisfies AgentSessionImportResult;
   });
 
