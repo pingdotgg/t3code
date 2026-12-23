@@ -67,6 +67,7 @@ import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
 import { readUnloadedThreadCount } from "../../state/olderSettledShelf";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentShell } from "../../state/shell";
+import { textDirection } from "../../textDirection";
 import { shellSnapshotSequence } from "@t3tools/client-runtime/state/shell";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -284,6 +285,7 @@ function ProjectDetail({
   );
   const editableIds = useEnvironmentsWithScope(allMembers, AuthOrchestrationOperateScope);
   const offlineMember = group.memberProjects.find((member) => member.offline);
+  const offlineNotice = gt`${{ environment: offlineMember?.environmentLabel ?? gt`Environment` }} is not connected.`;
   const canEditGroup =
     !offlineMember && group.memberProjects.every((member) => editableIds.has(member.environmentId));
   const filePickerProject =
@@ -573,8 +575,8 @@ function ProjectDetail({
         <SettingsSection id="project-overview" title={gt`Project`} hideTitle>
           {offlineMember ? (
             <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-4">
-              <p className="text-sm text-muted-foreground">
-                {gt`${{ environment: offlineMember.environmentLabel ?? gt`Environment` }} is not connected.`}
+              <p className="text-sm text-muted-foreground" dir={textDirection(offlineNotice)}>
+                {offlineNotice}
               </p>
               <Button size="xs" variant="outline" render={<Link to="/settings/connections" />}>
                 <T>Open Environments</T>

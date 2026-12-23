@@ -27,6 +27,7 @@ export const environmentProjects = createEnvironmentProjectAtoms({
   snapshotAtom: environmentSnapshotAtom,
   serverConfigValueAtom: serverEnvironment.configValueAtom,
   connectionStateAtom: environmentCatalog.stateAtom,
+  networkStatusValueAtom: environmentCatalog.networkStatusValueAtom,
 });
 
 // Share one lookup across sidebar rows, thread chips and headers without rebuilding it on thread updates.

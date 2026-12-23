@@ -19,6 +19,8 @@ export interface CommandPaletteItem {
   readonly key: string;
   readonly kind: "action" | "project" | "thread";
   readonly project?: EnvironmentProject;
+  /** The checkout it opens is on a machine that cannot be reached. */
+  readonly offline?: boolean | undefined;
   readonly title: string;
   readonly detail?: string;
   readonly searchTerms: ReadonlyArray<string>;

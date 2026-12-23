@@ -238,7 +238,7 @@ function PaletteRowView(props: PaletteListRow["item"]) {
             </View>
           ) : null}
         </View>
-        {item.project?.offline ? (
+        {item.offline ? (
           <Text fontSize={14} color={muted}>
             {m(msg({ context: "connection status" })`Offline`)}
           </Text>
@@ -552,6 +552,7 @@ function OpenCommandPaletteContent() {
       actions.unshift({
         key: "newThread",
         kind: "action",
+        offline: activeProject.offline,
         title: m(msg`New thread in ${{ project: activeProject.title }}`),
         searchTerms: ["new task", "chat", "create"],
         run: () => {
@@ -614,6 +615,7 @@ function OpenCommandPaletteContent() {
           key: `project:${scopedKey(project.environmentId, project.id)}`,
           kind: "project",
           project,
+          offline: project.offline,
           title: project.title,
           detail: m(
             msg`New thread · ${{ environment: labelByEnvironmentId.get(project.environmentId) ?? project.environmentId }}`,
@@ -820,7 +822,7 @@ function OpenCommandPaletteContent() {
             left.data.item.title === right.data.item.title &&
             left.data.index === right.data.index &&
             left.data.selected === right.data.selected &&
-            left.data.item.project?.offline === right.data.item.project?.offline &&
+            left.data.item.offline === right.data.item.offline &&
             left.data.detail === right.data.detail,
         },
       }),

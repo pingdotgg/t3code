@@ -7,7 +7,12 @@ import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
-import { AVAILABLE_CONNECTION_STATE, type SupervisorConnectionState } from "../connection/model.ts";
+import {
+  AVAILABLE_CONNECTION_STATE,
+  type ConnectionAttemptError,
+  type NetworkStatus,
+  type SupervisorConnectionState,
+} from "../connection/model.ts";
 import type { EnvironmentProject } from "./models.ts";
 import { scopeProject } from "./models.ts";
 import { isScratchProject } from "./projects.ts";
@@ -16,6 +21,21 @@ import { arrayElementsEqual, parseProjectKey, projectKey, projectRefsEqual } fro
 
 const EMPTY_PROJECTS: ReadonlyArray<OrchestrationProjectShell> = Object.freeze([]);
 const EMPTY_PROJECT_INDEX: ReadonlyMap<ProjectId, OrchestrationProjectShell> = new Map();
+
+/** Trouble on this device, in T3 Connect or with an outdated server has its own message. */
+function isMachineUnreachable({ reason, hop, failureCause }: ConnectionAttemptError): boolean {
+  if (failureCause === "not_linked" || failureCause === "different_install") return true;
+  switch (reason) {
+    case "network":
+    case "timeout":
+    case "transport":
+    case "endpoint-unavailable":
+    case "remote-unavailable":
+      return hop !== "relay";
+    default:
+      return false;
+  }
+}
 
 export function createEnvironmentProjectAtoms(input: {
   readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
@@ -28,23 +48,32 @@ export function createEnvironmentProjectAtoms(input: {
   readonly connectionStateAtom?: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<AsyncResult.AsyncResult<SupervisorConnectionState, unknown>>;
+  /** For clients with a primary server, whose connection state never reports this device offline. */
+  readonly networkStatusValueAtom?: Atom.Atom<NetworkStatus>;
 }) {
-  // A first attempt, a dropped session's first retry and a wait for approval are no failure yet,
-  // so short reconnects never blink. "Retry now" forgets the failure before it dials, and a sign-in
-  // that is still loading says nothing about the machine, so both keep the last answer.
+  // While an attempt has not failed yet, or the sign-in still loads, the last answer stands. It is
+  // kept and updated without a mounted picker, or a reopened one would show an outdated answer.
   const environmentOfflineAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       if (!input.connectionStateAtom) return false;
-      const { phase, lastFailure } = AsyncResult.getOrElse(
+      const { network, phase, lastFailure } = AsyncResult.getOrElse(
         get(input.connectionStateAtom(environmentId)),
         () => AVAILABLE_CONNECTION_STATE,
       );
+      const deviceOffline =
+        network === "offline" ||
+        (input.networkStatusValueAtom && get(input.networkStatusValueAtom) === "offline");
+      if (deviceOffline || phase === "available" || phase === "connected") return false;
       const signInLoading =
         lastFailure?.reason === "session-pending" && lastFailure.failureCause === undefined;
-      if (lastFailure !== null && !signInLoading) return lastFailure.reason !== "approval-pending";
-      if (phase === "available" || phase === "connected") return false;
-      return Option.getOrElse(get.self<boolean>(), () => false);
-    }).pipe(Atom.withLabel(`environment-offline:${environmentId}`)),
+      return lastFailure === null || signInLoading
+        ? Option.getOrElse(get.self<boolean>(), () => false)
+        : isMachineUnreachable(lastFailure);
+    }).pipe(
+      Atom.keepAlive,
+      Atom.setLazy(false),
+      Atom.withLabel(`environment-offline:${environmentId}`),
+    ),
   );
 
   const environmentProjectsAtom = Atom.family((environmentId: EnvironmentId) =>
