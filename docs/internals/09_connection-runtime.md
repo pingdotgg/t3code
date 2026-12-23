@@ -60,7 +60,7 @@ active connections stay manageable without extending the credential's lifetime.
   leaves out therefore stay until the next start, but not in the saved copy. The socket then
   subscribes again, because the server patches rows against the version it last sent there. Where
   HTTP keeps failing but the socket works, as behind a proxy that blocks `/api`, the socket's
-  snapshot renews the list instead, and does replace it.
+  snapshot repairs the list instead.
 - Cached projections stay readable offline, but must never imply a live connection or overwrite
   newer live data on reconnect.
 - **Shell snapshots are intentionally partial.** Servers omit idle subagent children and older

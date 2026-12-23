@@ -298,8 +298,9 @@ function renewShellRows(
   held: OrchestrationV2ShellSnapshot,
   loaded: OrchestrationV2ShellSnapshot,
   changed: ReadonlySet<string>,
+  options: { readonly keepPendingLinks: boolean },
 ): { readonly snapshot: OrchestrationV2ShellSnapshot; readonly leftOut: LeftOutShells } {
-  const fresh = mergeShellSnapshotProjects(held, reuseUnchangedThreadShells(held, loaded));
+  const fresh = mergeShellSnapshotProjects(held, reuseUnchangedThreadShells(held, loaded, options));
   const leftOut = new Map<ThreadId, OrchestrationV2ThreadShell>();
   const renewRows = <Row extends { readonly id: string }>(
     heldRows: ReadonlyArray<Row>,
@@ -895,6 +896,48 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     return receivedAuthoritativeSnapshot;
   });
 
+  /**
+   * Repairs the held rows with a new server snapshot while the list stays live. The server patches
+   * rows against the version this socket last sent, so the caller subscribes again afterwards: from
+   * the held cursor it sends whole rows, and nothing between the two versions is missed.
+   */
+  const repairLocked = Effect.fnUntraced(function* (
+    loaded: OrchestrationV2ShellSnapshot,
+    identity: ShellOriginIdentity,
+    changed: ReadonlySet<string>,
+    options: { readonly keepPendingLinks: boolean },
+  ) {
+    const current = yield* SubscriptionRef.get(state);
+    // The connection was lost, or the server restarted, maybe with a restored backup, before its
+    // old socket was found dead.
+    if (
+      current.status !== "live" ||
+      Option.isNone(current.snapshot) ||
+      loaded.eventLogId !== current.snapshot.value.eventLogId
+    ) {
+      return undefined;
+    }
+    const renewed = renewShellRows(current.snapshot.value, loaded, changed, options);
+    leftOut = renewed.leftOut;
+    // Without an input, what the old subscription still sends is dropped. A patch against
+    // the version it sent before would move the cursor past what the new one repeats.
+    yield* Ref.update(activeSubscription, (active) => {
+      if (active === null) return active;
+      const { input: _input, ...rest } = active;
+      return rest;
+    });
+    const nextOrigin = { ...identity, snapshotAt: yield* Clock.currentTimeMillis };
+    yield* Ref.set(origin, nextOrigin);
+    yield* Ref.set(latestLive, Option.some({ snapshot: renewed.snapshot, origin: nextOrigin }));
+    yield* SubscriptionRef.set(state, { ...current, snapshot: Option.some(renewed.snapshot) });
+    yield* Queue.offer(persistence, renewed.snapshot);
+    return renewed.snapshot;
+  });
+  const resumeQuietly = Effect.suspend(() => {
+    quietResubscribe = "resume";
+    return Queue.offer(reloadRequests, undefined);
+  });
+
   const applyItems = Effect.fn("EnvironmentShellState.applyItems")(function* (
     entries: ReadonlyArray<readonly [ShellSubscribeInput, OrchestrationV2ShellStreamItem]>,
   ) {
@@ -929,6 +972,27 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           input === subscription.input ? [item] : [],
         );
         if (matchedItems.length === 0) return;
+        const { identity } = subscription;
+        if (
+          identity !== null &&
+          subscription.attemptId === quietAttemptId &&
+          subscription.input.afterSequence === undefined &&
+          subscription.receivedAuthoritativeSnapshot !== true
+        ) {
+          const loaded = matchedItems.find(
+            (item) =>
+              item.kind === "snapshot" && item.resolvedRepositoryIdentityRoots === undefined,
+          );
+          if (
+            loaded?.kind === "snapshot" &&
+            (yield* repairLocked(loaded.snapshot, identity, new Set(), {
+              keepPendingLinks: false,
+            })) !== undefined
+          ) {
+            yield* resumeQuietly;
+            return;
+          }
+        }
         const receivedAuthoritativeSnapshot = yield* applyLocked(
           matchedItems,
           subscription.identity,
@@ -1047,11 +1111,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     }
   }, Effect.uninterruptible);
 
-  /**
-   * Repairs the held rows with a new server snapshot while the list stays live. The server patches
-   * rows against the version this socket last sent, so the socket subscribes again afterwards: from
-   * the held cursor it sends whole rows, and nothing between the two versions is missed.
-   */
+  /** Loads a snapshot in the background and repairs the held rows with it. */
   const renew = Effect.fn("EnvironmentShellState.renew")(
     function* () {
       const prepared = Option.getOrNull(yield* SubscriptionRef.get(supervisor.prepared));
@@ -1066,7 +1126,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       });
       if (Option.isNone(answer)) {
         // One failure may be a bad moment. A proxy that blocks /api but passes /ws fails each time,
-        // and the socket's snapshot replaces the list, which drops what on-demand reads added.
+        // and a list sent over the socket holds back what the user does meanwhile.
         failedRenewalLoads += 1;
         if (failedRenewalLoads < 2) return;
         quietResubscribe = "snapshot";
@@ -1079,42 +1139,11 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       yield* snapshotWriteLock
         .withPermit(
           Effect.gen(function* () {
-            const current = yield* SubscriptionRef.get(state);
-            // A full reload replaced the rows meanwhile, the connection was lost, or the server
-            // restarted, maybe with a restored backup, before its old socket was found dead.
-            if (
-              current.status !== "live" ||
-              Option.isNone(current.snapshot) ||
-              (yield* Ref.get(origin)) !== heldOrigin ||
-              loaded.eventLogId !== current.snapshot.value.eventLogId
-            ) {
-              return undefined;
-            }
-            const renewed = renewShellRows(
-              current.snapshot.value,
-              withoutDeferredPullRequests(loaded),
-              changed,
-            );
-            leftOut = renewed.leftOut;
-            // Without an input, what the old subscription still sends is dropped. A patch against
-            // the version it sent before would move the cursor past what the new one repeats.
-            yield* Ref.update(activeSubscription, (active) => {
-              if (active === null) return active;
-              const { input: _input, ...rest } = active;
-              return rest;
+            // A full reload replaced the rows meanwhile.
+            if ((yield* Ref.get(origin)) !== heldOrigin) return undefined;
+            return yield* repairLocked(withoutDeferredPullRequests(loaded), identity, changed, {
+              keepPendingLinks: true,
             });
-            const nextOrigin = { ...identity, snapshotAt: yield* Clock.currentTimeMillis };
-            yield* Ref.set(origin, nextOrigin);
-            yield* Ref.set(
-              latestLive,
-              Option.some({ snapshot: renewed.snapshot, origin: nextOrigin }),
-            );
-            yield* SubscriptionRef.set(state, {
-              ...current,
-              snapshot: Option.some(renewed.snapshot),
-            });
-            yield* Queue.offer(persistence, renewed.snapshot);
-            return renewed.snapshot;
           }),
         )
         .pipe(
@@ -1124,14 +1153,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
               : fillDeferredPullRequests(
                   { ...loaded, threads: loaded.threads.filter((row) => !changed.has(row.id)) },
                   snapshot,
-                ).pipe(
-                  Effect.andThen(
-                    Effect.sync(() => {
-                      quietResubscribe = "resume";
-                    }),
-                  ),
-                  Effect.andThen(Queue.offer(reloadRequests, undefined)),
-                ),
+                ).pipe(Effect.andThen(resumeQuietly)),
           ),
           Effect.uninterruptible,
         );

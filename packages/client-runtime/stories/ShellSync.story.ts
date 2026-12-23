@@ -408,6 +408,7 @@ describe("Spec: Environment Shell Synchronization", () => {
     shellRow("removed"),
     shellRow("last"),
   ];
+  const heldCut = { before: "2026-06-18T00:00:00.000Z", counts: [], asOfSequence: 1 };
   const titles = (snapshot: Option.Option<OrchestrationV2ShellSnapshot>) =>
     Option.getOrThrow(snapshot).threads.map((row) => row.title);
   const EXPIRED_ORIGIN = { ...FAMILY_ORIGIN, serverVersion: "0.9.0", snapshotAt: NOW - 13 * HOUR };
@@ -418,6 +419,7 @@ describe("Spec: Environment Shell Synchronization", () => {
       storage.shellCache.set(box.environmentId, {
         ...storage.shellCache.get(box.environmentId)!,
         threads: heldRows,
+        olderSettled: heldCut,
       });
     };
 
@@ -536,29 +538,40 @@ describe("Spec: Environment Shell Synchronization", () => {
       Shell.acceptSub(box, { match: FAMILY_FLAGS, without: ["afterSequence"] }),
       Shell.expectCounts(box, { http: 2 }),
       Shell.expectSnapshot(box, { status: "live", sequence: CACHED_SEQUENCE }),
-      // A migration rewrote the row without an event, so the server's cursor is the held one.
       Shell.push(
         box,
         {
           kind: "snapshot",
           snapshot: {
             ...v2ShellSnapshot,
-            snapshotSequence: CACHED_SEQUENCE,
-            threads: [shellRow("drifted", { title: "repaired" })],
+            snapshotSequence: CACHED_SEQUENCE + 1,
+            threads: [shellRow("drifted", { title: "repaired" }), shellRow("first")],
           },
         },
         Shell.synced(),
       ),
-      Story.settle(),
-      Shell.expectSnapshot(box, { status: "live", threadTitle: "repaired" }),
+      // The delete between the held cursor and the snapshot arrives as an event.
+      Shell.acceptSub(box, { match: { afterSequence: CACHED_SEQUENCE } }),
+      Shell.expectState(box, "repairs the rows in place", (current) => {
+        expect(current.status).toBe("live");
+        expect(titles(current.snapshot)).toEqual(["first", "repaired", "older"]);
+        // The older pages on screen are read by this cut and by the generation.
+        expect(Option.getOrThrow(current.snapshot).olderSettled).toEqual(heldCut);
+      }),
+      Shell.expectSnapshot(box, { generationUnchanged: true }),
+      Shell.push(box, Shell.threadRemoved(CACHED_SEQUENCE + 1, "older"), Shell.synced()),
+      Shell.expectLive(box, { sequence: CACHED_SEQUENCE + 1 }),
+      Shell.expectState(box, "drops the deleted row", (current) => {
+        expect(titles(current.snapshot)).toEqual(["first", "repaired"]);
+      }),
       Story.advance("1 second"),
       Shell.expectDiskCache(box, {
         origin: { ...FAMILY_ORIGIN, snapshotAt: NOW + 140_000 },
       }),
       Shell.reconnect(box, { minGeneration: 2 }),
-      Shell.acceptSub(box, { match: { afterSequence: CACHED_SEQUENCE } }),
+      Shell.acceptSub(box, { match: { afterSequence: CACHED_SEQUENCE + 1 } }),
       Shell.push(box, Shell.synced()),
-      Shell.expectLive(box, { sequence: CACHED_SEQUENCE, threadTitle: "repaired" }),
+      Shell.expectLive(box, { sequence: CACHED_SEQUENCE + 1 }),
       Story.advance("1 hour"),
       Shell.expectCounts(box, { http: 2 }),
     );
