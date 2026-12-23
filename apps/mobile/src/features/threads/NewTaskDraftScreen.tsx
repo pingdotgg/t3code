@@ -67,6 +67,7 @@ import {
   scheduleUnusedComposerAttachmentCleanup,
 } from "../../state/use-composer-drafts";
 import { useEnvironmentServerConfig, useProjects } from "../../state/entities";
+import { readNewThreadProject } from "../../state/new-thread-project";
 import { useProjectClone } from "../../state/projectClones";
 import { projectEnvironment } from "../../state/projects";
 import { sourceControlEnvironment } from "../../state/sourceControl";
@@ -520,7 +521,7 @@ export function NewTaskDraftScreen(props: {
       return;
     }
     if (selection.kind === "select") {
-      setProject(selection.project);
+      setProject(readNewThreadProject(selection.project));
       return;
     }
     if (selection.kind === "dismiss") {

@@ -796,6 +796,7 @@ export function useThreadComposerState(input: {
                 uploadedComposerContext(draft.context, attachments, prepared.attachments),
               ),
               attachments: prepared.attachments,
+              draftAttachments: attachments,
               titleSeed: deriveThreadTitleSeed(
                 { text: sideChatCommand.prompt, attachments },
                 resolve,
@@ -936,11 +937,12 @@ export function useThreadComposerState(input: {
     const metadata = makeQueuedMessageMetadata();
     // A fresh session drops the context a compaction would summarize. Only a send the notice
     // announced compacts, since the notice's minute clock can trail the exact deadline.
+    const keptFullHistory = appAtomRegistry.get(fullHistoryThreadKeysAtom)[threadKey] === true;
     const compactBeforeSend =
       compactTokens !== null &&
       !freshContext &&
       followUpDispatchMode === null &&
-      appAtomRegistry.get(fullHistoryThreadKeysAtom)[threadKey] !== true &&
+      !keptFullHistory &&
       resumeCompactionTokens(modelSelection, text, metadata.createdAt) !== null;
     const messageId = MessageId.make(metadata.messageId);
     onWillEnqueue?.();
@@ -968,7 +970,8 @@ export function useThreadComposerState(input: {
     if (freshContext) setFreshSessionPending(threadKey, false);
     enqueuePromise.then(
       () => {
-        setKeepFullHistory(threadKey, false);
+        // A toggle made while this send was in flight belongs to the next message.
+        if (keptFullHistory) setKeepFullHistory(threadKey, false);
         scheduleUnusedComposerAttachmentCleanup(attachments);
       },
       (error: unknown) => {
@@ -1083,11 +1086,7 @@ export function useThreadComposerState(input: {
   } = useComposerAttachmentActions({
     draftKey: selectedThreadShell ? activeComposerDraftKey(selectedThreadShell) : null,
     environmentId: selectedThreadShell?.environmentId ?? null,
-    existingAttachmentNames: queuedRunEdit?.existingAttachments.map(({ name }) => name),
-    keptAttachments: (key) =>
-      queuedRunEdit
-        ? keptQueuedEditAttachments(queuedRunEdit, getComposerDraftSnapshot(key).context)
-        : [],
+    queuedEditThreadKey: queuedRunEdit === null ? null : selectedThreadKey,
   });
 
   const onRemoveDraftImage = (imageId: string) => {

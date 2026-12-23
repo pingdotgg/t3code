@@ -43,21 +43,34 @@ import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
 import {
   clearDraftAttachments,
+  type DraftAttachment,
   draftAttachmentKeysAtom,
   moveDraftAttachments,
   readDraftAttachments,
+  releasePendingUploads,
+  uploadAttachmentsForSend,
 } from "./composerAttachments.ts";
 import {
   clearComposerDraft,
   composerDraftsAtom,
+  composerDraftsReadyAtom,
+  isEmptyComposerDraft,
   moveComposerDraft,
   queuedEditDraftKey,
   readComposerDraft,
   restoreComposerDraft,
   setComposerDraftText,
+  waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
 import { environmentCatalog } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
+import {
+  moveReviewComments,
+  readPendingReviewComments,
+  reviewCommentsReadyAtom,
+  reviewCommentThreadKeysAtom,
+  waitForReviewCommentsLoaded,
+} from "./reviewComments.ts";
 import {
   environmentProjects,
   environmentThreadDetails,
@@ -260,6 +273,10 @@ export function isCurrentQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit | nul
   return queuedRunEdits.get(threadKey(ref)) === edit;
 }
 
+export function isQueuedRunEditSaving(ref: ThreadRef): boolean {
+  return threadKey(ref) in appAtomRegistry.get(queuedRunEdits.savingAtom);
+}
+
 export function useQueuedRunEditSaving(ref: ThreadRef): boolean {
   return useAtomValue(savingAtomFamily(threadKey(ref)));
 }
@@ -313,6 +330,13 @@ export function keptQueuedEditAttachments(
   return kept.length === edit.existingAttachments.length ? edit.existingAttachments : kept;
 }
 
+export function readQueuedEditAttachmentCount(ref: ThreadRef, draftKey: string): number {
+  const key = threadKey(ref);
+  const edit = queuedRunEdits.get(key);
+  if (edit === null || queuedEditDraftKey(key, edit.runId) !== draftKey) return 0;
+  return keptQueuedEditAttachments(edit, readComposerDraft(draftKey).text).length;
+}
+
 function discardEditDraft(ref: ThreadRef, runId: RunId) {
   const editKey = queuedEditDraftKey(threadKey(ref), runId);
   clearComposerDraft(editKey);
@@ -338,7 +362,7 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
     // A cleared edit has nothing to put back, so it can only be discarded.
     threadDraftEmpty:
       (recoveredText.trim() !== "" || attachments.length > 0) &&
-      threadDraft.text.trim() === "" &&
+      isEmptyComposerDraft(threadDraft) &&
       readDraftAttachments(key).length === 0,
   });
   if (exit !== "kept") {
@@ -351,15 +375,18 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
 }
 
 const unsentDraftKeysAtom = Atom.make((get) => {
-  const keys = new Set(get(draftAttachmentKeysAtom));
+  if (!get(composerDraftsReadyAtom) || !get(reviewCommentsReadyAtom)) return [];
+  const keys = new Set([...get(draftAttachmentKeysAtom), ...get(reviewCommentThreadKeysAtom)]);
   for (const [key, draft] of Object.entries(get(composerDraftsAtom))) {
-    if (draft.text.trim() !== "" || draft.records.length > 0) keys.add(key);
+    if (!isEmptyComposerDraft(draft)) keys.add(key);
   }
   return [...keys];
 });
 
-/** Takes a thread's unsent draft and attachments along when it moves to another machine. */
+/** Takes a thread's unsent draft, attachments and review comments along when it moves to another machine. */
 export function installMovedThreadDrafts(): () => void {
+  void waitForComposerDraftsLoaded();
+  void waitForReviewCommentsLoaded();
   return subscribeMovedThreadDrafts({
     registry: appAtomRegistry,
     draftKeysAtom: unsentDraftKeysAtom,
@@ -371,14 +398,20 @@ export function installMovedThreadDrafts(): () => void {
       const toKey = threadKey(to);
       const destination = readComposerDraft(toKey);
       if (
-        destination.text.trim() !== "" ||
-        destination.records.length > 0 ||
-        readDraftAttachments(toKey).length > 0
+        !isEmptyComposerDraft(destination) ||
+        readDraftAttachments(toKey).length > 0 ||
+        readPendingReviewComments(to).length > 0
       ) {
         return;
       }
-      moveComposerDraft(fromKey, toKey);
-      moveDraftAttachments(fromKey, toKey, to.environmentId);
+      const source = readComposerDraft(fromKey);
+      Atom.batch(() => {
+        if (source.text !== "" || source.records.length > 0) {
+          moveComposerDraft(fromKey, toKey);
+        }
+        moveDraftAttachments(fromKey, toKey, to.environmentId);
+        moveReviewComments(from, to);
+      });
     },
   });
 }
@@ -389,6 +422,7 @@ export function installMovedThreadDrafts(): () => void {
  */
 export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   const key = threadKey(ref);
+  if (isQueuedRunEditSaving(ref)) return;
   const previous = queuedRunEdits.get(key);
   // The queue's row for the open edit asks again; that edit keeps what was typed and attached.
   if (previous?.runId === edit.runId) return;
@@ -421,6 +455,7 @@ export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
 
 /** Cancels the edit: its draft goes, and the composer is back on the thread's own. */
 export function endQueuedRunEdit(ref: ThreadRef) {
+  if (isQueuedRunEditSaving(ref)) return;
   const edit = queuedRunEdits.get(threadKey(ref));
   if (edit === null) return;
   discardEditDraft(ref, edit.runId);
@@ -429,6 +464,7 @@ export function endQueuedRunEdit(ref: ThreadRef) {
 
 /** Drops one of the queued message's attachments from the edit; saving sends the rest. */
 export function removeQueuedRunEditAttachment(ref: ThreadRef, attachmentId: string) {
+  if (isQueuedRunEditSaving(ref)) return;
   const edit = queuedRunEdits.get(threadKey(ref));
   if (edit === null) return;
   // Its chip goes too, or the saved message keeps a reference to an attachment it no longer has.
@@ -454,22 +490,33 @@ export function removeQueuedRunEditAttachment(ref: ThreadRef, attachmentId: stri
 export async function saveQueuedRunEdit(
   ref: ThreadRef,
   text: string,
-  added: ReadonlyArray<ChatAttachment>,
+  added: ReadonlyArray<DraftAttachment>,
   addedRecords: ReadonlyArray<ComposerContextRecord>,
-  releasePending?: () => void,
 ): Promise<string | null> {
   const key = threadKey(ref);
   const edit = queuedRunEdits.get(key);
   if (edit === null) return null;
-  const attachments = [...keptQueuedEditAttachments(edit, text), ...added];
-  if (text.trim().length === 0 && attachments.length === 0) {
+  const keptAttachments = keptQueuedEditAttachments(edit, text);
+  const count = keptAttachments.length + added.length;
+  if (text.trim().length === 0 && count === 0) {
     return mNow(msg("A queued message cannot be left empty."));
   }
-  if (attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+  if (count > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
     return mNow(
       msg`Remove attachments until there are at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}.`,
     );
   }
+  // Switching edits would discard the draft and its files while the upload is in flight.
+  const finish = queuedRunEdits.startSave(key);
+  if (finish === null) return null;
+  const uploaded = await uploadAttachmentsForSend(ref.environmentId, added).catch(
+    (error: unknown) => {
+      finish(false);
+      throw error;
+    },
+  );
+  if (uploaded._tag === "Failed") return finish(false) ? uploaded.message : null;
+  const attachments = [...keptAttachments, ...uploaded.references];
   // The composer draft holds the mentions; the message's attachment records stay on edit.context.
   const keptRecords = (edit.context?.records ?? []).filter(
     (record) =>
@@ -478,8 +525,6 @@ export async function saveQueuedRunEdit(
   );
   const recordsChanged =
     addedRecords.length > 0 || keptRecords.length !== (edit.context?.records.length ?? 0);
-  const finish = queuedRunEdits.startSave(key);
-  if (finish === null) return null;
   const result = await runAtomCommand(appAtomRegistry, threadEnvironment.editQueuedRun, {
     environmentId: ref.environmentId,
     input: {
@@ -509,7 +554,7 @@ export async function saveQueuedRunEdit(
   });
   if (result._tag === "Success") {
     if (finish(true)) discardEditDraft(ref, edit.runId);
-    else releasePending?.();
+    else releasePendingUploads(ref.environmentId, uploaded.pendingAttachmentIds);
     return null;
   }
   return finish(false)

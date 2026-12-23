@@ -22,6 +22,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Semaphore from "effect/Semaphore";
 
 import { appAtomRegistry } from "../state/atom-registry";
 import { assetEnvironment } from "../state/assets";
@@ -444,35 +445,45 @@ export const prepareTurnAttachments = Effect.fn("prepareTurnAttachments")(functi
     try: () => requireUploadAccess(environmentId),
     catch: attachmentUploadError,
   });
-  const uploadedAttachments: UploadedMobileAttachment[] = [];
-  const pendingAttachmentIds: string[] = [];
   let draftAttachments = input.attachments;
-  for (const attachment of input.attachments) {
-    if (attachment.type === "image" && !input.supportsImageUploads) {
-      uploadedAttachments.push(...(yield* inlineImages([attachment])));
-      continue;
-    }
-    const uploadedId = yield* input.uploadAttachment(attachment);
-    pendingAttachmentIds.push(uploadedId);
-    uploadedAttachments.push(uploadedReference(attachment, uploadedId));
-    if (
-      attachment.uploadedAttachmentId === uploadedId &&
-      attachment.uploadEnvironmentId === environmentId
-    )
-      continue;
-    // Save replacement ids before the next transfer can fail.
-    draftAttachments = withUploadedMobileAttachmentReferences({
+  let abandoned = false;
+  const saving = Semaphore.makeUnsafe(1);
+  // Save replacement ids as they land, before another transfer can fail.
+  const save = Effect.fnUntraced(function* (index: number, uploaded: UploadedMobileAttachment) {
+    if (abandoned) return;
+    const uploadedAttachments: UploadedMobileAttachment[] = [];
+    uploadedAttachments[index] = uploaded;
+    const next = withUploadedMobileAttachmentReferences({
       environmentId,
       attachments: draftAttachments,
       uploadedAttachments,
     });
-    if (
-      input.persistUploadedReferences &&
-      (yield* input.persistUploadedReferences(draftAttachments)) === "abandon"
-    ) {
-      return { status: "abandoned" } as PrepareTurnAttachmentsResult;
+    if (next[index] === draftAttachments[index]) return;
+    draftAttachments = next;
+    if (input.persistUploadedReferences) {
+      abandoned = (yield* input.persistUploadedReferences(next)) === "abandon";
     }
-  }
+  });
+  const upload = (
+    attachment: DraftComposerAttachment,
+    index: number,
+  ): Effect.Effect<ReadonlyArray<UploadedMobileAttachment>, AttachmentUploadError> =>
+    attachment.type === "image" && !input.supportsImageUploads
+      ? inlineImages([attachment])
+      : input.uploadAttachment(attachment).pipe(
+          Effect.map((id) => uploadedReference(attachment, id)),
+          Effect.tap((uploaded) => Semaphore.withPermits(saving, 1)(save(index, uploaded))),
+          Effect.map((uploaded) => [uploaded]),
+        );
+  // Joined all at once: an upload that ends while the send waits for another one is let go, and
+  // a send that joined it only then would send its bytes again.
+  const uploadedAttachments = (yield* Effect.forEach(input.attachments, upload, {
+    concurrency: "unbounded",
+  })).flat();
+  if (abandoned) return { status: "abandoned" } as PrepareTurnAttachmentsResult;
+  const pendingAttachmentIds = uploadedAttachments.flatMap((uploaded) =>
+    "dataUrl" in uploaded ? [] : [uploaded.id],
+  );
   return {
     status: "ready",
     attachments: uploadedAttachments,
