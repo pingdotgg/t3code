@@ -7,6 +7,13 @@ import {
   type VoiceTranscriber,
 } from "@t3tools/client-runtime/voice-input";
 import type { SpeechUpload } from "@t3tools/shared/speech";
+import * as Schema from "effect/Schema";
+
+const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
+
+/** The host answered that it can't transcribe, or the choice changed. Anything else can be retried. */
+const refusesVoice = (error: unknown) =>
+  isVoiceTranscriptionError(error) && error.code !== "transcription-failed";
 
 export function createEnvironmentTranscriber(input: {
   readonly canSend: () => boolean;
@@ -28,22 +35,36 @@ export function createEnvironmentTranscriber(input: {
     async prepare({ signal }) {
       check(signal);
       let locale = "auto";
-      const ready = input.prepare(signal).then((resolved) => {
-        check(signal);
-        locale = resolved;
-      });
+      const prepare = (signal: AbortSignal) =>
+        input.prepare(signal).then((resolved) => {
+          check(signal);
+          locale = resolved;
+        });
+      let ready = prepare(signal);
       void ready.catch(() => {});
       return {
         get locale() {
           return locale;
         },
         async start(_uri, { signal }) {
-          await ready;
+          try {
+            await ready;
+          } catch (error) {
+            // A dropped connection must not stop the recording; transcribe checks again.
+            if (refusesVoice(error)) throw error;
+          }
           check(signal);
           return null;
         },
         async transcribe(uri, { signal }) {
-          await ready;
+          try {
+            await ready;
+          } catch (error) {
+            check(signal);
+            if (refusesVoice(error)) throw error;
+            ready = prepare(signal);
+            await ready;
+          }
           check(signal);
           const m4a = uri.endsWith(".m4a") ? input.readM4a : undefined;
           const decoded = await (m4a ?? input.decode)(uri);
