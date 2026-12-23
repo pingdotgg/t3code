@@ -5,13 +5,19 @@ import {
   revokeToolApprovalWrites,
   supportsSharedSettingsSync,
 } from "@t3tools/client-runtime/state/shared-settings";
-import { useAtomValue } from "@effect/atom-react";
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { SECRET_REQUEST_PERSISTENCE_CHOICES } from "@t3tools/client-runtime/secret-request";
+import {
+  runAtomCommand,
+  selectEnvironmentQueryData,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   AuthSettingsWriteScope,
   codexMcpToolApprovalKey,
   BranchNamingMode,
   DEFAULT_SERVER_SETTINGS,
+  effectiveSecretRequestPersistence,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
@@ -19,6 +25,7 @@ import {
   type ProjectScopedServerSettingKey,
   type ResponseStreamingMode,
   type RuntimeMode,
+  type SavedSecretRequestSummary,
   type ServerSettings,
   type ServerSettingsPatch,
   type ThreadEnvMode,
@@ -892,6 +899,15 @@ export function ServerSettingsScreen() {
                 )}
               </GroupedSection>
             ) : null}
+            {!projectSelected ? (
+              <SecretRequestPersistenceNitroSection
+                targets={displayTargets}
+                selectedValue={uniform("secretRequestPersistence")}
+                disabled={disabledFor("secretRequestPersistence")}
+                canWrite={canWrite}
+                onSelect={(value) => write({ secretRequestPersistence: value })}
+              />
+            ) : null}
             {!projectSelected && autoSettleRef !== null ? (
               <GroupedSection title={m(msg("Usage limits"))}>
                 {toggle(
@@ -1130,6 +1146,153 @@ export function ServerSettingsScreen() {
 }
 
 const footerOf = (footer: string | undefined) => (footer === undefined ? {} : { footer });
+
+const NO_SAVED_NITRO_SECRETS: ReadonlyArray<SavedSecretRequestSummary> = [];
+
+function SecretRequestPersistenceNitroSection(props: {
+  readonly targets: ReadonlyArray<ScopedMobileSettingsTarget>;
+  readonly selectedValue: ServerSettings["secretRequestPersistence"] | null;
+  readonly disabled: boolean;
+  readonly canWrite: boolean;
+  readonly onSelect: (value: ServerSettings["secretRequestPersistence"]) => void;
+}) {
+  const m = useMessages();
+  const overridden = props.targets.some(
+    (target) => target.environment.serverConfig.secretRequestPersistenceOverride !== undefined,
+  );
+  const singleTarget = props.targets.length === 1 ? (props.targets[0] ?? null) : null;
+  const effectiveValue =
+    singleTarget !== null
+      ? effectiveSecretRequestPersistence({
+          settings: singleTarget.settings,
+          override: singleTarget.environment.serverConfig.secretRequestPersistenceOverride,
+        })
+      : props.selectedValue;
+  const canListSaved =
+    singleTarget !== null &&
+    singleTarget.environment.serverConfig.secretRequestCachedReuse === true;
+
+  return (
+    <>
+      <GroupedSection
+        title={
+          !overridden && props.selectedValue === null
+            ? `${m(msg("Secure entry"))} · ${m(msg("Mixed"))}`
+            : m(msg("Secure entry"))
+        }
+        {...footerOf(
+          overridden
+            ? m(msg("Set by T3CODE_SECRET_REQUEST_PERSISTENCE on this server."))
+            : undefined,
+        )}
+      >
+        {SECRET_REQUEST_PERSISTENCE_CHOICES.map((choice) => (
+          <ChoiceRow
+            key={choice.value}
+            title={m(choice.title)}
+            description={m(choice.description)}
+            selected={effectiveValue === choice.value}
+            disabled={props.disabled || overridden}
+            onPress={() => props.onSelect(choice.value)}
+          />
+        ))}
+      </GroupedSection>
+      {canListSaved && singleTarget !== null ? (
+        <SavedSecretRequestsNitroSection
+          environmentId={singleTarget.environment.environmentId}
+          reuseEnabled={effectiveValue === "reuse"}
+          canWrite={props.canWrite}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function SavedSecretRequestsNitroSection(props: {
+  readonly environmentId: EnvironmentId;
+  readonly reuseEnabled: boolean;
+  readonly canWrite: boolean;
+}) {
+  const m = useMessages();
+  const theme = useTheme();
+  const queryAtom = serverEnvironment.savedSecretRequests({
+    environmentId: props.environmentId,
+    input: {},
+  });
+  const savedResult = useAtomValue(queryAtom);
+  const refreshSaved = useAtomRefresh(queryAtom);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const savedSecrets = selectEnvironmentQueryData(savedResult)?.secrets ?? NO_SAVED_NITRO_SECRETS;
+
+  if (!props.reuseEnabled && savedSecrets.length === 0) return null;
+
+  const removeOne = async (id: string) => {
+    if (busyKey !== null) return;
+    setBusyKey(id);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      serverEnvironment.deleteSavedSecretRequest,
+      { environmentId: props.environmentId, input: { id } },
+    );
+    setBusyKey(null);
+    if (result._tag === "Success") refreshSaved();
+  };
+
+  const clearAll = async () => {
+    if (busyKey !== null) return;
+    setBusyKey("__all__");
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      serverEnvironment.deleteSavedSecretRequest,
+      { environmentId: props.environmentId, input: { all: true } },
+    );
+    setBusyKey(null);
+    if (result._tag === "Success") refreshSaved();
+  };
+
+  return (
+    <GroupedSection title={m(msg("Saved secrets"))}>
+      {savedSecrets.length === 0 ? (
+        <View layout={{ paddingLeft: 18, paddingRight: 18, paddingTop: 12, paddingBottom: 12 }}>
+          <Text fontSize={14} color={theme.muted}>
+            {m(msg("No saved secrets yet."))}
+          </Text>
+        </View>
+      ) : (
+        <>
+          {savedSecrets.map((entry) => (
+            <GroupedRow
+              key={entry.id}
+              title={entry.label}
+              {...(entry.fieldNames && entry.fieldNames.length > 0
+                ? { detail: entry.fieldNames.join(", ") }
+                : {})}
+              accessory={
+                props.canWrite ? (
+                  <Button
+                    label={m(msg("Remove"))}
+                    tone="text"
+                    compact
+                    disabled={busyKey !== null}
+                    onPress={() => void removeOne(entry.id)}
+                  />
+                ) : undefined
+              }
+            />
+          ))}
+          {savedSecrets.length > 1 && props.canWrite ? (
+            <ActionRow
+              icon="trash"
+              title={m(msg("Clear all"))}
+              disabled={busyKey !== null}
+              onPress={() => void clearAll()}
+            />
+          ) : null}
+        </>
+      )}
+    </GroupedSection>
+  );
+}
 
 function MaintenanceSections(props: {
   readonly projectSelected: boolean;

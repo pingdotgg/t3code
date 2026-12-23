@@ -2076,6 +2076,18 @@ export const OrchestrationV2SecretRequestField = Schema.Struct({
 });
 export type OrchestrationV2SecretRequestField = typeof OrchestrationV2SecretRequestField.Type;
 
+export const OrchestrationV2SecretRequestCachedScope = Schema.Literals(["thread", "project"]);
+export type OrchestrationV2SecretRequestCachedScope =
+  typeof OrchestrationV2SecretRequestCachedScope.Type;
+export const OrchestrationV2SecretRequestCachedInfo = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  label: TrimmedNonEmptyString,
+  scope: OrchestrationV2SecretRequestCachedScope,
+  savedAt: Schema.Number,
+});
+export type OrchestrationV2SecretRequestCachedInfo =
+  typeof OrchestrationV2SecretRequestCachedInfo.Type;
+
 const OrchestrationV2SecretRequestFields = {
   type: Schema.Literal("secret_request"),
   label: TrimmedNonEmptyString,
@@ -2084,6 +2096,8 @@ const OrchestrationV2SecretRequestFields = {
   placeholder: Schema.optional(Schema.String),
   delivery: Schema.optional(OrchestrationV2SecretRequestDelivery),
   fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
+  cachedSecret: Schema.optional(OrchestrationV2SecretRequestCachedInfo),
+  usedCachedSecret: Schema.optional(Schema.Boolean),
   secretStatus: OrchestrationV2SecretRequestStatus,
 } as const;
 
@@ -4335,6 +4349,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     placeholder: Schema.optional(Schema.String),
     delivery: Schema.optional(OrchestrationV2SecretRequestDelivery),
     fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
+    cachedSecret: Schema.optional(OrchestrationV2SecretRequestCachedInfo),
+    usedCachedSecret: Schema.optional(Schema.Boolean),
     secretStatus: OrchestrationV2SecretRequestStatus,
   }),
   /** Internal so no client can mark a report sent without it being stored and sent. */

@@ -735,17 +735,23 @@ it.effect("answering a secret request with a reference needs provider management
       ...request,
       answer: { type: "save", values: { provider: "personal", reference: "typed-value" } },
     });
-    expect(handled).toEqual(["save", "save"]);
+    yield* operate[WS_METHODS.secretsAnswerRequest]({
+      ...request,
+      answer: { type: "use_cached" },
+    });
+    expect(handled).toEqual(["save", "save", "use_cached"]);
 
     const manage = yield* clientWith(AuthOrchestrationOperateScope, AuthProvidersManageScope);
     yield* manage[WS_METHODS.secretsAnswerRequest]({ ...request, answer: reference });
-    expect(handled).toEqual(["save", "save", "reference"]);
+    expect(handled).toEqual(["save", "save", "use_cached", "reference"]);
     const manageOnly = yield* clientWith(AuthProvidersManageScope);
     expect(
       yield* manageOnly[WS_METHODS.secretsAnswerRequest]({ ...request, answer: reference }).pipe(
         Effect.flip,
       ),
     ).toMatchObject({ requiredPermission: AuthOrchestrationOperateScope });
+    expect(requiredScopeForRpcMethod(WS_METHODS.secretsListSaved)).toBe(AuthOrchestrationReadScope);
+    expect(requiredScopeForRpcMethod(WS_METHODS.secretsDeleteSaved)).toBe(AuthSettingsWriteScope);
   }),
 );
 

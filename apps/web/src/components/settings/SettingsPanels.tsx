@@ -141,6 +141,7 @@ import { SUPPORTED_LOCALES } from "../../i18n/locales";
 import { BackgroundActivitySettingsRow } from "./BackgroundActivitySettings";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { PullRequestLinksOpenInAppSetting } from "./IntegrationsSettings";
+import { SecretRequestPersistenceSection } from "./SecretRequestPersistenceSection";
 import { StorageCleanupSections } from "./StorageSettings";
 import { UpdateTrackSwitchDialog } from "./UpdateTrackSwitchDialog";
 import { environmentIdsKey } from "~/state/environmentAtomList";
@@ -682,6 +683,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     DEFAULT_UNIFIED_SETTINGS.enableAgentLinkedEnvironments
       ? [gt`Agent linked environments`]
       : []),
+    ...(settings.secretRequestPersistence !== DEFAULT_UNIFIED_SETTINGS.secretRequestPersistence
+      ? [gt`Secure entry secrets`]
+      : []),
   ];
 
   const restoreDefaults = async () => {
@@ -826,6 +830,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       pullRequestLinksOpenInApp: DEFAULT_UNIFIED_SETTINGS.pullRequestLinksOpenInApp,
       enableAgentBrowserAccess: DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserAccess,
       enableAgentLinkedEnvironments: DEFAULT_UNIFIED_SETTINGS.enableAgentLinkedEnvironments,
+      secretRequestPersistence: DEFAULT_UNIFIED_SETTINGS.secretRequestPersistence,
     });
     setHiddenNavigationEntries([]);
     setResizeImageAttachments(DEFAULT_RESIZE_IMAGE_ATTACHMENTS);
@@ -2341,6 +2346,8 @@ export function ThreadsSettingsPanel() {
           <AgentLinkedEnvironmentsRow />
         </SettingsSection>
       ) : null}
+
+      {!isProjectScope && hasServerTargets ? <SecretRequestPersistenceSection /> : null}
 
       {!isProjectScope ? (
         <SettingsSection id="snooze" title={gt`Snooze`}>

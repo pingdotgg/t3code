@@ -1006,6 +1006,15 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "secret-request-persistence",
+    title: msg("Secure entry secrets"),
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg("secret request secure entry persist expire 24h reuse cached sandbox shutdown restart"),
+    ],
+  },
+  {
     id: "provider-update-checks",
     title: msg("Provider update checks"),
     to: "/settings/maintenance",

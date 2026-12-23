@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { ThreadId, TrimmedNonEmptyString, TurnItemId } from "./baseSchemas.ts";
+import { ProjectId, ThreadId, TrimmedNonEmptyString, TurnItemId } from "./baseSchemas.ts";
 import { SecretReference } from "./secretReference.ts";
 
 /** The http(s) page a secret card may open, or null for anything else. */
@@ -28,9 +28,46 @@ export const SecretRequestAnswerInput = Schema.Struct({
     Schema.Struct({ type: Schema.Literal("decline") }),
     /** Read once through a configured secret provider; only servers advertising `secretRequestReferences` accept it. */
     Schema.Struct({ type: Schema.Literal("reference"), reference: SecretReference }),
+    /** Reuse a previously saved secret from this project when `secretRequestPersistence` is `reuse`. */
+    Schema.Struct({
+      type: Schema.Literal("use_cached"),
+      savedSecretId: Schema.optional(TrimmedNonEmptyString),
+    }),
   ]),
 });
 export type SecretRequestAnswerInput = typeof SecretRequestAnswerInput.Type;
+
+export const SavedSecretRequestSummary = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  projectId: ProjectId,
+  threadId: ThreadId,
+  label: TrimmedNonEmptyString,
+  fieldNames: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  savedAt: Schema.Number,
+});
+export type SavedSecretRequestSummary = typeof SavedSecretRequestSummary.Type;
+
+export const SavedSecretRequestListInput = Schema.Struct({
+  projectId: Schema.optional(ProjectId),
+  threadId: Schema.optional(ThreadId),
+});
+export type SavedSecretRequestListInput = typeof SavedSecretRequestListInput.Type;
+
+export const SavedSecretRequestListResult = Schema.Struct({
+  secrets: Schema.Array(SavedSecretRequestSummary),
+});
+export type SavedSecretRequestListResult = typeof SavedSecretRequestListResult.Type;
+
+export const SavedSecretRequestDeleteInput = Schema.Union([
+  Schema.Struct({ id: TrimmedNonEmptyString }),
+  Schema.Struct({ all: Schema.Literal(true), projectId: Schema.optional(ProjectId) }),
+]);
+export type SavedSecretRequestDeleteInput = typeof SavedSecretRequestDeleteInput.Type;
+
+export const SavedSecretRequestDeleteResult = Schema.Struct({
+  removed: Schema.Int,
+});
+export type SavedSecretRequestDeleteResult = typeof SavedSecretRequestDeleteResult.Type;
 
 /** What the agent reads when its card ends without a secret. */
 export const SECRET_REQUEST_UNSAVED_NOTE = {
@@ -59,6 +96,7 @@ const SECRET_REQUEST_FAILURE_MESSAGES = {
   consume_failed: "Could not use that secretRef. Try again.",
   not_a_file_request:
     'The user did not save this secret for shell use. Ask again with request_secret and delivery: "file".',
+  cached_unavailable: "The saved secret is no longer available. Enter a new value.",
 } as const;
 
 export const SecretRequestFailureReason = Schema.Literals(

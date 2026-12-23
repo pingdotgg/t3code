@@ -37,6 +37,7 @@ import {
 } from "./providerUsageLimits.ts";
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 import {
+  SecretRequestPersistence,
   ServerSettings,
   ServerSettingsFullWire,
   ServerSettingsWirePatch,
@@ -1158,6 +1159,10 @@ export const ServerConfig = Schema.Struct({
   secretReferences: Schema.optionalKey(Schema.Boolean),
   /** A secret request card may be answered with a secret provider reference. */
   secretRequestReferences: Schema.optionalKey(Schema.Boolean),
+  /** Server-side env override (`T3CODE_SECRET_REQUEST_PERSISTENCE`) for `secretRequestPersistence`. */
+  secretRequestPersistenceOverride: Schema.optionalKey(SecretRequestPersistence),
+  /** Server supports saved secret reuse (`use_cached`, `secrets.listSaved`, `secrets.deleteSaved`). */
+  secretRequestCachedReuse: Schema.optionalKey(Schema.Boolean),
   scratchWorkspaceRoot: Schema.optionalKey(TrimmedNonEmptyString),
   newProjectsRoot: Schema.optionalKey(TrimmedNonEmptyString),
   /**

@@ -82,6 +82,20 @@ import {
   McpServers,
 } from "./agentTools.ts";
 
+export const SecretRequestPersistence = Schema.Literals(["ephemeral", "persist", "reuse"]);
+export type SecretRequestPersistence = typeof SecretRequestPersistence.Type;
+
+export const DEFAULT_SECRET_REQUEST_PERSISTENCE: SecretRequestPersistence = "ephemeral";
+
+export function effectiveSecretRequestPersistence(input: {
+  readonly settings?: Pick<ServerSettings, "secretRequestPersistence"> | null | undefined;
+  readonly override?: SecretRequestPersistence | undefined;
+}): SecretRequestPersistence {
+  return (
+    input.override ?? input.settings?.secretRequestPersistence ?? DEFAULT_SECRET_REQUEST_PERSISTENCE
+  );
+}
+
 export const TimestampFormat = Schema.Literals(["locale", "12-hour", "24-hour"]);
 export type TimestampFormat = typeof TimestampFormat.Type;
 const DEFAULT_TIMESTAMP_FORMAT: TimestampFormat = "locale";
@@ -1583,6 +1597,10 @@ export const ServerSettings = Schema.Struct({
   enableAgentLinkedEnvironments: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(true)),
   ),
+  /** Controls whether secure-entry secret files expire after 24h, persist across restarts, or offer saved reuse. */
+  secretRequestPersistence: SecretRequestPersistence.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_SECRET_REQUEST_PERSISTENCE)),
+  ),
   /** Lets clients reach this machine's loopback ports over `/api/preview/tunnel`. */
   enablePreviewTunnel: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   cloudSpeechCredentials: CloudSpeechCredentials.pipe(
@@ -2410,6 +2428,7 @@ export const ServerSettingsPatch = Schema.Struct({
   sandboxLinkRetentionDays: Schema.optionalKey(SandboxConnectionRetentionDays),
   enableAgentBrowserAccess: Schema.optionalKey(Schema.Boolean),
   enableAgentLinkedEnvironments: Schema.optionalKey(Schema.Boolean),
+  secretRequestPersistence: Schema.optionalKey(SecretRequestPersistence),
   enablePreviewTunnel: Schema.optionalKey(Schema.Boolean),
   cloudSpeechCredentials: Schema.optionalKey(
     Schema.Struct({

@@ -18,6 +18,7 @@ import {
   SecretProviderId,
   SecretProviderKind,
   SecretRef,
+  ServerSettingsError,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -123,6 +124,8 @@ const withService = <A, E>(
   }) => Effect.Effect<A, E>,
   options: {
     readonly threadId?: ThreadId;
+    readonly projectId?: ProjectId;
+    readonly label?: string;
     readonly delivery?: "file";
     readonly fields?: ReadonlyArray<{
       readonly name: string;
@@ -133,6 +136,9 @@ const withService = <A, E>(
     readonly runStatus?: "running" | "completed";
     readonly failedRecords?: number;
     readonly resolver?: Layer.Layer<SecretResolver.SecretResolver>;
+    readonly persistence?: "ephemeral" | "persist" | "reuse";
+    readonly persistenceOverride?: "ephemeral" | "persist" | "reuse";
+    readonly settingsFail?: boolean;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -143,16 +149,42 @@ const withService = <A, E>(
     const dispatched: Array<OrchestrationV2ServerCommand> = [];
     let failedRecords = options.failedRecords ?? 0;
     const requestThreadId = options.threadId ?? threadId;
+    const requestProjectId = options.projectId ?? projectId;
+    const requestLabel = options.label ?? "GitHub token";
 
     const layerServerConfig = Layer.effect(
       ServerConfig.ServerConfig,
-      Effect.map(ServerConfig.ServerConfig, (config) => ({ ...config, secretsDir })),
+      Effect.map(ServerConfig.ServerConfig, (config) => ({
+        ...config,
+        secretsDir,
+        ...(options.persistenceOverride === undefined
+          ? {}
+          : { secretRequestPersistence: options.persistenceOverride }),
+      })),
     ).pipe(
       Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "secret-requests-test-" })),
     );
 
     const layerDb = SqlitePersistence.layerMemory;
     const layerSettings = ServerSettings.layerTest();
+    const layerSecretSettings = options.settingsFail
+      ? Layer.effect(
+          ServerSettings.ServerSettingsService,
+          Effect.map(ServerSettings.ServerSettingsService, (real) =>
+            ServerSettings.ServerSettingsService.of({
+              ...real,
+              getSettings: Effect.fail(
+                new ServerSettingsError({
+                  settingsPath: "test-settings.json",
+                  operation: "read-secret",
+                }),
+              ),
+            }),
+          ),
+        ).pipe(Layer.provide(ServerSettings.layerTest()))
+      : ServerSettings.layerTest({
+          secretRequestPersistence: options.persistence ?? "ephemeral",
+        });
     const layerProjection = ProjectionStore.layer.pipe(
       Layer.provide(NodeCrypto.layerDigest),
       Layer.provide(layerDb),
@@ -193,20 +225,23 @@ const withService = <A, E>(
       ),
     ).pipe(Layer.provide(layerRealThreads));
 
+    const platformLayer = Layer.merge(NodeCrypto.layer, NodeServices.layer);
     const layerSecretStore = ServerSecretStore.layer.pipe(
       Layer.provide(layerServerConfig),
-      Layer.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
+      Layer.provide(platformLayer),
     );
     const layerDeps = Layer.mergeAll(
-      NodeCrypto.layer,
-      NodeServices.layer,
       options.resolver ?? fakeVault().layer,
+      layerServerConfig,
       layerSecretStore,
       layerCore,
       layerProjection,
       layerThreads,
+    ).pipe(Layer.provideMerge(platformLayer));
+    const layerAll = SecretRequests.layer.pipe(
+      Layer.provide(layerSecretSettings),
+      Layer.provideMerge(layerDeps),
     );
-    const layerAll = SecretRequests.layer.pipe(Layer.provideMerge(layerDeps));
 
     return yield* Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -218,7 +253,7 @@ const withService = <A, E>(
         occurredAt: now,
         payload: {
           id: requestThreadId,
-          projectId,
+          projectId: requestProjectId,
           title: "Secret request thread",
           providerInstanceId: instanceId,
           modelSelection,
@@ -390,7 +425,7 @@ const withService = <A, E>(
           completedAt: null,
           updatedAt: now,
           type: "secret_request",
-          label: "GitHub token",
+          label: requestLabel,
           reason: "Used as GH_TOKEN.",
           url: "https://github.com/settings/tokens",
           ...(options.delivery === undefined ? {} : { delivery: options.delivery }),
@@ -808,4 +843,238 @@ it.effect("a pasted secret goes straight to an owner-only file, with no card", (
     yield* withService(() => Effect.void, { directory });
     assert.isFalse(yield* fs.exists(file));
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("persist mode keeps expired secret files and refs across restarts", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "secret-persist-test-" });
+    const file = yield* withService(
+      ({ service }) =>
+        Effect.gen(function* () {
+          yield* service.answer({
+            threadId,
+            turnItemId,
+            answer: { type: "save", secret: "persisted_secret" },
+          });
+          return singleFile(yield* service.saveToFile({ threadId, turnItemId }));
+        }),
+      { delivery: "file", directory, persistence: "persist" },
+    );
+
+    const { mtime } = yield* fs.stat(file);
+    yield* TestClock.setTime(Option.getOrThrow(mtime).getTime() + SECRET_FILE_TTL_MS + 10_000);
+    yield* withService(() => Effect.void, { directory, persistence: "persist" });
+    assert.isTrue(yield* fs.exists(file));
+    yield* withService(() => Effect.void, { directory, settingsFail: true });
+    assert.isTrue(yield* fs.exists(file));
+    yield* withService(() => Effect.void, {
+      directory,
+      persistence: "ephemeral",
+      persistenceOverride: "persist",
+    });
+    assert.isTrue(yield* fs.exists(file));
+    yield* withService(() => Effect.void, { directory, persistence: "ephemeral" });
+    assert.isFalse(yield* fs.exists(file));
+
+    const refDir = yield* fs.makeTempDirectoryScoped({ prefix: "secret-persist-ref-test-" });
+    const ref = yield* withService(
+      ({ service }) =>
+        Effect.gen(function* () {
+          yield* service.answer({
+            threadId,
+            turnItemId,
+            answer: { type: "save", secret: "ref_persisted" },
+          });
+          return Option.getOrThrow(yield* service.savedRef({ threadId, turnItemId }));
+        }),
+      { directory: refDir, persistence: "persist" },
+    );
+    yield* TestClock.adjust("2 days");
+    yield* withService(
+      ({ service }) =>
+        Effect.gen(function* () {
+          assert.equal(yield* service.consume({ ref, projectId }), "ref_persisted");
+        }),
+      { directory: refDir, persistence: "persist" },
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "reuse mode caches per project with normalized labels and supports listing and delete",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "secret-reuse-test-" });
+      const otherThreadId = ThreadId.make("thread-other");
+      const otherProjectId = ProjectId.make("project-other");
+
+      yield* withService(
+        ({ service }) =>
+          service.answer({
+            threadId,
+            turnItemId,
+            answer: { type: "save", secret: "sk-first" },
+          }),
+        { directory, label: "OPENAI_API_KEY", persistence: "reuse" },
+      );
+
+      const matched = yield* withService(
+        ({ service }) =>
+          Effect.gen(function* () {
+            const sameThread = Option.getOrThrow(
+              yield* service.lookupCached({
+                projectId,
+                threadId,
+                label: "OpenAI API key",
+              }),
+            );
+            assert.equal(sameThread.label, "OPENAI_API_KEY");
+            assert.equal(sameThread.scope, "thread");
+
+            const otherThread = Option.getOrThrow(
+              yield* service.lookupCached({
+                projectId,
+                threadId: otherThreadId,
+                label: "openai-api-key",
+              }),
+            );
+            assert.equal(otherThread.scope, "project");
+
+            const otherProject = yield* service.lookupCached({
+              projectId: otherProjectId,
+              threadId: otherThreadId,
+              label: "OPENAI_API_KEY",
+            });
+            assert.isTrue(Option.isNone(otherProject));
+            return otherThread;
+          }),
+        { directory, threadId: otherThreadId, label: "openai-api-key", persistence: "reuse" },
+      );
+
+      yield* withService(
+        ({ service, dispatched }) =>
+          Effect.gen(function* () {
+            yield* service.answer({
+              threadId: otherThreadId,
+              turnItemId,
+              answer: { type: "use_cached", savedSecretId: matched.id },
+            });
+            assert.include(firstSecretRecord(dispatched), {
+              secretStatus: "saved",
+              usedCachedSecret: true,
+            });
+            assert.notInclude(JSON.stringify(dispatched), "sk-first");
+            const ref = Option.getOrThrow(
+              yield* service.savedRef({ threadId: otherThreadId, turnItemId }),
+            );
+            assert.equal(yield* service.consume({ ref, projectId }), "sk-first");
+          }),
+        { directory, threadId: otherThreadId, label: "OpenAI token", persistence: "reuse" },
+      );
+
+      yield* withService(
+        ({ service }) =>
+          service.answer({
+            threadId: otherThreadId,
+            turnItemId,
+            answer: { type: "save", secret: "sk-second" },
+          }),
+        { directory, threadId: otherThreadId, label: "openai-api-key", persistence: "reuse" },
+      );
+
+      const listed = yield* withService(({ service }) => service.listSaved({ threadId }), {
+        directory,
+        persistence: "reuse",
+      });
+      assert.equal(listed.length, 1);
+      assert.equal(listed[0]?.label, "openai-api-key");
+      assert.notInclude(JSON.stringify(listed), "sk-second");
+
+      yield* withService(
+        ({ service }) =>
+          service.answer({
+            threadId,
+            turnItemId,
+            answer: { type: "save", values: { email: "a@b.dev", password: "pw" } },
+          }),
+        {
+          directory,
+          label: "Staging login",
+          delivery: "file",
+          fields: [
+            { name: "email", label: "Email" },
+            { name: "password", label: "Password" },
+            { name: "note", label: "Note", optional: true },
+          ],
+          persistence: "reuse",
+        },
+      );
+      const allListed = yield* withService(({ service }) => service.listSaved({ projectId }), {
+        directory,
+        persistence: "reuse",
+      });
+      assert.equal(allListed.length, 2);
+      const multiEntry = allListed.find((entry) => entry.label === "Staging login")!;
+      assert.deepEqual(multiEntry.fieldNames, ["email", "password"]);
+      const wrongShape = yield* withService(
+        ({ service }) =>
+          service
+            .answer({
+              threadId,
+              turnItemId,
+              answer: { type: "use_cached", savedSecretId: multiEntry.id },
+            })
+            .pipe(Effect.flip),
+        { directory, persistence: "reuse" },
+      );
+      assert.equal(wrongShape.reason, "cached_unavailable");
+      const wrongProject = yield* withService(
+        ({ service }) =>
+          service
+            .answer({
+              threadId,
+              turnItemId,
+              answer: { type: "use_cached", savedSecretId: matched.id },
+            })
+            .pipe(Effect.flip),
+        { directory, projectId: otherProjectId, persistence: "reuse" },
+      );
+      assert.equal(wrongProject.reason, "cached_unavailable");
+
+      const removedOne = yield* withService(
+        ({ service }) => service.deleteSaved({ id: matched.id }),
+        {
+          directory,
+          persistence: "reuse",
+        },
+      );
+      assert.equal(removedOne, 1);
+      const afterDelete = yield* withService(
+        ({ service }) =>
+          service
+            .answer({
+              threadId,
+              turnItemId,
+              answer: { type: "use_cached", savedSecretId: matched.id },
+            })
+            .pipe(Effect.flip),
+        { directory, persistence: "reuse" },
+      );
+      assert.equal(afterDelete.reason, "cached_unavailable");
+
+      const removedAll = yield* withService(
+        ({ service }) => service.deleteSaved({ all: true, projectId }),
+        { directory, persistence: "reuse" },
+      );
+      assert.equal(removedAll, 1);
+      assert.deepEqual(
+        yield* withService(({ service }) => service.listSaved(), {
+          directory,
+          persistence: "reuse",
+        }),
+        [],
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
 );

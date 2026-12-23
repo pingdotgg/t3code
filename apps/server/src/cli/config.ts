@@ -7,7 +7,7 @@ import {
 } from "@t3tools/shared/observability";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 import { parsePersistedServerObservabilitySettings } from "@t3tools/shared/serverSettings";
-import { DesktopBackendBootstrap } from "@t3tools/contracts";
+import { DesktopBackendBootstrap, SecretRequestPersistence } from "@t3tools/contracts";
 import * as Config from "effect/Config";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -121,6 +121,29 @@ const EnvServerConfig = Config.all({
     Config.map(Option.getOrUndefined),
   ),
 });
+
+const isSecretRequestPersistence = Schema.is(SecretRequestPersistence);
+
+const SecretRequestPersistenceConfig = Config.String("T3CODE_SECRET_REQUEST_PERSISTENCE").pipe(
+  Config.map((value) => value.trim().toLowerCase()),
+  Config.mapEffect((value) =>
+    value.length === 0 || isSecretRequestPersistence(value)
+      ? Effect.succeed(value)
+      : Effect.fail(
+          new Config.ConfigError(
+            new Schema.SchemaError(
+              new SchemaIssue.InvalidValue({
+                message:
+                  "T3CODE_SECRET_REQUEST_PERSISTENCE must be one of: ephemeral, persist, reuse.",
+              }),
+            ),
+          ),
+        ),
+  ),
+  Config.option,
+  Config.map(Option.filter((value) => value.length > 0)),
+  Config.map(Option.getOrUndefined),
+);
 
 const DevAuthTokenConfig = Config.Redacted("T3CODE_DEV_AUTH_TOKEN").pipe(
   Config.map((token) => Redacted.make(Redacted.value(token).trim())),
@@ -253,6 +276,9 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
   );
   const devAuthToken =
     mode === "web" && devUrl !== undefined ? yield* DevAuthTokenConfig : undefined;
+  const secretRequestPersistence = (yield* SecretRequestPersistenceConfig) as
+    | SecretRequestPersistence
+    | undefined;
   const explicitBaseDir = resolveOptionPrecedence(
     normalizedFlags.baseDir,
     Option.fromUndefinedOr(env.t3Home),
@@ -490,6 +516,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
       env.sharedSessionsDir && env.sharedSessionsDir.trim().length > 0
         ? env.sharedSessionsDir.trim()
         : undefined,
+    ...(secretRequestPersistence === undefined ? {} : { secretRequestPersistence }),
   };
 
   return config;

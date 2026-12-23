@@ -4,13 +4,17 @@
 // A secret the user pasted in chat goes straight to such a file, with no card.
 import {
   CommandId,
+  ProjectId,
   SecretRef,
   SecretRequestError,
+  ThreadId,
+  type OrchestrationV2SecretRequestCachedInfo,
   type OrchestrationV2TurnItem,
-  type ProjectId,
+  type SavedSecretRequestDeleteInput,
+  type SavedSecretRequestListInput,
+  type SavedSecretRequestSummary,
   type SecretReference,
   type SecretRequestAnswerInput,
-  type ThreadId,
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 
@@ -28,14 +32,19 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ServerSettings from "../serverSettings.ts";
 
 const SECRET_REF_PREFIX = "secret-ref:";
 const storeName = (ref: SecretRef) => `secret-request-${ref.slice(SECRET_REF_PREFIX.length)}`;
 const REF_PATTERN = /^secret-ref:[0-9a-f]{32}$/;
 const SECRET_REF_TTL_MS = 24 * 60 * 60 * 1000;
 const STORE_NAME_PATTERN = /^(secret-request-[0-9a-f]{32})\.bin$/;
+const CACHE_STORE_PREFIX = "secret-request-cache-";
+const CACHE_ID_PATTERN = /^[0-9a-f]{32}$/;
+const CACHE_STORE_NAME_PATTERN = /^(secret-request-cache-([0-9a-f]{32}))\.bin$/;
 const FILE_NAME_PATTERN = /^[0-9a-f]{32}(\.partial)?$/;
 
 const StoredSecret = Schema.fromJsonString(
@@ -43,6 +52,50 @@ const StoredSecret = Schema.fromJsonString(
 );
 const encodeStored = Schema.encodeEffect(StoredSecret);
 const decodeStored = Schema.decodeUnknownOption(StoredSecret);
+
+const CachedSecret = Schema.fromJsonString(
+  Schema.Struct({
+    id: Schema.String,
+    projectId: ProjectId,
+    threadId: ThreadId,
+    label: Schema.String,
+    fieldNames: Schema.optional(Schema.Array(Schema.String)),
+    values: Schema.Record(Schema.String, Schema.String),
+    savedAt: Schema.Number,
+  }),
+);
+type CachedSecretValue = typeof CachedSecret.Type;
+const encodeCached = Schema.encodeEffect(CachedSecret);
+const decodeCached = Schema.decodeUnknownOption(CachedSecret);
+
+const normalizeLabel = (label: string) =>
+  label.trim().toLowerCase().replace(/[_-]+/g, " ").replace(/\s+/g, " ");
+
+function cachedValuesForItem(
+  cached: CachedSecretValue,
+  projectId: ProjectId,
+  fields:
+    | ReadonlyArray<{ readonly name: string; readonly optional?: boolean | undefined }>
+    | undefined,
+): ReadonlyArray<readonly [FieldName, string]> | undefined {
+  if (cached.projectId !== projectId) return undefined;
+  if (fields === undefined) {
+    if (cached.fieldNames !== undefined) return undefined;
+    const value = Object.hasOwn(cached.values, "") ? cached.values[""] : undefined;
+    return value !== undefined && value.trim() !== "" ? [[undefined, value]] : undefined;
+  }
+  if (cached.fieldNames === undefined) return undefined;
+  const entries: Array<readonly [string, string]> = [];
+  for (const field of fields) {
+    const value = Object.hasOwn(cached.values, field.name) ? cached.values[field.name] : undefined;
+    if (value !== undefined && value.trim() !== "") {
+      entries.push([field.name, value]);
+    } else if (field.optional !== true) {
+      return undefined;
+    }
+  }
+  return entries.length > 0 ? entries : undefined;
+}
 
 type SecretRequestItem = Extract<OrchestrationV2TurnItem, { readonly type: "secret_request" }>;
 /** `undefined` names the value of a request without fields. */
@@ -56,7 +109,7 @@ const fieldNames = (item: SecretRequestItem): ReadonlyArray<FieldName> =>
  */
 function answerValues(
   item: SecretRequestItem,
-  answer: Exclude<SecretRequestAnswerInput["answer"], { readonly type: "decline" }>,
+  answer: Exclude<SecretRequestAnswerInput["answer"], { readonly type: "decline" | "use_cached" }>,
 ): ReadonlyArray<readonly [FieldName, string]> | undefined {
   if (item.fields === undefined)
     return "secret" in answer ? [[undefined, answer.secret]] : undefined;
@@ -75,6 +128,21 @@ export class SecretRequests extends Context.Service<
   SecretRequests,
   {
     readonly answer: (input: SecretRequestAnswerInput) => Effect.Effect<void, SecretRequestError>;
+    readonly lookupCached: (input: {
+      readonly projectId: ProjectId;
+      readonly threadId: ThreadId;
+      readonly label: string;
+      readonly fields?: ReadonlyArray<{
+        readonly name: string;
+        readonly optional?: boolean | undefined;
+      }>;
+    }) => Effect.Effect<Option.Option<OrchestrationV2SecretRequestCachedInfo>>;
+    readonly listSaved: (
+      input?: SavedSecretRequestListInput,
+    ) => Effect.Effect<ReadonlyArray<SavedSecretRequestSummary>, SecretRequestError>;
+    readonly deleteSaved: (
+      input: SavedSecretRequestDeleteInput,
+    ) => Effect.Effect<number, SecretRequestError>;
     readonly savedRef: (input: {
       readonly threadId: ThreadId;
       readonly turnItemId: string;
@@ -108,8 +176,18 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const resolver = yield* SecretResolver.SecretResolver;
+  const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
   // Beside the store's own files so the same owner-only directory and cleanup rules apply.
   const filesDir = store.directory === undefined ? undefined : path.join(store.directory, "files");
+
+  const readPersistence = Effect.fn("SecretRequests.readPersistence")(function* () {
+    const override = Option.flatMap(serverConfig, (config) =>
+      Option.fromUndefinedOr(config.secretRequestPersistence),
+    );
+    if (Option.isSome(override)) return override.value;
+    return (yield* serverSettings.getSettings).secretRequestPersistence;
+  });
 
   const mac = yield* Mac.Mac;
   // Keyed by the salt's hex text, as refs saved by earlier versions were.
@@ -133,6 +211,34 @@ const make = Effect.gen(function* () {
         Effect.orDie,
         Effect.map((tag) => SecretRef.make(`${SECRET_REF_PREFIX}${Hex.encode(tag).slice(0, 32)}`)),
       );
+  const cacheIdFor = (
+    projectId: ProjectId,
+    label: string,
+    fields?: ReadonlyArray<{ readonly name: string }>,
+  ) =>
+    mac
+      .sign(
+        refKey,
+        new TextEncoder().encode(
+          fields === undefined
+            ? `cache\u0000${projectId}\u0000single\u0000${normalizeLabel(label)}`
+            : `cache\u0000${projectId}\u0000fields\u0000${normalizeLabel(label)}\u0000${fields
+                .map((field) => field.name)
+                .toSorted()
+                .join("\u0001")}`,
+        ),
+      )
+      .pipe(
+        Effect.orDie,
+        Effect.map((tag) => Hex.encode(tag).slice(0, 32)),
+      );
+  const readCachedEntry = (id: string) =>
+    store.get(`${CACHE_STORE_PREFIX}${id}`).pipe(
+      Effect.orElseSucceed(Option.none),
+      Effect.map((stored) =>
+        Option.flatMap(stored, (bytes) => decodeCached(new TextDecoder().decode(bytes))),
+      ),
+    );
   const removeAnswered = (threadId: ThreadId, item: SecretRequestItem) =>
     Effect.forEach(fieldNames(item), (field) =>
       refFor(threadId, item.id, field).pipe(Effect.flatMap((ref) => removeLogged(storeName(ref)))),
@@ -182,15 +288,38 @@ const make = Effect.gen(function* () {
     }
     // Create before recording so racing answers cannot overwrite values or show saved before storage.
     // Existing values on pending cards finish earlier saves whose recording failed.
-    const values =
-      input.answer.type === "decline"
-        ? undefined
-        : input.answer.type === "reference" && item.fields === undefined
-          ? [[undefined, yield* readReference(input.answer.reference)] as const]
-          : (answerValues(item, input.answer) ??
-            (yield* new SecretRequestError({ reason: "fields_mismatch" })));
+    const usedCachedSecret = input.answer.type === "use_cached";
+    let values: ReadonlyArray<readonly [FieldName, string]> | undefined;
+    if (input.answer.type === "decline") {
+      values = undefined;
+    } else if (input.answer.type === "use_cached") {
+      const mode = yield* readPersistence().pipe(Effect.option);
+      if (Option.isNone(mode) || mode.value !== "reuse") {
+        return yield* new SecretRequestError({ reason: "cached_unavailable" });
+      }
+      const requestedId = input.answer.savedSecretId;
+      if (requestedId !== undefined && !CACHE_ID_PATTERN.test(requestedId)) {
+        return yield* new SecretRequestError({ reason: "cached_unavailable" });
+      }
+      const targetId =
+        requestedId ?? (yield* cacheIdFor(records.thread.projectId, item.label, item.fields));
+      const cached = yield* readCachedEntry(targetId);
+      const extracted = Option.isSome(cached)
+        ? cachedValuesForItem(cached.value, records.thread.projectId, item.fields)
+        : undefined;
+      if (extracted === undefined) {
+        return yield* new SecretRequestError({ reason: "cached_unavailable" });
+      }
+      values = extracted;
+    } else if (input.answer.type === "reference" && item.fields === undefined) {
+      values = [[undefined, yield* readReference(input.answer.reference)] as const];
+    } else {
+      values =
+        answerValues(item, input.answer) ??
+        (yield* new SecretRequestError({ reason: "fields_mismatch" }));
+    }
+    const savedAt = yield* Clock.currentTimeMillis;
     if (values !== undefined) {
-      const savedAt = yield* Clock.currentTimeMillis;
       // Cleared when interrupted too, or a retry would keep these values beside its own.
       yield* Effect.forEach(values, ([field, value]) =>
         Effect.gen(function* () {
@@ -228,6 +357,8 @@ const make = Effect.gen(function* () {
         ...(item.placeholder === undefined ? {} : { placeholder: item.placeholder }),
         ...(item.delivery === undefined ? {} : { delivery: item.delivery }),
         ...(item.fields === undefined ? {} : { fields: item.fields }),
+        ...(item.cachedSecret === undefined ? {} : { cachedSecret: item.cachedSecret }),
+        ...(usedCachedSecret ? { usedCachedSecret: true } : {}),
         secretStatus,
       })
       .pipe(
@@ -250,7 +381,128 @@ const make = Effect.gen(function* () {
       yield* removeAnswered(input.threadId, item);
       return yield* new SecretRequestError({ reason: "agent_stopped" });
     }
+    if (!usedCachedSecret) {
+      const mode = yield* readPersistence().pipe(Effect.option);
+      if (Option.isSome(mode) && mode.value === "reuse") {
+        const cacheId = yield* cacheIdFor(records.thread.projectId, item.label, item.fields);
+        const valueRecord = Object.fromEntries(
+          values.map(([field, value]) => [field ?? "", value] as const),
+        );
+        yield* encodeCached({
+          id: cacheId,
+          projectId: records.thread.projectId,
+          threadId: input.threadId,
+          label: item.label.trim(),
+          ...(item.fields === undefined
+            ? {}
+            : {
+                fieldNames: values
+                  .map(([field]) => field)
+                  .filter((name): name is string => name !== undefined),
+              }),
+          values: valueRecord,
+          savedAt,
+        }).pipe(
+          Effect.flatMap((encoded) =>
+            store.set(`${CACHE_STORE_PREFIX}${cacheId}`, new TextEncoder().encode(encoded)),
+          ),
+          Effect.catch((error) =>
+            Effect.logWarning("Could not cache a saved secret request", {
+              errorTag: error._tag,
+            }),
+          ),
+        );
+      }
+    }
   }, answerLock.withPermits(1));
+
+  const lookupCached: SecretRequests["Service"]["lookupCached"] = Effect.fn(
+    "SecretRequests.lookupCached",
+  )(function* (input) {
+    const mode = yield* readPersistence().pipe(Effect.option);
+    if (Option.isNone(mode) || mode.value !== "reuse") return Option.none();
+    const id = yield* cacheIdFor(input.projectId, input.label, input.fields);
+    const cached = yield* readCachedEntry(id);
+    if (Option.isNone(cached)) return Option.none();
+    if (cachedValuesForItem(cached.value, input.projectId, input.fields) === undefined) {
+      return Option.none();
+    }
+    return Option.some({
+      id: cached.value.id,
+      label: cached.value.label,
+      scope: cached.value.threadId === input.threadId ? ("thread" as const) : ("project" as const),
+      savedAt: cached.value.savedAt,
+    });
+  });
+
+  const listSaved: SecretRequests["Service"]["listSaved"] = Effect.fn("SecretRequests.listSaved")(
+    function* (input) {
+      let projectId = input?.projectId;
+      if (projectId === undefined && input?.threadId !== undefined) {
+        const records = yield* threadManagement
+          .getThreadRecords(input.threadId, [], { messageRoles: [], turnItemTypes: [] })
+          .pipe(
+            Effect.mapError((cause) => new SecretRequestError({ reason: "load_failed", cause })),
+          );
+        projectId = records.thread.projectId;
+      }
+      if (store.directory === undefined) return [];
+      const files = yield* fileSystem
+        .readDirectory(store.directory)
+        .pipe(Effect.mapError((cause) => new SecretRequestError({ reason: "read_failed", cause })));
+      const summaries: Array<SavedSecretRequestSummary> = [];
+      for (const file of files) {
+        const match = CACHE_STORE_NAME_PATTERN.exec(file);
+        const id = match?.[2];
+        if (id === undefined) continue;
+        const cached = yield* readCachedEntry(id);
+        if (Option.isNone(cached)) continue;
+        if (projectId !== undefined && cached.value.projectId !== projectId) continue;
+        summaries.push({
+          id: cached.value.id,
+          projectId: cached.value.projectId,
+          threadId: cached.value.threadId,
+          label: cached.value.label,
+          ...(cached.value.fieldNames === undefined ? {} : { fieldNames: cached.value.fieldNames }),
+          savedAt: cached.value.savedAt,
+        });
+      }
+      return summaries.toSorted((a, b) => b.savedAt - a.savedAt);
+    },
+  );
+
+  const deleteSaved: SecretRequests["Service"]["deleteSaved"] = Effect.fn(
+    "SecretRequests.deleteSaved",
+  )(function* (input) {
+    if ("id" in input) {
+      if (!CACHE_ID_PATTERN.test(input.id)) return 0;
+      const existing = yield* store
+        .get(`${CACHE_STORE_PREFIX}${input.id}`)
+        .pipe(
+          Effect.mapError((cause) => new SecretRequestError({ reason: "store_failed", cause })),
+        );
+      if (Option.isNone(existing)) return 0;
+      yield* store
+        .remove(`${CACHE_STORE_PREFIX}${input.id}`)
+        .pipe(
+          Effect.mapError((cause) => new SecretRequestError({ reason: "store_failed", cause })),
+        );
+      return 1;
+    }
+    const entries = yield* listSaved(
+      input.projectId === undefined ? {} : { projectId: input.projectId },
+    );
+    let removed = 0;
+    for (const entry of entries) {
+      yield* store
+        .remove(`${CACHE_STORE_PREFIX}${entry.id}`)
+        .pipe(
+          Effect.mapError((cause) => new SecretRequestError({ reason: "store_failed", cause })),
+        );
+      removed += 1;
+    }
+    return removed;
+  });
 
   const savedRef: SecretRequests["Service"]["savedRef"] = Effect.fn("SecretRequests.savedRef")(
     function* (input) {
@@ -298,7 +550,12 @@ const make = Effect.gen(function* () {
     if (Option.isNone(decoded) || decoded.value.projectId !== input.projectId) {
       return yield* new SecretRequestError({ reason: "ref_unavailable" });
     }
-    if ((yield* Clock.currentTimeMillis) - decoded.value.savedAt > SECRET_REF_TTL_MS) {
+    const mode = yield* readPersistence().pipe(Effect.option);
+    if (
+      Option.isSome(mode) &&
+      mode.value === "ephemeral" &&
+      (yield* Clock.currentTimeMillis) - decoded.value.savedAt > SECRET_REF_TTL_MS
+    ) {
       yield* removeLogged(storeName(input.ref));
       return yield* new SecretRequestError({ reason: "ref_expired" });
     }
@@ -447,7 +704,13 @@ const make = Effect.gen(function* () {
     Effect.catchCause((cause) => Effect.logWarning("Could not sweep expired secret files", cause)),
     Effect.withSpan("SecretRequests.sweepExpiredFiles"),
   );
-  const sweep = Effect.andThen(sweepExpired, sweepExpiredFiles);
+  const sweep = Effect.gen(function* () {
+    const mode = yield* readPersistence().pipe(Effect.option);
+    // Fail safe: if settings cannot be read, do not delete persisted secret files.
+    if (Option.isNone(mode) || mode.value !== "ephemeral") return;
+    yield* sweepExpired;
+    yield* sweepExpiredFiles;
+  });
   yield* sweep;
   yield* sweep.pipe(
     Effect.delay("1 hour"),
@@ -455,7 +718,16 @@ const make = Effect.gen(function* () {
     Effect.forkScoped,
   );
 
-  return SecretRequests.of({ answer, savedRef, consume, saveToFile, savePasted });
+  return SecretRequests.of({
+    answer,
+    lookupCached,
+    listSaved,
+    deleteSaved,
+    savedRef,
+    consume,
+    saveToFile,
+    savePasted,
+  });
 });
 
 export const layer = Layer.effect(SecretRequests, make);

@@ -2424,6 +2424,12 @@ const make = Effect.gen(function* () {
       const turnItemId = TurnItemId.make(
         `turn-item:secret-request:${stablePart(threadId)}:${stablePart(key)}`,
       );
+      const cachedSecret = yield* secretRequests.lookupCached({
+        projectId: parent.thread.projectId,
+        threadId,
+        label: input.label,
+        ...(input.fields === undefined ? {} : { fields: input.fields }),
+      });
       const record = (secretStatus: "pending" | "cancelled") =>
         threadManagement
           .dispatch({
@@ -2443,6 +2449,7 @@ const make = Effect.gen(function* () {
             ...(input.placeholder === undefined ? {} : { placeholder: input.placeholder }),
             ...(delivery === "file" ? { delivery: "file" as const } : {}),
             ...(input.fields === undefined ? {} : { fields: input.fields }),
+            ...(Option.isSome(cachedSecret) ? { cachedSecret: cachedSecret.value } : {}),
             secretStatus,
           })
           .pipe(

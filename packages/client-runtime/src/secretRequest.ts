@@ -3,8 +3,10 @@ import {
   SecretReference,
   secretRequestPageUrl,
   type OrchestrationV2TurnItem,
+  type SavedSecretRequestSummary,
   type SecretProviderId,
   type SecretRequestAnswerInput,
+  type SecretRequestPersistence,
   type ServerConfig,
   type ServerSettings,
 } from "@t3tools/contracts";
@@ -19,20 +21,93 @@ export type SecretRequestItem = Extract<
   { readonly type: "secret_request" }
 >;
 
+export const SECRET_REQUEST_PERSISTENCE_CHOICES: ReadonlyArray<{
+  readonly value: SecretRequestPersistence;
+  readonly title: string | Msg;
+  readonly description: string | Msg;
+}> = [
+  {
+    value: "ephemeral",
+    title: msg("Default (24 hours)"),
+    description: msg("Secret files expire after 24 hours and are cleaned up on startup."),
+  },
+  {
+    value: "persist",
+    title: msg("Keep files across restarts"),
+    description: msg(
+      "Secret files stay on disk across S3 shutdowns and restarts without expiring. New requests still ask for a value.",
+    ),
+  },
+  {
+    value: "reuse",
+    title: msg("Keep files & offer saved secrets"),
+    description: msg(
+      "Secret files never expire, and saved values are offered for one-click reuse on matching requests in the same project.",
+    ),
+  },
+];
+
 export const secretRequestPrivacyLabel = (
   item: Pick<SecretRequestItem, "delivery">,
   resolve: M = mSource,
-) =>
-  item.delivery === "file"
+  persistence: SecretRequestPersistence = "ephemeral",
+) => {
+  if (persistence === "reuse") {
+    return item.delivery === "file"
+      ? resolve(msg("Agent access · saved"))
+      : resolve(msg("Hidden · saved"));
+  }
+  if (persistence === "persist") {
+    return item.delivery === "file"
+      ? resolve(msg("Agent access · kept"))
+      : resolve(msg("Hidden from agent"));
+  }
+  return item.delivery === "file"
     ? resolve(msg("Agent access for 24h"))
     : resolve(msg("Hidden from agent"));
+};
 
 /** A `file` request lets the agent's commands read the value, so its card must not promise more. */
 export const secretRequestPrivacyNote = (
   item: Pick<SecretRequestItem, "delivery" | "fields">,
   resolve: M = mSource,
-) =>
-  item.delivery !== "file"
+  persistence: SecretRequestPersistence = "ephemeral",
+) => {
+  if (persistence === "reuse") {
+    return item.delivery !== "file"
+      ? resolve(
+          msg(
+            "Stored securely, never shown to the agent, and saved for future requests in this project",
+          ),
+        )
+      : item.fields === undefined
+        ? resolve(
+            msg(
+              "Kept out of chat, in a private file this agent's commands can read across restarts, and saved for future requests in this project",
+            ),
+          )
+        : resolve(
+            msg(
+              "Kept out of chat, in private files this agent's commands can read across restarts, and saved for future requests in this project",
+            ),
+          );
+  }
+  if (persistence === "persist") {
+    return item.delivery !== "file"
+      ? resolve(msg("Stored securely, never shown to the agent"))
+      : item.fields === undefined
+        ? resolve(
+            msg(
+              "Kept out of chat, in a private file this agent's commands can read across restarts",
+            ),
+          )
+        : resolve(
+            msg(
+              "Kept out of chat, in private files this agent's commands can read across restarts",
+            ),
+          );
+  }
+  return item.delivery !== "file"
     ? resolve(msg("Stored securely, never shown to the agent"))
     : item.fields === undefined
       ? resolve(
@@ -41,6 +116,7 @@ export const secretRequestPrivacyNote = (
       : resolve(
           msg("Kept out of chat, in private files this agent's commands can read for 24 hours"),
         );
+};
 const SECRET_REQUEST_DEFAULT_PLACEHOLDER = msg("Paste the secret");
 
 export interface SecretRequestInput {
@@ -190,7 +266,7 @@ const PENDING_DISPLAY: SecretRequestDisplay = { kind: "pending" };
  * thread (a fork) can only be answered where it was asked.
  */
 export function secretRequestDisplay(
-  item: Pick<SecretRequestItem, "secretStatus">,
+  item: Pick<SecretRequestItem, "secretStatus" | "usedCachedSecret">,
   visibility: "local" | "inherited" | "synthetic",
   resolve: M = mSource,
 ): SecretRequestDisplay {
@@ -206,13 +282,43 @@ export function secretRequestDisplay(
       return {
         kind: "answered",
         outcome: "saved",
-        label: resolve(msg("Saved securely and kept private")),
+        label:
+          item.usedCachedSecret === true
+            ? resolve(msg("Reused saved secret"))
+            : resolve(msg("Saved securely and kept private")),
       };
     case "declined":
       return { kind: "answered", outcome: "declined", label: resolve(msg("Declined")) };
     case "cancelled":
       return { kind: "answered", outcome: "ended", label: resolve(msg("Request ended")) };
   }
+}
+
+export function secretRequestCachedNotice(
+  cachedSecret: NonNullable<SecretRequestItem["cachedSecret"]>,
+  resolve: M = mSource,
+): string {
+  return cachedSecret.scope === "thread"
+    ? resolve(
+        msg`Saved "${{ label: cachedSecret.label }}" from earlier in this thread is available.`,
+      )
+    : resolve(msg`Saved "${{ label: cachedSecret.label }}" from this project is available.`);
+}
+
+export function compatibleSavedSecrets(
+  item: Pick<SecretRequestItem, "fields">,
+  saved: ReadonlyArray<SavedSecretRequestSummary>,
+): ReadonlyArray<SavedSecretRequestSummary> {
+  if (item.fields === undefined) {
+    return saved.filter((entry) => entry.fieldNames === undefined);
+  }
+  const required = item.fields.filter((field) => field.optional !== true);
+  return saved.filter(
+    (entry) =>
+      entry.fieldNames !== undefined &&
+      required.every((field) => entry.fieldNames!.includes(field.name)) &&
+      item.fields!.some((field) => entry.fieldNames!.includes(field.name)),
+  );
 }
 
 /** A configured secret provider a pending card can read its answer from. */
@@ -308,6 +414,7 @@ export type SecretRequestReply =
   | { readonly type: "save"; readonly values: Readonly<Record<string, string>> }
   /** Single-value cards only: the server reads it through `source`. */
   | { readonly type: "reference"; readonly source: SecretRequestSource; readonly reference: string }
+  | { readonly type: "use_cached"; readonly savedSecretId?: string }
   | { readonly type: "decline" };
 
 /** Null until every required input (and at least one) has a value, or while a reference is not `source`'s syntax. */
@@ -317,6 +424,15 @@ export function secretRequestAnswerInput(
 ): SecretRequestAnswerInput | null {
   const base = { threadId: item.threadId, turnItemId: item.id };
   if (answer.type === "decline") return { ...base, answer: { type: "decline" } };
+  if (answer.type === "use_cached") {
+    return {
+      ...base,
+      answer: {
+        type: "use_cached",
+        ...(answer.savedSecretId === undefined ? {} : { savedSecretId: answer.savedSecretId }),
+      },
+    };
+  }
   if (answer.type === "reference") {
     const reference =
       item.fields === undefined
@@ -336,6 +452,17 @@ export function secretRequestAnswerInput(
   }
 
   return { ...base, answer: { type: "save", values: Object.fromEntries(entries) } };
+}
+
+export function isSecretRequestCachedUnavailable(failure: unknown): boolean {
+  return (
+    typeof failure === "object" &&
+    failure !== null &&
+    "_tag" in failure &&
+    failure._tag === "SecretRequestError" &&
+    "reason" in failure &&
+    failure.reason === "cached_unavailable"
+  );
 }
 
 const USER_FACING_FAILURE_TAGS = new Set(["SecretRequestError", "EnvironmentAuthorizationError"]);

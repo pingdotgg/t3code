@@ -1,6 +1,8 @@
-import { pipe } from "effect/Function";
 import {
+  compatibleSavedSecrets,
+  isSecretRequestCachedUnavailable,
   secretRequestAnswerInput,
+  secretRequestCachedNotice,
   secretRequestDisplay,
   secretRequestFailureMessage,
   secretRequestInputs,
@@ -17,15 +19,20 @@ import {
 } from "@t3tools/client-runtime/secret-request";
 import {
   isAtomCommandInterrupted,
+  selectEnvironmentQueryData,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthProvidersManageScope,
+  effectiveSecretRequestPersistence,
   type EnvironmentId,
   type OrchestrationV2ProjectedTurnItem,
+  type SavedSecretRequestListResult,
+  type SavedSecretRequestSummary,
   type SecretProviderId,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import { T, useGT, useMessages } from "gt-react";
 import {
@@ -46,6 +53,7 @@ import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SecretSourceSelect } from "../settings/SecretSourceInput";
@@ -83,6 +91,10 @@ export function SecretRequestCard(props: {
 }
 
 const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
+const NO_SAVED_SECRETS: ReadonlyArray<SavedSecretRequestSummary> = [];
+const NO_SAVED_SECRETS_ATOM = Atom.make<
+  AsyncResult.AsyncResult<SavedSecretRequestListResult, unknown>
+>(AsyncResult.initial(true)).pipe(Atom.withLabel("secret-request-card:no-saved-secrets"));
 
 /** A label written as an environment variable name, the only kind worth repeating as a prefix. */
 const VARIABLE_NAME = /^[A-Z_][A-Z0-9_]{0,47}$/;
@@ -137,17 +149,40 @@ function PendingSecretRequestForm(props: {
     reportDefect: false,
   });
   const multiple = item.fields !== undefined;
+  const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
+  const persistence = effectiveSecretRequestPersistence({
+    settings: config?.settings,
+    override: config?.secretRequestPersistenceOverride,
+  });
+  const canReuse = persistence === "reuse" && config?.secretRequestCachedReuse === true;
+  const savedResult = useAtomValue(
+    canReuse
+      ? serverEnvironment.savedSecretRequests({
+          environmentId: props.environmentId,
+          input: { threadId: item.threadId },
+        })
+      : NO_SAVED_SECRETS_ATOM,
+  );
   // A reference answers one value, so a card with fields is always typed.
   const configuredSources = useSecretRequestSources(props.environmentId);
   const sources = multiple ? NO_SOURCES : configuredSources;
   const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
-  const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
   const [values, setValues] = useState<Readonly<Record<string, string>>>({});
   const [reference, setReference] = useState("");
+  const [enteringNew, setEnteringNew] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Enter and click can both submit before a render.
   const inFlight = useRef(false);
+  const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
+  const savedSecrets = selectEnvironmentQueryData(savedResult)?.secrets ?? NO_SAVED_SECRETS;
+  const compatibleSaved = canReuse ? compatibleSavedSecrets(item, savedSecrets) : NO_SAVED_SECRETS;
+  const hasCached = item.cachedSecret !== undefined && canReuse;
+  const showCachedChoice = hasCached && !enteringNew;
+  const otherSaved =
+    item.cachedSecret === undefined
+      ? compatibleSaved
+      : compatibleSaved.filter((entry) => entry.id !== item.cachedSecret!.id);
   const inputs = secretRequestInputs(item, messages);
   const inputId = (index: number) => `${formId}-${index}`;
   const describedBy = error !== null ? `${privacyId} ${errorId}` : privacyId;
@@ -176,16 +211,17 @@ function PendingSecretRequestForm(props: {
     }
     setValues(typed);
     if (!isAtomCommandInterrupted(result)) {
-      pipe(
-        squashAtomCommandFailure(result),
-        (failure) => secretRequestFailureMessage(failure, messages),
-        setError,
-      );
+      const failure = squashAtomCommandFailure(result);
+      if (isSecretRequestCachedUnavailable(failure)) {
+        setEnteringNew(true);
+      }
+      setError(secretRequestFailureMessage(failure, messages));
     }
   };
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (showCachedChoice) return;
     if (source === null) {
       void send({ type: "save", values });
     } else if (secretRequestReference(source, reference) === undefined) {
@@ -196,7 +232,8 @@ function PendingSecretRequestForm(props: {
   };
 
   const reason = secretRequestReasonParts(item);
-  const privacyNote = secretRequestPrivacyNote(item, messages);
+  const privacyLabel = secretRequestPrivacyLabel(item, messages, persistence);
+  const privacyNote = secretRequestPrivacyNote(item, messages, persistence);
   const prefix = !multiple && VARIABLE_NAME.test(item.label) ? item.label : null;
   const field = (input: SecretRequestInput, index: number) => (
     <SecretRequestField
@@ -256,7 +293,7 @@ function PendingSecretRequestForm(props: {
           >
             <span className="flex min-h-6 cursor-pointer items-center gap-1.5 px-1 text-xs text-muted-foreground hover:text-foreground">
               <ShieldCheckIcon className="size-3.5 shrink-0" aria-hidden />
-              <span className="truncate">{secretRequestPrivacyLabel(item, messages)}</span>
+              <span className="truncate">{privacyLabel}</span>
             </span>
           </PopoverTrigger>
           <PopoverPopup
@@ -282,63 +319,156 @@ function PendingSecretRequestForm(props: {
             {reason.after}
           </p>
         ) : null}
-        {multiple ? <div className="flex min-w-0 flex-col gap-2">{inputs.map(field)}</div> : null}
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          {sources.length > 0 ? (
-            <SecretSourceSelect
-              value={source?.id ?? null}
-              sources={sources}
-              label={item.label}
-              disabled={submitting}
-              onValueChange={(next) => {
-                setSourceId(next);
-                setError(null);
-              }}
-            />
-          ) : null}
-          {multiple ? null : (
-            <div className={prefix ? "min-w-0 grow basis-72" : "min-w-40 flex-1"}>
-              {source === null ? (
-                inputs.map(field)
-              ) : (
-                <InputGroup>
-                  {prefix !== null ? <SecretVariablePrefix prefix={prefix} /> : null}
-                  <InputGroupInput
-                    id={inputId(0)}
-                    font="mono"
-                    autoComplete="off"
-                    autoCorrect="off"
-                    autoCapitalize="off"
-                    spellCheck={false}
-                    placeholder={source.referencePlaceholder}
-                    value={reference}
+        {showCachedChoice ? (
+          <>
+            <p className="px-1 text-xs text-muted-foreground">
+              {secretRequestCachedNotice(item.cachedSecret!, messages)}
+            </p>
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <Button
+                type="button"
+                disabled={submitting}
+                onClick={() =>
+                  void send({ type: "use_cached", savedSecretId: item.cachedSecret!.id })
+                }
+              >
+                <T>Use saved secret</T>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={submitting}
+                onClick={() => {
+                  setEnteringNew(true);
+                  setError(null);
+                }}
+              >
+                {multiple ? <T>Enter new values</T> : <T>Enter new value</T>}
+              </Button>
+              {otherSaved.length > 0 ? (
+                <Menu>
+                  <MenuTrigger
+                    render={<Button type="button" variant="ghost-muted" disabled={submitting} />}
+                  >
+                    <T>Other saved…</T>
+                  </MenuTrigger>
+                  <MenuPopup align="start">
+                    {otherSaved.map((entry) => (
+                      <MenuItem
+                        key={entry.id}
+                        onClick={() => void send({ type: "use_cached", savedSecretId: entry.id })}
+                      >
+                        {entry.label}
+                      </MenuItem>
+                    ))}
+                  </MenuPopup>
+                </Menu>
+              ) : null}
+              <Button
+                type="button"
+                variant="ghost-muted"
+                disabled={submitting}
+                onClick={() => void send({ type: "decline" })}
+              >
+                <T>Decline</T>
+              </Button>
+            </div>
+          </>
+        ) : (
+          <>
+            {multiple ? (
+              <div className="flex min-w-0 flex-col gap-2">{inputs.map(field)}</div>
+            ) : null}
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              {sources.length > 0 ? (
+                <SecretSourceSelect
+                  value={source?.id ?? null}
+                  sources={sources}
+                  label={item.label}
+                  disabled={submitting}
+                  onValueChange={(next) => {
+                    setSourceId(next);
+                    setError(null);
+                  }}
+                />
+              ) : null}
+              {multiple ? null : (
+                <div className={prefix ? "min-w-0 grow basis-72" : "min-w-40 flex-1"}>
+                  {source === null ? (
+                    inputs.map(field)
+                  ) : (
+                    <InputGroup>
+                      {prefix !== null ? <SecretVariablePrefix prefix={prefix} /> : null}
+                      <InputGroupInput
+                        id={inputId(0)}
+                        font="mono"
+                        autoComplete="off"
+                        autoCorrect="off"
+                        autoCapitalize="off"
+                        spellCheck={false}
+                        placeholder={source.referencePlaceholder}
+                        value={reference}
+                        disabled={submitting}
+                        aria-invalid={error !== null || undefined}
+                        aria-describedby={describedBy}
+                        onChange={(event) => {
+                          setReference(event.currentTarget.value);
+                          setError(null);
+                        }}
+                      />
+                    </InputGroup>
+                  )}
+                </div>
+              )}
+              {/* One group, so a narrow pane wraps both buttons together. */}
+              <div className="ms-auto flex max-w-full flex-wrap items-center justify-end gap-1">
+                {!hasCached && compatibleSaved.length > 0 ? (
+                  <Menu>
+                    <MenuTrigger
+                      render={<Button type="button" variant="outline" disabled={submitting} />}
+                    >
+                      <T>Use saved…</T>
+                    </MenuTrigger>
+                    <MenuPopup align="end">
+                      {compatibleSaved.map((entry) => (
+                        <MenuItem
+                          key={entry.id}
+                          onClick={() => void send({ type: "use_cached", savedSecretId: entry.id })}
+                        >
+                          {entry.label}
+                        </MenuItem>
+                      ))}
+                    </MenuPopup>
+                  </Menu>
+                ) : null}
+                <Button type="submit" disabled={submitting || !canSave}>
+                  <T>Save securely</T>
+                </Button>
+                {hasCached ? (
+                  <Button
+                    type="button"
+                    variant="ghost-muted"
                     disabled={submitting}
-                    aria-invalid={error !== null || undefined}
-                    aria-describedby={describedBy}
-                    onChange={(event) => {
-                      setReference(event.currentTarget.value);
+                    onClick={() => {
+                      setEnteringNew(false);
                       setError(null);
                     }}
-                  />
-                </InputGroup>
-              )}
+                  >
+                    <T>Use saved instead</T>
+                  </Button>
+                ) : null}
+                <Button
+                  type="button"
+                  variant="ghost-muted"
+                  disabled={submitting}
+                  onClick={() => void send({ type: "decline" })}
+                >
+                  <T>Decline</T>
+                </Button>
+              </div>
             </div>
-          )}
-          {/* One group, so a narrow pane wraps both buttons together. */}
-          <div className="ms-auto flex max-w-full flex-wrap items-center justify-end gap-1">
-            <Button type="submit" disabled={submitting || !canSave}>
-              <T>Save securely</T>
-            </Button>
-            <Button
-              type="button"
-              variant="ghost-muted"
-              disabled={submitting}
-              onClick={() => void send({ type: "decline" })}
-            >
-              <T>Decline</T>
-            </Button>
-          </div>
-        </div>
+          </>
+        )}
         {error !== null ? (
           <p id={errorId} role="alert" className="px-1 text-xs text-destructive">
             {error}

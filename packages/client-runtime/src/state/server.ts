@@ -2137,6 +2137,14 @@ export function createServerEnvironmentAtoms<R, E>(
           JSON.stringify([environmentId, input.threadId, input.turnItemId]),
       },
     }),
+    savedSecretRequests: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:secrets:list-saved",
+      tag: WS_METHODS.secretsListSaved,
+    }),
+    deleteSavedSecretRequest: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:secrets:delete-saved",
+      tag: WS_METHODS.secretsDeleteSaved,
+    }),
     answerFeedbackRequest: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:agent-feedback:answer-request",
       tag: WS_METHODS.agentFeedbackAnswerRequest,

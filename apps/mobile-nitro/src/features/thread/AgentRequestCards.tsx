@@ -10,7 +10,10 @@ import {
   feedbackTraceSummary,
 } from "@t3tools/client-runtime/feedback-request";
 import {
+  compatibleSavedSecrets,
+  isSecretRequestCachedUnavailable,
   secretRequestAnswerInput,
+  secretRequestCachedNotice,
   secretRequestDisplay,
   secretRequestFailureMessage,
   secretRequestInputs,
@@ -26,6 +29,7 @@ import {
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
+  selectEnvironmentQueryData,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -38,10 +42,14 @@ import {
 import {
   type AgentFeedbackPreview,
   AuthProvidersManageScope,
+  effectiveSecretRequestPersistence,
   type EnvironmentId,
   type OrchestrationV2ProjectedTurnItem,
+  type SavedSecretRequestListResult,
+  type SavedSecretRequestSummary,
   type SecretProviderId,
 } from "@t3tools/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -134,6 +142,10 @@ function Chip(props: {
 }
 
 const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
+const NO_SAVED_SECRETS: ReadonlyArray<SavedSecretRequestSummary> = [];
+const NO_SAVED_SECRETS_ATOM = Atom.make<
+  AsyncResult.AsyncResult<SavedSecretRequestListResult, unknown>
+>(AsyncResult.initial(true)).pipe(Atom.withLabel("nitro-secret-request-card:no-saved-secrets"));
 const answerOptions = { reportFailure: false, reportDefect: false } as const;
 
 function SecretRequestCard(props: {
@@ -176,6 +188,19 @@ function PendingSecretRequest(props: {
   const inputs = secretRequestInputs(item, m);
   const multiple = item.fields !== undefined;
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
+  const persistence = effectiveSecretRequestPersistence({
+    settings: config?.settings,
+    override: config?.secretRequestPersistenceOverride,
+  });
+  const canReuse = persistence === "reuse" && config?.secretRequestCachedReuse === true;
+  const savedResult = useAtomValue(
+    canReuse
+      ? serverEnvironment.savedSecretRequests({
+          environmentId: props.environmentId,
+          input: { threadId: item.threadId },
+        })
+      : NO_SAVED_SECRETS_ATOM,
+  );
   // The server accepts a reference answer only with this scope; without it the card is typed.
   const canUseReferences = useEnvironmentScope(props.environmentId, AuthProvidersManageScope);
   // A reference answers one value, so a card with fields is always typed.
@@ -186,12 +211,21 @@ function PendingSecretRequest(props: {
   const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
   const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
   const [reference, setReference] = useState("");
+  const [enteringNew, setEnteringNew] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A tap can land while the alert or an answer is still open; this guard is synchronous.
   const inFlight = useRef(false);
-  const privacyLabel = secretRequestPrivacyLabel(item, m);
-  const privacyNote = secretRequestPrivacyNote(item, m);
+  const savedSecrets = selectEnvironmentQueryData(savedResult)?.secrets ?? NO_SAVED_SECRETS;
+  const compatibleSaved = canReuse ? compatibleSavedSecrets(item, savedSecrets) : NO_SAVED_SECRETS;
+  const hasCached = item.cachedSecret !== undefined && canReuse;
+  const showCachedChoice = hasCached && !enteringNew;
+  const otherSaved =
+    item.cachedSecret === undefined
+      ? compatibleSaved
+      : compatibleSaved.filter((entry) => entry.id !== item.cachedSecret!.id);
+  const privacyLabel = secretRequestPrivacyLabel(item, m, persistence);
+  const privacyNote = secretRequestPrivacyNote(item, m, persistence);
   const link = secretRequestLink(item);
 
   const send = async (reply: SecretRequestReply) => {
@@ -210,7 +244,11 @@ function PendingSecretRequest(props: {
     if (result._tag === "Success") {
       setReference("");
     } else if (!isAtomCommandInterrupted(result)) {
-      setError(secretRequestFailureMessage(squashAtomCommandFailure(result), mNow));
+      const failure = squashAtomCommandFailure(result);
+      if (isSecretRequestCachedUnavailable(failure)) {
+        setEnteringNew(true);
+      }
+      setError(secretRequestFailureMessage(failure, mNow));
     }
   };
   const guarded = async (run: () => Promise<void>) => {
@@ -274,60 +312,132 @@ function PendingSecretRequest(props: {
           ) : null}
         </View>
       ) : null}
-      {sources.length > 0 ? (
-        <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-          <Chip
-            label={m(msg({ context: "noun, enter the secret value directly" })`Value`)}
-            selected={source === null}
+      {showCachedChoice ? (
+        <>
+          <Text fontSize={13} color={theme.muted} numberOfLines={0}>
+            {secretRequestCachedNotice(item.cachedSecret!, m)}
+          </Text>
+          {otherSaved.length > 0 ? (
+            <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              {otherSaved.map((entry) => (
+                <Chip
+                  key={entry.id}
+                  label={entry.label}
+                  selected={false}
+                  disabled={submitting}
+                  onPress={() =>
+                    void guarded(() => send({ type: "use_cached", savedSecretId: entry.id }))
+                  }
+                />
+              ))}
+            </View>
+          ) : null}
+          <RequestError message={error} />
+          <Button
+            label={m(msg("Use saved secret"))}
+            tone="primary"
+            fullWidth
+            disabled={submitting}
+            onPress={() =>
+              void guarded(() => send({ type: "use_cached", savedSecretId: item.cachedSecret!.id }))
+            }
+          />
+          <Button
+            label={multiple ? m(msg("Enter new values")) : m(msg("Enter new value"))}
+            tone="secondary"
+            fullWidth
             disabled={submitting}
             onPress={() => {
-              setSourceId(null);
+              setEnteringNew(true);
               setError(null);
             }}
           />
-          {sources.map((candidate) => (
-            <Chip
-              key={candidate.id}
-              label={candidate.label}
-              selected={candidate.id === source?.id}
-              disabled={submitting}
-              onPress={() => {
-                setSourceId(candidate.id);
+        </>
+      ) : (
+        <>
+          {!hasCached && compatibleSaved.length > 0 ? (
+            <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              {compatibleSaved.map((entry) => (
+                <Chip
+                  key={entry.id}
+                  label={entry.label}
+                  selected={false}
+                  disabled={submitting}
+                  onPress={() =>
+                    void guarded(() => send({ type: "use_cached", savedSecretId: entry.id }))
+                  }
+                />
+              ))}
+            </View>
+          ) : null}
+          {sources.length > 0 ? (
+            <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              <Chip
+                label={m(msg({ context: "noun, enter the secret value directly" })`Value`)}
+                selected={source === null}
+                disabled={submitting}
+                onPress={() => {
+                  setSourceId(null);
+                  setError(null);
+                }}
+              />
+              {sources.map((candidate) => (
+                <Chip
+                  key={candidate.id}
+                  label={candidate.label}
+                  selected={candidate.id === source?.id}
+                  disabled={submitting}
+                  onPress={() => {
+                    setSourceId(candidate.id);
+                    setError(null);
+                  }}
+                />
+              ))}
+            </View>
+          ) : null}
+          {source === null ? null : (
+            <RequestField
+              key={source.id}
+              placeholder={source.referencePlaceholder}
+              editable={!submitting}
+              onChange={(text) => {
+                setReference(text);
                 setError(null);
               }}
             />
-          ))}
-        </View>
-      ) : null}
-      {source === null ? null : (
-        <RequestField
-          key={source.id}
-          placeholder={source.referencePlaceholder}
-          editable={!submitting}
-          onChange={(text) => {
-            setReference(text);
-            setError(null);
-          }}
-        />
-      )}
-      <RequestError message={error} />
-      {source === null ? (
-        <Button
-          label={multiple ? m(msg("Enter values securely")) : m(msg("Enter securely"))}
-          icon="lock"
-          tone="primary"
-          fullWidth
-          disabled={submitting}
-          onPress={() => void enterValues()}
-        />
-      ) : (
-        <Button
-          label={m(msg("Save securely"))}
-          tone="primary"
-          fullWidth
-          disabled={submitting || reference.trim().length === 0}
-          onPress={() => void saveReference()}
-        />
+          )}
+          <RequestError message={error} />
+          {source === null ? (
+            <Button
+              label={multiple ? m(msg("Enter values securely")) : m(msg("Enter securely"))}
+              icon="lock"
+              tone="primary"
+              fullWidth
+              disabled={submitting}
+              onPress={() => void enterValues()}
+            />
+          ) : (
+            <Button
+              label={m(msg("Save securely"))}
+              tone="primary"
+              fullWidth
+              disabled={submitting || reference.trim().length === 0}
+              onPress={() => void saveReference()}
+            />
+          )}
+          {hasCached ? (
+            <Button
+              label={m(msg("Use saved instead"))}
+              tone="secondary"
+              fullWidth
+              disabled={submitting}
+              onPress={() => {
+                setEnteringNew(false);
+                setError(null);
+              }}
+            />
+          ) : null}
+        </>
       )}
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <View

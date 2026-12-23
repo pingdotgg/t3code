@@ -1,5 +1,7 @@
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { SECRET_REQUEST_PERSISTENCE_CHOICES } from "@t3tools/client-runtime/secret-request";
+import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
 import * as Equal from "effect/Equal";
 import { Atom } from "effect/reactivity";
 import { useNavigation } from "@react-navigation/native";
@@ -7,6 +9,9 @@ import { SettingsRow } from "./components/SettingsRow";
 import {
   AuthSettingsWriteScope,
   codexMcpToolApprovalKey,
+  effectiveSecretRequestPersistence,
+  type EnvironmentId,
+  type SavedSecretRequestSummary,
   type ServerConfig,
 } from "@t3tools/contracts";
 import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
@@ -37,6 +42,8 @@ import { DatabaseStorageNotice } from "./components/DatabaseStorageNotice";
 import { NewProjectsDirectorySettings } from "./components/NewProjectsDirectorySettings";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { Button } from "../../components/ui/Button";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { IssueTrackerSection } from "./components/IssueTrackerSection";
@@ -495,6 +502,15 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     />
                   </SettingsSection>
                 ) : null}
+                {!projectSelected ? (
+                  <SecretRequestPersistenceMobileSection
+                    targets={displayTargets}
+                    selectedValue={uniform("secretRequestPersistence")}
+                    disabled={disabledFor("secretRequestPersistence")}
+                    writableEnvironments={writableEnvironments}
+                    onSelect={(value) => write({ secretRequestPersistence: value })}
+                  />
+                ) : null}
                 <AutoSettleSettingsRows write={write} pending={pendingWrites > 0} />
                 {!projectSelected &&
                 selectedTargets.every(
@@ -784,6 +800,157 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
         )}
       </ScrollView>
     </SettingsScreen>
+  );
+}
+
+function SecretRequestPersistenceMobileSection(props: {
+  readonly targets: readonly ScopedMobileSettingsTarget[];
+  readonly selectedValue: ServerSettings["secretRequestPersistence"] | null;
+  readonly disabled: boolean;
+  readonly writableEnvironments: ReadonlySet<EnvironmentId>;
+  readonly onSelect: (value: ServerSettings["secretRequestPersistence"]) => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const overridden = props.targets.some(
+    (target) => target.environment.serverConfig.secretRequestPersistenceOverride !== undefined,
+  );
+  const singleTarget = props.targets.length === 1 ? (props.targets[0] ?? null) : null;
+  const effectiveValue =
+    singleTarget !== null
+      ? effectiveSecretRequestPersistence({
+          settings: singleTarget.settings,
+          override: singleTarget.environment.serverConfig.secretRequestPersistenceOverride,
+        })
+      : props.selectedValue;
+  const canListSaved =
+    singleTarget !== null &&
+    singleTarget.environment.serverConfig.secretRequestCachedReuse === true;
+
+  return (
+    <>
+      <SettingsSection
+        title={gt`Secure entry`}
+        footer={
+          overridden ? gt`Set by T3CODE_SECRET_REQUEST_PERSISTENCE on this server.` : undefined
+        }
+        trailing={
+          !overridden && props.selectedValue === null ? (
+            <MixedValuesLabel projectSelected={false} />
+          ) : null
+        }
+      >
+        {SECRET_REQUEST_PERSISTENCE_CHOICES.map((choice, index) => (
+          <SettingsChoiceRow
+            key={choice.value}
+            label={m(choice.title)}
+            description={m(choice.description)}
+            selected={effectiveValue === choice.value}
+            separated={index > 0}
+            disabled={props.disabled || overridden}
+            onPress={() => props.onSelect(choice.value)}
+          />
+        ))}
+      </SettingsSection>
+      {canListSaved && singleTarget !== null ? (
+        <SavedSecretRequestsMobileSection
+          environmentId={singleTarget.environment.environmentId}
+          reuseEnabled={effectiveValue === "reuse"}
+          canWrite={props.writableEnvironments.has(singleTarget.environment.environmentId)}
+        />
+      ) : null}
+    </>
+  );
+}
+
+const NO_SAVED_MOBILE_SECRETS: ReadonlyArray<SavedSecretRequestSummary> = [];
+
+function SavedSecretRequestsMobileSection(props: {
+  readonly environmentId: EnvironmentId;
+  readonly reuseEnabled: boolean;
+  readonly canWrite: boolean;
+}) {
+  const gt = useGT();
+  const queryAtom = serverEnvironment.savedSecretRequests({
+    environmentId: props.environmentId,
+    input: {},
+  });
+  const savedResult = useAtomValue(queryAtom);
+  const refreshSaved = useAtomRefresh(queryAtom);
+  const deleteSaved = useAtomCommand(serverEnvironment.deleteSavedSecretRequest, {
+    label: "delete saved secret request",
+  });
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const savedSecrets = selectEnvironmentQueryData(savedResult)?.secrets ?? NO_SAVED_MOBILE_SECRETS;
+
+  if (!props.reuseEnabled && savedSecrets.length === 0) return null;
+
+  const removeOne = async (id: string) => {
+    if (busyKey !== null) return;
+    setBusyKey(id);
+    const result = await deleteSaved({ environmentId: props.environmentId, input: { id } });
+    setBusyKey(null);
+    if (result._tag === "Success") refreshSaved();
+  };
+
+  const clearAll = async () => {
+    if (busyKey !== null) return;
+    setBusyKey("__all__");
+    const result = await deleteSaved({ environmentId: props.environmentId, input: { all: true } });
+    setBusyKey(null);
+    if (result._tag === "Success") refreshSaved();
+  };
+
+  return (
+    <SettingsSection
+      title={gt`Saved secrets`}
+      trailing={
+        savedSecrets.length > 1 && props.canWrite ? (
+          <Button
+            label={gt`Clear all`}
+            tone="text"
+            disabled={busyKey !== null}
+            onPress={() => void clearAll()}
+          />
+        ) : null
+      }
+    >
+      {savedSecrets.length === 0 ? (
+        <View className="px-4 py-3">
+          <Text className="font-sans text-sm text-foreground-muted">
+            <T>No saved secrets yet.</T>
+          </Text>
+        </View>
+      ) : (
+        savedSecrets.map((entry, index) => (
+          <View
+            key={entry.id}
+            className={`flex-row items-center justify-between gap-3 px-4 py-3 ${
+              index > 0 ? "border-t border-border-subtle" : ""
+            }`}
+          >
+            <View className="min-w-0 flex-1 gap-0.5">
+              <Text className="font-t3-medium text-sm text-foreground" numberOfLines={1}>
+                {entry.label}
+              </Text>
+              {entry.fieldNames && entry.fieldNames.length > 0 ? (
+                <Text className="font-sans text-xs text-foreground-muted" numberOfLines={1}>
+                  {entry.fieldNames.join(", ")}
+                </Text>
+              ) : null}
+            </View>
+            {props.canWrite ? (
+              <Button
+                label={gt`Remove`}
+                tone="text"
+                disabled={busyKey !== null}
+                onPress={() => void removeOne(entry.id)}
+              />
+            ) : null}
+          </View>
+        ))
+      )}
+    </SettingsSection>
   );
 }
 

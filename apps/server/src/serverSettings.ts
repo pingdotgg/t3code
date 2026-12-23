@@ -645,6 +645,7 @@ function decodeSettingsFile(
           enablePreviewTunnel: false,
           enableAgentBrowserAccess: false,
           enableAgentLinkedEnvironments: false,
+          secretRequestPersistence: "ephemeral",
           defaultRuntimeMode: "approval-required",
           sidebarAutoSettleAfterDays: null,
           sidebarAutoSettleOnMerge: false,

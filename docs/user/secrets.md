@@ -25,3 +25,4 @@ When an agent calls `request_secret`, T3 Code displays a private card in the thr
 
 - Enter a value (or pick a 1Password reference if configured and permitted) and click **Save securely**, or **Decline**.
 - Values never appear in conversation history. For T3 tools, the secret is passed directly without exposing it to the agent; for shell commands, the card tells you that the value is written to a private temporary file readable by the agent's commands for ~24 hours.
+- By default, secret files expire after 24 hours and are removed on startup. In **Settings → Threads → Secure entry** (or with `T3CODE_SECRET_REQUEST_PERSISTENCE=ephemeral|persist|reuse` on the server, such as in sandboxes), you can keep secret files across restarts (`persist`) or also offer saved secrets for one-click reuse on later requests in the same project (`reuse`).

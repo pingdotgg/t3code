@@ -8,7 +8,7 @@ import * as Path from "effect/Path";
 import type * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
-import type { OtlpEndpointSource } from "@t3tools/contracts";
+import type { OtlpEndpointSource, SecretRequestPersistence } from "@t3tools/contracts";
 import { sweepStalePendingAttachments } from "./attachmentStore.ts";
 import { markNoCopyOnWrite } from "./noCopyOnWrite.ts";
 import {
@@ -113,6 +113,7 @@ export class ServerConfig extends Context.Service<
     readonly tailscaleServeEnabled: boolean;
     readonly tailscaleServePort: number;
     readonly sharedSessionsDir?: string | undefined;
+    readonly secretRequestPersistence?: SecretRequestPersistence | undefined;
   }
 >()("t3/config/ServerConfig") {
   static readonly layerTest = (
@@ -265,6 +266,7 @@ const makeTest = Effect.fn("ServerConfig.makeTest")(function* (
     tailscaleServeEnabled: false,
     tailscaleServePort: 443,
     sharedSessionsDir: undefined,
+    secretRequestPersistence: undefined,
     port: 0,
     host: undefined,
     desktopBootstrapToken: undefined,

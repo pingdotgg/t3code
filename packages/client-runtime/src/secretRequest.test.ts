@@ -1,4 +1,5 @@
 import {
+  ProjectId,
   SecretProviderId,
   SecretProviderKind,
   SecretRequestError,
@@ -8,10 +9,14 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  compatibleSavedSecrets,
+  isSecretRequestCachedUnavailable,
   secretRequestAnswerInput,
+  secretRequestCachedNotice,
   secretRequestDisplay,
   secretRequestFailureMessage,
   secretRequestLink,
+  secretRequestPrivacyLabel,
   secretRequestPrivacyNote,
   secretRequestReasonParts,
   secretRequestSources,
@@ -26,6 +31,111 @@ describe("secretRequestDisplay", () => {
     expect(secretRequestDisplay({ secretStatus: "saved" }, "inherited")).toMatchObject({
       outcome: "saved",
     });
+  });
+
+  it("distinguishes reused saved secrets from newly entered ones", () => {
+    expect(
+      secretRequestDisplay({ secretStatus: "saved", usedCachedSecret: true }, "local"),
+    ).toEqual({
+      kind: "answered",
+      outcome: "saved",
+      label: "Reused saved secret",
+    });
+    expect(
+      secretRequestDisplay({ secretStatus: "saved", usedCachedSecret: false }, "local"),
+    ).toEqual({
+      kind: "answered",
+      outcome: "saved",
+      label: "Saved securely and kept private",
+    });
+  });
+});
+
+describe("secret request persistence helpers", () => {
+  it("builds use_cached answer inputs and detects cached_unavailable errors", () => {
+    const item = {
+      id: TurnItemId.make("item-1"),
+      threadId: ThreadId.make("thread-1"),
+      label: "OPENAI_API_KEY",
+    };
+    expect(
+      secretRequestAnswerInput(item, { type: "use_cached", savedSecretId: "a".repeat(32) }),
+    ).toEqual({
+      threadId: item.threadId,
+      turnItemId: item.id,
+      answer: { type: "use_cached", savedSecretId: "a".repeat(32) },
+    });
+    expect(
+      isSecretRequestCachedUnavailable(new SecretRequestError({ reason: "cached_unavailable" })),
+    ).toBe(true);
+    expect(
+      isSecretRequestCachedUnavailable(new SecretRequestError({ reason: "ref_unavailable" })),
+    ).toBe(false);
+  });
+
+  it("adjusts privacy copy and notices for persist and reuse modes", () => {
+    expect(secretRequestPrivacyLabel({ delivery: "file" }, undefined, "ephemeral")).toBe(
+      "Agent access for 24h",
+    );
+    expect(secretRequestPrivacyLabel({ delivery: "file" }, undefined, "persist")).toBe(
+      "Agent access · kept",
+    );
+    expect(secretRequestPrivacyLabel({ delivery: "file" }, undefined, "reuse")).toBe(
+      "Agent access · saved",
+    );
+    expect(secretRequestPrivacyNote({ delivery: "file" }, undefined, "persist")).toContain(
+      "across restarts",
+    );
+    expect(secretRequestPrivacyNote({ delivery: "file" }, undefined, "reuse")).toContain(
+      "future requests in this project",
+    );
+    expect(
+      secretRequestCachedNotice({
+        id: "a".repeat(32),
+        label: "OPENAI_API_KEY",
+        scope: "thread",
+        savedAt: 1,
+      }),
+    ).toBe('Saved "OPENAI_API_KEY" from earlier in this thread is available.');
+    expect(
+      secretRequestCachedNotice({
+        id: "a".repeat(32),
+        label: "OPENAI_API_KEY",
+        scope: "project",
+        savedAt: 1,
+      }),
+    ).toBe('Saved "OPENAI_API_KEY" from this project is available.');
+  });
+
+  it("filters compatible saved secrets by single-value vs required fields", () => {
+    const projectId = ProjectId.make("project-1");
+    const threadId = ThreadId.make("thread-1");
+    const saved = [
+      { id: "1", projectId, threadId, label: "OPENAI_API_KEY", savedAt: 1 },
+      {
+        id: "2",
+        projectId,
+        threadId,
+        label: "Staging login",
+        fieldNames: ["email", "password"],
+        savedAt: 2,
+      },
+    ];
+    expect(compatibleSavedSecrets({}, saved).map((entry) => entry.id)).toEqual(["1"]);
+    expect(
+      compatibleSavedSecrets(
+        {
+          fields: [
+            { name: "email", label: "Email" },
+            { name: "password", label: "Password" },
+          ],
+        },
+        saved,
+      ).map((entry) => entry.id),
+    ).toEqual(["2"]);
+    expect(compatibleSavedSecrets({ fields: [{ name: "token", label: "Token" }] }, saved)).toEqual(
+      [],
+    );
   });
 });
 

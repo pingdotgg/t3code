@@ -2485,6 +2485,10 @@ export const layerServerConfigWsRpc = (options: {
           secretProviderSettings: true,
           secretReferences: true,
           secretRequestReferences: true,
+          secretRequestCachedReuse: true,
+          ...(config.secretRequestPersistence === undefined
+            ? {}
+            : { secretRequestPersistenceOverride: config.secretRequestPersistence }),
           featureFlags: {
             secretProviders: featureFlags.secretProviders,
           },
@@ -4068,6 +4072,10 @@ const layerWsRpc = (
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
               Effect.andThen(secretRequests.answer(input)),
             ),
+          [WS_METHODS.secretsListSaved]: (input) =>
+            secretRequests.listSaved(input).pipe(Effect.map((secrets) => ({ secrets }))),
+          [WS_METHODS.secretsDeleteSaved]: (input) =>
+            secretRequests.deleteSaved(input).pipe(Effect.map((removed) => ({ removed }))),
           [WS_METHODS.agentFeedbackAnswerRequest]: (input) => feedbackStore.answer(input),
           [WS_METHODS.scheduledTasksListWebhookDeliveries]: (input) =>
             Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
