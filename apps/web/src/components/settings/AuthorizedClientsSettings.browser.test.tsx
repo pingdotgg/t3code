@@ -74,7 +74,6 @@ const renderHeader = (environmentId: EnvironmentId) =>
         environmentId={environmentId}
         onPairingLinkCreated={() => {}}
         canRevokeOthers
-        isRevokingOtherClients={false}
         onRevokeOtherClients={() => {}}
         delegatableScopes={[]}
       />
@@ -102,7 +101,6 @@ describe("AuthorizedClientsHeaderAction", () => {
           environmentId={localId}
           onPairingLinkCreated={() => {}}
           canRevokeOthers
-          isRevokingOtherClients={false}
           onRevokeOtherClients={() => {}}
           delegatableScopes={[...AuthStandardClientScopes]}
         />
@@ -143,7 +141,6 @@ describe("PairingClientsList", () => {
       sharedPairingLinkId={options.shareOpen ? pairingLink.id : null}
       clientSessions={[]}
       revokingPairingLinkId={null}
-      revokingClientSessionId={null}
       onRevokePairingLink={() => {}}
       onRevokeClientSession={() => {}}
       canRevoke
