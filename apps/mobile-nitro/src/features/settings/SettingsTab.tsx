@@ -49,6 +49,7 @@ import { SettingsScreen } from "./SettingsScreen.tsx";
 import { IssueTrackerScreen, SourceControlProviderScreen } from "./SourceControlScreens.tsx";
 import { ThreadRowsScreen } from "./ThreadRowsScreen.tsx";
 import { TOOLS_TITLE, ToolsScreen } from "./ToolsScreen.tsx";
+import { ToolsServerScreen } from "./ToolsServerScreen.tsx";
 import {
   CloudVoiceScreen,
   VoiceAdvancedScreen,
@@ -271,6 +272,11 @@ export function SettingsTab() {
         component={ToolsScreen}
         getId={() => "Tools"}
         options={{ title: m(TOOLS_TITLE) }}
+      />
+      <SettingsStack.Screen
+        name="ToolsServer"
+        component={ToolsServerScreen}
+        options={{ title: m(msg("MCP server")) }}
       />
       <SettingsStack.Screen
         name="McpServer"
