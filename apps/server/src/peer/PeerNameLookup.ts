@@ -42,6 +42,8 @@ const DEFAULT_WORKER_THREADS = 256;
 const WINDOWS_WORKER_THREADS = 32;
 /** How long an idle lookup worker stays alive after its last lookup settles. */
 const DEFAULT_WORKER_IDLE_TIMEOUT_MS = 60_000;
+/** How long a lookup waits for the worker process to be created before it runs in this process. */
+const WORKER_START_GRACE_MS = 500;
 
 const workerThreadsForPlatform = (platform: NodeJS.Platform): number =>
   platform === "win32" ? WINDOWS_WORKER_THREADS : DEFAULT_WORKER_THREADS;
@@ -50,6 +52,7 @@ export const WORKER_CONCURRENT = DEFAULT_WORKER_THREADS / 2;
 
 interface RunningWorker {
   readonly process: NodeChildProcess.ChildProcess | ReturnType<typeof SpawnWorker.spawnPiped>;
+  spawned: boolean;
   readonly asked: Map<
     number,
     {
@@ -134,7 +137,10 @@ export const makeWorkerResolver = (host: {
             stdio: ["pipe", "pipe", "ignore"],
           });
     const asked: RunningWorker["asked"] = new Map();
-    const running: RunningWorker = { process: started, asked };
+    const running: RunningWorker = { process: started, spawned: false, asked };
+    started.once("spawn", () => {
+      running.spawned = true;
+    });
     const ended = () => {
       if (worker === running) {
         worker = undefined;
@@ -178,6 +184,12 @@ export const makeWorkerResolver = (host: {
           const request: PeerNameLookupRequest = { id: nextId++, host: name, options };
           current.asked.set(request.id, { resolve, reject });
           current.process.stdin?.write(`${JSON.stringify(request)}\n`);
+          if (current.spawned) return;
+          // Callers give a peer about 3 seconds to answer; a slow process start must not use
+          // them up and make a live peer look unreachable. The first answer wins.
+          setTimeout(() => {
+            if (!current.spawned) NodeDns.promises.lookup(name, options).then(resolve, reject);
+          }, WORKER_START_GRACE_MS).unref();
         });
 
   const close = () => {
