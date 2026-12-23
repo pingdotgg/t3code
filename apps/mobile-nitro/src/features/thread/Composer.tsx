@@ -8,6 +8,7 @@ import {
   providerSkillInstructions,
   resolveProviderSkillsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
+import { expandTypedEmojiAlias } from "@t3tools/client-runtime/composer-emoji";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import {
   type ActiveTurnComposerAction,
@@ -787,6 +788,11 @@ export const Composer = memo(function Composer(props: {
   const replaceDraft: typeof showDraft = (text, ...range) => {
     if (latestDraftKey.current === draftKey) showDraft(text, ...range);
     else writeDraft(composerKey, draftKey, text);
+  };
+  const replaceTypedEdit = (text: string, cursor: number) => {
+    replaceDraft(text, cursor);
+    // UIKit places its caret after the typed character once this edit returns.
+    requestAnimationFrame(() => editor.current?.setSelection(cursor, cursor));
   };
   // The text and the mention records it named both leave with a send.
   const clearDraft = () => {
@@ -2079,13 +2085,15 @@ export const Composer = memo(function Composer(props: {
                     offeredPromptSuggestion !== null &&
                     (state.text === " " || state.text === "\u3000")
                   ) {
-                    const end = offeredPromptSuggestion.length;
-                    replaceDraft(offeredPromptSuggestion);
-                    // UIKit places its caret after the typed space once this edit returns.
-                    requestAnimationFrame(() => editor.current?.setSelection(end, end));
+                    replaceTypedEdit(offeredPromptSuggestion, offeredPromptSuggestion.length);
                     return;
                   }
                   const previous = draftRef.current;
+                  const emoji = expandTypedEmojiAlias(previous, state.text);
+                  if (emoji !== null) {
+                    replaceTypedEdit(emoji.text, emoji.cursor);
+                    return;
+                  }
                   draftRef.current = state.text;
                   setDraft(state.text);
                   setComposerDraftText(draftKey, state.text);

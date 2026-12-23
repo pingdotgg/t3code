@@ -8,6 +8,8 @@ import {
   providerSkillHasFile,
 } from "@t3tools/client-runtime/providerSkills";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import { isInsideMarkdownCode } from "@t3tools/shared/composerContextReferences";
+import { CLOSED_EMOJI_ALIAS, closedEmojiAlias } from "@t3tools/client-runtime/composer-emoji";
 import {
   Extension,
   findChildren,
@@ -951,12 +953,12 @@ const headingInputRule = new InputRule({
   },
 });
 
-function isInCodeBlock(view: EditorView): boolean {
+function isInCodeBlock(view: Pick<EditorView, "state">): boolean {
   return view.state.selection.$from.parent.type.spec.code === true;
 }
 
 /** Pasted links and completion triggers stay literal in code, including inline code shown as its Markdown source. */
-function isInCode(view: EditorView): boolean {
+function isInCode(view: Pick<EditorView, "state">): boolean {
   if (isInCodeBlock(view)) return true;
   const {
     selection: { $from },
@@ -1238,8 +1240,34 @@ const ComposerUndoGroupingExtension = Extension.create<
   },
 });
 
+/** Typing the closing colon of `:smile:` inserts the emoji; Backspace right after brings the text back. */
+const ComposerEmojiExtension = Extension.create({
+  name: "composer-emoji",
+  addInputRules() {
+    return [
+      new InputRule({
+        find: CLOSED_EMOJI_ALIAS,
+        handler: ({ state, range, match }) => {
+          if (isInCode({ state })) return null;
+          const { doc, tr } = state;
+          const start = doc.resolve(range.from).start();
+          const typed = doc.textBetween(start, range.from, "\n", "\uFFFC") + match[0];
+          const closed = closedEmojiAlias(typed);
+          if (closed === null) return null;
+          // Plain text mode has no code nodes, so read the fences from the text.
+          const before = doc.textBetween(0, range.to, "\n", "\uFFFC");
+          const after = doc.textBetween(range.to, doc.content.size, "\n", "\uFFFC");
+          if (isInsideMarkdownCode(before + after, before.length)) return null;
+          tr.insertText(closed.emoji, range.from, range.to);
+          return undefined;
+        },
+      }),
+    ];
+  },
+});
+
 // Module scope keeps extension identity stable; Tiptap hooks read config through this.
-function createComposerExtensions(richText: boolean) {
+function createComposerExtensions(richText: boolean, emoji = true) {
   return [
     StarterKit.configure({
       blockquote: false,
@@ -1274,6 +1302,7 @@ function createComposerExtensions(richText: boolean) {
     ComposerContextReferenceExtension,
     ComposerChipSelectionExtension,
     ComposerImeSelectAll,
+    ...(emoji ? [ComposerEmojiExtension] : []),
     ...(richText
       ? [
           ComposerMarkdownSourceExtension,
@@ -1357,6 +1386,7 @@ function createComposerExtensions(richText: boolean) {
 
 const RICH_TEXT_EXTENSIONS = createComposerExtensions(true);
 const PLAIN_TEXT_EXTENSIONS = createComposerExtensions(false);
+const LITERAL_TEXT_EXTENSIONS = createComposerExtensions(false, false);
 
 function ComposerPromptEditorTiptapInner(
   props: ComposerPromptEditorProps & {
@@ -1722,7 +1752,11 @@ function ComposerPromptEditorTiptapInner(
 
   const editor = useEditor(
     {
-      extensions: richText ? RICH_TEXT_EXTENSIONS : PLAIN_TEXT_EXTENSIONS,
+      extensions: literalText
+        ? LITERAL_TEXT_EXTENSIONS
+        : richText
+          ? RICH_TEXT_EXTENSIONS
+          : PLAIN_TEXT_EXTENSIONS,
       editable: !disabled,
       // The composer parses pasted and dropped text itself; paste rules would restyle literal `*`.
       enablePasteRules: false,

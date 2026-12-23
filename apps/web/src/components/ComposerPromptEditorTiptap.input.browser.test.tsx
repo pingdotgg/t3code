@@ -305,6 +305,39 @@ it.each([["e", false, false]])(
   },
 );
 
+it.each([true, false])(
+  "turns a typed :smile: into its emoji, and Backspace brings it back (rich text %s)",
+  async (richTextEnabled) => {
+    await using screen = await mountEditor("ok ", richTextEnabled);
+    const { editor } = screen;
+    const text = () => serializeEditorDoc(editor.state.doc).value;
+    await act(async () => void editor.commands.focus("end"));
+    await expect.poll(() => editor.view.hasFocus()).toBe(true);
+    await userEvent.keyboard(":smile:");
+    expect(text()).toBe("ok 😄");
+    await userEvent.keyboard("{Backspace}");
+    expect(text()).toBe("ok :smile:");
+    await userEvent.keyboard(" `:tada:");
+    expect(text()).toBe("ok :smile: `:tada:");
+  },
+);
+
+it("keeps a typed :smile: in a literal answer and in a plain-text fence", async () => {
+  for (const { value, literalText } of [
+    { value: "", literalText: true },
+    { value: "```\n", literalText: false },
+  ]) {
+    await using screen = await render(
+      <Composer value={value} richTextEnabled={false} skills={[]} literalText={literalText} />,
+    );
+    const editor = editorIn(screen.container);
+    await act(async () => void editor.commands.focus("end"));
+    await expect.poll(() => editor.view.hasFocus()).toBe(true);
+    await userEvent.keyboard(":smile:");
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(`${value}:smile:`);
+  }
+});
+
 it("leaves an Escape the composer does not handle unclaimed for app commands", async () => {
   const reached: boolean[] = [];
   const onKeyDown = (event: KeyboardEvent) => {

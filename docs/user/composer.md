@@ -169,6 +169,8 @@ Type `/` for commands or `$` for skills from the selected environment and provid
 
 Type `:skill-name` to use the same skill picker as a text expander on web, desktop, or mobile. Choosing a local skill inserts its instructions into your draft, without the YAML metadata. Edit or remove the text before sending; the skill file stays available for reuse. Unreadable or truncated files leave your draft unchanged. Remote-only skills still use `$` invocation.
 
+Type an emoji shortcode such as `:smile:` or `:tada:` to insert the emoji. Pasted shortcodes and shortcodes in code stay as text. On web and desktop, press Backspace right after the emoji to get the shortcode back.
+
 - Skills also appear in the `/` menu unless you disable **Settings → Chat → Show skills in slash menu** (under Advanced).
 - Provider commands must start the message. `/model` and `$` skills work on any line.
 - `/fork` opens a new thread with the conversation through the last completed agent reply.

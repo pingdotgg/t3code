@@ -3,6 +3,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { expandTypedEmojiAlias } from "@t3tools/client-runtime/composer-emoji";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
@@ -311,7 +312,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const fallbackInputRef = useRef<ComposerEditorHandle>(null);
   const inputRef = props.editorRef ?? fallbackInputRef;
   const { rowRef, rowHeight } = props;
-  const acceptedSuggestionRef = useRef<string | null>(null);
+  const replacedEditRef = useRef<{ readonly text: string; readonly cursor: number } | null>(null);
   const [isFocused, setIsFocused] = useState(false);
   const settingsRoutePresentedRef = useRef(false);
   const settingsSheetPresentation = useThreadSettingsSheetPresentation({
@@ -408,6 +409,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     });
   };
   const { onSendMessage, onChangeDraftMessage, onShowUsageLimits } = props;
+  const replaceTypedEdit = (next: { readonly text: string; readonly cursor: number }) => {
+    onChangeDraftMessage(next.text);
+    // The typed character's caret is reported next and would be paired with the new text.
+    replacedEditRef.current = next;
+    // UIKit places its caret after the typed character once this edit returns.
+    requestAnimationFrame(() =>
+      inputRef.current?.setSelection({ start: next.cursor, end: next.cursor }),
+    );
+  };
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
@@ -1202,29 +1212,30 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     if (composerLocked || !ownsActiveDraft()) return;
                     // Mobile has no Tab key; a leading space has no other use in an empty draft.
                     if (offeredPromptSuggestion !== null && (text === " " || text === "\u3000")) {
-                      const end = offeredPromptSuggestion.length;
-                      props.onChangeDraftMessage(offeredPromptSuggestion);
-                      // The typed space's caret is reported next and would be paired with the suggestion.
-                      acceptedSuggestionRef.current = offeredPromptSuggestion;
-                      // UIKit places its caret after the typed space once this edit returns.
-                      requestAnimationFrame(() =>
-                        inputRef.current?.setSelection({ start: end, end }),
-                      );
+                      replaceTypedEdit({
+                        text: offeredPromptSuggestion,
+                        cursor: offeredPromptSuggestion.length,
+                      });
                       return;
                     }
                     const previous = getComposerDraftSnapshot(composerDraftKey).text;
+                    const emoji = expandTypedEmojiAlias(previous, text);
+                    if (emoji !== null) {
+                      replaceTypedEdit(emoji);
+                      return;
+                    }
                     props.onChangeDraftMessage(text);
                     offerToSecurePastedKeys(previous, text);
                   }}
                   onSelectionChange={(selection) => {
-                    const accepted = acceptedSuggestionRef.current;
-                    acceptedSuggestionRef.current = null;
-                    if (accepted === null) {
+                    const replaced = replacedEditRef.current;
+                    replacedEditRef.current = null;
+                    if (replaced === null) {
                       composerMenu.onSelectionChange(selection);
                       return;
                     }
-                    const caret = { start: accepted.length, end: accepted.length };
-                    rememberComposerDraftSelection(composerDraftKey, accepted, caret);
+                    const caret = { start: replaced.cursor, end: replaced.cursor };
+                    rememberComposerDraftSelection(composerDraftKey, replaced.text, caret);
                     composerMenu.onSelectionChange(caret);
                   }}
                   onPasteImages={(uris) => {
