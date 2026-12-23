@@ -1477,76 +1477,76 @@ export const layer: Layer.Layer<
         // The turn this start announced, seen as the session publishes it: ingestion can fail or
         // be cut off before it reads that far.
         let announcedTurn: OrchestrationV2ProviderTurn | null = null;
-        const turnAnnounced = yield* Deferred.make<void>();
-        let runFailed = false;
-        let turnStopRequested = false;
+        // The run failed with its turn still open, or not announced yet.
+        let turnAbandoned = false;
+        let turnStop: Deferred.Deferred<OrchestrationV2ProviderTurn | null> | undefined;
         /**
-         * Stops the turn of a failing run and returns its row to settle with the run. A slow stop
-         * settles the row later instead of holding back the failure. A failed one leaves the row
-         * running, so the next start or restart recovery ends the turn.
+         * Stops the turn of a failed run, once however many paths notice it, and returns its row to
+         * store. Until the stop lands it is running, so the next start or a restart can find it.
          */
         const stopFailedTurn = Effect.fn("RunExecutionService.stopFailedTurn")(function* (
           providerTurnId: ProviderTurnId,
           row: OrchestrationV2ProviderTurn | null,
           options: { readonly requestRuntimeRestart?: true } = {},
         ) {
-          turnStopRequested = true;
-          const providerThread = yield* Ref.get(latestProviderThread);
-          const stopping = yield* input.session
-            .interruptTurn({ providerThread, providerTurnId, ...options })
-            .pipe(
-              Effect.as(true),
+          if (turnStop === undefined) {
+            const stop = (turnStop = Deferred.makeUnsafe());
+            const providerThread = yield* Ref.get(latestProviderThread);
+            yield* input.session.interruptTurn({ providerThread, providerTurnId, ...options }).pipe(
+              Effect.andThen(DateTime.now),
+              // Replay even a snapshot that superseded held counters before its write failed.
+              Effect.map((completedAt) =>
+                row === null || isTerminalProviderTurnStatus(row.status)
+                  ? row
+                  : { ...row, status: "interrupted" as const, completedAt },
+              ),
               // An adapter whose session scope is closing exits interrupted. That is
               // its fiber, not this one: Effect never hands a fiber its own interrupt.
               Effect.catchCause((cause) =>
                 Effect.logWarning("orchestration V2 failed to interrupt the turn of a failed run", {
                   runId: input.run.id,
                   cause,
-                }).pipe(Effect.as(false)),
+                }).pipe(Effect.as(row)),
               ),
-              Effect.flatMap((stopped) =>
-                Effect.map(DateTime.now, (completedAt) => {
-                  // The provider may have ended the turn itself, which nothing else stores.
-                  if (
-                    row !== null &&
-                    announcedTurn?.id === row.id &&
-                    isTerminalProviderTurnStatus(announcedTurn.status)
-                  )
-                    return announcedTurn;
-                  // Replay even a snapshot that superseded held counters before its
-                  // write failed. A failed interrupt must leave a live turn retryable.
-                  return !stopped || row === null || isTerminalProviderTurnStatus(row.status)
-                    ? row
-                    : { ...row, status: "interrupted" as const, completedAt };
-                }),
-              ),
+              Effect.flatMap((turn) => Deferred.succeed(stop, turn)),
               Effect.forkIn(scope),
             );
-          const settled = yield* Fiber.join(stopping).pipe(
+          }
+          return yield* Deferred.await(turnStop).pipe(
             Effect.timeoutOption(FAILED_TURN_STOP_WAIT),
+            Effect.map(Option.getOrElse(() => row)),
           );
-          if (Option.isSome(settled)) return settled.value;
-          yield* Effect.gen(function* () {
-            const late = yield* Fiber.join(stopping);
-            if (late === null || late === row) return;
-            yield* eventSink.write({
-              events: [
-                {
-                  id: yield* idAllocator.allocate.event({ threadId: input.run.threadId }),
-                  type: "provider-turn.updated",
-                  threadId: input.run.threadId,
-                  runId: input.run.id,
-                  nodeId: input.rootNode.id,
-                  providerInstanceId: input.run.providerInstanceId,
-                  occurredAt: yield* DateTime.now,
-                  payload: late,
-                },
-              ],
-            });
-          }).pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(scope));
-          // Leave the row to the late write: a retried failure must not put it back to running.
-          return null;
         });
+        const storeTurn = Effect.fnUntraced(function* (payload: OrchestrationV2ProviderTurn) {
+          yield* eventSink.write({
+            events: [
+              {
+                id: yield* idAllocator.allocate.event({ threadId: input.run.threadId }),
+                type: "provider-turn.updated",
+                threadId: input.run.threadId,
+                runId: input.run.id,
+                nodeId: input.rootNode.id,
+                providerInstanceId: input.run.providerInstanceId,
+                occurredAt: yield* DateTime.now,
+                payload,
+              },
+            ],
+          });
+        });
+        // Settles a stop that outlasted the wait. It follows the write of `stored`, whose retries
+        // would otherwise put the row back to running.
+        const storeLateStop = (stored: OrchestrationV2ProviderTurn | null) =>
+          turnStop === undefined
+            ? Effect.void
+            : Deferred.await(turnStop).pipe(
+                Effect.flatMap((turn) =>
+                  turn === null || turn === stored || !isTerminalProviderTurnStatus(turn.status)
+                    ? Effect.void
+                    : storeTurn(turn),
+                ),
+                Effect.ignoreCause({ log: true }),
+                Effect.forkIn(scope),
+              );
         const providerThreadOwnerLost = yield* Ref.make(false);
         const pendingBackgroundProviderTurns = new Set<ProviderTurnId>();
         const activeChildProviderTurns = yield* Ref.make<ReadonlySet<ProviderTurnId>>(new Set());
@@ -2542,7 +2542,6 @@ export const layer: Layer.Layer<
               (cause) => !Cause.hasInterruptsOnly(cause),
               (cause) =>
                 Effect.gen(function* () {
-                  runFailed = true;
                   yield* launches.finish(input.attempt.id, false);
                   const completedAt = yield* DateTime.now;
                   const routing = yield* Ref.get(eventRouting);
@@ -2613,10 +2612,11 @@ export const layer: Layer.Layer<
                   const terminal = yield* Ref.get(terminalEvent);
                   const pendingTurn = flushingUsage ?? usage.finish()?.providerTurn;
                   // Stop background work too; the failed consumer cannot persist terminal events.
+                  turnAbandoned = !routing.rootTurnEnded;
                   const openTurnId = routing.rootProviderTurnId ?? announcedTurn?.id;
                   const abandonedProviderTurn =
                     openTurnId !== undefined && !routing.rootTurnEnded
-                      ? yield* stopFailedTurn(openTurnId, rootProviderTurn, {
+                      ? yield* stopFailedTurn(openTurnId, rootProviderTurn ?? announcedTurn, {
                           requestRuntimeRestart: true,
                         })
                       : terminal && pendingTurn?.id === terminal.providerTurnId
@@ -2721,6 +2721,7 @@ export const layer: Layer.Layer<
                       ),
                       while: (failure) => !(Cause.isCause(failure) && hasUniqueViolation(failure)),
                     }),
+                    Effect.andThen(Effect.suspend(() => storeLateStop(abandonedProviderTurn))),
                     // Startup may cancel the consumer and fail its own terminal
                     // write. Only service shutdown or the atomic gate ends recovery.
                     Effect.forkIn(scope),
@@ -2842,17 +2843,12 @@ export const layer: Layer.Layer<
                     ),
                   );
         // By its id alone, so background work and a later run's turn are never touched.
-        const stopAnnouncedTurn = Effect.map(Ref.get(latestRootProviderTurn), (stored) => ({
-          stored,
-          turn: announcedTurn,
-        })).pipe(
-          Effect.flatMap(({ stored, turn }) =>
-            turn === null || isTerminalProviderTurnStatus(turn.status)
-              ? Effect.succeed(stored === null ? null : turn)
-              : stopFailedTurn(turn.id, stored),
-          ),
-        );
-        let failedStartTurn: OrchestrationV2ProviderTurn | null = null;
+        const stopAnnouncedTurn = Effect.flatMap(Ref.get(latestRootProviderTurn), (stored) => {
+          turnAbandoned = true;
+          return announcedTurn === null || isTerminalProviderTurnStatus(announcedTurn.status)
+            ? Effect.succeed(stored && announcedTurn)
+            : stopFailedTurn(announcedTurn.id, stored ?? announcedTurn);
+        });
         const start = Effect.andThen(shouldStart, startTurn).pipe(
           Effect.tap(() => launches.accepted(input.attempt.id)),
           // Wait for acceptance so abandoned startup cannot leave a refresher
@@ -2870,15 +2866,8 @@ export const layer: Layer.Layer<
             }).pipe(
               Effect.andThen(launches.finish(input.attempt.id, false)),
               Effect.andThen(Fiber.interrupt(providerEventFiber)),
-              Effect.andThen(stopAnnouncedTurn),
-              Effect.tap((turn) =>
-                Effect.sync(() => {
-                  runFailed = true;
-                  failedStartTurn = turn;
-                }),
-              ),
-              Effect.andThen(Ref.get(latestProviderThread)),
-              Effect.flatMap((providerThread) =>
+              Effect.andThen(Effect.all([stopAnnouncedTurn, Ref.get(latestProviderThread)])),
+              Effect.flatMap(([failedTurn, providerThread]) =>
                 Ref.get(latestTurnItemOrdinal).pipe(
                   Effect.flatMap((latestItemOrdinal) =>
                     Ref.get(openRunOwnedSubagents).pipe(
@@ -2894,9 +2883,7 @@ export const layer: Layer.Layer<
                             expectedStatus: "running",
                           },
                           openRunOwnedSubagents: openSubagents,
-                          ...(failedStartTurn === null
-                            ? {}
-                            : { abandonedProviderTurn: failedStartTurn }),
+                          ...(failedTurn === null ? {} : { abandonedProviderTurn: failedTurn }),
                           terminal: makeFailedTerminalEvent(
                             makeProviderFailure({
                               cause: Cause.squash(cause),
@@ -2906,7 +2893,7 @@ export const layer: Layer.Layer<
                           ),
                           failureItemPersisted: false,
                           refreshAfterTurn,
-                        }),
+                        }).pipe(Effect.andThen(Effect.suspend(() => storeLateStop(failedTurn)))),
                       ),
                     ),
                   ),
@@ -2923,36 +2910,45 @@ export const layer: Layer.Layer<
             ),
           ),
         );
+        // The run's own subscription closes with its ingestion, which a failure ends.
         yield* Effect.acquireUseRelease(
           input.session.subscribeEvents?.((event) => {
             if (
-              event.type === "provider_turn.updated" &&
-              event.providerTurn.runAttemptId === input.attempt.id &&
-              event.providerTurn.providerThreadId === input.providerThread.id
-            ) {
-              announcedTurn = event.providerTurn;
-              Deferred.doneUnsafe(turnAnnounced, Exit.void);
-            }
-            return false;
+              event.type !== "provider_turn.updated" ||
+              event.providerTurn.runAttemptId !== input.attempt.id ||
+              event.providerTurn.providerThreadId !== input.providerThread.id
+            )
+              return false;
+            announcedTurn = event.providerTurn;
+            return true;
           }) ?? Effect.succeed({ events: Stream.empty, close: Effect.void }),
           () => start,
           (turnWatch) =>
-            Effect.suspend(() =>
-              // The session can publish the turn after the start returned, or after its run failed
-              // and nothing reads its events. The watch ends early with the session, which takes
-              // its turn along.
-              !turnStopRequested && (runFailed || announcedTurn === null)
-                ? Deferred.await(turnAnnounced).pipe(
-                    Effect.raceFirst(Stream.runDrain(turnWatch.events).pipe(Effect.ignoreCause)),
-                    Effect.timeoutOption(LATE_TURN_WATCH),
-                    Effect.andThen(
-                      Effect.suspend(() => (runFailed ? stopAnnouncedTurn : Effect.void)),
-                    ),
-                    Effect.ensuring(turnWatch.close),
-                    Effect.forkIn(scope),
-                  )
-                : turnWatch.close,
-            ),
+            // The session can publish the turn after the start returned, or after its run failed.
+            // The watch ends early with the session, which takes its turn along.
+            Exit.isFailure(shouldStart)
+              ? turnWatch.close
+              : Stream.runHead(turnWatch.events).pipe(
+                  Effect.timeoutOption(LATE_TURN_WATCH),
+                  Effect.flatMap(() => {
+                    const turn = announcedTurn;
+                    if (
+                      !turnAbandoned ||
+                      turnStop !== undefined ||
+                      turn === null ||
+                      isTerminalProviderTurnStatus(turn.status)
+                    )
+                      return Effect.void;
+                    // Stored at once, so a message sent meanwhile finds the turn.
+                    return Effect.all(
+                      [stopFailedTurn(turn.id, turn), Effect.ignoreCause(storeTurn(turn))],
+                      { concurrency: "unbounded" },
+                    ).pipe(Effect.andThen(Effect.suspend(() => storeLateStop(turn))));
+                  }),
+                  Effect.ignoreCause,
+                  Effect.ensuring(turnWatch.close),
+                  Effect.forkIn(scope),
+                ),
         );
       }),
     } satisfies RunExecutionServiceV2Shape);

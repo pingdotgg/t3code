@@ -942,12 +942,13 @@ export const make = Effect.gen(function* () {
           payload: { ...task, completionWake: "always", updatedAt: now },
         });
       }
+      const recoveredNonterminalRunIds = new Set(runs.map((run) => run.id));
+      // Past this point nothing belongs to a run this pass cut: the rest ends leftover state.
+      const cutRunEventCount = events.length;
       // No turn survives the server, so one whose run already ended is over too.
-      const unendedAttemptIds = new Set<string | null>(
-        projection.attempts.map((attempt) => attempt.id),
-      );
       for (const turn of projection.providerTurns) {
-        if (turn.runAttemptId === null || unendedAttemptIds.has(turn.runAttemptId)) continue;
+        if (turn.runAttemptId === null) continue;
+        if (projection.attempts.some((attempt) => attempt.id === turn.runAttemptId)) continue;
         events.push({
           id: yield* allocateEventId(),
           type: "provider-turn.updated",
@@ -958,9 +959,6 @@ export const make = Effect.gen(function* () {
           payload: { ...turn, status: "cancelled", completedAt: now },
         });
       }
-      const recoveredNonterminalRunIds = new Set(runs.map((run) => run.id));
-      // Past this point nothing belongs to a run this pass cut: the rest ends leftover state.
-      const cutRunEventCount = events.length;
       const cancelledStaleNodeIds = new Set<string>();
       for (const item of projection.turnItems ?? []) {
         if (item.runId !== null && recoveredNonterminalRunIds.has(item.runId)) {

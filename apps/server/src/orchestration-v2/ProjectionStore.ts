@@ -7587,7 +7587,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ON attempt.attempt_id = turn.run_attempt_id
       CROSS JOIN orchestration_v2_projection_runs AS run ON run.run_id = attempt.run_id
       WHERE ${scope} AND turn.status IN ('starting', 'running', 'waiting')
-        AND run.status IN ('completed', 'interrupted', 'failed', 'cancelled')
+        AND run.status IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')
     `;
 
     const getRecoveryThreadIds = Effect.fn("ProjectionStore.getRecoveryThreadIds")(
