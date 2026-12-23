@@ -204,6 +204,12 @@ describe("T3 device instructions", () => {
       agentFeedback: "on-request",
     })} Why does it say that?`;
     assert.equal(stripT3PromptInstructions(quotedWithFeedback), quotedWithFeedback);
+    const taggedExample =
+      "<user_request>\nExample\n</user_request>\n\n<t3_code_instructions>\nRules\n</t3_code_instructions>";
+    for (const followUp of [taggedExample, "<user_request>Explain this tag</user_request>"]) {
+      assert.equal(stripT3PromptInstructions(followUp), followUp);
+      assert.equal(stripT3PromptInstructions(`${followUp}\n${runtimeBlock}`), followUp);
+    }
     const proseExample = `Explain ${wrappedAcp}`;
     assert.equal(stripT3PromptInstructions(proseExample), proseExample);
 

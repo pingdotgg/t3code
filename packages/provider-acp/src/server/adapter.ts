@@ -158,9 +158,9 @@ import {
 import * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
 import {
   mayContainT3PromptInstructions,
-  startsWithT3PromptInstructions,
   stripT3PromptInstructions,
   t3RuntimeSuffixStart,
+  unwrapT3PromptEnvelope,
   t3AcpPromptWithInstructions,
   type T3AcpInstructionState,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
@@ -2616,15 +2616,13 @@ const shownOffset = (parts: UncutUserText["parts"], uncutOffset: number): number
 /** Keep the display text's own unwrap when the cut left the envelope intact. */
 const unwrapLoadedUserText = (text: string, uncut: UncutUserText | undefined): string => {
   if (uncut === undefined) return stripT3PromptInstructions(text);
-  if (!startsWithT3PromptInstructions(uncut.text)) {
+  const request = unwrapT3PromptEnvelope(uncut.text);
+  if (request === undefined) {
     // The cut can clip a quoted block or split a real one: judge on the uncut text, cut only the block.
     const end = t3RuntimeSuffixStart(uncut.text);
     return end === -1 ? text : text.slice(0, shownOffset(uncut.parts, end));
   }
-  const shown = stripT3PromptInstructions(text);
-  if (shown !== text) return shown;
-  const recovered = stripT3PromptInstructions(uncut.text);
-  return recovered === uncut.text ? shown : boundedContentText(recovered);
+  return unwrapT3PromptEnvelope(text) ?? boundedContentText(request);
 };
 
 const emptySnapshotState = (): SnapshotMessageState => ({
