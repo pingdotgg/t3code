@@ -20,6 +20,7 @@ import {
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -555,6 +556,28 @@ describe("CursorAdapter", () => {
         });
       assert.isFalse(yield* kept("native-cursor-run-1"));
       assert.isTrue(yield* kept("native-cursor-run-2"));
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
+  it.effect("[#30348] says the command sandbox is unavailable when the SDK rejects it", () =>
+    Effect.gen(function* () {
+      const { thread } = yield* openCursorHarness({
+        runtimePolicy: { runtimeMode: "auto" },
+        onSend: () =>
+          Effect.fail(
+            new CursorAgentSdk.CursorAgentSdkRunnerError({
+              method: "run.start",
+              cause: Object.assign(
+                new Error(
+                  "Local SDK sandboxing was requested, but sandboxing is not supported in this environment. Disable local.sandboxOptions.enabled or remove ~/.cursor/sandbox.json to run without sandboxing.",
+                ),
+                { name: "ConfigurationError" },
+              ),
+            }),
+          ),
+      });
+      const error = yield* Effect.flip(thread.startTurn("teste"));
+      assert.match(makeProviderFailure({ cause: error }).message, /sandbox/iu);
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
@@ -1745,6 +1768,9 @@ describe("CursorAdapter", () => {
         );
 
       yield* open("composer-2");
+      // An unavailable catalog lets every model through, masking a broken fixture.
+      const missing = yield* Effect.flip(open("composer-2.5"));
+      assert.match(String(missing.cause), /Cannot use this model: composer-2\.5/);
       backend.models.push("composer-2.5");
       const exit = yield* Effect.exit(open("composer-2.5"));
       assert.isTrue(
@@ -2285,9 +2311,20 @@ const fakeCursorBackend = Effect.gen(function* () {
           response.setHeader("content-type", "application/json");
           response.end(JSON.stringify({ accessToken: "synthetic-access-token" }));
           return;
-        case "/v1/models":
-          response.setHeader("content-type", "application/json");
-          response.end(JSON.stringify({ items: models.map((id) => ({ id })) }));
+        case "/aiserver.v1.AiService/AvailableModels":
+          response.setHeader("content-type", "application/proto");
+          // Local validation needs useModelParameters (11) and a gateway ID (49) per model.
+          response.end(
+            Buffer.concat([
+              Buffer.from([11 << 3, 1]),
+              ...models.map((id) =>
+                protoField(
+                  2,
+                  Buffer.concat([protoField(1, Buffer.from(id)), protoField(49, Buffer.from(id))]),
+                ),
+              ),
+            ]),
+          );
           return;
         case "/agent.v1.AgentService/RunSSE":
           response.writeHead(200, { "content-type": "application/connect+proto" });
