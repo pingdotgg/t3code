@@ -2,6 +2,8 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 import packageJson from "../../package.json" with { type: "json" };
@@ -206,6 +208,19 @@ function decodeServicePreflightResult(
   return undefined;
 }
 
+const isMissingOrBlocked = (error: ProcessRunner.ProcessRunError) => {
+  if (error._tag !== "ProcessSpawnError" || !(error.cause instanceof PlatformError.PlatformError)) {
+    return false;
+  }
+  const { _tag, cause } = error.cause.reason;
+  return (
+    _tag === "NotFound" ||
+    _tag === "PermissionDenied" ||
+    // Node has no code for Windows refusing to start a file Defender flags.
+    (Predicate.hasProperty(cause, "code") && cause.code === "UNKNOWN")
+  );
+};
+
 /** Asks a staged runtime whether it can run on this database under this launcher protocol. */
 export const runStagedServicePreflight = Effect.fn("cloud.service_preflight.run_staged")(
   function* (input: {
@@ -242,7 +257,17 @@ export const runStagedServicePreflight = Effect.fn("cloud.service_preflight.run_
         ],
         timeout: PREFLIGHT_TIMEOUT,
       })
-      .pipe(Effect.mapError((cause) => new PinnedRuntimeInstallError({ step, cause })));
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new PinnedRuntimeInstallError({
+              step: isMissingOrBlocked(cause)
+                ? "starting the new t3 executable, which is missing or blocked (antivirus software may have removed or blocked it; check its quarantine or block log)"
+                : step,
+              cause,
+            }),
+        ),
+      );
     if (result.code !== 0) {
       return yield* new PinnedRuntimeInstallError({
         step,

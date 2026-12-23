@@ -36,7 +36,7 @@ interface HarnessOptions {
   readonly managed?: boolean;
   readonly launcherProtocol?: 3 | typeof SERVICE_LAUNCHER_PROTOCOL;
   readonly preflight?: "ready" | "blocked";
-  readonly preflightSpawnFailure?: "NotFound" | "PermissionDenied";
+  readonly preflightSpawnFailure?: "NotFound" | "PermissionDenied" | "Unknown";
   readonly preflightDuration?: Duration.Input;
   readonly preflightStarted?: Deferred.Deferred<void>;
   readonly beforeDownload?: Effect.Effect<void>;
@@ -125,6 +125,7 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
               _tag: options.preflightSpawnFailure,
               module: "ChildProcess",
               method: "spawn",
+              cause: { code: options.preflightSpawnFailure.toUpperCase() },
             }),
           });
         }
@@ -253,7 +254,7 @@ it.layer(NodeServices.layer)("server self update", (it) => {
   );
 
   // regression: #63656 antivirus removed the staged executable and the error never hinted at it
-  it.effect.each(["NotFound", "PermissionDenied"] as const)(
+  it.effect.each(["NotFound", "PermissionDenied", "Unknown"] as const)(
     "points at security software when starting the staged runtime fails with %s",
     (preflightSpawnFailure) =>
       Effect.gen(function* () {

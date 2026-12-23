@@ -14,6 +14,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { NtExecutable, NtExecutableResource, Resource } from "resedit";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
@@ -73,6 +74,15 @@ export class CliArchiveLinuxArm64PageError extends Schema.TaggedError<CliArchive
 ) {
   override get message(): string {
     return `${this.executablePath} is not page-compatible with Linux arm64.`;
+  }
+}
+
+export class CliArchiveVersionInfoError extends Schema.TaggedError<CliArchiveVersionInfoError>()(
+  "CliArchiveVersionInfoError",
+  { executablePath: Schema.String, cause: Schema.Defect() },
+) {
+  override get message() {
+    return `Could not set the Windows version info of ${this.executablePath}.`;
   }
 }
 
@@ -531,37 +541,42 @@ const WindowsSigningConfig = Config.all({
   ),
 });
 
-/** Node's Windows --build-sea leaves a stale Authenticode offset pointing into rebuilt resources instead of certificates. */
-const stripStaleAuthenticodeEntry = Effect.fn("stripStaleAuthenticodeEntry")(function* (
+/** --build-sea keeps node.exe's version info, so Windows would describe t3.exe as Node.js. */
+const stampWindowsVersionInfo = Effect.fn("stampWindowsVersionInfo")(function* (
   executablePath: string,
+  version: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const bytes = yield* fs.readFile(executablePath);
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const peOffset = view.getUint32(0x3c, true);
-  if (view.getUint32(peOffset, true) !== 0x00004550) {
-    return yield* new CliArchiveInputMissingError({
-      inputPath: executablePath,
-      hint: "Expected a PE executable to strip the stale signature entry from.",
-    });
-  }
-  const optionalHeader = peOffset + 24;
-  const magic = view.getUint16(optionalHeader, true);
-  // PE data directories start at +112 (PE32+) or +96 (PE32); index 4 holds the certificate offset and size.
-  const securityEntry = optionalHeader + (magic === 0x20b ? 112 : 96) + 4 * 8;
-  const offset = view.getUint32(securityEntry, true);
-  const size = view.getUint32(securityEntry + 4, true);
-  if (offset === 0 && size === 0) return;
-  if (offset + size === bytes.byteLength) {
-    // Let signtool replace intact certificate tables ending at EOF.
-    return;
-  }
-  view.setUint32(securityEntry, 0, true);
-  view.setUint32(securityEntry + 4, 0, true);
-  yield* fs.writeFile(executablePath, bytes);
-  yield* Effect.log(
-    `[cli-archive] Cleared the stale Authenticode entry (offset ${String(offset)}, size ${String(size)}) left by --build-sea.`,
-  );
+  const stamped = yield* Effect.try({
+    try: () => {
+      // --build-sea also leaves node.exe's stale Authenticode entry, which generate() clears.
+      const executable = NtExecutable.from(bytes, { ignoreCert: true });
+      const resources = NtExecutableResource.from(executable);
+      const [info] = Resource.VersionInfo.fromEntries(resources.entries);
+      const [language] = info?.getAllLanguagesForStringValues() ?? [];
+      if (info === undefined || language === undefined) throw new Error("No version info found.");
+      // resedit reads only dotted numbers; the strings below keep the full version.
+      const [numericVersion = version] = version.split("-", 1);
+      info.setFileVersion(numericVersion);
+      info.setProductVersion(numericVersion);
+      // LegalCopyright stays: the executable still contains Node.js.
+      info.setStringValues(language, {
+        CompanyName: "T3 Tools Inc",
+        FileDescription: "T3 Code",
+        FileVersion: version,
+        InternalName: "t3",
+        OriginalFilename: "t3.exe",
+        ProductName: "T3 Code",
+        ProductVersion: version,
+      });
+      info.outputToResourceEntries(resources.entries);
+      resources.outputResource(executable);
+      return new Uint8Array(executable.generate());
+    },
+    catch: (cause) => new CliArchiveVersionInfoError({ executablePath, cause }),
+  });
+  yield* fs.writeFile(executablePath, stamped);
 });
 
 const signWindowsExecutable = Effect.fn("signWindowsExecutable")(function* (
@@ -575,7 +590,6 @@ const signWindowsExecutable = Effect.fn("signWindowsExecutable")(function* (
     yield* Effect.log("[cli-archive] Windows signing disabled (missing Azure Trusted Signing).");
     return;
   }
-  yield* stripStaleAuthenticodeEntry(executablePath);
   if ((yield* HostProcess.Platform) !== "win32") {
     yield* signWithJsign(executablePath);
     yield* Effect.log("[cli-archive] Signed t3.exe (Azure Trusted Signing via jsign).");
@@ -679,6 +693,7 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
       notarySubmissionFile: input.notarySubmissionFile,
     });
   } else if (input.platform === "win") {
+    yield* stampWindowsVersionInfo(executablePath, input.version);
     yield* signWindowsExecutable(executablePath);
   }
   if (input.platform !== "win") {
