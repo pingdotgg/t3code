@@ -1,4 +1,3 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   CheckpointId,
@@ -20,12 +19,21 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import { makeThread, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { makePullRequestServiceHarness } from "../../testkit/PullRequestServiceHarness.ts";
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
+import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import * as CheckpointCapture from "./CheckpointCaptureService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
-import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProjectStore from "./ProjectStore.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as RunFinalization from "./RunFinalizationService.ts";
 
 const threadId = ThreadId.make("thread:finalization");
@@ -100,15 +108,16 @@ const layerFinalize = (input: {
   readonly capture: Effect.Effect<void, CheckpointCapture.CheckpointCaptureExecutionError>;
   readonly refresh: (typeof RunFinalization.RunFinalizationObserver)["Service"]["refresh"];
 }) => {
-  const db = SqlitePersistence.layerMemory;
-  const stores = Layer.merge(EventStore.layer, ProjectionStore.layer).pipe(
-    Layer.provide(Layer.merge(db, NodeCrypto.layer)),
+  const runtime = ProviderReplayHarness.layerWithRegistry(
+    { name: "run-finalization" },
+    ProviderAdapterRegistry.layerFromAdapters([]),
+    { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false },
   );
-  const sink = EventSink.layer.pipe(Layer.provide(Layer.merge(stores, db)));
-  const finalization = RunFinalization.layer.pipe(
+  // Fresh, or the instance the runtime built with the real capture would be reused.
+  const finalization = Layer.fresh(RunFinalization.layer).pipe(
     Layer.provide(
       Layer.mergeAll(
-        stores,
+        runtime,
         Layer.succeed(CheckpointCapture.CheckpointCaptureServiceV2, {
           execute: () => input.capture,
         }),
@@ -120,7 +129,7 @@ const layerFinalize = (input: {
       ),
     ),
   );
-  return Layer.mergeAll(sink, finalization);
+  return Layer.mergeAll(runtime, finalization);
 };
 
 const seedCheckpointScope = Effect.gen(function* () {
@@ -265,3 +274,89 @@ it.effect.each([
     );
   }),
 );
+
+const layerObserverWithCheckout = (checkout: { readonly refName: string }) => {
+  const vcsStatus = Layer.effect(
+    VcsStatusBroadcaster.VcsStatusBroadcaster,
+    Effect.map(VcsStatusBroadcaster.make, (real) =>
+      VcsStatusBroadcaster.VcsStatusBroadcaster.of({
+        ...real,
+        refreshLocalStatus: () =>
+          Effect.sync(() => ({
+            isRepo: true,
+            hasPrimaryRemote: true,
+            isDefaultRef: checkout.refName === "main",
+            refName: checkout.refName,
+            hasWorkingTreeChanges: false,
+            workingTree: { files: [], insertions: 0, deletions: 0 },
+          })),
+      }),
+    ),
+  ).pipe(
+    Layer.provide(VcsStatusBroadcaster.layerAutoPullPolicy),
+    Layer.provide(
+      BackgroundPolicy.layer.pipe(
+        Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
+      ),
+    ),
+  );
+  const pullRequests = Layer.unwrap(
+    Effect.map(makePullRequestServiceHarness({ providers: [] }), (harness) => harness.layer),
+  );
+  return RunFinalization.layerObserver.pipe(
+    Layer.provide(Layer.mergeAll(WorkspaceEntries.layer, vcsStatus, pullRequests)),
+    Layer.provideMerge(McpToolkitSupport.makeMcpTestBaseLayer({ name: "run-finalization-branch" })),
+  );
+};
+
+it.effect("moves only the project-folder thread whose turn ended to the checked-out branch", () => {
+  const checkout = { refName: "feature/b" };
+  return Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const occurredAt = DateTime.formatIso(now);
+    const projectId = ProjectId.make("project:finalization-branch");
+    const projects = yield* ProjectStore.ProjectStoreV2;
+    yield* projects.apply({
+      sequence: 1,
+      eventId: EventId.make("evt:project"),
+      aggregateKind: "project",
+      aggregateId: projectId,
+      occurredAt,
+      commandId: null,
+      causationEventId: null,
+      correlationId: null,
+      metadata: {},
+      type: "project.created",
+      payload: {
+        projectId,
+        title: "Finalization",
+        workspaceRoot: "/repo",
+        defaultModelSelection: null,
+        scripts: [],
+        createdAt: occurredAt,
+        updatedAt: occurredAt,
+      },
+    });
+    const ended = makeThread(ThreadId.make("ended"), now, { projectId, branch: "feature/a" });
+    const sibling = makeThread(ThreadId.make("sibling"), now, { projectId, branch: "feature/a" });
+    const sink = yield* EventSink.EventSinkV2;
+    yield* sink.write({
+      events: [ended, sibling].map((thread) =>
+        threadCreatedEvent(`seed:${thread.id}`, thread, now),
+      ),
+    });
+
+    const observer = yield* RunFinalization.RunFinalizationObserver;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const branchesAfterTurn = Effect.gen(function* () {
+      yield* observer.refresh({ cwd: "/repo", threadId: ended.id, runId });
+      const shells = yield* Effect.forEach([ended.id, sibling.id], projections.getThreadShell);
+      return shells.map((shell) => shell?.branch);
+    });
+    assert.deepEqual(yield* branchesAfterTurn, ["feature/b", "feature/a"]);
+
+    // An agent that merges its pull request lands on the default branch.
+    checkout.refName = "main";
+    assert.deepEqual(yield* branchesAfterTurn, ["feature/b", "feature/a"]);
+  }).pipe(Effect.provide(layerObserverWithCheckout(checkout)));
+});

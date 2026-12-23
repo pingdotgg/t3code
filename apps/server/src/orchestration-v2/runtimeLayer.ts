@@ -228,9 +228,6 @@ const layerCheckpointCaptureServiceProvided = CheckpointCaptureService.layer.pip
     ),
   ),
 );
-const layerRunFinalizationServiceProvided = RunFinalizationService.layer.pipe(
-  Layer.provide(layerCheckpointCaptureServiceProvided),
-);
 
 const layerOrchestratorProvided = Orchestrator.layer.pipe(
   Layer.provide(
@@ -282,6 +279,9 @@ const layerThreadManagementProvided = ThreadManagementService.layerWithLegacyImp
       layerProviderSessionManagerProvided,
     ),
   ),
+);
+const layerRunFinalizationServiceProvided = RunFinalizationService.layer.pipe(
+  Layer.provide(Layer.merge(layerCheckpointCaptureServiceProvided, layerThreadManagementProvided)),
 );
 export const layerProjectSetupScriptRunner = ProjectSetupScriptRunner.layer.pipe(
   Layer.provide(layerProjectService),

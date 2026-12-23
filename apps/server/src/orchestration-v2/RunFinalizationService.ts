@@ -1,4 +1,12 @@
-import { CheckpointScopeId, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  CheckpointScopeId,
+  CommandId,
+  type OrchestrationV2ThreadShell,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
+import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Fiber from "effect/Fiber";
@@ -15,6 +23,7 @@ import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import * as CheckpointCapture from "./CheckpointCaptureService.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ThreadManagement from "./ThreadManagementService.ts";
 
 const REPOSITORY_REFRESH_CONCURRENCY = 4;
 
@@ -36,11 +45,12 @@ export class RunFinalizationRefreshError extends Schema.TaggedError<RunFinalizat
 
 export class RunFinalizationObserver extends Context.Reference<{
   readonly refreshAfterTurn: (projectId: ProjectId) => Effect.Effect<void>;
+  /** Needs thread management per call: that service is built on this observer. */
   readonly refresh: (input: {
     readonly cwd: string;
     readonly threadId: ThreadId;
     readonly runId: RunId;
-  }) => Effect.Effect<void, RunFinalizationRefreshError>;
+  }) => Effect.Effect<void, RunFinalizationRefreshError, ThreadManagement.ThreadManagementService>;
   /** Local status of the tracked repositories a run checkpointed. Returns before it finishes. */
   readonly refreshRepositories: (input: {
     readonly threadId: ThreadId;
@@ -69,6 +79,7 @@ const make = Effect.gen(function* () {
   const checkpointCapture = yield* CheckpointCapture.CheckpointCaptureServiceV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const observer = yield* RunFinalizationObserver;
+  const threads = yield* ThreadManagement.ThreadManagementService;
   const refreshes = yield* FiberSet.make<void>();
 
   const finalize: RunFinalizationService["Service"]["finalize"] = Effect.fn(
@@ -100,6 +111,7 @@ const make = Effect.gen(function* () {
               cause,
             }),
         }),
+        Effect.provideService(ThreadManagement.ThreadManagementService, threads),
         FiberSet.run(refreshes),
       );
     }
@@ -162,6 +174,25 @@ export const layerObserver = Layer.effect(
           ),
         ),
     );
+    // Only the thread whose turn ended follows the checkout; others in the folder keep the branch
+    // they worked on. Worktree threads follow WorktreeBranchSync.
+    const adoptProjectFolderBranch = Effect.fn("RunFinalizationService.adoptProjectFolderBranch")(
+      function* (thread: OrchestrationV2ThreadShell, branch: string | null, cwd: string) {
+        if (thread.branch === null || thread.worktreePath !== null) return false;
+        const project = yield* projects.getById(thread.projectId);
+        if (Option.isNone(project) || project.value.workspaceRoot !== cwd) return false;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        yield* threads.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(yield* randomUuidV4),
+          threadId: thread.id,
+          branch,
+          expectedBranch: thread.branch,
+          expectedWorktreePath: null,
+        });
+        return true;
+      },
+    );
     return {
       refreshAfterTurn: pullRequests.refreshAfterTurn,
       // A project can track dozens of repositories, so the next turn must not wait for them all.
@@ -208,16 +239,18 @@ export const layerObserver = Layer.effect(
           yield* refreshMissingRepositoryIdentity(thread.projectId).pipe(
             FiberMap.run(identityRefreshes, thread.projectId),
           );
-          if (
-            !shouldRefreshPullRequestStatus({
+          const refreshesFor = (threadBranch: string | null) =>
+            shouldRefreshPullRequestStatus({
               refName: local.refName,
               isDefaultRef: local.isDefaultRef,
-              threadBranch: thread.branch,
+              threadBranch,
               activeRunId: thread.activeRunId,
               completedRunId: runId,
-            })
-          ) {
-            return;
+            });
+          if (!refreshesFor(thread.branch)) {
+            // Ending on the default branch keeps the thread's branch, so a merged PR still settles it.
+            if (!refreshesFor(local.refName)) return;
+            if (!(yield* adoptProjectFolderBranch(thread, local.refName, cwd))) return;
           }
           // The forge CLI can take minutes, so the next turn must not wait for it. A newer
           // turn's lookup replaces a running one instead of queueing behind the cwd's lock.
