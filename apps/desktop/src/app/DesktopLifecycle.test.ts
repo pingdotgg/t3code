@@ -352,6 +352,7 @@ describe("DesktopLifecycle", () => {
     const setup = Effect.fn(function* (
       answer: Effect.Effect<DesktopQuitUi.QuitAnswer>,
       hideWindows: Effect.Effect<void> = Effect.void,
+      dialogOpens: Effect.Effect<void> = Effect.void,
     ) {
       const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
       const events: string[] = [];
@@ -364,7 +365,12 @@ describe("DesktopLifecycle", () => {
         Layer.provideMerge(layerElectronTheme),
         Layer.provideMerge(
           layerQuitServices({
-            ask: (agents) => record(`ask ${agents}`).pipe(Effect.andThen(answer)),
+            ask: (agents, onOpen) =>
+              record(`ask ${agents}`).pipe(
+                Effect.andThen(dialogOpens),
+                Effect.andThen(Effect.sync(onOpen)),
+                Effect.andThen(answer),
+              ),
             showTray: () =>
               Effect.succeed({
                 setAgents: (agents: number) => void events.push(`tray ${agents}`),
@@ -458,8 +464,17 @@ describe("DesktopLifecycle", () => {
 
     it.effect("stops the agents when quit is requested again during the dialog", () =>
       Effect.gen(function* () {
-        const { events, requestQuit } = yield* setup(Effect.never);
+        const opened = yield* Deferred.make<void>();
+        const { events, requestQuit } = yield* setup(
+          Effect.never,
+          Effect.void,
+          Deferred.await(opened),
+        );
         requestQuit();
+        // Nobody has seen the dialog yet, so this is the same request.
+        requestQuit();
+        yield* Deferred.succeed(opened, undefined);
+        yield* TestClock.adjust("1 second");
         assert.deepEqual(events, ["ask 2"]);
         requestQuit();
         assert.deepEqual(events, ["ask 2", "destroy"]);

@@ -50,10 +50,12 @@ export class DesktopQuitUi extends Context.Service<
   {
     /**
      * Asks what to do about working agents. Closing the dialog is a cancel. The quit shortcut
-     * requests another quit.
+     * requests another quit. `onOpen` runs right before the dialog shows; when it returns false,
+     * the app already exits another way and the answer is "stop".
      */
     readonly ask: (
       agents: number,
+      onOpen: () => boolean,
     ) => Effect.Effect<QuitAnswer, ElectronWindow.ElectronWindowCreateError>;
     readonly showTray: (input: {
       readonly agents: number;
@@ -191,7 +193,7 @@ export const make = Effect.gen(function* () {
   });
 
   return DesktopQuitUi.of({
-    ask: Effect.fn("desktop.quitUi.ask")(function* (agents) {
+    ask: Effect.fn("desktop.quitUi.ask")(function* (agents, onOpen) {
       const canHide = platform !== "linux" || (yield* linuxTrayHostAvailable);
       const owner = Option.filter(
         yield* electronWindow.main,
@@ -253,6 +255,7 @@ export const make = Effect.gen(function* () {
         dialog.once("closed", () => answer("cancel"));
         dialog.once("ready-to-show", () => {
           if (dialog.isDestroyed()) return;
+          if (!onOpen()) return answer("stop");
           // A held quit may have concealed the windows before an agent started.
           for (const window of Electron.BrowserWindow.getAllWindows()) window.setOpacity(1);
           runFork(electronWindow.reveal(dialog));

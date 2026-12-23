@@ -46,9 +46,9 @@ export type DesktopBackendBootstrap = typeof DesktopBackendBootstrap.Type;
 export const DESKTOP_AGENT_WORK_PATH = "/.well-known/t3/desktop-agent-work";
 
 export const DesktopAgentWork = Schema.Struct({
-  /** Threads with work that goes on without a person. */
+  /** Agents with work that goes on without a person. */
   working: NonNegativeInt,
-  /** Threads that wait on a person. One can also be working. */
+  /** Threads that wait on a person. Read only once nothing works. */
   needsInput: NonNegativeInt,
 });
 export type DesktopAgentWork = typeof DesktopAgentWork.Type;

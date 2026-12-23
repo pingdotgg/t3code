@@ -764,9 +764,10 @@ export const layerDesktopAgentWorkRoute = HttpRouter.add(
     ) {
       return HttpServerResponse.empty({ status: 404 });
     }
+    const working = yield* KeepAwake.workingThreads;
     return yield* HttpServerResponse.schemaJson(DesktopAgentWork)({
-      working: yield* KeepAwake.workingThreads,
-      needsInput: (yield* KeepAwake.restartBlockers).needsInput,
+      working,
+      needsInput: working > 0 ? 0 : (yield* KeepAwake.restartBlockers).needsInput,
     });
   }).pipe(
     Effect.catchCause((cause) =>

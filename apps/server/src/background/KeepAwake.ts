@@ -1,3 +1,4 @@
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -24,6 +25,9 @@ import { holdWindowsSleepInhibitorNative } from "./windowsKeepAwake.ts";
 
 // Bridges gaps between back-to-back runs, so a long-idle machine does not sleep mid-queue.
 const RELEASE_GRACE = Duration.seconds(60);
+
+// Long enough for most commands that print nothing while another part of the agent waits.
+const QUIET_WITH_OPEN_REQUEST = Duration.minutes(5);
 
 // Events that can change whether any run, background task or checks-pending watch is holding work.
 const workEvents: ReadonlySet<OrchestrationV2DomainEvent["type"]> = new Set([
@@ -305,107 +309,88 @@ export const restartBlockers = Effect.gen(function* () {
 });
 
 /**
- * How many threads have work that goes on without a person. One thread can wait on an approval while
- * its subagent runs, so this is not `restartBlockers.threads - needsInput`.
+ * How many agents have work that goes on without a person. Providers do not record which part of an
+ * agent a request holds up, so one with an open request counts until everything in it is quiet.
  */
 export const workingThreads = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const pending = sql`status = 'pending' AND kind NOT IN ('dynamic_tool_call', 'auth_refresh')`;
+  const now = yield* DateTime.now;
+  const quietSince = DateTime.formatIso(DateTime.subtractDuration(now, QUIET_WITH_OPEN_REQUEST));
   const rows = yield* sql<{ readonly working: number }>`
     WITH RECURSIVE
-    -- Each pending request with every node above it, up to the run or subagent that asked.
-    asking(request_id, node_id) AS (
-      SELECT runtime_request_id, node_id
-      FROM orchestration_v2_projection_runtime_requests WHERE ${pending}
-      UNION
-      SELECT asking.request_id, node.parent_node_id
-      FROM asking JOIN orchestration_v2_projection_nodes AS node ON node.node_id = asking.node_id
-      WHERE node.parent_node_id IS NOT NULL
-    ),
-    background_task AS MATERIALIZED (
-      SELECT provider_thread.thread_id, task.value AS task,
-        json_extract(task.value, '$.taskId') AS task_id
-      FROM orchestration_v2_projection_provider_threads AS provider_thread
-        INDEXED BY orchestration_v2_projection_provider_threads_pending_tasks_idx,
-        json_each(provider_thread.payload_json, '$.pendingBackgroundTasks') AS task
-      WHERE CASE WHEN json_valid(provider_thread.payload_json)
-        THEN json_array_length(provider_thread.payload_json, '$.pendingBackgroundTasks') > 0
-        ELSE 0 END
-    ),
     subagent AS MATERIALIZED (
-      -- Either id can be NULL, and NULL IN (...) is NULL, which would drop the subagent.
-      SELECT active.*,
-        IFNULL((thread_id, task_id) IN (SELECT thread_id, task_id FROM background_task), 0)
-          AS in_background,
-        subagent_id IN (SELECT node_id FROM asking)
-          -- Codex asks in the subagent's own thread.
-          OR IFNULL(child_thread_id IN (
-            SELECT thread_id FROM orchestration_v2_projection_runtime_requests WHERE ${pending}
-          ), 0) AS asks
-      FROM (
-        SELECT thread_id, subagent_id, child_thread_id,
-          CASE WHEN json_valid(payload_json)
-          THEN json_extract(payload_json, '$.nativeTaskRef.nativeId') END AS task_id
-        FROM orchestration_v2_projection_subagents
-          INDEXED BY orchestration_v2_projection_subagents_settled_idx
-        WHERE origin = 'provider_native' AND status IN ('pending', 'running', 'waiting')
-      ) AS active
+      SELECT thread_id, child_thread_id FROM orchestration_v2_projection_subagents
+        INDEXED BY orchestration_v2_projection_subagents_settled_idx
+      WHERE origin = 'provider_native' AND status IN ('pending', 'running', 'waiting')
     ),
-    live_run AS MATERIALIZED (
-      SELECT run_id, thread_id, status, payload_json FROM orchestration_v2_projection_runs
-        INDEXED BY orchestration_v2_projection_runs_recovery_idx
-      WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
-    ),
-    working AS (
-      SELECT thread_id FROM live_run AS run
-      WHERE status IN ('preparing', 'starting', 'running')
-        AND NOT EXISTS (
-          SELECT 1 FROM orchestration_v2_projection_turn_items AS secret
-            INDEXED BY orchestration_v2_projection_turn_items_active_run_idx
-          WHERE secret.thread_id = run.thread_id AND secret.run_id = run.run_id
-            AND secret.status IN ('pending', 'running', 'waiting')
-            AND secret.type = 'secret_request' AND secret.status = 'waiting'
-        )
-        -- A run waits for its own request and for a foreground subagent's. It goes on beside a
-        -- background subagent that asks.
-        AND NOT EXISTS (
-          SELECT 1 FROM subagent
-          WHERE subagent.thread_id = run.thread_id AND asks AND NOT in_background
-        )
-        AND NOT EXISTS (
-          SELECT 1 FROM orchestration_v2_projection_runtime_requests AS request
-          WHERE request.thread_id = run.thread_id AND ${pending}
-            AND NOT EXISTS (
-              SELECT 1 FROM asking JOIN subagent ON subagent.subagent_id = asking.node_id
-              WHERE asking.request_id = request.runtime_request_id
+    -- Each active thread with every thread above it. A subagent writes, and can ask, in its own.
+    active(thread_id, owner_id) AS (
+      SELECT thread_id, thread_id FROM (
+        SELECT run.thread_id FROM orchestration_v2_projection_runs AS run
+          INDEXED BY orchestration_v2_projection_runs_recovery_idx
+        JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = run.thread_id
+        -- The IN term must match the partial index.
+        WHERE run.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+          AND run.status != 'waiting'
+          -- A queued message starts once the last run's checkpoint is captured. Any other one
+          -- without a live run waits for a person, a usage limit or a pull request.
+          AND (run.status != 'queued' OR (
+            thread.archived_at IS NULL
+            AND CASE WHEN json_valid(run.payload_json)
+                THEN json_extract(run.payload_json, '$.queueHeld') END IS NOT 1
+            AND EXISTS (
+              SELECT 1 FROM orchestration_v2_effect_outbox
+              WHERE thread_id = run.thread_id AND status IN ('pending', 'running')
+                AND effect_type = 'checkpoint.capture'
             )
-        )
+          ))
+        UNION
+        SELECT thread_id FROM subagent
+        UNION
+        SELECT child_thread_id FROM subagent WHERE child_thread_id IS NOT NULL
+        UNION
+        SELECT provider_thread.thread_id
+        FROM orchestration_v2_projection_provider_threads AS provider_thread
+          INDEXED BY orchestration_v2_projection_provider_threads_pending_tasks_idx,
+          json_each(provider_thread.payload_json, '$.pendingBackgroundTasks') AS task
+        WHERE CASE WHEN json_valid(provider_thread.payload_json)
+          THEN json_array_length(provider_thread.payload_json, '$.pendingBackgroundTasks') > 0
+          ELSE 0 END
+          AND (json_extract(task.value, '$.awaited') = 1
+            OR json_extract(task.value, '$.kind') IN ('subagent', 'background_task'))
+          AND json_extract(task.value, '$.needsUserAction') IS NOT 1
+      )
       UNION
-      -- Between two runs. A queued message behind a live run changes nothing.
-      SELECT queued.thread_id FROM live_run AS queued
-      JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = queued.thread_id
-      WHERE queued.status = 'queued' AND thread.archived_at IS NULL
-        AND CASE WHEN json_valid(queued.payload_json)
-            THEN json_extract(queued.payload_json, '$.queueHeld') END IS NOT 1
-        AND NOT EXISTS (
-          SELECT 1 FROM live_run WHERE thread_id = queued.thread_id AND status != 'queued'
-        )
-      UNION
-      SELECT thread_id FROM subagent WHERE NOT asks
-      UNION
-      SELECT thread_id FROM background_task
-      WHERE (json_extract(task, '$.awaited') = 1
-          OR json_extract(task, '$.kind') IN ('subagent', 'background_task'))
-        AND json_extract(task, '$.needsUserAction') IS NOT 1
-        AND NOT EXISTS (
-          SELECT 1 FROM subagent
-          WHERE subagent.thread_id = background_task.thread_id
-            AND subagent.task_id = background_task.task_id AND asks
-        )
+      SELECT active.thread_id, parent.thread_id
+      FROM active JOIN orchestration_v2_projection_subagents AS parent
+        ON parent.child_thread_id = active.owner_id AND parent.origin = 'provider_native'
     )
-    SELECT COUNT(*) AS working FROM working
-    JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = working.thread_id
-    WHERE thread.deleted_at IS NULL
+    SELECT COUNT(*) AS working FROM (
+      SELECT owner.thread_id FROM active
+      JOIN orchestration_v2_projection_threads AS owner ON owner.thread_id = active.owner_id
+      JOIN orchestration_v2_projection_threads AS part
+        ON part.thread_id IN (active.thread_id, active.owner_id)
+      WHERE owner.deleted_at IS NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_subagents
+          WHERE child_thread_id = owner.thread_id AND origin = 'provider_native'
+        )
+      GROUP BY owner.thread_id
+      HAVING MAX(part.updated_at) > ${quietSince} OR NOT MAX(
+        EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runtime_requests
+          WHERE thread_id = part.thread_id AND status = 'pending'
+            AND kind NOT IN ('dynamic_tool_call', 'auth_refresh')
+            -- An agent goes on after a question that is answered with a message.
+            AND json_extract(payload_json, '$.responseCapability.type') IS NOT 'message'
+        ) OR EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_turn_items
+            INDEXED BY orchestration_v2_projection_turn_items_active_run_idx
+          WHERE thread_id = part.thread_id AND status IN ('pending', 'running', 'waiting')
+            AND type = 'secret_request' AND status = 'waiting'
+        )
+      )
+    )
   `.pipe(NodeSqliteClient.readOnly);
   return rows[0]?.working ?? 0;
 });

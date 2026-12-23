@@ -113,10 +113,11 @@ const requestDesktopShutdownAndWait = Effect.fn("desktop.lifecycle.requestShutdo
 
 interface QuitState {
   /**
-   * `asking`: the dialog about working agents is open. `background`: the app is hidden behind its
-   * tray icon until they finish. A quit request in either one stops the agents.
+   * `counting`: a quit request looks for working agents, and another one changes nothing.
+   * `asking`: the dialog about them is open. `background`: the app is hidden behind its tray icon
+   * until they finish. A quit request in either of those stops the agents.
    */
-  phase: "running" | "asking" | "background" | "waiting" | "allowed";
+  phase: "running" | "counting" | "asking" | "background" | "waiting" | "allowed";
   waitingSinceNanos: bigint;
   /** Shown from the choice to finish in the background until the app opens again or exits. */
   tray?: DesktopQuitUi.BackgroundTray;
@@ -232,7 +233,7 @@ function handleBeforeQuit(
     return;
   }
   if (quit.phase === "running") askAboutAgents();
-  else stopAndQuit(runEffect, quit);
+  else if (quit.phase !== "counting") stopAndQuit(runEffect, quit);
 }
 
 function stopAndQuit(runEffect: RunEffect, quit: QuitState): void {
@@ -361,11 +362,22 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
 
     const askAboutAgents = Effect.gen(function* () {
       // A failed start or an update already decided to exit.
-      const agents = (yield* Ref.get(state.quitting)) ? 0 : (yield* readAgentWork).working;
-      const answer = agents === 0 ? "stop" : yield* quitUi.ask(agents);
+      const exiting = yield* Ref.get(state.quitting);
+      const agents = exiting ? 0 : (yield* readAgentWork).working;
+      const onOpen = () => {
+        if (quit.phase !== "counting" || Ref.getUnsafe(state.quitting)) return false;
+        quit.phase = "asking";
+        return true;
+      };
+      const answer = agents === 0 ? "stop" : yield* quitUi.ask(agents, onOpen);
       // Another quit request, a signal or an update took over meanwhile.
-      if (quit.phase !== "asking") return;
-      if (answer === "stop") return stopAndQuit(runEffect, quit);
+      if (quit.phase !== "counting" && quit.phase !== "asking") return;
+      if (answer === "stop") {
+        if (exiting || !(yield* Ref.get(state.quitting))) return stopAndQuit(runEffect, quit);
+        // An update or a failed start began meanwhile. Decide again, because an install can own the exit.
+        yield* returnToRunning;
+        return yield* electronApp.quit;
+      }
       if (answer === "background") {
         const hidden = yield* finishInBackground(agents).pipe(
           Effect.as(true),
@@ -387,7 +399,9 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
         logLifecycleError("could not ask about working agents", { cause }).pipe(
           Effect.andThen(
             Effect.sync(() => {
-              if (quit.phase === "asking") stopAndQuit(runEffect, quit);
+              if (quit.phase === "counting" || quit.phase === "asking") {
+                stopAndQuit(runEffect, quit);
+              }
             }),
           ),
         ),
@@ -427,7 +441,7 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
         quit,
         () => environment.platform === "linux" && Effect.runSyncWith(context)(isInstallActive),
         () => {
-          quit.phase = "asking";
+          quit.phase = "counting";
           void runEffect(Ref.set(state.quitPending, true).pipe(Effect.andThen(askAboutAgents)));
         },
       );
@@ -449,6 +463,7 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
         if (quit.phase !== "waiting" && quit.phase !== "allowed") stopAndQuit(runEffect, quit);
       });
     }
+    yield* electronApp.on("second-instance", () => void runEffect(leaveBackground));
     yield* electronApp.on("activate", () => {
       void runEffect(
         Effect.gen(function* () {
