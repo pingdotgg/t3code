@@ -17,7 +17,7 @@ import {
   type ProviderChangeRequestSummary,
   type PullRequestProviderApi,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
-import type { BitbucketPullRequest } from "./bitbucketPullRequestJson.ts";
+import { mentionDisplay, type BitbucketPullRequest } from "./bitbucketPullRequestJson.ts";
 import { definition } from "../shared/definition.ts";
 
 const CAPABILITIES: PullRequestCapabilities = {
@@ -304,9 +304,7 @@ export const make = Effect.gen(function* () {
             deletions: diffStat.deletions,
             changedFiles: diffStat.changedFiles,
             body: pullRequest.body,
-            ...(pullRequest.displayBody === undefined
-              ? {}
-              : { displayBody: pullRequest.displayBody }),
+            ...mentionDisplay(pullRequest.body, pullRequest.bodyHtml),
             mergedAt: pullRequest.state === "merged" ? pullRequest.closedAt : null,
             closedAt: pullRequest.state === "closed" ? pullRequest.closedAt : null,
             reviewers: pullRequest.reviewers,

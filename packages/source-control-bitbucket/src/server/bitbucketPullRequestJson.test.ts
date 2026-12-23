@@ -170,8 +170,8 @@ describe("decodeCommentsJson", () => {
           {
             id: 3,
             content: {
-              raw: "@{712020:11111111-2222-4333-8444-555555555555} please check",
-              html: '<p><span class="ap-mention" data-atlassian-id="712020:11111111-2222-4333-8444-555555555555">@Alex Smith</span> please check</p>',
+              raw: "@{712020:11111111-2222-4333-8444-555555555555} please check `@{712020:11111111-2222-4333-8444-555555555555}`",
+              html: '<p><span class="ap-mention" data-atlassian-id="712020:11111111-2222-4333-8444-555555555555">@Alex Smith</span> please check <code>@{712020:11111111-2222-4333-8444-555555555555}</code></p>',
             },
             created_on: "2026-06-16T05:04:32.258456+00:00",
           },
@@ -179,9 +179,13 @@ describe("decodeCommentsJson", () => {
       ),
     );
     expect(comments).toHaveLength(1);
-    expect(JSON.stringify(comments[0])).toContain("@Alex Smith please check");
+    expect(comments[0]?.displayBody).toBe(
+      "@Alex Smith please check `@{712020:11111111-2222-4333-8444-555555555555}`",
+    );
     // Editing starts from the body, so it must keep the mention Bitbucket understands.
-    expect(comments[0]?.body).toBe("@{712020:11111111-2222-4333-8444-555555555555} please check");
+    expect(comments[0]?.body).toBe(
+      "@{712020:11111111-2222-4333-8444-555555555555} please check `@{712020:11111111-2222-4333-8444-555555555555}`",
+    );
   });
 
   it("reads a comment pinned to a file as a review comment", () => {

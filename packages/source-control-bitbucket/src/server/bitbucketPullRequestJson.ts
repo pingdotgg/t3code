@@ -240,7 +240,8 @@ export interface BitbucketPullRequest {
   /** Merge/decline time; later comments move `updatedAt`. */
   readonly closedAt: string | null;
   readonly body: string;
-  readonly displayBody?: string;
+  /** The body rendered by Bitbucket. Only detail reads need the names in it. */
+  readonly bodyHtml: string | null;
   readonly reviewRequestLogins: ReadonlyArray<string>;
   readonly reviewers: ReadonlyArray<PullRequestActor>;
   readonly reviewerIds: ReadonlyArray<string>;
@@ -259,24 +260,47 @@ const HTML_ENTITIES: Record<string, string> = {
 /**
  * Raw text names a mentioned user only as `@{account id}`; the rendered HTML has the name. The raw
  * text must stay the body, because saving a name back would lose the mention.
+ *
+ * Code can show the same token literally, so each one is paired with its place in the HTML. An id
+ * the two do not hold equally often stays as it is.
  */
-function mentionDisplay(
+export function mentionDisplay(
   raw: string,
   html: string | null | undefined,
 ): { readonly displayBody?: string } {
   if (!html || !raw.includes("@{")) return {};
   const names = new Map<string, string>();
-  for (const [, attributes = "", text = ""] of html.matchAll(/<span\b([^<>]*)>([^<]*)<\/span>/g)) {
-    const id = /\bdata-atlassian-id="([^"]+)"/.exec(attributes)?.[1];
-    if (id === undefined || !attributes.includes("ap-mention")) continue;
-    const name = text.replace(/&(?:amp|lt|gt|quot|#39|#x27);/g, (entity) => HTML_ENTITIES[entity]!);
-    // People choose their names, so one must not format or link the comment around it.
-    names.set(id, name.replace(/[\\`*[\]<>~|&]|\b_|_\b/g, "\\$&"));
+  const rendered = html
+    .replace(/<span\b([^<>]*)>([^<]*)<\/span>/g, (span, attributes: string, text: string) => {
+      const id = /\bdata-atlassian-id="([^"]+)"/.exec(attributes)?.[1];
+      if (id === undefined || !attributes.includes("ap-mention")) return span;
+      const name = text.replace(
+        /&(?:amp|lt|gt|quot|#39|#x27);/g,
+        (entity) => HTML_ENTITIES[entity]!,
+      );
+      // People choose their names, so one must not format or link the comment around it.
+      names.set(id, name.replace(/[\\`*[\]<>~|&]|\b_|_\b/g, "\\$&"));
+      return `@{\0${id}}`;
+    })
+    .replace(/<[^<>]*>/g, "");
+  if (names.size === 0) return {};
+  const mentions = new Map<string, boolean[]>();
+  for (const [, mark, id = ""] of rendered.matchAll(/@\{(\0?)([^{}\s]+)\}/g)) {
+    const places = mentions.get(id);
+    if (places === undefined) mentions.set(id, [mark !== ""]);
+    else places.push(mark !== "");
   }
-  const displayBody = raw.replace(
-    /@\{([^{}\s]+)\}/g,
-    (token, id: string) => names.get(id) ?? token,
-  );
+  const tokens = /@\{([^{}\s]+)\}/g;
+  const counts = new Map<string, number>();
+  for (const [, id = ""] of raw.matchAll(tokens)) counts.set(id, (counts.get(id) ?? 0) + 1);
+  const seen = new Map<string, number>();
+  const displayBody = raw.replace(tokens, (token, id: string) => {
+    const places = mentions.get(id);
+    if (places === undefined || places.length !== counts.get(id)) return token;
+    const place = seen.get(id) ?? 0;
+    seen.set(id, place + 1);
+    return places[place] ? (names.get(id) ?? token) : token;
+  });
   return displayBody === raw ? {} : { displayBody };
 }
 
@@ -362,7 +386,7 @@ function toPullRequest(raw: typeof RawPullRequestSchema.Type): BitbucketPullRequ
     updatedAt: toIsoUtc(raw.updated_on),
     closedAt: raw.closed_on == null ? null : toIsoUtc(raw.closed_on),
     body: raw.description ?? "",
-    ...mentionDisplay(raw.description ?? "", raw.summary?.html),
+    bodyHtml: raw.summary?.html ?? null,
     reviewRequestLogins: reviewers.map((reviewer) => reviewer.login),
     reviewers,
     reviewerIds: (raw.reviewers ?? []).flatMap((reviewer) => trimmed(reviewer.uuid) ?? []),
@@ -472,7 +496,9 @@ export function decodeWorkspaceMembersJson(
   return Result.succeed({ items, next: trimmed(decoded.success.next) });
 }
 
-export type BitbucketRawComment = typeof RawCommentSchema.Type;
+export type BitbucketRawComment = typeof RawCommentSchema.Type & {
+  readonly displayBody?: string;
+};
 
 export interface BitbucketComments {
   readonly comments: ReadonlyArray<PullRequestComment>;
@@ -496,7 +522,7 @@ export function buildReviewThreads(
   };
 
   const threads = new Map<number, PullRequestReviewThread>();
-  const replies = new Map<number, Array<typeof RawCommentSchema.Type>>();
+  const replies = new Map<number, Array<BitbucketRawComment>>();
   for (const comment of comments) {
     const root = rootOf(comment);
     const inline = root.inline;
@@ -527,7 +553,7 @@ export function buildReviewThreads(
         id: String(comment.id),
         author: toActor(comment.user),
         body: comment.content?.raw ?? "",
-        ...mentionDisplay(comment.content?.raw ?? "", comment.content?.html),
+        ...(comment.displayBody === undefined ? {} : { displayBody: comment.displayBody }),
         createdAt: toIsoUtc(comment.created_on),
         url: trimmed(comment.links?.html?.href),
       }));
@@ -549,14 +575,15 @@ export function decodeCommentsJson(raw: string): Result.Result<BitbucketComments
     if (comment.deleted === true || comment.pending === true) continue;
     const body = comment.content?.raw ?? "";
     if (body.trim().length === 0) continue;
-    kept.push(comment);
+    const display = mentionDisplay(body, comment.content?.html);
+    kept.push({ ...comment, ...display });
     const path = comment.inline?.path || null;
     comments.push({
       id: String(comment.id),
       kind: path === null ? "issue-comment" : "review-comment",
       author: toActor(comment.user),
       body,
-      ...mentionDisplay(body, comment.content?.html),
+      ...display,
       createdAt: toIsoUtc(comment.created_on),
       url: trimmed(comment.links?.html?.href),
       path,
