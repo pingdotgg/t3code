@@ -99,7 +99,11 @@ import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
-import { buildFileReviewComment, type ReviewCommentContext } from "~/reviewCommentContext";
+import {
+  buildFileReviewComment,
+  fileReviewCommentMatches,
+  type ReviewCommentContext,
+} from "~/reviewCommentContext";
 import { assetEnvironment } from "~/state/assets";
 import { useFileDownload } from "./useFileDownload";
 import { usePreviewAvailable } from "~/browser/previewRuntime";
@@ -133,6 +137,7 @@ import {
   normalizeFileCommentRange,
   remapFileCommentAnnotations,
   promptFileCommentEntries,
+  restoreFileCommentAnnotations,
 } from "./fileCommentAnnotations";
 import { clearFileEditorNativeSelection, installFileEditorDismissal } from "./fileEditorDismissal";
 import {
@@ -163,6 +168,8 @@ import { projectFileCacheKey } from "./fileContentRevision";
 import {
   filePreviewReadErrorMessage,
   isMarkdownPreviewFile,
+  RENDER_MARKDOWN_IN_DIALOG_STORAGE_KEY,
+  RENDER_MARKDOWN_STORAGE_KEY,
   resolveFilePreviewPath,
   shouldShowFileExplorer,
   workspaceAssetResource,
@@ -199,6 +206,8 @@ interface FilePreviewPanelProps {
   keptDocumentPaths?: ReadonlyArray<string> | undefined;
   onAttachFile?: AttachPreviewFile | undefined;
   threadRef: ScopedThreadRef;
+  /** Shown over the chat to read one file: Markdown opens rendered and the explorer closed. */
+  dialog?: boolean;
   composerDraftTarget: ScopedThreadRef | DraftId;
   keybindings: ResolvedKeybindingsConfig;
   availableEditors: ReadonlyArray<EditorId>;
@@ -219,7 +228,6 @@ const MermaidFilePreview = lazy(() =>
 );
 
 const FILE_EXPLORER_STORAGE_KEY = "t3code.fileExplorerOpen";
-const RENDER_MARKDOWN_STORAGE_KEY = "t3code.renderMarkdown";
 const RENDER_BROWSER_FILE_STORAGE_KEY = "t3code.renderBrowserFile";
 const RENDER_TABLE_STORAGE_KEY = "t3code.renderTable";
 type FilePostRender = <LAnnotation>(
@@ -1064,13 +1072,13 @@ function EditableFileSurface({
   const messages = useMessages();
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
   const removeReviewComment = useComposerDraftStore((store) => store.removeReviewComment);
-  const promptCommentIds = new Set(
-    useComposerDraftStore(
-      (store) =>
-        store.getComposerDraft(composerDraftTarget)?.reviewComments ?? EMPTY_REVIEW_COMMENTS,
-    ).map((comment) => comment.id),
+  const reviewComments = useComposerDraftStore(
+    (store) => store.getComposerDraft(composerDraftTarget)?.reviewComments ?? EMPTY_REVIEW_COMMENTS,
   );
-  const [lineAnnotations, setLineAnnotations] = useState<FileCommentLineAnnotation[]>([]);
+  const promptCommentIds = new Set(reviewComments.map((comment) => comment.id));
+  const [lineAnnotations, setLineAnnotations] = useState<FileCommentLineAnnotation[]>(() =>
+    restoreFileCommentAnnotations(reviewComments, relativePath, contents),
+  );
   const [selectionOverride, setSelectionOverride] = useState<FileSelectionOverride | null>(null);
   const selectedRange =
     selectionOverride?.revealRequestId === revealRequestId ? selectionOverride.range : null;
@@ -1100,11 +1108,17 @@ function EditableFileSurface({
     // hidden yet keep line selection and the comment button off for the whole file.
     // Lone CR breaks lines too, as the editor and resolveRevealLine count them.
     const lineCount = lineAnnotations.length ? countLineBreaks(contents) + 1 : 0;
-    if (lineAnnotations.some((annotation) => annotation.lineNumber > lineCount)) {
+    // The view can open on cached contents, so restored comments are checked again here.
+    const isStale = (entry: FileCommentAnnotationEntry) => {
+      if (entry.kind === "draft") return entry.endLine > lineCount;
+      if (!entry.restored) return false;
+      const comment = reviewComments.find((candidate) => candidate.id === entry.id);
+      return !comment || !fileReviewCommentMatches(comment, contents);
+    };
+    if (lineAnnotations.some((annotation) => annotation.metadata.entries.some(isStale))) {
       setLineAnnotations(
         lineAnnotations.flatMap((annotation) => {
-          if (annotation.lineNumber <= lineCount) return [annotation];
-          const entries = annotation.metadata.entries.filter((entry) => entry.kind !== "draft");
+          const entries = annotation.metadata.entries.filter((entry) => !isStale(entry));
           return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
         }),
       );
@@ -1562,6 +1576,7 @@ function FilePreviewPanelContent({
   keptDocumentPaths,
   onAttachFile,
   threadRef,
+  dialog = false,
   composerDraftTarget,
   keybindings,
   availableEditors,
@@ -1668,7 +1683,7 @@ function FilePreviewPanelContent({
   });
   // Everything preview-related keys off previewPath; a folder has no preview.
   const previewPath = isFolder ? null : relativePath;
-  const [explorerOpen, setExplorerOpen] = useState(initialExplorerOpen);
+  const [explorerOpen, setExplorerOpen] = useState(() => !dialog && initialExplorerOpen());
   const [documentActionsSlot, setDocumentActionsSlot] = useState<HTMLElement | null>(null);
   const showExplorer = shouldShowFileExplorer({
     relativePath: previewPath,
@@ -1676,8 +1691,8 @@ function FilePreviewPanelContent({
     attachmentOpen: attachment !== undefined,
   });
   const [renderMarkdownPreferred, setRenderMarkdownPreferred] = useLocalStorage(
-    RENDER_MARKDOWN_STORAGE_KEY,
-    false,
+    dialog ? RENDER_MARKDOWN_IN_DIALOG_STORAGE_KEY : RENDER_MARKDOWN_STORAGE_KEY,
+    dialog,
     Schema.Boolean,
   );
   const [renderBrowserFilePreferred, setRenderBrowserFilePreferred] = useLocalStorage(
@@ -1918,6 +1933,7 @@ function FilePreviewPanelContent({
   const toggleExplorer = () => {
     setExplorerOpen((current) => {
       const next = !current;
+      if (dialog) return next;
       try {
         setLocalStorageItem(FILE_EXPLORER_STORAGE_KEY, next, Schema.Boolean);
       } catch (error) {
@@ -2036,7 +2052,7 @@ function FilePreviewPanelContent({
                     : null,
                 );
                 // The local flag resets on remount; settle the stored reveal so the choice sticks.
-                if (pressed && requestedPath !== null && attachment === undefined) {
+                if (pressed && !dialog && requestedPath !== null && attachment === undefined) {
                   useRightPanelStore
                     .getState()
                     .settleFileReveal(threadRef, requestedPath, revealRequestId);

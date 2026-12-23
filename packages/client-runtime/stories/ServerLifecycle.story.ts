@@ -231,6 +231,16 @@ describe("Spec: Server Self-Update Recovery", () => {
     );
   });
 
+  it.effect("sends a settings save while a server update is still running", () => {
+    const host = Server.updateHost("env-update-settings-save", "boot-service");
+
+    return Story.make({ name: "update-settings-save", hosts: [host] })(
+      Server.connect(host),
+      Server.startUpdate(host, "0.0.31", { mode: "loss", loss: "cancel", awaitInstalling: true }),
+      Server.expectSettingsSaveSent(host),
+    );
+  });
+
   it.effect("fails without resuming when a boot-service update closes with no progress", () => {
     const host = Server.updateHost("env-update-boot-no-progress", "boot-service");
 
