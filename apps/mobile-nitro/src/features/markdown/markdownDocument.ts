@@ -1,5 +1,4 @@
 import { fileLinkLabel } from "@t3tools/shared/fileLinks";
-import { scriptNumber } from "@t3tools/shared/markdownClipboard";
 import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
 import {
   bareMarkdownLinkDestinationEnd,
@@ -15,6 +14,7 @@ import {
   parseMarkdownFileLink,
   visitMarkdownLines,
 } from "@t3tools/shared/markdownLinks";
+import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import {
   markdownWithNativeAutolinks as wrapNativeAutolinks,
   mayShareUnfinishedHtmlTag,
@@ -1386,16 +1386,9 @@ export const markdownWithHtmlImages = cached((markdown: string): string =>
 
 const HTML_IMAGE = /<img\b/i;
 
-function wholePreparedMarkdown(
-  text: string,
-  nativeAutolinks: boolean,
-  windowsDrivePaths?: boolean,
-) {
+export function markdownWithoutFileLinks(text: string, nativeAutolinks: boolean) {
   const markdown = markdownWithHtmlImages(markdownWithHtmlScriptNumbers(text));
-  return markdownWithMultilineFileLinks(
-    nativeAutolinks ? markdownWithNativeAutolinks(markdown) : markdown,
-    windowsDrivePaths,
-  );
+  return nativeAutolinks ? markdownWithNativeAutolinks(markdown) : markdown;
 }
 
 function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: boolean) {
@@ -1432,7 +1425,10 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
       HTML_IMAGE.test(blocks.tail) ||
       (blocks.finished.opensTag && mayShareUnfinishedHtmlTag.later(blocks.tail))
     ) {
-      return wholePreparedMarkdown(text, nativeAutolinks, windowsDrivePaths);
+      return markdownWithMultilineFileLinks(
+        markdownWithoutFileLinks(text, nativeAutolinks),
+        windowsDrivePaths,
+      );
     }
     return blocks.finished.markdown + prepared(blocks.tail).markdown;
   });

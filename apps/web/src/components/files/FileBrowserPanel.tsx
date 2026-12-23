@@ -11,6 +11,7 @@ import type { ContextMenuSource, EnvironmentId, ProjectEntry } from "@t3tools/co
 import { FileTree, useFileTree, useFileTreeSearch, useFileTreeSelector } from "@pierre/trees/react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
+import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import { T, useGT, useMessages } from "gt-react";
@@ -48,6 +49,7 @@ import {
 import { buildFileTreePathUpdates, shouldRebuildFileTree } from "./fileTreePathReconciliation";
 import { loadFileAncestors } from "./loadFileAncestors";
 import { useDirectoryEntries } from "./useDirectoryEntries";
+import { useFileCopy } from "./useFileCopy";
 import { useFileDownload } from "./useFileDownload";
 import { useProjectPathSearch } from "~/state/queries";
 import type { FileTabMode } from "~/rightPanelStore";
@@ -112,6 +114,7 @@ function FileSearchField({
     <InputGroup variant="ghost" className="h-7 min-w-0 flex-1">
       {/* Native search inputs clear on Escape even during IME composition. */}
       <InputGroupInput
+        dir="ltr"
         ref={ref}
         type="text"
         role="searchbox"
@@ -196,6 +199,7 @@ export default function FileBrowserPanel({
   const composerRef = useComposerHandleContext();
   const fileContextMenu = useFileContextMenu(environmentId);
   const downloadFile = useFileDownload(environmentId);
+  const copyFile = useFileCopy(environmentId);
   const {
     entries: directoryEntries,
     load,
@@ -272,6 +276,9 @@ export default function FileBrowserPanel({
             ...(downloadFile && item.kind !== "directory"
               ? [{ id: "download", label: gt({ context: "verb, saves a file" })`Download` }]
               : []),
+            ...(copyFile && item.kind !== "directory"
+              ? [{ id: "copy-file", label: gt`Copy file` }]
+              : []),
             { id: "copy-path", label: gt`Copy path` },
             { id: "copy-mention", label: gt`Copy mention` },
             { id: "add-to-chat", label: gt`Add to chat` },
@@ -296,7 +303,11 @@ export default function FileBrowserPanel({
           return;
         }
         if (clicked === "download") {
-          downloadFile?.(cwd, relativePath);
+          downloadFile?.(cwd, projectPanelPath(relativePath));
+          return;
+        }
+        if (clicked === "copy-file") {
+          copyFile?.(cwd, projectPanelPath(relativePath));
           return;
         }
         if (clicked === "copy-path" || clicked === "copy-mention") {
@@ -674,7 +685,7 @@ export default function FileBrowserPanel({
       onKeyDown={(event) => {
         stopFollowingReveal();
         const isModPressed = isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
-        if (!isModPressed || event.altKey || event.shiftKey || event.key.toLowerCase() !== "f")
+        if (!isModPressed || event.altKey || event.shiftKey || !resolveEventKeys(event).has("f"))
           return;
         event.preventDefault();
         focusSearch();
