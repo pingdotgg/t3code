@@ -1331,18 +1331,27 @@ const make = Effect.gen(function* () {
           appendTruncationMarker: true,
         });
       const name = `Git repository ${path.basename(cwd)}`;
-      // An agent can write this config, and Git runs these commands during the checks below.
-      const commands = yield* inspect([
-        "config",
-        "--local",
-        "--includes",
-        "--get-regexp",
-        "^(core\\.(fsmonitor|sshcommand)|filter\\..*|remote\\..*\\.uploadpack)$",
-      ]);
-      if (commands.exitCode === 0) return `${name} configures commands`;
-      if (commands.exitCode !== 1) return "contains a nested Git repository";
-      for (const modules of [".gitmodules", ".git/modules"])
-        if (yield* fs.exists(path.join(cwd, modules))) return `${name} has submodules`;
+      // An agent can write this config. It makes the checks below run a command, fetch missing
+      // commits (which can run one too) or look at another folder's files.
+      for (const file of ["--local", "--worktree"]) {
+        const settings = yield* inspect([
+          "config",
+          file,
+          "--includes",
+          "--get-regexp",
+          "^(core\\.(fsmonitor|worktree)|filter\\..*|extensions\\.partialclone|remote\\..*\\.promisor)$",
+        ]);
+        if (settings.exitCode === 0) return `${name} has Git settings that prevent a safe check`;
+        if (settings.exitCode !== 1) return "contains a nested Git repository";
+      }
+      for (const [file, reason] of [
+        [".gitmodules", "has submodules"],
+        [".git/modules", "has submodules"],
+        // A paused rebase can hold a stash that no ref names.
+        [".git/rebase-merge", "has a rebase in progress"],
+        [".git/rebase-apply", "has a rebase in progress"],
+      ] as const)
+        if (yield* fs.exists(path.join(cwd, file))) return `${name} ${reason}`;
       // With a broken .git, Git answers for a repository further up; the path shows that.
       const worktrees = (yield* inspect(["worktree", "list", "--porcelain"])).stdout
         .split("\n")
