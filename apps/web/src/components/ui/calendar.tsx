@@ -1,4 +1,4 @@
-import { useGT } from "gt-react";
+import { useGT, useLocale } from "gt-react";
 import { DayPicker, type Labels } from "@daypicker/react";
 import { ChevronLeftIcon, ChevronRightIcon, ChevronsUpDownIcon } from "lucide-react";
 import type * as React from "react";
@@ -74,6 +74,7 @@ export function Calendar({
   ...props
 }: React.ComponentProps<typeof DayPicker>): React.ReactElement {
   const gt = useGT();
+  const lang = useLocale();
   const locale = useFormattingLocale();
   const localized = localizedFormatters(locale, timeZone);
   const weekday = new Intl.DateTimeFormat(locale, { weekday: "long", timeZone });
@@ -151,6 +152,8 @@ export function Calendar({
     "data-slot": "calendar",
     formatters: { ...localized, ...userFormatters },
     labels,
+    // DayPicker otherwise declares its own en-US, so screen readers pick an English voice.
+    lang,
     mode,
     showOutsideDays,
     timeZone,
