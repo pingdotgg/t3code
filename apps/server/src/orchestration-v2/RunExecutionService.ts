@@ -22,6 +22,7 @@ import {
   type ProviderSessionId,
   type ProviderThreadId,
   type ProviderTurnId,
+  RUN_STOPPED_BY_PROVIDER_REASON,
   type RunAttemptId,
   type ThreadId,
   type TurnItemId,
@@ -961,6 +962,16 @@ export const layer: Layer.Layer<
                 ? undefined
                 : yield* input.loadRunInterruptReason()) ?? input.terminal.reason)
             : undefined;
+        // Codex reports a hook that stops the turn as completed. A cancel nobody here asked for
+        // would otherwise end the run in silence; "broken" means the session itself closed.
+        const providerStopReason =
+          input.terminal.status === "completed"
+            ? input.terminal.reason
+            : input.terminal.status === "cancelled" &&
+                input.terminal.threadDisposition === "reusable" &&
+                !(yield* input.hasUnpairedRunInterruptRequest?.() ?? Effect.succeed(false))
+              ? (input.terminal.reason ?? RUN_STOPPED_BY_PROVIDER_REASON)
+              : undefined;
         const open = input.openRunOwnedSubagents ?? emptyOpenRunOwnedSubagentProjection();
         const hasOpenSubagentProjection =
           open.subagents.size > 0 ||
@@ -1107,8 +1118,7 @@ export const layer: Layer.Layer<
                   },
                 ]
               : []),
-            // Codex reports a hook that stops the turn as completed; keep its reason visible.
-            ...(input.terminal.status === "completed" && input.terminal.reason !== undefined
+            ...(providerStopReason !== undefined
               ? [
                   {
                     id: yield* allocateEventId(),
@@ -1138,7 +1148,7 @@ export const layer: Layer.Layer<
                       updatedAt: completedAt,
                       type: "system_notice" as const,
                       level: "warning" as const,
-                      message: input.terminal.reason,
+                      message: providerStopReason,
                     },
                   },
                 ]
