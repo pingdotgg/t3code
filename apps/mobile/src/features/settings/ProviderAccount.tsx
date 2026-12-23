@@ -1,4 +1,11 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  CHATGPT_ACCOUNT_HINT,
+  chatGptSignInHint,
+  chatGptSignOutWarning,
+  savedChatGptAccounts,
+  signInChoices,
+} from "@t3tools/client-runtime/chatgpt-accounts";
 import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import { useMessages, T, useGT, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -87,6 +94,8 @@ export function ProviderAccount({
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  // The account chosen here, so the status can name it while OpenAI waits for it.
+  const [requestedMethod, setRequestedMethod] = useState<string | null>(null);
   const [draft, setDraft] = useState({ id: "", values: {} as Record<string, string> });
   const state = auth.data;
   const interaction = state?.interaction;
@@ -156,7 +165,8 @@ export function ProviderAccount({
   const providerName = PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver;
   const name = provider.displayName ?? providerName;
   const email = signedIn && !active && provider.enabled ? provider.auth.email?.trim() : undefined;
-  const methods = state?.methods ?? [];
+  const methods = signInChoices(state?.methods ?? []);
+  const hasSavedAccounts = savedChatGptAccounts(methods).length > 0;
   // The status line says why a provider that is missing or turned off can't sign in.
   const canSignIn =
     !active &&
@@ -172,9 +182,12 @@ export function ProviderAccount({
   const usesCredentials =
     provider.driver === "antigravity" &&
     (provider.auth.type === "gemini-api-key" || provider.auth.type === "agent-platform");
+  const signInHint = chatGptSignInHint(state, requestedMethod);
   const status =
     active || state?.phase === "failed" || state?.phase === "cancelled"
-      ? state.message
+      ? signInHint === null
+        ? state.message
+        : m(signInHint)
       : !provider.enabled
         ? gt`Turned off`
         : signedIn
@@ -213,6 +226,7 @@ export function ProviderAccount({
       ]
     : [];
   function startSignIn(methodId?: string) {
+    setRequestedMethod(methodId ?? null);
     void run(() => start(methodId ? { environmentId, input: { instanceId, methodId } } : target));
   }
   function signOut() {
@@ -237,9 +251,18 @@ export function ProviderAccount({
     else if (signInDisabled) return;
     else if (id.startsWith("remove:")) {
       if (active || !canRemoveMethod) return;
-      const methodId = id.slice("remove:".length);
-      if (!removableMethods.some((method) => method.id === methodId)) return;
-      void run(() => removeMethod({ environmentId, input: { instanceId, methodId } }));
+      const method = removableMethods.find((entry) => `remove:${entry.id}` === id);
+      if (method === undefined) return;
+      void Dialog.confirm({
+        title: gt`Remove this incomplete connection?`,
+        message: gt`${{ connection: method.name }} is removed from ${{ environment: environment.label }}. You can sign in with that account again.`,
+        confirmText: gt`Remove`,
+        destructive: true,
+        onConfirm: () =>
+          void run(() =>
+            removeMethod({ environmentId, input: { instanceId, methodId: method.id } }),
+          ),
+      });
     } else if (id.startsWith("method:")) startSignIn(id.slice("method:".length));
     else if (id === "change") startSignIn();
   }
@@ -375,7 +398,8 @@ export function ProviderAccount({
           ? gt`After signing in, paste the address of the page your browser ends on.`
           : install?.kind === "offer"
             ? install.note
-            : undefined
+            : (chatGptSignOutWarning(state) ??
+              (hasSavedAccounts && canSignIn ? m(CHATGPT_ACCOUNT_HINT) : undefined))
       }
     >
       <View

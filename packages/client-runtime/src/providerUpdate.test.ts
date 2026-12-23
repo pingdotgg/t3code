@@ -2,7 +2,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { expect, it } from "vite-plus/test";
 
-import { getProviderVersionAdvisoryPresentation } from "./providerStatus";
+import { getProviderVersionAdvisoryPresentation } from "./providerUpdate.ts";
 
 const provider: ServerProvider = {
   instanceId: ProviderInstanceId.make("codex"),

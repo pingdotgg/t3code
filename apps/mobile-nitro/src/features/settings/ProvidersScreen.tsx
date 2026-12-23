@@ -1,4 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  CHATGPT_ACCOUNT_HINT,
+  chatGptSignInHint,
+  chatGptSignOutWarning,
+  isChatGptMethod,
+  OTHER_CHATGPT_ACCOUNT_METHOD,
+  savedChatGptAccounts,
+  signInChoices,
+} from "@t3tools/client-runtime/chatgpt-accounts";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import { newProviderEnvironments, newProviderOptions } from "@t3tools/client-runtime/new-provider";
@@ -20,7 +29,11 @@ import {
   providerNeedsInstall,
 } from "@t3tools/client-runtime/provider-install";
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
-import type { ProviderAuthResponse, ProviderInstallState } from "@t3tools/contracts/providerSetup";
+import type {
+  ProviderAuthMethod,
+  ProviderAuthResponse,
+  ProviderInstallState,
+} from "@t3tools/contracts/providerSetup";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -39,7 +52,7 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { showAlert } from "../../ui/uikit.ts";
+import { confirm, showAlert } from "../../ui/uikit.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { startAddProvider } from "./addProviderEditor.ts";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
@@ -195,6 +208,11 @@ export function ProviderAccount(props: {
   if (install?.kind === "running" && checkedDuringInstall !== provider.checkedAt) {
     setCheckedDuringInstall(provider.checkedAt);
   }
+  // The account chosen here, so the status can name it while OpenAI waits for it.
+  const [requestedMethod, setRequestedMethod] = useState<string | null>(null);
+  const canRemoveMethod = useAtomValue(
+    serverEnvironment.removeProviderAuthMethod.permissionAtom(environmentId),
+  );
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [consented, setConsented] = useState<string | null>(null);
@@ -283,7 +301,8 @@ export function ProviderAccount(props: {
       }),
     ).then(clearFields);
   };
-  const start = (methodId?: string) =>
+  const start = (methodId?: string) => {
+    setRequestedMethod(methodId ?? null);
     void run(() =>
       runAtomCommand(
         appAtomRegistry,
@@ -291,10 +310,14 @@ export function ProviderAccount(props: {
         methodId === undefined ? target : { environmentId, input: { instanceId, methodId } },
       ),
     );
+  };
 
+  const signInHint = chatGptSignInHint(state, requestedMethod);
   const status =
     active || state?.phase === "failed" || state?.phase === "cancelled"
-      ? state.message
+      ? signInHint === null
+        ? state.message
+        : m(signInHint)
       : !provider.enabled
         ? m(msg("Turned off"))
         : signedIn
@@ -310,10 +333,36 @@ export function ProviderAccount(props: {
                   : !provider.installed
                     ? m(msg("Not installed"))
                     : m(msg("Not signed in"));
-  const methods = state?.methods ?? [];
+  const methods = signInChoices(state?.methods ?? []);
+  const footer =
+    showCallback && !callbackIsCode
+      ? m(msg("After signing in, paste the address of the page your browser ends on."))
+      : install?.kind === "offer"
+        ? install.note
+        : (chatGptSignOutWarning(state) ??
+          (canSignIn && savedChatGptAccounts(methods).length > 0
+            ? m(CHATGPT_ACCOUNT_HINT)
+            : undefined));
   const providerName = PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver;
   const name = provider.displayName ?? providerName;
   const email = signedIn && !active && provider.enabled ? provider.auth.email?.trim() : undefined;
+  const removeMethod = async (method: ProviderAuthMethod) => {
+    const confirmed = await confirm({
+      title: m(msg("Remove this incomplete connection?")),
+      message: m(
+        msg`${{ connection: method.name }} is removed from ${{ environment: props.environmentLabel }}. You can sign in with that account again.`,
+      ),
+      confirmText: m(msg("Remove")),
+      destructive: true,
+    });
+    if (!confirmed) return;
+    await run(() =>
+      runAtomCommand(appAtomRegistry, serverEnvironment.removeProviderAuthMethod, {
+        environmentId,
+        input: { instanceId, methodId: method.id },
+      }),
+    );
+  };
   const signOut = async () => {
     const choice = await showAlert(
       m(msg("Sign out?")),
@@ -342,13 +391,7 @@ export function ProviderAccount(props: {
         (install?.kind === "offer" ? install.problem : null) ??
         undefined
       }
-      {...(showCallback && !callbackIsCode
-        ? {
-            footer: m(msg("After signing in, paste the address of the page your browser ends on.")),
-          }
-        : install?.kind === "offer"
-          ? { footer: install.note }
-          : {})}
+      {...(footer === undefined ? {} : { footer })}
     >
       <ProviderAccountSummary
         key={`summary:${email ?? ""}`}
@@ -526,10 +569,10 @@ export function ProviderAccount(props: {
             key={method.id}
             icon="person.crop.circle"
             title={
-              signedIn
+              signedIn && method.id !== OTHER_CHATGPT_ACCOUNT_METHOD
                 ? m(msg`Change account: ${{ method: method.name }}`)
                 : // ChatGPT's say what they do, such as "Use a different ChatGPT account".
-                  method.id.startsWith("chatgpt")
+                  isChatGptMethod(method)
                   ? method.name
                   : m(msg`Sign in with ${{ method: method.name }}`)
             }
@@ -546,6 +589,20 @@ export function ProviderAccount(props: {
           onPress={() => start()}
         />
       ) : null}
+      {canRemoveMethod && !active
+        ? methods
+            .filter((method) => method.canRemove)
+            .map((method) => (
+              <ActionRow
+                key={`remove:${method.id}`}
+                icon="trash"
+                title={m(msg`Remove incomplete connection: ${{ method: method.name }}`)}
+                destructive
+                disabled={disabled}
+                onPress={() => void removeMethod(method)}
+              />
+            ))
+        : null}
       {canSignOut ? (
         <ActionRow
           icon="rectangle.portrait.and.arrow.right"
@@ -559,7 +616,7 @@ export function ProviderAccount(props: {
   );
 }
 
-function InstallProgress({ percent }: { readonly percent: number }) {
+export function InstallProgress({ percent }: { readonly percent: number }) {
   const theme = useTheme();
   return (
     <View layout={{ paddingLeft: 18, paddingRight: 18, paddingTop: 14, paddingBottom: 14 }}>

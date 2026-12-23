@@ -26,6 +26,10 @@ import {
   withProviderDraftArguments,
   withProviderDraftText,
 } from "@t3tools/client-runtime/provider-instance-draft";
+import {
+  getProviderRestartNotice,
+  isProviderUpdateActive,
+} from "@t3tools/client-runtime/provider-update";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { ProviderSecretSetting } from "@t3tools/client-runtime/provider-secret-forms";
 import { groupIconColorLabels } from "@t3tools/client-runtime/thread-group-editor";
@@ -69,6 +73,7 @@ import {
   ProviderEnvironmentSection,
   providerSetupSections,
 } from "./ProviderFields.tsx";
+import { ProviderProgramSection, ProviderVersionSection } from "./ProviderProgram.tsx";
 import { ProviderAccount } from "./ProvidersScreen.tsx";
 import { useProviderInstanceEditor } from "./useProviderInstanceEditor.ts";
 
@@ -284,6 +289,11 @@ function ProviderDetail(props: {
   const savedName = savedProviderText(instance, "displayName");
   const canRemove = !row.isDefault || row.explicitInstance !== undefined;
 
+  const restartNotice =
+    provider && enablement.enabled && !isProviderUpdateActive(provider)
+      ? getProviderRestartNotice(provider)
+      : null;
+
   // One array, not components of several sections: the page spaces and scrolls to its own children.
   const sections: ReadonlyArray<ReactNode> = [
     <GroupedSection
@@ -291,6 +301,7 @@ function ProviderDetail(props: {
       title={environment.label}
       separated
       {...footerOf(
+        restartNotice ?? undefined,
         readOnly
           ? m(
               msg`This session can view ${{ environment: environment.label }}'s providers but can't change their settings.`,
@@ -342,6 +353,15 @@ function ProviderDetail(props: {
         />
       ) : null}
     </GroupedSection>,
+    provider ? (
+      <ProviderVersionSection
+        key="version"
+        environment={environment}
+        provider={provider}
+        enabled={enablement.enabled || enablement.mixed}
+        locked={locked}
+      />
+    ) : null,
     <GroupedSection
       key="accentColor"
       title={m(msg("Appearance"))}
@@ -394,12 +414,26 @@ function ProviderDetail(props: {
         provider={provider}
       />
     ) : null,
+    managedCodex ? null : (
+      <ProviderProgramSection
+        key="program"
+        environment={environment}
+        provider={provider}
+        config={instance.config}
+        enabled={enablement.enabled}
+        locked={locked}
+      />
+    ),
     ...providerSetupSections(m, { description, disabled, onOpenSecret: openSecret }),
     ...(managedCodex
       ? [
-          <GroupedSection
+          <ProviderProgramSection
             key="runtime"
-            title={m(msg("Runtime"))}
+            environment={environment}
+            provider={provider}
+            config={instance.config}
+            enabled={enablement.enabled}
+            locked={locked}
             footer={m(
               msg(
                 "T3 Code manages this Codex runtime. Use the existing CLI to set its path and home folder yourself.",
@@ -412,7 +446,7 @@ function ProviderDetail(props: {
               disabled={disabled}
               onPress={() => void saveNow(withCodexSetupMode(instance, "existing"))}
             />
-          </GroupedSection>,
+          </ProviderProgramSection>,
         ]
       : description.definition === undefined
         ? [

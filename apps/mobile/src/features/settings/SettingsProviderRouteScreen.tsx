@@ -27,6 +27,10 @@ import {
   withProviderDraftArguments,
   withProviderDraftText,
 } from "@t3tools/client-runtime/provider-instance-draft";
+import {
+  getProviderRestartNotice,
+  isProviderUpdateActive,
+} from "@t3tools/client-runtime/provider-update";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import { groupIconColorLabels } from "@t3tools/client-runtime/thread-group-editor";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -63,6 +67,7 @@ import { ProviderSecretSheet, ProviderVariableSheet } from "./ProviderSecretShee
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 import { leaveSettingsPage } from "./settings-navigation";
 import { ProviderAccount } from "./ProviderAccount";
+import { ProviderProgramSection, ProviderVersionSection } from "./ProviderProgram";
 import { useProviderInstanceEditor } from "./useProviderInstanceEditor";
 
 export function SettingsProviderRouteScreen({
@@ -320,7 +325,12 @@ function ProviderDetail(props: {
   const { enablementNote, enableDenial, enablement } = description;
   // Off in some checkouts only: the switch can still turn off the rest.
   const denied = !enablement.enabled && !enablement.mixed && enableDenial !== undefined;
+  const restartNotice =
+    provider && enablement.enabled && !isProviderUpdateActive(provider)
+      ? getProviderRestartNotice(provider)
+      : null;
   const footer = [
+    restartNotice,
     readOnly
       ? gt`This session can view ${{ environment: environment.label }}'s providers but can't change their settings.`
       : undefined,
@@ -382,6 +392,14 @@ function ProviderDetail(props: {
             />
           ) : null}
         </SettingsSection>
+        {provider ? (
+          <ProviderVersionSection
+            environment={environment}
+            provider={provider}
+            enabled={enablement.enabled || enablement.mixed}
+            locked={locked}
+          />
+        ) : null}
         <View onLayout={({ nativeEvent }) => placeSection("accentColor", nativeEvent.layout.y)}>
           <SettingsSection
             title={gt`Appearance`}
@@ -428,6 +446,15 @@ function ProviderDetail(props: {
         {!locked && provider && canManageProviderAccount(provider) ? (
           <ProviderAccount environment={environment} provider={provider} />
         ) : null}
+        {managedCodex ? null : (
+          <ProviderProgramSection
+            environment={environment}
+            provider={provider}
+            config={instance.config}
+            enabled={enablement.enabled}
+            locked={locked}
+          />
+        )}
         <ProviderSetupSections
           description={description}
           locked={locked}
@@ -435,8 +462,12 @@ function ProviderDetail(props: {
           onOpenSecret={({ id }) => setSheet({ kind: "secret", id })}
         />
         {managedCodex ? (
-          <SettingsSection
-            title={gt`Runtime`}
+          <ProviderProgramSection
+            environment={environment}
+            provider={provider}
+            config={instance.config}
+            enabled={enablement.enabled}
+            locked={locked}
             footer={gt`T3 Code manages this Codex runtime. Use the existing CLI to set its path and home folder yourself.`}
           >
             <ListActionRow
@@ -444,7 +475,7 @@ function ProviderDetail(props: {
               disabled={disabled}
               onPress={() => void saveNow(withCodexSetupMode(instance, "existing"))}
             />
-          </SettingsSection>
+          </ProviderProgramSection>
         ) : description.definition === undefined ? (
           <SettingsSection
             title={gt`Runtime`}
