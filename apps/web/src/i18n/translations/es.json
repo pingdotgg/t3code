@@ -9817,6 +9817,7 @@
   "edb54d5ea6d50d9e": "Inicia sesión para que este entorno esté disponible en tus otros dispositivos a través de T3 Connect.",
   "4f96b56e5ee2e4dc": "Este entorno se quitó de T3 Connect. Actívalo para volver a vincularlo.",
   "ab9e1df2e5b6ad0b": "T3 Connect está activado, pero otros dispositivos no pueden llegar a este entorno.",
+  "a80723ce9367f23e": "T3 Connect está activado, pero las conexiones nuevas desde otros dispositivos pueden fallar.",
   "62af7bbbac72b205": "T3 Connect está activado. Aún no se ha comprobado la accesibilidad.",
   "fecead165d17a845": "T3 Connect no está sincronizado. Este entorno solo está vinculado para publicar la actividad de agentes, así que otros dispositivos no pueden conectarse. Activa T3 Connect para repararlo.",
   "96c9afd98d0a44c0": "Este entorno se quitó de T3 Connect. Ejecuta `t3 connect link` en el host para volver a vincularlo.",

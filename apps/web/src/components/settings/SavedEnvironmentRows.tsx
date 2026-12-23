@@ -854,9 +854,11 @@ function ConfiguredCloudLinkRow({
                   : managedTunnelActive
                     ? reachability?.status === "unreachable"
                       ? gt`T3 Connect is on, but other devices cannot reach this environment.`
-                      : reachability?.status === "reachable"
-                        ? gt`This environment is available to your other devices through T3 Connect.`
-                        : gt`T3 Connect is on. Reachability has not been checked yet.`
+                      : reachabilityProblem
+                        ? gt`T3 Connect is on, but new connections from other devices can fail.`
+                        : reachability?.status === "reachable"
+                          ? gt`This environment is available to your other devices through T3 Connect.`
+                          : gt`T3 Connect is on. Reachability has not been checked yet.`
                     : managedTunnelOutOfSync
                       ? gt`T3 Connect is out of sync. This environment is linked only to publish agent activity, so other devices cannot connect. Turn T3 Connect on to repair it.`
                       : gt`Make this environment available to your other devices through T3 Connect.`

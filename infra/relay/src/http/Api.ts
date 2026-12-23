@@ -61,6 +61,7 @@ import {
 import {
   normalizeRelayIssuer,
   RELAY_MANAGED_TUNNEL_RECOVERY_TYP,
+  RelayJwtError,
   verifyRelayJwt,
 } from "@t3tools/shared/relayJwt";
 
@@ -609,8 +610,19 @@ export const verifyEnvironmentTunnelRecoveryProof = Effect.fn(
     issuer: `t3-env:${input.environmentId}`,
     audience: normalizeRelayIssuer(config.relayIssuer),
   }).pipe(
-    // oxlint-disable-next-line t3code/require-error-cause -- auth failure; the response must not say why the proof was rejected
-    Effect.mapError(() => new HttpApiError.Unauthorized({})),
+    Effect.catch(
+      Effect.fnUntraced(function* (error) {
+        // Hosts take a plain 401 as "this link was removed", which a wrong host clock is not.
+        if (RelayJwtError.isOutsideTimeWindow(error)) {
+          return yield* new RelayEnvironmentLinkProofExpiredError({
+            code: "environment_link_proof_expired",
+            traceId: yield* currentTraceId,
+          });
+        }
+        // The response must not say why any other proof was rejected.
+        return yield* new HttpApiError.Unauthorized({});
+      }),
+    ),
   );
 
   if (

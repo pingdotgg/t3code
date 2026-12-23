@@ -517,6 +517,32 @@ describe("releaseManagedTunnelOnShutdown", () => {
     }).pipe(run);
   });
 
+  it.effect("keeps the link when the relay rejects only this machine's clock at startup", () => {
+    const { requests, run } = makeReleaseHarness(
+      [tunnelSecret, ...linkSecrets, [CLOUD_CLI_DESIRED_LINK_SECRET, "managed"]],
+      {
+        respond: () =>
+          Response.json(
+            {
+              _tag: "RelayEnvironmentLinkProofExpiredError",
+              code: "environment_link_proof_expired",
+              traceId: "trace-clock",
+            },
+            { status: 401 },
+          ),
+      },
+    );
+
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      const error = yield* Effect.flip(link.registerManagedTunnelRecovery("http://127.0.0.1:3773"));
+      expect(error.message).toContain("Check this machine's date and time");
+      expect(CloudLink.shouldRetryCloudLink(error)).toBe(true);
+      expect((yield* link.linkState()).linkRevoked).not.toBe(true);
+      expect(requests).toHaveLength(1);
+    }).pipe(run);
+  });
+
   it.effect("keeps a newer link's revoked flag when a stale recovery succeeds", () => {
     const cfg = '{"providerKind":"cloudflare_tunnel","connectorToken":"t","tunnelId":"old"}';
     const { values, applyConfigCalls, run } = makeReleaseHarness(

@@ -440,7 +440,7 @@ export const EnvironmentConnectReachability = Schema.Union([
     /** Null when cloudflared did not report a count. */
     readyConnections: Schema.NullOr(Schema.Int),
     protocol: Schema.NullOr(Schema.String),
-    /** How far this machine's clock is ahead, negative when behind. Set only when T3 Connect refuses it. */
+    /** About how far this machine's clock is ahead, negative when behind. Set only when T3 Connect can refuse it. */
     clockOffsetSeconds: Schema.optionalKey(Schema.Int),
   }),
   Schema.Struct({
@@ -509,12 +509,12 @@ function formatClockOffset(seconds: number): string {
   return `${Math.round(seconds / 86_400)} days`;
 }
 
-/** Why a machine with a working tunnel still refuses new connections: its clock is wrong. */
+/** Why a machine with a working tunnel can still refuse new connections: its clock is wrong. */
 export function connectClockProblem(result: EnvironmentConnectReachability) {
   if (result.status !== "reachable" || result.clockOffsetSeconds === undefined) return null;
   const offset = result.clockOffsetSeconds;
   return {
-    reason: `This machine's clock is ${formatClockOffset(Math.abs(offset))} ${offset < 0 ? "slow" : "fast"}, so new T3 Connect connections fail.`,
+    reason: `This machine's clock is about ${formatClockOffset(Math.abs(offset))} ${offset < 0 ? "slow" : "fast"}, so new T3 Connect connections can fail.`,
     fix: "Turn on automatic date and time on this machine.",
     helpUrl: t3ConnectTroubleshootingUrl("the-clock-is-off"),
   };

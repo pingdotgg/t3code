@@ -64,7 +64,7 @@ export type EndpointProbe =
       readonly kind: "status";
       readonly status: number;
       readonly cloudflareError?: string;
-      readonly clockOffsetSeconds?: number;
+      readonly clockOffsetSeconds?: number | undefined;
     }
   | {
       readonly kind: "dns_failed";
@@ -121,13 +121,13 @@ export function classifyReachability(
   }
   const status = endpoint?.kind === "status" ? endpoint.status : null;
   if (endpoint?.kind === "status" && status === 200) {
-    const offset = endpoint.clockOffsetSeconds ?? 0;
+    const { clockOffsetSeconds } = endpoint;
     return {
       status: "reachable",
       checkedAt,
       readyConnections: connector.readyConnections,
       protocol: connector.protocol,
-      ...(Math.abs(offset) > CLOUD_PROOF_CLOCK_SKEW_SECONDS ? { clockOffsetSeconds: offset } : {}),
+      ...(clockOffsetSeconds === undefined ? {} : { clockOffsetSeconds }),
     };
   }
   if (endpoint?.kind === "network_unreachable") {
@@ -243,7 +243,7 @@ export function formatClockProblem(result: EnvironmentConnectReachability): stri
   return (
     problem &&
     [
-      "✕ Other devices can NOT make new T3 Connect connections",
+      "✕ This machine's clock can stop new T3 Connect connections",
       `  ${problem.reason}`,
       `  Fix: ${problem.fix}`,
       `  More info: ${problem.helpUrl}`,
@@ -252,14 +252,18 @@ export function formatClockProblem(result: EnvironmentConnectReachability): stri
 }
 
 /**
- * How far this machine's clock is ahead of a response's `Date`, which Cloudflare's edge sets
- * itself. The time the request took is never counted as an offset.
+ * About how far this machine's clock is ahead of Cloudflare's edge, which sets the response's
+ * `Date` itself. `Date` drops up to a second and the request takes time, so the offset is only
+ * known to lie in a range. `undefined` when all of that range is one T3 Connect accepts.
  */
-function clockOffsetSeconds(date: string | undefined, sentAt: number, receivedAt: number) {
-  const actual = date === undefined ? Number.NaN : Date.parse(date);
-  if (Number.isNaN(actual)) return 0;
-  const offset = actual > receivedAt ? receivedAt - actual : Math.max(0, sentAt - actual);
-  return Math.trunc(offset / 1_000);
+function refusedClockOffsetSeconds(date: string | undefined, sentAt: number, receivedAt: number) {
+  const edge = date === undefined ? Number.NaN : Date.parse(date);
+  if (Number.isNaN(edge)) return undefined;
+  const lowest = sentAt - (edge + 1_000);
+  const highest = receivedAt - edge;
+  const limit = CLOUD_PROOF_CLOCK_SKEW_SECONDS * 1_000;
+  if (lowest >= -limit && highest <= limit) return undefined;
+  return Math.round((lowest + highest) / 2_000);
 }
 
 /** The code of a failed name lookup, or null. getaddrinfo reports more than the DNS codes, such as EBUSY. */
@@ -449,7 +453,7 @@ const make = Effect.gen(function* () {
         return {
           kind: "status",
           status,
-          clockOffsetSeconds: clockOffsetSeconds(headers.date, sentAt, receivedAt),
+          clockOffsetSeconds: refusedClockOffsetSeconds(headers.date, sentAt, receivedAt),
         } satisfies EndpointProbe;
       }
       // Cloudflare's error page is HTML unless the client accepts JSON, which carries

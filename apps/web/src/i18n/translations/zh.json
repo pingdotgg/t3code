@@ -8857,6 +8857,7 @@
   "edb54d5ea6d50d9e": "登录后，你的其他设备就能通过 T3 Connect 访问此环境。",
   "4f96b56e5ee2e4dc": "此环境已从 T3 Connect 移除。开启后可重新关联。",
   "ab9e1df2e5b6ad0b": "T3 Connect 已开启，但其他设备无法访问此环境。",
+  "a80723ce9367f23e": "T3 Connect 已开启，但来自其他设备的新连接可能会失败。",
   "62af7bbbac72b205": "T3 Connect 已开启，尚未检查能否访问。",
   "fecead165d17a845": "T3 Connect 状态不同步。此环境的关联仅用于发布智能体活动，其他设备无法连接。请开启 T3 Connect 修复。",
   "96c9afd98d0a44c0": "此环境已从 T3 Connect 移除。请在主机上运行 `t3 connect link` 重新关联。",

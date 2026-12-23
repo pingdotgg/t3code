@@ -235,7 +235,23 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         }),
         Story.status(401),
         Story.Host.registerRecovery(box, { cloudUser: other }),
-        Story.status(401),
+        Story.response("a rejected owner reads as a refused link", (res) => {
+          expect(res.status).toBe(401);
+          expect(res.body).toMatchObject({ _tag: "RelayAuthInvalidError" });
+        }),
+        // Hosts mark their link as removed on a refusal, so a wrong host clock must not look like one.
+        ...[21_600, -21_600].flatMap((clockOffsetSeconds) =>
+          [Story.Host.registerRecovery, Story.Host.recoverTunnel].flatMap((send) => [
+            send(box, { clockOffsetSeconds }),
+            Story.response(
+              `a host clock ${clockOffsetSeconds} s off is not a refused link`,
+              (res) => {
+                expect(res.status).toBe(401);
+                expect(res.body).toMatchObject({ _tag: "RelayEnvironmentLinkProofExpiredError" });
+              },
+            ),
+          ]),
+        ),
         Story.Host.registerRecovery(box, {
           origin: { localHttpHost: "127.0.0.1", localHttpPort: 4884 },
         }),

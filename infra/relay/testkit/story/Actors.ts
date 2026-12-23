@@ -803,6 +803,7 @@ export const Host = {
       readonly origin?: RelayManagedEndpointOrigin;
       readonly proofOrigin?: RelayManagedEndpointOrigin;
       readonly tunnelId?: string;
+      readonly clockOffsetSeconds?: number;
     },
   ): Runner.StoryStep =>
     step("host", `${host.id} registers tunnel recovery`, (state) =>
@@ -817,7 +818,7 @@ export const Host = {
         const proof = yield* Crypto.signRecoveryProof({
           host: hostIdentity,
           cloudUserId,
-          nowSeconds: now,
+          nowSeconds: now + (options?.clockOffsetSeconds ?? 0),
           action: "register",
           tunnelId,
           origin: proofOrigin,
@@ -837,6 +838,7 @@ export const Host = {
     options?: {
       readonly cloudUser?: Runner.UserRef;
       readonly origin?: RelayManagedEndpointOrigin;
+      readonly clockOffsetSeconds?: number;
     },
   ): Runner.StoryStep =>
     step("host", `${host.id} recovers managed tunnel`, (state) =>
@@ -849,7 +851,7 @@ export const Host = {
         const proof = yield* Crypto.signRecoveryProof({
           host: hostIdentity,
           cloudUserId,
-          nowSeconds: now,
+          nowSeconds: now + (options?.clockOffsetSeconds ?? 0),
           action: "recover",
           origin,
         });

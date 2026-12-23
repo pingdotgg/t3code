@@ -24,6 +24,7 @@ import {
   AuthTerminalOperateScope,
   CommandId,
   AuthOrchestrationOperateScope,
+  connectClockProblem,
   isManagedDriverAllowed,
   ProviderDriverKind,
   ThreadId,
@@ -1315,7 +1316,7 @@ function PhoneConnectLink({ environmentId }: { readonly environmentId: Environme
     link.cloudUserId === userId &&
     link.managedTunnelActive !== false;
   // The server checks the tunnel on its own; until it has, the result is unknown.
-  const reachability = shared ? link.reachability?.status : undefined;
+  const reachability = shared ? link.reachability : undefined;
   const settingsLink = (label: string) => (
     <Button variant="outline" size="xs" render={<Link to="/settings/access" />}>
       {label}
@@ -1338,7 +1339,7 @@ function PhoneConnectLink({ environmentId }: { readonly environmentId: Environme
       </>
     );
   }
-  if (isSignedIn && reachability === "reachable") {
+  if (isSignedIn && reachability?.status === "reachable" && !connectClockProblem(reachability)) {
     return (
       <p className="flex gap-1.5 text-sm text-foreground">
         <CheckIcon className="mt-0.5 size-4 shrink-0 text-success-foreground" />

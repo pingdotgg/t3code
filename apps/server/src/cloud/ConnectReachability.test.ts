@@ -150,22 +150,28 @@ describe("ConnectReachability clock check", () => {
     { hostAhead: -71, offset: -71, text: "71 seconds slow" },
     { hostAhead: 70, offset: 70, text: "70 seconds fast" },
     { hostAhead: 21_600, offset: 21_600, text: "6 hours fast" },
+    { hostAhead: -61, offset: -61, text: "61 seconds slow" },
+    { hostAhead: 61, offset: 61, text: "61 seconds fast" },
     { hostAhead: 45, offset: undefined, text: null },
+    { hostAhead: -45, offset: undefined, text: null },
   ])("compares this machine's clock with the edge's when $hostAhead s ahead", (clocks) => {
-    const now = DateTime.toEpochMillis(DateTime.makeUnsafe(checkedAt));
-    const edgeTime = DateTime.makeUnsafe(now - clocks.hostAhead * 1_000);
+    // Between two whole seconds of the edge's clock, with a request that takes time.
+    const now = DateTime.toEpochMillis(DateTime.makeUnsafe(checkedAt)) + 350;
     const layer = reachabilityLayer(Effect.die("unused"), () => Effect.succeed(false), {
       httpClient: Layer.succeed(
         HttpClient.HttpClient,
         HttpClient.make((request) =>
-          Effect.succeed(
-            HttpClientResponse.fromWeb(
+          Effect.gen(function* () {
+            yield* TestClock.adjust("50 millis");
+            const edgeTime = DateTime.subtract(yield* DateTime.now, { seconds: clocks.hostAhead });
+            yield* TestClock.adjust("50 millis");
+            return HttpClientResponse.fromWeb(
               request,
               new Response("{}", {
                 headers: { date: DateTime.toDateUtc(edgeTime).toUTCString() },
               }),
-            ),
-          ),
+            );
+          }),
         ),
       ),
     });
