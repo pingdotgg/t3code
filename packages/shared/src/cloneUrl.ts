@@ -7,10 +7,11 @@ const SCP_LIKE_URL = /^(?:[^@/\s]+@)?(\[[^\]@/\s]+\]|[^:/\s[\]]+):(?!\/\/)(.+)$/
 const SSH_URL = /^ssh:\/\/(?:[^/\s]*@)?(\[[^\]@/\s]+\]|[^@:/\s]+)(:\d+)?\/(.+)$/;
 const HTTPS_URL = /^https?:\/\/(?:[^/\s]*@)?(\[[^\]@/\s]+\]|[^@:/\s]+)(:\d+)?\/(.+)$/;
 
-// GitHub.com and GitLab.com serve SSH on port 443 from these hosts, so HTTPS fails there.
+// These hosts serve SSH on port 443, so HTTPS fails there and `:443` in an ssh:// URL is not custom.
 const SSH_ONLY_HOSTS = new Map([
   ["ssh.github.com", "github.com"],
   ["altssh.gitlab.com", "gitlab.com"],
+  ["altssh.bitbucket.org", "bitbucket.org"],
 ]);
 
 function parseCloneUrl(url: string): {
@@ -23,8 +24,11 @@ function parseCloneUrl(url: string): {
   const trimmed = url.trim();
   if (isWindowsDrivePath(trimmed)) return null;
   const ssh = SSH_URL.exec(trimmed);
-  if (ssh)
-    return { protocol: "ssh", host: ssh[1]!, path: ssh[3]!, customPort: !!ssh[2], scp: false };
+  if (ssh) {
+    const host = ssh[1]!;
+    const customPort = !!ssh[2] && !(ssh[2] === ":443" && SSH_ONLY_HOSTS.has(host.toLowerCase()));
+    return { protocol: "ssh", host, path: ssh[3]!, customPort, scp: false };
+  }
   const https = HTTPS_URL.exec(trimmed);
   if (https)
     return {
