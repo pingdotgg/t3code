@@ -45,6 +45,7 @@ import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
@@ -70,6 +71,7 @@ const makeTestLayer = (
   wrapProjectionStore?: (
     store: ProjectionStore.ProjectionStoreV2Shape,
   ) => ProjectionStore.ProjectionStoreV2Shape,
+  testAdapter = adapter,
 ) =>
   Layer.mergeAll(
     layerDatabase,
@@ -77,7 +79,7 @@ const makeTestLayer = (
     EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
     ProviderReplayHarness.layerWithRegistry(
       { name: "control-reads" },
-      ProviderAdapterRegistry.layerFromAdapters([adapter]),
+      ProviderAdapterRegistry.layerFromAdapters([testAdapter]),
       {
         databaseLayer: layerDatabase,
         runEffectWorker: false,
@@ -86,6 +88,32 @@ const makeTestLayer = (
     ),
   );
 const layerTest = makeTestLayer();
+const layerLiveSessionTest = makeTestLayer(undefined, {
+  ...adapter,
+  openSession: ({ providerSessionId, runtimePolicy }) =>
+    Effect.map(
+      DateTime.now,
+      (now) =>
+        ({
+          instanceId,
+          driver: adapter.driver,
+          providerSessionId,
+          providerSession: {
+            id: providerSessionId,
+            driver: adapter.driver,
+            providerInstanceId: instanceId,
+            status: "ready",
+            cwd: runtimePolicy.cwd,
+            model: modelSelection.model,
+            capabilities: CodexProviderCapabilities,
+            createdAt: now,
+            updatedAt: now,
+            lastError: null,
+          },
+          events: Stream.never,
+        }) as unknown as ProviderAdapter.ProviderAdapterSessionRuntime,
+    ),
+});
 
 it.effect.each(
   (["provider.switch", "thread.model-selection.set"] as const).flatMap((type) =>
@@ -1275,6 +1303,193 @@ it.effect("settles only the stopped run's background work, once", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("Stop ends a stuck native subagent that shares the parent's live session", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+    const threadId = ThreadId.make("thread:stuck-native");
+    const childThreadId = ThreadId.make("thread:stuck-native-child");
+    const sessionId = ProviderSessionId.make("session:stuck-native");
+    const providerThreadId = ProviderThreadId.make("provider-thread:stuck-native");
+    const childProviderThreadId = ProviderThreadId.make("provider-thread:stuck-native-child");
+    const providerTurnId = ProviderTurnId.make("provider-turn:stuck-native");
+    const runId = RunId.make("run:stuck-native");
+    const attemptId = RunAttemptId.make("attempt:stuck-native");
+    const nodeId = NodeId.make("node:stuck-native");
+    const subagentId = NodeId.make("node:stuck-native-subagent");
+    const now = yield* DateTime.now;
+    const providerInstanceId = instanceId;
+    const { driver } = adapter;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-stuck-native"),
+      threadId,
+      projectId: ProjectId.make("project:stuck-native"),
+      title: "Stuck native subagent",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* providerSessions.open({
+      threadId,
+      providerSessionId: sessionId,
+      modelSelection,
+      runtimePolicy: {
+        cwd: process.cwd(),
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      },
+    });
+    const base = { threadId, occurredAt: now };
+    for (const [id, appThreadId] of [
+      [providerThreadId, threadId],
+      [childProviderThreadId, childThreadId],
+    ] as const) {
+      yield* projections.apply({
+        ...base,
+        id: EventId.make(`stuck-native:${id}`),
+        type: "provider-thread.updated",
+        payload: {
+          id,
+          driver,
+          providerInstanceId,
+          providerSessionId: sessionId,
+          appThreadId,
+          ownerNodeId: null,
+          nativeThreadRef: null,
+          nativeConversationHeadRef: null,
+          status: "idle",
+          firstRunOrdinal: null,
+          lastRunOrdinal: null,
+          handoffIds: [],
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+    }
+    yield* projections.apply({
+      ...base,
+      id: EventId.make("stuck-native:run"),
+      type: "run.created",
+      payload: {
+        id: runId,
+        threadId,
+        ordinal: 1,
+        providerInstanceId,
+        modelSelection,
+        providerThreadId,
+        userMessageId: MessageId.make("message:stuck-native"),
+        rootNodeId: nodeId,
+        activeAttemptId: attemptId,
+        status: "completed",
+        requestedAt: now,
+        startedAt: now,
+        completedAt: now,
+        checkpointId: null,
+        contextHandoffId: null,
+      },
+    });
+    yield* projections.apply({
+      ...base,
+      id: EventId.make("stuck-native:attempt"),
+      type: "run-attempt.created",
+      payload: {
+        id: attemptId,
+        runId,
+        attemptOrdinal: 1,
+        rootNodeId: nodeId,
+        providerInstanceId,
+        providerThreadId,
+        providerTurnId,
+        reason: "initial",
+        status: "completed",
+        startedAt: now,
+        completedAt: now,
+      },
+    });
+    yield* projections.apply({
+      ...base,
+      id: EventId.make("stuck-native:turn"),
+      type: "provider-turn.updated",
+      payload: {
+        id: providerTurnId,
+        providerThreadId,
+        nodeId,
+        runAttemptId: attemptId,
+        nativeTurnRef: null,
+        ordinal: 1,
+        status: "completed",
+        startedAt: now,
+        completedAt: now,
+      },
+    });
+    const subagent = {
+      threadId,
+      runId,
+      origin: "provider_native",
+      driver,
+      providerInstanceId,
+      providerThreadId: childProviderThreadId,
+      childThreadId,
+      prompt: "",
+      title: "worker",
+      model: null,
+      status: "running",
+      result: null,
+      startedAt: now,
+      completedAt: null,
+      updatedAt: now,
+    } as const;
+    yield* projections.apply({
+      ...base,
+      id: EventId.make("stuck-native:subagent"),
+      type: "subagent.updated",
+      payload: {
+        ...subagent,
+        id: subagentId,
+        parentNodeId: nodeId,
+        createdBy: "agent",
+        nativeTaskRef: null,
+      },
+    });
+    yield* projections.apply({
+      ...base,
+      id: EventId.make("stuck-native:item"),
+      type: "turn-item.updated",
+      runId,
+      payload: {
+        ...subagent,
+        id: TurnItemId.make("turn-item:stuck-native"),
+        type: "subagent",
+        subagentId,
+        nodeId: subagentId,
+        providerTurnId,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 10,
+      },
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.background-work.settle",
+      commandId: CommandId.make("stop-stuck-native"),
+      threadId,
+      providerThreadId,
+      providerTurnId,
+    });
+    const { turnItems } = yield* projections.getThreadProjection(threadId);
+    assert.deepEqual(
+      turnItems.flatMap((item) => (item.type === "subagent" ? [item.status] : [])),
+      ["interrupted"],
+    );
+  }).pipe(Effect.provide(layerLiveSessionTest)),
+);
+
 it.effect("wakes the parent once when its delegated task asks a question", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -1613,7 +1828,7 @@ it.effect("wakes the parent once when its delegated task asks a question", () =>
   }).pipe(Effect.provide(DelegatedTaskQuestionReactor.layer.pipe(Layer.provideMerge(layerTest)))),
 );
 
-it.effect.each([false])("drops a stale question wake (missed terminal event: %s)", (missedEvent) =>
+it.effect("drops a stale question wake", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -1713,68 +1928,8 @@ it.effect.each([false])("drops a stale question wake (missed terminal event: %s)
       events: [childCompleted, taskCompleted],
     });
     yield* reactor.handle(childCompleted);
-    if (missedEvent) {
-      // An acknowledged result drops the task from the parent's command projection.
-      yield* orchestrator.dispatch({
-        type: "delegated_task.completion-delivery.acknowledge",
-        commandId: CommandId.make("ack-stale-question-task"),
-        parentThreadId,
-        taskId: task.id,
-        observedByRunId: parentRun.id,
-      });
-      // Persisted terminal state can predate the reactor subscription after restart.
-      yield* projections.apply({
-        id: EventId.make("event:stale-question-parent-finished"),
-        type: "run.updated",
-        threadId: parentThreadId,
-        occurredAt: now,
-        payload: { ...parentRun, status: "completed", completedAt: now },
-      });
-      yield* orchestrator.dispatch({
-        type: "queue.resume",
-        commandId: CommandId.make("resume-stale-question"),
-        threadId: parentThreadId,
-      });
-    } else {
-      yield* reactor.handle(taskCompleted);
-    }
+    yield* reactor.handle(taskCompleted);
     assert.equal((yield* wakeRun())?.status, "cancelled");
-    if (missedEvent) {
-      const before = (yield* projections.getThreadRecords(parentThreadId, ["runs"])).runs.length;
-      const delayedQuestion = {
-        ...question,
-        id: EventId.make("event:delayed-question"),
-        payload: { ...question.payload, id: RuntimeRequestId.make("request:delayed-question") },
-      };
-      yield* eventSink.write({ events: [delayedQuestion] });
-      yield* reactor.handle(delayedQuestion);
-      // A stale delivery is accepted without starting work, not rejected.
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make("stale-question-redelivery"),
-        threadId: parentThreadId,
-        messageId: MessageId.make("message:stale-question-redelivery"),
-        text: "Answer the delegated question",
-        notification: {
-          source: {
-            kind: "delegated_task",
-            taskIds: [task.id],
-            childThreadId: task.childThreadId!,
-          },
-          outcome: "updated",
-          summary: "Delegated task has a question",
-        },
-        attachments: [],
-        dispatchMode: { type: "queue_after_active" },
-        createdBy: "agent",
-        creationSource: "server",
-      });
-      assert.equal(
-        (yield* projections.getThreadRecords(parentThreadId, ["runs"])).runs.length,
-        before,
-      );
-      return;
-    }
 
     yield* orchestrator.dispatch({
       type: "message.dispatch",
@@ -1836,7 +1991,7 @@ it.effect.each([false])("drops a stale question wake (missed terminal event: %s)
   }).pipe(Effect.provide(DelegatedTaskQuestionReactor.layer.pipe(Layer.provideMerge(layerTest)))),
 );
 
-it.effect("an answered question reads only the parent's queued runs", () => {
+it.effect("a delegated question reads neither the parent's nor the task's old records", () => {
   const parentThreadId = ThreadId.make("thread:answered-question-parent");
   const decodedParentRuns: Array<OrchestrationV2Run["status"]> = [];
   const layer = makeTestLayer((store) => ({
@@ -1858,6 +2013,7 @@ it.effect("an answered question reads only the parent's queued runs", () => {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const reactor = yield* DelegatedTaskQuestionReactor.DelegatedTaskQuestionReactor;
     const eventSink = yield* EventSink.EventSinkV2;
+    const sql = yield* SqlClient.SqlClient;
     yield* orchestrator.dispatch({
       type: "thread.create",
       commandId: CommandId.make("create-answered-question-parent"),
@@ -1919,8 +2075,28 @@ it.effect("an answered question reads only the parent's queued runs", () => {
         resolvedAt: null,
       },
     } satisfies OrchestrationV2DomainEvent;
+    // An older task of the parent and an older step of the child; reading either fails.
+    yield* sql`INSERT INTO orchestration_v2_projection_subagents
+      (subagent_id, thread_id, run_id, parent_node_id, provider, origin, status, updated_at,
+        completion_delivery_state, payload_json)
+      VALUES ('obsolete-task', ${parentThreadId}, 'old-run', 'old-node', 'codex', 'app_owned',
+        'completed', '2026-01-01T00:00:00.000Z', 'delivered', '{"obsolete":true}')`;
+    yield* sql`INSERT INTO orchestration_v2_projection_nodes
+      (node_id, thread_id, run_id, root_node_id, kind, status, payload_json)
+      VALUES ('obsolete-step', ${task.childThreadId!}, 'old-run', 'old-node', 'tool_call',
+        'completed', '{"obsolete":true}')`;
+    const wakeStatus = projections
+      .getThreadRecords(parentThreadId, ["runs"])
+      .pipe(
+        Effect.map(
+          ({ runs }) =>
+            runs.find((run) => run.userMessageId.startsWith("message:delegated-task-question:"))
+              ?.status,
+        ),
+      );
     yield* eventSink.write({ events: [question] });
     yield* reactor.handle(question);
+    assert.equal(yield* wakeStatus, "queued");
     // A question answered before it ever woke the parent has nothing queued to cancel.
     const resolved = {
       ...question,
@@ -1940,34 +2116,121 @@ it.effect("an answered question reads only the parent's queued runs", () => {
       decodedParentRuns.filter((status) => status !== "queued"),
       [],
     );
+
+    // Cancelling the wake reads the parent's tasks itself.
+    yield* sql`DELETE FROM orchestration_v2_projection_subagents
+      WHERE subagent_id = 'obsolete-task'`;
+    const settled = {
+      id: EventId.make("event:answered-question-settled"),
+      type: "subagent.updated",
+      threadId: parentThreadId,
+      runId: parentRun.id,
+      occurredAt: now,
+      payload: { ...task, status: "completed", result: "Proof", completedAt: now },
+    } satisfies OrchestrationV2DomainEvent;
+    yield* eventSink.write({ events: [settled] });
+    yield* reactor.handle(settled);
+    assert.equal(yield* wakeStatus, "cancelled");
   }).pipe(Effect.provide(DelegatedTaskQuestionReactor.layer.pipe(Layer.provideMerge(layer))));
 });
 
-it.effect.each(["after deletion"] as const)(
-  "preserves distinct provider-thread records when importing the same native session %s",
-  (scenario) =>
+it.effect("ending a wait on a delegated task does not read the parent's old messages", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const sql = yield* SqlClient.SqlClient;
+    const parentThreadId = ThreadId.make("thread:ended-wait-parent");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-ended-wait-parent"),
+      threadId: parentThreadId,
+      projectId: ProjectId.make("project:ended-wait"),
+      title: "Parent",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("start-ended-wait-parent"),
+      threadId: parentThreadId,
+      messageId: MessageId.make("message:ended-wait-parent"),
+      text: "Delegate the proof",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const parentRun = (yield* projections.getThreadRecords(parentThreadId, ["runs"])).runs[0]!;
+    yield* orchestrator.dispatch({
+      type: "delegated_task.request",
+      commandId: CommandId.make("delegate-ended-wait-task"),
+      parentThreadId,
+      parentRunId: parentRun.id,
+      parentNodeId: parentRun.rootNodeId!,
+      task: "Capture the proof",
+      completionWake: "settled_only",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    // A message of a long-finished run; reading it fails, so a bounded upgrade never does.
+    yield* sql`INSERT INTO orchestration_v2_projection_messages
+      (message_id, thread_id, run_id, role, streaming, created_at, updated_at, payload_json)
+      VALUES ('obsolete-message', ${parentThreadId}, 'old-run', 'assistant', 0,
+        '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '{"obsolete":true}')`;
+    const readTask = projections
+      .getThreadRecords(parentThreadId, ["subagents"])
+      .pipe(Effect.map(({ subagents }) => subagents[0]!));
+    const endWait = (id: string) =>
+      Effect.gen(function* () {
+        yield* orchestrator.dispatch({
+          type: "delegated_task.wake-policy",
+          commandId: CommandId.make(id),
+          parentThreadId,
+          taskId: (yield* readTask).id,
+          completionWake: "always",
+        });
+        return yield* readTask;
+      });
+    const running = yield* endWait("end-wait-running-task");
+    assert.equal(running.completionWake, "always");
+    const now = yield* DateTime.now;
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make("event:ended-wait-task-completed"),
+          type: "subagent.updated",
+          threadId: parentThreadId,
+          runId: parentRun.id,
+          occurredAt: now,
+          payload: {
+            ...running,
+            completionWake: "settled_only",
+            status: "completed",
+            result: "Proof",
+            completedAt: now,
+          },
+        },
+      ],
+    });
+    const finished = yield* endWait("end-wait-finished-task");
+    assert.equal(finished.completionDelivery?.state, "claimed");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "preserves distinct provider-thread records when importing the same native session after deletion",
+  () =>
     Effect.gen(function* () {
-      const firstRead = yield* Deferred.make<void>();
-      const releaseFirst = yield* Deferred.make<void>();
       const original = ThreadId.make("thread:native-import-original");
-      const testLayer =
-        scenario === "after deletion"
-          ? layerTest
-          : makeTestLayer((store) => ({
-              ...store,
-              hasProviderThread: (threadId, providerThreadId) =>
-                store
-                  .hasProviderThread(threadId, providerThreadId)
-                  .pipe(
-                    Effect.tap(() =>
-                      threadId === original
-                        ? Deferred.succeed(firstRead, undefined).pipe(
-                            Effect.andThen(Deferred.await(releaseFirst)),
-                          )
-                        : Effect.void,
-                    ),
-                  ),
-            }));
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -1994,48 +2257,33 @@ it.effect.each(["after deletion"] as const)(
             importedNativeThread: { ref },
           });
 
-        let originalProviderThreadId: ProviderThreadId | undefined;
-        if (scenario === "after deletion") {
-          yield* create(original);
-          const beforeDeletion = yield* projections.getThreadRecords(original, ["providerThreads"]);
-          originalProviderThreadId = beforeDeletion.providerThreads[0]?.id;
-          yield* orchestrator.dispatch({
-            type: "thread.delete",
-            commandId: CommandId.make("delete:native-import-original"),
-            threadId: original,
-          });
-          yield* create(replacement);
-        } else {
-          const first = yield* create(original).pipe(Effect.forkChild({ startImmediately: true }));
-          yield* Deferred.await(firstRead);
-          const second = yield* create(replacement).pipe(
-            Effect.forkChild({ startImmediately: true }),
-          );
-          yield* Deferred.succeed(releaseFirst, undefined);
-          yield* Fiber.join(first);
-          yield* Fiber.join(second);
-        }
+        yield* create(original);
+        const beforeDeletion = yield* projections.getThreadRecords(original, ["providerThreads"]);
+        yield* orchestrator.dispatch({
+          type: "thread.delete",
+          commandId: CommandId.make("delete:native-import-original"),
+          threadId: original,
+        });
+        yield* create(replacement);
 
         const retained = yield* projections.getThreadRecords(original, ["providerThreads"]);
         const imported = yield* projections.getThreadRecords(replacement, ["providerThreads"]);
         assert.lengthOf(retained.providerThreads, 1);
         assert.lengthOf(imported.providerThreads, 1);
-        if (scenario === "after deletion") {
-          assert.equal(retained.providerThreads[0]?.id, originalProviderThreadId);
-        }
+        assert.equal(retained.providerThreads[0]?.id, beforeDeletion.providerThreads[0]?.id);
         assert.equal(retained.thread.activeProviderThreadId, retained.providerThreads[0]?.id);
         assert.notEqual(imported.providerThreads[0]?.id, retained.providerThreads[0]?.id);
         assert.equal(imported.thread.activeProviderThreadId, imported.providerThreads[0]?.id);
         assert.deepEqual(imported.providerThreads[0]?.nativeThreadRef, ref);
-      }).pipe(Effect.provide(testLayer));
+      }).pipe(Effect.provide(layerTest));
     }),
 );
 
-it.effect.each([false])("rejects thread.create for an existing id (deleted: %s)", (deleted) =>
+it.effect("rejects thread.create for an existing id", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
-    const threadId = ThreadId.make(`thread:duplicate-create:${deleted}`);
+    const threadId = ThreadId.make("thread:duplicate-create");
     const create = {
       type: "thread.create",
       commandId: CommandId.make(`create:${threadId}`),
@@ -2068,16 +2316,9 @@ it.effect.each([false])("rejects thread.create for an existing id (deleted: %s)"
     yield* orchestrator.dispatch(create).pipe(Effect.withTracer(tracer));
     // The id check expects a miss; a failed span there reads as an error in Tempo.
     assert.deepEqual(failedSpans, []);
-    if (deleted) {
-      yield* orchestrator.dispatch({
-        type: "thread.delete",
-        commandId: CommandId.make(`delete:${threadId}`),
-        threadId,
-      });
-    }
     const before = yield* projections.getThread(threadId);
     assert.isNotNull(before.activeProviderThreadId);
-    assert.equal(before.deletedAt !== null, deleted);
+    assert.isNull(before.deletedAt);
     const sequence = yield* orchestrator.getThreadEventSequence(threadId);
     yield* TestClock.adjust("1 second");
     const duplicate = {
@@ -3518,6 +3759,56 @@ it.effect("deletes a thread without reading its finished runs' history", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("snoozes a thread without reading its finished runs or answered requests", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("thread:snooze-long-history");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-snooze-long-history"),
+      threadId,
+      projectId: ProjectId.make("project:snooze-long-history"),
+      title: "Long history",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("start-snooze-long-history"),
+      threadId,
+      messageId: MessageId.make("message:snooze-long-history"),
+      text: "Work",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    // Older than the run above; reading either row fails.
+    yield* sql`INSERT INTO orchestration_v2_projection_runs
+      (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
+      VALUES ('obsolete-run', ${threadId}, 0, 'codex', 'completed', '2026-01-01T00:00:00.000Z',
+        '2026-01-01T00:00:00.000Z', '{"obsolete":true}')`;
+    yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests
+      (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
+      VALUES ('obsolete-request', ${threadId}, 'old-node', 'command', 'resolved',
+        '2026-01-01T00:00:00.000Z', '{"obsolete":true}')`;
+    yield* orchestrator.dispatch({
+      type: "thread.snooze",
+      commandId: CommandId.make("snooze-long-history"),
+      threadId,
+      snoozedUntil: DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 1 })),
+    });
+    assert.isNotNull((yield* projections.getThread(threadId)).snoozedUntil);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("a send to a thread with an unused fork does not read its finished runs' history", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -3923,4 +4214,39 @@ it.effect.each(["cancels", "settles"] as const)(
       assert.notEqual((yield* runFor(nextMessageId)).status, "queued");
     }).pipe(Effect.provide(layer));
   },
+);
+
+it.effect("keeps a used side chat without reading its history", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("thread:close-used-side-chat");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-used-side-chat"),
+      threadId,
+      projectId: ProjectId.make("project:close-used-side-chat"),
+      title: "Side chat",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    // Decoding this row fails, so the used check must not read it.
+    yield* sql`INSERT INTO orchestration_v2_projection_messages
+      (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
+      VALUES ('undecodable-message', ${threadId}, 'user', 0, '2026-01-01', '2026-01-01',
+        '{"obsolete":true}')`;
+    yield* orchestrator.dispatch({
+      type: "thread.delete",
+      commandId: CommandId.make("close-used-side-chat"),
+      threadId,
+      onlyIfUnused: true,
+    });
+    assert.isNull((yield* projections.getThread(threadId)).deletedAt);
+  }).pipe(Effect.provide(layerTest)),
 );

@@ -1,3 +1,4 @@
+import { pullRequestReviewerEntries } from "@t3tools/client-runtime/pull-request-reviewers";
 import {
   allowedPullRequestMergeMethods,
   type PullRequestActionSubject,
@@ -5,7 +6,6 @@ import {
 import type {
   PullRequestActivity,
   PullRequestCheck,
-  PullRequestComment,
   PullRequestDetail,
   PullRequestListEntry,
   PullRequestMergeMethod,
@@ -186,45 +186,12 @@ export function pullRequestChecksSummary(
   } as const;
 }
 
-// GitHub and Forgejo send uppercase review states; Bitbucket and GitCafe send lowercase.
-export const normalizedReviewState = (state: string | null) =>
-  state?.toUpperCase().replaceAll("-", "_");
-
-export type ReviewEntry = PullRequestComment & { readonly outdated: boolean };
-
-/**
- * apps/mobile's pullRequestReviewSummary: each reviewer's latest verdict (an approval older than
- * the newest commit is outdated), then reviewers who only commented.
- */
 export function pullRequestReviewSummary(
   pr: Pick<PullRequestDetail, "reviewers">,
-  activity: Pick<PullRequestActivity, "comments" | "commits"> | null,
+  activity: Pick<PullRequestActivity, "comments" | "commits" | "currentApprovers"> | null,
   resolve: MessageResolver,
 ) {
-  const latest = new Map<string, PullRequestComment>();
-  const comments = new Map<string, PullRequestComment>();
-  for (const review of activity?.comments ?? []) {
-    const state = normalizedReviewState(review.reviewState);
-    if (review.kind !== "review" || !state) continue;
-    if (state !== "COMMENTED" && !["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(state))
-      continue;
-    const into = state === "COMMENTED" ? comments : latest;
-    const key = review.author?.login ?? review.id;
-    const previous = into.get(key);
-    if (!previous || Date.parse(review.createdAt) >= Date.parse(previous.createdAt))
-      into.set(key, { ...review, reviewState: state });
-  }
-  const newestCommit = Math.max(
-    0,
-    ...(activity?.commits.map((commit) => Date.parse(commit.committedDate)) ?? []),
-  );
-  const reviews: ReadonlyArray<ReviewEntry> = [
-    ...[...latest.values()].filter((review) => review.reviewState !== "DISMISSED"),
-    ...[...comments.entries()].filter(([key]) => !latest.has(key)).map(([, review]) => review),
-  ].map((review) => ({
-    ...review,
-    outdated: review.reviewState === "APPROVED" && Date.parse(review.createdAt) < newestCommit,
-  }));
+  const reviews = pullRequestReviewerEntries(activity);
   const requested = reviews.filter((review) => review.reviewState === "CHANGES_REQUESTED");
   const approved = reviews.filter(
     (review) => review.reviewState === "APPROVED" && !review.outdated,
