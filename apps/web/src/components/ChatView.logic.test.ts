@@ -27,16 +27,9 @@ import {
   deriveProactiveSubagentsKey,
   reconcileProjectedSubagent,
 } from "./chat/threadSubagentsPanel.logic";
-import { NodeId, TurnItemId } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
-import { resolveThreadErrorBanner } from "./ChatView.logic";
-import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
-import { deriveProviderInstanceEntries } from "../providerInstances";
 import {
-  ensureInlineContextReferences,
-  formatInlineContextReference,
-} from "@t3tools/client-runtime/composer-editor/inline-context-references";
-import {
+  NodeId,
+  TurnItemId,
   CheckpointId,
   CheckpointScopeId,
   ContextHandoffId,
@@ -44,15 +37,24 @@ import {
   EnvironmentId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ThreadId,
   RunId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import * as DateTime from "effect/DateTime";
+import { resolveThreadErrorBanner } from "./ChatView.logic";
+import { deriveProviderInstanceEntries } from "../providerInstances";
+import {
+  ensureInlineContextReferences,
+  formatInlineContextReference,
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import * as Option from "effect/Option";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentThreadDetails } from "../state/threads";
 

@@ -1,4 +1,4 @@
-import type { BrowserTabContextRecord } from "@t3tools/contracts";
+import type { BrowserTabContextRecord } from "@t3tools/contracts/composerContext";
 import { useGT } from "gt-react";
 import { Globe2Icon } from "lucide-react";
 

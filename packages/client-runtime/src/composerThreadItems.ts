@@ -1,12 +1,8 @@
-import {
-  isListedThreadLineage,
-  type BrowserTabContextRecord,
-  type EnvironmentId,
-  type EnvironmentMachineKind,
-  type PreviewSessionSnapshot,
-  type ScopedThreadRef,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { BrowserTabContextRecord } from "@t3tools/contracts/composerContext";
+import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { browserTabContextRecord } from "@t3tools/shared/composerContextReferences";
 import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
 import { fileBasename } from "@t3tools/shared/path";
