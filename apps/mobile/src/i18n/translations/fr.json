@@ -2511,6 +2511,7 @@
   "f58539dda26ef3a3": "Fil déplacé",
   "bec2ae5558e973aa": "depuis une autre machine",
   "50f167ba2a9765f4": "Transfert de contexte",
+  "1ab7245a1a413ac2": "Contexte fusionné. Votre prochain message l’inclura.",
   "5ba1a795e4ccbb92": "Impossible de déplacer le fil.",
   "f3ea92a83471df49": "Le fil est déplacé avec sa conversation et son code, y compris les commits non poussés et les modifications non commitées. Cette copie passe en lecture seule.",
   "1c0a01f61338cfd9": "Cette machine n’a aucune machine associée. Associez-en une dans les Paramètres de l’app de bureau ou du web.",
