@@ -10419,7 +10419,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         detail: "Failed to swap the refreshed worktree index.",
         cause,
       });
-    const readStamp = Effect.try({ try: () => indexFileStamp(indexPath), catch: swapFailed });
+    const stampOf = (file: string) =>
+      Effect.try({ try: () => indexFileStamp(file), catch: swapFailed });
     const secondOf = (stamp: { readonly mtimeNs: bigint }) =>
       Number(stamp.mtimeNs / 1_000_000_000n);
     // Older Git (such as 2.30) skips the write when racy entries merely check out clean.
@@ -10431,7 +10432,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         [...config, "update-index", "-q", "--refresh", "--force-write-index"],
         { timeoutMs: WORKTREE_INDEX_REFRESH_TIMEOUT_MS, env },
       );
-    const checkout = yield* readStamp;
+    const checkout = yield* stampOf(indexPath);
     const checkoutTime = secondOf(checkout);
     // A refresh that finished within the checkout's second left its index just as racy. Wait that
     // second out (file timestamps can trail the clock by a kernel tick) and refresh again. Two
@@ -10446,7 +10447,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     });
     if (beforeReturning) {
       yield* refresh();
-      const delay = yield* delayUntilRefreshAgain(yield* readStamp);
+      const delay = yield* delayUntilRefreshAgain(yield* stampOf(indexPath));
       if (delay !== null) yield* refresh().pipe(Effect.delay(Duration.millis(delay)));
       return;
     }
@@ -10464,6 +10465,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             yield* refresh(["-c", "splitIndex.sharedIndexExpire=never"], {
               GIT_INDEX_FILE: copyPath,
             });
+            // Setup may rewrite a file on both sides of Git's read of it. Git re-reads files stamped
+            // no earlier than the index, so stamp it just after the checkout, before any such write.
+            if (secondOf(yield* stampOf(copyPath)) > checkoutTime) {
+              yield* fileSystem.utimes(copyPath, checkoutTime + 1, checkoutTime + 1);
+            }
             return yield* Effect.try({
               try: () => swapInIndexCopy(indexPath, copyPath, original.key),
               catch: swapFailed,

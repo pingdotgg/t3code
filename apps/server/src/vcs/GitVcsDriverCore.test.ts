@@ -2982,6 +2982,68 @@ it.live.each(["edited", "staged"] as const)(
     ),
 );
 
+it.live(
+  "sees a file rewritten on both sides of Git's read during a new worktree's index refresh",
+  () =>
+    Effect.gen(function* () {
+      const cwd = yield* makeTmpDir();
+      const { initialBranch } = yield* initRepoWithCommit(cwd);
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      for (const name of ["a", "b", "z"]) NodeFS.writeFileSync(path.join(cwd, name), "old\n");
+      NodeFS.writeFileSync(path.join(cwd, ".gitattributes"), "a filter=gate\nz filter=gate\n");
+      yield* git(cwd, ["add", "."]);
+      yield* git(cwd, ["commit", "-m", "gated files"]);
+
+      // Git reads files in name order. Its first read of `a` and of `z` waits here, and `z` then
+      // takes a second, so Git saves the index in a later second than the writes to `b`.
+      const gates = yield* makeTmpDir("git-gates-");
+      const gate = path.join(gates, "gate.sh");
+      NodeFS.writeFileSync(
+        gate,
+        `cd '${gates}'
+if rm "$1.armed" 2>/dev/null; then
+  echo > "$1.reached"
+  read -r _ < "$1.go"
+  [ "$1" = a ] || sleep 1
+fi
+cat
+`,
+      );
+      for (const name of ["a", "z"]) {
+        NodeFS.writeFileSync(path.join(gates, `${name}.armed`), "");
+        NodeChildProcess.execFileSync("mkfifo", [`${name}.reached`, `${name}.go`], { cwd: gates });
+      }
+      yield* git(cwd, ["config", "filter.gate.clean", `sh '${gate}' %f`]);
+      const reached = (name: string) =>
+        Effect.promise(() => NodeFS.promises.readFile(path.join(gates, `${name}.reached`)));
+      const pass = (name: string) =>
+        Effect.promise(() => NodeFS.promises.writeFile(path.join(gates, `${name}.go`), "\n"));
+
+      const { worktree } = yield* driver.createWorktree({
+        cwd,
+        path: path.join(yield* makeTmpDir("git-worktrees-"), "new"),
+        refName: initialBranch,
+        newRefName: "feature/new",
+      });
+      const rewritten = path.join(worktree.path, "b");
+      yield* reached("a");
+      NodeFS.writeFileSync(rewritten, "old\n");
+      yield* pass("a");
+      yield* reached("z");
+      NodeFS.writeFileSync(rewritten, "new\n");
+      yield* pass("z");
+
+      const status = yield* driver.statusDetailsLocal(worktree.path);
+      assert.deepEqual(
+        status.workingTree.files.map((file) => file.path),
+        ["b"],
+      );
+      yield* git(worktree.path, ["add", "b"]);
+      assert.equal(yield* git(worktree.path, ["show", ":b"]), "new");
+    }).pipe(Effect.provide(layerTest)),
+);
+
 // regression: #18537 the fetch before creating a worktree outgrew the 30s default
 it.effect.each(["healthy"] as const)("bounds a %s remote fetch at five minutes", (fetch) =>
   Effect.gen(function* () {
