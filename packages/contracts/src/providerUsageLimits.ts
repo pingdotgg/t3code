@@ -108,6 +108,8 @@ export const HttpQuotaResponse = Schema.Struct({
 
 export const UsageLimitSourceSnapshot = Schema.Struct({
   id: UsageLimitSourceId,
+  // Not the configured kind: a "nexus" source is sent as "http", because clients drop a snapshot
+  // of a kind they do not know and already render quota accounts.
   kind: Schema.Literals(["cliproxy", "http"]),
   label: TrimmedNonEmptyString,
   /** Origin of the hub, which also serves the agents sent through it. */

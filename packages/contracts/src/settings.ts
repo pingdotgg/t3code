@@ -1061,8 +1061,9 @@ export const AntigravitySettings = makeProviderSettingsSchema(
 );
 export type AntigravitySettings = typeof AntigravitySettings.Type;
 
+/** "nexus" reads the Nexus CLI on the server, so its `url` is a constant and its key is empty. */
 export const UsageLimitSourceConfig = Schema.Struct({
-  kind: Schema.Literals(["cliproxy", "http"]),
+  kind: Schema.Literals(["cliproxy", "http", "nexus"]),
   label: Schema.optional(TrimmedNonEmptyString),
   url: TrimmedNonEmptyString,
   managementKey: SettingsSecretValue.pipe(

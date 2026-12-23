@@ -1052,6 +1052,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         const openCode = ProviderInstanceId.make("opencode");
         const hub = UsageLimitSourceId.make("hub");
         const quota = UsageLimitSourceId.make("quota");
+        const nexus = UsageLimitSourceId.make("nexus");
         const router = ProviderInstanceId.make("openrouter");
         const withUsage = yield* serverSettings.updateSettings({
           cloudSpeechCredentials: {
@@ -1077,6 +1078,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             [quota]: {
               kind: "http",
               url: "https://quota.test/v1",
+              managementKey: "",
+              enabled: true,
+            },
+            [nexus]: {
+              kind: "nexus",
+              url: "https://nexus.fireworks.ai",
               managementKey: "",
               enabled: true,
             },
@@ -1132,13 +1139,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           ),
           [hub],
         );
-        assert.equal(
-          ServerSettingsModule.redactServerSettingsForClient(withUsage, {
-            secretReferences: false,
-            httpUsageLimitSources: true,
-          }).usageLimitSources[quota]?.kind,
-          "http",
-        );
+        const sourcesFor = (capabilities: { readonly nexusUsageLimitSources?: boolean }) =>
+          Object.keys(
+            ServerSettingsModule.redactServerSettingsForClient(withUsage, {
+              secretReferences: false,
+              httpUsageLimitSources: true,
+              ...capabilities,
+            }).usageLimitSources,
+          );
+        assert.sameMembers(sourcesFor({}), [hub, quota]);
+        assert.sameMembers(sourcesFor({ nexusUsageLimitSources: true }), [hub, quota, nexus]);
         assert.equal(legacy.textGenerators[router]?.apiKey, SECRET_REDACTED);
         assert.equal(legacy.easDeviceHosts[0]?.accessToken, SECRET_REDACTED);
         assert.equal(legacy.simlockDeviceHosts[0]?.agentToken, SECRET_REDACTED);

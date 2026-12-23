@@ -38,6 +38,7 @@ import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
 import * as Settings from "../serverSettings.ts";
 import { makeCliproxyApi } from "./cliproxyApi.ts";
+import { makeNexusUsage } from "./nexusUsage.ts";
 
 const decodeHttpQuotaJson = Schema.decodeUnknownEffect(Schema.fromJsonString(HttpQuotaResponse));
 const decodeHttpQuotaResponse = Effect.fn("UsageLimitSources.decodeHttpQuotaResponse")(function* (
@@ -72,6 +73,8 @@ export class UsageLimitSources extends Context.Service<
     readonly current: Effect.Effect<ReadonlyArray<UsageLimitSourceSnapshot>>;
     readonly streamChanges: Stream.Stream<ReadonlyArray<UsageLimitSourceSnapshot>>;
     readonly refresh: Effect.Effect<void>;
+    /** Reads only the hubs, for a caller that cannot wait for a slow source of another kind. */
+    readonly refreshHubs: Effect.Effect<void>;
     readonly consumeResetCredit: (
       input: UsageLimitSourceConsumeResetCreditInput,
     ) => Effect.Effect<ProviderConsumeResetCreditResult, UsageLimitSourceError>;
@@ -172,12 +175,14 @@ function missingManagementKey(config: UsageLimitSourceConfig): string {
     : "Could not read the management key from its secret provider.";
 }
 
-// Each hub read makes management calls for every account, so minute-long health checks read it less often.
-const HUB_AUTOMATIC_READ_INTERVAL_MS = 5 * 60_000;
+// Each hub read makes management calls for every account, and each Nexus read runs its CLI, so
+// minute-long health checks read them less often.
+const COSTLY_AUTOMATIC_READ_INTERVAL_MS = 5 * 60_000;
 
 /** @public */
 export const make = Effect.gen(function* () {
   const api = yield* makeCliproxyApi;
+  const readNexusUsage = yield* makeNexusUsage;
   const http = yield* HttpClient.HttpClient;
   const settingsService = yield* Settings.ServerSettingsService;
   const secrets = yield* SecretResolver.SecretResolver;
@@ -202,7 +207,7 @@ export const make = Effect.gen(function* () {
     const url = URL.parse(config.url);
     const base = {
       id,
-      kind: config.kind,
+      kind: config.kind === "nexus" ? "http" : config.kind,
       label: sourceLabel(id, config),
       ...(config.kind === "cliproxy" && url && /^https?:$/.test(url.protocol)
         ? {
@@ -221,6 +226,12 @@ export const make = Effect.gen(function* () {
         : {}),
       checkedAt,
     } as const;
+    if (config.kind === "nexus") {
+      const account = yield* readNexusUsage().pipe(Effect.result);
+      return account._tag === "Success"
+        ? { ...base, accounts: [], quotaAccounts: [account.success] }
+        : { ...base, accounts: [], error: account.failure.detail };
+    }
     const managementKey = yield* readManagementKey(config);
     if (config.kind === "http") {
       if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password) {
@@ -279,7 +290,7 @@ export const make = Effect.gen(function* () {
   // Serialize refreshes so slow old-settings reads cannot resurrect removed sources after newer refreshes.
   const refreshLock = yield* Semaphore.make(1);
   const refreshSources = Effect.fn("UsageLimitSources.refresh")(
-    function* (automatic: boolean) {
+    function* (scope: "all" | "due" | "hubs") {
       const settings = yield* settingsService.getSettings.pipe(
         Effect.orElseSucceed((): ServerSettings | null => null),
       );
@@ -291,23 +302,30 @@ export const make = Effect.gen(function* () {
       const snapshots = yield* Effect.forEach(
         entries,
         ([id, config]) => {
-          const last =
-            automatic && config.kind === "cliproxy"
-              ? previous.find((source) => source.id === id)
-              : undefined;
-          return last && now - Date.parse(last.checkedAt) < HUB_AUTOMATIC_READ_INTERVAL_MS
-            ? Effect.succeed(last)
-            : readSource(id as UsageLimitSourceId, config);
+          const last = previous.find((source) => source.id === id);
+          if (scope === "hubs" && config.kind !== "cliproxy") return Effect.succeed(last);
+          const keep =
+            scope === "due" &&
+            config.kind !== "http" &&
+            last !== undefined &&
+            now - Date.parse(last.checkedAt) < COSTLY_AUTOMATIC_READ_INTERVAL_MS;
+          return keep ? Effect.succeed(last) : readSource(id as UsageLimitSourceId, config);
         },
         { concurrency: "unbounded" },
       );
-      yield* publish(keepLastGoodReadings(yield* Ref.get(stateRef), snapshots));
+      yield* publish(
+        keepLastGoodReadings(
+          yield* Ref.get(stateRef),
+          snapshots.filter((snapshot) => snapshot !== undefined),
+        ),
+      );
     },
     refreshLock.withPermits(1),
     Effect.ignoreCause({ log: true }),
   );
-  const refresh = refreshSources(false);
-  const automaticRefresh = refreshSources(true);
+  const refresh = refreshSources("all");
+  const refreshHubs = refreshSources("hubs");
+  const automaticRefresh = refreshSources("due");
 
   // Shares the refresh lock so a stale in-flight read cannot overwrite a redemption.
   const consumeResetCredit = Effect.fn("UsageLimitSources.consumeResetCredit")(function* (
@@ -407,6 +425,7 @@ export const make = Effect.gen(function* () {
     current: Ref.get(stateRef),
     consumeResetCredit,
     refresh,
+    refreshHubs,
     get streamChanges() {
       return Stream.unwrap(
         Effect.gen(function* () {
@@ -472,7 +491,7 @@ export const layerResetFallback = Layer.effect(
         );
         if ((yield* atEndpoint).length === 0) return null;
         // The pool usually ran out after the last poll, so the cached accounts still show room.
-        yield* sources.refresh.pipe(Effect.timeout("5 seconds"), Effect.ignore);
+        yield* sources.refreshHubs.pipe(Effect.timeout("5 seconds"), Effect.ignore);
         return hubPoolResetAt(
           yield* atEndpoint,
           driver,

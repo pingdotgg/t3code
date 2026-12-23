@@ -26,7 +26,7 @@ t3 usage tokens
 t3 usage cost --since 2026-09-01 --until 2026-09-26
 ```
 
-`limits` reads cached quotas, counts duplicate accounts once, and reports remaining percentages, reset times, and when each account was checked. HTTP quotas appear under `quotaSources`. Check `notices` for failed readings. The command never refreshes providers or spends reset credits.
+`limits` reads cached quotas, counts duplicate accounts once, and reports remaining percentages, reset times, and when each account was checked. HTTP and Fireworks Nexus quotas appear under `quotaSources`. Check `notices` for failed readings. The command never refreshes providers or spends reset credits.
 
 `tokens` and `cost` report daily totals by model. Each date defaults to today in UTC. Both dates are inclusive. Token totals count reasoning tokens once. Costs estimate what the same usage would cost at API rates. In `cost`, check `cacheSavingsStatus` before using `cacheSavingsUsd`. Check `unpricedRecords` for records with no known price and `accessRequests` for providers awaiting usage access in the app.
 
@@ -61,6 +61,16 @@ t3 usage cost --since 2026-09-01 --until 2026-09-26
 ## Connect a CLIProxyAPI hub
 
 Open **Settings → Providers → Usage providers → Add hub**, choose the environment, and enter the hub URL and management key. Pools Codex, Claude, and Grok accounts under **Usage → Limits** (including Codex **Use reset**). Configure the provider's endpoint to the same URL if you want threads to display that hub's limits.
+
+## Show Fireworks Nexus limits
+
+Open **Settings → Providers** (web/desktop) for the environment where you use Nexus, then choose **Usage providers → Add Nexus** and confirm. **Usage → Limits** then shows the session and monthly usage of the account signed in to the [Nexus CLI](https://nexus.fireworks.ai) on that environment, on every client. T3 Code asks the CLI for the numbers, so there is no key to enter.
+
+- Install the Nexus CLI on that environment and sign in first. T3 Code looks for `nexus` on `PATH` and in `~/.local/bin`, where Nexus installs it.
+- Browser sign-ins to Nexus expire after 7 days by default. When Limits says Nexus is signed out, run `nexus login` on that environment and refresh.
+- Nexus does not report reset times, and sometimes gives no number for the session or monthly limit. That limit is left out until it does.
+- In the background, T3 Code reads the limits every 5 minutes at most. Refresh to read them now.
+- Each environment with Nexus gets its own entry, even when they share an account.
 
 ## Connect an HTTP quota source
 

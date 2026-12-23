@@ -3,6 +3,7 @@ import { AuthOrchestrationReadScope, AuthDiagnosticsReadScope } from "@t3tools/c
 import {
   CLIENT_CAPABILITIES_QUERY_PARAM,
   HTTP_USAGE_LIMIT_SOURCES_CAPABILITY,
+  NEXUS_USAGE_LIMIT_SOURCES_CAPABILITY,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   ORCHESTRATION_PROTOCOL_VERSION,
 } from "@t3tools/contracts/environment";
@@ -177,7 +178,11 @@ const runUsage = Effect.fn("cli.usage")(
       ORCHESTRATION_PROTOCOL_QUERY_PARAM,
       String(ORCHESTRATION_PROTOCOL_VERSION),
     );
-    url.searchParams.set(CLIENT_CAPABILITIES_QUERY_PARAM, HTTP_USAGE_LIMIT_SOURCES_CAPABILITY);
+    // The snapshot below waits for every source it is told about, so it must be told about all.
+    url.searchParams.set(
+      CLIENT_CAPABILITIES_QUERY_PARAM,
+      [HTTP_USAGE_LIMIT_SOURCES_CAPABILITY, NEXUS_USAGE_LIMIT_SOURCES_CAPABILITY].join(","),
+    );
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
 
     const report = yield* Effect.gen(function* () {

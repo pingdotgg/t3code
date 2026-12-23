@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { AuthSessionId, EnvironmentId, RpcClientId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -20,16 +21,21 @@ import {
 } from "@t3tools/contracts/settings";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { collectLimitAccounts } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -64,6 +70,7 @@ const layerUsageTestEnv = (
     secretResolver,
     Layer.succeed(HttpClient.HttpClient, httpClient),
     NodeCrypto.layer,
+    NodeServices.layer,
   ).pipe(Layer.provideMerge(ServerSettings.layerTest(overrides)));
 
 it.effect("keeps malformed source URLs encodable for config subscribers", () =>
@@ -414,6 +421,155 @@ const hub = (
   })),
 });
 
+// Like `nexus status --json`: it takes a while, needs HOME, and exits 1 when signed out.
+const nexusSpawner = (signedIn: boolean) =>
+  ChildProcessSpawner.make((command) =>
+    Effect.gen(function* () {
+      yield* TestClock.adjust("2 seconds");
+      const home =
+        command._tag === "StandardCommand" && command.args.join(" ") === "status --json"
+          ? command.options.env?.HOME
+          : undefined;
+      const code = ChildProcessSpawner.ExitCode(home && signedIn ? 0 : 1);
+      return ChildProcessSpawner.makeHandle({
+        pid: ChildProcessSpawner.ProcessId(1),
+        exitCode: Effect.succeed(code),
+        exitStatus: Effect.succeed({ _tag: "Exited", code }),
+        isRunning: Effect.succeed(false),
+        kill: () => Effect.void,
+        unref: Effect.succeed(Effect.void),
+        stdin: Sink.drain,
+        stdout: Stream.encodeText(Stream.make(home ? JSON.stringify({ auth: { signedIn } }) : "")),
+        stderr: Stream.empty,
+        all: Stream.empty,
+        getInputFd: () => Sink.drain,
+        getOutputFd: () => Stream.empty,
+      });
+    }),
+  );
+const nexusUsage = (ageSeconds: number, session: number | null, monthly: number | null) => ({
+  fetchedAt: NOW - ageSeconds * 1000,
+  status: "ok",
+  sessionUsedPercent: session,
+  monthlyUsedPercent: monthly,
+});
+const [signedInKey, otherKey, thirdKey] = ["a1".repeat(32), "b2".repeat(32), "c3".repeat(32)];
+
+it.effect.each([
+  {
+    name: "reads the signed-in account, skips a null window and clamps the rest",
+    keyFingerprint: signedInKey,
+    records: { [signedInKey]: nexusUsage(60, null, 104.2), [otherKey]: nexusUsage(0, 5, 5) },
+    expected: {
+      kind: "http",
+      quotaAccounts: [{ windows: [{ kind: "monthly", usedPercent: 100 }] }],
+    },
+  },
+  {
+    name: "reads the newest valid record when no key file names the account",
+    keyFingerprint: undefined,
+    records: {
+      [signedInKey]: nexusUsage(50, 9, 9),
+      [otherKey]: nexusUsage(30, 0.11, 0.02),
+      [thirdKey]: { fetchedAt: NOW },
+    },
+    expected: {
+      quotaAccounts: [
+        {
+          windows: [
+            { kind: "session", usedPercent: 0.11 },
+            { kind: "monthly", usedPercent: 0.02 },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    name: "rejects a record left behind by a failed refresh",
+    keyFingerprint: signedInKey,
+    records: { [signedInKey]: nexusUsage(61, 5, 5), [otherKey]: nexusUsage(0, 5, 5) },
+    expected: { error: "Nexus could not refresh its plan usage. Try again in a minute." },
+  },
+  {
+    name: "does not show another account when the signed-in one has no record",
+    keyFingerprint: signedInKey,
+    records: { [otherKey]: nexusUsage(0, 5, 5) },
+    expected: { error: "Nexus could not refresh its plan usage. Try again in a minute." },
+  },
+  {
+    name: "says it is signed out, whatever record is left",
+    signedIn: false,
+    keyFingerprint: signedInKey,
+    records: { [signedInKey]: nexusUsage(0, 5, 5) },
+    expected: {
+      error: "Nexus is signed out. Run `nexus login` on this environment, then refresh.",
+    },
+  },
+  {
+    // Nexus reuses this record for five minutes, so its age is not a failed refresh.
+    name: "keeps saying there is no plan while Nexus reuses that answer",
+    keyFingerprint: signedInKey,
+    records: { [signedInKey]: { fetchedAt: NOW - 240_000, status: "none" } },
+    expected: { error: "Nexus reports no active plan for this account." },
+  },
+])("Nexus $name", ({ signedIn = true, keyFingerprint, records, expected }) =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(NOW);
+    yield* Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fileSystem.makeTempDirectoryScoped();
+      const cache = path.join(home, ".nexus", "statusline-refresh");
+      yield* fileSystem.makeDirectory(cache, { recursive: true });
+      if (keyFingerprint) {
+        yield* fileSystem.writeFileString(
+          path.join(home, ".nexus", "minted-key.json"),
+          JSON.stringify({ keyFingerprint }),
+        );
+      }
+      for (const [key, record] of Object.entries(records)) {
+        yield* fileSystem.writeFileString(
+          path.join(cache, `credit-standing-${key.slice(0, 16)}.json`),
+          JSON.stringify(record),
+        );
+      }
+      const [snapshot] = yield* Effect.gen(function* () {
+        const sources = yield* UsageLimitSources.make;
+        yield* sources.streamChanges.pipe(
+          Stream.filter((snapshots) => snapshots.length > 0),
+          Stream.runHead,
+        );
+        // Must leave Nexus alone: another read would find a 60-second-old record too old.
+        yield* sources.refreshHubs;
+        return yield* sources.current;
+      }).pipe(
+        // Windows sets no HOME, so the home folder comes from the system.
+        Effect.provideService(HostProcess.Environment, {}),
+        Effect.provideService(HostProcess.HomeDirectory, home),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, nexusSpawner(signedIn)),
+      );
+      expect(snapshot).toMatchObject(expected);
+      expect(snapshot?.quotaAccounts === undefined).toBe("error" in expected);
+    }).pipe(
+      Effect.provide(
+        layerUsageTestEnv(
+          {
+            usageLimitSources: {
+              [UsageLimitSourceId.make("nexus")]: {
+                kind: "nexus",
+                url: "https://nexus.fireworks.ai",
+                managementKey: "",
+                enabled: true,
+              },
+            },
+          },
+          HttpClient.make(() => Effect.die("Unexpected network request")),
+        ),
+      ),
+    );
+  }),
+);
+
 it.each([
   {
     name: "earliest refill when every account is spent, each at its latest spent window",
@@ -505,7 +661,8 @@ it.effect("the reset fallback refreshes its hub, and a stalled hub cannot hold t
               UsageLimitSources.UsageLimitSources,
               UsageLimitSources.UsageLimitSources.of({
                 current: Effect.sync(() => current),
-                refresh: Effect.suspend(() => refresh),
+                refresh: Effect.void,
+                refreshHubs: Effect.suspend(() => refresh),
                 streamChanges: Stream.empty,
                 consumeResetCredit: () => Effect.die("unused"),
               }),
