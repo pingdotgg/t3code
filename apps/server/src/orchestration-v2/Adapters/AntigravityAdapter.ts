@@ -93,7 +93,7 @@ const ANTIGRAVITY_PROMPT_ACTIVITY: ReadonlySet<string> = new Set([
   "plan",
 ]);
 // Built-in agy slash commands neutralized inside `<assistant_citations>` before session commands arrive.
-const ANTIGRAVITY_BUILTIN_SLASH_COMMANDS: ReadonlySet<string> = new Set([
+const ANTIGRAVITY_BUILTIN_SLASH_COMMANDS = [
   "goal",
   "swarm",
   "teamwork",
@@ -105,7 +105,7 @@ const ANTIGRAVITY_BUILTIN_SLASH_COMMANDS: ReadonlySet<string> = new Set([
   "learn",
   "boost",
   "logout",
-]);
+];
 
 /** Thread variables reach the driver here; `makeAntigravityAcpRuntime` never reads them. */
 export type AntigravityAdapterRuntimeInput = Omit<
