@@ -1398,6 +1398,65 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
       }),
   );
 
+  it.effect("installs on Windows when the validation process exits during cleanup", () =>
+    Effect.gen(function* () {
+      const nodeSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const initializeResult = {
+        protocolVersion: 1,
+        agentInfo: { name: "Antigravity ACP Server", version: assetVersion },
+        agentCapabilities: {
+          loadSession: true,
+          sessionCapabilities: { resume: {} },
+          auth: { logout: {} },
+        },
+        authMethods: [{ id: "oauth-personal", name: "Google" }],
+      };
+      const agent = `
+        const result = ${JSON.stringify(initializeResult)};
+        require("node:readline")
+          .createInterface({ input: process.stdin })
+          .once("line", (line) => {
+            const { id } = JSON.parse(line);
+            const response = JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n";
+            process.stdout.write(response);
+          });
+      `;
+      const node = yield* HostProcess.ExecutablePath;
+      const { installation } = yield* makeHarness({
+        platform: "win32",
+        archive: Buffer.from(serverContents),
+        useDefaultValidation: true,
+        spawner: ChildProcessSpawner.make((command) => {
+          if (!ChildProcess.isStandardCommand(command) || !command.command.endsWith("agy.exe")) {
+            return nodeSpawner.spawn(command);
+          }
+          return nodeSpawner.spawn(ChildProcess.make(node, ["-e", agent])).pipe(
+            Effect.map((child) =>
+              ChildProcessSpawner.makeHandle({
+                ...child,
+                // The process exits while taskkill is running, so the fallback kill fails.
+                kill: () =>
+                  Effect.fail(
+                    PlatformError.systemError({
+                      _tag: "Unknown",
+                      module: "ChildProcess",
+                      method: "kill",
+                      description: "Failed to kill child process",
+                    }),
+                  ),
+              }),
+            ),
+          );
+        }),
+      });
+      yield* installation.start;
+      expect(yield* terminalState(installation)).toMatchObject({
+        phase: "succeeded",
+        installedVersion: assetVersion,
+      });
+    }),
+  );
+
   it.effect("publishes a Windows release once a transient EPERM on the release rename clears", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
