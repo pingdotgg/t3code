@@ -85,11 +85,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
-import {
-  FIRST_SLICE_CURSOR,
-  mergeListSlices,
-  parseResumePoint,
-} from "../sourceControl/mergedListPage.ts";
+import { mergeListSlices, parseResumePoint } from "../sourceControl/mergedListPage.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 
 import * as ProjectService from "../project/ProjectService.ts";
@@ -1840,9 +1836,6 @@ const make = Effect.gen(function* () {
     const limit = input.limit ?? DEFAULT_REPOSITORY_LIST_LIMIT;
     const cursorOf = (project: SupportedProject): ListCursor | undefined =>
       continuation?.get(project.cursorKey);
-    // A continuation keeps its cursor so the next load retries the slice that failed.
-    const retryCursor = (key: string): string | null =>
-      input.cursors?.[key] ?? (input.cutToLimit === true ? FIRST_SLICE_CURSOR : null);
 
     const readSlice = (
       project: SupportedProject,
@@ -1919,8 +1912,9 @@ const make = Effect.gen(function* () {
                     ...(error.reason === "failed" ? {} : { reason: error.reason }),
                   },
                 ],
-                truncated: retryCursor(key) !== null,
-                nextCursor: retryCursor(key),
+                // A continuation keeps its cursor so the next load retries the slice that failed.
+                truncated: input.cursors?.[key] !== undefined,
+                nextCursor: input.cursors?.[key] ?? null,
               }),
             ),
           );
@@ -2178,8 +2172,8 @@ const make = Effect.gen(function* () {
     const nextCursors: Record<string, string> = {};
     // A repository whose host could not be read this time is retried from where it stopped.
     for (const project of selected) {
-      const cursor = retryCursor(project.cursorKey);
-      if (viewerFor(project) === undefined && cursor !== null) {
+      const cursor = input.cursors?.[project.cursorKey];
+      if (viewerFor(project) === undefined && cursor !== undefined) {
         nextCursors[project.cursorKey] = cursor;
       }
     }
@@ -2188,7 +2182,7 @@ const make = Effect.gen(function* () {
         nextCursors[batch.key] = batch.nextCursor;
       }
     }
-    const { rows: entries, nextCursors: readCursors } = mergeListSlices(
+    const merged = mergeListSlices(
       batches
         .filter((batch) => batch.errors.length === 0)
         .map((batch) => ({
@@ -2203,7 +2197,8 @@ const make = Effect.gen(function* () {
         compare: (left, right) => right.updatedAt.localeCompare(left.updatedAt),
       },
     );
-    Object.assign(nextCursors, readCursors);
+    const entries = merged.rows;
+    Object.assign(nextCursors, merged.nextCursors);
     // Hover cards on listed rows read from here. A pinned account or a mid-read refresh is another
     // scope; half the cache stays free for previews read directly.
     if ((yield* routingCredential) === null && epochCounter === epochAtStart) {
@@ -2234,7 +2229,10 @@ const make = Effect.gen(function* () {
       providers,
       entries,
       errors: [...unreadable, ...batches.flatMap((batch) => batch.errors)],
-      truncated: batches.some((batch) => batch.truncated) || Object.keys(nextCursors).length > 0,
+      truncated:
+        batches.some((batch) => batch.truncated) ||
+        merged.ended.length > 0 ||
+        Object.keys(nextCursors).length > 0,
       nextCursors,
     };
   });

@@ -59,7 +59,6 @@ import { parseUrl } from "@t3tools/shared/url";
 
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import {
-  FIRST_SLICE_CURSOR,
   type ListSlice,
   mergeListSlices,
   parseResumePoint,
@@ -577,9 +576,7 @@ const make = Effect.gen(function* () {
             Effect.result,
           );
           if (page._tag === "Failure") {
-            const retry =
-              continuing?.[key] ?? (input.cutToLimit === true ? FIRST_SLICE_CURSOR : undefined);
-            if (retry !== undefined) nextCursors[key] = retry;
+            if (continuing?.[key] !== undefined) nextCursors[key] = continuing[key];
             recordFailure(project, page.failure);
             // A fork or a multi-team binding reads several scopes; the failure names its own.
             const forked = supported.some(
@@ -633,7 +630,7 @@ const make = Effect.gen(function* () {
       const time = Date.parse(iso);
       return Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time;
     };
-    const { rows: entries, nextCursors: readCursors } = mergeListSlices(slices, {
+    const merged = mergeListSlices(slices, {
       limit: input.cutToLimit === true ? limit : undefined,
       idOf: (entry) => entry.key,
       compare: (a, b) => {
@@ -643,11 +640,19 @@ const make = Effect.gen(function* () {
         return b[sortField].localeCompare(a[sortField]);
       },
     });
-    Object.assign(nextCursors, readCursors);
+    Object.assign(nextCursors, merged.nextCursors);
+    for (const key of merged.ended) {
+      const { project, scope } = scopes.get(key)!;
+      errors.push({
+        projectId: project.id,
+        projectTitle: project.title,
+        message: `The list of ${scope} was cut here and cannot be continued.`,
+      });
+    }
     return {
       viewers: Object.fromEntries(viewers),
       trackers: [...trackers.values()],
-      entries,
+      entries: merged.rows,
       errors,
       nextCursors,
       scopes: [...scopes.values()].map((project) => ({

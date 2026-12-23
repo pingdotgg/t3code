@@ -627,7 +627,7 @@ it.effect("cuts a merged page to its limit and still sends every row once", () =
       "acme/api": [changeRequest(1, at(8))],
       "acme/docs": [changeRequest(3, at(3)), changeRequest(2, at(1))],
     };
-    let docsFails = true;
+    let docsFails = false;
     const service = yield* makeService({
       projects: Object.keys(rows).map((repository) =>
         project({ id: repository, title: repository, workspaceRoot: `/${repository}`, repository }),
@@ -667,8 +667,8 @@ it.effect("cuts a merged page to its limit and still sends every row once", () =
       });
       pages.push(page.entries.map((entry) => `${entry.repository}#${entry.number}`));
       cursors = page.nextCursors;
+      docsFails = pages.length === 1;
       if (pages.length === 1) {
-        docsFails = false;
         // Pushes a row already sent out of the slice that is read again.
         rows["acme/web"]!.unshift(changeRequest(11, at(11)), changeRequest(10, at(10)));
       }
