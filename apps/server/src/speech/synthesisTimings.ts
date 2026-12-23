@@ -77,15 +77,9 @@ export function mp3FrameAt(bytes: Uint8Array, seconds: number) {
 /**
  * Counts the playing time of an MP3 stream from its frame headers as chunks arrive. Word timings
  * of later synthesis pieces start where the earlier pieces' audio ends. `onFrame` hears each
- * frame's byte offset in the stream, when it starts, and its length in bytes and seconds.
+ * frame's byte offset in the stream and when it starts.
  */
-export function mp3Duration(
-  onFrame?: (
-    offset: number,
-    seconds: number,
-    frame: { readonly length: number; readonly seconds: number },
-  ) => void,
-) {
+export function mp3Duration(onFrame?: (offset: number, seconds: number) => void) {
   let counted = 0;
   let carry = new Uint8Array(0);
   let skip = 0;
@@ -118,7 +112,7 @@ export function mp3Duration(
           continue;
         }
         if (at + frame.length > bytes.length) break;
-        onFrame?.(counted + at, seconds, frame);
+        onFrame?.(counted + at, seconds);
         seconds += frame.seconds;
         at += frame.length;
       }

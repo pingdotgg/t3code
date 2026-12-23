@@ -221,15 +221,16 @@ export function createTimedWords(input: {
         estimated = true;
       }
       refresh();
-      if (timings.done) return settle(timings.durationSeconds);
+      if (timings.done) return;
     }
   };
-  let settle: (durationSeconds: number | undefined) => void = () => {};
-  const ended = new Promise<number | undefined>((resolve) => {
-    settle = resolve;
-  });
   // Highlighting is best effort; the audio plays on without it.
   void load().catch(() => {});
+  /** The measured loudness at the playing position; 0 when paused or not measured. */
+  const loudness = () => {
+    const clock = input.clock();
+    return clock.playing ? levelAt(levels, clock.seconds) : 0;
+  };
   return {
     subscribe: (listener: (word: SpokenWord | null) => void) => {
       listeners.add(listener);
@@ -238,11 +239,7 @@ export function createTimedWords(input: {
       };
     },
     refresh,
-    /**
-     * Resolves once synthesis ends with how long its audio is, or undefined when it was cut off;
-     * stays pending when the environment cannot be asked.
-     */
-    ended,
+    loudness,
     /**
      * Reports the measured loudness at the playing position each meter interval, smoothed as a
      * player measuring its own audio would; returns the way to stop.
@@ -251,11 +248,7 @@ export function createTimedWords(input: {
       let level = 0;
       // oxlint-disable-next-line effecttsgo/global-timers -- Players call this outside an Effect runtime.
       const timer = setInterval(() => {
-        const clock = input.clock();
-        const next = smoothReadAloudLevel(
-          level,
-          clock.playing ? levelAt(levels, clock.seconds) : 0,
-        );
+        const next = smoothReadAloudLevel(level, loudness());
         if (next !== level) listener((level = next));
       }, READ_ALOUD_LEVEL_INTERVAL_MS);
       return () => {

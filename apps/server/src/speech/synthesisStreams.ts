@@ -32,7 +32,6 @@ import {
   speechSegmentCount,
   speechSegmentStart,
   speechSegmentTag,
-  speechSilence,
 } from "./synthesisPlaylist.ts";
 import {
   MP3_ENCODER_DELAY_SAMPLES,
@@ -77,12 +76,8 @@ function bytesBetween(chunks: ReadonlyArray<Uint8Array>, start: number, end: num
 
 type Job = {
   readonly chunks: Uint8Array[];
-  /** Where each playlist segment made so far starts, and its first frame. */
-  readonly segments: Array<{
-    readonly offset: number;
-    readonly seconds: number;
-    readonly frame: { readonly length: number; readonly seconds: number };
-  }>;
+  /** Where each playlist segment made so far starts. */
+  readonly segments: Array<{ readonly offset: number; readonly seconds: number }>;
   readonly segmentCount: number;
   readonly words: SpeechSynthesisWord[];
   readonly levels: SpeechSynthesisLevel[];
@@ -173,9 +168,8 @@ const make = Effect.gen(function* () {
       segmentCount: speechSegmentCount(request.text),
       words: [],
       levels: [],
-      duration: mp3Duration((offset, seconds, frame) => {
-        if (seconds >= speechSegmentStart(segments.length))
-          segments.push({ offset, seconds, frame });
+      duration: mp3Duration((offset, seconds) => {
+        if (seconds >= speechSegmentStart(segments.length)) segments.push({ offset, seconds });
       }),
       progress: yield* SubscriptionRef.make({
         count: 0,
@@ -450,28 +444,16 @@ const make = Effect.gen(function* () {
                 () => -1,
                 (sent, progress): readonly [number, ReadonlyArray<Uint8Array>] => {
                   const first = job.segments[index];
-                  const parts: Uint8Array[] = [];
-                  if (first) {
-                    const end = job.segments[index + 1]?.offset ?? job.duration.offset;
-                    if (sent < 0) parts.push(speechSegmentTag(first.seconds));
-                    parts.push(...bytesBetween(job.chunks, Math.max(sent, first.offset), end));
-                    sent = end;
-                  }
-                  const [start] = job.segments;
-                  if (progress.done && !job.failed && !complete() && start) {
-                    const silence = speechSilence(
-                      {
-                        ...start.frame,
-                        header: joined(bytesBetween(job.chunks, start.offset, start.offset + 4)),
-                      },
-                      job.duration.seconds,
-                      speechSegmentStart(index),
-                      speechSegmentStart(index + 1),
-                    );
-                    if (!first) parts.push(speechSegmentTag(silence.seconds));
-                    parts.push(silence.frames);
-                  }
-                  return [sent, parts];
+                  if (!first)
+                    return [
+                      sent,
+                      progress.done && !job.failed
+                        ? [speechSegmentTag(speechSegmentStart(index))]
+                        : [],
+                    ];
+                  const end = job.segments[index + 1]?.offset ?? job.duration.offset;
+                  const parts = bytesBetween(job.chunks, Math.max(sent, first.offset), end);
+                  return [end, sent < 0 ? [speechSegmentTag(first.seconds), ...parts] : parts];
                 },
               ),
               Stream.concat(

@@ -152,14 +152,11 @@ it.effect("serves a playlist's segments as they are made, each frame once", () =
       yield* Queue.offer(source, Uint8Array.from(made.slice(20 * 208 + 5)));
       yield* Queue.end(source);
       const segments = yield* Fiber.join(reading);
-      // 100 frames last 2.6 seconds, so the third segment ends in silence, which a player needs to
-      // go on to the end of the speech. Far past it, segments are empty. Silent frames copy the
-      // first frame's header, marker included.
-      expect(segments.map((segment) => markers(segment).length)).toEqual([39, 38, 38, 39, 0]);
-      expect(segments.flatMap(markers)).toEqual([
-        ...Array.from({ length: 100 }, (_, index) => index + 1),
-        ...Array(54).fill(1),
-      ]);
+      // 100 frames last 2.6 seconds: two whole segments, a part of one, and empty ones.
+      expect(segments.map((segment) => markers(segment).length)).toEqual([39, 38, 23, 0, 0]);
+      expect(segments.flatMap(markers)).toEqual(
+        Array.from({ length: 100 }, (_, index) => index + 1),
+      );
       expect(segments.map((segment) => String.fromCharCode(...segment.slice(0, 3)))).toEqual(
         Array(5).fill("ID3"),
       );

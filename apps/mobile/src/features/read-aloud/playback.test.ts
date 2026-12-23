@@ -387,31 +387,44 @@ it("reads an iOS stream again from the current word at a new speed", async () =>
   }
 });
 
-it("plays an iOS playlist at the chosen speed and ends where its speech does", async () => {
+it("starts an iOS reading on the playlist and goes on with the downloaded file", async () => {
   vi.useFakeTimers();
   vi.mocked(File.downloadFileAsync).mockClear();
-  vi.mocked(runSpeech).mockImplementation((async (operation: { kind: string }) =>
-    operation.kind === "catalog"
-      ? EMPTY_SPEECH_SYNTHESIS_CATALOG
-      : operation.kind === "timings"
-        ? { words: [], done: true, durationSeconds: 3 }
-        : {
-            url: "https://host.test/audio",
-            playlistUrl: "https://host.test/playlist",
-            token: "stream",
-          }) as never);
-  const player = {
-    currentTime: 0,
+  // Word timings and loudness are best effort: the reading must not depend on them.
+  vi.mocked(runSpeech).mockImplementation((async (operation: { kind: string }) => {
+    if (operation.kind === "catalog") return EMPTY_SPEECH_SYNTHESIS_CATALOG;
+    if (operation.kind === "timings") throw new Error("offline");
+    return {
+      url: "https://host.test/audio",
+      playlistUrl: "https://host.test/playlist",
+      token: "stream",
+    };
+  }) as never);
+  const downloaded = Promise.withResolvers<File>();
+  vi.mocked(File.downloadFileAsync).mockReturnValueOnce(downloaded.promise as never);
+  const makePlayer = (currentTime: number) => ({
+    currentTime,
+    duration: 3,
+    isLoaded: true,
+    paused: false,
+    playing: true,
     play: vi.fn(),
     pause: vi.fn(),
     release: vi.fn(),
     replace: vi.fn(),
+    seekTo: vi.fn(async () => {}),
     setPlaybackRate: vi.fn(),
     setActiveForLockScreen: vi.fn(),
-    addListener: vi.fn(),
-  };
-  vi.mocked(createAudioPlayer).mockReturnValue(
-    player as unknown as ReturnType<typeof createAudioPlayer>,
+    addListener:
+      vi.fn<(_event: string, listener: (status: Partial<AudioStatus>) => void) => void>(),
+  });
+  const playlist = makePlayer(1.5);
+  const file = makePlayer(0);
+  vi.mocked(createAudioPlayer).mockImplementation(
+    (source) =>
+      (source === "https://host.test/playlist" ? playlist : file) as unknown as ReturnType<
+        typeof createAudioPlayer
+      >,
   );
   try {
     const run = readAloudController.start("playlist", "reply", {
@@ -421,16 +434,18 @@ it("plays an iOS playlist at the chosen speed and ends where its speech does", a
       environmentId: EnvironmentId.make("host"),
     });
     await vi.advanceTimersByTimeAsync(500);
-    expect(createAudioPlayer).toHaveBeenLastCalledWith(
-      "https://host.test/playlist",
-      expect.anything(),
-    );
-    expect(File.downloadFileAsync).not.toHaveBeenCalled();
-    expect(player.setPlaybackRate).toHaveBeenCalledWith(1.25);
-    expect(readAloudController.getSnapshot().status).toBe("playing");
-    // The playlist goes on in silence, so the player itself does not finish here.
-    player.currentTime = 3;
+    expect(playlist.setPlaybackRate).toHaveBeenCalledWith(1.25);
+    expect(playlist.play).toHaveBeenCalled();
+    downloaded.resolve({ uri: "file:///cache/speech.mp3", exists: true, delete: vi.fn() } as never);
     await vi.advanceTimersByTimeAsync(500);
+    expect(file.setPlaybackRate).toHaveBeenCalledWith(1.25);
+    expect(file.seekTo).toHaveBeenCalledWith(1.5, 0, 0);
+    expect(file.play).toHaveBeenCalledOnce();
+    expect(playlist.release).toHaveBeenCalled();
+    expect(playlist.setActiveForLockScreen).toHaveBeenLastCalledWith(false);
+    // The file has the speech's length, so the lock screen shows it and can seek.
+    expect(file.setActiveForLockScreen).toHaveBeenLastCalledWith(true, expect.anything());
+    file.addListener.mock.calls[0]![1]({ didJustFinish: true });
     await run;
     expect(readAloudController.getSnapshot().status).toBe("idle");
   } finally {

@@ -7,7 +7,11 @@ import {
 } from "@t3tools/client-runtime/read-aloud";
 import { speakSpeechMath } from "@t3tools/client-runtime/voice-input";
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
-import { spokenWordAt, type SpeakMath } from "@t3tools/shared/read-aloud";
+import {
+  READ_ALOUD_LEVEL_INTERVAL_MS,
+  spokenWordAt,
+  type SpeakMath,
+} from "@t3tools/shared/read-aloud";
 import { getLocale, getMessages } from "gt-react-native";
 import { AsyncResult } from "effect/reactivity";
 import { createAudioPlayer } from "expo-audio";
@@ -116,8 +120,8 @@ function systemPlayback(text: string, settings: ReadAloudSettings): SpeechPlayba
   };
 }
 
-/** Longer than any speech. */
-const PLAYLIST_BUFFER_SECONDS = 24 * 60 * 60;
+/** At most this loud, on the meter's scale from 0 to 1, is a pause between words. */
+const QUIET_LEVEL = 0.03;
 
 /** The whole speech as a file, once the environment has finished making it. */
 async function downloadSpeech(url: string, signal: AbortSignal) {
@@ -180,19 +184,22 @@ export const readAloudController = createReadAloudController(
     }
     const speech = await environmentReadAloud.start(text, settings, signal, from);
     const rate = speech.rate(settings.speed);
-    // AVPlayer plays a stream of unknown length only at 1×, so iOS plays the playlist faster or
-    // slower, or waits for the whole speech where an older environment has none.
+    // AVPlayer plays a stream of unknown length only at 1×. Faster or slower, iOS starts on the
+    // playlist and goes on with the whole speech as a file once that is here, or waits for the
+    // file where an older environment has no playlist.
     const changesRate = Platform.OS === "ios" && rate !== 1;
     const playlist = changesRate ? speech.playlistUrl : undefined;
-    const file = changesRate && !playlist ? await downloadSpeech(speech.url, signal) : null;
+    let file = changesRate && !playlist ? await downloadSpeech(speech.url, signal) : null;
     if (file && signal.aborted) deleteSpeech(file);
     signal.throwIfAborted();
-    const player = createAudioPlayer(playlist ?? file?.uri ?? speech.url, {
-      updateInterval: 500,
-      // The environment drops speech nobody reads, so a paused player keeps loading all of it.
-      ...(playlist ? { preferredForwardBufferDuration: PLAYLIST_BUFFER_SECONDS } : {}),
-    });
-    if (rate !== 1) player.setPlaybackRate(rate);
+    let currentRate = rate;
+    const open = (source: string) => {
+      const opened = createAudioPlayer(source, { updateInterval: 500 });
+      if (currentRate !== 1) opened.setPlaybackRate(currentRate);
+      return opened;
+    };
+    let player = open(playlist ?? file?.uri ?? speech.url);
+    let onPlaylist = playlist !== undefined;
     // Where in the speech the player's audio starts: Android opens it again to seek.
     let opensAt = 0;
     const stopWatching = watchForeground(settings);
@@ -206,7 +213,10 @@ export const readAloudController = createReadAloudController(
       false,
       (requested, reason) => {
         if (!requested) {
-          if (reason !== "pause") player.setActiveForLockScreen(false);
+          if (reason !== "pause") {
+            lockScreen = false;
+            player.setActiveForLockScreen(false);
+          }
           readAloudController.pause();
         }
       },
@@ -228,65 +238,112 @@ export const readAloudController = createReadAloudController(
         true,
       ));
     let done: () => void = () => {};
-    let endWatch: ReturnType<typeof setInterval> | undefined;
+    let fail: (error: Error) => void = () => {};
+    let follow: (followed: typeof player) => void = () => {};
+    let lockScreen = false;
     const finished = new Promise<void>((resolve, reject) => {
       done = resolve;
-      if (playlist)
-        void timedWords().ended.then((total) => {
-          if (stopped) return;
-          if (total === undefined) return reject(new Error("Could not play the generated speech."));
-          // The playlist goes on after the speech, in silence.
-          endWatch = setInterval(() => {
-            if (player.currentTime >= total) resolve();
-          }, 250);
+      fail = reject;
+      follow = (followed) =>
+        followed.addListener("playbackStatusUpdate", (status) => {
+          if (followed !== player) return;
+          timed?.refresh();
+          if (status.didJustFinish) resolve();
+          else if (status.error) reject(new Error("Could not play the generated speech."));
+          else if (
+            status.playing &&
+            session.requested &&
+            readAloudController.getSnapshot().status === "paused"
+          )
+            void readAloudController.resume();
+          else if (
+            session.requested &&
+            status.isLoaded &&
+            // ExoPlayer can be ready with no known duration for streamed speech.
+            (Platform.OS === "android"
+              ? status.playbackState === "ready"
+              : status.duration > 0 && status.currentTime < status.duration) &&
+            !status.playing &&
+            !status.isBuffering &&
+            status.timeControlStatus === "paused" &&
+            readAloudController.getSnapshot().status === "playing"
+          )
+            readAloudController.pause();
         });
-      player.addListener("playbackStatusUpdate", (status) => {
-        timed?.refresh();
-        if (status.didJustFinish) resolve();
-        else if (status.error) reject(new Error("Could not play the generated speech."));
-        else if (
-          status.playing &&
-          session.requested &&
-          readAloudController.getSnapshot().status === "paused"
-        )
-          void readAloudController.resume();
-        else if (
-          session.requested &&
-          status.isLoaded &&
-          // ExoPlayer can be ready with no known duration for streamed speech.
-          (Platform.OS === "android"
-            ? status.playbackState === "ready"
-            : status.duration > 0 && status.currentTime < status.duration) &&
-          !status.playing &&
-          !status.isBuffering &&
-          status.timeControlStatus === "paused" &&
-          readAloudController.getSnapshot().status === "playing"
-        )
-          readAloudController.pause();
-      });
     });
+    follow(player);
+    const showOnLockScreen = () =>
+      player.setActiveForLockScreen(
+        true,
+        { title: "T3 Code", artist: "Read aloud" },
+        // The playlist lists more than the speech, so its length is not worth showing.
+        ...(onPlaylist ? [{ isLiveStream: true }] : []),
+      );
+    const downloading = new AbortController();
+    let handOver: ReturnType<typeof setInterval> | undefined;
+    let next: typeof player | null = null;
+    /** Goes on with the downloaded file, which has the speech's length, seeks and ends. */
+    const continueWithFile = async (opened: typeof player) => {
+      const at = player.currentTime;
+      if (at >= opened.duration) return done();
+      await opened.seekTo(at, 0, 0);
+      // The user moved the reading or stopped it meanwhile.
+      if (stopped || Math.abs(player.currentTime - at) > 0.5) return;
+      clearInterval(handOver);
+      const previous = player;
+      const playing = !previous.paused;
+      player = opened;
+      next = null;
+      onPlaylist = false;
+      if (lockScreen) previous.setActiveForLockScreen(false);
+      previous.replace(null);
+      disposeAudioPlayer(previous);
+      if (lockScreen) showOnLockScreen();
+      if (playing) player.play();
+      timed?.refresh();
+    };
+    if (playlist)
+      // Reading the whole speech also keeps the environment making it while the player is paused
+      // or has enough.
+      void downloadSpeech(speech.url, downloading.signal).then((downloaded) => {
+        if (stopped) return deleteSpeech(downloaded);
+        file = downloaded;
+        const opened = open(downloaded.uri);
+        next = opened;
+        follow(opened);
+        let busy = false;
+        // Changing players is not heard between words.
+        handOver = setInterval(() => {
+          if (busy || !opened.isLoaded || timedWords().loudness() > QUIET_LEVEL) return;
+          busy = true;
+          void continueWithFile(opened)
+            .catch(fail)
+            .finally(() => {
+              busy = false;
+            });
+        }, READ_ALOUD_LEVEL_INTERVAL_MS);
+      }, fail);
     return {
       play: async () => {
         if (pauseInBackground(settings)) return;
-        if (settings.backgroundPlayback)
-          player.setActiveForLockScreen(
-            true,
-            { title: "T3 Code", artist: "Read aloud" },
-            // The playlist's length is not the speech's.
-            ...(playlist ? [{ isLiveStream: true }] : []),
-          );
+        if (settings.backgroundPlayback) {
+          lockScreen = true;
+          showOnLockScreen();
+        }
         if (!(await session.play())) throw new Error("Finish recording before reading aloud.");
       },
       pause: () => session.pause(),
       stop: () => {
         stopped = true;
-        clearInterval(endWatch);
+        clearInterval(handOver);
+        downloading.abort();
         timed?.stop();
         stopWatching();
         session.stop();
         // A released player goes on loading for a while, which keeps the environment speaking.
-        if (playlist) player.replace(null);
+        if (onPlaylist) player.replace(null);
         disposeAudioPlayer(player);
+        if (next) disposeAudioPlayer(next);
         if (file) deleteSpeech(file);
         done();
       },
@@ -302,7 +359,7 @@ export const readAloudController = createReadAloudController(
           timed?.refresh();
         } else
           // Without a tolerance, a playlist seeks to the start of a segment.
-          void player.seekTo(seconds, ...(playlist ? ([0, 0] as const) : [])).then(
+          void player.seekTo(seconds, ...(onPlaylist ? ([0, 0] as const) : [])).then(
             () => timed?.refresh(),
             () => {},
           );
@@ -313,7 +370,9 @@ export const readAloudController = createReadAloudController(
         ? {}
         : {
             setSpeed: (speed: number) => {
-              player.setPlaybackRate(speech.rate(speed));
+              currentRate = speech.rate(speed);
+              player.setPlaybackRate(currentRate);
+              next?.setPlaybackRate(currentRate);
               timed?.refresh();
             },
           }),
