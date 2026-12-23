@@ -519,17 +519,50 @@ it("sends from the draft's own machine when Auto may use none of the project's",
   expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
 });
 
-it("still sends when another machine drops out while Auto chooses", async () => {
-  const { a, b, draftId, input, store } = setup();
+it.each(["another machine", "the picked machine", "the last alternative"])(
+  "still sends when %s drops out while Auto chooses",
+  async (gone) => {
+    const { a, b, draftId, input, store } = setup();
+    const prepared = vi.fn<NonNullable<HarnessProps["onPrepared"]>>();
+    await using screen = await render(<Harness input={input} onPrepared={prepared} />);
+    resources.refreshSelection.mockImplementation(async () => {
+      const left = {
+        ...withOfflineMachine(input, b),
+        automaticEnvironment: gone !== "the last alternative",
+      };
+      await screen.rerender(<Harness input={left} onPrepared={prepared} />);
+      return gone === "another machine" ? a : b;
+    });
+    await screen.getByRole("button", { name: "Send" }).click();
+    await expect.poll(() => prepared.mock.calls).toEqual([[true]]);
+    expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
+  },
+);
+
+it("still sends a fresh draft whose base arrives while Auto chooses", async () => {
+  const { a, draftId, input, store } = setup();
+  store.clearDraftThread(draftId);
+  store.setProjectDraftThreadId(scopeProjectRef(a, input.draftThread!.projectId), draftId, {
+    envMode: "worktree",
+  });
   const prepared = vi.fn<NonNullable<HarnessProps["onPrepared"]>>();
-  await using screen = await render(<Harness input={input} onPrepared={prepared} />);
+  await using screen = await render(
+    <Harness
+      input={{
+        ...input,
+        draftThread: store.getDraftSession(draftId),
+        sendInFlightRef: { current: true },
+      }}
+      onPrepared={prepared}
+    />,
+  );
+  expect(store.getDraftSession(draftId)?.loadBalancedEnvironmentId).toBeUndefined();
   resources.refreshSelection.mockImplementation(async () => {
-    await screen.rerender(<Harness input={withOfflineMachine(input, b)} onPrepared={prepared} />);
+    store.setDraftThreadContext(draftId, { branch: "main", environmentSelection: "auto" });
     return a;
   });
   await screen.getByRole("button", { name: "Send" }).click();
   await expect.poll(() => prepared.mock.calls).toEqual([[true]]);
-  expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
 });
 
 it("sends work that needs a Mac to a Mac", async () => {
