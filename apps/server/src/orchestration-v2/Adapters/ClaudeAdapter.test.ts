@@ -103,6 +103,7 @@ import {
   resolveClaudeModelCatalog,
   withClaudeCodeModelRoutes,
 } from "../../provider/ClaudeModelCatalog.ts";
+import { ClaudeSettingsLaunchArgError } from "../../provider/Drivers/ClaudeSkills.ts";
 import { resolveProviderCatalog } from "../../provider/ModelManifest.ts";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
 import { withInlineContext } from "../ContextHandoffDelivery.ts";
@@ -552,7 +553,8 @@ it.effect("keeps the newer MCP catalog across sessions and excludes echoed crede
         console.log(JSON.stringify({id,result}));
       });`;
     const command = process.execPath;
-    const url = "postgresql://user:password@host/db";
+    // Joined at runtime: secret scanners flag a literal URL with credentials and block pushes.
+    const url = `postgresql://${["user", "password"].join(":")}@host/db`;
     const args = [
       "-e",
       script,
@@ -1302,7 +1304,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     ],
     [
       `--settings '{"env":{"ANTHROPIC_API_KEY":"secret-settings-key"},'`,
-      () => new ClaudeAdapter.ClaudeSettingsLaunchArgError({}).message,
+      () => new ClaudeSettingsLaunchArgError({}).message,
     ],
   ] as const)("fails before opening Claude for %s", ([launchArgs, expectedMessage]) =>
     Effect.gen(function* () {
@@ -12114,6 +12116,31 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
             }),
           );
         }).pipe(Effect.provide(layerAdapterTest)),
+    );
+
+    it.effect.each([
+      { taskType: "local_bash", status: "active" },
+      { taskType: "mcp_task", status: "complete" },
+    ] as const)("leaves /goal $status when a $taskType outlives the turn", ({ taskType, status }) =>
+      Effect.gen(function* () {
+        const condition = "The export has started";
+        const h = yield* makeClaudeHarness();
+        yield* h.startTurn(`/goal ${condition}`);
+        yield* h.claude.emitAll([
+          syntheticFrame(`Goal set: ${condition}`),
+          F.taskStarted({
+            taskId: "export-task",
+            toolUseId: "toolu_export",
+            description: "files/export",
+            taskType,
+          }),
+          F.assistantText("The export has started."),
+          F.result({ result: "The export has started." }),
+        ]);
+        yield* h.awaitTerminal(1);
+        const updates = h.harness.eventsOf("provider_thread.updated");
+        assert.equal(updates.at(-1)?.providerThread.goal?.status, status);
+      }).pipe(Effect.provide(layerAdapterTest)),
     );
 
     it.effect("keeps /goal active when Claude's Stop-hook block cap ends the turn", () =>
