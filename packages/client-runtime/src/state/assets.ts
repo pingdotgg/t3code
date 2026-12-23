@@ -276,6 +276,10 @@ export function makeRevisionedAssetUrlFamily(
     family(JSON.stringify([target.environmentId, target.input.resource, target.revision]));
 }
 
+/** An environment signs only a few URLs at a time, so the image being looked at goes first. */
+export const nearestFirst = <T>(items: ReadonlyArray<T>, index: number) =>
+  [...items.entries()].sort(([a], [b]) => Math.abs(a - index) - Math.abs(b - index));
+
 export function createAssetEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<
     EnvironmentRegistry.EnvironmentRegistry | AssetUrlMinter.AssetUrlMinter | R,

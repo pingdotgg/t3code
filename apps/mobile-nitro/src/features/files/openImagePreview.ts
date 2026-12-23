@@ -1,3 +1,4 @@
+import { nearestFirst } from "@t3tools/client-runtime/state/assets";
 import { Platform } from "nitro-ui-core";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import type { View } from "nitro-ui-renderer/hybrids";
@@ -10,10 +11,6 @@ import { presentImageViewer, updateImageViewer } from "../../ui/uikit.ts";
 type ImagePreviewParams = DetailRoutes["ImagePreview"];
 
 let presentation = 0;
-
-/** An environment signs only a few URLs at a time, so the image being looked at goes first. */
-export const nearestFirst = <T>(items: ReadonlyArray<T>, index: number) =>
-  [...items.entries()].sort(([a], [b]) => Math.abs(a - index) - Math.abs(b - index));
 
 /**
  * Opens images full screen. iOS presents apps/mobile's native gallery, which grows out of

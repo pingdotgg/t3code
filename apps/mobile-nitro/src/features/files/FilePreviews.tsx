@@ -1,3 +1,4 @@
+import { nearestFirst } from "@t3tools/client-runtime/state/assets";
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
 import { imageMimeType } from "@t3tools/shared/image";
 import { videoMimeType } from "@t3tools/shared/video";
@@ -32,7 +33,6 @@ import {
   showToast,
 } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
-import { nearestFirst } from "./openImagePreview.ts";
 
 export type ImageGalleryItem = {
   readonly title: string;
@@ -562,7 +562,9 @@ function useViewerImage(environmentId: EnvironmentId, resource: AssetResource) {
   useEffect(() => {
     if (!hasUrl) return;
     const controller = new AbortController();
-    void confirmStoredImage(environmentId, resource, controller.signal).then((image) => {
+    void confirmStoredImage(environmentId, resource, controller.signal, (stored) => {
+      if (!controller.signal.aborted) setConfirmed((viewed) => viewed ?? stored);
+    }).then((image) => {
       if (controller.signal.aborted) return;
       const next = image && rememberViewedImage(image);
       setConfirmed((viewed) => (next === undefined ? (viewed ?? null) : next));
