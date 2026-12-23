@@ -2178,8 +2178,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ) {
       const shell = shells.get(id);
       if (shell === undefined) return "";
-      // The read can hold the lock for seconds, which would keep the flush timer waiting.
-      yield* flushPendingText();
       const next = yield* fetchShellOutput(
         id,
         { directory: shell.state.directory, cursor: shell.cursor, output: shell.output },
@@ -2295,6 +2293,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const stopShell = Effect.fn("OpenCode2Adapter.stopShell")(function* (id: string) {
       const shell = shells.get(id);
       if (shell === undefined || !shell.running) return;
+      yield* flushPendingText();
       const fromStart = shell.cursor === 0;
       const delta = yield* readShellDelta(id, true);
       // Replace when reading from byte 0 or after a >256 KiB settled skip where delta is the whole tail.
@@ -4428,6 +4427,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         Stream.runForEach((event) =>
           lock.withPermit(
             Effect.gen(function* () {
+              // Handling can hold the lock for seconds, which would keep the flush timer waiting.
+              if (!/^session\.(text|reasoning)\./.test(event.type)) yield* flushPendingText();
               yield* handleEvent(event);
               if (
                 event.type === "session.execution.started" ||
