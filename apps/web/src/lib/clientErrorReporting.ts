@@ -12,6 +12,18 @@ const reported = new Set<string>();
 const MAX_REPORTED = 50;
 
 /**
+ * What a report says about an error: its class and app frames. Undefined when there is no error
+ * value, as in the `error` event browsers fire for a ResizeObserver loop.
+ */
+export function describeClientError(error: unknown) {
+  if (error === null || error === undefined) return undefined;
+  return {
+    errorTag: scrubErrorTag(error instanceof Error ? error.name : typeof error),
+    appFrames: extractAppStackFrames(error),
+  };
+}
+
+/**
  * Reports an error to the primary host as its class and app frames, never its message. It leaves
  * only when this device and that host are both at Full, so a Minimal host never receives it.
  */
@@ -22,8 +34,9 @@ export function reportClientError(source: ClientErrorSource, error: unknown): vo
   if (environmentId === null || status === undefined || sendingTelemetryTier(status) !== "full") {
     return;
   }
-  const errorTag = scrubErrorTag(error instanceof Error ? error.name : typeof error);
-  const appFrames = extractAppStackFrames(error);
+  const described = describeClientError(error);
+  if (described === undefined) return;
+  const { errorTag, appFrames } = described;
   const key = `${source}|${errorTag}|${appFrames[0] ?? ""}`;
   if (reported.has(key) || reported.size >= MAX_REPORTED) return;
   reported.add(key);

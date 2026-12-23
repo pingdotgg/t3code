@@ -23,13 +23,13 @@ const FENCE_FILENAME_CHAR = String.raw`[\p{L}\p{M}\p{N}_@./+$\-]`;
 // `(Next.js 15)` or `$1.5M` cannot hide the file name after it. A leading dot only
 // opens a folder, as in `.github/workflows/ci.yml`.
 const FENCE_FILENAME_TOKEN_REGEX = new RegExp(
-  String.raw`^(?:\/|(?:\.{1,2}\/)*)(?!\.(?!\p{L}[\p{L}\p{M}\p{N}_.-]*\/)|[\/\-]|[+$]\$?\d+\.\d)` +
+  String.raw`^(?:~?\/|(?:\.{1,2}\/)*)(?!\.(?!\p{L}[\p{L}\p{M}\p{N}_.-]*\/)|[\/\-]|[+$]\$?\d+\.\d)` +
     String.raw`(?:${FENCE_FILENAME_CHAR}|\[${FENCE_FILENAME_CHAR}+\]|\[\[${FENCE_FILENAME_CHAR}+\]\]|\(${FENCE_FILENAME_CHAR}+\))+` +
     String.raw`\.[A-Za-z0-9]+$`,
   "u",
 );
 // Only when no ordinary file name is present, so a word like `.NET` cannot hide `app.cs`.
-const FENCE_DOTFILE_TOKEN_REGEX = /^(?:\/|(?:\.{1,2}\/)*)\.[\p{L}][\p{L}\p{M}\p{N}_.-]*$/u;
+const FENCE_DOTFILE_TOKEN_REGEX = /^(?:~?\/|(?:\.{1,2}\/)*)\.[\p{L}][\p{L}\p{M}\p{N}_.-]*$/u;
 
 export function extractFenceTitle(meta: string | undefined): string | null {
   if (!meta) return null;
