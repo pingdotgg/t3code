@@ -1,11 +1,15 @@
-import { ProviderInstanceId, ThreadId, type ServerProvider } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { expect, it } from "@effect/vitest";
 
+import { projectEvent } from "./eventProjection.ts";
 import {
   type AgentThread,
   agentToolProperties,
   handoffSettings,
   modelLabel,
+  providerAuthKind,
   toolOutcome,
 } from "./ProviderDimensions.ts";
 
@@ -148,6 +152,36 @@ it("reports a name outside the bundled catalog only from a vendor list it can tr
       auth: { status: "authenticated", endpoint: "https://cursor.acme.test" },
     }),
   ).toBe("custom:cursor");
+});
+
+it("reports a sign-in kind that survives the Full projection", () => {
+  const sent = (driver: string, auth: Partial<ServerProvider["auth"]>) =>
+    projectEvent("full", "provider.turn.completed", {
+      providerAuthKind: providerAuthKind({
+        driver: ProviderDriverKind.make(driver),
+        auth: { status: "authenticated", ...auth },
+      }),
+    })?.properties.providerAuthKind;
+  for (const [type, kind] of [
+    ["Claude Max", "max"],
+    ["Claude Enterprise", "enterprise"],
+    ["claude_max_20x_subscription", "max"],
+    ["pro", "pro"],
+    ["Claude subscription", "subscription"],
+    ["Acme Corp Plan", "subscription"],
+    ["apiKey", "apiKey"],
+    ["customEndpoint", "customEndpoint"],
+    ["bedrock", "bedrock"],
+  ] as const) {
+    expect(sent("claudeAgent", { type })).toBe(kind);
+  }
+  expect(sent("codex", { type: "chatgpt" })).toBe("chatgpt");
+  // A Codex gateway that needs no OpenAI login has an endpoint and no account.
+  const endpoint = "https://hub.example.com";
+  expect(sent("codex", { status: "unknown", endpoint })).toBe("customEndpoint");
+  expect(sent("codex", { type: "chatgpt", endpoint })).toBe("chatgpt");
+  expect(sent("codex", { status: "unknown" })).toBeUndefined();
+  expect(sent("antigravity", { type: "oauth-personal" })).toBe("oauth-personal");
 });
 
 it("reports only identifier-shaped failure codes and known delivery values", () => {
