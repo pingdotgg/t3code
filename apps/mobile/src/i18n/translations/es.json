@@ -6487,6 +6487,7 @@
   "54028c4f8c1efe1e": ["Requiere inicio de sesión en ", ["count"], " entornos"],
   "6da62d67c035a71b": ["No se pudo comprobar ", ["environments"]],
   "b29ec552c308203a": "T3 Code cierra la sesión a menos que otra configuración la use.",
+  "76533165ad41b82e": ["Aún no se puede guardar en: ", ["environments"]],
   "4f168b63675a02e1": "Los agentes dejan de recibirlo de T3 Code.",
   "fa08b2e229482baf": ["Se mantiene en: ", ["environments"]],
   "5debd2174f396089": "Los checkouts de proyecto seleccionados usan valores distintos",

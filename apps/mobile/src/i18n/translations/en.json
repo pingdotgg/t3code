@@ -6005,6 +6005,7 @@
   "54028c4f8c1efe1e": ["Needs sign-in on ", ["count"], " environments"],
   "6da62d67c035a71b": ["Couldn't check ", ["environments"]],
   "b29ec552c308203a": "T3 Code signs out unless another configuration uses this sign-in.",
+  "76533165ad41b82e": ["Can't save yet on: ", ["environments"]],
   "4f168b63675a02e1": "Agents stop getting it from T3 Code.",
   "fa08b2e229482baf": ["It stays on: ", ["environments"]],
   "5debd2174f396089": "Selected project checkouts use different values",

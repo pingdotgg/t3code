@@ -6641,6 +6641,7 @@
   "54028c4f8c1efe1e": ["Anmeldung erforderlich auf ", ["count"], " Umgebungen"],
   "6da62d67c035a71b": [["environments"], " konnte nicht geprüft werden"],
   "b29ec552c308203a": "T3 Code meldet dich ab, sofern keine andere Konfiguration diese Anmeldung verwendet.",
+  "76533165ad41b82e": ["Speichern noch nicht möglich auf: ", ["environments"]],
   "4f168b63675a02e1": "Agenten erhalten ihn nicht mehr über T3 Code.",
   "fa08b2e229482baf": ["Er bleibt auf: ", ["environments"]],
   "5debd2174f396089": "Ausgewählte Projekt-Checkouts verwenden unterschiedliche Werte",

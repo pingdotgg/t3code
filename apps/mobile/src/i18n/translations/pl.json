@@ -6956,6 +6956,7 @@
   "54028c4f8c1efe1e": ["Wymaga logowania w ", ["count"], " środowiskach"],
   "6da62d67c035a71b": ["Nie udało się sprawdzić: ", ["environments"]],
   "b29ec552c308203a": "T3 Code wyloguje Cię, chyba że inna konfiguracja korzysta z tego logowania.",
+  "76533165ad41b82e": ["Nie można jeszcze zapisać w: ", ["environments"]],
   "4f168b63675a02e1": "Agenci przestają go dostawać od T3 Code.",
   "fa08b2e229482baf": ["Pozostaje w: ", ["environments"]],
   "5debd2174f396089": "Wybrane checkouty projektu używają różnych wartości",
