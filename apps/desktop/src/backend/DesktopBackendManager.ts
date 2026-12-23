@@ -15,9 +15,10 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { HttpClient } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
 import { msg } from "gt-i18n";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
   SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE,
@@ -25,11 +26,13 @@ import {
   SERVER_EXIT_CODE_STATE_DIR_OWNED,
   DesktopBackendBootstrap,
   type DesktopBackendBootstrap as DesktopBackendBootstrapValue,
-  PRIMARY_LOCAL_ENVIRONMENT_ID,
+} from "@t3tools/contracts/desktopBootstrap";
+import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts/ipc";
+import {
   DesktopTelemetryControlMessage,
   type DesktopTelemetryControlMessage as DesktopTelemetryControlMessageValue,
-  type DatabaseMigrationProgress,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/resourceTelemetry";
+import type { DatabaseMigrationProgress } from "@t3tools/contracts/server";
 import {
   databaseMigrationProgress,
   isRunningDatabaseMigrations,
@@ -1155,28 +1158,42 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                 exitObserved: true,
               })),
             onReady: Effect.fn("desktop.backendInstance.onReady")(function* (pid) {
-              const isCurrentRun = yield* SubscriptionRef.modify(state, (latest) => {
-                const activeRun = Option.getOrUndefined(latest.active);
-                if (activeRun?.id !== runId) {
-                  return [false, latest] as const;
-                }
+              // Hold mutex across spec.onReady so stop/finalizeRun cannot run onShutdown before it fires.
+              const becameReady = yield* mutex.withPermits(1)(
+                Effect.gen(function* () {
+                  const isCurrentRun = yield* SubscriptionRef.modify(state, (latest) => {
+                    const activeRun = Option.getOrUndefined(latest.active);
+                    if (
+                      activeRun?.id !== runId ||
+                      !latest.desiredRunning ||
+                      activeRun.stopRequested ||
+                      activeRun.exitObserved
+                    ) {
+                      return [false, latest] as const;
+                    }
 
-                return [
-                  true,
-                  {
-                    ...latest,
-                    restartAttempt: 0,
-                    ready: true,
-                  },
-                ] as const;
-              });
-              if (!isCurrentRun) {
+                    return [
+                      true,
+                      {
+                        ...latest,
+                        restartAttempt: 0,
+                        ready: true,
+                      },
+                    ] as const;
+                  });
+                  if (!isCurrentRun) {
+                    return false;
+                  }
+
+                  yield* Ref.set(migrationProgress, null);
+                  yield* spec.onMigrationProgress?.(null) ?? Effect.void;
+                  yield* spec.onReady?.(config.value.httpBaseUrl, pid) ?? Effect.void;
+                  return true;
+                }),
+              );
+              if (!becameReady) {
                 return;
               }
-
-              yield* Ref.set(migrationProgress, null);
-              yield* spec.onMigrationProgress?.(null) ?? Effect.void;
-              yield* spec.onReady?.(config.value.httpBaseUrl, pid) ?? Effect.void;
               if (
                 config.value.runningDistro !== undefined &&
                 config.value.wslRuntimeId !== undefined

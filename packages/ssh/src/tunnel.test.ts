@@ -25,10 +25,13 @@ import * as Schema from "effect/Schema";
 import * as Result from "effect/Result";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import { TestClock } from "effect/testing";
-import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
+import * as TestClock from "effect/testing/TestClock";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { captureLauncher, captureLauncherFor, runLauncher } from "./launcherTestHarness.ts";
 import * as SshAuth from "./auth.ts";
@@ -1467,8 +1470,11 @@ const canBind = (port) =>
           Effect.map((pid) => [...launchedPids, pid]),
           Effect.orElseSucceed(() => [...launchedPids]),
           Effect.map((pids) => {
-            for (const pid of pids) {
-              if (isAlive(pid)) process.kill(pid, "SIGKILL");
+            // The managed PID is usually also in launchedPids, and it can exit between checks.
+            for (const pid of new Set(pids)) {
+              try {
+                process.kill(pid, "SIGKILL");
+              } catch {}
             }
           }),
         ),
@@ -1768,18 +1774,15 @@ describe("SSH launch during desktop update", () => {
     ["dead owner", "99999999\n", 0],
     ["empty file", "", 4_000],
   ] as const)(
-    "fails fast without deleting an abandoned recovery lock (%s)",
+    "launches without deleting an abandoned recovery lock (%s)",
     ([, breakLock, expectedNow]) =>
       Effect.gen(function* () {
         const result = runLauncher(yield* captureLauncher, {
           launchLocks: { lock: "99999999\n", breakLock },
-          allowFailure: true,
         });
-        assert.equal(result.status, 1);
+        assert.deepEqual(result.output, { remotePort: 5999, serverKind: "managed" });
         assert.equal(result.now, expectedNow);
         assert.isTrue(result.breakLockExists);
-        assert.include(result.stderr, "A T3 server launch stopped while recovering");
-        assert.include(result.stderr, ".launch.lock.break");
       }),
   );
 

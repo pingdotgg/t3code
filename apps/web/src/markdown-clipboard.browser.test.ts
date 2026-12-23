@@ -64,6 +64,24 @@ describe("restoring pasted Markdown links", () => {
       html: '<ul><li><a href="https://example.com/docs">Docs</a></li><li><a href="https://example.com/site">Site</a></li></ul>',
       expected: "• [Docs](https://example.com/docs)\n• [Site](https://example.com/site)",
     },
+    {
+      case: "links beside SVG metadata and icon-only anchors",
+      plain: "Read the docs",
+      html: '<p>Read the <a href="https://example.com/icon"><svg><title>Edit</title></svg></a><a href="https://example.com/docs">docs<svg><title>External link</title><desc>Opens in new tab</desc><metadata>rdf</metadata><path d="M0 0"/></svg></a></p>',
+      expected: "Read the [docs](https://example.com/docs)",
+    },
+    {
+      case: "links in full-document HTML with title and noscript",
+      plain: "See Docs",
+      html: '<html><head><title>Page Title</title></head><body>See <a href="https://example.com/docs">Docs</a><noscript><a href="https://example.com/js">Enable JS</a></noscript></body></html>',
+      expected: "See [Docs](https://example.com/docs)",
+    },
+    {
+      case: "links beside an HTML title the page displays",
+      plain: "See Docs",
+      html: '<style>title.shown{display:inline}</style><div><title class="shown">See</title> <a href="https://example.com/docs">Docs</a></div>',
+      expected: "See [Docs](https://example.com/docs)",
+    },
   ])("keeps $case", ({ plain, html, expected }) => {
     expect(restorePastedMarkdownLinks(plain, html)).toBe(expected);
   });
@@ -87,6 +105,22 @@ describe("copying tables with raised and lowered numbers", () => {
     expect(serializeTableElementToCsv(table)).toBe("Value,Formula\n10⁹,H₂O");
     expect(serializeTableElementForChat(table).text).toContain("10⁹    H₂O");
     expect(serializeTableElementToHtml(table)).toContain(">10⁹</td>");
+  });
+
+  it("keeps ion charges such as Ca<sup>2+</sup> and Na<sup>+</sup> raised when copied", () => {
+    const root = document.createElement("div");
+    const markdown =
+      "Ca<sup>2+</sup>, Na<sup>+</sup>, Cl<sup>-</sup> and SO<sub>4</sub><sup>2-</sup>";
+    root.innerHTML = toHtml(
+      wordsHast(markdown, {
+        math: false,
+        breaks: false,
+        escapeHtml: false,
+        insights: false,
+        extensions: {},
+      }),
+    );
+    expect(serializeRenderedMarkdownFragment(root)).toBe("Ca²⁺, Na⁺, Cl⁻ and SO₄²⁻");
   });
 });
 

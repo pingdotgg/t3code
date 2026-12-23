@@ -4,8 +4,13 @@ import { TextSelection } from "@tiptap/pm/state";
 import { expect, it, vi } from "vite-plus/test";
 
 import { serializeEditorDoc } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
-import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import {
+  formatInlineContextReference,
+  insertInlineContextReference,
+  leadingBoundary,
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { captureComposerAttachmentInsertion } from "@t3tools/client-runtime/composer-editor/attachment-insertion";
+import { ComposerMarkdownSourceExtension } from "@t3tools/client-runtime/composer-editor/markdown-source";
 
 const image = { kind: "image", contextId: "image_pending", label: "picture.png" } as const;
 
@@ -67,7 +72,14 @@ it.each([{ name: "continued typing", selected: "", insertedBefore: "" }])(
   },
 );
 
-it.each([
+it.each<{
+  name: string;
+  content: JSONContent[];
+  select: (editor: Editor) => boolean;
+  chip: boolean;
+  prompt: string;
+  afterType?: string;
+}>([
   {
     name: "a Select All",
     content: [{ type: "paragraph", content: [{ type: "text", text: "Draft" }] }],
@@ -92,7 +104,36 @@ it.each([
     chip: true,
     prompt: `\`\`\`ts\nx\n\`\`\`\n${formatInlineContextReference(image)} `,
   },
-])("replaces $name with the pasted image", ({ content, select, chip, prompt }) => {
+  {
+    name: "the caret at the start of bold text",
+    content: [
+      {
+        type: "paragraph",
+        content: [{ type: "text", text: "bold", marks: [{ type: "bold" }] }],
+      },
+    ],
+    select: (editor: Editor) => editor.commands.setTextSelection(1),
+    chip: true,
+    prompt: `${formatInlineContextReference(image)} **bold**`,
+    afterType: `${formatInlineContextReference(image)} x**bold**`,
+  },
+  {
+    name: "the caret at the start of bold text after a space",
+    content: [
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "hi " },
+          { type: "text", text: "bold", marks: [{ type: "bold" }] },
+        ],
+      },
+    ],
+    select: (editor: Editor) => editor.commands.setTextSelection(4),
+    chip: true,
+    prompt: `hi ${formatInlineContextReference(image)} **bold**`,
+    afterType: `hi ${formatInlineContextReference(image)} x**bold**`,
+  },
+])("replaces $name with the pasted image", ({ content, select, chip, prompt, afterType }) => {
   const editor = createEditor({ type: "doc", content });
   try {
     using _alive = vi.spyOn(editor, "isDestroyed", "get").mockReturnValue(false);
@@ -106,8 +147,74 @@ it.each([
     expect(serializeEditorDoc(editor.state.doc).value).toBe(prompt);
     expect(editor.state.selection.empty).toBe(true);
     editor.view.dispatch(editor.state.tr.insertText("x"));
-    expect(serializeEditorDoc(editor.state.doc).value).toBe(`${prompt}x`);
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(afterType ?? `${prompt}x`);
   } finally {
     editor.destroy();
+  }
+});
+
+it("keeps bold text bold after pasting an image inside its shown Markdown source", () => {
+  const editor = createEditor(
+    {
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "hi " },
+            { type: "text", text: "bold", marks: [{ type: "bold" }] },
+          ],
+        },
+      ],
+    },
+    [ComposerMarkdownSourceExtension],
+  );
+  try {
+    using _alive = vi.spyOn(editor, "isDestroyed", "get").mockReturnValue(false);
+    editor.commands.setTextSelection(4);
+    // The caret shows `**bold**` as source; place it after the opening `**`.
+    editor.commands.setTextSelection(6);
+    expect(captureComposerAttachmentInsertion(editor, () => "draft").insert([image])).toBe(true);
+    editor.view.dispatch(editor.state.tr.insertText("x"));
+    editor.commands.setTextSelection(1);
+    const ref = formatInlineContextReference(image);
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(`hi **${ref} xbold**`);
+    const styled: string[] = [];
+    editor.state.doc.descendants((node) => {
+      if (node.isInline && node.marks.some((mark) => mark.type.name === "bold"))
+        styled.push(node.isText ? node.text! : node.type.name);
+    });
+    expect(styled).toEqual(["composer-context-reference", " xbold"]);
+  } finally {
+    editor.destroy();
+  }
+});
+
+it("omits the leading space only after paired opening Markdown delimiters", () => {
+  const ref = formatInlineContextReference(image);
+  expect(insertInlineContextReference("**bold**", 2, image).prompt).toBe(`**${ref} bold**`);
+  expect(insertInlineContextReference("hi **bold**", 5, image).prompt).toBe(`hi **${ref} bold**`);
+  expect(insertInlineContextReference("`code`", 1, image).prompt).toBe(`\`${ref} code\``);
+  expect(insertInlineContextReference("hi\n**bold**", 5, image).prompt).toBe(`hi\n**${ref} bold**`);
+  for (const [prompt, start] of [
+    ["(**bold**)", 3],
+    ["—**bold**—", 3],
+    ["(`code`)", 2],
+    ["😀**bold**", 4],
+    ["重要**bold**", 4],
+  ] as const) {
+    expect(leadingBoundary(prompt, start), JSON.stringify([prompt, start])).toBe("");
+  }
+
+  for (const [prompt, start] of [
+    ["a**", 3],
+    ["2*3", 2],
+    ["**bold**", 8],
+    ["hi**bold**", 4],
+    ["\uFFFC**bold**", 3],
+    ["```md\n**bold**\n```", 8],
+    ["**` x ` bar**", 7],
+  ] as const) {
+    expect(leadingBoundary(prompt, start), JSON.stringify([prompt, start])).toBe(" ");
   }
 });
