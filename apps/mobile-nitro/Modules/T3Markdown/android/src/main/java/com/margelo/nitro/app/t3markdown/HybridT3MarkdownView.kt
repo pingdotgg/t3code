@@ -1348,9 +1348,12 @@ private constructor(
             !UL_RE.matches(next) &&
             !OL_RE.matches(next)
           val drawn = markdownLine(cur, continues)
+          val opensLine = sb.length == paraStart || hardBreak
           hardBreak = drawn.hardBreak
           // An image that is all there is to its paragraph fills the line; beside text it is an icon.
-          val alone = sb.length == paraStart && !continues
+          // So does a linked one between hard breaks: other images there are paragraphs of their own.
+          val alone = opensLine && (!continues || hardBreak) &&
+            (sb.length == paraStart && !continues || drawn.text.startsWith("[!["))
           appendInline(sb, drawn.text, context, alone)
           i++
         }
