@@ -29,7 +29,7 @@ import {
 import { configOf } from "@t3tools/client-runtime/tools-settings";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT, useMessages } from "gt-react-native";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Keyboard, View, type ScrollViewInstance } from "react-native";
 
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
@@ -98,21 +98,21 @@ export function McpServerSheet(props: {
       ),
     }));
 
-  const finish = (reached: ReadonlySet<EnvironmentId>) => {
+  // The sheet leaves first: what follows may present another, which iOS drops until this is gone.
+  const [finished, finish] = useState<ReadonlySet<EnvironmentId> | null>(null);
+  const closed = () => {
     props.onClose();
-    if (mode.kind !== "edit") props.onAdded(draft.name.trim(), [...reached]);
+    if (finished !== null && mode.kind !== "edit") {
+      props.onAdded(draft.name.trim(), [...finished]);
+    }
   };
-  const finishLanded = useEffectEvent(() => finish(targets.reached));
-  const landed = targets.complete && targets.landed;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a save whose reply was lost completes when its environment reconnects and reports the server
-  useEffect(() => {
-    if (landed) finishLanded();
-  }, [landed]);
+  // A save whose reply was lost completes when its environment reconnects and reports the server.
+  if (finished === null && targets.complete && targets.landed) finish(targets.reached);
 
   const submit = async () => {
     setAttempted(true);
     Keyboard.dismiss();
-    if (saving || removed) return;
+    if (saving || removed || finished !== null) return;
     if (targets.complete) {
       finish(targets.reached);
       return;
@@ -165,7 +165,8 @@ export function McpServerSheet(props: {
             : gt`Add ${{ server: mode.name }} to T3 Code`
       }
       fullHeight
-      dismissDisabled={saving}
+      open={finished === null}
+      dismissDisabled={saving && finished === null}
       confirm={{
         label: mode.kind === "edit" ? gt`Save` : gt`Add server`,
         disabled: removed || (chosen.length === 0 && waiting.length > 0),
@@ -194,7 +195,7 @@ export function McpServerSheet(props: {
           ),
         }
       }
-      onClose={props.onClose}
+      onClose={closed}
     >
       <SheetFormScrollView ref={scroll}>
         {mode.kind === "add" ? (
