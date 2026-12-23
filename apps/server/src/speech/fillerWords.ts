@@ -25,9 +25,7 @@ const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$
 const WORD_CHARACTER = "[\\p{L}\\p{M}\\p{N}_]";
 const COMMA = ",，،、､";
 const SPACE = "[^\\S\\r\\n]";
-// One full stop, or several marks such as "?!" and "...". French puts a space before "?".
-const ENDING = `(?:${SPACE}+(?!\\.))?(?:(?![${COMMA}])[\\p{Terminal_Punctuation}…])+`;
-const AFTER_WORD = /(?<=[\p{L}\p{M}\p{N}\p{Sc}\p{So}_%#](?:[\p{Pe}\p{Pf}"'“‘«]*|\s»(?=\s)))/uy;
+const AFTER_WORD = /(?<=[\p{L}\p{M}\p{N}\p{Sc}\p{So}_%#](?:[\p{Pe}\p{Pf}"'“‘«]*|\s»(?=[\s,])))/uy;
 const AFTER_SENTENCE = /(?<=(?:^|[\r\n]|[\p{Sentence_Terminal}…][\p{Pe}\p{Pf}"'“‘«\s]*))/uy;
 const FILLER_REGEX_CACHE_MAX = 64;
 const fillerRegexCache = new Map<string, RegExp>();
@@ -41,9 +39,14 @@ function getFillerPattern(baseLanguage: string | undefined, cuePattern: string |
       ...(baseLanguage ? (LANGUAGE_FILLER_WORDS[baseLanguage] ?? []) : []),
     ];
     const cue = `(?:${cuePattern || "(?!)"})(?!${WORD_CHARACTER})`;
-    const filler = `(?!${cue})(?:${words.map(escapeRegex).join("|")})(?!${WORD_CHARACTER})`;
+    // A dot inside a name such as hmm.ai is not a sentence end.
+    const filler = `(?!${cue})(?:${words.map(escapeRegex).join("|")})(?!\\.?${WORD_CHARACTER})`;
+    const notCue = `(?!(?<!${WORD_CHARACTER})${cue})`;
+    const comma = `${notCue}[${COMMA}]`;
+    // One full stop, or several marks such as "?!" and "...". French puts a space before "?".
+    const ending = `(?:${SPACE}+(?!\\.))?(?:${notCue}(?![${COMMA}])[\\p{Terminal_Punctuation}…])+`;
     pattern = new RegExp(
-      `(?<!${WORD_CHARACTER})(${cue})|(?<!${SPACE})((?:${SPACE}*[${COMMA}]){0,3}${SPACE}*)(?<!${WORD_CHARACTER})${filler}(?:(?:[${COMMA}]|${SPACE})+${filler})*[${COMMA}]?(${ENDING}|\\s*$)?`,
+      `(?<!${WORD_CHARACTER})(${cue})|(?<!${SPACE})((?:${SPACE}*${comma}){0,3}${SPACE}*)(?<!${WORD_CHARACTER})${filler}(?:(?:${comma}|${SPACE})+${filler})*(?:${comma})?(${ending}|\\s*$)?`,
       "giu",
     );
     if (fillerRegexCache.size >= FILLER_REGEX_CACHE_MAX) fillerRegexCache.clear();
