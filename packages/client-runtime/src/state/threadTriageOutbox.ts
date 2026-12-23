@@ -334,7 +334,7 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
     const snapshot = Option.getOrNull((yield* shellState(thread.environmentId)).snapshot);
     const row = snapshot?.threads.find((candidate) => candidate.id === thread.threadId);
     const priorCommandId = (yield* pendingFor(thread))?.commandId;
-    return yield* send.pipe(
+    const sendOrQueue = send.pipe(
       // The server now has a newer decision than the action queued before this send.
       Effect.tap(() => forget(priorCommandId)),
       Effect.catchIf(
@@ -363,6 +363,8 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
           }),
       ),
     );
+    // The lane covers the write too, or an undo right behind it finds nothing stored to cancel.
+    return yield* input.runInLane(thread, sendOrQueue);
   });
 
   /**
@@ -370,7 +372,7 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
    * never attempted on the wire returns `cancelledOnDevice`. Once attempted or while live, the
    * server is asked too (after any send already in the thread's lane).
    */
-  const cancelQueued = Effect.fn("ThreadTriageOutbox.cancelQueued")(function* <
+  const cancelInLane = Effect.fn("ThreadTriageOutbox.cancelInLane")(function* <
     A extends { readonly sequence: number },
     E,
     R,
@@ -378,8 +380,8 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
     thread: ScopedThreadRef,
     cancels: PendingThreadTriage["action"]["type"],
     send: Effect.Effect<A, E, R>,
+    live: boolean,
   ) {
-    const live = (yield* shellState(thread.environmentId)).status === "live";
     const isTarget = (entry: PendingThreadTriage) =>
       entry.environmentId === thread.environmentId &&
       entry.threadId === thread.threadId &&
@@ -406,6 +408,18 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
       ),
     );
   });
+
+  const cancelQueued = <A extends { readonly sequence: number }, E, R>(
+    thread: ScopedThreadRef,
+    cancels: PendingThreadTriage["action"]["type"],
+    send: Effect.Effect<A, E, R>,
+  ) =>
+    // Read outside the lane, as `queueWhenOffline` does, so both join it in the order they started.
+    shellState(thread.environmentId).pipe(
+      Effect.flatMap(({ status }) =>
+        input.runInLane(thread, cancelInLane(thread, cancels, send, status === "live")),
+      ),
+    );
 
   /** The environment's queued changes, then each change; they are sent while its shell is live. */
   const queued = (environmentId: EnvironmentId) =>
