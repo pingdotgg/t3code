@@ -1,12 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  ChatAttachmentId,
-  ChatFileAttachment,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ScheduledTaskId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { ScheduledTaskId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderEventBuilder } from "../testkit/story/ProviderEvents.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import * as Effect from "effect/Effect";
@@ -274,6 +269,36 @@ describe("Spec: Provider Switch & Context Handoff", () => {
         Story.runs(t1, ["failed"]),
         Story.when(Thread.send(t1, "go on")),
         Story.turnStarts(t1, /SKIP_THE_LINTER[\s\S]*go on/, { provider: claude }),
+        Story.emit(Provider.turnCompleted(t1)),
+      );
+    },
+  );
+
+  it.effect(
+    "a queued message steered onto another provider hands over every run in context",
+    () => {
+      const t1 = Thread.ref("promote-across-providers");
+      return story(
+        Story.when(Thread.create(t1)),
+        // The handoff picks its runs from the fresh session on, so a run left unread is lost.
+        ...["first", "second", "third"].flatMap((name, index) => [
+          Story.when(Thread.send(t1, `${name} request`, index === 0 ? { freshContext: true } : {})),
+          Story.turnStarts(t1, new RegExp(`${name} request`)),
+          Story.emit(Provider.assistantMessage(t1, `${name} reply`)),
+          Story.emit(Provider.turnCompleted(t1)),
+        ]),
+        Story.when(Thread.send(t1, "active request")),
+        Story.turnStarts(t1, /active request/),
+        Story.when(Thread.queue(t1, "continue on Claude", { modelSelection: claudeModel })),
+        Story.when(Thread.promoteQueued(t1)),
+        Story.turnInterrupts(t1),
+        Story.call(codex.unloadThread, { threadId: t1 }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(
+          t1,
+          /first reply[\s\S]*second reply[\s\S]*third reply[\s\S]*continue on Claude/,
+          { provider: claude },
+        ),
         Story.emit(Provider.turnCompleted(t1)),
       );
     },

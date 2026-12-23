@@ -1,17 +1,18 @@
 import { removeAgentCredits } from "@t3tools/source-control-core/server/mergeMessage";
-import { SourceControlProviderKind, VcsProcessExitError } from "@t3tools/contracts";
-import * as Cache from "effect/Cache";
-import * as Duration from "effect/Duration";
-import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Schema from "effect/Schema";
 import type {
   PullRequestActor,
   PullRequestCapabilities,
   PullRequestReaction,
   PullRequestThreadComment,
   PullRequestViewerPermissions,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { VcsProcessExitError } from "@t3tools/contracts/vcs";
+import * as Cache from "effect/Cache";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Schema from "effect/Schema";
 
 import * as GitLabPullRequestCli from "./GitLabPullRequestCli.ts";
 import type { GitLabDiffRefs, GitLabMergeRequestListState } from "./gitLabMergeRequestJson.ts";
@@ -113,7 +114,13 @@ function gitLabProviderFailure(
 ): PullRequestProviderFailure {
   if (error._tag === "GitLabCliUnavailableError") return { reason: "missing-tool" };
   if (error._tag === "GitLabCliAuthenticationError") return { reason: "unauthenticated" };
-  if (error._tag === "GitLabCliRateLimitError") return { reason: "rate-limited" };
+  if (error._tag === "GitLabCliRateLimitError") {
+    // An endpoint's own limit must not pause the host's other reads.
+    return {
+      reason: "rate-limited",
+      ...(error.endpointOnly === true ? { rateLimitResource: "endpoint" } : {}),
+    };
+  }
   if (error._tag === "GitLabMergeRequestNotFoundError") return { reason: "not-found" };
   if (
     error._tag === "GitLabCliCommandError" &&
@@ -407,11 +414,27 @@ export const make = Effect.gen(function* () {
               })
             : Effect.succeed(carried)
           ).pipe(
-            Effect.map((states) => ({
-              ...batch,
-              items: batch.items.map((item) => withListState(item, states)),
-              continues: true,
-            })),
+            Effect.map((states) => {
+              // GitLab's reviewer filter also answers with merge requests the viewer has reviewed.
+              const items =
+                input.involvement === "reviewing"
+                  ? batch.items.filter(
+                      (item) =>
+                        !states
+                          .get(item.number)
+                          ?.reviewedLogins?.some((login) => sameLogin(login, input.viewer)),
+                    )
+                  : batch.items;
+              return {
+                ...batch,
+                items: items.map((item) => withListState(item, states)),
+                // A GraphQL slice without a cursor cannot go on: its row count is no REST offset.
+                thinned:
+                  items.length < batch.items.length &&
+                  (carried === undefined || batch.resumeAfter !== undefined),
+                continues: true,
+              };
+            }),
           ),
         ),
         Effect.mapError(fail("listChangeRequests")),
@@ -838,10 +861,24 @@ export const make = Effect.gen(function* () {
   return provider;
 });
 
-function withListState<Item extends { readonly number: number }>(
+function sameLogin(left: string, right: string): boolean {
+  return left.toLowerCase() === right.toLowerCase();
+}
+
+function withListState<
+  Item extends { readonly number: number; readonly reviewRequestLogins: ReadonlyArray<string> },
+>(
   item: Item,
   states: ReadonlyMap<number, GitLabMergeRequestListState>,
-): Item & Partial<GitLabMergeRequestListState> {
-  const state = states.get(item.number);
-  return state === undefined ? item : { ...item, ...state };
+): Item & Partial<Omit<GitLabMergeRequestListState, "reviewedLogins">> {
+  const found = states.get(item.number);
+  if (found === undefined) return item;
+  const { reviewedLogins = [], ...state } = found;
+  return {
+    ...item,
+    ...state,
+    reviewRequestLogins: item.reviewRequestLogins.filter(
+      (login) => !reviewedLogins.some((reviewed) => sameLogin(login, reviewed)),
+    ),
+  };
 }
