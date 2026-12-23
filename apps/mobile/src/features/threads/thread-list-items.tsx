@@ -2458,6 +2458,12 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     </View>
   ) : null;
 
+  const lastError = thread.runtime?.lastError ?? "";
+  const networkFailure = isNetworkFailure({
+    class: thread.runtime?.lastErrorClass,
+    code: thread.runtime?.lastErrorCode,
+    message: lastError,
+  });
   const cardContent = (
     <ThreadRowLines
       content={rowItemContent}
@@ -2468,13 +2474,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       error={
         showsError
           ? {
-              text: isNetworkFailure({
-                class: thread.runtime?.lastErrorClass,
-                code: thread.runtime?.lastErrorCode,
-                message: thread.runtime?.lastError ?? "",
-              })
-                ? gt`Network error`
-                : (thread.runtime?.lastError ?? ""),
+              text: networkFailure ? gt`Network error` : lastError,
               className: selected
                 ? selectedThreadRowColors.mutedForegroundClassName
                 : status === "limited"

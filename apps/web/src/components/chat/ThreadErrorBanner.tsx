@@ -102,7 +102,7 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
   const chatGptLimit = workspaceLimit || errorCode === CHATGPT_USAGE_LIMIT_CODE;
   const variant = errorClass === "usage_limit" || chatGptLimit ? "warning" : "error";
   const message = getThreadErrorBannerMessage(error);
-  const network = isNetworkFailure({ class: errorClass, code: errorCode, message });
+  const network = isNetworkFailure({ class: errorClass, code: errorCode, message: error });
   const withNetworkLabel = (text: string) =>
     network ? gt`Network error: ${{ message: text }}` : text;
   return (
