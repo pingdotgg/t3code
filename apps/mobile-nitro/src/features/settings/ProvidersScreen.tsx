@@ -2,135 +2,193 @@ import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
+  CLAUDE_DRIVER,
+  deriveProviderInstanceRows,
+  describeProviderInstance,
+  selectedProjectIds,
+} from "@t3tools/client-runtime/provider-instance-settings";
+import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
+import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthProvidersManageScope,
-  isManagedDriverAllowed,
-  PROVIDER_DISPLAY_NAMES,
-  type EnvironmentId,
-  type ProviderAuthResponse,
-  type ServerProvider,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import type { ProviderAuthResponse } from "@t3tools/contracts/providerSetup";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { useState } from "react";
+import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { openUrl } from "../../platform/native.ts";
 
-import { environmentPresentations } from "../../state/environments.ts";
+import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
-import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
-import { OpenLink } from "../../ui/OpenLink.tsx";
+import { GroupedSection } from "../../ui/Grouped.tsx";
+import { Icon } from "../../ui/Icon.tsx";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { promptSecret, showAlert } from "../../ui/uikit.ts";
+import { showAlert } from "../../ui/uikit.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
-import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts.tsx";
-import { CLAUDE_DRIVER } from "./claudeAccounts.ts";
+import { AddClaudeAccount } from "./ClaudeAccounts.tsx";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
 import {
-  settingsConfigPendingAtom,
   type SettingsTarget,
-  settingsTargetsAtom,
+  useSettingsEnvironmentMenu,
+  useSettingsScopeFilter,
 } from "./EnvironmentPicker.tsx";
 
 export function ProvidersScreen() {
   const m = useMessages();
-  const targets = useAtomValue(settingsTargetsAtom);
-  const configPending = useAtomValue(settingsConfigPendingAtom);
-  const providersByEnvironment = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
+  const environmentMenu = useSettingsEnvironmentMenu();
+  const { selectedTargets, scopeConfigPending, projectGroups, selectedProjectKey } =
+    useSettingsScopeFilter();
+  const scopes = selectedTargets.flatMap((target) => {
+    const projectIds = selectedProjectIds(projectGroups, selectedProjectKey, target.environmentId);
+    return projectIds?.length === 0 ? [] : [{ target, projectIds }];
+  });
   return (
-    <SettingsPage lazy>
-      {targets.length === 0 ? (
-        <Note>
-          {configPending ? m(msg("Loading…")) : m(msg("Select a connected environment."))}
-        </Note>
-      ) : null}
-      {targets.map((target) => (
-        <EnvironmentProviders
-          key={target.environmentId}
-          target={target}
-          providers={(providersByEnvironment.get(target.environmentId) ?? []).filter((provider) =>
-            isManagedDriverAllowed(target.serverConfig.managedPolicy, provider.driver),
-          )}
-        />
-      ))}
-    </SettingsPage>
-  );
-}
-
-function canManageProvider(provider: ServerProvider) {
-  return Boolean(
-    provider.setup?.canAuthenticate || (provider.driver === "acpRegistry" && provider.installed),
+    <>
+      <NavigationBar
+        itemStyle="standard"
+        title={{ text: m(msg("Providers")) }}
+        {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}
+      />
+      <SettingsPage lazy>
+        {scopes.length === 0 ? (
+          <Note>
+            {scopeConfigPending
+              ? m(msg("Loading…"))
+              : selectedProjectKey !== null
+                ? m(msg("Select a project with a checkout on a connected environment."))
+                : m(msg("Select a connected environment."))}
+          </Note>
+        ) : null}
+        {scopes.map(({ target, projectIds }) => (
+          <EnvironmentProviders
+            key={target.environmentId}
+            target={target}
+            projectIds={projectIds}
+          />
+        ))}
+      </SettingsPage>
+    </>
   );
 }
 
 function EnvironmentProviders(props: {
   readonly target: SettingsTarget;
-  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly projectIds: ReadonlyArray<ProjectId> | null;
 }) {
+  const { target, projectIds } = props;
+  const { environmentId, serverConfig } = target;
   const m = useMessages();
-  const canManage = useEnvironmentScope(props.target.environmentId, AuthProvidersManageScope);
-  const accounts = props.providers.filter(canManageProvider);
-  // Claude on an older server has no in-app sign-in; each account is its own instance on a signed-in config folder.
-  const claudeAccounts = props.providers.filter(
-    (provider) => provider.driver === CLAUDE_DRIVER && !canManageProvider(provider),
-  );
-  const canAddClaude = isManagedDriverAllowed(
-    props.target.serverConfig.managedPolicy,
-    CLAUDE_DRIVER,
-  );
-  if (!canManage) {
-    return (
-      <GroupedSection title={props.target.label}>
-        <TextBlock
-          title={m(msg("Limited permissions"))}
-          lines={[
-            m(
-              msg`This session can view ${{ environment: props.target.label }}'s providers but can't change their settings.`,
-            ),
-          ]}
-        />
-      </GroupedSection>
-    );
-  }
+  const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
+  const canManage = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? [];
+  const rows = deriveProviderInstanceRows(serverConfig.settings, providers);
+  const canAddClaude =
+    canManage &&
+    projectIds === null &&
+    isManagedDriverAllowed(serverConfig.managedPolicy, CLAUDE_DRIVER);
   return (
-    <GroupedSection title={props.target.label}>
-      {accounts.map((provider) => (
-        <ProviderAccount
-          key={provider.instanceId}
-          environmentId={props.target.environmentId}
-          environmentLabel={props.target.label}
-          provider={provider}
-        />
-      ))}
-      {accounts.length === 0 && claudeAccounts.length === 0 ? (
-        <TextBlock
-          lines={[m(msg("Configure a provider with in-app sign-in in web or desktop Settings."))]}
-        />
-      ) : null}
-      {claudeAccounts.map((provider) => (
-        <ClaudeAccount key={provider.instanceId} environment={props.target} provider={provider} />
-      ))}
-      {canAddClaude ? <AddClaudeAccount key="add-claude" environment={props.target} /> : null}
+    <GroupedSection
+      title={target.label}
+      separated
+      {...(canManage
+        ? {}
+        : {
+            footer: m(
+              msg`This session can view ${{ environment: target.label }}'s providers but can't change their settings.`,
+            ),
+          })}
+    >
+      {rows.map((row) => {
+        const { enablementNote, instance, name, provider, summary } = describeProviderInstance(
+          { config: serverConfig, providers, row, projectIds },
+          m,
+        );
+        return (
+          <ProviderRow
+            key={row.instanceId}
+            driver={row.driver}
+            iconUrl={provider?.iconUrl}
+            accentColor={normalizeProviderAccentColor(instance.accentColor)}
+            name={name}
+            status={[summary.headline, enablementNote].filter(Boolean).join(" · ")}
+            onPress={() =>
+              navigation.push("Provider", { environmentId, instanceId: row.instanceId })
+            }
+          />
+        );
+      })}
+      {rows.length === 0 ? <TextBlock lines={[m(msg("No providers configured."))]} /> : null}
+      {canAddClaude ? <AddClaudeAccount key="add-claude" environmentId={environmentId} /> : null}
     </GroupedSection>
   );
 }
 
-function ProviderAccount(props: {
+function ProviderRow(props: {
+  readonly driver: string;
+  readonly iconUrl: string | null | undefined;
+  readonly accentColor: string | undefined;
+  readonly name: string;
+  readonly status: string;
+  readonly onPress: () => void;
+}) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      onPress={props.onPress}
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 12,
+        minHeight: 64,
+        paddingLeft: 18,
+        paddingRight: 18,
+        paddingTop: 12,
+        paddingBottom: 12,
+      }}
+    >
+      <View layout={{ width: 22, height: 22 }}>
+        <ProviderIcon driver={props.driver} iconUrl={props.iconUrl} size={22} />
+        {props.accentColor === undefined ? null : (
+          <View
+            layout={{ position: "absolute", right: -4, bottom: -4, width: 10, height: 10 }}
+            style={{ background: props.accentColor, cornerRadius: 5 }}
+          />
+        )}
+      </View>
+      <View layout={{ flex: 1, gap: 2 }}>
+        <Text fontSize={17} color={theme.foreground} numberOfLines={1} iosRenderer="core-text">
+          {props.name}
+        </Text>
+        <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
+          {props.status}
+        </Text>
+      </View>
+      <Icon name="chevron.right" size={16} color={theme.chevron} />
+    </Pressable>
+  );
+}
+
+export function ProviderAccount(props: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly provider: ServerProvider;
 }) {
   const { environmentId, provider } = props;
   const m = useMessages();
-  const theme = useTheme();
   const instanceId = provider.instanceId;
   const target = { environmentId, input: { instanceId } };
   const authResult = useAtomValue(serverEnvironment.providerAuthState(target));
@@ -144,6 +202,13 @@ function ProviderAccount(props: {
     readonly id: string;
     readonly fields: Record<string, string>;
   }>({ id: "", fields: {} });
+  // The inputs keep their own text, so a sent answer is cleared by mounting them again.
+  const [answers, setAnswers] = useState(0);
+  const clearFields = (sent: boolean) => {
+    if (!sent) return;
+    setValues({ id: "", fields: {} });
+    setAnswers((count) => count + 1);
+  };
   const interaction = state?.interaction;
   const draftId = `${state?.flowId ?? ""}:${interaction?.id ?? ""}`;
   const fields = values.id === draftId ? values.fields : {};
@@ -216,7 +281,7 @@ function ProviderAccount(props: {
         environmentId,
         input: { instanceId, flowId, callbackUrl },
       }),
-    );
+    ).then(clearFields);
   };
   const start = (methodId?: string) =>
     void run(() =>
@@ -262,10 +327,21 @@ function ProviderAccount(props: {
     void run(() => runAtomCommand(appAtomRegistry, serverEnvironment.logoutProviderAuth, target));
   };
 
+  const fieldKey = (field: string) => `${draftId}:${answers}:${field}`;
+
   return (
-    <View>
+    <GroupedSection
+      title={m(msg("Account"))}
+      separated
+      problem={error ?? authError ?? undefined}
+      {...(showCallback && !callbackIsCode
+        ? {
+            footer: m(msg("After signing in, paste the address of the page your browser ends on.")),
+          }
+        : {})}
+    >
       <ProviderAccountSummary
-        key={email}
+        key={`summary:${email ?? ""}`}
         provider={provider}
         name={name}
         status={
@@ -276,24 +352,30 @@ function ProviderAccount(props: {
         email={email}
       />
       {needsExternalSetup && provider.setup?.documentationUrl ? (
-        <View layout={{ marginLeft: 18, marginRight: 18, marginBottom: 10 }}>
-          <OpenLink url={provider.setup.documentationUrl} label={m(msg("Docs"))} />
-        </View>
+        <ActionRow
+          key="docs"
+          icon="arrow.up.right"
+          title={m(msg("Docs"))}
+          onPress={() => openUrl(provider.setup!.documentationUrl!)}
+        />
       ) : null}
       {interaction?.type === "deviceCode" ? (
         <TextBlock
+          key="device-code"
           lines={[m(msg`Enter code ${{ code: interaction.userCode }} on the sign-in page.`)]}
         />
       ) : null}
       {url !== null && !needsConsent ? (
-        <>
-          <View layout={{ marginLeft: 18, marginRight: 18, marginBottom: 10 }}>
-            <OpenLink url={url} label={m(msg("Open sign-in page"))} />
-          </View>
-        </>
+        <ActionRow
+          key="open"
+          icon="globe"
+          title={m(msg("Open sign-in page"))}
+          onPress={() => openUrl(url)}
+        />
       ) : null}
       {needsConsent ? (
         <ActionRow
+          key="consent"
           icon="globe"
           title={m(msg("Allow and show the sign-in link"))}
           disabled={disabled}
@@ -305,78 +387,75 @@ function ProviderAccount(props: {
           }}
         />
       ) : null}
-      {interaction?.type === "terminal" ? (
-        <>
-          <TextBlock lines={[interaction.output.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")]} />
-          <FieldRow
-            key={`${draftId}:input`}
-            placeholder={m(msg("Terminal response"))}
-            defaultValue=""
-            onChange={(text) => setField("input", text)}
-          />
-          <ActionRow
-            icon="arrow.up"
-            title={m(msg("Send response"))}
-            disabled={disabled}
-            onPress={() =>
-              void send({ type: "terminal", data: `${fields.input ?? ""}\r` }).then((sent) => {
-                if (sent) setValues({ id: "", fields: {} });
-              })
-            }
-          />
-        </>
-      ) : null}
-      {interaction?.type === "credentials" ? (
-        <>
-          {interaction.fields.map((entry) => (
+      {interaction?.type === "terminal"
+        ? [
+            <TextBlock
+              key="output"
+              lines={[interaction.output.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")]}
+            />,
             <FieldRow
-              key={`${draftId}:${entry.name}`}
-              placeholder={entry.label}
-              defaultValue=""
-              onChange={(text) => setField(entry.name, text)}
-            />
-          ))}
-          <ActionRow
-            icon="person.crop.circle"
-            title={m(msg("Connect"))}
-            disabled={disabled}
-            onPress={() =>
-              void send({ type: "credentials", values: fields }).then((sent) => {
-                if (sent) setValues({ id: "", fields: {} });
-              })
-            }
-          />
-        </>
-      ) : null}
-      {showCallback && callbackIsCode ? (
-        <ActionRow
-          icon="key"
-          title={m(msg("Paste the code"))}
-          disabled={disabled}
-          onPress={() =>
-            void promptSecret({
-              title: name,
-              placeholder: m(msg("Paste the code")),
-              confirmText: m(msg("Continue")),
-            }).then(complete)
-          }
-        />
-      ) : showCallback ? (
-        <>
-          <FieldRow
-            key={`${draftId}:callback`}
-            placeholder={m(msg("Final localhost URL"))}
-            defaultValue=""
-            onChange={(text) => setField("callback", text)}
-          />
-          <ActionRow
-            icon="arrow.right"
-            title={m(msg("Continue"))}
-            disabled={disabled || !fields.callback?.trim()}
-            onPress={() => complete(fields.callback)}
-          />
-        </>
-      ) : null}
+              key={fieldKey("input")}
+              placeholder={m(msg("Terminal response"))}
+              defaultValue={fields.input ?? ""}
+              secret
+              disabled={disabled}
+              onChange={(text) => setField("input", text)}
+            />,
+            <ActionRow
+              key="send"
+              icon="arrow.up"
+              title={m(msg("Send response"))}
+              disabled={disabled}
+              onPress={() =>
+                void send({ type: "terminal", data: `${fields.input ?? ""}\r` }).then(clearFields)
+              }
+            />,
+          ]
+        : null}
+      {interaction?.type === "credentials"
+        ? [
+            ...interaction.fields.map((entry) => (
+              <FieldRow
+                key={fieldKey(entry.name)}
+                label={entry.label}
+                defaultValue={fields[entry.name] ?? ""}
+                verbatim
+                secret={entry.secret}
+                disabled={disabled}
+                onChange={(text) => setField(entry.name, text)}
+              />
+            )),
+            <ActionRow
+              key="connect"
+              icon="person.crop.circle"
+              title={m(msg("Connect"))}
+              disabled={disabled}
+              onPress={() => void send({ type: "credentials", values: fields }).then(clearFields)}
+            />,
+          ]
+        : null}
+      {showCallback
+        ? [
+            <FieldRow
+              key={fieldKey("callback")}
+              placeholder={
+                callbackIsCode ? m(msg("Paste the code")) : m(msg("Final localhost URL"))
+              }
+              defaultValue={fields.callback ?? ""}
+              verbatim
+              secret={callbackIsCode}
+              disabled={disabled}
+              onChange={(text) => setField("callback", text)}
+            />,
+            <ActionRow
+              key="continue"
+              icon="arrow.right"
+              title={m(msg("Continue"))}
+              disabled={disabled || !fields.callback?.trim()}
+              onPress={() => complete(fields.callback)}
+            />,
+          ]
+        : null}
       {active && state.flowId ? (
         <ActionRow
           icon="xmark.circle"
@@ -417,18 +496,15 @@ function ProviderAccount(props: {
         />
       ) : null}
       {canSignOut ? (
-        <GroupedRow
+        <ActionRow
           icon="rectangle.portrait.and.arrow.right"
           title={m(msg("Sign out"))}
-          tint={theme.danger}
+          destructive
           disabled={disabled}
           onPress={() => void signOut()}
         />
       ) : null}
-      {error !== null || authError !== null ? (
-        <TextBlock lines={[error ?? authError]} tone="danger" />
-      ) : null}
-    </View>
+    </GroupedSection>
   );
 }
 

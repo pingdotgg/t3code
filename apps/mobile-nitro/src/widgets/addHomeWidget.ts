@@ -1,4 +1,5 @@
-import type { EnvironmentId, HomeWidget } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { HomeWidget } from "@t3tools/contracts/homeWidget";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 
