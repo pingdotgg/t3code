@@ -97,10 +97,15 @@ describe("delimited file previews", () => {
       ["Tea", "1,5"],
       ["Coffee", "2,50", "hot"],
     ]);
-    expect(parseDelimitedPreview("Name,Price,Note\nTea,1;5\nCoffee,2,hot", ",").rows).toEqual([
-      ["Name", "Price", "Note"],
-      ["Tea", "1;5"],
-      ["Coffee", "2", "hot"],
+    expect(
+      parseDelimitedPreview(
+        'Contacts; Europe; 2026\nAlice,red;blue,12 Main St\nBob,green,"45 Park Rd\nLeeds"',
+        ",",
+      ).rows,
+    ).toEqual([
+      ["Contacts; Europe; 2026"],
+      ["Alice", "red;blue", "12 Main St"],
+      ["Bob", "green", "45 Park Rd\nLeeds"],
     ]);
   });
   it("respects a standalone sep=; first line without dropping it from the preview", () => {
