@@ -1,4 +1,5 @@
-import type { DiscoveredLocalServer, ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { DiscoveredLocalServer } from "@t3tools/contracts/preview";
 import {
   mapAtomCommandResult,
   type AtomCommandResult,

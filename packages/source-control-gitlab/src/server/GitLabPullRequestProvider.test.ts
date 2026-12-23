@@ -1,4 +1,4 @@
-import { VcsProcessExitError } from "@t3tools/contracts";
+import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
