@@ -5,7 +5,9 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ScheduledTaskId,
+  type ThreadId,
 } from "@t3tools/contracts";
+import type { ProviderEventBuilder } from "../testkit/story/ProviderEvents.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import * as Effect from "effect/Effect";
 
@@ -28,6 +30,64 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     },
   });
   const { codex, claude } = story.providers;
+
+  const daily = { freshContext: true, scheduledTaskId: ScheduledTaskId.make("task:daily") };
+
+  const askToDelete = (t: ThreadId): ProviderEventBuilder => {
+    const request = Provider.userInputRequest(t, { id: "ask", responseMode: "message" });
+    const questions = [{ id: "q", header: "Clean up", question: "Delete these?", options: [] }];
+    return {
+      ...request,
+      build: (turn, ctx) =>
+        Effect.map(request.build(turn, ctx), (built) => ({
+          ...built,
+          events: built.events.map((event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "user_input_request"
+              ? { ...event, turnItem: { ...event.turnItem, questions } }
+              : event,
+          ),
+        })),
+    };
+  };
+
+  const scheduledRunAsks = (t: ThreadId) =>
+    [
+      Story.runningTurn(t, "plan the release"),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(Thread.send(t, "check the branches", daily)),
+      Story.turnStarts(t, /check the branches/),
+      Story.emit(askToDelete(t)),
+      Story.emit(Provider.assistantMessage(t, "REPORT_1")),
+      Story.emit(Provider.turnCompleted(t)),
+    ] as const;
+
+  it.effect(
+    "[#63583] the answer to a scheduled run's question continues the session that asked",
+    () => {
+      const t = Thread.ref("scheduled-ask");
+      return story(
+        ...scheduledRunAsks(t),
+        Story.when(Thread.respond(t, "ask", { answers: { q: "Yes" } })),
+        Story.turnStarts(t, /Delete these\?\nYes$/),
+        Story.projection(t, ({ runs }) => {
+          assert.equal(runs[2]?.providerThreadId, runs[1]?.providerThreadId);
+        }),
+      );
+    },
+  );
+
+  it.effect("[#63583] the answer to a scheduled run's question does not quote a later run", () => {
+    const t = Thread.ref("scheduled-ask-rerun");
+    return story(
+      ...scheduledRunAsks(t),
+      Story.when(Thread.send(t, "check the branches", daily)),
+      Story.turnStarts(t, /check the branches/),
+      Story.emit(Provider.assistantMessage(t, "REPORT_2")),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(Thread.respond(t, "ask", { answers: { q: "Yes" } })),
+      Story.turnStarts(t, /^(?![\s\S]*REPORT_2)[\s\S]*Delete these\?\nYes$/),
+    );
+  });
 
   it.effect("keeps the scheduled question through a refused reply until acceptance", () => {
     const t = Thread.ref("scheduled-question");
