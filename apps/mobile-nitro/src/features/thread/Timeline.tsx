@@ -86,7 +86,7 @@ import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { Shimmer } from "../../ui/Shimmer.tsx";
-import { type Theme, useTheme } from "../../ui/theme.ts";
+import { colorWithAlpha, type Theme, useTheme } from "../../ui/theme.ts";
 import { alert, prompt } from "../../ui/uikit.ts";
 import { AgentRequestCard, isAgentRequestActivityGroup } from "./AgentRequestCards.tsx";
 import { VoiceMessage } from "./AttachmentStrip.tsx";
@@ -519,7 +519,7 @@ function UserMessageBubbleContent(props: {
                 paddingBottom: 4,
               }}
               style={{
-                background: `${theme.userBubbleForeground}20`,
+                background: colorWithAlpha(theme.userBubbleForeground, 0x20 / 255),
                 cornerRadius: 10,
               }}
             >
@@ -554,7 +554,7 @@ function UserMessageBubbleContent(props: {
                   }
             }
             cornerRadius={14}
-            background={`${theme.userBubbleForeground}26`}
+            background={colorWithAlpha(theme.userBubbleForeground, 0x26 / 255)}
           />
         ) : (
           <AttachmentFileCard
@@ -1664,7 +1664,7 @@ const WorkRow = memo(function WorkRow(props: {
             <Icon
               name={icon}
               size={14}
-              color={tone ?? (failed ? `${theme.danger}66` : theme.iconSubtle)}
+              color={tone ?? (failed ? colorWithAlpha(theme.danger, 0x66 / 255) : theme.iconSubtle)}
             />
           </View>
           {commandNotice ? (
@@ -1726,7 +1726,9 @@ const WorkRow = memo(function WorkRow(props: {
               : m(msg("Sign in"))}
         </Text>
       ) : null}
-      {failed ? <Icon name="xmark" size={11} color={`${theme.danger}66`} /> : null}
+      {failed ? (
+        <Icon name="xmark" size={11} color={colorWithAlpha(theme.danger, 0x66 / 255)} />
+      ) : null}
       <View layout={CHEVRON_SLOT}>
         {canExpand ? <Chevron expanded={expanded} collapsed="down" size={11} /> : null}
       </View>
