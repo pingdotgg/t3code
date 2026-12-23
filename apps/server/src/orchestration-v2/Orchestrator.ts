@@ -99,6 +99,7 @@ import {
   WORKSPACE_MISSING_ERROR_CODE,
   managedRuntimeModeCeilingMessage,
 } from "@t3tools/contracts";
+import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
@@ -1986,6 +1987,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const providerSessions = yield* ProviderSessionManagerV2;
   const backgroundCompactions = yield* BackgroundCompactions;
+  const agentScope = yield* AgentScope;
   const providerSwitchService = yield* ProviderSwitchServiceV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const runtimePolicy = yield* RuntimePolicyV2;
@@ -5402,6 +5404,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     origin: "direct" | "side-chat" | "auto-settle" = "direct",
+    keepDelegateSession = false,
   ) {
     const thread = yield* projectionStore.getThread(command.threadId).pipe(
       Effect.mapError(
@@ -7057,12 +7060,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (session) =>
           Effect.gen(function* () {
             // Delegates auto-settle as soon as the parent receives their result. Keep the
-            // copy available until idle expiry, just as when releasing the finished task.
+            // copy or a detached job until idle expiry, just as when releasing the finished task.
             if (
               origin === "auto-settle" &&
               isDelegatedAppThread(thread) &&
               !isProviderNativeSubagentThread(thread) &&
-              (yield* backgroundCompactions.forFollowUp(session.id, thread.activeProviderThreadId))
+              (keepDelegateSession ||
+                (yield* backgroundCompactions.forFollowUp(
+                  session.id,
+                  thread.activeProviderThreadId,
+                )))
             )
               return;
             yield* emit(
@@ -17801,8 +17808,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     };
   });
 
-  // A finished delegate otherwise keeps its provider process until the idle timeout. Callers hold
-  // the parent lock; the child lock orders this after any follow-up that started a run meanwhile.
+  // A finished delegate otherwise keeps its provider process until the idle timeout. Callers fork
+  // this: they hold the parent lock, which the parent's wake needs, and it can inspect the child's
+  // processes. The child lock orders it after any follow-up that started a run meanwhile.
+  const delegateReleases = yield* FiberSet.make();
   const releaseFinishedDelegateSessions = Effect.fn("Orchestrator.releaseFinishedDelegateSessions")(
     function* (childThreadId: ThreadId, resultRunId: RunId, taskId: NodeId) {
       yield* threadDispatch.withLock(
@@ -17845,6 +17854,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               )
             )
               continue;
+            // Detaching stops the scope. Idle release waits for the job to exit.
+            if (yield* agentScope.hasDetachedJob(new Set([childThreadId]))) continue;
             yield* dispatchWithReceiptEffect({
               type: "provider-session.detach",
               commandId: CommandId.make(
@@ -18245,7 +18256,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         },
       ];
       yield* writeSystemEvents(completionEvents, [], { updateDelegatedCompletionOnly: true });
-      yield* releaseFinishedDelegateSessions(childThreadId, childRun.id, task.id);
+      yield* FiberSet.run(
+        delegateReleases,
+        releaseFinishedDelegateSessions(childThreadId, childRun.id, task.id),
+      );
 
       if (completionPlan.offer && completionPlan.parentRun !== undefined) {
         yield* offerDelegatedCompletionDelivery(parentThreadId, completionPlan.parentRun.id);
@@ -18953,6 +18967,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           events,
           effects,
           "auto-settle",
+          command.keepDelegateSession,
         );
         break;
       }

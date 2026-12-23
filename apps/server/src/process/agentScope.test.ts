@@ -42,6 +42,7 @@ const withFakeSystemd = <A, E>(
     readonly oomdKills: Set<string>;
     readonly stateDir: string;
     readonly cgroupRoot: string;
+    readonly procRoot: string;
     readonly memory: { total: number; swapKb: number };
   }) => Effect.Effect<A, E>,
   // A user manager older than systemd 253 rejects OOMPolicy on scopes.
@@ -64,6 +65,7 @@ const withFakeSystemd = <A, E>(
       NodeFS.writeFileSync(NodePath.join(bin, name), "", { mode: 0o755 });
     }
     const cgroupRoot = NodePath.join(bin, "cgroup");
+    const procRoot = NodePath.join(bin, "proc");
     const units = new Map<string, FakeUnit>();
     const calls: Array<ReadonlyArray<string>> = [];
     const completed: Array<ReadonlyArray<string>> = [];
@@ -130,7 +132,9 @@ const withFakeSystemd = <A, E>(
             if (path === "/proc/meminfo") {
               return `MemTotal:       16384 kB\nSwapTotal:      ${memory.swapKb} kB\n`;
             }
-            const target = path.replace("/sys/fs/cgroup", cgroupRoot);
+            const target = path
+              .replace("/sys/fs/cgroup", cgroupRoot)
+              .replace(/^\/proc\//, `${procRoot}/`);
             return NodeFS.existsSync(target) ? NodeFS.readFileSync(target, "utf8") : "";
           }),
         readDirectory: (path, options) =>
@@ -150,6 +154,7 @@ const withFakeSystemd = <A, E>(
           oomdKills,
           stateDir,
           cgroupRoot,
+          procRoot,
           memory,
         }),
       ),
@@ -563,6 +568,106 @@ describe("AgentScope service", () => {
       leftovers: true,
       liveOwner: true,
     }),
+  );
+
+  it.effect("finds a job left in the thread's own scope outside the agent's tree", () =>
+    withFakeSystemd(({ scope, cgroupRoot, procRoot }) =>
+      Effect.gen(function* () {
+        const unit = unitOf(
+          yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" }),
+        );
+        const launcherPid = 10;
+        const agentPid = 100;
+        const table = new Map<number, { readonly ppid: number; readonly state?: string }>([
+          [agentPid, { ppid: launcherPid }],
+          // The holder, a Bash tool and its child.
+          [101, { ppid: agentPid }],
+          [102, { ppid: agentPid }],
+          [103, { ppid: 102 }],
+          // A gateway MCP server T3 started into the scope, and its worker.
+          [110, { ppid: launcherPid }],
+          [111, { ppid: 110 }],
+          [120, { ppid: 1, state: "Z" }],
+        ]);
+        const observe = (cgroup = `/${unit}`) => {
+          NodeFS.mkdirSync(NodePath.join(cgroupRoot, unit), { recursive: true });
+          NodeFS.writeFileSync(
+            NodePath.join(cgroupRoot, unit, "cgroup.procs"),
+            [...table.keys()].map((pid) => `${pid}\n`).join(""),
+          );
+          for (const [pid, { ppid, state = "S" }] of table) {
+            NodeFS.mkdirSync(NodePath.join(procRoot, String(pid)), { recursive: true });
+            NodeFS.writeFileSync(
+              NodePath.join(procRoot, String(pid), "stat"),
+              `${pid} (job (x) y) ${state} ${ppid} ${pid} ${pid} 0 -1\n`,
+            );
+          }
+          NodeFS.writeFileSync(
+            NodePath.join(procRoot, String(agentPid), "cgroup"),
+            `0::${cgroup}\n`,
+          );
+          return scope.hasDetachedJob(new Set(["a"]));
+        };
+
+        expect(yield* observe()).toBe(false);
+        yield* scope.hold(unit, agentPid);
+        expect(yield* observe()).toBe(false);
+
+        // `setsid nohup ... &` from a Bash call whose shell has exited.
+        table.set(130, { ppid: 1 });
+        expect(yield* observe()).toBe(true);
+        // The agent's PID was reused outside the scope.
+        expect(yield* observe("/user.slice/session-2.scope")).toBe(false);
+        table.delete(130);
+        expect(yield* observe()).toBe(false);
+      }),
+    ),
+  );
+
+  it.effect("attributes a job in a shared scope to the thread it carries or the users it has", () =>
+    withFakeSystemd(({ scope, cgroupRoot, procRoot }) =>
+      Effect.gen(function* () {
+        const write = (path: string, text: string) => {
+          NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
+          NodeFS.writeFileSync(path, text);
+        };
+        const launch = Effect.fnUntraced(function* (agentPid: number, jobEnv: string) {
+          const unit = unitOf(
+            yield* scope.wrap({
+              command: "agent",
+              args: [],
+              name: "t",
+              threadId: "a",
+              shared: true,
+            }),
+          );
+          const job = agentPid + 1;
+          write(NodePath.join(cgroupRoot, unit, "cgroup.procs"), `${agentPid}\n${job}\n`);
+          write(NodePath.join(procRoot, `${agentPid}/cgroup`), `0::/${unit}\n`);
+          write(NodePath.join(procRoot, `${agentPid}/stat`), `${agentPid} (agent) S 10 0\n`);
+          write(NodePath.join(procRoot, `${job}/stat`), `${job} (sh) S 1 0\n`);
+          write(NodePath.join(procRoot, `${job}/environ`), jobEnv);
+          yield* scope.hold(unit, agentPid);
+          return unit;
+        });
+        const has = (...threadIds: ReadonlyArray<string>) =>
+          scope.hasDetachedJob(new Set(threadIds));
+
+        const codex = yield* launch(100, "HOME=/h\0T3CODE_THREAD_ID=b\0");
+        expect(yield* has("a")).toBe(false);
+        expect(yield* has("a", "b")).toBe(true);
+        yield* scope.stop(codex);
+        expect(yield* has("b")).toBe(false);
+
+        const cursor = yield* launch(200, "HOME=/h\0");
+        expect(yield* has("c")).toBe(false);
+        const unshare = scope.share(cursor, "c");
+        expect(yield* has("c")).toBe(true);
+        expect(yield* has("a")).toBe(false);
+        unshare();
+        expect(yield* has("c")).toBe(false);
+      }),
+    ),
   );
 
   it.effect("stops leftover processes only in an active agent scope", () =>

@@ -47,6 +47,7 @@ import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -3007,21 +3008,31 @@ it.effect("ProviderSessionManagerV2 withholds device tools while device support 
 );
 
 // regression: #49432 the four-hour idle pin cap killed background work that dies with its process
-it.effect(
-  "ProviderSessionManagerV2 defers idle release while an attached thread has a listening agent server, and releases on stop or detach",
-  () =>
+// regression: #62531 a job with no port that its shell detached died with the session's scope
+it.effect.each([
+  { job: "a listening agent server", detached: false },
+  { job: "a detached scope job", detached: true },
+])(
+  "ProviderSessionManagerV2 defers idle release while an attached thread has $job, and releases on stop or detach",
+  ({ detached }) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
-      const listeningThreads = yield* Ref.make<ReadonlySet<ThreadId>>(new Set());
+      const jobThreads = yield* Ref.make<ReadonlySet<ThreadId>>(new Set());
       const probes = yield* Queue.unbounded<boolean>();
       const eventStreamsEnded = yield* Queue.unbounded<ProviderSessionId>();
-      const portDiscoveryLayer = PortScanner.layerTestWith({
-        hasAgentServerForThreads: (threadIds) =>
-          Ref.get(listeningThreads).pipe(
-            Effect.map((active) => [...threadIds].some((id) => active.has(id))),
-            Effect.tap((found) => Queue.offer(probes, found)),
-          ),
-      });
+      const probe = (threadId: ThreadId) =>
+        Ref.get(jobThreads).pipe(
+          Effect.map((active) => active.has(threadId)),
+          Effect.tap((found) => Queue.offer(probes, found)),
+        );
+      const portDiscoveryLayer = PortScanner.layerTestWith(
+        detached
+          ? {}
+          : {
+              hasAgentServerForThreads: (threadIds) =>
+                Effect.findFirst(threadIds, probe).pipe(Effect.map(Option.isSome)),
+            },
+      );
 
       yield* Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
@@ -3042,7 +3053,7 @@ it.effect(
         yield* eventSink.write({
           events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
         });
-        yield* Ref.set(listeningThreads, new Set([threadId]));
+        yield* Ref.set(jobThreads, new Set([threadId]));
         yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
 
         const nextIdleCheck = TestClock.adjust("1 minute").pipe(
@@ -3054,22 +3065,22 @@ it.effect(
           ),
         );
 
-        // Stays alive across idle checks even past maxIdlePinMs while the dev server listens.
+        // Stays alive across idle checks even past maxIdlePinMs while the job runs.
         for (let minute = 0; minute < 5; minute += 1) {
           assert.equal(yield* nextIdleCheck, "probed");
         }
         assert.isTrue(yield* manager.isLive(providerSessionId));
         assert.equal((yield* Ref.get(state)).closeCount, 0);
 
-        // Once the dev server stops, the next idle check releases the session.
-        yield* Ref.set(listeningThreads, new Set());
+        // Once the job stops, the next idle check releases the session.
+        yield* Ref.set(jobThreads, new Set());
         assert.equal(yield* nextIdleCheck, "probed");
         assert.equal(yield* Queue.take(eventStreamsEnded), providerSessionId);
         assert.isFalse(yield* manager.isLive(providerSessionId));
         assert.equal((yield* Ref.get(state)).closeCount, 1);
 
-        // Explicit detach (settle/archive) still releases immediately even while a server listens.
-        yield* Ref.set(listeningThreads, new Set([threadId]));
+        // Explicit detach (settle/archive) still releases immediately even while the job runs.
+        yield* Ref.set(jobThreads, new Set([threadId]));
         yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
         assert.isTrue(yield* manager.isLive(providerSessionId));
         yield* manager.detach({ providerSessionId, threadId, detail: "Thread settled." });
@@ -3088,6 +3099,15 @@ it.effect(
           }),
         ),
         Effect.scoped,
+        Effect.provideService(AgentScope, {
+          ...AgentScope.defaultValue(),
+          ...(detached && {
+            hasDetachedJob: (threadIds) =>
+              Effect.findFirst(threadIds, (id) => probe(ThreadId.make(id))).pipe(
+                Effect.map(Option.isSome),
+              ),
+          }),
+        }),
       );
     }),
 );

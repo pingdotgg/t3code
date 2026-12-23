@@ -344,6 +344,8 @@ export class OpenCodeRuntime extends Context.Service<
       readonly port?: number;
       readonly hostname?: string;
       readonly timeoutMs?: number;
+      /** The thread the server serves alone; without one it counts as shared. */
+      readonly threadId?: string;
       readonly verify?: (url: string) => Effect.Effect<string, OpenCodeRuntimeError>;
     }) => Effect.Effect<OpenCodeServerProcess, OpenCodeRuntimeError, Scope.Scope>;
     readonly connectToOpenCodeServer: (input: {
@@ -355,6 +357,8 @@ export class OpenCodeRuntime extends Context.Service<
       readonly port?: number;
       readonly hostname?: string;
       readonly timeoutMs?: number;
+      /** Set when a server started for this connection serves only this thread. */
+      readonly threadId?: string;
     }) => Effect.Effect<OpenCodeServerConnection, OpenCodeRuntimeError, Scope.Scope>;
     readonly runOpenCodeCommand: (input: {
       readonly binaryPath: string;
@@ -651,7 +655,8 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
       args,
       name: "opencode",
       env: input.environment,
-      shared: true,
+      threadId: input.threadId,
+      shared: input.threadId === undefined,
     });
     const spawnCommand = yield* resolveCommand(launch.command, launch.args, input.environment);
     // A server T3 starts always has a password; without a configured one it is generated and
@@ -890,6 +895,7 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
       ...(input.port !== undefined ? { port: input.port } : {}),
       ...(input.hostname !== undefined ? { hostname: input.hostname } : {}),
       ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
+      ...(input.threadId !== undefined ? { threadId: input.threadId } : {}),
     }).pipe(
       Effect.map((server) => ({
         url: server.url,

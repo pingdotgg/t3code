@@ -578,12 +578,16 @@ export const layerWithOptions = (
       const internetAddress = yield* HostProcess.InternetAddress;
       const networkInterfaces = yield* HostProcess.NetworkInterfaces;
       const portDiscovery = yield* Effect.serviceOption(PortScanner.PortDiscovery);
-      const hasListeningAgentServerFor = (threadIds: ReadonlySet<ThreadId>) =>
-        Option.isNone(portDiscovery) || threadIds.size === 0
-          ? Effect.succeed(false)
-          : portDiscovery.value
-              .hasAgentServerForThreads(threadIds)
-              .pipe(Effect.catchCause(() => Effect.succeed(false)));
+      // A dev server, or a job with no port whose shell exited, dies with the agent's scope.
+      const hasAgentJobFor = Effect.fnUntraced(function* (threadIds: ReadonlySet<ThreadId>) {
+        if (threadIds.size === 0) return false;
+        const listening =
+          Option.isSome(portDiscovery) &&
+          (yield* portDiscovery.value
+            .hasAgentServerForThreads(threadIds)
+            .pipe(Effect.catchCause(() => Effect.succeed(false))));
+        return listening || (yield* agentScope.hasDetachedJob(threadIds));
+      });
       const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
       // Read live: Codex per turn (its shared session outlives a toggle), Claude per query.
       // Unreadable settings keep it off.
@@ -2060,13 +2064,13 @@ export const layerWithOptions = (
           const runtimeProcessBound =
             hasPendingRuntimeWork && probedRuntime.backgroundTasksEndWithProcess === true;
           // Closing a session stops its agent scope and descendant tracker, which would kill a
-          // dev server the agent started while its thread is still active.
-          const hasListeningAgentServer = runtimeProcessBound
+          // dev server or detached job the agent started while its thread is still active.
+          const hasAgentJob = runtimeProcessBound
             ? false
-            : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
+            : yield* hasAgentJobFor(entry.attachedThreadIds);
           const hasPendingWork =
             hasPendingRuntimeWork ||
-            hasListeningAgentServer ||
+            hasAgentJob ||
             // Releasing the session drops its background copies, while preparing and once ready.
             (yield* Ref.get(entry.preparingCompactions)) > 0 ||
             (yield* Ref.get(entry.readyCompactions)).size > 0 ||
@@ -2082,7 +2086,7 @@ export const layerWithOptions = (
             const now = yield* Clock.currentTimeMillis;
             const pinnedSinceMs = entry.pinnedSinceMs ?? now;
             // Closing the process would kill work that ends with it, so only cap pins it would survive.
-            const processBound = runtimeProcessBound || hasListeningAgentServer;
+            const processBound = runtimeProcessBound || hasAgentJob;
             if (processBound || now - pinnedSinceMs < maxIdlePinMs) {
               const shouldContinuePin = yield* Ref.modify(sessions, (latest) => {
                 const latestEntry = latest.get(key);
@@ -2104,7 +2108,7 @@ export const layerWithOptions = (
               yield* Effect.logInfo("orchestration-v2.driver-session.idle-release-deferred", {
                 providerSessionId: input.providerSessionId,
                 pinnedForMs: now - pinnedSinceMs,
-                ...(hasListeningAgentServer ? { listeningAgentServer: true } : {}),
+                ...(hasAgentJob ? { agentJob: true } : {}),
               });
               return "retry";
             }
@@ -2752,8 +2756,7 @@ export const layerWithOptions = (
                       .pipe(Effect.catchCause(() => Effect.succeed(false)));
               if (
                 hasPendingWork ||
-                (input.archiveOnly !== true &&
-                  (yield* hasListeningAgentServerFor(new Set([input.threadId]))))
+                (input.archiveOnly !== true && (yield* hasAgentJobFor(new Set([input.threadId]))))
               ) {
                 return "retry" as const;
               }

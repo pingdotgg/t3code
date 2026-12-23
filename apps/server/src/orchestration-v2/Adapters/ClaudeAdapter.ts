@@ -841,6 +841,20 @@ export function makeClaudeDescendantPoll(
          * what else started since the CLI did, which a job that left its tree may be among.
          */
         retire,
+        /** What `leftovers` would list if the CLI exited now, less what its exit alone would end. */
+        detached: read((rows) => {
+          tracker.record(rows, !exited);
+          const roots = [cliPid, ...tracker.commands];
+          const attached = new Set([
+            ...roots,
+            ...claudeDescendants(rows, roots).map(({ pid }) => pid),
+          ]);
+          const left = (row: ClaudeProcessRow) => !attached.has(row.pid);
+          return {
+            tracked: [...tracker.tracked.values()].filter(left),
+            startedSince: tracker.startedSince(rows).filter(left),
+          };
+        }),
         leftovers: Effect.sync(retire).pipe(
           Effect.andThen(
             read((rows) => {
@@ -1763,6 +1777,16 @@ export const makeClaudeQueryRunner = (
           Effect.orElseSucceed(() => []),
         );
     };
+    // A container without an init never reaps a finished job, whose command line then reads empty.
+    const withoutZombies = (rows: ReadonlyArray<ClaudeProcessRow>) =>
+      platform === "linux"
+        ? Effect.filter(rows, ({ pid }) =>
+            fileSystem.readFileString(`/proc/${pid}/cmdline`).pipe(
+              Effect.map((command) => command.length > 0),
+              Effect.orElseSucceed(() => false),
+            ),
+          )
+        : Effect.succeed(rows);
     const trackDescendants = (cliPid: number, marker: string) => {
       const tracker = descendantPoll.track(cliPid);
       const work = () => {
@@ -1781,7 +1805,19 @@ export const makeClaudeQueryRunner = (
           for (const row of rows) killClaudeDescendant(row);
         }),
       );
+      const hasDetachedJob = tracker.detached.pipe(
+        Effect.flatMap(({ tracked, startedSince }) =>
+          withoutZombies(tracked).pipe(
+            Effect.flatMap((running) =>
+              running.length > 0
+                ? Effect.succeed(true)
+                : Effect.map(withMarker(startedSince, marker), (rows) => rows.length > 0),
+            ),
+          ),
+        ),
+      );
       return {
+        hasDetachedJob,
         refresh: tracker.refresh,
         work,
         settle: tracker.settle,
@@ -1912,6 +1948,19 @@ export const makeClaudeQueryRunner = (
       };
       let descendants: ReturnType<typeof trackDescendants> | undefined;
       const cliId = NodeCrypto.randomUUID();
+      // MCP commands carry the CLI's marker too, so a tracker has to know those already running.
+      const mcpCommands = new Set<number>();
+      let unwatchJobs: (() => void) | undefined;
+      const trackCli = (pid: number) => {
+        if (descendants !== undefined) return descendants;
+        const tracker = trackDescendants(pid, `${CLAUDE_CLI_MARKER_ENV}=${cliId}`);
+        for (const command of mcpCommands) tracker.commands.add(command);
+        if (!input.untracked) {
+          unwatchJobs = agentScope.watchJobs(input.threadId, tracker.hasDetachedJob);
+        }
+        descendants = tracker;
+        return tracker;
+      };
       const spawnProcess =
         options.spawnClaudeCodeProcess ??
         ((spawnOptions: ClaudeSpawnOptions) => {
@@ -1944,8 +1993,7 @@ export const makeClaudeQueryRunner = (
                   input.untracked ? undefined : input.threadId,
                 );
                 if (unregister) child.once("exit", unregister);
-                const tracker = trackDescendants(pid, `${CLAUDE_CLI_MARKER_ENV}=${cliId}`);
-                descendants = tracker;
+                trackCli(pid);
               };
               if (child.pid !== undefined) track(child.pid);
               else child.once("spawn", () => child.pid !== undefined && track(child.pid));
@@ -1999,8 +2047,10 @@ export const makeClaudeQueryRunner = (
                 startedStdio = true;
                 if (unit && platform === "win32") runFork(agentScope.hold(unit, pid));
                 const unregister = agentScope.processes?.register(pid, "claude", input.threadId);
+                mcpCommands.add(pid);
                 descendants?.commands.add(pid);
                 return () => {
+                  mcpCommands.delete(pid);
                   descendants?.commands.delete(pid);
                   unregister?.();
                 };
@@ -2009,10 +2059,7 @@ export const makeClaudeQueryRunner = (
               unscoped: (pid) => {
                 const cli = cliPid();
                 if (!cli || processExited) return;
-                const tracker = (descendants ??= trackDescendants(
-                  cli,
-                  `${CLAUDE_CLI_MARKER_ENV}=${cliId}`,
-                ));
+                const tracker = trackCli(cli);
                 tracker.commands.add(pid);
                 return () => tracker.commands.delete(pid);
               },
@@ -2042,6 +2089,7 @@ export const makeClaudeQueryRunner = (
           if (descendants) {
             // Stop polling the dead CLI's pid immediately, but give MCP helpers time to exit.
             descendants.retire();
+            unwatchJobs?.();
             const stop = descendants.stop;
             runFork(startedStdio ? Effect.delay(stop, "2 seconds") : stop);
           }
@@ -2388,7 +2436,16 @@ export const makeClaudeQueryRunner = (
               }),
             ),
           ),
-        hasListeningServer: portDiscovery.hasAgentServerForThreads(new Set([input.threadId])),
+        hasAgentJob: Effect.gen(function* () {
+          if (yield* portDiscovery.hasAgentServerForThreads(new Set([input.threadId]))) return true;
+          if (descendants !== undefined && (yield* descendants.hasDetachedJob)) return true;
+          // The thread's scope belongs to its tracked CLI; closing an untracked one leaves it running.
+          return (
+            unit !== undefined &&
+            input.untracked !== true &&
+            (yield* agentScope.hasDetachedJob(new Set([input.threadId])))
+          );
+        }),
         mcpServerStatus: Effect.tryPromise({
           try: async () => {
             const statuses = await queryRuntime.mcpServerStatus();
@@ -16194,7 +16251,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               !sessionCronsByNativeThread.has(nativeThreadId) &&
               goalsByNativeThread.get(nativeThreadId)?.status !== "active" &&
               (yield* owedWakeTasksForNativeThread(nativeThreadId)).length === 0 &&
-              !(yield* existing.query.hasListeningServer)
+              !(yield* existing.query.hasAgentJob)
             ) {
               replaceIdleProcess = true;
             } else if (yield* liveProcessMissedTranscriptMessages(existing)) {
@@ -16240,7 +16297,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             existing.startedWithApiModelId !== compiledSelection.apiModelId &&
             claudeProgramWasReplaced(existing.program, yield* readProgram) &&
             !(yield* liveProcessRunsBackgroundWork(existing)) &&
-            !(yield* existing.query.hasListeningServer);
+            !(yield* existing.query.hasAgentJob);
           const canReuse =
             !startsUpdatedProgram &&
             !turnInput.resume &&
@@ -17984,7 +18041,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               )) ||
               adoptedCompactions.has(sourceNativeThreadId) ||
               // The copy could not be applied while it runs, so do not pay for the summary.
-              (yield* live.query.hasListeningServer) ||
+              (yield* live.query.hasAgentJob) ||
               live.lastTurn !== turn ||
               live.stopping ||
               (yield* Ref.get(queryContext)) !== live
@@ -18142,7 +18199,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const sourceProcess = yield* Ref.get(queryContext);
             if (
               sourceProcess?.nativeThreadId === source &&
-              (yield* sourceProcess.query.hasListeningServer)
+              (yield* sourceProcess.query.hasAgentJob)
             ) {
               return null;
             }
