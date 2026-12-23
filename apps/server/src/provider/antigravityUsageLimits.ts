@@ -76,10 +76,11 @@ const WINDOWS: Record<
   weekly: { kind: "weekly", label: "Weekly", mins: 7 * 24 * 60 },
 };
 
-/** Maps `agy usage --json` output; groups such as Gemini and Claude/GPT are metered apart. */
+/** Maps the separate quota groups in `agy usage --json` output. */
 function antigravityUsageOutputToLimits(
   stdout: string,
   checkedAt: string,
+  authMethod: AntigravitySettings["authMethod"],
 ): ServerProviderUsageLimits {
   const decoded = decodeUsageOutput(stdout.trim());
   if (Option.isNone(decoded) || decoded.value.status !== "SUCCESS") {
@@ -89,9 +90,15 @@ function antigravityUsageOutputToLimits(
       message: FAILED_MESSAGE,
     });
   }
+  const thirdPartyFamily = authMethod === "oauth-personal" ? "Claude" : "Claude and GPT";
   const windows: ServerProviderUsageWindow[] = [];
   for (const group of decoded.value.command.data.groups) {
-    const name = group.name?.trim().replace(/^(gemini|claude and gpt)\s+models$/i, "$1");
+    const reportedFamily = group.name
+      ?.trim()
+      .replace(/^(gemini|claude(?: and gpt)?)\s+models$/i, "$1");
+    // The CLI still names GPT in the personal quota group after GPT-OSS was retired.
+    const name =
+      reportedFamily?.toLowerCase() === "claude and gpt" ? thirdPartyFamily : reportedFamily;
     for (const bucket of group.buckets ?? []) {
       const fraction = bucket.remaining_fraction;
       if (fraction === undefined || !Number.isFinite(fraction)) continue;
@@ -101,7 +108,7 @@ function antigravityUsageOutputToLimits(
         (bucket.id.startsWith("gemini-")
           ? "Gemini"
           : bucket.id.startsWith("3p-")
-            ? "Claude and GPT"
+            ? thirdPartyFamily
             : "Antigravity");
       const reset = DateTime.make(bucket.reset_time ?? "");
       // An untouched bucket reports the Unix epoch: its window has not started.
@@ -254,7 +261,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       return yield* Effect.fail("credentialChanged" as const);
     }
     if (Number(exitCode) === 0) {
-      const limits = antigravityUsageOutputToLimits(stdout.text, checkedAt);
+      const limits = antigravityUsageOutputToLimits(stdout.text, checkedAt, input.authMethod);
       if (!limits.windows.length) return limits;
 
       // The JSON omits identity; prefer this invocation's auth log over a token file without an email.

@@ -65,6 +65,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   readonly version?: string | null;
   readonly signedIn?: boolean;
   readonly unified?: boolean;
+  readonly authMethod?: "oauth-personal" | "oauth-business";
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -87,7 +88,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   yield* fs.chmod(executablePath, 0o755);
   const usage = yield* makeAntigravityUsageProbe({
     profileDirectory,
-    authMethod: "oauth-personal",
+    authMethod: input.authMethod ?? "oauth-personal",
     environment: { PATH: "/usr/bin:/bin", HOME: USER_HOME },
     executable: Effect.succeed({
       executablePath,
@@ -143,7 +144,7 @@ describe("Antigravity usage limits", () => {
           {
             id: "3p-5h",
             kind: "session",
-            label: "Claude and GPT session",
+            label: "Claude session",
             usedPercent: 0,
             windowDurationMins: 300,
           },
@@ -265,8 +266,18 @@ describe("Antigravity usage limits", () => {
       }).pipe(Effect.scoped),
     );
 
-    it.effect("groups Gemini 5-hour and weekly ahead of Claude and GPT windows", () =>
+    const quotaGroupCases = [
+      { authMethod: "oauth-personal", groupName: "Claude and GPT models", family: "Claude" },
+      { authMethod: "oauth-personal", groupName: undefined, family: "Claude" },
+      {
+        authMethod: "oauth-business",
+        groupName: "Claude and GPT models",
+        family: "Claude and GPT",
+      },
+    ] as const;
+    it.effect.each(quotaGroupCases)("orders $authMethod windows ($groupName)", (quotaGroup) =>
       Effect.gen(function* () {
+        const { authMethod, groupName, family } = quotaGroup;
         if (yield* HostProcess.isWindows) return;
         const payload = {
           ...USAGE_OUTPUT,
@@ -275,7 +286,7 @@ describe("Antigravity usage limits", () => {
             data: {
               groups: [
                 {
-                  name: "Claude and GPT models",
+                  name: groupName,
                   buckets: [
                     {
                       id: "3p-weekly",
@@ -299,14 +310,15 @@ describe("Antigravity usage limits", () => {
           },
         };
         const usage = yield* probeWith({
+          authMethod,
           script: `printf '%s' ${shellQuote(JSON.stringify(payload))}`,
         });
         const limits = yield* usage.probe;
         expect(limits.windows.map((window) => [window.id, window.label])).toEqual([
           ["gemini-5h", "Session"],
           ["gemini-weekly", "Weekly"],
-          ["3p-5h", "Claude and GPT session"],
-          ["3p-weekly", "Claude and GPT weekly"],
+          ["3p-5h", `${family} session`],
+          ["3p-weekly", `${family} weekly`],
         ]);
       }).pipe(Effect.scoped),
     );
