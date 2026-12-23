@@ -38,6 +38,8 @@ import * as PeerLinks from "./PeerLinks.ts";
 /** Counted from the client's last message, since a lost phone may never close its connection. */
 const HOLD = Duration.minutes(60);
 const MAX_SOCKETS = 32;
+/** Browser tabs share one sign-in, and an app that starts afresh leaves its earlier hold behind. */
+const MAX_HOLDS_PER_OWNER = 4;
 /**
  * How much of a socket may be unconfirmed. Beyond it, reading waits for a client that is here, and
  * the socket closes for one that is away: a fresh catch-up is smaller than a long replay.
@@ -58,6 +60,8 @@ interface Upstream {
 
 interface Held {
   readonly id: string;
+  /** The device or sign-in it belongs to. */
+  readonly owner: string;
   readonly scope: Scope.Closeable;
   readonly outbox: HeldOutbox;
   readonly upstreams: Map<number, Upstream>;
@@ -74,7 +78,7 @@ export class HeldSockets extends Context.Service<
   {
     /**
      * Serves one client connection until it ends. The same `heldId` from the same device takes its
-     * sockets back; another one ends them, because that client has started afresh.
+     * sockets back; another one is another client, such as a second tab.
      */
     readonly serve: (input: {
       readonly sessionId: AuthSessionId;
@@ -90,16 +94,16 @@ const make = Effect.gen(function* () {
   const peerLinks = yield* PeerLinks.PeerLinks;
   const sessions = yield* SessionStore.SessionStore;
   const serviceScope = yield* Effect.scope;
-  const heldByOwner = new Map<string, Held>();
+  const holds = new Set<Held>();
 
   const send = (held: Held, kind: number, socket: number, payload: Uint8Array | string) => {
     const bytes = held.outbox.add({ kind, socket, ack: held.received }, payload);
     if (held.line !== undefined) Queue.offerUnsafe(held.line, bytes);
   };
 
-  const end = (owner: string, held: Held) =>
+  const end = (held: Held) =>
     Effect.suspend(() => {
-      if (heldByOwner.get(owner) === held) heldByOwner.delete(owner);
+      holds.delete(held);
       if (held.line !== undefined) Queue.shutdownUnsafe(held.line);
       return Scope.close(held.scope, Exit.void);
     });
@@ -237,12 +241,22 @@ const make = Effect.gen(function* () {
     const scope = yield* Scope.fork(serviceScope);
     const now = yield* Clock.currentTimeMillis;
     // Looked up only now: a client that fails to connect leaves nothing behind.
-    const current = heldByOwner.get(owner);
-    const resumed = current?.id === heldId;
+    const owned = [...holds].filter((other) => other.owner === owner);
+    const current = owned.find((other) => other.id === heldId);
+    const resumed = current !== undefined;
+    const full = !resumed && owned.length >= MAX_HOLDS_PER_OWNER;
+    const surplus = full
+      ? owned
+          .filter((other) => other.line === undefined)
+          .sort((a, b) => a.lastHeardAt - b.lastHeardAt)[0]
+      : undefined;
+    // Everyone else is still here, so this client goes without and connects directly.
+    if (full && surplus === undefined) return yield* Scope.close(scope, Exit.void);
     const held: Held = resumed
       ? current
       : {
           id: heldId,
+          owner,
           scope,
           outbox: new HeldOutbox(),
           upstreams: new Map(),
@@ -251,7 +265,7 @@ const make = Effect.gen(function* () {
           lastHeardAt: now,
           watch: undefined,
         };
-    heldByOwner.set(owner, held);
+    holds.add(held);
     if (held.line !== undefined) Queue.shutdownUnsafe(held.line);
     confirm(held, received);
     Queue.offerUnsafe(line, encodeJson({ resumed, received: held.received }));
@@ -278,16 +292,13 @@ const make = Effect.gen(function* () {
     });
     const takeOver = Effect.gen(function* () {
       if (resumed) yield* Scope.close(scope, Exit.void);
-      else if (current !== undefined) yield* end(owner, current);
+      if (surplus !== undefined) yield* end(surplus);
       // The newest sign-in decides, also while the client is away.
       const previousWatch = held.watch;
       held.watch = yield* Effect.raceFirst(
         sessions.awaitInvalidation(sessionId).pipe(Effect.ignoreCause({ log: true })),
         silentTooLong(held),
-      ).pipe(
-        Effect.andThen(Effect.forkIn(end(owner, held), serviceScope)),
-        Effect.forkIn(held.scope),
-      );
+      ).pipe(Effect.andThen(Effect.forkIn(end(held), serviceScope)), Effect.forkIn(held.scope));
       if (previousWatch !== undefined) yield* Fiber.interrupt(previousWatch);
     });
     return yield* Effect.gen(function* () {

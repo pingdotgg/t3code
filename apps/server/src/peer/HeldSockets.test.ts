@@ -79,9 +79,13 @@ const serve = (linkedOrigin: string, expiresAt = "2126-01-01T00:00:00.000Z") =>
       proofKeyThumbprint: "phone-key",
     });
     const session = yield* signIn;
-    const connect = Effect.fnUntraced(function* (received: number, as = session) {
+    const connect = Effect.fnUntraced(function* (
+      received: number,
+      as = session,
+      heldId = "phone-0123456789abcdef",
+    ) {
       const { ticket } = yield* auth.issueWebSocketTicket(as, { use: "media" });
-      const query = `held=phone-0123456789abcdef&received=${received}`;
+      const query = `held=${heldId}&received=${received}`;
       const socket = yield* Effect.acquireRelease(
         Effect.sync(
           () =>
@@ -212,6 +216,47 @@ it.live("a device that renewed its sign-in gets its sockets back, and the new on
     yield* auth.revokeSession(renewed.sessionId);
     yield* Effect.promise(() => closed);
   }).pipe(Effect.scoped),
+);
+
+it.live(
+  "two clients with one sign-in keep their own sockets; a fifth ends the oldest absent one",
+  () =>
+    Effect.gen(function* () {
+      const peer = yield* servePeer;
+      const { connect } = yield* serve(peer.origin);
+      const tab = Effect.fnUntraced(function* (name: string) {
+        const client = yield* connect(0, undefined, `${name}-0123456789abcdef`);
+        yield* client.next;
+        client.socket.send(openFrame(new HeldOutbox(), `${peer.origin.replace("http", "ws")}/ws`));
+        const opened = yield* Effect.promise(
+          () =>
+            new Promise<NodeWS.WebSocket>((resolve) =>
+              peer.server.once("connection", (socket) => resolve(socket)),
+            ),
+        );
+        return { client, opened };
+      });
+      const first = yield* tab("first");
+      const second = yield* tab("second");
+      for (const { client, opened } of [first, second]) {
+        opened.send("hello");
+        expect(text(yield* client.nextFrame)).toBe("hello");
+      }
+      const closed = new Promise<void>((resolve) => second.opened.on("close", () => resolve()));
+      second.client.socket.terminate();
+      yield* tab("third");
+      yield* tab("fourth");
+      yield* tab("fifth");
+      yield* Effect.promise(() => closed);
+      expect(first.opened.readyState).toBe(NodeWS.WebSocket.OPEN);
+
+      // Four are here now, so a sixth is turned away instead of ending one of them.
+      const sixth = yield* connect(0, undefined, "sixth-0123456789abcdef");
+      yield* Effect.promise(
+        () => new Promise<void>((resolve) => sixth.socket.on("close", () => resolve())),
+      );
+      expect(first.opened.readyState).toBe(NodeWS.WebSocket.OPEN);
+    }).pipe(Effect.scoped),
 );
 
 it.live("a busy machine is let go while the client is away, and waits for one that is slow", () =>
