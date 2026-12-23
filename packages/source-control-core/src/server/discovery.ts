@@ -1,13 +1,15 @@
 import * as NodeUtil from "node:util";
+import type {
+  SourceControlProviderAuth,
+  SourceControlProviderDiscoveryItem,
+  SourceControlProviderInfo,
+  SourceControlProviderKind,
+} from "@t3tools/contracts/sourceControl";
 import {
   VcsProcessExitError,
   VcsProcessSpawnError,
   VcsProcessTimeoutError,
-  type SourceControlProviderAuth,
-  type SourceControlProviderDiscoveryItem,
-  type SourceControlProviderInfo,
-  type SourceControlProviderKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/vcs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import type * as Cause from "effect/Cause";
@@ -322,8 +324,8 @@ export function probeSourceControlProvider(input: {
     auth: unknownAuth(item.installHint),
   });
   // A CLI that is not installed is never spawned. Version and auth run together because a slow
-  // version command (`az --version` takes seconds) would otherwise hold the whole answer. A `gt`
-  // on PATH may be Graphite, so its auth waits until the version probe says which CLI it is.
+  // version command would otherwise hold the whole answer. A `gt` on PATH may be Graphite, so
+  // its auth waits until the version probe says which CLI it is.
   return isExecutableOnPath(spec.executable).pipe(
     Effect.flatMap((found): Effect.Effect<SourceControlProviderDiscoveryItem> => {
       if (!found) {
@@ -470,6 +472,8 @@ function refineWithSpec(input: {
         ? Effect.fail(new UnknownRemoteUnanswered())
         : Effect.succeed(provider);
     }),
+    Effect.when(isExecutableOnPath(spec.executable)),
+    Effect.map(Option.getOrNull),
   );
 }
 

@@ -1,11 +1,14 @@
-import { AuthTerminalOperateScope, type EnvironmentId } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import { AuthTerminalOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isWildcardHost } from "@t3tools/shared/hostClassification";
 import { isLoopbackHost } from "@t3tools/shared/preview";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 
 import { isElectron } from "~/env";
-import { m } from "~/i18n/messages";
+
 import { readLocalApi } from "~/localApi";
-import { useEnvironment } from "~/state/environments";
+import { environmentPresentations } from "~/state/presentation";
 import {
   canForwardPorts,
   forwardedUrl,
@@ -19,12 +22,12 @@ import {
   tunnelsEnvironmentLoopback,
 } from "./browserTargetResolver";
 
-/** The port of an http(s) URL on localhost, 127.0.0.1 or ::1; null for any other URL. */
+/** The port of an http(s) URL on a loopback or wildcard host; null for any other URL. */
 export function loopbackWebPort(url: string): number | null {
   try {
     const parsed = new URL(url);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
-    if (!isLoopbackHost(parsed.hostname)) return null;
+    if (!isLoopbackHost(parsed.hostname) && !isWildcardHost(parsed.hostname)) return null;
     return Number(parsed.port || (parsed.protocol === "https:" ? 443 : 80));
   } catch {
     return null;
@@ -39,11 +42,19 @@ export function loopbackWebPort(url: string): number | null {
 export function useOpenInSystemBrowser(
   environmentId: EnvironmentId | null,
 ): (url: string) => Promise<void> {
-  const environment = useEnvironment(environmentId);
+  const m = useMessages();
+  // Select flags, not the presentation: its server config changes on every provider or settings push.
+  const connectedForwardable = useAtomValue(environmentPresentations.presentationsAtom, (all) => {
+    const environment = environmentId === null ? undefined : all.get(environmentId);
+    return environment?.connection.phase === "connected" && canForwardPorts(environment);
+  });
+  const tunnelsLoopback = useAtomValue(environmentPresentations.presentationsAtom, (all) =>
+    tunnelsEnvironmentLoopback(
+      environmentId === null ? undefined : all.get(environmentId)?.entry.target,
+    ),
+  );
   const forwardable =
-    useEnvironmentScope(environmentId, AuthTerminalOperateScope) &&
-    environment?.connection.phase === "connected" &&
-    canForwardPorts(environment);
+    useEnvironmentScope(environmentId, AuthTerminalOperateScope) && connectedForwardable;
   const locality = useForwardLocality(forwardable ? environmentId : null);
   return async (url) => {
     const api = readLocalApi();
@@ -70,13 +81,13 @@ export function useOpenInSystemBrowser(
       await api.shell.openExternal(reachable);
       return;
     }
-    if (locality === "local" || !tunnelsEnvironmentLoopback(environment?.entry.target)) {
+    if (locality === "local" || !tunnelsLoopback) {
       await api.shell.openExternal(url);
       return;
     }
     if (!forwardable) throw unreachable();
     // Starting a forward runs the probe; only a confirmed local environment opens directly.
-    const forward = await forwardPort(environmentId, port);
+    const forward = await forwardPort(environmentId, port, m);
     await api.shell.openExternal(forwardedUrl(forward, url));
   };
 }

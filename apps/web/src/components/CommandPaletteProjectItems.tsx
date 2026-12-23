@@ -1,9 +1,11 @@
-import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import { projectSearchPathTerm } from "@t3tools/shared/paletteSearch";
-import { T, useGT } from "gt-react";
+import { mSource, T, useGT } from "gt-react";
+import { Fragment } from "react";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import type { SidebarProjectSnapshot } from "../sidebarProjectGrouping";
 import {
   buildCommandPaletteProjectMetadata,
@@ -15,6 +17,7 @@ import {
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { COMMAND_PALETTE_META_ICON_CLASS, CommandPaletteMetaDot } from "./ThreadCommandSubtitle";
+import { textDirection } from "~/textDirection";
 
 export interface CommandPaletteProjectLocation {
   readonly kind: "local" | "remote";
@@ -46,7 +49,10 @@ function projectFaviconIcon(input: ProjectItemsInput) {
 }
 
 /** Projects as root search results; a grouped project matches on every member. */
-export function buildProjectSearchItems(input: ProjectItemsInput, resolve: MessageResolver = m) {
+export function buildProjectSearchItems(
+  input: ProjectItemsInput,
+  resolve: MessageResolver = mSource,
+) {
   const membersOf = (project: CommandPaletteProject) =>
     input.projectGroupByTargetKey.get(`${project.environmentId}:${project.id}`)?.memberProjects ?? [
       project,
@@ -72,7 +78,14 @@ export function buildProjectSearchItems(input: ProjectItemsInput, resolve: Messa
         resolve,
       );
       return members.length > 1 ? (
-        <span className="truncate">{metadata.environmentLabels.join(" · ")}</span>
+        <span className="truncate">
+          {metadata.environmentLabels.map((label, index) => (
+            <Fragment key={label}>
+              {index > 0 ? " · " : null}
+              <bdi dir={textDirection(label)}>{label}</bdi>
+            </Fragment>
+          ))}
+        </span>
       ) : (
         <ProjectLocationDescription
           location={input.locationByEnvironmentId.get(project.environmentId)}
@@ -146,10 +159,14 @@ function ProjectLocationDescription(props: {
             className={COMMAND_PALETTE_META_ICON_CLASS}
           />
         ) : null}
-        <span className="truncate">{location.label}</span>
+        <span className="truncate" dir={textDirection(location.label)}>
+          {location.label}
+        </span>
       </span>
       <CommandPaletteMetaDot />
-      <span className="min-w-0 flex-1 truncate">{props.workspaceRoot}</span>
+      <span dir="ltr" className="min-w-0 flex-1 truncate">
+        {props.workspaceRoot}
+      </span>
     </span>
   );
 }

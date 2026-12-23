@@ -16,7 +16,8 @@ import {
 } from "./adaptive-workspace-context";
 import { threadSelectionDeferral } from "./deferred-navigation";
 import { uuidv4 } from "../../lib/uuid";
-import { EnvironmentId, ThreadId, type SidebarProjectGroupingMode } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
 import {
   CommonActions,
@@ -49,7 +50,7 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from "react-native-reanimated";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import {
   constrainAuxiliaryPaneWidth,
@@ -65,6 +66,7 @@ import {
 import type { ThreadListFilters } from "../../persistence/mobile-preferences";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useProjects } from "../../state/entities";
+import { readNewThreadProject } from "../../state/new-thread-project";
 import { environmentThreadShells } from "../../state/threads";
 import { withKnownPullRequestSummary } from "../../state/use-thread-pr";
 import { mobilePreferencesAtom } from "../../state/preferences";
@@ -137,7 +139,7 @@ import {
   workspaceUsesColumns,
   type WorkspaceTab,
 } from "./workspace/workspace-tabs-state";
-import { workspaceRoutesOf } from "./workspace-overlay-routes";
+import { workspaceRoutesOf, workspaceTabRoutesOf } from "./workspace-overlay-routes";
 import { SettingsWorkspaceLayout } from "../settings/SettingsWorkspaceLayout";
 import { WorkspaceThreadSidebar } from "./workspace/WorkspaceThreadSidebar";
 
@@ -323,24 +325,24 @@ function AdaptiveWorkspaceLayoutContent(
     [height, viewportWidth, nativeMetrics, nativeWorkspace],
   );
   // The overlay sidebar closes when a page opens from it, and stays open on a list or on the
-  // page a tab switch opened (`keepOpenFor`, set by that switch).
+  // page a tab switch opened (`keepOpenFor`, set by that switch). UIKit opens or resizes the
+  // native split with the overlay closed.
   const [overlaySidebar, setOverlaySidebar] = useState({
     active: baseLayout.variant === "medium",
     pathname,
-    visible: isWorkspaceListPath(pathname),
+    visible: !nativeWorkspace && isWorkspaceListPath(pathname),
     keepOpenFor: null as string | null,
   });
-  if (
-    overlaySidebar.active !== (baseLayout.variant === "medium") ||
-    (overlaySidebar.active && overlaySidebar.pathname !== pathname)
-  ) {
+  const overlayFlipped = overlaySidebar.active !== (baseLayout.variant === "medium");
+  if (overlayFlipped || (overlaySidebar.active && overlaySidebar.pathname !== pathname)) {
     setOverlaySidebar({
       active: baseLayout.variant === "medium",
       pathname,
       visible:
-        isWorkspaceListPath(pathname) ||
-        (overlaySidebar.keepOpenFor !== null &&
-          overlaySidebar.keepOpenFor === props.workspaceRouteKey),
+        !(nativeWorkspace && overlayFlipped) &&
+        (isWorkspaceListPath(pathname) ||
+          (overlaySidebar.keepOpenFor !== null &&
+            overlaySidebar.keepOpenFor === props.workspaceRouteKey)),
       keepOpenFor: null,
     });
   }
@@ -564,11 +566,14 @@ function AdaptiveWorkspaceLayoutContent(
    */
   const openWorkspaceTab = (
     tab: WorkspaceTab | "settings",
-    options?: { readonly columns?: boolean },
+    options?: { readonly columns?: boolean; readonly keepPages?: boolean },
   ) => {
     const state = rootStackState(navigation);
     if (!state) return;
-    const { workspace, overlays } = workspaceRoutesOf(state.routes.slice(0, state.index + 1));
+    const { workspace, overlays } = workspaceTabRoutesOf(
+      state.routes.slice(0, state.index + 1),
+      options?.keepPages,
+    );
     const next = workspaceTabNavigationState(
       { ...state, routes: workspace },
       tab,
@@ -664,6 +669,7 @@ function AdaptiveWorkspaceLayoutContent(
           )
         : undefined,
       lastProject: saved?.lastThreadProject,
+      onReadyMachine: readNewThreadProject,
     });
     // Without a project the draft would only push the picker over itself a frame later; open it directly.
     if (destination.draft.projectId === undefined) {
@@ -953,8 +959,7 @@ function AdaptiveWorkspaceLayoutContent(
       ? primarySidebarPinned || primarySidebarPreferredVisible
       : panes.primarySidebarVisible;
   const sidebarInPortrait =
-    primarySidebarPinned ||
-    (baseLayout.variant === "medium" ? overlaySidebar.visible : isWorkspaceListPath(pathname));
+    primarySidebarPinned || (baseLayout.variant === "medium" && overlaySidebar.visible);
   const sidebarByOrientation = useMemo(
     () =>
       sidebarOverRotates ? { landscape: sidebarInLandscape, portrait: sidebarInPortrait } : null,
@@ -1009,6 +1014,7 @@ function AdaptiveWorkspaceLayoutContent(
           <WorkspacePaneStateContext value={paneState}>
             <NativeWorkspaceInspectorContext
               value={{
+                routeKey: workspaceInspector?.routeKey,
                 // Without a column the sheet shows it; the hidden native column must not mount it too.
                 content: fileInspector.supported ? workspaceInspector?.content : undefined,
                 visible: inspectorColumnTargetWidth > 0,

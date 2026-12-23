@@ -2,7 +2,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { getThreadListV2OrderedSection } from "@t3tools/client-runtime/state/thread-list";
+import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
 import {
   createPendingThreadOrder,
   createThreadMovePlanner,
@@ -12,9 +12,9 @@ import {
 import { canSnooze, resolveCustomSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, part, plural } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";
@@ -36,6 +36,7 @@ import {
   showLatestThreadRows,
   steadyNavigationThreadShellsAtom,
   steadyShellsHoldingAtom,
+  steadyShellsHoldingEnvironmentIdsAtom,
   threadEnvironment,
 } from "../../state/threads.ts";
 import { alert, chooseOption, confirm, impactHaptic, pickDate, prompt } from "../../ui/uikit.ts";
@@ -231,9 +232,6 @@ async function runUndoPlan(
           return true;
         }
         case "snooze": {
-          if (Date.parse(step.snoozedUntil) <= Date.now()) {
-            return action === "Snoozed" ? unsnoozeThread(thread) : true;
-          }
           const title =
             action === "Snoozed"
               ? m(msg("Could not restore snooze"))
@@ -241,20 +239,20 @@ async function runUndoPlan(
                 ? m(msg("Could not undo unpin"))
                 : m(msg("Could not undo settle"));
           if (!checkPermission(thread, title, true)) return false;
-          const result = await runAtomCommand(
-            appAtomRegistry,
-            threadEnvironment.snooze,
-            {
-              environmentId: thread.environmentId,
-              input: { threadId: thread.id, snoozedUntil: step.snoozedUntil },
-            },
-            { reportFailure: false },
+          const result = await ThreadUndo.restoreSnooze(plan, step, () =>
+            runAtomCommand(
+              appAtomRegistry,
+              threadEnvironment.snooze,
+              {
+                environmentId: thread.environmentId,
+                input: { threadId: thread.id, snoozedUntil: step.snoozedUntil },
+              },
+              { reportFailure: false },
+            ),
           );
+          if (result === "wake") return unsnoozeThread(thread);
+          if (result === "skip") return true;
           if (result._tag === "Failure") {
-            const error = Cause.squash(result.cause);
-            if (ThreadUndo.isExpiredSnoozeRestoreFailure(error, step.snoozedUntil)) {
-              return action === "Snoozed" ? unsnoozeThread(thread) : true;
-            }
             alert(
               m(msg("Could not restore snooze")),
               failureText(result.cause, m(msg("The thread could not be snoozed."))),
@@ -717,7 +715,13 @@ export function markThreadUnread(thread: Thread) {
     threadEnvironment.markUnread,
     { environmentId: thread.environmentId, input: { threadId: thread.id } },
     { reportFailure: false },
-  );
+  ).then((result) => {
+    if (result._tag === "Success") return;
+    alert(
+      m(msg("Could not mark thread unread")),
+      failureText(result.cause, m(msg("The thread could not be marked unread."))),
+    );
+  });
 }
 
 /** apps/mobile's turnThreadIntoProject: promotes a No project thread's folder to a project. */
@@ -756,9 +760,11 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
   if (!checkPermission(thread, title) || thread.archivedAt !== null) return false;
   if (getPendingThreadOrder() !== null || appAtomRegistry.get(threadDropBusyAtom)) return false;
   // Held rows could carry a pin or an order key that the server has replaced, so a move
-  // first shows the latest rows. A replay still holds rows until it is live; then it waits.
+  // first shows the latest rows. A replay still holds rows until it is live: a move waits
+  // for its own environment's, and leaves another replaying environment's rows as they are.
   if (appAtomRegistry.get(steadyShellsHoldingAtom)) showLatestThreadRows();
-  if (appAtomRegistry.get(steadyShellsHoldingAtom)) return false;
+  const holding = appAtomRegistry.get(steadyShellsHoldingEnvironmentIdsAtom);
+  if (holding.has(thread.environmentId)) return false;
   const section =
     typeof direction === "object" && direction.section !== undefined
       ? direction.section
@@ -802,18 +808,18 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
   const shells = appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
   const loaded = new Set(configs.keys());
   const nowIso = new Date().toISOString();
-  const ordered = getThreadListV2OrderedSection({
+  const ordered = getThreadListOrderedSection({
     threads: appAtomRegistry.get(steadyNavigationThreadShellsAtom),
     section,
     now: nowIso,
-    settlementEnvironmentIds: loaded,
-    snoozeEnvironmentIds: loaded,
   });
   const assignments = createThreadMovePlanner({
     allThreads: shells,
     ordered,
     section,
-    reorderableEnvironmentIds: new Set([...loaded].filter((id) => connected.has(id))),
+    reorderableEnvironmentIds: new Set(
+      [...loaded].filter((id) => connected.has(id) && !holding.has(id)),
+    ),
   })(threadKey(thread), direction);
   if (assignments === null) return false;
   const lifecycle = threadDropLifecycle(thread, section, nowIso);

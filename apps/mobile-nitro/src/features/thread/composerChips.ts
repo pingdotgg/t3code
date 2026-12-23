@@ -1,6 +1,10 @@
-import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
+import {
+  collectComposerModelMentions,
+  type ComposerModelMentionOccurrence,
+} from "@t3tools/client-runtime/composer-model-mentions";
+import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
-import type { ComposerContextRecord } from "@t3tools/contracts";
+import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import {
   assistantCitationLabel,
   collectAssistantCitations,
@@ -9,6 +13,7 @@ import { collectComposerContextReferences } from "@t3tools/shared/composerContex
 import {
   collectComposerInlineTokens,
   composerMathRanges,
+  excludeOverlappingRanges,
   type ComposerInlineToken,
 } from "@t3tools/shared/composerInlineTokens";
 import { imageMimeType } from "@t3tools/shared/image";
@@ -41,9 +46,10 @@ interface Look {
 }
 
 const PRESENTATIONS = {
-  image: { accent: "#0090cd", symbol: "photo", icon: "image" },
-  video: { accent: "#d06217", symbol: "film", icon: "film" },
-  file: { accent: "#0090cd", symbol: "doc", icon: null },
+  // Attachments take the text's color: their tiles show them, the words only name them.
+  image: { accent: "", symbol: "photo", icon: "image" },
+  video: { accent: "", symbol: "film", icon: "film" },
+  file: { accent: "", symbol: "doc", icon: null },
   mention: { accent: "#0096af", symbol: "doc", icon: null },
   terminal: { accent: "#009f6e", symbol: "terminal", icon: "terminal" },
   element: { accent: "#b87501", symbol: "cursorarrow.click", icon: "mouse-pointer-click" },
@@ -54,9 +60,15 @@ const PRESENTATIONS = {
   },
   "review-comment": { accent: "#8a70dd", symbol: "text.bubble", icon: "message-circle" },
   citation: { accent: "#8a70dd", symbol: "text.bubble", icon: "message-circle" },
+  "pull-request": {
+    accent: "#7079e4",
+    symbol: "arrow.triangle.pull",
+    icon: "git-pull-request-arrow",
+  },
   skill: { accent: "#b261be", symbol: "cube", icon: "skill" },
   thread: { accent: "#009c96", symbol: "bubble.left.and.bubble.right", icon: "messages-square" },
   environment: { accent: "#3f9a4f", symbol: "server.rack", icon: "server" },
+  secret: { accent: "#009f6e", symbol: "lock", icon: "lock" },
   response: { accent: "#7f8793", symbol: "", icon: null },
 } as const satisfies Record<string, Look>;
 
@@ -87,6 +99,7 @@ function presentation(kind: string, record: KnownRecord | undefined) {
     if (Object.hasOwn(PULL_REQUEST_PRESENTATIONS, state)) {
       return PULL_REQUEST_PRESENTATIONS[state as keyof typeof PULL_REQUEST_PRESENTATIONS];
     }
+    return PRESENTATIONS["pull-request"];
   }
   return Object.hasOwn(PRESENTATIONS, kind)
     ? PRESENTATIONS[kind as keyof typeof PRESENTATIONS]
@@ -97,7 +110,8 @@ const readableAccents = new WeakMap<Theme, Map<string, string>>();
 
 /** apps/mobile's contextChipAccent: the accent at a readable contrast on the composer's surfaces. */
 function chipColor(theme: Theme, accent: string): string {
-  if (accent === "") return "";
+  // Android's Color.parseColor throws on an empty string, so "no accent" is the text's own color.
+  if (accent === "") return theme.foreground;
   let cache = readableAccents.get(theme);
   if (cache === undefined) {
     cache = new Map();
@@ -142,6 +156,8 @@ export interface ComposerChipInputs {
   readonly theme: Theme;
   /** The previous result's inline tokens, so a chip keeps while backspace removes its space. */
   readonly previous: ReadonlyArray<ComposerInlineToken>;
+  /** The previous result's model mentions, kept the same way. */
+  readonly previousModels: ReadonlyArray<ComposerModelMentionOccurrence>;
   readonly resolve?: MessageResolver;
   readonly locale?: string;
 }
@@ -153,40 +169,40 @@ export interface ComposerChipInputs {
 export function composerChips(input: ComposerChipInputs): {
   readonly chips: ReadonlyArray<ComposerChip>;
   readonly inlineTokens: ReadonlyArray<ComposerInlineToken>;
+  readonly models: ReadonlyArray<ComposerModelMentionOccurrence>;
 } {
   const { text, theme } = input;
   // Parsing for formulas costs a Markdown pass; only `$` can open one.
   const findMath = text.includes("$") ? markdownMathRanges : undefined;
+  const references = collectComposerContextReferences(text);
   const inlineTokens = collectComposerInlineTokens(text, {
     preserveTrailingFrom: input.previous,
-    ...(findMath ? { findMath } : {}),
+    // The formula scan needs the references too; hand them over instead of a second parse.
+    ...(findMath ? { findMath, contextReferences: references } : {}),
   });
-  const references = collectComposerContextReferences(text);
   const citations = collectAssistantCitations(text);
-  const overlaps = (
-    range: { readonly start: number; readonly end: number },
-    others: ReadonlyArray<{ readonly start: number; readonly end: number }>,
-  ) => others.some((other) => range.start < other.end && range.end > other.start);
-  const inline = inlineTokens.filter(
-    (token) =>
-      // `$HOME` and other `$name` text that is not one of the provider's skills stays prose.
-      (token.type !== "skill" || input.skillLabels.has(token.value)) &&
-      !overlaps(token, references) &&
-      !overlaps(token, citations),
+  const secrets = pastedSecretReferenceFiles(text).map((secret) => ({
+    ...secret,
+    source: text.slice(secret.start, secret.end),
+  }));
+  const links = [...references, ...citations, ...secrets];
+  const inline = excludeOverlappingRanges(
+    // `$HOME` and other `$name` text that is not one of the provider's skills stays prose.
+    inlineTokens.filter((token) => token.type !== "skill" || input.skillLabels.has(token.value)),
+    links,
   );
-  const taken = [
-    ...inline,
-    ...references,
-    ...citations,
-    ...(findMath ? composerMathRanges(text, findMath) : []),
-  ];
-  // Like `$skill`, a typed model waits for whitespace so `gpt-6` cannot chip on the way to `gpt-6.1`.
-  const models = collectComposerModelMentions(text).filter(
+  const taken = [...inline, ...links, ...(findMath ? composerMathRanges(text, findMath) : [])];
+  // Like `$skill`, a typed model waits for whitespace so `gpt-6` cannot chip on the way to `gpt-6.1`,
+  // and a chip already shown stays one when backspace removes the space after it.
+  const modelMentions = collectComposerModelMentions(text).filter(
     (mention) =>
       input.modelLabels.has(mention.source) &&
-      /\s/u.test(text[mention.end] ?? "") &&
-      !overlaps(mention, taken),
+      (/\s/u.test(text[mention.end] ?? "") ||
+        input.previousModels.some(
+          (token) => token.start === mention.start && token.source === mention.source,
+        )),
   );
+  const models = excludeOverlappingRanges(modelMentions, taken);
   const chip = (
     range: { readonly source: string; readonly start: number; readonly end: number },
     label: string,
@@ -249,6 +265,7 @@ export function composerChips(input: ComposerChipInputs): {
     ...citations.map((citation) =>
       chip(citation, assistantCitationLabel(citation.citation), PRESENTATIONS.citation),
     ),
+    ...secrets.map((secret) => chip(secret, secret.name, PRESENTATIONS.secret)),
   ].sort((left, right) => left.start - right.start);
-  return { chips, inlineTokens };
+  return { chips, inlineTokens, models };
 }

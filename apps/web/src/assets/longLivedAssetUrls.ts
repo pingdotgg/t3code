@@ -6,9 +6,10 @@ import {
   blockedAssetUrlState,
   EMPTY_ASSET_URL_ATOM,
 } from "@t3tools/client-runtime/state/assets";
-import { AssetResource, type AssetCreateUrlResult, EnvironmentId } from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
-import { AsyncResult, Atom } from "effect/reactivity";
+import type { AssetCreateUrlResult, AssetResource } from "@t3tools/contracts/assets";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import { assetEnvironment } from "~/state/assets";
 import { useFilesystemReadAccess } from "~/state/filesystem";
@@ -19,7 +20,9 @@ type AssetUrlTarget = {
   readonly input: { readonly resource: AssetResource };
 };
 
-const decodeAssetUrlKey = Schema.decodeUnknownSync(Schema.Tuple([EnvironmentId, AssetResource]));
+// The key is built below from typed values; the server, not a render, rejects an invalid resource.
+const parseAssetUrlKey = (key: string) =>
+  JSON.parse(key) as readonly [EnvironmentId, AssetResource];
 
 /**
  * Asset URLs for documents that cannot report a failed load, such as frames. A
@@ -34,7 +37,7 @@ export function makeLongLivedAssetUrlFamily(
 ) {
   const now = options.now ?? Date.now;
   const family = Atom.family((key: string) => {
-    const [environmentId, resource] = decodeAssetUrlKey(JSON.parse(key));
+    const [environmentId, resource] = parseAssetUrlKey(key);
     const query = createUrl({ environmentId, input: { resource } });
     return Atom.transform(
       query,

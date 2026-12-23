@@ -1,17 +1,15 @@
-import {
-  repositoryGroupingKeyOf,
-  type EnvironmentId,
-  type ModelSelection,
-  type PullRequestLinkedThreadsResult,
-  type RepositoryIdentity,
-  type ServerProvider,
-  type ThreadLinkedPullRequest,
-  type ThreadId,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { repositoryGroupingKeyOf, type RepositoryIdentity } from "@t3tools/contracts/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { PullRequestLinkedThreadsResult } from "@t3tools/contracts/pullRequest";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type {
+  ThreadLinkedPullRequest,
+  ThreadPullRequestLink,
+} from "@t3tools/contracts/threadPullRequest";
 import { canonicalRepositoryPath } from "@t3tools/shared/git";
 import { resolveSelectableModel, type SelectableModelOption } from "@t3tools/shared/model";
-import type { AsyncResult } from "effect/reactivity";
+import type * as AsyncResult from "effect/reactivity/AsyncResult";
 import type {
   NewThreadLink,
   PromptLinkPullRequest,
@@ -23,7 +21,7 @@ import {
   type PromptLinkFormatOptions,
   parseNewThreadLink as parseNewThreadLinkWith,
 } from "@t3tools/shared/promptLinksCopy";
-import { mFallback, type M } from "gt-i18n";
+import { mSource, type M } from "gt-i18n";
 import { sourceControlClients } from "./sourceControlClients.ts";
 import {
   threadPullRequestKeyOf,
@@ -31,21 +29,33 @@ import {
   visibleThreadPullRequests,
 } from "./threadPullRequests.ts";
 
+// Only a move to another host applies, as from Cursor Origin's web pages to its git host. A
+// same-host page route could cut a repository path that contains `src/branch/`.
+function gitHostUrlOf(repositoryUrl: string): string {
+  const gitHostUrl = sourceControlClients.repositoryUrlFromPage(repositoryUrl);
+  return gitHostUrl !== null && new URL(gitHostUrl).host !== new URL(repositoryUrl).host
+    ? gitHostUrl
+    : repositoryUrl;
+}
+
 /** The repository URL a change request, commit or page URL is in; else the value itself. */
 function repositoryUrlOf(value: string): string {
   const changeRequest = sourceControlClients.parseChangeRequestUrl(value);
-  if (changeRequest !== null) return changeRequest.link.repositoryUrl;
+  if (changeRequest !== null) return gitHostUrlOf(changeRequest.link.repositoryUrl);
   const commit = sourceControlClients.parseCommitUrl(value);
   if (commit !== null) {
     const url = new URL(value);
     const depth = commit.link.repository.split("/").length;
-    return `${url.origin}/${url.pathname.split("/").filter(Boolean).slice(0, depth).join("/")}`;
+    return gitHostUrlOf(
+      `${url.origin}/${url.pathname.split("/").filter(Boolean).slice(0, depth).join("/")}`,
+    );
   }
   return sourceControlClients.repositoryUrlFromPage(value) ?? value;
 }
 
 // Only the host knows how deep its repository paths go, so a path is a repository when the host
-// reads a change request built below it as that repository's. A deeper page never passes.
+// reads a change request built below it as that repository's, by path or by the repository URL it
+// gives back (TanStack Source reads `@owner/name` as `owner/name`). A deeper page never passes.
 function isRepositoryRoot(kind: string, host: string, path: string, webUrl: string): boolean {
   const changeRequestUrl = sourceControlClients
     .find(kind)
@@ -53,7 +63,11 @@ function isRepositoryRoot(kind: string, host: string, path: string, webUrl: stri
   const parsed = changeRequestUrl
     ? sourceControlClients.parseChangeRequestUrl(changeRequestUrl)
     : null;
-  return parsed !== null && parsed.link.repository === canonicalRepositoryPath(path);
+  return (
+    parsed?.definition.kind === kind &&
+    (parsed.link.repository === canonicalRepositoryPath(path) ||
+      parsed.link.repositoryUrl === webUrl)
+  );
 }
 
 function readRepository(value: string): PromptLinkRepository | null {
@@ -91,7 +105,7 @@ export const promptLinkSourceControl: PromptLinkSourceControl = {
     const parsed = sourceControlClients.parseChangeRequestUrl(value);
     if (parsed === null) return null;
     const { definition, link } = parsed;
-    const repository = readRepository(link.repositoryUrl);
+    const repository = readRepository(value);
     if (repository === null) return null;
     const url = definition.changeRequestUrl({
       host: link.host,
@@ -105,7 +119,7 @@ export const promptLinkSourceControl: PromptLinkSourceControl = {
 
 export function parseNewThreadLink(
   search: string,
-  resolve: M = mFallback,
+  resolve: M = mSource,
   options?: PromptLinkFormatOptions,
 ): PromptLinkResult<NewThreadLink> {
   return parseNewThreadLinkWith(search, promptLinkSourceControl, resolve, options);
@@ -125,12 +139,16 @@ const repositoryKey = (key: string) =>
  * first and open the first, so the user lands where they last worked.
  */
 export function findPromptLinkProjects<
-  P extends { readonly repositoryIdentity?: RepositoryIdentity | null | undefined },
+  P extends {
+    readonly repositoryIdentity?: RepositoryIdentity | null | undefined;
+    readonly archivedAt?: string | null | undefined;
+  },
 >(projects: ReadonlyArray<P>, repository: PromptLinkRepository): P[] {
   const hosts = [repository.host, ...(PROMPT_LINK_REPOSITORY_MIRRORS[repository.host] ?? [])];
   const keys = new Set(hosts.map((host) => repositoryKey(`${host}/${repository.path}`)));
   return projects.filter(
     (project) =>
+      project.archivedAt == null &&
       project.repositoryIdentity != null &&
       keys.has(repositoryKey(repositoryGroupingKeyOf(project.repositoryIdentity))),
   );
@@ -148,6 +166,7 @@ export function findPromptLinkPullRequestThread<
     host: pullRequest.repository.host,
     repository: pullRequest.repository.path,
     number: pullRequest.number,
+    url: pullRequest.url,
   });
   let latest: T | undefined;
   for (const thread of threads) {

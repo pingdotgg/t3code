@@ -2,7 +2,7 @@
 // Measures thread switching, right-panel cost and client memory/CPU in the real web app: a
 // production build served by a seeded server, driven by headless Chromium like a person. See
 // docs/internals/16_performance-regressions.md.
-// @effect-diagnostics nodeBuiltinImport:off - NodeHttpServer takes a node:http server, and SourceMap has no Effect counterpart.
+// oxlint-disable effecttsgo/node-builtin-import -- NodeHttpServer takes a node:http server, and SourceMap has no Effect counterpart.
 import * as NodeHttp from "node:http";
 import * as NodeModule from "node:module";
 
@@ -24,9 +24,15 @@ import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Argument, Command, Flag } from "effect/cli";
-import { HttpClient, HttpClientResponse, HttpServer, HttpServerResponse } from "effect/http";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as Argument from "effect/cli/Argument";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as HttpServer from "effect/http/HttpServer";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { chromium, type Browser, type CDPSession, type Page } from "playwright-core";
 
 import { DOM_CENSUS, Census, ProbeReading, RENDER_PROBE, rendersOf } from "./probes.ts";
@@ -317,7 +323,9 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
   yield* fs.exists(path.join(baseDir, "userdata/server-runtime.json")).pipe(
     Effect.filterOrFail((recorded) => recorded),
     Effect.retry({ schedule: Schedule.spaced(Duration.millis(100)), times: 3_000 }),
-    Effect.mapError(() => new MetricsError({ message: "server never recorded its runtime state" })),
+    Effect.mapError(
+      (cause) => new MetricsError({ message: "server never recorded its runtime state", cause }),
+    ),
   );
 
   const cli = (args: ReadonlyArray<string>, allowExit: ReadonlyArray<number> = [0]) =>
@@ -890,6 +898,15 @@ const expectVisible = (h: Harness, what: string, selector: string, timeout = 5_0
 const TYPED = "check the helpers";
 const KEY_SETTLE_MS = 120;
 
+const SCROLL_WHEEL_TICKS = 25;
+const SCROLL_WHEEL_PX = 240;
+const SCROLL_DISTANCE_PX = SCROLL_WHEEL_TICKS * SCROLL_WHEEL_PX;
+/** History loaded past the scroll, so a checkout that prefetches near the edge has none to fetch. */
+const SCROLL_HEADROOM_PX = 3_000;
+/** Rows laid out during the scroll move its end by a few px. */
+const SCROLL_TOLERANCE_PX = 24;
+const SCROLL_PRELOAD_PAGES = 40;
+
 type Driver = (h: Harness, mode: Mode, steps: Step[]) => Effect.Effect<void, MetricsError>;
 
 /** Types into the composer one key at a time, as fast as a person, then clears it. */
@@ -920,14 +937,64 @@ const INTERACTIONS: Record<InteractionCase, { readonly thread: ThreadName; reado
         steps: Step[],
       ) {
         const scroller = h.page.locator(".messages-timeline-scroll").first();
-        const toBottom = () =>
-          scroller.evaluate((element) => {
+        const measure = () =>
+          scroller.evaluate((element) => ({
+            scrollable: element.scrollHeight - element.clientHeight,
+            fromBottom: element.scrollHeight - element.clientHeight - element.scrollTop,
+          }));
+        // A checkout pages history in by itself or behind a button. Either way a page landing
+        // mid-gesture, or a gesture stopped at the unloaded edge, is not the scroll being scored.
+        const loadEarlier = scroller.getByText(/^Load(ing)? earlier turns/);
+        const history = yield* browserPromise("load history to scroll through", async () => {
+          // Measures once more after the last page, so a last page that reaches the target counts.
+          for (let page = 0; ; page++) {
+            const loaded = (await measure()).scrollable;
+            if (loaded >= SCROLL_DISTANCE_PX + SCROLL_HEADROOM_PX)
+              return { scrollable: loaded, stalled: false };
+            if (page === SCROLL_PRELOAD_PAGES) break;
+            await scroller.evaluate((element) => {
+              element.scrollTop = 0;
+            });
+            await h.page.waitForTimeout(400);
+            if ((await loadEarlier.count()) === 0)
+              return { scrollable: (await measure()).scrollable, stalled: false };
+            // Ignored when the checkout is already loading the page by itself.
+            await loadEarlier.click({ timeout: 1_000 }).catch(() => undefined);
+            const grew = await h.page
+              .waitForFunction(
+                (before) => {
+                  const element = document.querySelector(".messages-timeline-scroll");
+                  return element !== null && element.scrollHeight - element.clientHeight > before;
+                },
+                loaded,
+                { timeout: 10_000 },
+              )
+              .then(
+                () => true,
+                () => false,
+              );
+            if (!grew) break;
+          }
+          return { scrollable: (await measure()).scrollable, stalled: true };
+        });
+        if (history.stalled) {
+          return yield* new MetricsError({
+            message: `the long thread stopped loading history at ${Math.round(history.scrollable)} px, with more left that could load during the scroll`,
+          });
+        }
+        if (history.scrollable < SCROLL_DISTANCE_PX) {
+          return yield* new MetricsError({
+            message: `the long thread scrolls ${Math.round(history.scrollable)} px with its history loaded, less than the ${SCROLL_DISTANCE_PX} px wheeled; raise --long-turns`,
+          });
+        }
+        const toBottom = async (settleMs: number) => {
+          await scroller.evaluate((element) => {
             element.scrollTop = element.scrollHeight;
           });
-        yield* browserPromise("scroll to the bottom", async () => {
-          await toBottom();
-          await h.page.waitForTimeout(600);
-        });
+          await h.page.waitForTimeout(settleMs);
+        };
+        yield* browserPromise("scroll to the bottom", () => toBottom(600));
+        const start = yield* browserPromise("measure the bottom", measure);
         const box = yield* browserPromise("timeline box", () => scroller.boundingBox());
         if (box === null) return yield* new MetricsError({ message: "the timeline is hidden" });
         yield* browserPromise("pointer over the timeline", () =>
@@ -938,19 +1005,25 @@ const INTERACTIONS: Record<InteractionCase, { readonly thread: ThreadName; reado
           mode,
           steps,
           "scroll-long",
-          "wheel-up",
+          // Names the distance, so results from before the gesture was checked do not compare.
+          `wheel-up-${SCROLL_DISTANCE_PX}px`,
           async () => {
-            for (let tick = 0; tick < 25; tick++) {
-              await h.page.mouse.wheel(0, -240);
+            for (let tick = 0; tick < SCROLL_WHEEL_TICKS; tick++) {
+              await h.page.mouse.wheel(0, -SCROLL_WHEEL_PX);
               await h.page.waitForTimeout(16);
             }
           },
           400,
         );
-        yield* browserPromise("back to the bottom", async () => {
-          await toBottom();
-          await h.page.waitForTimeout(400);
-        });
+        // Measured from the bottom: rows above the view change height as they are laid out.
+        const end = yield* browserPromise("measure the scroll", measure);
+        const travelled = end.fromBottom - start.fromBottom;
+        yield* browserPromise("back to the bottom", () => toBottom(400));
+        if (Math.abs(travelled - SCROLL_DISTANCE_PX) > SCROLL_TOLERANCE_PX) {
+          return yield* new MetricsError({
+            message: `the wheel moved the long thread ${Math.round(travelled)} px, not ${SCROLL_DISTANCE_PX} px`,
+          });
+        }
       }),
     },
     palette: {
@@ -2058,7 +2131,8 @@ Thread switches (each its own thread, switched to from a small hub thread by a s
 
 Interactions (each a few measured steps inside one thread):
   type-short, type-long   Keys typed into the composer, each key to its next paint.
-  scroll-long             Wheel up a fixed distance through the long timeline: missed frames, LoAF.
+  scroll-long             Wheel up a fixed distance through the long timeline, its history loaded
+                          first: missed frames, LoAF. Skipped when the thread is shorter.
   palette                 Open the command palette, type a query.
   pr-tabs                 Pull request panel: Timeline, Code, then Summary.
   surfaces                Switch between two right-panel surfaces (pull request and diff).

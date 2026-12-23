@@ -1,9 +1,9 @@
-// @effect-diagnostics globalTimers:off -- The child-process shutdown watchdog runs at a worker callback boundary outside any Effect fiber.
-// @effect-diagnostics nodeBuiltinImport:off -- This desktop-only helper owns a Node child process for global shortcut capture.
+// oxlint-disable effecttsgo/global-timers -- The child-process shutdown watchdog runs at a worker callback boundary outside any Effect fiber.
+// oxlint-disable effecttsgo/node-builtin-import -- This desktop-only helper owns a Node child process for global shortcut capture.
 
 import * as NodeChildProcess from "node:child_process";
 
-import type { SnapShotModifier } from "@t3tools/contracts";
+import type { SnapShotModifier } from "@t3tools/contracts/settings";
 
 export function startGlobalShiftShortcutProcess(
   workerPath: string,

@@ -1,10 +1,6 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  type EnvironmentId,
-  type PreviewEvent,
-  type PreviewSessionSnapshot,
-  ThreadId,
-} from "@t3tools/contracts";
+import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { PreviewEvent, PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import {
@@ -82,6 +78,33 @@ describe("previewStateStore (single-tab)", () => {
       presetId: "pixel-8",
       width: 412,
       height: 915,
+    });
+  });
+
+  it("failed events update Back/Forward, keeping them when an older server omits them", () => {
+    applyPreviewServerSnapshot(ref, makeSnapshot({ canGoBack: true }));
+    const failure = {
+      type: "failed",
+      threadId: "thread-1",
+      tabId: "tab_a",
+      url: "http://localhost:5173/",
+      title: "",
+      code: -2,
+      description: "Page crashed",
+    } as const;
+
+    applyPreviewServerEvent(ref, { ...failure, createdAt: "2026-01-01T00:00:01.000Z" });
+    expect(readThreadPreviewState(ref).sessions.tab_a?.canGoBack).toBe(true);
+
+    applyPreviewServerEvent(ref, {
+      ...failure,
+      createdAt: "2026-01-01T00:00:02.000Z",
+      canGoBack: false,
+      canGoForward: true,
+    });
+    expect(readThreadPreviewState(ref).sessions.tab_a).toMatchObject({
+      canGoBack: false,
+      canGoForward: true,
     });
   });
 

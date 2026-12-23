@@ -1,10 +1,9 @@
-import {
-  AuthOrchestrationOperateScope,
-  EnvironmentId,
-  type AuthSessionState,
-  type ServerConfig,
-} from "@t3tools/contracts";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { AuthOrchestrationOperateScope, type AuthSessionState } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -24,10 +23,7 @@ function sessionState(scopes: ReadonlyArray<string>): AuthSessionState {
   } as unknown as AuthSessionState;
 }
 
-function serverConfig(options: {
-  readonly guestSharingEnabled?: boolean;
-  readonly linkedEnvironmentsEnabled?: boolean;
-}): ServerConfig {
+function serverConfig(options: { readonly guestSharingEnabled?: boolean }): ServerConfig {
   return {
     environment: {
       capabilities: {
@@ -36,7 +32,6 @@ function serverConfig(options: {
     },
     settings: {
       guestSharingEnabled: options.guestSharingEnabled ?? false,
-      linkedEnvironmentsEnabled: options.linkedEnvironmentsEnabled ?? false,
     },
   } as unknown as ServerConfig;
 }
@@ -77,12 +72,7 @@ describe("createThreadRowPermissionsAtom", () => {
     const previousB = initial.get(ENV_B);
     registry.set(sessionA, AsyncResult.success(sessionState([AuthOrchestrationOperateScope])));
     registry.set(guestShareA, true);
-    registry.set(
-      configs,
-      new Map([
-        [ENV_A, serverConfig({ guestSharingEnabled: true, linkedEnvironmentsEnabled: true })],
-      ]),
-    );
+    registry.set(configs, new Map([[ENV_A, serverConfig({ guestSharingEnabled: true })]]));
     registry.set(moveA, true);
 
     const granted = registry.get(permissionsAtom);
@@ -92,6 +82,7 @@ describe("createThreadRowPermissionsAtom", () => {
       triageOnly: false,
       canShareWithGuest: true,
       canMoveThreads: true,
+      canGroupThreads: false,
     });
     expect(granted.get(ENV_B)).toBe(previousB);
 
@@ -103,6 +94,7 @@ describe("createThreadRowPermissionsAtom", () => {
       triageOnly: false,
       canShareWithGuest: false,
       canMoveThreads: false,
+      canGroupThreads: false,
     });
     expect(deniedB.get(ENV_A)).toBe(granted.get(ENV_A));
   });

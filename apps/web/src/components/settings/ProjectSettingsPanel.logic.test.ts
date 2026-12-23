@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, ProjectId, SourceControlProviderKind, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
 
 import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
@@ -71,6 +72,26 @@ describe("scopeProjectSettingsGroup", () => {
       expect(group).toMatchObject(local);
     },
   );
+
+  it.each([1, 2])("names a scope of %i renamed checkouts after its own members", (count) => {
+    const local = makeProject(localEnvironmentId, { title: "My App", hasCustomTitle: true });
+    const remotes = Array.from({ length: count }, (_, index) =>
+      makeProject(remoteEnvironmentId, {
+        id: ProjectId.make(`remote-project-${index}`),
+        workspaceRoot: `/remote/repo-${index}`,
+        title: "Remote App",
+        hasCustomTitle: true,
+      }),
+    );
+    const group = projectGroup([local, ...remotes]);
+    const members = group.memberProjects.filter(
+      (member) => member.environmentId === remoteEnvironmentId,
+    );
+
+    expect(group.displayName).toBe("owner/repo");
+    expect(scopeProjectSettingsGroup(group, members).displayName).toBe("Remote App");
+    expect(scopeProjectSettingsGroup(group, group.memberProjects).displayName).toBe("owner/repo");
+  });
 });
 
 describe("project removal confirmation", () => {
@@ -98,21 +119,33 @@ describe("project removal confirmation", () => {
       hasOtherMembers: false,
       displayName: "Repo",
       threads: [
-        { environmentId: local.environmentId, projectId: local.id, lineage: listed },
+        { id: parentId, environmentId: local.environmentId, projectId: local.id, lineage: listed },
         {
+          id: ThreadId.make("subagent"),
           environmentId: local.environmentId,
           projectId: local.id,
           lineage: { ...child, relationshipToParent: "subagent" },
         },
         {
+          id: ThreadId.make("side-chat"),
           environmentId: local.environmentId,
           projectId: local.id,
           lineage: { ...child, relationshipToParent: "fork", sideChat: true },
         },
-        { environmentId: remote.environmentId, projectId: remote.id, lineage: listed },
+        {
+          id: ThreadId.make("remote"),
+          environmentId: remote.environmentId,
+          projectId: remote.id,
+          lineage: listed,
+        },
       ],
+      snapshotSequence: (environmentId) => (environmentId === local.environmentId ? 7 : undefined),
     });
     expect(plan.projectThreads).toHaveLength(3);
+    expect(plan.confirmedThreads(local)).toEqual({
+      expectedThreadIds: [parentId, ThreadId.make("subagent"), ThreadId.make("side-chat")],
+      snapshotSequence: 7,
+    });
     expect(plan.confirmationMessage).toBe(
       'Remove checkout "Repo" and delete its 1 thread?\nPath: /work/repo\nEnvironment: Local\nThose threads and any archived threads are deleted from T3 Code. Provider sessions are kept.\nOther entries in this grouped project are unaffected.\nThis action cannot be undone.',
     );

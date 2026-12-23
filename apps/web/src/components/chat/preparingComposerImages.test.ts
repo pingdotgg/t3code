@@ -1,5 +1,6 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ProviderDriverKind, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { expect, it } from "vite-plus/test";
 
 import { composerTargetKey, useComposerDraftStore } from "../../composerDraftStore";
@@ -52,6 +53,10 @@ it("holds a message send until its images join the draft, and cancels on edit, c
       ]),
     () => cancelHeldComposerSend(target),
     () => addPreparingComposerImages(target, [preparingImage("added-mid-wait")]),
+    () => {
+      addPreparingComposerImages("question-answer", [preparingImage("set-aside")]);
+      movePreparingComposerImagesToThread("question-answer", draftTarget);
+    },
     () => removePreparingComposerImages(target, new Set(["later"]), { cancelSubmission: true }),
   ]) {
     addPreparingComposerImages(target, [preparingImage("later")]);

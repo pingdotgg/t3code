@@ -1,15 +1,15 @@
+import { type AuthEnvironmentScope, AuthStandardClientScopes } from "@t3tools/contracts/auth";
+import type { AuthSessionId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
+import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
 import {
-  type AuthEnvironmentScope,
-  type AuthSessionId,
-  AuthStandardClientScopes,
-  EnvironmentHttpApi,
   type PeerLinkClientPairingCredential,
   type PeerLinkClientPairingInput,
   type PeerLinkClientPairingRequest,
   type PeerLinkClientPairingResult,
-  PeerLinkError,
   type PeerLinkLinkPairingInput,
-} from "@t3tools/contracts";
+  PeerLinkError,
+} from "@t3tools/contracts/peerLink";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -54,7 +54,9 @@ export class PeerClientPairingIssuer extends Context.Service<
       request: PeerLinkClientPairingRequest,
     ) => Effect.Effect<
       PeerLinkClientPairingCredential,
-      PeerClientPairingRefused | EnvironmentAuth.ServerAuthInternalError
+      | PeerClientPairingRefused
+      | EnvironmentAuth.ServerAuthInvalidCredentialError
+      | EnvironmentAuth.ServerAuthInternalError
     >;
   }
 >()("t3/peer/PeerClientPairing/PeerClientPairingIssuer") {}
@@ -88,19 +90,13 @@ const makeIssuer = Effect.gen(function* () {
   const auth = yield* EnvironmentAuth.EnvironmentAuth;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const maxRuntimeMode = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
-  const enabled = serverSettings.getSettings.pipe(
-    Effect.map((settings) => settings.linkedEnvironmentsEnabled),
-    Effect.orElseSucceed(() => false),
-  );
+  const disabled = managedCapabilityDenial(serverSettings.managedPolicy, "linkedEnvironments");
 
   const issue: PeerClientPairingIssuer["Service"]["issue"] = Effect.fn(
     "PeerClientPairingIssuer.issue",
   )(function* (caller, request) {
-    if (!(yield* enabled)) {
-      return yield* new PeerClientPairingRefused({
-        reason: "disabled",
-        message: PeerLinks.LINKED_ENVIRONMENTS_OFF,
-      });
+    if (disabled !== undefined) {
+      return yield* new PeerClientPairingRefused({ reason: "disabled", message: disabled });
     }
     // A full-access link's agents already run as this machine's user and could run
     // `t3 auth pairing create` themselves, so minting here adds no power. Any lower link would
@@ -124,11 +120,11 @@ const makeIssuer = Effect.gen(function* () {
       // A link pairing code, as this machine's own Sharing & access would mint: the full-access
       // caller could mint it by running the CLI here, so no access level is more than it holds.
       const issued = yield* auth
-        .issuePairingCredential({
-          access: request.link.access,
-          purpose: "peer-link",
-          label: `Link · via ${via}`,
-        })
+        .issuePairingCredential(
+          { access: request.link.access, purpose: "peer-link", label: `Link · via ${via}` },
+          undefined,
+          caller.sessionId,
+        )
         .pipe(Effect.catchTags({ ManagedPolicyRefusedError: refusedByPolicy }));
       return { credential: issued.credential, expiresAt: issued.expiresAt };
     }
@@ -143,6 +139,7 @@ const makeIssuer = Effect.gen(function* () {
     const clientLabel = Array.from(request.clientLabel).slice(0, CLIENT_LABEL_MAX_LENGTH).join("");
     const issued = yield* auth
       .createPairingLink({
+        callerSessionId: caller.sessionId,
         scopes,
         ttl: CLIENT_PAIRING_TTL,
         label: `${clientLabel} · via ${via}`,
@@ -178,11 +175,8 @@ const make = Effect.gen(function* () {
     sessionId: AuthSessionId,
     payload: (clientLabel: string) => PeerLinkClientPairingRequest,
   ) {
-    if (!(yield* links.enabled)) {
-      return yield* new PeerLinkError({
-        reason: "disabled",
-        message: PeerLinks.LINKED_ENVIRONMENTS_OFF,
-      });
+    if (links.disabled !== undefined) {
+      return yield* new PeerLinkError({ reason: "disabled", message: links.disabled });
     }
     const stored = yield* links.get(input.environmentId);
     if (Option.isNone(stored)) {

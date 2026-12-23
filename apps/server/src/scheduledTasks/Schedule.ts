@@ -1,4 +1,7 @@
-import { MIN_SCHEDULED_TASK_INTERVAL_MS, type ScheduledTaskSchedule } from "@t3tools/contracts";
+import {
+  MIN_SCHEDULED_TASK_INTERVAL_MS,
+  type ScheduledTaskSchedule,
+} from "@t3tools/contracts/scheduledTask";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
@@ -17,6 +20,7 @@ function effectiveIntervalMs(everyMs: number): number {
 export function nextScheduledRunAt(
   schedule: ScheduledTaskSchedule,
   from: DateTime.DateTime,
+  intervalDueAt?: DateTime.DateTime,
 ): DateTime.DateTime | null {
   if (schedule.type === "webhook") return null;
   if (schedule.type === "once") {
@@ -28,24 +32,63 @@ export function nextScheduledRunAt(
   }
   if (schedule.type === "interval") {
     // Intervals advance elapsed time, including across daylight-saving changes.
-    return DateTime.addDuration(from, effectiveIntervalMs(schedule.everyMs));
+    const interval = effectiveIntervalMs(schedule.everyMs);
+    if (intervalDueAt === undefined) return DateTime.addDuration(from, interval);
+    // Count from the slot that was due, so a late poll or a slow dispatch does not push
+    // every later occurrence back; slots that already passed are skipped.
+    const elapsed = DateTime.toEpochMillis(from) - DateTime.toEpochMillis(intervalDueAt);
+    if (elapsed < 0) return intervalDueAt;
+    return DateTime.addDuration(from, interval - (elapsed % interval));
   }
 
   const time = parseTimeOfDay(schedule.timeOfDay);
   if (time === null) return null;
   const weekdays =
     schedule.weekdays && schedule.weekdays.length > 0 ? new Set(schedule.weekdays) : null;
-  for (let offset = 0; offset <= 7; offset += 1) {
-    // Resolve the wall time afresh: keeping the offset of `from` would pick the
-    // repeated fall-back hour once `from` is in it, scheduling the slot twice.
-    const candidate = DateTime.mutate(DateTime.add(from, { days: offset }), (date) =>
-      date.setUTCHours(time.hour, time.minute, 0, 0),
-    );
+  const fromWeekday = DateTime.toParts(from).weekDay;
+  for (let offset = -1; offset <= 7; offset += 1) {
+    if (weekdays !== null && !weekdays.has((fromWeekday + offset + 7) % 7)) continue;
+    // Set day and time together so the zone resolves once, for the final wall time: an
+    // intermediate time in a DST gap could shift the weekday, and keeping the offset of
+    // `from` would pick the repeated fall-back hour twice.
+    const candidate = DateTime.mutate(from, (date) => {
+      date.setUTCDate(date.getUTCDate() + offset);
+      date.setUTCHours(time.hour, time.minute, 0, 0);
+    });
     if (DateTime.toEpochMillis(candidate) <= DateTime.toEpochMillis(from)) continue;
-    if (weekdays !== null && !weekdays.has(DateTime.toParts(candidate).weekDay)) continue;
     return candidate;
   }
   return null;
+}
+
+const HALF_DAY_MS = 12 * 60 * MINUTE_MS;
+// The widest gap between two zones, from UTC-12 to UTC+14.
+const MAX_ZONE_SHIFT_MS = 26 * 60 * MINUTE_MS;
+
+/**
+ * Where a fixed-time slot saved in another time zone belongs in the zone of `now`: the
+ * scheduled time nearest to it, so the runs before and after stay about half a day away or
+ * more. Null when the slot already fits this zone, or when it should stand because the
+ * nearest time has passed or is another occurrence.
+ */
+export function rezonedFixedTimeSlot(
+  schedule: ScheduledTaskSchedule,
+  slot: DateTime.DateTime,
+  now: DateTime.Zoned,
+): DateTime.DateTime | null {
+  if (schedule.type !== "fixed_time") return null;
+  const slotMs = DateTime.toEpochMillis(slot);
+  const nearest = nextScheduledRunAt(
+    schedule,
+    DateTime.setZone(DateTime.makeUnsafe(slotMs - HALF_DAY_MS), now.zone),
+  );
+  if (nearest === null) return null;
+  const nearestMs = DateTime.toEpochMillis(nearest);
+  return nearestMs !== slotMs &&
+    nearestMs > DateTime.toEpochMillis(now) &&
+    nearestMs - slotMs <= MAX_ZONE_SHIFT_MS
+    ? nearest
+    : null;
 }
 
 function weekdayKey(weekdays: ReadonlyArray<number> | undefined): string {

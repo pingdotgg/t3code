@@ -1,10 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   COMPOSER_CONTEXT_MAX_RECORDS,
   ComposerContextId,
-  EnvironmentId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import {
   collectComposerContextReferences,
@@ -221,6 +220,36 @@ describe("mobile context clipboard imports", () => {
       ),
     ).rejects.toThrow("Remove some context");
     expect(mocks.download).not.toHaveBeenCalled();
+  });
+
+  it("reuses a photo the destination draft already holds and copies a same-sized other photo", async () => {
+    const other = {
+      ...image,
+      contextId: ComposerContextId.make("other-image"),
+      attachmentId: "other",
+    };
+    const records = [image, other];
+    const result = await importComposerContextClipboard(
+      {
+        text: records.map(formatComposerContextReference).join(" "),
+        fragment: encodeComposerContextFragment({
+          version: 1,
+          source: { environmentId: EnvironmentId.make("destination") },
+          records,
+        })!,
+        html: "",
+      },
+      1,
+      new AbortController().signal,
+      0,
+      EnvironmentId.make("destination"),
+      new Map(),
+      new Set([image.attachmentId]),
+    );
+    expect(
+      result!.context.records.map((record) => "attachmentId" in record && record.attachmentId),
+    ).toEqual([image.attachmentId, result!.attachments[0]!.id]);
+    expect(result!.attachments).toHaveLength(1);
   });
 
   it("pastes a thread link as a chip only where the destination's agent reads its machine", async () => {

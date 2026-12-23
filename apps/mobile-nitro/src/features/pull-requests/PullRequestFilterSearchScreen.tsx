@@ -4,11 +4,14 @@ import {
   pullRequestLabelColors,
   toggledPullRequestLabels,
 } from "@t3tools/client-runtime/pull-request-list";
-import { EnvironmentId, ProjectId, type PullRequestFilterOptionsInput } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestFilterOptionsInput } from "@t3tools/contracts/pullRequest";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useState } from "react";
+import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -73,7 +76,13 @@ function ChoiceRow(props: {
         >
           {props.title}
         </Text>
-        {props.selected ? <Icon name="checkmark" size={17} color={theme.primary} /> : null}
+        {props.selected ? (
+          <Icon
+            name="checkmark"
+            size={17}
+            color={Platform.OS === "android" ? theme.variables["--color-focus"] : theme.icon}
+          />
+        ) : null}
       </View>
     </Pressable>
   );

@@ -2,7 +2,7 @@ import {
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2ThreadDetailSnapshot,
   OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -93,6 +93,7 @@ const tooLargeForOneString = (root: Json) => {
       }
     } else {
       budget -= 2;
+      // oxlint-disable-next-line typescript/no-for-in-array -- the Array.isArray branch above took the arrays, so this is a plain JSON object; for-in walks its keys without allocating a key list
       for (const key in value) {
         if ((budget -= key.length + 3) < 0) break;
         pending.push([(value as Readonly<Record<string, Json>>)[key]!, depth + 1]);

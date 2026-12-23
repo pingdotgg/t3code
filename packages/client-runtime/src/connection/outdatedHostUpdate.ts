@@ -1,13 +1,12 @@
 import { msg } from "gt-i18n";
 import { MarkedText, translatableMessage } from "../errors/translatable.ts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   ORCHESTRATION_PROTOCOL_VERSION,
-  type EnvironmentId,
   type ExecutionEnvironmentDescriptor,
-  type ServerSelfUpdateInput,
-  type ServerSelfUpdateResult,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environment";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { ServerSelfUpdateInput, ServerSelfUpdateResult } from "@t3tools/contracts/server";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -91,19 +90,18 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
     const { entry, prepared, descriptor } = yield* reachOutdatedHost(environmentId);
     // Discovery still holds the old relay descriptor and would re-block the
     // environment from it, so replace that before clearing the block.
-    const switchBackOn = Effect.gen(function* () {
+    const clearBlock = Effect.gen(function* () {
       if (hasRelayRoute(entry)) {
         const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
         yield* discovery.refresh;
       }
       yield* registry.setCompatibility(environmentId, null);
-      yield* registry.setEnabled(environmentId, true);
     });
 
     // A host updated by hand is already compatible, and a bare socket would be
     // rejected with 426, so there is nothing to update.
     if (isCompatibleDescriptor(descriptor)) {
-      yield* switchBackOn;
+      yield* clearBlock;
       return { targetVersion: descriptor.serverVersion };
     }
 
@@ -136,6 +134,7 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
               Layer.mergeAll(
                 Socket.layerWebSocket(prepared.socketUrl, {
                   openTimeout: SOCKET_OPEN_TIMEOUT,
+                  ...(prepared.socketHeaders ? { headers: prepared.socketHeaders } : {}),
                 }).pipe(
                   Layer.provide(Layer.succeed(Socket.WebSocketConstructor, webSocketConstructor)),
                 ),
@@ -146,51 +145,49 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
         );
         const client = yield* makeWsRpcProtocolClient.pipe(Effect.provide(protocolContext));
 
-        const updateResult: ServerSelfUpdateResult =
-          capabilities.serverSelfUpdateProgress === true
-            ? yield* Effect.gen(function* () {
-                const terminal = yield* Ref.make(Option.none<ServerSelfUpdateResult>());
-                let receivedProgress = false;
-                const streamExit = yield* client[WS_METHODS.serverUpdateServerWithProgress](
-                  input,
-                ).pipe(
-                  Stream.runForEach((event) =>
-                    event.type === "complete"
-                      ? Ref.set(terminal, Option.some(event.result))
-                      : Effect.sync(() => {
-                          receivedProgress = true;
-                        }).pipe(Effect.andThen(onStage(event.stage))),
-                  ),
-                  Effect.exit,
-                );
-                const selfUpdateMethod = capabilities.serverSelfUpdate;
-                // Desktop preparation needs its terminal commit token.
-                const accepted =
-                  receivedProgress &&
-                  (selfUpdateMethod === "boot-service" || selfUpdateMethod === "respawn")
-                    ? { targetVersion: input.targetVersion, method: selfUpdateMethod }
-                    : undefined;
-                return yield* resolveServerUpdateProgressResult(
-                  input.targetVersion,
-                  yield* Ref.get(terminal),
-                  streamExit,
-                  accepted,
-                );
-              })
-            : yield* client[WS_METHODS.serverUpdateServer](input).pipe(
-                // Older servers can drop the socket before acknowledging the restart.
-                Effect.catchCauseIf(
-                  (cause) =>
-                    (capabilities.serverSelfUpdate === "boot-service" ||
-                      capabilities.serverSelfUpdate === "respawn") &&
-                    isLegacyUpdateHandoffLoss(cause),
-                  () =>
-                    Effect.succeed({
-                      targetVersion: input.targetVersion,
-                      method: capabilities.serverSelfUpdate as "boot-service" | "respawn",
-                    } satisfies ServerSelfUpdateResult),
-                ),
-              );
+        let updateResult: ServerSelfUpdateResult;
+        if (capabilities.serverSelfUpdateProgress === true) {
+          const terminal = yield* Ref.make(Option.none<ServerSelfUpdateResult>());
+          let receivedProgress = false;
+          const streamExit = yield* client[WS_METHODS.serverUpdateServerWithProgress](input).pipe(
+            Stream.runForEach((event) =>
+              event.type === "complete"
+                ? Ref.set(terminal, Option.some(event.result))
+                : Effect.sync(() => {
+                    receivedProgress = true;
+                  }).pipe(Effect.andThen(onStage(event.stage))),
+            ),
+            Effect.exit,
+          );
+          const selfUpdateMethod = capabilities.serverSelfUpdate;
+          // Desktop preparation needs its terminal commit token.
+          const accepted =
+            receivedProgress &&
+            (selfUpdateMethod === "boot-service" || selfUpdateMethod === "respawn")
+              ? { targetVersion: input.targetVersion, method: selfUpdateMethod }
+              : undefined;
+          updateResult = yield* resolveServerUpdateProgressResult(
+            input.targetVersion,
+            yield* Ref.get(terminal),
+            streamExit,
+            accepted,
+          );
+        } else {
+          updateResult = yield* client[WS_METHODS.serverUpdateServer](input).pipe(
+            // Older servers can drop the socket before acknowledging the restart.
+            Effect.catchCauseIf(
+              (cause) =>
+                (capabilities.serverSelfUpdate === "boot-service" ||
+                  capabilities.serverSelfUpdate === "respawn") &&
+                isLegacyUpdateHandoffLoss(cause),
+              () =>
+                Effect.succeed({
+                  targetVersion: input.targetVersion,
+                  method: capabilities.serverSelfUpdate as "boot-service" | "respawn",
+                } satisfies ServerSelfUpdateResult),
+            ),
+          );
+        }
 
         if (
           updateResult.method === "desktop-app" &&
@@ -244,7 +241,7 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
       });
     }
 
-    yield* switchBackOn;
+    yield* clearBlock;
     return { ...result, targetVersion: resumed.value.serverVersion };
   },
 );

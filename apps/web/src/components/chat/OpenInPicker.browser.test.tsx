@@ -1,9 +1,13 @@
-import { AuthOrchestrationOperateScope, EnvironmentId, type EditorId } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EditorId } from "@t3tools/contracts/editor";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render as renderUi } from "../../../test/render";
+import { OwnerWindowContext } from "../../lib/ownerWindow";
 import type { RemoteOpenState } from "../../remoteOpen";
 
 const state = vi.hoisted(() => ({
@@ -38,10 +42,21 @@ vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
   ...(await importOriginal()),
   useAtomCommand: (() => state.run) as never,
 }));
-vi.mock(import("../../state/environments"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  useEnvironment: (() => ({ label: "Test host" })) as never,
-}));
+vi.mock(import("../../connection/catalog"), async (importOriginal) => {
+  const { Atom } = await import("effect/reactivity");
+  const actual = await importOriginal();
+  const catalogValueAtom = Atom.make({
+    isReady: true,
+    entries: new Map([[EnvironmentId.make("selected"), { target: { label: "Test host" } }]]),
+  });
+  return {
+    ...actual,
+    environmentCatalog: {
+      ...actual.environmentCatalog,
+      catalogValueAtom: catalogValueAtom as never,
+    },
+  };
+});
 vi.mock(import("../../editorPreferences"), async (importOriginal) => {
   const actual = await importOriginal();
   return {
@@ -105,7 +120,7 @@ async function setup() {
       const node = (
         <OpenInPicker
           environmentId={selected}
-          keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+          openFavoriteEditorShortcutLabel={null}
           availableEditors={availableEditors}
           openInCwd={openInCwd}
           fileManagerAction={fileManagerAction}
@@ -142,13 +157,13 @@ async function setup() {
     return event;
   }
 
-  function FavoriteEditorFallback() {
+  function FavoriteEditorFallback({ openInCwd = "/work/project" }: { openInCwd?: string }) {
     useOpenFavoriteEditorShortcut({
       enabled: true,
       environmentId: selected,
       keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
       availableEditors: editors,
-      openInCwd: "/work/project",
+      openInCwd,
     });
     return null;
   }
@@ -186,5 +201,145 @@ describe("host editor access", () => {
     expect(primaryButton().disabled).toBe(true);
     expect(byLabel("Choose editor").disabled).toBe(true);
     expect((await pressOpenFavorite()).defaultPrevented).toBe(false);
+  });
+});
+
+describe("previewed file targets", () => {
+  it("opens a file whose name ends in a number as an exact path", async () => {
+    await using fixture = await setup();
+    const {
+      screen,
+      renderPicker,
+      primaryButton,
+      click,
+      pressOpenFavorite,
+      FavoriteEditorFallback,
+    } = fixture;
+    state.allowed.add(selected);
+    const exact = {
+      environmentId: selected,
+      input: { cwd: "/work/report.txt:12", editor: "vscode", position: {} },
+    };
+
+    await renderPicker(editors, false, { openInCwd: "/work/report.txt:12" });
+    await click(primaryButton());
+    expect(state.run).toHaveBeenLastCalledWith(exact);
+
+    state.run.mockClear();
+    await act(async () =>
+      screen.rerender(<FavoriteEditorFallback openInCwd="/work/report.txt:12" />),
+    );
+    await pressOpenFavorite();
+    expect(state.run).toHaveBeenLastCalledWith(exact);
+  });
+});
+
+describe("no detected editor", () => {
+  it("keeps an icon on the compact open button", async () => {
+    await using fixture = await setup();
+    const { renderPicker, primaryButton } = fixture;
+    state.allowed.add(selected);
+    state.clientEditors = [];
+
+    await renderPicker([]);
+    expect(primaryButton().querySelector("svg")).not.toBeNull();
+  });
+});
+
+describe("thread pop-out windows", () => {
+  it("opens the pop-out previewed file in capture phase without touching the main window", async () => {
+    const popoutWindow = window.open("about:blank", "", "popup");
+    expect(popoutWindow).not.toBeNull();
+    using _closePopout = { [Symbol.dispose]: () => popoutWindow!.close() };
+    await using fixture = await setup();
+    const { screen, pressOpenFavorite, FavoriteEditorFallback } = fixture;
+    state.allowed.add(selected);
+    const popoutDocument = popoutWindow!.document;
+    // Matches threadPopoutStore's makeNodesWithThisDocument shim for portaled pop-out content.
+    Object.defineProperties(popoutDocument, {
+      createElement: { value: document.createElement.bind(document) },
+      createElementNS: { value: document.createElementNS.bind(document) },
+      createTextNode: { value: document.createTextNode.bind(document) },
+      createComment: { value: document.createComment.bind(document) },
+      createDocumentFragment: { value: document.createDocumentFragment.bind(document) },
+    });
+    const popoutHost = document.createElement("div");
+    popoutDocument.body.appendChild(popoutHost);
+    const terminalLike = document.createElement("div");
+    terminalLike.tabIndex = 0;
+    terminalLike.addEventListener("keydown", (event) => event.stopPropagation());
+    popoutDocument.body.appendChild(terminalLike);
+
+    using _popoutCommand = {
+      [Symbol.dispose]: registerOpenFavoriteEditorCommand(popoutWindow!),
+    };
+    await act(async () => {
+      for (const listener of state.listeners) listener();
+      await screen.rerender(
+        <>
+          <OpenInPicker
+            environmentId={selected}
+            openFavoriteEditorShortcutLabel={null}
+            availableEditors={editors}
+            openInCwd="/work/main-project"
+            displayMode="toolbar"
+            compact
+          />
+          {createPortal(
+            <OwnerWindowContext value={popoutWindow!}>
+              <OpenInPicker
+                environmentId={selected}
+                openFavoriteEditorShortcutLabel={null}
+                availableEditors={editors}
+                openInCwd="/work/popout-file.ts"
+                openInCwdIsFile
+                displayMode="toolbar"
+                compact
+              />
+              <FavoriteEditorFallback openInCwd="/work/popout-workspace" />
+            </OwnerWindowContext>,
+            popoutHost,
+          )}
+        </>,
+      );
+    });
+
+    const PopoutKeyboardEvent = (popoutWindow as typeof window).KeyboardEvent;
+    const pressInPopout = async (target: EventTarget) => {
+      const event = new PopoutKeyboardEvent("keydown", {
+        key: "o",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      await act(async () => target.dispatchEvent(event));
+      return event;
+    };
+
+    const bodyEvent = await pressInPopout(popoutDocument.body);
+    expect(bodyEvent.defaultPrevented).toBe(true);
+    expect(state.run).toHaveBeenCalledTimes(1);
+    expect(state.run).toHaveBeenLastCalledWith({
+      environmentId: selected,
+      input: { cwd: "/work/popout-file.ts", editor: "vscode", position: {} },
+    });
+
+    state.run.mockClear();
+    const terminalEvent = await pressInPopout(terminalLike);
+    expect(terminalEvent.defaultPrevented).toBe(true);
+    expect(state.run).toHaveBeenCalledTimes(1);
+    expect(state.run).toHaveBeenLastCalledWith({
+      environmentId: selected,
+      input: { cwd: "/work/popout-file.ts", editor: "vscode", position: {} },
+    });
+
+    state.run.mockClear();
+    const mainEvent = await pressOpenFavorite();
+    expect(mainEvent.defaultPrevented).toBe(true);
+    expect(state.run).toHaveBeenCalledTimes(1);
+    expect(state.run).toHaveBeenLastCalledWith({
+      environmentId: selected,
+      input: { cwd: "/work/main-project", editor: "vscode", position: {} },
+    });
   });
 });

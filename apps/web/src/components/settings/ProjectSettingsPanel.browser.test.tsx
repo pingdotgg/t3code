@@ -6,14 +6,12 @@ import type {
 import {
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
   type AuthEnvironmentScope,
   type AuthSessionState,
-} from "@t3tools/contracts";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+} from "@t3tools/contracts/auth";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS, DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import {
   createMemoryHistory,
@@ -23,7 +21,8 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -52,6 +51,7 @@ const state = vi.hoisted(() => ({
   releaseUploads: vi.fn(),
   clearDraft: vi.fn(),
   toast: vi.fn(),
+  refreshFavicon: vi.fn(),
 }));
 
 // Session grants come from the server; each test drives them through these atoms.
@@ -67,6 +67,10 @@ vi.mock(import("@t3tools/client-runtime/state/session"), async (original) => {
     })) as typeof actual.createEnvironmentSessionAtoms,
   };
 });
+vi.mock(import("../../state/assets"), async (original) => ({
+  ...(await original()),
+  refreshProjectFaviconUrl: state.refreshFavicon,
+}));
 vi.mock(import("~/state/environments"), async (original) => ({
   ...(await original()),
   useEnvironments: (() => ({ environments })) as never,
@@ -77,10 +81,19 @@ vi.mock(import("~/state/environments"), async (original) => ({
 vi.mock(import("~/state/entities"), async (original) => ({
   ...(await original()),
   useProjects: (() => state.projects) as never,
-  useThreadShells: () => [],
+  readThreadShells: () => [],
   useServerConfigs: (() =>
     new Map(
       environments.map((environment) => [environment.environmentId, environment.serverConfig]),
+    )) as never,
+  useProjectOrganizationEnvironmentIds: (() =>
+    new Set(
+      environments
+        .filter(
+          (environment) =>
+            environment.serverConfig?.environment.capabilities.projectOrganization === true,
+        )
+        .map((environment) => environment.environmentId),
     )) as never,
   waitForProjectRemoval: async () => true,
 }));
@@ -434,18 +447,29 @@ describe("project settings permissions", () => {
       loadBalancedEnvironmentId: null,
     });
     drafts.setPrompt(draftId, "keep this prompt");
+    const groupDraftId = DraftId.make("draft-in-group");
+    drafts.setLogicalProjectDraftThreadId(
+      "github.com/example/shared-repo",
+      scopeProjectRef(remoteId, remoteProject!.id),
+      groupDraftId,
+      { group: { id: "release", name: "Release work" } },
+    );
+    drafts.setPrompt(groupDraftId, "keep this group prompt");
     await using screen = await mountPanel();
 
     await userEvent.click(removeCheckout(screen, "/work/remote"));
     await vi.waitFor(() => expect(state.releaseUploads).toHaveBeenCalledOnce());
 
-    expect(useComposerDraftStore.getState().getDraftSession(draftId)).toMatchObject({
-      environmentId: primaryId,
-      projectId: primaryProject!.id,
-    });
-    expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.prompt).toBe(
-      "keep this prompt",
-    );
+    for (const [id, prompt] of [
+      [draftId, "keep this prompt"],
+      [groupDraftId, "keep this group prompt"],
+    ] as const) {
+      expect(useComposerDraftStore.getState().getDraftSession(id)).toMatchObject({
+        environmentId: primaryId,
+        projectId: primaryProject!.id,
+      });
+      expect(useComposerDraftStore.getState().getComposerDraft(id)?.prompt).toBe(prompt);
+    }
   });
 
   it("rechecks every removal target after confirmation before deleting or clearing drafts", async () => {

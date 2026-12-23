@@ -1,8 +1,8 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Seed a local recording for the dev Replay agent.
+// oxlint-disable effecttsgo/node-builtin-import -- Seed a local recording for the dev Replay agent.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 

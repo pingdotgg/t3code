@@ -5,11 +5,13 @@ import * as Option from "effect/Option";
 import {
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environment";
 import * as Result from "effect/Result";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
-import { FetchHttpClient, HttpClientError, type HttpMethod } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import type * as HttpMethod from "effect/http/HttpMethod";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import type { PreparedConnection, PreparedHttpAuthorization } from "../connection/model.ts";
@@ -262,6 +264,9 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
             .authorizeDpopHttp({
               expectedEnvironmentId: input.prepared.environmentId,
               ...(rejectedAccessToken === undefined ? {} : { rejectedAccessToken }),
+              ...(input.prepared.target._tag === "RelayConnectionTarget"
+                ? {}
+                : { directHttpBaseUrl: httpBaseUrl }),
             })
             .pipe(Effect.mapError(authFetchError));
           // A learned direct route keeps its own origin; only the token renews.
@@ -297,7 +302,10 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
           authorization?._tag === "Dpop" &&
           rejectedAccessToken === undefined &&
           result.failure._tag === "EnvironmentAuthInvalidError" &&
-          result.failure.reason === "invalid_credential"
+          result.failure.reason === "invalid_credential" &&
+          (authorization.directConnection === undefined ||
+            (result.failure.credentialFailureReason !== "session_revoked" &&
+              result.failure.dpopFailureReason === undefined))
         ) {
           rejectedAccessToken = authorization.accessToken;
           continue;

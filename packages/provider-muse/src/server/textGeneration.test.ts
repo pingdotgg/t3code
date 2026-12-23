@@ -1,12 +1,14 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import type { NotificationHandler } from "@muse-code/sdk";
-import { ProviderInstanceId, type ServerProviderModel } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 import { MuseSettings } from "../settings.ts";
 import { createModelSelection } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
 import type { MuseSdkHost } from "./sdk.ts";
@@ -151,6 +153,23 @@ it.layer(NodeServices.layer)("Muse text generation", (it) => {
       yield* Effect.promise(() => test.started);
       test.closeConnection();
       expect(yield* Fiber.join(pending)).toMatchObject({ _tag: "TextGenerationError" });
+      expect(test.host.close).toHaveBeenCalledOnce();
+    }),
+  );
+
+  it.effect("gives up on an unanswered branch name after its response timeout", () =>
+    Effect.gen(function* () {
+      const test = fixture();
+      const service = yield* test.make;
+      const pending = yield* service
+        .generateBranchName({ ...titleInput, responseTimeout: "20 seconds" })
+        .pipe(Effect.flip, Effect.forkChild);
+      yield* Effect.promise(() => test.started);
+      yield* TestClock.adjust("20 seconds");
+      expect(yield* Fiber.join(pending)).toMatchObject({
+        _tag: "TextGenerationError",
+        detail: "Timed out after 20 seconds.",
+      });
       expect(test.host.close).toHaveBeenCalledOnce();
     }),
   );

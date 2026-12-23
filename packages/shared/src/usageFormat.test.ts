@@ -1,8 +1,13 @@
-// @effect-diagnostics globalDate:off -- A fixed instant keeps calendar-window assertions deterministic.
-import { describe, expect, it } from "vite-plus/test";
-import type { UsageSource } from "@t3tools/contracts";
+// oxlint-disable effecttsgo/global-date -- A fixed instant keeps calendar-window assertions deterministic.
+import { describe, expect, it, vi } from "vite-plus/test";
+import type { UsageSource } from "@t3tools/contracts/usage";
 
-import { formatTokens, makeWindow, usageSourceMessages } from "./usageFormat.ts";
+import {
+  formatRelativeHourShort,
+  formatTokens,
+  makeWindow,
+  usageSourceMessages,
+} from "./usageFormat.ts";
 
 function malformedSource(count: number, overrides: Partial<UsageSource> = {}): UsageSource {
   return {
@@ -50,9 +55,41 @@ describe("token formatting", () => {
       "1M",
     ]);
   });
+
+  it("rounds halfway values up in every unit", () => {
+    expect(
+      [2_665, 2_675, 10_350, 100_500, 10_350_000, 999_500, -10_350].map((n) => formatTokens(n)),
+    ).toEqual(["2.67K", "2.68K", "10.4K", "101K", "10.4M", "1M", "-10.4K"]);
+  });
 });
 
 describe("hourly usage formatting", () => {
+  it("uses ISO day keys when Intl formats Canadian dates month first", () => {
+    const DateTimeFormat = Intl.DateTimeFormat;
+    using _legacyFormat = vi
+      .spyOn(Intl, "DateTimeFormat")
+      .mockImplementation(function (locale, options) {
+        return new DateTimeFormat(locale === "en-CA" ? "en-US" : locale, options);
+      });
+
+    const now = new Date(2026, 7, 11, 12, 37);
+    expect(makeWindow(2, now)).toMatchObject({
+      sinceDay: "2026-08-10",
+      untilDay: "2026-08-11",
+    });
+    expect(makeWindow(1, now, "hour")).toMatchObject({
+      sinceDay: "2026-08-10",
+      untilDay: "2026-08-11",
+    });
+    expect(
+      formatRelativeHourShort(
+        "2026-08-11T00:00:00Z",
+        "2026-08-11T08:00:00Z",
+        "America/Los_Angeles",
+      ),
+    ).toBe("5 PM yesterday");
+  });
+
   it("builds an exact minute-aligned 24-hour request", () => {
     const window = makeWindow(1, new Date("2026-08-11T12:37:42.123Z"), "hour");
 

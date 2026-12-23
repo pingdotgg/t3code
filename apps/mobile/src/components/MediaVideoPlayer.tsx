@@ -31,6 +31,7 @@ function LoadedMediaVideo(props: {
   const [loadState, setLoadState] = useState<"pending" | "complete" | "error">("pending");
   const player = useVideoPlayer(null, (player) => {
     player.staysActiveInBackground = false;
+    player.preservesPitch = true;
     player.bufferOptions = { preferredForwardBufferDuration: 5 };
   });
   const playback = createAudioPlaybackSession(player, true);

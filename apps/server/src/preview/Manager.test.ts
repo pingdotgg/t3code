@@ -1,7 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import { type PreviewEvent, ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { PreviewEvent } from "@t3tools/contracts/preview";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
@@ -187,6 +188,33 @@ it.layer(layer)("PreviewManager", (it) => {
           snapshot: { navStatus: input.navStatus },
         });
       }),
+  );
+
+  it.effect("failed events carry the current Back/Forward availability", () =>
+    Effect.gen(function* () {
+      const threadId = freshThreadId();
+      const manager = yield* PreviewManager.PreviewManager;
+      const opened = yield* manager.open({ threadId, url: "http://localhost:5173" });
+      const collector = yield* collectEvents;
+
+      yield* manager.reportStatus({
+        threadId,
+        tabId: opened.tabId,
+        navStatus: {
+          _tag: "LoadFailed",
+          url: "http://localhost:5173/",
+          title: "",
+          code: -2,
+          description: "Page crashed",
+        },
+        canGoBack: false,
+        canGoForward: true,
+      });
+
+      const events = yield* collector.drain;
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({ type: "failed", canGoBack: false, canGoForward: true });
+    }),
   );
 
   it.effect("close with explicit tabId removes only that tab", () =>
