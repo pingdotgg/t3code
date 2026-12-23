@@ -277,7 +277,13 @@ export function evaluatePullRequestWatch(
   }
 
   // Told under a name that replaces the check's own, so a held status passing later is still news.
-  const heldName = (check: PullRequestCheck) => `${check.name} (held)`;
+  // The tab keeps it apart from real check names.
+  const heldMark = "\t(held)";
+  const heldName = (check: PullRequestCheck) => check.name + heldMark;
+  // "Checks passed" alone reads as nothing left to do, so it names every held status again.
+  if (changes.some((change) => change.kind === "checks-passed")) {
+    passedChecks = passedChecks.filter((name) => !name.endsWith(heldMark));
+  }
   const newlyHeld = held.filter((check) => !passedChecks.includes(heldName(check)));
   const nowIso = DateTime.formatIso(DateTime.makeUnsafe(now));
   // Only a head never read with checks, or with nothing but an untold held status, waits for more;
@@ -293,8 +299,10 @@ export function evaluatePullRequestWatch(
   const timedOut = !unread && awaitedMs >= PULL_REQUEST_WATCH_NO_CHECKS_MS;
   if (newlyHeld.length > 0 && (checks.length > 0 ? passedNow && !unread : timedOut)) {
     changes.push({ kind: "checks-awaiting-approval", checks: newlyHeld });
+    // A finished check with the same name keeps it. Otherwise every read would tell its pass again.
+    const replaced = newlyHeld.filter((check) => !checks.some(({ name }) => name === check.name));
     passedChecks = [
-      ...passedChecks.filter((name) => !newlyHeld.some((check) => check.name === name)),
+      ...passedChecks.filter((name) => !replaced.some((check) => check.name === name)),
       ...newlyHeld.map(heldName),
     ];
   }

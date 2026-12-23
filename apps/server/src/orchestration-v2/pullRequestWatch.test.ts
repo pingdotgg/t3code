@@ -739,9 +739,17 @@ describe("evaluatePullRequestWatch", () => {
       required: false,
       description: "Comment /vault-audit to start",
     };
-    const both = detail({ checks: [...done.checks, audit] });
-    assert.deepEqual(evaluatePullRequestWatch(held.next, both, noRemarks).changes, [
-      { kind: "checks-awaiting-approval", checks: [audit] },
+    const both = evaluatePullRequestWatch(
+      held.next,
+      detail({ checks: [...done.checks, audit] }),
+      noRemarks,
+    );
+    assert.deepEqual(both.changes, [{ kind: "checks-awaiting-approval", checks: [audit] }]);
+    // "Checks passed" alone reads as nothing left to do, so that names the first one again.
+    const audited = detail({ checks: [...done.checks, { ...audit, status: "success" }] });
+    assert.deepEqual(evaluatePullRequestWatch(both.next, audited, noRemarks).changes, [
+      { kind: "checks-passed", count: 3, required: false },
+      { kind: "checks-awaiting-approval", checks: [gate] },
     ]);
 
     const applying = evaluatePullRequestWatch(
@@ -795,6 +803,23 @@ describe("evaluatePullRequestWatch", () => {
       ["checks-passed"],
       ["checks-passed", "checks-awaiting-approval"],
       ["checks-passed"],
+    ]);
+    // Told names add up without required checks, but every later round is still news.
+    const free = ({ checks }: Detail) =>
+      detail({ checks: checks.map((check) => ({ ...check, required: false })) });
+    assert.deepEqual(kinds(watch(), free(done), free(applied), free(done), free(applied)), [
+      ["checks-passed", "checks-awaiting-approval"],
+      ["checks-passed"],
+      ["checks-awaiting-approval"],
+      ["checks-passed"],
+    ]);
+    // Finished checks can have the held one's name, or one like it. Neither wakes on every read.
+    const alike = [gate.name, `${gate.name} (held)`].map((name) => check(name, "success"));
+    const beside = detail({ checks: [...alike, gate] });
+    assert.deepEqual(kinds(watch(), detail({ checks: alike }), beside, beside), [
+      ["checks-passed"],
+      ["checks-awaiting-approval"],
+      [],
     ]);
 
     // CI can finish before the watch starts. The hold is told even when the start could not be read.
