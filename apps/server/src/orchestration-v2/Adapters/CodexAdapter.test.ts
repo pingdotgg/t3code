@@ -2847,6 +2847,41 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #15140 Codex skips an untrusted project's config without telling the user
+  it.effect("tells the user why Codex skipped the project's config", () =>
+    Effect.gen(function* () {
+      const disabledReason =
+        "To load project-local config, hooks, and exec policies, add /workspace as a trusted project in /tmp/codex-home/config.toml.";
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "codex-untrusted-project-config",
+        client: {
+          onRequest: (method, params, _controller, fallback) =>
+            method === "config/read"
+              ? Effect.succeed({
+                  config: {},
+                  origins: {},
+                  layers: (params as { readonly includeLayers?: boolean }).includeLayers
+                    ? [
+                        {
+                          name: { type: "project", dotCodexFolder: "/workspace/.codex" },
+                          version: "sha256:project",
+                          config: { mcp_servers: { probe: { command: "probe" } } },
+                          disabledReason,
+                        },
+                      ]
+                    : null,
+                })
+              : fallback(),
+        },
+      });
+      yield* thread.turn("work");
+      const messages = harness
+        .turnItems()
+        .flatMap((item) => (item.type === "system_notice" ? [item.message] : []));
+      assert.isTrue(messages.some((message) => message.includes(disabledReason)));
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #55308 a hook warning's terminal colour codes reached the work row label verbatim
   it.effect("strips terminal escapes from a completed hook's warning", () =>
     Effect.gen(function* () {
