@@ -6,6 +6,7 @@ import {
   MessageId,
   NodeId,
   ProjectId,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
@@ -322,6 +323,81 @@ describe("ThreadPullRequestServiceV2 reads", () => {
 
         expect(lookups.slice(lookupsBeforeIdle)).toEqual([]);
       }).pipe(Effect.provide(dependencies));
+    }),
+  );
+
+  it.effect("looks up a finished turn's branch once when its checkpoint lands later", () =>
+    Effect.gen(function* () {
+      const thread = makeThread("finished-turn-thread", { branch: "feature/finished" });
+      const project = defaultProject({ id: thread.projectId });
+      const runCompleted = (checkpointId: CheckpointId | null): OrchestrationV2DomainEvent => ({
+        type: "run.updated",
+        id: EventId.make(`event:${thread.id}:run:${checkpointId}`),
+        threadId: thread.id,
+        occurredAt: NOW,
+        payload: {
+          id: RunId.make("run-1"),
+          threadId: thread.id,
+          ordinal: 1,
+          providerInstanceId: thread.providerInstanceId,
+          modelSelection: thread.modelSelection,
+          providerThreadId: null,
+          userMessageId: MessageId.make("message-1"),
+          rootNodeId: null,
+          activeAttemptId: null,
+          status: "completed",
+          requestedAt: NOW,
+          startedAt: NOW,
+          completedAt: NOW,
+          checkpointId,
+          contextHandoffId: null,
+        },
+      });
+      const completionHandled = yield* Deferred.make<void>();
+      const captureCheckpoint = yield* Deferred.make<void>();
+      const captureHandled = yield* Deferred.make<void>();
+      const refreshedBranches: Array<string> = [];
+      const dependencies = makeHarnessLayer({
+        projects: [project],
+        threads: [thread],
+        // The run completes in its own commit; checkpoint capture commits afterwards.
+        domainEvents: Stream.make(runCompleted(null)).pipe(
+          Stream.concat(
+            Stream.fromEffectDrain(
+              Deferred.succeed(completionHandled, undefined).pipe(
+                Effect.andThen(Deferred.await(captureCheckpoint)),
+              ),
+            ),
+          ),
+          Stream.concat(
+            Stream.make(
+              checkpointCapturedEvent(thread.id),
+              runCompleted(CheckpointId.make(`checkpoint:${thread.id}:1`)),
+            ),
+          ),
+          Stream.concat(Stream.fromEffectDrain(Deferred.succeed(captureHandled, undefined))),
+          Stream.concat(Stream.never),
+        ),
+        gitManager: {
+          branchPullRequest: (input, options) =>
+            Effect.sync(() => {
+              if (options?.refresh) refreshedBranches.push(input.branch);
+              return null;
+            }),
+        },
+        resolveRepositoryIdentity: () => Effect.succeed(acmeIdentity),
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadPullRequestService.make;
+        yield* service.start();
+        yield* Deferred.await(completionHandled);
+        yield* service.drain;
+        yield* Deferred.succeed(captureCheckpoint, undefined);
+        yield* Deferred.await(captureHandled);
+        yield* service.drain;
+      }).pipe(Effect.provide(dependencies));
+
+      expect(refreshedBranches).toEqual(["feature/finished"]);
     }),
   );
 
