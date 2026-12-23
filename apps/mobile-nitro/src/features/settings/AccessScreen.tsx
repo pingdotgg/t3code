@@ -46,7 +46,7 @@ export function AccessScreen() {
   const reachable = environments.filter(({ online }) => online);
   // Once shown, the lists stay, so an environment that drops out doesn't swap the page.
   const [listed, setListed] = useState(side !== undefined);
-  if (!listed && reachable.length > 1) setListed(true);
+  if (!listed && environments.length > 1 && reachable.length !== 1) setListed(true);
   const only = listed ? undefined : environments.length === 1 ? environments[0] : reachable[0];
   return (
     <AccessPage title={m(msg("Sharing & access"))}>

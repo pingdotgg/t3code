@@ -618,23 +618,25 @@ export function buildAccessEnvironmentRows(
         );
       }
       const clients = environmentClients(environment, deviceKey);
-      // A server that names no keys lists an approved device apart from its own session.
-      const count = lists.clientSessions.some(
+      // A server that names no keys lists an approved device apart from its own session, so once it
+      // has approved another device, how many clients there are can't be told.
+      const namesKeys = lists.clientSessions.every(
         ({ method, proofKeyThumbprint }) =>
-          method === "dpop-access-token" && proofKeyThumbprint === undefined,
-      )
-        ? lists.clientSessions.length
-        : clients.length;
+          method !== "dpop-access-token" || proofKeyThumbprint !== undefined,
+      );
+      const count = namesKeys ? clients.length : lists.clientSessions.length;
       const value =
-        count === 1 && clients.some(({ self }) => self)
-          ? msg("Only you")
-          : msg`${plural(
-              { count },
-              {
-                one: part`${{ count }} client`,
-                other: part`${{ count }} clients`,
-              },
-            )}`;
+        !namesKeys && clients.some(({ self, place }) => !self && place.approved !== null)
+          ? null
+          : count === 1 && clients.some(({ self }) => self)
+            ? msg("Only you")
+            : msg`${plural(
+                { count },
+                {
+                  one: part`${{ count }} client`,
+                  other: part`${{ count }} clients`,
+                },
+              )}`;
       // Without required approval the device is not held back, so it needs nothing from you.
       const requests =
         environment.approvalRequired === true ? openRequests(environment, nowMs) : [];
