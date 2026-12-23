@@ -1542,6 +1542,14 @@ it.effect.each<{
     },
     rejected: "not both",
   },
+  {
+    name: "its id and options",
+    asked: {
+      placementProfile: "review",
+      target: { environmentId: box.environmentId, options: { effort: "high" } },
+    },
+    rejected: "`target.options`, not both",
+  },
   { name: "an id only here", asked: { placementProfile: "laptop-only" }, rejected: "Pass one of" },
 ])(
   "a task in a profile named by $name is placed by the box's scheduler",
