@@ -337,6 +337,9 @@ function withoutLeftOutShells(
   leftOut: LeftOutShells | undefined,
 ): OrchestrationV2ShellSnapshot {
   if (leftOut === undefined) return snapshot;
+  const { olderSettled: _cut, ...rest } = snapshot;
+  const cut = leftOut.olderSettled === undefined ? {} : { olderSettled: leftOut.olderSettled };
+  if (leftOut.threads.size === 0) return { ...rest, ...cut };
   const byId = new Map(snapshot.threads.map((thread) => [thread.id, thread]));
   // A row that changed since is a new object, which that client would have received.
   const kept = new Set(
@@ -352,10 +355,9 @@ function withoutLeftOutShells(
       if (ancestor !== null && byId.has(ancestor)) kept.add(ancestor);
     }
   }
-  const { olderSettled: _cut, ...rest } = snapshot;
   return {
     ...rest,
-    ...(leftOut.olderSettled === undefined ? {} : { olderSettled: leftOut.olderSettled }),
+    ...cut,
     threads: snapshot.threads.filter((thread) => kept.has(thread.id)),
   };
 }
@@ -432,8 +434,10 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   let defectRetries = 0;
   // The projects and threads the socket sent while a renewal loads; those rows are the newer ones.
   let changedDuringRenewal: Set<string> | undefined;
-  // After a renewal the socket subscribes again without showing a sync.
-  let resubscribeQuietly = false;
+  // For a renewal the socket subscribes again without showing a sync: from the repaired rows, or
+  // for a whole snapshot when HTTP cannot supply one.
+  let quietResubscribe: "resume" | "snapshot" | undefined;
+  let failedRenewalLoads = 0;
   let quietAttemptId: number | undefined;
   const latestLive = yield* Ref.make<Option.Option<LiveShell>>(Option.none());
   const persistence = yield* Queue.sliding<OrchestrationV2ShellSnapshot>(1);
@@ -1060,7 +1064,17 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         ...requestedOmissions(identity),
         timeoutMs: RENEWAL_TIMEOUT_MS,
       });
-      if (Option.isNone(answer) || "resumable" in answer.value) return;
+      if (Option.isNone(answer)) {
+        // One failure may be a bad moment. A proxy that blocks /api but passes /ws fails each time,
+        // and the socket's snapshot replaces the list, which drops what on-demand reads added.
+        failedRenewalLoads += 1;
+        if (failedRenewalLoads < 2) return;
+        quietResubscribe = "snapshot";
+        yield* Queue.offer(reloadRequests, undefined);
+        return;
+      }
+      failedRenewalLoads = 0;
+      if ("resumable" in answer.value) return;
       const { projectIdentities: _identities, ...loaded } = answer.value;
       yield* snapshotWriteLock
         .withPermit(
@@ -1113,7 +1127,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
                 ).pipe(
                   Effect.andThen(
                     Effect.sync(() => {
-                      resubscribeQuietly = true;
+                      quietResubscribe = "resume";
                     }),
                   ),
                   Effect.andThen(Queue.offer(reloadRequests, undefined)),
@@ -1431,6 +1445,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
               ? earlyExit.value
               : ({ kind: "failed" } satisfies HttpShellOutcome)
             : null;
+        let renewsOverSocket = false;
         const attemptId = yield* snapshotWriteLock.withPermit(
           Effect.gen(function* () {
             if (!(yield* isCurrentSession(session))) return null;
@@ -1449,8 +1464,9 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             }
             yield* Ref.set(awaitingCompletion, true);
             const isLive = (yield* SubscriptionRef.get(state)).status === "live";
-            quietAttemptId = resubscribeQuietly && isLive ? nextAttemptId : undefined;
-            resubscribeQuietly = false;
+            quietAttemptId = quietResubscribe !== undefined && isLive ? nextAttemptId : undefined;
+            renewsOverSocket = quietResubscribe === "snapshot" && isLive;
+            quietResubscribe = undefined;
             if (quietAttemptId === undefined) yield* setSynchronizing;
             yield* armSyncWatchdog(session, nextAttemptId);
             return nextAttemptId;
@@ -1471,10 +1487,12 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         // the server expects a resumed client to hold; those reload the HTTP snapshot. A
         // `resumable` answer is checked again too: the live config can differ from the descriptor.
         const resumingHeldRows =
+          !renewsOverSocket &&
           loaded?.kind !== "snapshot" &&
           Option.isSome((yield* SubscriptionRef.get(state)).snapshot) &&
           canResumeFrom(yield* Ref.get(origin), identity, yield* Clock.currentTimeMillis);
-        if (!resumingHeldRows && loaded === null && !canPipelineDirectSocket(currentPrepared)) {
+        const loadsOverSocket = renewsOverSocket || canPipelineDirectSocket(currentPrepared);
+        if (!resumingHeldRows && loaded === null && !loadsOverSocket) {
           const prepared = yield* SubscriptionRef.get(supervisor.prepared).pipe(
             Effect.flatMap(
               Option.match({
@@ -1502,8 +1520,11 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
                   ? {}
                   : { eventLogId: current.snapshot.value.eventLogId }),
                 // Only rows the client already held may be refused; a cursor from the snapshot just
-                // loaded falls back to the socket snapshot, so a refusal cannot loop.
-                ...(resumingHeldRows ? { httpSnapshotFallback: true as const } : {}),
+                // loaded falls back to the socket snapshot, so a refusal cannot loop. A client that
+                // would load over this socket anyway gets the snapshot without asking again.
+                ...(resumingHeldRows && !loadsOverSocket
+                  ? { httpSnapshotFallback: true as const }
+                  : {}),
                 // No stream item has touched the snapshot just loaded, so its identities still hold.
                 ...(loaded?.kind === "snapshot" && loaded.projectIdentities !== undefined
                   ? { knownProjectIdentities: loaded.projectIdentities }

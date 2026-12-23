@@ -453,7 +453,9 @@ describe("Spec: Environment Shell Synchronization", () => {
           },
         }),
         Shell.acceptSub(box, {
-          match: { afterSequence: CACHED_SEQUENCE, httpSnapshotFallback: true },
+          match: { afterSequence: CACHED_SEQUENCE },
+          // This socket would load the list anyway, so a refusal must not cost another round trip.
+          without: ["httpSnapshotFallback"],
         }),
         Shell.push(box, Shell.synced()),
         Shell.expectLive(box, { sequence: CACHED_SEQUENCE }),
@@ -474,7 +476,7 @@ describe("Spec: Environment Shell Synchronization", () => {
         Shell.expectLive(box, { sequence: 14 }),
         Shell.releaseHttp(box),
         // The server patches rows it sent on a subscription, so a new one starts from whole rows.
-        Shell.acceptSub(box, { match: { afterSequence: 14, httpSnapshotFallback: true } }),
+        Shell.acceptSub(box, { match: { afterSequence: 14 } }),
         Shell.expectState(box, "stays live with every row in place", (current) => {
           expect(current.status).toBe("live");
           expect(titles(current.snapshot)).toEqual([
@@ -513,6 +515,54 @@ describe("Spec: Environment Shell Synchronization", () => {
       );
     },
   );
+
+  it.effect("renews over the socket when HTTP keeps failing, without showing a sync", () => {
+    const box = Shell.familyBox("env-renewal-no-http");
+    return Story.make({
+      name: "shell-renewal-no-http",
+      hosts: [box],
+      seedStorage: seedHeldRows(box),
+    })(
+      Shell.setClock(NOW),
+      Shell.open(box, { http: { kind: "custom", status: 503 } }),
+      Shell.acceptSub(box, { match: { afterSequence: CACHED_SEQUENCE } }),
+      Shell.push(box, Shell.synced()),
+      Shell.expectLive(box, { sequence: CACHED_SEQUENCE }),
+      Story.settle(),
+      Story.advance("10 seconds"),
+      Story.settle(),
+      Shell.expectCounts(box, { http: 1, subs: 1 }),
+      Story.advance("130 seconds"),
+      Shell.acceptSub(box, { match: FAMILY_FLAGS, without: ["afterSequence"] }),
+      Shell.expectCounts(box, { http: 2 }),
+      Shell.expectSnapshot(box, { status: "live", sequence: CACHED_SEQUENCE }),
+      // A migration rewrote the row without an event, so the server's cursor is the held one.
+      Shell.push(
+        box,
+        {
+          kind: "snapshot",
+          snapshot: {
+            ...v2ShellSnapshot,
+            snapshotSequence: CACHED_SEQUENCE,
+            threads: [shellRow("drifted", { title: "repaired" })],
+          },
+        },
+        Shell.synced(),
+      ),
+      Story.settle(),
+      Shell.expectSnapshot(box, { status: "live", threadTitle: "repaired" }),
+      Story.advance("1 second"),
+      Shell.expectDiskCache(box, {
+        origin: { ...FAMILY_ORIGIN, snapshotAt: NOW + 140_000 },
+      }),
+      Shell.reconnect(box, { minGeneration: 2 }),
+      Shell.acceptSub(box, { match: { afterSequence: CACHED_SEQUENCE } }),
+      Shell.push(box, Shell.synced()),
+      Shell.expectLive(box, { sequence: CACHED_SEQUENCE, threadTitle: "repaired" }),
+      Story.advance("1 hour"),
+      Shell.expectCounts(box, { http: 2 }),
+    );
+  });
 
   it.effect("renews only while nothing loads, and lets an opened thread stop it", () => {
     const box = Shell.familyBox("env-renewal-calm");

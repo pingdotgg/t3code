@@ -58,7 +58,9 @@ active connections stay manageable without extending the credential's lifetime.
 - A renewal repairs rows in place instead of replacing the list. A new shell generation would drop
   every on-demand read, so expanded subagents and older pages would blink. Rows the new snapshot
   leaves out therefore stay until the next start, but not in the saved copy. The socket then
-  subscribes again, because the server patches rows against the version it last sent there.
+  subscribes again, because the server patches rows against the version it last sent there. Where
+  HTTP keeps failing but the socket works, as behind a proxy that blocks `/api`, the socket's
+  snapshot renews the list instead, and does replace it.
 - Cached projections stay readable offline, but must never imply a live connection or overwrite
   newer live data on reconnect.
 - **Shell snapshots are intentionally partial.** Servers omit idle subagent children and older
