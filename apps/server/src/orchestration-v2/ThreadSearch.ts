@@ -269,7 +269,7 @@ const SNIPPET_LEAD = 24;
 // Script numbers, comments and tags never hold a backtick, so code spans pair as if they were
 // text. Tags are lowercase and on one line, which leaves Array<Table> and a <b and c> alone.
 const SNIPPET_MARKS =
-  /`+|\*\*|\n[^\S\n]*\n|(?<!\\)(?:<(su[bp])>([\d+− -]+)<\/\1>|<!--(?:(?!-->|<!--|~~~|\n[^\S\n]*\n)[^`])*-->|<\/?([a-z][a-z0-9]*)(?:[^\S\n]+(?:open|[a-z][\w:-]*=(?:"[^"`\n]*"|'[^'`\n]*'|[^\s"'=<>`]+)))*[^\S\n]*\/?>)/g;
+  /`+|\*\*|\n[^\S\n]*\n|(?<!\\)(?:<(su[bp])>([\d+− -]+)<\/\1>|<!--(?:(?!-->|<!--)[^`\n])*-->|<\/?([a-z][a-z0-9]*)(?:[^\S\n]+(?:open|[a-z][\w:-]*=(?:"[^"`\n]*"|'[^'`\n]*'|[^\s"'=<>`]+)))*[^\S\n]*\/?>)/g;
 const SNIPPET_TAGS = new Set(CHAT_MARKDOWN_SANITIZE_SCHEMA.tagNames);
 // Any other tag separates words, as <br> and <td> do.
 const SNIPPET_INLINE_TAG =
