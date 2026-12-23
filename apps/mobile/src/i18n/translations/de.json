@@ -249,10 +249,6 @@
   "d3525873a1d4f72a": "Neuer Tab",
   "25ac3bfd75b701a9": ["Neues Gerät bei ", ["environment"], " angemeldet"],
   "eafabd7f251f7a5b": ["Neues Gerät bei ", ["count", "plural", { "one": [["count"], " Umgebung"], "other": [["count"], " Umgebungen"] }], " angemeldet"],
-  "dc169b011b0738a6": [["device"], " hat sich über ", ["product"], " verbunden. Warst du das nicht, entferne es in T3 Code auf diesem Computer unter Einstellungen → Zugriff."],
-  "c8b9648b261cadc6": [["count", "plural", { "one": [["count"], " Gerät hat"], "other": [["count"], " Geräte haben"] }], " sich über ", ["product"], " verbunden. Warst du das nicht, entferne sie in T3 Code auf diesem Computer unter Einstellungen → Zugriff."],
-  "264a434905bff2fe": [["device"], " hat sich über ", ["product"], " verbunden. Warst du das nicht, entferne es in T3 Code auf jedem Computer unter Einstellungen → Zugriff."],
-  "6d9f3fb9c7f97392": [["count", "plural", { "one": [["count"], " Gerät hat"], "other": [["count"], " Geräte haben"] }], " sich über ", ["product"], " verbunden. Warst du das nicht, entferne sie in T3 Code auf jedem Computer unter Einstellungen → Zugriff."],
   "1b724aa461039271": "Ablehnen",
   "24cb27df6ff1c9fc": "Genehmigen",
   "72291148e8383f9f": "Das Gerät konnte nicht genehmigt werden",
@@ -8035,7 +8031,6 @@
   "7a3fbaac3170fbda": [["count", "plural", { "one": [["count"], " Sitzung"], "other": [["count"], " Sitzungen"] }]],
   "346112031bda707f": "Jetzt verbunden",
   "02bd7fbe438241b8": ["Zuletzt verbunden: ", ["time"]],
-  "a6ae54842bdb0f89": "Um ein Gerät zuzulassen, öffne Einstellungen → Freigabe & Zugriff in T3 Code im Web oder auf dem Desktop und genehmige es, wenn es denselben Code anzeigt.",
   "a839e9165acca269": ["Code ", ["code"]],
   "00b07ccfc441a061": "Clients",
   "46ba525042bcf602": [["name"], " auf ", ["environment"], " widerrufen?"],
@@ -8071,5 +8066,10 @@
   "62542601efda1082": [["environment"], " hat unerwartet geantwortet."],
   "506dde8d68833380": "Unbekannt",
   "bb79f70a0e4acec7": ["Möglicherweise besteht noch Zugriff auf ", ["environments"], ". T3 Code kann das erst prüfen, wenn die Verbindung wieder steht."],
-  "5d2ca69ab7cf2c10": "Kopplungslink offen, weniger als eine Minute übrig"
+  "5d2ca69ab7cf2c10": "Kopplungslink offen, weniger als eine Minute übrig",
+  "eedf94ac942ce298": [["device"], " hat sich über ", ["product"], " verbunden. Warst du das nicht, widerrufe es unter Einstellungen → Freigabe & Zugriff."],
+  "b6bed4b767a2103d": [["count", "plural", { "one": [["count"], " Gerät hat"], "other": [["count"], " Geräte haben"] }], " sich über ", ["product"], " verbunden. Warst du das nicht, widerrufe sie unter Einstellungen → Freigabe & Zugriff."],
+  "91b190a33834b114": "Prüfen",
+  "e48527440345225c": "Diese Umgebung verlangt keine Genehmigung mehr. Ein wartendes Gerät erhält beim nächsten Verbinden Zugriff.",
+  "d13c145e3c4c55a2": "Nur ein Gerät, das den Zugriff auf diese Umgebung verwalten darf, kann es genehmigen."
 }

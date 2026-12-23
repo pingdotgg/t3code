@@ -1,8 +1,8 @@
 import { useNavigation } from "@react-navigation/native";
 import {
   accessFailureMessage,
-  APPROVE_DEVICE_ELSEWHERE,
   waitingConnectDevices,
+  waitingDevicesNote,
 } from "@t3tools/client-runtime/access-matrix";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
@@ -28,7 +28,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { AuthAccessWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { T, useGT, useMessages } from "gt-react-native";
+import { type Msg, T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
 
@@ -42,6 +42,7 @@ import { useAtomCommand } from "../../../state/use-atom-command";
 import { useNowMinuteMs } from "../../../lib/clock";
 import { useVisibleSecondClock } from "../../threads/use-visible-second-clock";
 import { SettingsSection } from "../components/SettingsSection";
+import { reviewWaitingConnectDevice } from "../../connection/ConnectDeviceApprovalCoordinator";
 import { MatrixListRow } from "../components/EnvironmentMatrix";
 import { AccessRow } from "./AccessRow";
 import { CLIENT_ICONS } from "./accessClients";
@@ -169,7 +170,22 @@ export function EnvironmentAccess({
             </Text>
           ) : null}
           {lists === null ? null : (
-            <WaitingDevices environmentId={environmentId} requests={lists.connectDeviceRequests} />
+            <WaitingDevices
+              environmentId={environmentId}
+              requests={lists.connectDeviceRequests}
+              note={waitingDevicesNote(access)}
+              onReview={(pairingLinkId) =>
+                reviewWaitingConnectDevice(
+                  {
+                    environmentId,
+                    environmentLabel: label,
+                    pairingLinks: access.snapshot?.pairingLinks ?? [],
+                    pairingLinkId,
+                  },
+                  messages,
+                )
+              }
+            />
           )}
           <SettingsSection
             title={gt`Pairing links`}
@@ -271,6 +287,9 @@ export function EnvironmentAccess({
 function WaitingDevices(props: {
   readonly environmentId: EnvironmentId;
   readonly requests: ReadonlyArray<AccessPairingLink>;
+  /** Why the requests can't be answered here; null when they can. */
+  readonly note: string | Msg | null;
+  readonly onReview: (pairingLinkId: string) => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -281,13 +300,21 @@ function WaitingDevices(props: {
     <SettingsSection
       separated
       title={gt`Waiting for approval`}
-      footer={messages(APPROVE_DEVICE_ELSEWHERE)}
+      {...(props.note === null ? {} : { footer: messages(props.note) })}
     >
       {waiting.map(({ id, name, code }) => (
         <MatrixListRow
           key={id}
           title={name}
           note={{ tone: "warning", text: gt`Code ${{ code }}` }}
+          {...(props.note === null
+            ? {
+                action: gt({
+                  context: "button, look at a device before deciding about it",
+                })`Review`,
+                onPress: () => props.onReview(id),
+              }
+            : {})}
         />
       ))}
     </SettingsSection>

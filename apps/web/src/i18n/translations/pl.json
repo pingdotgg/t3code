@@ -13626,7 +13626,6 @@
   "7a3fbaac3170fbda": [["count", "plural", { "one": [["count"], " sesja"], "few": [["count"], " sesje"], "many": [["count"], " sesji"], "other": [["count"], " sesji"] }]],
   "346112031bda707f": "Teraz połączony",
   "02bd7fbe438241b8": ["Ostatnie połączenie: ", ["time"]],
-  "a6ae54842bdb0f89": "Aby wpuścić urządzenie, otwórz Ustawienia → Udostępnianie i dostęp w T3 Code w przeglądarce lub na komputerze i zatwierdź je, jeśli pokazuje ten sam kod.",
   "0fe88389c9dcfe8d": "Brak uprawnień",
   "1af78ee204448b39": ["Unieważnij (", ["count"], ")"],
   "4e78b94f800a981d": [["name"], " może nadal mieć dostęp"],
@@ -13669,5 +13668,7 @@
   "62542601efda1082": [["environment"], ": nieoczekiwana odpowiedź."],
   "506dde8d68833380": "Nieznane",
   "5d2ca69ab7cf2c10": "Link parowania otwarty, została mniej niż minuta",
-  "bb79f70a0e4acec7": ["Może nadal mieć dostęp do ", ["environments"], ". T3 Code sprawdzi to dopiero po przywróceniu połączenia."]
+  "bb79f70a0e4acec7": ["Może nadal mieć dostęp do ", ["environments"], ". T3 Code sprawdzi to dopiero po przywróceniu połączenia."],
+  "e48527440345225c": "To środowisko nie wymaga już zatwierdzania, więc oczekujące urządzenie uzyska dostęp przy następnym połączeniu.",
+  "d13c145e3c4c55a2": "Zatwierdzić je może tylko urządzenie, które może zarządzać dostępem do tego środowiska."
 }

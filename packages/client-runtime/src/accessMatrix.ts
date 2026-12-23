@@ -352,6 +352,9 @@ const canOperate = (session: AccessClientSession) =>
   session.scopes.includes(AuthTerminalOperateScope) ||
   session.scopes.includes(AuthOrchestrationOperateScope);
 
+/** The key of a device's row, for opening its page. */
+export const deviceRowKey = (proofKeyThumbprint: string) => `device:${proofKeyThumbprint}`;
+
 /** Every client once: what waits for approval, this device, then the others by name. */
 export function buildAccessClientRows(
   environments: ReadonlyArray<AccessEnvironment>,
@@ -384,7 +387,7 @@ export function buildAccessClientRows(
         ? "self"
         : proofKey === null
           ? `sessions:${lookAlikeKey(place.sessions[0]!)}`
-          : `device:${proofKey}`;
+          : deviceRowKey(proofKey);
       const group = groups.get(key) ?? { key, kind, proofKey, places: [] };
       group.places.push(place);
       groups.set(key, group);
@@ -557,10 +560,21 @@ export const waitingConnectDevices = (
         ],
   );
 
-/** Phones answer a request only in the alert that announces it. */
-export const APPROVE_DEVICE_ELSEWHERE = msg(
-  "To let a device in, open Settings → Sharing & access in T3 Code on the web or desktop, and approve it if it shows the same code.",
-);
+/** Why a waiting device can't be answered from here, or null when it can. */
+export function waitingDevicesNote(access: {
+  readonly canWrite: boolean;
+  readonly approvalRequired: boolean | undefined;
+}): string | Msg | null {
+  // Turning approval off leaves old requests listed, but no longer holds the device back.
+  if (access.approvalRequired !== true) {
+    return msg(
+      "This environment no longer asks for approval, so a waiting device gets in the next time it connects.",
+    );
+  }
+  return access.canWrite
+    ? null
+    : msg("Only a device that can manage access to this environment can approve it.");
+}
 
 export interface AccessEnvironmentRow {
   readonly environment: AccessEnvironment;
@@ -621,7 +635,9 @@ export function buildAccessEnvironmentRows(
                 other: part`${{ count }} clients`,
               },
             )}`;
-      const requests = openRequests(environment, nowMs);
+      // Without required approval the device is not held back, so it needs nothing from you.
+      const requests =
+        environment.approvalRequired === true ? openRequests(environment, nowMs) : [];
       if (requests.length > 0) {
         return row(
           0,

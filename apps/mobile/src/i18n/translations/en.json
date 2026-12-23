@@ -249,10 +249,6 @@
   "d3525873a1d4f72a": "New tab",
   "25ac3bfd75b701a9": ["New device signed in to ", ["environment"]],
   "eafabd7f251f7a5b": ["New device signed in to ", ["count", "plural", { "one": [["count"], " environment"], "other": [["count"], " environments"] }]],
-  "dc169b011b0738a6": [["device"], " connected through ", ["product"], ". If this was not you, remove it in Settings → Access in T3 Code on that computer."],
-  "c8b9648b261cadc6": [["count", "plural", { "one": [["count"], " device"], "other": [["count"], " devices"] }], " connected through ", ["product"], ". If this was not you, remove them in Settings → Access in T3 Code on that computer."],
-  "264a434905bff2fe": [["device"], " connected through ", ["product"], ". If this was not you, remove it in Settings → Access in T3 Code on each computer."],
-  "6d9f3fb9c7f97392": [["count", "plural", { "one": [["count"], " device"], "other": [["count"], " devices"] }], " connected through ", ["product"], ". If this was not you, remove them in Settings → Access in T3 Code on each computer."],
   "1b724aa461039271": "Deny",
   "24cb27df6ff1c9fc": "Approve",
   "72291148e8383f9f": "Could not approve the device",
@@ -7383,7 +7379,6 @@
   "7a3fbaac3170fbda": [["count", "plural", { "one": [["count"], " session"], "other": [["count"], " sessions"] }]],
   "346112031bda707f": "Connected now",
   "02bd7fbe438241b8": ["Last connected ", ["time"]],
-  "a6ae54842bdb0f89": "To let a device in, open Settings → Sharing & access in T3 Code on the web or desktop, and approve it if it shows the same code.",
   "a839e9165acca269": ["Code ", ["code"]],
   "00b07ccfc441a061": "Clients",
   "46ba525042bcf602": ["Revoke ", ["name"], " on ", ["environment"], "?"],
@@ -7419,5 +7414,10 @@
   "62542601efda1082": [["environment"], " gave an unexpected answer."],
   "506dde8d68833380": "Unknown",
   "bb79f70a0e4acec7": ["It may still have access to ", ["environments"], ". T3 Code can't check until the connection is back."],
-  "5d2ca69ab7cf2c10": "Pairing link open, less than a minute left"
+  "5d2ca69ab7cf2c10": "Pairing link open, less than a minute left",
+  "eedf94ac942ce298": [["device"], " connected through ", ["product"], ". If this was not you, revoke it in Settings → Sharing & access."],
+  "b6bed4b767a2103d": [["count", "plural", { "one": [["count"], " device"], "other": [["count"], " devices"] }], " connected through ", ["product"], ". If this was not you, revoke them in Settings → Sharing & access."],
+  "91b190a33834b114": "Review",
+  "e48527440345225c": "This environment no longer asks for approval, so a waiting device gets in the next time it connects.",
+  "d13c145e3c4c55a2": "Only a device that can manage access to this environment can approve it."
 }

@@ -1,7 +1,7 @@
 import {
   accessFailureMessage,
-  APPROVE_DEVICE_ELSEWHERE,
   waitingConnectDevices,
+  waitingDevicesNote,
 } from "@t3tools/client-runtime/access-matrix";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
@@ -36,7 +36,7 @@ import {
   AUTH_SCOPE_OPTIONS,
   sessionPermissionsUnavailableMessage,
 } from "@t3tools/shared/authScopeOptions";
-import { msg } from "gt-i18n";
+import { msg, type Msg } from "gt-i18n";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { useState } from "react";
@@ -53,6 +53,7 @@ import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, confirmAlert } from "../../ui/uikit.ts";
+import { reviewWaitingConnectDevice } from "../connection/ConnectDeviceApprovalCoordinator.tsx";
 import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
 import { CLIENT_ICONS } from "./accessClients.ts";
 import { Note, TextBlock } from "./controls.tsx";
@@ -189,7 +190,19 @@ export function EnvironmentAccess({
           {access.error === null ? null : <Note tone="danger">{access.error}</Note>}
           {notice === null ? null : <Note>{notice}</Note>}
           {lists === null || lists.connectDeviceRequests.length === 0 ? null : (
-            <WaitingDevices environmentId={environmentId} requests={lists.connectDeviceRequests} />
+            <WaitingDevices
+              environmentId={environmentId}
+              requests={lists.connectDeviceRequests}
+              note={waitingDevicesNote(access)}
+              onReview={(pairingLinkId) =>
+                reviewWaitingConnectDevice({
+                  environmentId,
+                  environmentLabel: label,
+                  pairingLinks: access.snapshot?.pairingLinks ?? [],
+                  pairingLinkId,
+                })
+              }
+            />
           )}
           <GroupedSection
             title={m(msg("Pairing links"))}
@@ -282,6 +295,9 @@ export function EnvironmentAccess({
 function WaitingDevices(props: {
   readonly environmentId: EnvironmentId;
   readonly requests: ReadonlyArray<AccessPairingLink>;
+  /** Why the requests can't be answered here; null when they can. */
+  readonly note: string | Msg | null;
+  readonly onReview: (pairingLinkId: string) => void;
 }) {
   const m = useMessages();
   const nowMs = toServerClock(props.environmentId, useNowMinuteMs());
@@ -291,13 +307,21 @@ function WaitingDevices(props: {
     <GroupedSection
       separated
       title={m(msg("Waiting for approval"))}
-      footer={m(APPROVE_DEVICE_ELSEWHERE)}
+      {...(props.note === null ? {} : { footer: m(props.note) })}
     >
       {waiting.map(({ id, name, code }) => (
         <MatrixListRow
           key={id}
           title={name}
           note={{ tone: "warning", text: msg`Code ${{ code }}` }}
+          {...(props.note === null
+            ? {
+                action: m(
+                  msg({ context: "button, look at a device before deciding about it" })`Review`,
+                ),
+                onPress: () => props.onReview(id),
+              }
+            : {})}
         />
       ))}
     </GroupedSection>

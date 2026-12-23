@@ -12305,7 +12305,6 @@
   "7a3fbaac3170fbda": [["count", "plural", { "one": [["count"], " session"], "other": [["count"], " sessions"] }]],
   "346112031bda707f": "Connected now",
   "02bd7fbe438241b8": ["Last connected ", ["time"]],
-  "a6ae54842bdb0f89": "To let a device in, open Settings → Sharing & access in T3 Code on the web or desktop, and approve it if it shows the same code.",
   "0fe88389c9dcfe8d": "Can't manage",
   "1af78ee204448b39": ["Revoke on ", ["count"]],
   "4e78b94f800a981d": [["name"], " may still have access"],
@@ -12348,5 +12347,7 @@
   "62542601efda1082": [["environment"], " gave an unexpected answer."],
   "506dde8d68833380": "Unknown",
   "5d2ca69ab7cf2c10": "Pairing link open, less than a minute left",
-  "bb79f70a0e4acec7": ["It may still have access to ", ["environments"], ". T3 Code can't check until the connection is back."]
+  "bb79f70a0e4acec7": ["It may still have access to ", ["environments"], ". T3 Code can't check until the connection is back."],
+  "e48527440345225c": "This environment no longer asks for approval, so a waiting device gets in the next time it connects.",
+  "d13c145e3c4c55a2": "Only a device that can manage access to this environment can approve it."
 }

@@ -249,10 +249,6 @@
   "d3525873a1d4f72a": "Nova aba",
   "25ac3bfd75b701a9": ["Novo dispositivo conectado a ", ["environment"]],
   "eafabd7f251f7a5b": ["Novo dispositivo conectado a ", ["count", "plural", { "one": [["count"], " ambiente"], "other": [["count"], " ambientes"] }]],
-  "dc169b011b0738a6": [["device"], " se conectou pelo ", ["product"], ". Se não foi você, remova-o em Configurações → Acesso no T3 Code desse computador."],
-  "c8b9648b261cadc6": [["count", "plural", { "one": [["count"], " dispositivo se conectou"], "other": [["count"], " dispositivos se conectaram"] }], " pelo ", ["product"], ". Se não foi você, remova-os em Configurações → Acesso no T3 Code desse computador."],
-  "264a434905bff2fe": [["device"], " se conectou pelo ", ["product"], ". Se não foi você, remova-o em Configurações → Acesso no T3 Code de cada computador."],
-  "6d9f3fb9c7f97392": [["count", "plural", { "one": [["count"], " dispositivo se conectou"], "other": [["count"], " dispositivos se conectaram"] }], " pelo ", ["product"], ". Se não foi você, remova-os em Configurações → Acesso no T3 Code de cada computador."],
   "1b724aa461039271": "Negar",
   "24cb27df6ff1c9fc": "Aprovar",
   "72291148e8383f9f": "Não foi possível aprovar o dispositivo",
@@ -7839,7 +7835,6 @@
   "7a3fbaac3170fbda": [["count", "plural", { "one": [["count"], " sessão"], "other": [["count"], " sessões"] }]],
   "346112031bda707f": "Conectado agora",
   "02bd7fbe438241b8": ["Última conexão: ", ["time"]],
-  "a6ae54842bdb0f89": "Para permitir um dispositivo, abra Configurações → Compartilhamento e acesso no T3 Code na web ou no desktop e aprove-o se ele mostrar o mesmo código.",
   "a839e9165acca269": ["Código ", ["code"]],
   "00b07ccfc441a061": "Clientes",
   "46ba525042bcf602": ["Revogar ", ["name"], " em ", ["environment"], "?"],
@@ -7875,5 +7870,10 @@
   "62542601efda1082": [["environment"], " deu uma resposta inesperada."],
   "506dde8d68833380": "Desconhecido",
   "bb79f70a0e4acec7": ["Ainda pode ter acesso a ", ["environments"], ". O T3 Code só poderá verificar quando a conexão voltar."],
-  "5d2ca69ab7cf2c10": "Link de pareamento aberto, menos de um minuto restante"
+  "5d2ca69ab7cf2c10": "Link de pareamento aberto, menos de um minuto restante",
+  "eedf94ac942ce298": [["device"], " se conectou pelo ", ["product"], ". Se não foi você, revogue-o em Configurações → Compartilhamento e acesso."],
+  "b6bed4b767a2103d": [["count", "plural", { "one": [["count"], " dispositivo se conectou"], "other": [["count"], " dispositivos se conectaram"] }], " pelo ", ["product"], ". Se não foi você, revogue-os em Configurações → Compartilhamento e acesso."],
+  "91b190a33834b114": "Revisar",
+  "e48527440345225c": "Este ambiente não pede mais aprovação, então um dispositivo em espera terá acesso na próxima vez que se conectar.",
+  "d13c145e3c4c55a2": "Só um dispositivo que pode gerenciar o acesso a este ambiente pode aprová-lo."
 }

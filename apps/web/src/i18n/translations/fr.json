@@ -12898,7 +12898,6 @@
   "7a3fbaac3170fbda": [["count", "plural", { "one": [["count"], " session"], "other": [["count"], " sessions"] }]],
   "346112031bda707f": "Connecté actuellement",
   "02bd7fbe438241b8": ["Dernière connexion : ", ["time"]],
-  "a6ae54842bdb0f89": "Pour autoriser un appareil, ouvrez Paramètres → Partage et accès dans T3 Code sur le Web ou l’application de bureau, puis approuvez-le s’il affiche le même code.",
   "0fe88389c9dcfe8d": "Gestion impossible",
   "1af78ee204448b39": ["Révoquer sur ", ["count"]],
   "4e78b94f800a981d": [["name"], " a peut-être encore accès"],
@@ -12941,5 +12940,7 @@
   "62542601efda1082": [["environment"], " a renvoyé une réponse inattendue."],
   "506dde8d68833380": "Inconnu",
   "5d2ca69ab7cf2c10": "Lien d’appairage ouvert, moins d’une minute restante",
-  "bb79f70a0e4acec7": ["Il a peut-être encore accès à ", ["environments"], ". T3 Code ne pourra le vérifier qu’une fois la connexion rétablie."]
+  "bb79f70a0e4acec7": ["Il a peut-être encore accès à ", ["environments"], ". T3 Code ne pourra le vérifier qu’une fois la connexion rétablie."],
+  "e48527440345225c": "Cet environnement ne demande plus d’approbation : un appareil en attente aura accès à sa prochaine connexion.",
+  "d13c145e3c4c55a2": "Seul un appareil autorisé à gérer les accès à cet environnement peut l’approuver."
 }

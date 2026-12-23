@@ -12579,7 +12579,6 @@
   "7a3fbaac3170fbda": [["count", "plural", { "one": [["count"], " session"], "other": [["count"], " sessioner"] }]],
   "346112031bda707f": "Ansluten nu",
   "02bd7fbe438241b8": ["Senast ansluten: ", ["time"]],
-  "a6ae54842bdb0f89": "Om du vill släppa in en enhet öppnar du Inställningar → Delning och åtkomst i T3 Code på webben eller datorn och godkänner den om den visar samma kod.",
   "0fe88389c9dcfe8d": "Kan inte hantera",
   "1af78ee204448b39": ["Återkalla i ", ["count"]],
   "4e78b94f800a981d": [["name"], " kan fortfarande ha åtkomst"],
@@ -12622,5 +12621,7 @@
   "62542601efda1082": [["environment"], " gav ett oväntat svar."],
   "506dde8d68833380": "Okänt",
   "5d2ca69ab7cf2c10": "Parkopplingslänk öppen, mindre än en minut kvar",
-  "bb79f70a0e4acec7": ["Den kan fortfarande ha åtkomst till ", ["environments"], ". T3 Code kan inte kontrollera det förrän anslutningen är tillbaka."]
+  "bb79f70a0e4acec7": ["Den kan fortfarande ha åtkomst till ", ["environments"], ". T3 Code kan inte kontrollera det förrän anslutningen är tillbaka."],
+  "e48527440345225c": "Den här miljön kräver inte längre godkännande, så en väntande enhet får åtkomst nästa gång den ansluter.",
+  "d13c145e3c4c55a2": "Bara en enhet som får hantera åtkomsten till den här miljön kan godkänna den."
 }

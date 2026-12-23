@@ -12799,7 +12799,6 @@
   "7a3fbaac3170fbda": [["count", "plural", { "one": [["count"], " sessão"], "other": [["count"], " sessões"] }]],
   "346112031bda707f": "Conectado agora",
   "02bd7fbe438241b8": ["Última conexão: ", ["time"]],
-  "a6ae54842bdb0f89": "Para permitir um dispositivo, abra Configurações → Compartilhamento e acesso no T3 Code na web ou no desktop e aprove-o se ele mostrar o mesmo código.",
   "0fe88389c9dcfe8d": "Não é possível gerenciar",
   "1af78ee204448b39": ["Revogar em ", ["count"]],
   "4e78b94f800a981d": [["name"], " ainda pode ter acesso"],
@@ -12842,5 +12841,7 @@
   "62542601efda1082": [["environment"], " deu uma resposta inesperada."],
   "506dde8d68833380": "Desconhecido",
   "5d2ca69ab7cf2c10": "Link de pareamento aberto, menos de um minuto restante",
-  "bb79f70a0e4acec7": ["Ainda pode ter acesso a ", ["environments"], ". O T3 Code só poderá verificar quando a conexão voltar."]
+  "bb79f70a0e4acec7": ["Ainda pode ter acesso a ", ["environments"], ". O T3 Code só poderá verificar quando a conexão voltar."],
+  "e48527440345225c": "Este ambiente não pede mais aprovação, então um dispositivo em espera terá acesso na próxima vez que se conectar.",
+  "d13c145e3c4c55a2": "Só um dispositivo que pode gerenciar o acesso a este ambiente pode aprová-lo."
 }

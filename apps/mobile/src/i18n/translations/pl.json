@@ -249,20 +249,6 @@
   "d3525873a1d4f72a": "Nowa karta",
   "25ac3bfd75b701a9": ["Nowe urządzenie zalogowało się do ", ["environment"]],
   "eafabd7f251f7a5b": ["Nowe urządzenie zalogowało się do ", ["count", "plural", { "few": [["count"], " środowisk"], "many": [["count"], " środowisk"], "one": [["count"], " środowiska"], "other": [["count"], " środowiska"] }]],
-  "dc169b011b0738a6": [["device"], " połączyło się przez ", ["product"], ". Jeśli to nie ty, usuń je w Ustawienia → Dostęp w T3 Code na tym komputerze."],
-  "c8b9648b261cadc6": [
-    ["count", "plural", { "few": ["Połączono ", ["count"], " urządzenia"], "many": ["Połączono ", ["count"], " urządzeń"], "one": ["Połączono ", ["count"], " urządzenie"], "other": ["Połączono ", ["count"], " urządzeń"] }],
-    " przez ",
-    ["product"],
-    ". Jeśli to nie ty, usuń je w Ustawienia → Dostęp w T3 Code na tym komputerze."
-  ],
-  "264a434905bff2fe": [["device"], " połączyło się przez ", ["product"], ". Jeśli to nie ty, usuń je w Ustawienia → Dostęp w T3 Code na każdym komputerze."],
-  "6d9f3fb9c7f97392": [
-    ["count", "plural", { "few": ["Połączono ", ["count"], " urządzenia"], "many": ["Połączono ", ["count"], " urządzeń"], "one": ["Połączono ", ["count"], " urządzenie"], "other": ["Połączono ", ["count"], " urządzeń"] }],
-    " przez ",
-    ["product"],
-    ". Jeśli to nie ty, usuń je w Ustawienia → Dostęp w T3 Code na każdym komputerze."
-  ],
   "1b724aa461039271": "Odmów",
   "24cb27df6ff1c9fc": "Zatwierdź",
   "72291148e8383f9f": "Nie udało się zatwierdzić urządzenia",
@@ -8492,7 +8478,6 @@
   "7a3fbaac3170fbda": [["count", "plural", { "one": [["count"], " sesja"], "few": [["count"], " sesje"], "many": [["count"], " sesji"], "other": [["count"], " sesji"] }]],
   "346112031bda707f": "Teraz połączony",
   "02bd7fbe438241b8": ["Ostatnie połączenie: ", ["time"]],
-  "a6ae54842bdb0f89": "Aby wpuścić urządzenie, otwórz Ustawienia → Udostępnianie i dostęp w T3 Code w przeglądarce lub na komputerze i zatwierdź je, jeśli pokazuje ten sam kod.",
   "a839e9165acca269": ["Kod ", ["code"]],
   "00b07ccfc441a061": "Klienci",
   "46ba525042bcf602": ["Unieważnić ", ["name"], " w ", ["environment"], "?"],
@@ -8528,5 +8513,15 @@
   "62542601efda1082": [["environment"], ": nieoczekiwana odpowiedź."],
   "506dde8d68833380": "Nieznane",
   "bb79f70a0e4acec7": ["Może nadal mieć dostęp do ", ["environments"], ". T3 Code sprawdzi to dopiero po przywróceniu połączenia."],
-  "5d2ca69ab7cf2c10": "Link parowania otwarty, została mniej niż minuta"
+  "5d2ca69ab7cf2c10": "Link parowania otwarty, została mniej niż minuta",
+  "eedf94ac942ce298": [["device"], " połączyło się przez ", ["product"], ". Jeśli to nie ty, unieważnij je w Ustawienia → Udostępnianie i dostęp."],
+  "b6bed4b767a2103d": [
+    ["count", "plural", { "few": ["Połączono ", ["count"], " urządzenia"], "many": ["Połączono ", ["count"], " urządzeń"], "one": ["Połączono ", ["count"], " urządzenie"], "other": ["Połączono ", ["count"], " urządzeń"] }],
+    " przez ",
+    ["product"],
+    ". Jeśli to nie ty, unieważnij je w Ustawienia → Udostępnianie i dostęp."
+  ],
+  "91b190a33834b114": "Sprawdź",
+  "e48527440345225c": "To środowisko nie wymaga już zatwierdzania, więc oczekujące urządzenie uzyska dostęp przy następnym połączeniu.",
+  "d13c145e3c4c55a2": "Zatwierdzić je może tylko urządzenie, które może zarządzać dostępem do tego środowiska."
 }

@@ -13093,7 +13093,6 @@
   "7a3fbaac3170fbda": [["count", "plural", { "one": [["count"], " Sitzung"], "other": [["count"], " Sitzungen"] }]],
   "346112031bda707f": "Jetzt verbunden",
   "02bd7fbe438241b8": ["Zuletzt verbunden: ", ["time"]],
-  "a6ae54842bdb0f89": "Um ein Gerät zuzulassen, öffne Einstellungen → Freigabe & Zugriff in T3 Code im Web oder auf dem Desktop und genehmige es, wenn es denselben Code anzeigt.",
   "0fe88389c9dcfe8d": "Nicht verwaltbar",
   "1af78ee204448b39": ["In ", ["count"], " widerrufen"],
   "4e78b94f800a981d": [["name"], " hat möglicherweise noch Zugriff"],
@@ -13136,5 +13135,7 @@
   "62542601efda1082": [["environment"], " hat unerwartet geantwortet."],
   "506dde8d68833380": "Unbekannt",
   "5d2ca69ab7cf2c10": "Kopplungslink offen, weniger als eine Minute übrig",
-  "bb79f70a0e4acec7": ["Möglicherweise besteht noch Zugriff auf ", ["environments"], ". T3 Code kann das erst prüfen, wenn die Verbindung wieder steht."]
+  "bb79f70a0e4acec7": ["Möglicherweise besteht noch Zugriff auf ", ["environments"], ". T3 Code kann das erst prüfen, wenn die Verbindung wieder steht."],
+  "e48527440345225c": "Diese Umgebung verlangt keine Genehmigung mehr. Ein wartendes Gerät erhält beim nächsten Verbinden Zugriff.",
+  "d13c145e3c4c55a2": "Nur ein Gerät, das den Zugriff auf diese Umgebung verwalten darf, kann es genehmigen."
 }
