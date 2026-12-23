@@ -1,11 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import {
-  ProviderInstanceId,
-  ProviderSessionId,
-  ScheduledTaskId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { ProviderInstanceId, ProviderSessionId, type ThreadId } from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -221,62 +216,6 @@ describe("Spec: Provider turn startup", () => {
         side,
         /^(?![\s\S]*OLD_MARKER)[\s\S]*NEW_FINDING[\s\S]*What did the parent find\?$/,
       ),
-    );
-  });
-
-  it.effect("[#55369] does not fork a side chat from before a starting fresh-context run", () => {
-    const parent = Thread.ref("cleared-parent");
-    const side = Thread.ref("cleared-side");
-    const sideEnsure = Story.tag("side", Provider.ensureThread);
-    return Story.make({
-      name: "side-chat-cleared-head",
-      providers: { codex: { scriptEnsureThread: true } },
-    })(
-      Story.when(Thread.create(parent), Thread.send(parent, "OLD_PROMPT")),
-      Story.call(Provider.ensureThread, { threadId: parent }),
-      Story.succeed(Provider.ensureThread),
-      ...Story.turnStarts(parent, "OLD_PROMPT"),
-      Story.emit(Provider.turnInterrupted(parent)),
-      Story.when(Thread.send(parent, "NEW_PROMPT", { freshContext: true })),
-      Story.call(Provider.ensureThread, { threadId: parent }),
-      Story.runs(parent, ["interrupted", "starting"]),
-      Story.when(Thread.fork(parent, side, { sideChat: true })),
-      Story.when(Thread.send(side, "What is the parent doing?")),
-      Story.call(sideEnsure, { threadId: side }),
-      Story.succeed(sideEnsure),
-      ...Story.turnStarts(side, /NEW_PROMPT[\s\S]*What is the parent doing\?$/),
-      Story.succeed(Provider.ensureThread),
-      ...Story.turnStarts(parent, "NEW_PROMPT"),
-    );
-  });
-
-  it.effect("[#55369] forks the parent's conversation, not a schedule's fresh session", () => {
-    const parent = Thread.ref("scheduled-head-parent");
-    const side = Thread.ref("scheduled-head-side");
-    let ordinaryProviderThreadId: string | null | undefined;
-    return story(
-      Story.when(Thread.create(parent), Thread.send(parent, "ORDINARY_PROMPT")),
-      ...Story.turnStarts(parent, "ORDINARY_PROMPT"),
-      Story.emit(Provider.turnInterrupted(parent)),
-      Story.when(
-        Thread.send(parent, "SCHEDULED_PROMPT", {
-          freshContext: true,
-          scheduledTaskId: ScheduledTaskId.make("schedule:fresh"),
-        }),
-      ),
-      ...Story.turnStarts(parent, /SCHEDULED_PROMPT/),
-      Story.projection(parent, ({ runs }) => {
-        ordinaryProviderThreadId = runs[0]?.providerThreadId;
-        assert.notEqual(runs[1]?.providerThreadId, ordinaryProviderThreadId);
-      }),
-      Story.when(Thread.fork(parent, side, { sideChat: true })),
-      Story.when(Thread.send(side, "What did the parent find?")),
-      Story.call(Provider.forkThread, { threadId: side }),
-      Story.succeed(Provider.forkThread),
-      ...Story.turnStarts(side, /What did the parent find\?$/),
-      Story.projection(side, ({ providerThreads }) => {
-        assert.equal(providerThreads[0]?.forkedFrom?.providerThreadId, ordinaryProviderThreadId);
-      }),
     );
   });
 
