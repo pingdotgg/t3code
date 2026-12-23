@@ -61,6 +61,10 @@ const pascalKeys = (value: unknown): unknown => {
   return result;
 };
 
+export function isAntigravityLegacySnippetEdit(rawInput: unknown): boolean {
+  return Option.isSome(decodeEditInput(pascalKeys(rawInput)));
+}
+
 /** Reads a small file for snippet matching; edits to large or unreadable files stay unlocated. */
 export function readAntigravityPreEditFile(path: string): string | undefined {
   try {
@@ -115,6 +119,40 @@ function snippetHunks(
   return structuredPatch("", "", before + eol, after + eol, undefined, undefined, {
     maxEditLength,
   })?.hunks;
+}
+
+/**
+ * Builds a unified patch from uncut whole-file texts before payload bounding cuts them to their
+ * tails. Null or undefined `oldText` represents a newly created file.
+ */
+export function antigravityWholeFilePatch(
+  path: string,
+  oldText: string | null | undefined,
+  newText: string,
+): string | undefined {
+  if (
+    (oldText != null && oldText.length > PRE_EDIT_FILE_LIMIT) ||
+    newText.length > PRE_EDIT_FILE_LIMIT
+  )
+    return undefined;
+  const isNewFile = oldText == null;
+  const patch = structuredPatch(
+    isNewFile ? "/dev/null" : path,
+    path,
+    oldText ?? "",
+    newText,
+    undefined,
+    undefined,
+    {
+      context: 3,
+      maxEditLength: isNewFile ? Number.POSITIVE_INFINITY : EDIT_DIFF_BUDGET,
+    },
+  );
+  if (patch === undefined || patch.hunks.length === 0) return undefined;
+  const text = formatPatch(patch, FILE_HEADERS_ONLY);
+  return isNewFile
+    ? `diff --git ${JSON.stringify(`a/${path}`)} ${JSON.stringify(`b/${path}`)}\nnew file mode 100644\n${text}`
+    : text;
 }
 
 const changedLines = (hunks: ReadonlyArray<StructuredPatchHunk>) =>

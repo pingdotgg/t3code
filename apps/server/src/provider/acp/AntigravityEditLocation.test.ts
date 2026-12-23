@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { ANTIGRAVITY_EDIT_DIFF_OMITTED, antigravityEditPatch } from "./AntigravityEditLocation.ts";
+import {
+  ANTIGRAVITY_EDIT_DIFF_OMITTED,
+  antigravityEditPatch,
+  antigravityWholeFilePatch,
+} from "./AntigravityEditLocation.ts";
 
 const path = "/workspace/app.ts";
 const file = Array.from({ length: 20 }, (_, i) =>
@@ -143,5 +147,35 @@ describe("antigravityEditPatch", () => {
     expect(antigravityEditPatch({ path, rawInput: { ReplacementChunks: [chunk(1)] } })).toMatch(
       /^@@ -1,300 \+1,300 @@/m,
     );
+  });
+});
+
+describe("antigravityWholeFilePatch", () => {
+  it("builds a located hunk for existing files over 8 KB", () => {
+    const fileOf = (anchor: string) =>
+      Array.from({ length: 400 }, (_, i) =>
+        i === 200 ? anchor : `const line${i + 1} = ${i + 1}; // padding padding padding`,
+      ).join("\n") + "\n";
+    const patch = antigravityWholeFilePatch(
+      path,
+      fileOf("const target = 10;"),
+      fileOf("const target = 100;"),
+    );
+    expect(patch).toContain("@@ -198,7 +198,7 @@\n");
+    expect(patch).toContain("\n-const target = 10;\n+const target = 100;\n");
+  });
+
+  it("builds a git new-file patch when oldText is null or undefined", () => {
+    const newFile = Array.from(
+      { length: 220 },
+      (_, i) => `export const item${i + 1} = "${"x".repeat(40)}";`,
+    ).join("\n");
+    for (const oldText of [undefined, null]) {
+      const patch = antigravityWholeFilePatch(path, oldText, `${newFile}\n`);
+      expect(patch).toContain(`diff --git "a/${path}" "b/${path}"\nnew file mode 100644\n`);
+      expect(patch).toContain("--- /dev/null\n");
+      expect(patch).toContain(`+++ ${path}\n`);
+      expect(patch).toContain("@@ -0,0 +1,220 @@\n");
+    }
   });
 });

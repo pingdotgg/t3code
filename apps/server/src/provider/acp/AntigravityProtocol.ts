@@ -35,11 +35,16 @@ import {
 import {
   ANTIGRAVITY_EDIT_DIFF_OMITTED,
   antigravityEditPatch,
+  antigravityWholeFilePatch,
+  isAntigravityLegacySnippetEdit,
   isAntigravitySnippetPatch,
   readAntigravityPreEditFile,
 } from "./AntigravityEditLocation.ts";
 
 const TOOL_TEXT_LIMIT = 8_000;
+// Include unified diff headers and line prefixes in the 32 KiB detail budget.
+const TOOL_PATCH_LIMIT_BYTES = 32 * 1024;
+const WHOLE_FILE_PATCH_META_KEY = "t3code.wholeFilePatch";
 const TOOL_TEXT_TRUNCATED = "[Earlier output truncated]\n\n";
 const COMMAND_LINE_TRUNCATED = "\n\n[Command truncated]";
 const QUESTION_LABEL_LIMIT = 512;
@@ -533,6 +538,7 @@ function sanitizeToolValue(
   budget: ToolPayloadBudget,
   depth: number,
   field?: string,
+  textLimit = TOOL_TEXT_LIMIT,
 ): unknown {
   if (depth > 12 || budget.nodes-- <= 0) {
     return undefined;
@@ -549,7 +555,7 @@ function sanitizeToolValue(
           : COMMAND_TEXT_FIELDS.has(field)
             ? boundCommandText
             : boundText;
-    const text = bound(value, Math.min(TOOL_TEXT_LIMIT, budget.text));
+    const text = bound(value, Math.min(textLimit, budget.text));
     budget.text -= text.length;
     return text;
   }
@@ -557,7 +563,7 @@ function sanitizeToolValue(
     const result: unknown[] = [];
     for (const entry of value) {
       if (budget.nodes <= 0) break;
-      const sanitized = sanitizeToolValue(entry, budget, depth + 1);
+      const sanitized = sanitizeToolValue(entry, budget, depth + 1, undefined, textLimit);
       if (sanitized !== undefined) result.push(sanitized);
     }
     return result;
@@ -584,7 +590,11 @@ function sanitizeToolValue(
     ) {
       continue;
     }
-    const sanitized = sanitizeToolValue(entry, budget, depth + 1, key);
+    const childTextLimit =
+      key === WHOLE_FILE_PATCH_META_KEY || (value.type === "diff" && key === "patch")
+        ? TOOL_PATCH_LIMIT_BYTES
+        : textLimit;
+    const sanitized = sanitizeToolValue(entry, budget, depth + 1, key, childTextLimit);
     if (sanitized !== undefined) entries.push([key, sanitized]);
   }
   return Object.fromEntries(entries);
@@ -801,6 +811,55 @@ function withSentPendingCommand(
   return bounded;
 }
 
+const decodeEditFileInput = Schema.decodeUnknownOption(
+  Schema.Union([
+    Schema.Struct({ Target: Schema.String, Replacement: Schema.String }),
+    Schema.Struct({ target: Schema.String, replacement: Schema.String }),
+  ]),
+);
+
+function antigravityEditFileInput(
+  rawInput: unknown,
+): { readonly Target: string; readonly Replacement: string } | undefined {
+  const decoded = Option.getOrUndefined(decodeEditFileInput(rawInput));
+  if (decoded === undefined) return undefined;
+  return "Target" in decoded
+    ? decoded
+    : { Target: decoded.target, Replacement: decoded.replacement };
+}
+
+/**
+ * Runtimes from agy 1.5+ complete `edit_file` and `write_file` with the whole file before and
+ * after. Above `TOOL_TEXT_LIMIT`, bounding cuts both texts to their tails, so build the patch
+ * before bounding. Legacy snippet edits stay untouched because their texts are not whole files.
+ */
+function wholeFilePatchBeforeCut(
+  update: { readonly status?: string | null; readonly rawInput?: unknown },
+  entry: EffectAcpSchema.ToolCallContent,
+  patchBudget: { remaining: number },
+): string | undefined {
+  if (
+    update.status !== "completed" ||
+    isAntigravityLegacySnippetEdit(update.rawInput) ||
+    entry.type !== "diff" ||
+    !("path" in entry) ||
+    typeof entry.newText !== "string"
+  )
+    return undefined;
+  const oldText = typeof entry.oldText === "string" ? entry.oldText : undefined;
+  if (
+    (oldText === undefined || oldText.length <= TOOL_TEXT_LIMIT) &&
+    entry.newText.length <= TOOL_TEXT_LIMIT
+  )
+    return undefined;
+  const patch = antigravityWholeFilePatch(entry.path, oldText, entry.newText);
+  if (patch === undefined) return undefined;
+  const bytes = Buffer.byteLength(patch, "utf8");
+  if (bytes > patchBudget.remaining) return undefined;
+  patchBudget.remaining -= bytes;
+  return patch;
+}
+
 export function normalizeAntigravitySessionUpdate(
   notification: EffectAcpSchema.SessionNotification,
 ): EffectAcpSchema.SessionNotification {
@@ -809,18 +868,35 @@ export function normalizeAntigravitySessionUpdate(
     return notification;
   }
   const contentBudget = { nodes: 512, text: 32_000, images: MAX_TOOL_OUTPUT_IMAGES };
+  const patchBudget = { remaining: TOOL_PATCH_LIMIT_BYTES };
+  // A single update can contain several diffs for the same path. Number only retained diffs.
+  const wholeFilePatches: Record<number, string> = {};
+  let diffIndex = 0;
   const content = update.content?.flatMap((entry) => {
     const decoded = Option.getOrUndefined(
       decodeToolCallContent(sanitizeToolValue(entry, contentBudget, 0)),
     );
     // ACP v1 subagent `session` content has no compat shape; drop it as before v1.35.
     const kept = decoded === undefined || decoded.type === "session" ? [] : [decoded];
+    if (decoded?.type === "diff") {
+      const patch = wholeFilePatchBeforeCut(update, entry, patchBudget);
+      if (patch !== undefined) wholeFilePatches[diffIndex] = patch;
+      diffIndex++;
+    }
     // The size limits may drop an entry or cut its path; what is left is not the whole change.
     return namesSamePaths({ content: [entry] }, { content: kept })
       ? kept
       : [...kept, UNREAD_TOOL_CONTENT];
   });
-  const meta = sanitizeAntigravityToolPayload(update._meta);
+  const receivedMeta = sanitizeAntigravityToolPayload(update._meta);
+  // ACP v1 diff entries have no patch field, so carry whole-file patches in update metadata.
+  const meta =
+    Object.keys(wholeFilePatches).length === 0
+      ? receivedMeta
+      : {
+          ...(Predicate.isObject(receivedMeta) ? receivedMeta : {}),
+          [WHOLE_FILE_PATCH_META_KEY]: wholeFilePatches,
+        };
   return {
     ...notification,
     update: {
@@ -842,7 +918,9 @@ export function normalizeAntigravitySessionUpdate(
         ? { rawOutput: sanitizeAntigravityToolPayload(update.rawOutput) }
         : {}),
       ...(update.content !== undefined ? { content: content ?? [] } : {}),
-      ...(update._meta !== undefined ? { _meta: isJsonRecord(meta) ? meta : null } : {}),
+      ...(update._meta !== undefined || meta !== receivedMeta
+        ? { _meta: isJsonRecord(meta) ? meta : null }
+        : {}),
     },
   };
 }
@@ -975,10 +1053,20 @@ function withAntigravityEditPatches(
   content: ReadonlyArray<unknown>,
   data: Record<string, unknown>,
   readPreEditFile: ((path: string) => string | undefined) | undefined,
+  wholeFilePatches: unknown,
 ) {
-  return content.map((entry) => {
-    if (!Predicate.isObject(entry) || entry.type !== "diff" || typeof entry.path !== "string")
-      return entry;
+  let diffIndex = 0;
+  return content.map((received) => {
+    if (!Predicate.isObject(received) || received.type !== "diff") return received;
+    const savedPatch = Predicate.isObject(wholeFilePatches)
+      ? wholeFilePatches[diffIndex]
+      : undefined;
+    diffIndex++;
+    if (typeof received.path !== "string") return received;
+    const wholeFilePatch =
+      received.patch === undefined && typeof savedPatch === "string" ? savedPatch : undefined;
+    const entry: Record<string, unknown> =
+      wholeFilePatch === undefined ? received : { ...received, patch: { text: wholeFilePatch } };
     // Keep the first patch: once the edit runs, the file no longer holds the old text. A later
     // update's shared text budget can cut or drop it, and a cut patch would misplace the hunk.
     if (entry.patch !== undefined) {
@@ -994,7 +1082,7 @@ function withAntigravityEditPatches(
     if ([data.rawInput, entry.oldText, entry.newText].some(hasTruncatedText))
       return { ...entry, patch: { format: "omitted" } };
     const text = antigravityEditPatch({
-      path: entry.path,
+      path: received.path,
       rawInput: data.rawInput,
       locations: data.locations,
       readPreEditFile,
@@ -1011,6 +1099,39 @@ function withAntigravityEditPatches(
       patch: isAntigravitySnippetPatch(text) ? { format: "snippet", text } : { text },
     };
   });
+}
+
+/**
+ * agy 1.5+ announces `edit_file` without `content`. Locate against disk only while pending
+ * approval; while running the file may already be written, so show an unplaced snippet instead.
+ */
+function announcedEditDiff(
+  data: Record<string, unknown>,
+  readPreEditFile: ((path: string) => string | undefined) | undefined,
+) {
+  const omitted = { type: "diff", patch: { format: "omitted" } };
+  const location: unknown = Array.isArray(data.locations) ? data.locations[0] : undefined;
+  const path =
+    (Predicate.isObject(location) && typeof location.path === "string"
+      ? location.path
+      : undefined) ?? firstNonBlankString(data.rawInput, ANTIGRAVITY_EDIT_PATH_KEYS);
+  const edit = antigravityEditFileInput(data.rawInput);
+  if (typeof path !== "string" || edit === undefined || hasTruncatedText(edit)) return omitted;
+  const text = antigravityEditPatch({
+    path,
+    rawInput: { TargetContent: edit.Target, ReplacementContent: edit.Replacement },
+    locations: data.locations,
+    readPreEditFile,
+  });
+  if (typeof text !== "string" || text.length > TOOL_TEXT_LIMIT) return omitted;
+  return {
+    type: "diff",
+    path,
+    preview: true,
+    oldText: edit.Target,
+    newText: edit.Replacement,
+    patch: isAntigravitySnippetPatch(text) ? { format: "snippet", text } : { text },
+  };
 }
 
 const ANTIGRAVITY_COMMAND_INPUT_KEYS = [
@@ -1156,6 +1277,10 @@ export function normalizeAntigravityToolCall(
   if (command !== undefined) data.command = command;
   if (cwd !== undefined) data.cwd = cwd;
   if (imagePath !== undefined) data.imagePath = imagePath;
+  const { [WHOLE_FILE_PATCH_META_KEY]: wholeFilePatches, ...meta } = Predicate.isObject(data.meta)
+    ? data.meta
+    : {};
+  if (wholeFilePatches !== undefined) data.meta = meta;
   if (kind === "edit") {
     const failed = toolCall.status === "failed";
     // A failed edit changed nothing, and an omitted marker (possibly merged from an earlier
@@ -1165,8 +1290,9 @@ export function normalizeAntigravityToolCall(
         !failed ||
         !(
           Predicate.isObject(entry) &&
-          Predicate.isObject(entry.patch) &&
-          entry.patch.format === "omitted"
+          (entry.preview === true ||
+            (Predicate.isObject(entry.patch) &&
+              (entry.patch.format === "omitted" || entry.patch.format === "snippet")))
         ),
     );
     // Full-access edits report only a path; without a hunk the checkpoint diff is the review.
@@ -1175,10 +1301,14 @@ export function normalizeAntigravityToolCall(
           content,
           data,
           toolCall.status === "pending" ? readPreEditFile : undefined,
+          wholeFilePatches,
         )
       : failed
         ? content
-        : [...content, { type: "diff", patch: { format: "omitted" } }];
+        : [
+            ...content,
+            announcedEditDiff(data, toolCall.status === "pending" ? readPreEditFile : undefined),
+          ];
   }
   if (kind === "execute") {
     data.item = {
