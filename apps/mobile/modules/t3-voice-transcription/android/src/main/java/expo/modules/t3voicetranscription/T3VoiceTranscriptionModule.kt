@@ -1,7 +1,11 @@
 package expo.modules.t3voicetranscription
 
+import android.content.Context
 import android.content.res.Resources
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.os.Build
+import androidx.annotation.RequiresApi
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
@@ -25,11 +29,17 @@ class T3VoiceTranscriptionModule : Module() {
   private val lock = Any()
   private var operation: Pair<Int, Job>? = null
   private val recorders = ConcurrentHashMap<String, LiveVoiceRecorder>()
+  private var mediaPause: AudioFocusRequest? = null
 
   override fun definition() = ModuleDefinition {
     Name("T3VoiceTranscription")
 
     defineDecodeRecording()
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      Function("pauseMedia") { pauseMedia() }
+      Function("resumeMedia") { resumeMedia() }
+    }
 
     AsyncFunction("checkAvailability").Coroutine<Boolean> {
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
@@ -101,9 +111,32 @@ class T3VoiceTranscriptionModule : Module() {
     }
 
     OnDestroy {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) resumeMedia()
       recorders.values.toList().forEach { it.sharedObjectDidRelease() }
       scope.cancel()
     }
+  }
+
+  private fun audioManager() =
+    appContext.reactContext?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+
+  /** Players pause for transient focus and get it back, so they can resume, once it is abandoned. */
+  @RequiresApi(Build.VERSION_CODES.O)
+  @Synchronized
+  private fun pauseMedia() {
+    if (mediaPause != null) return
+    val request =
+      AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE).build()
+    if (audioManager()?.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+      mediaPause = request
+    }
+  }
+
+  @RequiresApi(Build.VERSION_CODES.O)
+  @Synchronized
+  private fun resumeMedia() {
+    mediaPause?.let { audioManager()?.abandonAudioFocusRequest(it) }
+    mediaPause = null
   }
 
   private fun ModuleDefinitionBuilder.defineDecodeRecording() {

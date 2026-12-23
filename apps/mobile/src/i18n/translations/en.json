@@ -1,5 +1,6 @@
 {
   "50b334d6f70f8d11": "Raw audio",
+  "d97a7bc3638a79b5": "Pause media while dictating",
   "e5b62c3f63ffccc9": "Attach a recording instead of transcribing it when the model supports audio.",
   "a412efdadf33bfca": "This model accepts audio. You can turn on raw audio in Voice settings.",
   "86e2b95d33827ca8": "Voice settings",
@@ -2103,6 +2104,7 @@
   "488fc9e2bd5323f0": ["Download ", ["model"]],
   "62f9788402a6a6eb": "Voice input uses the first connected microphone in this list. Tap a row to reorder it. A wired or Bluetooth microphone is added by name when detected or used; swipe left on a named microphone to forget it.",
   "4e85a11ace639888": "Detect connected microphones",
+  "63682b53a9fea07d": "Pause music and videos while the microphone is on, then resume them.",
   "9eb02ae37e08e478": [["provider"], " no longer lists ", ["model"], ". Dictation stays off until you choose another model."],
   "3dd684fce2f7fd48": "Search transcription models",
   "03d9a1d805e28e75": "No transcription model matches.",

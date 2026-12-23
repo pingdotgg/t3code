@@ -106,6 +106,7 @@ const SETTINGS_SEARCH_TERMS = {
   ],
   SettingsVoice: [
     msg("Raw audio"),
+    msg("Pause media while dictating"),
     msg({ context: "settings search keyword" })`microphone`,
     msg({ context: "settings search keyword" })`dictation`,
     msg({ context: "settings search keyword" })`transcription`,

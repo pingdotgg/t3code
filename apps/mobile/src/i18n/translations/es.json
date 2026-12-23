@@ -1,5 +1,6 @@
 {
   "50b334d6f70f8d11": "Audio original",
+  "d97a7bc3638a79b5": "Pausar multimedia al dictar",
   "e5b62c3f63ffccc9": "Adjunta la grabación sin transcribirla cuando el modelo admita audio.",
   "a412efdadf33bfca": "Este modelo admite audio. Puedes activar el audio original en los ajustes de voz.",
   "86e2b95d33827ca8": "Ajustes de voz",
@@ -2103,6 +2104,7 @@
   "488fc9e2bd5323f0": ["Descargar ", ["model"]],
   "62f9788402a6a6eb": "La entrada de voz usa el primer micrófono conectado de esta lista. Toca una fila para reordenarla. Un micrófono con cable o Bluetooth se añade por su nombre cuando se detecta o se usa; desliza hacia la izquierda en un micrófono con nombre para olvidarlo.",
   "4e85a11ace639888": "Detectar micrófonos conectados",
+  "63682b53a9fea07d": "Pausa la música y los vídeos mientras el micrófono está activo y los reanuda después.",
   "9eb02ae37e08e478": [["provider"], " ya no ofrece ", ["model"], ". El dictado seguirá desactivado hasta que elijas otro modelo."],
   "3dd684fce2f7fd48": "Buscar modelos de transcripción",
   "03d9a1d805e28e75": "Ningún modelo de transcripción coincide.",

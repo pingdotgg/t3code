@@ -19,6 +19,7 @@ import {
   rememberMicrophones,
 } from "../../lib/microphonePriority";
 import { getLocalVoiceTranscriber } from "../../native/voiceTranscription";
+import { isOtherAudioPlaying, pauseMedia, resumeMedia } from "../../native/voiceMediaPause";
 import { createVoiceRecorder } from "../../native/voiceRecorder";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { getNativeShowcaseScene } from "../showcase/nativeShowcaseScene";
@@ -197,19 +198,26 @@ export const voiceInputAtom = Atom.make((get) => {
           : null;
         const builtInMicFirst =
           Platform.OS === "ios" && recordingMicrophoneOrder?.[0]?.kind === "builtIn";
+        const pausesMedia = preferences?.voicePauseMedia === true;
+        if (pausesMedia) pauseMedia();
         // iOS doNotMix adds ~800 ms to AVAudioSession.setActive(true) even when idle.
         await activateAudioSession(token, {
           allowBluetoothRecording: !builtInMicFirst,
-          mixWithOthers: Platform.OS === "ios",
+          mixWithOthers: Platform.OS === "ios" && !(pausesMedia && isOtherAudioPlaying()),
         });
       } catch (error) {
         await releaseAudioSession(token).catch(() => {});
+        resumeMedia();
         throw error;
       }
     },
     releaseRecording: async () => {
-      if (audioToken) await releaseAudioSession(audioToken);
-      audioToken = null;
+      try {
+        if (audioToken) await releaseAudioSession(audioToken);
+        audioToken = null;
+      } finally {
+        resumeMedia();
+      }
     },
     deleteRecording: (uri) => new File(uri).delete(),
     sampleRecording: () => {

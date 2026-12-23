@@ -1,5 +1,6 @@
 {
   "50b334d6f70f8d11": "Audio brut",
+  "d97a7bc3638a79b5": "Mettre les médias en pause pendant la dictée",
   "e5b62c3f63ffccc9": "Joignez un enregistrement sans le transcrire si le modèle accepte les fichiers audio.",
   "a412efdadf33bfca": "Ce modèle accepte les fichiers audio. Vous pouvez activer l’audio brut dans les paramètres vocaux.",
   "86e2b95d33827ca8": "Paramètres vocaux",
@@ -2103,6 +2104,7 @@
   "488fc9e2bd5323f0": ["Télécharger ", ["model"]],
   "62f9788402a6a6eb": "Voice input uses the first connected microphone in this list. Tap a row to reorder it. A wired or Bluetooth microphone is added by name when detected or used; swipe left on a named microphone to forget it.",
   "4e85a11ace639888": "Detect connected microphones",
+  "63682b53a9fea07d": "Met la musique et les vidéos en pause tant que le micro est actif, puis les reprend.",
   "9eb02ae37e08e478": [["provider"], " ne propose plus ", ["model"], ". La dictée reste désactivée jusqu’à ce que vous choisissiez un autre modèle."],
   "3dd684fce2f7fd48": "Rechercher des modèles de transcription",
   "03d9a1d805e28e75": "No transcription model matches.",

@@ -20,6 +20,7 @@ import {
   type MicrophoneKind,
   microphoneEntryKey,
 } from "../../lib/microphonePriority";
+import { canPauseMedia } from "../../native/voiceMediaPause";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
@@ -501,6 +502,20 @@ export function SettingsVoiceAdvancedRouteScreen() {
             );
           })}
         </SettingsSection>
+        {canPauseMedia ? (
+          <SettingsSection>
+            <SettingsSwitchRow
+              label={gt`Pause media while dictating`}
+              subtitle={gt`Pause music and videos while the microphone is on, then resume them.`}
+              value={
+                AsyncResult.isSuccess(preferencesResult) &&
+                preferencesResult.value.voicePauseMedia === true
+              }
+              disabled={!ready}
+              onValueChange={(voicePauseMedia) => void savePreferences({ voicePauseMedia })}
+            />
+          </SettingsSection>
+        ) : null}
         <ReadAloudSection />
       </ScrollView>
     </SettingsScreen>
