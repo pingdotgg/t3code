@@ -7,7 +7,10 @@ import {
   TurnItemId,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
-import { makeThreadRequestsResolvedAnnouncer } from "@t3tools/client-runtime/state/thread-requests";
+import {
+  derivePendingThreadRequests,
+  makeThreadRequestsResolvedAnnouncer,
+} from "@t3tools/client-runtime/state/thread-requests";
 import { useLayoutEffect, useRef, type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -96,6 +99,7 @@ function useProbeRequests({ environmentId, projection, loading = false, draftTar
     environmentId,
     activeThreadId: projection.thread.id,
     serverProjection: loading ? null : projection,
+    pendingRequests: loading ? null : derivePendingThreadRequests(projection),
     supportsQuestionAttachments: false,
     composerDraftTarget: draftTarget ?? { environmentId, threadId: projection.thread.id },
     setComposerDraftPrompt: (target, prompt) =>

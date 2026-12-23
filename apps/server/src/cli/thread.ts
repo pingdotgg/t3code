@@ -1,7 +1,8 @@
-import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 
 import {
   ModelSelection,
+  NonBlankString,
   NonNegativeInt,
   OrchestratorMcpFailure,
   OrchestratorMcpThreadListResult,
@@ -937,20 +938,7 @@ const titleFromMessage = (message: string) => {
       .split(/[\r\n\u2028\u2029]/, 1)[0]
       ?.trim() ?? "";
   if (firstLine.length <= TITLE_MAX_CHARS) return firstLine;
-  const kept: string[] = [];
-  let length = 0;
-  let next = "";
-  for (const { segment } of graphemeSegmenter().segment(firstLine)) {
-    if (length + segment.length > TITLE_MAX_CHARS - 1) {
-      next = segment;
-      break;
-    }
-    kept.push(segment);
-    length += segment.length;
-  }
-  // Some marks, such as Myanmar vowel signs, start their own grapheme; never cut one off its letter.
-  while (kept.length > 0 && /^\p{M}/u.test(next)) next = kept.pop() ?? "";
-  return `${kept.join("").trimEnd()}…`;
+  return `${graphemePrefix(firstLine, TITLE_MAX_CHARS - 1).trimEnd()}…`;
 };
 
 /** A title read off a `/compact` message was not chosen, so the next real message names the thread. */
@@ -1078,6 +1066,7 @@ const decodeThreadId = (value: string) =>
 const threadListCommand = Command.make("list", {
   ...projectLocationFlags,
   project: Flag.String("project").pipe(
+    Flag.withSchema(NonBlankString),
     Flag.withDescription("Project id or a path inside the project. Defaults to this directory."),
     Flag.withDefault("."),
   ),
@@ -1119,6 +1108,7 @@ const threadListCommand = Command.make("list", {
 const threadStartCommand = Command.make("start", {
   ...projectLocationFlags,
   project: Argument.String("project").pipe(
+    Argument.withSchema(NonBlankString),
     Argument.withDescription("Project id or a path inside the project, such as ."),
   ),
   message: messageArgument,
@@ -1250,6 +1240,7 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
   tools: ThreadTools,
   threadId: ThreadId,
   message: string,
+  fresh: boolean,
 ) {
   const { requestIds } = yield* tools.call(
     "t3_pending_request",
@@ -1258,6 +1249,11 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
   );
   const [requestId, ...others] = requestIds;
   if (requestId === undefined) return null;
+  if (fresh) {
+    return yield* new ThreadUsageError({
+      detail: `Thread ${threadId} is waiting on a question, so --fresh can't start a new session. Answer the question first (send without --fresh, or in T3 Code).`,
+    });
+  }
   if (others.length > 0) {
     return yield* new ThreadUsageError({
       detail: `Thread ${threadId} is waiting on ${requestIds.length} questions. Answer them in T3 Code.`,
@@ -1291,6 +1287,12 @@ const threadSendCommand = Command.make("send", {
   ...projectLocationFlags,
   thread: threadArgument,
   message: messageArgument,
+  fresh: Flag.Boolean("fresh").pipe(
+    Flag.withDescription(
+      "Start a new provider session without the thread's earlier context, like /clear in the composer.",
+    ),
+    Flag.withDefault(false),
+  ),
   outputSchema: outputSchemaFlag,
   wait: waitFlag,
   json: jsonFlag,
@@ -1308,7 +1310,7 @@ const threadSendCommand = Command.make("send", {
         Effect.fn("cli.thread.send")(function* (tools) {
           // Work already running when this is sent is not this message's to wait for.
           const followWakes = flags.wait ? yield* threadIsIdle(tools, threadId) : false;
-          const requestId = yield* answerPendingQuestion(tools, threadId, message);
+          const requestId = yield* answerPendingQuestion(tools, threadId, message, flags.fresh);
           if (requestId !== null) {
             if (flags.wait) {
               const { thread } = yield* tools.call(
@@ -1327,7 +1329,13 @@ const threadSendCommand = Command.make("send", {
           }
           const sent = yield* tools.call(
             "t3_thread_send",
-            { threadId, message, mode: "queue", ...output },
+            {
+              threadId,
+              message,
+              mode: "queue",
+              ...(flags.fresh ? { freshContext: true } : {}),
+              ...output,
+            },
             OrchestratorMcpThreadSendResult,
           );
           if (flags.wait) {
