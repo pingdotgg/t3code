@@ -224,6 +224,17 @@ export interface GhosttyMouseInput {
 // advertises xterm-256color, whose kf15/kf27/... are CSI 1;m R. Terminfo keys only apply in
 // keypad-transmit mode (smkx), so that mode marks a terminfo reader; raw parsers never set it.
 const MODIFIED_F3 = /^\x1b\[13;(\d+)~$/;
+// Ghostty's legacy fixterms encoder sends these chords as CSI-u, which plain shells do not parse.
+// Match xterm's control bytes unless an app enabled the Kitty keyboard protocol.
+const LEGACY_CTRL_CSI_U = new Map([
+  ["\x1b[96;5u", "\x00"], // Ctrl+`
+  ["\x1b[64;5u", "\x00"], // Ctrl+@ (Ctrl+Shift+2)
+  ["\x1b[105;5u", "\t"], // Ctrl+I
+  ["\x1b[73;5u", "\t"], // Ctrl+CapsLock+I
+  ["\x1b[109;5u", "\r"], // Ctrl+M
+  ["\x1b[77;5u", "\r"], // Ctrl+CapsLock+M
+  ["\x1b[91;5u", "\x1b"], // Ctrl+[
+]);
 /** Exports and style offsets `readCell` resolves once per core instead of per cell. */
 interface CellReader {
   readonly getMulti: ReturnType<GhosttyRuntime["fn"]>;
@@ -782,6 +793,15 @@ export class GhosttyTerminalCore {
         ),
       ),
     );
+    // With Caps Lock on, Ghostty can report Ctrl+Shift+I and Ctrl+Shift+M without the Shift modifier.
+    const legacy = LEGACY_CTRL_CSI_U.get(encoded);
+    if (
+      legacy !== undefined &&
+      !event.metaKey &&
+      !(event.shiftKey && /^[im]$/i.test(event.key)) &&
+      this.kittyKeyboardFlags() === 0
+    )
+      return legacy;
     return MODIFIED_F3.test(encoded) && this.modeEnabled(66) && this.kittyKeyboardFlags() === 0
       ? encoded.replace(MODIFIED_F3, "\x1b[1;$1R")
       : encoded;
@@ -1377,20 +1397,54 @@ export class GhosttyTerminalCore {
     if (rawCells !== 0) {
       const cellsSelect = this.runtime.fn("ghostty_render_state_row_cells_select");
       let cellsIterator = 0;
+      // The last decoded cell of the current run, keyed by its raw bits minus the codepoint.
+      // Style IDs are only meaningful within one page, so the template never outlives this row.
+      let runLow = 0;
+      let runHigh = 0;
+      let runCell: GhosttyCell | null = null;
       for (let x = 0; x < cols; x += 1) {
         // Decoding a styled cell can grow WASM memory; the borrowed view itself stays put.
         const view = this.runtime.memoryDataView();
         const low = view.getUint32(rawCells + x * 8, true);
-        const codepoint = low >>> 2;
-        // Content tag CODEPOINT (0) with every other bit clear: default style, narrow, no link.
-        if (
-          (low & 3) === 0 &&
-          (codepoint === 0 || (codepoint >= 0x20 && codepoint < 0x7f)) &&
-          view.getUint32(rawCells + x * 8 + 4, true) === 0
-        ) {
-          cells.push(this.plainCell(codepoint, defaultForeground, defaultBackground));
+        const high = view.getUint32(rawCells + x * 8 + 4, true);
+        const tag = low & 3;
+        // The low word also holds the bottom six style ID bits above the 24-bit content.
+        const codepoint = tag === 0 ? (low >>> 2) & 0xffffff : 0;
+        const printable = codepoint >= 0x20 && codepoint < 0x7f;
+        // Narrow, no link and no other metadata above the style ID. Graphemes (tag 1) keep text
+        // outside the cell; background-only cells (tags 2 and 3) carry their color in the bits.
+        if (high >>> 10 === 0 && (tag === 0 ? printable || codepoint === 0 : tag !== 1)) {
+          if (tag === 0 && low >>> 26 === 0 && high === 0) {
+            runCell = null;
+            cells.push(this.plainCell(codepoint, defaultForeground, defaultBackground));
+            continue;
+          }
+          const keyLow = tag === 0 ? low & 0xfc000003 : low;
+          const text = printable ? String.fromCharCode(codepoint) : "";
+          if (runCell !== null && keyLow === runLow && high === runHigh) {
+            // Same raw bits apart from plain ASCII text, so only the text can differ.
+            cells.push({ ...runCell, text });
+            continue;
+          }
+          cellsIterator ||= this.rowCells(iterator);
+          this.assertSuccess(
+            "ghostty_render_state_row_cells_select",
+            cellsSelect(cellsIterator, x),
+          );
+          const cell = this.readCell(
+            cellsIterator,
+            cells,
+            cols,
+            defaultForeground,
+            defaultBackground,
+          );
+          cells.push(cell);
+          runLow = keyLow;
+          runHigh = high;
+          runCell = cell;
           continue;
         }
+        runCell = null;
         cellsIterator ||= this.rowCells(iterator);
         this.assertSuccess("ghostty_render_state_row_cells_select", cellsSelect(cellsIterator, x));
         cells.push(this.readCell(cellsIterator, cells, cols, defaultForeground, defaultBackground));

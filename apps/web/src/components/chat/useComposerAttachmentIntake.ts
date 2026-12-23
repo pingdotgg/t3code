@@ -8,7 +8,7 @@ import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
 import {
   type ComposerContextReference,
   collectInlineContextIds,
@@ -41,9 +41,11 @@ import {
 import {
   fileAttachmentTooLargeMessage,
   formatAttachmentSize,
+  uploadTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
 import { fileContextReference, imageContextReference } from "~/lib/composerContextRecords";
 import { isMacPlatform, randomUUID } from "~/lib/utils";
+import type { IndirectUploadRoute } from "@t3tools/client-runtime/connection";
 import {
   nextPastedTextFileName,
   pastedTextDisposition,
@@ -92,6 +94,7 @@ export function useComposerAttachmentIntake(input: {
   readonly attachmentTargetKey: string;
   readonly attachmentDraftTarget: ChatComposerProps["composerDraftTarget"];
   readonly fileStagingLimit: number | null;
+  readonly indirectUploadRoute: IndirectUploadRoute | null;
   /** Attachments the message keeps outside the draft, such as a queued message's while it is edited. */
   readonly existingAttachmentNames?: ReadonlyArray<string> | undefined;
   readonly promptRef: ChatComposerProps["promptRef"];
@@ -149,6 +152,7 @@ export function useComposerAttachmentIntake(input: {
     attachmentTargetKey,
     attachmentDraftTarget,
     fileStagingLimit,
+    indirectUploadRoute,
     existingAttachmentNames,
     promptRef,
     composerImagesRef,
@@ -253,7 +257,12 @@ export function useComposerAttachmentIntake(input: {
         attachmentKind === "file" && fileStagingLimit === null
           ? m(msg("This server does not support file attachments."))
           : attachmentKind === "file" && fileStagingLimit !== null && file.size > fileStagingLimit
-            ? fileAttachmentTooLargeMessage(file.name, fileStagingLimit, m)
+            ? uploadTooLargeMessage(
+                { name: file.name, sizeBytes: file.size },
+                fileStagingLimit,
+                indirectUploadRoute,
+                m,
+              )
             : attachmentKind === "unsupported-image"
               ? m(
                   msg`'${{ name: file.name }}' is not a supported image type. Attach GIF, HEIC, HEIF, JPEG, PNG, or WebP images.`,

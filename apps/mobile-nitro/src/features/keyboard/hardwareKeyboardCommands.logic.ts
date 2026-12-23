@@ -1,7 +1,8 @@
+import { createThreadJumpHints } from "@t3tools/client-runtime/thread-jump-hints";
 import {
   THREAD_JUMP_KEYBINDING_COMMANDS,
   type ThreadJumpKeybindingCommand,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/keybindings";
 
 export type HardwareKeyboardCommand =
   | ThreadJumpKeybindingCommand
@@ -20,7 +21,12 @@ export type HardwareKeyboardCommand =
   | "copyThreadReference"
   | "toggleSidebar"
   | "toggleInspector"
-  | "cycleHost";
+  | "cycleHost"
+  // Native key capture reports the jump modifier held alone, and let go.
+  | "threadJumpHold"
+  | "threadJumpRelease";
+
+export const threadJumpHints = createThreadJumpHints();
 
 export type CommandHandler = (command: HardwareKeyboardCommand) => boolean | void;
 

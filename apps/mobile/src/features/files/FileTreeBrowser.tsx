@@ -1,7 +1,7 @@
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { Button } from "../../components/ui/Button";
 import { LegendList } from "@legendapp/list/react-native";
-import type { ProjectEntry } from "@t3tools/contracts";
+import type { ProjectEntry } from "@t3tools/contracts/project";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { T, useGT } from "gt-react-native";
@@ -183,7 +183,7 @@ export function FileTreeBrowser(props: {
     if (expand) onLoadDirectory(path, true);
     setExpandedPaths((current) => {
       const next = new Set(current);
-      if (next.has(path)) {
+      if (!expand) {
         next.delete(path);
       } else {
         next.add(path);
@@ -209,7 +209,11 @@ export function FileTreeBrowser(props: {
     <FileTreeRow
       item={item}
       selected={item.node.kind === "file" && item.node.path === selectedPath}
-      expanded={expandedPaths.has(item.node.path)}
+      expanded={
+        props.searchResultPaths !== null
+          ? item.node.kind === "directory"
+          : expandedPaths.has(item.node.path)
+      }
       loading={loadingDirectories.has(item.node.path)}
       onPressDirectory={toggleDirectory}
       onPreviewFile={onPreviewFile}

@@ -1,11 +1,9 @@
 import { useEffect } from "react";
+import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-  RuntimeRequestId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { makeThreadRequestsResolvedAnnouncer } from "@t3tools/client-runtime/state/thread-requests";
 import { PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES } from "@t3tools/client-runtime/text-paste";
@@ -146,6 +144,7 @@ it.each(["available", "full", "duplicate"] as const)(
             attachmentTargetKey: question,
             attachmentDraftTarget: question,
             fileStagingLimit: null,
+            indirectUploadRoute: null,
             promptRef: { current: "" },
             composerImagesRef: { current: [] },
             composerFilesRef: { current: [] },
@@ -242,6 +241,7 @@ it("prepares a repeated paste without a tile, and still keeps a different image"
     attachmentTargetKey: target,
     attachmentDraftTarget: target,
     fileStagingLimit: null,
+    indirectUploadRoute: null,
     promptRef: { current: "" },
     composerImagesRef,
     composerFilesRef: { current: [] },
@@ -305,6 +305,7 @@ it("keeps a file whose bytes differ from a held file with the same name, type an
         attachmentTargetKey: target,
         attachmentDraftTarget: target,
         fileStagingLimit: 1024 * 1024,
+        indirectUploadRoute: null,
         promptRef: { current: "" },
         composerImagesRef: { current: [] },
         composerFilesRef: { current: [] },
@@ -365,6 +366,7 @@ it("keeps an edited copy of a file restored after reload without its bytes", asy
         attachmentTargetKey: target,
         attachmentDraftTarget: target,
         fileStagingLimit: 1024 * 1024,
+        indirectUploadRoute: null,
         promptRef: { current: "" },
         composerImagesRef: { current: [] },
         composerFilesRef: { current: [] },
@@ -410,6 +412,7 @@ it("names folded pastes from the draft's current files", async () => {
     attachmentTargetKey: target,
     attachmentDraftTarget: target,
     fileStagingLimit: 1024 * 1024,
+    indirectUploadRoute: null,
     promptRef: { current: "" },
     composerImagesRef: { current: [] },
     // Lags the store until React commits, as in the composer.
@@ -517,6 +520,7 @@ it("falls back to local file paths when files exceed attachment limits", async (
     attachmentTargetKey: target,
     attachmentDraftTarget: target,
     fileStagingLimit: limit,
+    indirectUploadRoute: null,
     promptRef: { current: "" },
     composerImagesRef: { current: [] },
     composerFilesRef: { current: [] },
@@ -649,6 +653,7 @@ it("adds a pasted file whose held match was removed while a path fallback ran", 
         attachmentTargetKey: target,
         attachmentDraftTarget: target,
         fileStagingLimit: limit,
+        indirectUploadRoute: null,
         promptRef: { current: "" },
         composerImagesRef: { current: [] },
         composerFilesRef: { current: [] },

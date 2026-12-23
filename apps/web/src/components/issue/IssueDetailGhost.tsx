@@ -1,10 +1,10 @@
-import type { IssueListEntry } from "@t3tools/contracts";
+import type { IssueListEntry } from "@t3tools/contracts/issue";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 
 import { Button } from "../ui/button";
 import { PullRequestDetailTitleRow } from "../pullRequest/PullRequestDetailLayout";
@@ -58,13 +58,13 @@ export function IssueDetailGhost({ seed }: { seed?: IssueListEntry | null }) {
             <PullRequestActorLabel actor={seed.author} />
             <span>
               <T>
-                opened <Var>{formatRelativeTimeLabel(seed.createdAt, undefined, messages)}</Var>
+                opened <Var>{formatRelativeTimeLabel(seed.createdAt, messages)}</Var>
               </T>
             </span>
             {seed.closedAt ? (
               <span>
                 <T>
-                  closed <Var>{formatRelativeTimeLabel(seed.closedAt, undefined, messages)}</Var>
+                  closed <Var>{formatRelativeTimeLabel(seed.closedAt, messages)}</Var>
                 </T>
               </span>
             ) : null}
