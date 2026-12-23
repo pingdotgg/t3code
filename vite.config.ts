@@ -274,11 +274,51 @@ const EFFECT_RULES = {
   "effecttsgo/yield-in-call-argument": "off",
 } as const;
 
+export const lintIgnorePatterns = [
+  ".repos",
+  ".repos/**",
+  "infra/task-cache/vendor/**",
+  "dist",
+  "dist-electron",
+  "node_modules",
+  "pnpm-lock.yaml",
+  "*.tsbuildinfo",
+  "**/routeTree.gen.ts",
+  "**/*.graphql.ts",
+  "packages/source-control-github/schema/**",
+  "apps/server/schema/**",
+  "apps/mobile/android/**",
+  "apps/mobile/ios/**",
+  "apps/mobile/uniwind-types.d.ts",
+  // These re-export nitrogen output, which exists only after a native prepare.
+  "apps/mobile-nitro/Modules/**/*.nitro.ts",
+];
+
+// Registered always so a disable comment for intentional English counts as used.
+// `vp run i18n:untranslated` runs it alone through vite.i18n-audit.config.ts.
+export const untranslatedCopy = {
+  files: [
+    "apps/web/src/**",
+    "apps/mobile/src/**",
+    "apps/mobile-nitro/src/**",
+    "packages/client-runtime/src/**",
+  ],
+  excludeFiles: [
+    "**/*.{test,spec,story,bench}.{ts,tsx}",
+    "**/{test,testkit,testing,fixtures}/**",
+    "**/*.test-fixtures.ts",
+    "**/{test-fixtures,*TestFixtures}.ts",
+    "apps/mobile/src/features/development/**",
+    "packages/client-runtime/src/rpc/**",
+  ],
+  rules: { "t3code/no-untranslated-copy": "error" as const },
+};
+
 export default defineConfig({
   run: {
     cache: taskCacheConfig,
     tasks: {
-      ...cachedTestTasks(process.env.T3_CACHED_TESTS),
+      ...cachedTestTasks(process.env.T3_CACHED_TESTS_FILE),
     },
   },
   resolve: {
@@ -385,28 +425,18 @@ export default defineConfig({
           trailingComma: "none",
         },
       },
+      {
+        // Short messages on one line. Collapsing also undoes the indentation `gt generate` writes.
+        files: ["apps/*/src/i18n/translations/*.json"],
+        options: {
+          printWidth: 320,
+          objectWrap: "collapse",
+        },
+      },
     ],
   },
   lint: {
-    ignorePatterns: [
-      ".repos",
-      ".repos/**",
-      "infra/task-cache/vendor/**",
-      "dist",
-      "dist-electron",
-      "node_modules",
-      "pnpm-lock.yaml",
-      "*.tsbuildinfo",
-      "**/routeTree.gen.ts",
-      "**/*.graphql.ts",
-      "packages/source-control-github/schema/**",
-      "apps/server/schema/**",
-      "apps/mobile/android/**",
-      "apps/mobile/ios/**",
-      "apps/mobile/uniwind-types.d.ts",
-      // These re-export nitrogen output, which exists only after a native prepare.
-      "apps/mobile-nitro/Modules/**/*.nitro.ts",
-    ],
+    ignorePatterns: lintIgnorePatterns,
     plugins: [
       "eslint",
       "oxc",
@@ -551,7 +581,12 @@ export default defineConfig({
       },
       {
         // The clients have no Effect platform layer to supply these.
-        files: ["apps/web/**", "apps/mobile/**", "apps/mobile-nitro/**"],
+        files: [
+          "apps/web/**",
+          "apps/mobile/**",
+          "apps/mobile-nitro/**",
+          "packages/terminal-ghostty/**",
+        ],
         rules: {
           "effecttsgo/global-console": "off",
           "effecttsgo/global-date": "off",
@@ -713,6 +748,26 @@ export default defineConfig({
         },
       },
       {
+        // The Worker evaluates everything it imports at startup, under Cloudflare's CPU limit.
+        files: ["infra/relay/src/**"],
+        rules: {
+          "eslint/no-restricted-imports": [
+            "error",
+            {
+              paths: [
+                ...RESTRICTED_IMPORT_PATHS,
+                RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS,
+                {
+                  name: "@t3tools/contracts",
+                  message:
+                    "The full contracts package slows Worker startup; import a subpath such as @t3tools/contracts/relay.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
         files: ["apps/server/src/**", "packages/source-control-*/src/server/**"],
         rules: {
           "eslint/no-restricted-imports": [
@@ -840,25 +895,7 @@ export default defineConfig({
           ],
         },
       },
-      // Registered always so a disable comment for intentional English counts as used.
-      // `vp run i18n:untranslated` counts what it flags.
-      {
-        files: [
-          "apps/web/src/**",
-          "apps/mobile/src/**",
-          "apps/mobile-nitro/src/**",
-          "packages/client-runtime/src/**",
-        ],
-        excludeFiles: [
-          "**/*.{test,spec,story,bench}.{ts,tsx}",
-          "**/{test,testkit,testing,fixtures}/**",
-          "**/*.test-fixtures.ts",
-          "**/{test-fixtures,*TestFixtures}.ts",
-          "apps/mobile/src/features/development/**",
-          "packages/client-runtime/src/rpc/**",
-        ],
-        rules: { "t3code/no-untranslated-copy": "error" },
-      },
+      untranslatedCopy,
       {
         // React Compiler owns memoization; upstream rules do not ban redundant useMemo/useCallback.
         files: ["apps/web/src/**/*.{ts,tsx}"],
