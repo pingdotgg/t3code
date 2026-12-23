@@ -86,6 +86,7 @@ export function useLoadBalancedEnvironment(
       readonly resources: HostResourcesSnapshot | null;
       readonly receivedAt: number;
     }>,
+    now: number,
   ) =>
     chooseLoadBalancedEnvironment(
       snapshots.map((snapshot) => ({
@@ -94,7 +95,7 @@ export function useLoadBalancedEnvironment(
         alwaysOn: registry.get(serverEnvironment.configValueAtom(snapshot.environmentId))
           ?.environment.alwaysOn,
       })),
-      Date.now(),
+      now,
     ) as EnvironmentId | null;
   const refreshSelection = async (ids: readonly EnvironmentId[]) => {
     const now = Date.now();
@@ -105,7 +106,7 @@ export function useLoadBalancedEnvironment(
         : [];
     });
     // One missing snapshot could be the best machine, so only a full set skips the round trip.
-    const selected = held.length === ids.length ? select(held) : null;
+    const selected = held.length === ids.length ? select(held, now) : null;
     if (selected !== null) return selected;
     const refreshed = await Promise.all(
       ids.map(async (environmentId) => {
@@ -121,7 +122,7 @@ export function useLoadBalancedEnvironment(
         };
       }),
     );
-    return select(refreshed);
+    return select(refreshed, Date.now());
   };
   const { evaluatedAt, resources } = useAtomValue(hostResourcesAtom(environmentIds.join("\n")));
   const pending = resources.some((resource) => resource.pending);

@@ -189,7 +189,8 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     needsLoadBalancing ? loadBalancingCandidates : [],
     loadBalancingSettings.loadBalancingWeights,
     draftId,
-    loadBalancingCandidates,
+    // Send leaves a draft with attachments on its machine.
+    composerHasAttachments ? [] : loadBalancingCandidates,
   );
   const mountedRoutingScope = useRef<object | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- invalidates send preparation when the draft or project scope closes
