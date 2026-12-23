@@ -1,14 +1,21 @@
+import type { AcpRegistrySearchAgent } from "@t3tools/contracts/acpRegistry";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   ProviderDriverKind,
   type ProviderInstanceConfig,
 } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import * as Cause from "effect/Cause";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import { settleFormSave, startFormSave } from "./environmentForm.ts";
 import {
+  addProviderTo,
+  chooseAcpAgent,
   chooseNewProvider,
+  newProviderOptions,
   type NewProviderForm,
   newProviderForm,
   newProviderView,
@@ -67,6 +74,43 @@ describe("new provider", () => {
         displayName: "Work",
         config: { homePath: "~/.claude-work" },
       },
+    });
+  });
+
+  it("adds an agent only where its download worked", async () => {
+    const mac = environment("mac");
+    const mini = environment("mini");
+    const [registry] = newProviderOptions([mac, mini]).agents;
+    let form = chooseNewProvider(newProviderForm([mac, mini]), registry!, uuid);
+    form = toggleNewProviderEnvironment(form, mac.environmentId);
+    form = toggleNewProviderEnvironment(form, mini.environmentId);
+    form = chooseAcpAgent(form, {
+      id: "devin",
+      name: "Devin",
+      icon: null,
+    } as AcpRegistrySearchAgent);
+    const { sent } = view(form, mac, mini);
+    const created: string[] = [];
+    const outcome = await addProviderTo(
+      [mac, mini],
+      sent!,
+      () => ({}),
+      async (id) => {
+        created.push(id);
+        return AsyncResult.success(null);
+      },
+      async (id, agentId) =>
+        id === "mini" && agentId === "devin"
+          ? AsyncResult.failure(Cause.fail(new Error("No build for this machine.")))
+          : AsyncResult.success(null),
+    );
+    expect(created).toEqual(["mac"]);
+    expect(
+      outcome.failed.map(({ environment: { label }, reason }) => [label, reason(mSource)]),
+    ).toEqual([["mini", "No build for this machine."]]);
+    expect(sent).toMatchObject({
+      instanceId: "acpRegistry_devin",
+      instance: { displayName: "Devin" },
     });
   });
 

@@ -1,4 +1,6 @@
 {
+  "aba00bc39c08e837": ["Already added on ", ["environments"]],
+  "6b938dd7b55e7e27": ["Not available on ", ["environments"]],
   "a412efdadf33bfca": "This model accepts audio. You can turn on raw audio in Voice settings.",
   "86e2b95d33827ca8": "Voice settings",
   "fb3692e31c480e22": "Record audio",
@@ -184,6 +186,8 @@
   "b1b6544a2908aef6": "Issues",
   "883cb1fd1467ce6f": "Usage",
   "a08fa7fae2c83e8c": "Codex with your ChatGPT subscription",
+  "a1dd2ca7b02c0f85": "ACP Registry",
+  "281495af8cfb8c0b": "Search agents that speak the Agent Client Protocol",
   "a4656c0da1840e7b": ["Using ", ["names"], " requires ", ["providerName"], " ", ["version"], " or newer, but the claude-code Homebrew cask only has ", ["latestVersion"], ". Switch to the claude-code@latest cask: ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -7364,6 +7368,7 @@
   "26be4b5c77d7d068": "Instance ID must start with a letter and use only letters, digits, '-', or '_'.",
   "1353c99d1abbf66b": ["An instance named '", ["id"], "' already exists."],
   "169e08ba80f5ac2b": "This session can view providers but can't change their settings.",
+  "20fb9b2fa519d081": "Already added",
   "f2d17df44c89ca5c": [["provider"], " isn't installed. You can install it when you sign in."],
   "b32fc56bbecf4451": [["provider"], " Workspace"],
   "a9985abc10c7d5b5": "Executable is required.",
@@ -7378,6 +7383,7 @@
   "c269e209043238c5": "Show more",
   "f26ff5861e819ae9": "More providers",
   "b52d5696e3dd83ca": "Enter manually",
+  "89f5fbe6118a6737": "A registry ID, or a command on the environment",
   "c3f9fa259cdecbbd": ["Run an installed ACP executable on ", ["environment"], "."],
   "75f79257fbe9b637": "Enter an official registry ID and any local executable or auth override.",
   "27fc1a3908e0c7bd": ["Open documentation for ", ["name"], " (", ["id"], ")"],

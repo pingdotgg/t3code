@@ -54,7 +54,9 @@ export function ProvidersScreen() {
   const environmentMenu = useSettingsEnvironmentMenu();
   const { scopeConfigPending } = useSettingsScopeFilter();
   const { environments, online, rows, projectSelected } = useProviderAccounts();
-  const { featured, more } = newProviderOptions(newProviderEnvironments(online, projectSelected));
+  const { featured, more, agents } = newProviderOptions(
+    newProviderEnvironments(online, projectSelected),
+  );
   const readOnly = providersReadOnlyNote(online);
   const open = (row: ProviderAccountRow) => {
     const [cell, ...others] = row.cells;
@@ -115,7 +117,7 @@ export function ProvidersScreen() {
                 }
               />
             )}
-            {featured.length + more.length > 0 ? (
+            {featured.length + more.length + agents.length > 0 ? (
               <ActionRow
                 key="add"
                 icon="plus"

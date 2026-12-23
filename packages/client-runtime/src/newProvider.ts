@@ -1,3 +1,4 @@
+import type { AcpRegistrySearchAgent } from "@t3tools/contracts/acpRegistry";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath, type ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import {
@@ -14,6 +15,11 @@ import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 import { type M, mSource, msg, type Msg } from "gt-i18n";
 
 import {
+  acpAgentToPrepare,
+  acpRegistryAgentConfig,
+  isConfiguredAcpRegistryAgent,
+} from "./acpAgents.ts";
+import {
   type EnvironmentFormChoice,
   environmentFormChoice,
   environmentFormTargets,
@@ -26,8 +32,10 @@ import {
   applyProviderDraft,
   EMPTY_PROVIDER_DRAFT,
   providerDraftProblems,
+  type ProviderArgumentRow,
   type ProviderInstanceDraft,
   type ProviderTextId,
+  withProviderDraftArguments,
   withProviderDraftText,
 } from "./providerInstanceDraft.ts";
 import { deriveAvailableInstanceId, deriveInstanceId } from "./providerInstanceIds.ts";
@@ -36,6 +44,7 @@ import {
   describeProviderInstance,
   managedInstanceLocks,
   managedProviderEnableDenial,
+  readProviderConfigText,
 } from "./providerInstanceSettings.ts";
 import { providerSecretSettings } from "./providerSecretForms.ts";
 import { getProviderSummary } from "./providerStatus.ts";
@@ -53,9 +62,12 @@ const CODEX_DRIVER = ProviderDriverKind.make("codex");
 /** What Add provider lists on mobile. */
 export interface NewProviderOption extends Pick<
   ProviderClientDefinition,
-  "driverKind" | "label" | "badgeLabel"
+  "driverKind" | "badgeLabel"
 > {
   readonly key: string;
+  readonly label: string | Msg;
+  /** An agent is searched for before the details. */
+  readonly searches?: true;
   readonly note?: Msg | string;
 }
 
@@ -73,8 +85,29 @@ const CHATGPT_OPTION: NewProviderOption = {
 export const NEW_PROVIDER_DEFINITIONS: ReadonlyArray<ProviderClientDefinition> =
   providerClients.definitions.filter(({ driverKind }) => driverKind !== ACP_REGISTRY_DRIVER);
 
+const ACP_AGENT_KEY = "acp";
+const ACP_MANUAL_KEY = "acp-manual";
+
+const ACP_OPTIONS: ReadonlyArray<NewProviderOption> = [
+  {
+    key: ACP_AGENT_KEY,
+    driverKind: ProviderDriverKind.make(ACP_REGISTRY_DRIVER),
+    label: msg("ACP Registry"),
+    searches: true,
+    note: msg("Search agents that speak the Agent Client Protocol"),
+  },
+  {
+    key: ACP_MANUAL_KEY,
+    driverKind: ProviderDriverKind.make(ACP_REGISTRY_DRIVER),
+    label: msg("Enter manually"),
+    note: msg("A registry ID, or a command on the environment"),
+  },
+];
+
 /** What the user chose for a provider that isn't added yet. */
 export interface NewProviderDraft {
+  /** The registry agent that was picked, for the ACP Registry option. */
+  readonly agent?: AcpRegistrySearchAgent;
   /** The ID of a new ChatGPT account, which has a name and no other details. */
   readonly chatGptId?: ProviderInstanceId;
   readonly driver: ProviderDriverKind;
@@ -97,7 +130,9 @@ const newProviderDraft = (
   label:
     option.key === CHATGPT_KEY
       ? resolve(msg({ context: "default name for a ChatGPT account" })`Personal`)
-      : option.label,
+      : option.driverKind === ACP_REGISTRY_DRIVER
+        ? ""
+        : resolve(option.label),
   accentColor: "",
   instanceIdOverride: null,
   config: undefined,
@@ -209,7 +244,11 @@ export function newProviderOptions(environments: ReadonlyArray<ProvidersEnvironm
         ...(driverKind === CODEX_DRIVER ? [CHATGPT_OPTION] : []),
       ])
       .filter(allowed);
-  return { featured: options(true), more: options(false) };
+  return {
+    featured: options(true),
+    more: options(false),
+    agents: ACP_OPTIONS.filter(allowed),
+  };
 }
 
 /** Why the policy rules a provider out. Owning Codex's launch settings rules out ChatGPT's. */
@@ -230,9 +269,14 @@ function newProviderDenial(
 function newProviderLock(
   environment: ProvidersEnvironment,
   option: Pick<NewProviderOption, "key" | "driverKind">,
+  agent: AcpRegistrySearchAgent | undefined,
 ) {
   if (!environment.canManage) {
     return msg("This session can view providers but can't change their settings.");
+  }
+  const instances = environment.config?.settings.providerInstances ?? {};
+  if (agent !== undefined && isConfiguredAcpRegistryAgent(instances, agent.id)) {
+    return msg("Already added");
   }
   return newProviderDenial(environment.config?.managedPolicy, option);
 }
@@ -285,6 +329,7 @@ export const sameSentProvider = (left: SentProvider, right: SentProvider) =>
 function newProviderTargets(
   environments: ReadonlyArray<ProvidersEnvironment>,
   option: Pick<NewProviderOption, "key" | "driverKind">,
+  agent: AcpRegistrySearchAgent | undefined,
   choice: NewProviderChoice,
 ) {
   const { attempt } = choice;
@@ -300,7 +345,7 @@ function newProviderTargets(
         : [];
     }),
     ready: isReady,
-    lock: (environment) => newProviderLock(environment, option),
+    lock: (environment) => newProviderLock(environment, option, agent),
     lists: () => true,
   });
 }
@@ -317,6 +362,11 @@ export function addProviderTo(
     environmentId: EnvironmentId,
     mutation: ProviderInstanceMutation,
   ) => Promise<AtomCommandResult<unknown, unknown>>,
+  /** Downloads an ACP agent there, which has to work before the agent is added. */
+  prepare: (
+    environmentId: EnvironmentId,
+    agentId: string,
+  ) => Promise<AtomCommandResult<unknown, unknown>>,
 ): Promise<EnvironmentWriteOutcome<ProvidersEnvironment>> {
   return writeToEnvironments(environments, async ({ environmentId, config }) => {
     const policy = config?.managedPolicy;
@@ -325,6 +375,11 @@ export function addProviderTo(
     }
     if (currentInstances(environmentId)?.[instanceId] !== undefined) {
       return { refused: msg`An instance named '${{ id: instanceId }}' already exists.` };
+    }
+    const agentId = acpAgentToPrepare(instance);
+    if (agentId !== null) {
+      const prepared = await prepare(environmentId, agentId);
+      if (prepared._tag === "Failure") return prepared;
     }
     return create(environmentId, { operation: "create", instanceId, instance });
   });
@@ -338,7 +393,11 @@ function missingProviderPrograms(
   environments: ReadonlyArray<ProvidersEnvironment>,
   draft: Pick<NewProviderDraft, "driver" | "config" | "chatGptId">,
 ) {
-  if (draft.chatGptId !== undefined || hasOwnProgram(draft.config)) {
+  if (
+    draft.chatGptId !== undefined ||
+    draft.driver === ACP_REGISTRY_DRIVER ||
+    hasOwnProgram(draft.config)
+  ) {
     return { missing: [], installable: false, unchecked: false };
   }
   const programs = environments.map((environment) => ({
@@ -481,9 +540,31 @@ export function chooseNewProvider(
   };
 }
 
+/** Picks the registry agent to add. Another one starts over, with its own name. */
+export const chooseAcpAgent = (
+  form: NewProviderForm,
+  agent: AcpRegistrySearchAgent,
+): NewProviderForm =>
+  updateEntry({ ...form, attempted: false }, ({ draft }) =>
+    draft.agent?.id === agent.id
+      ? {}
+      : {
+          draft: {
+            driver: draft.driver,
+            agent,
+            label: agent.name,
+            accentColor: "",
+            instanceIdOverride: null,
+            config: acpRegistryAgentConfig(agent),
+          },
+          texts: EMPTY_PROVIDER_DRAFT,
+        },
+  );
+
 const withoutReferences = ({ draft, texts }: NewProviderEntry): NewProviderEntry => ({
   draft: {
     ...draft,
+    environment: draft.environment?.filter(({ value }) => !isSecretReference(value)),
     config:
       draft.config &&
       Object.fromEntries(
@@ -532,14 +613,29 @@ export const updateNewProviderText = (
 /** Takes the settings of an instance edited by the forms of an instance's own page. */
 export const applyNewProviderInstance = (
   form: NewProviderForm,
-  { config }: ProviderInstanceConfig,
+  { config, environment }: ProviderInstanceConfig,
 ): NewProviderForm =>
-  updateNewProvider(form, { config: config as Record<string, unknown> | undefined });
+  updateNewProvider(form, { config: config as Record<string, unknown> | undefined, environment });
 
-/**
- * One of the new provider's secrets, for its own page, with where its value can come from. A
- * reference names a secret of one environment, so several take only a typed value.
- */
+export const updateNewProviderArguments = (
+  form: NewProviderForm,
+  instance: ProviderInstanceConfig,
+  rows: ReadonlyArray<ProviderArgumentRow>,
+): NewProviderForm =>
+  updateEntry(form, ({ texts }) => ({ texts: withProviderDraftArguments(texts, instance, rows) }));
+
+const ACP_AGENT_ID = /^[a-z0-9][a-z0-9._-]*$/;
+
+/** What an agent entered by hand still lacks: its registry ID, or the command it runs. */
+function acpManualProblems({ config }: ProviderInstanceConfig): ReadonlyArray<ProviderTextId> {
+  if (readProviderConfigText(config, "source") === "local") {
+    return readProviderConfigText(config, "commandPath") === null ? ["config.commandPath"] : [];
+  }
+  const agentId = readProviderConfigText(config, "agentId");
+  return agentId !== null && ACP_AGENT_ID.test(agentId) ? [] : ["config.agentId"];
+}
+
+/** One of the new provider's secrets, for its own page, with where its value can come from. */
 export function newProviderSecret(
   { description, picked, targets }: NewProviderView,
   id: string,
@@ -550,14 +646,20 @@ export function newProviderSecret(
       ? undefined
       : providerSecretSettings(description).find((entry) => entry.id === id);
   if (setting === undefined) return null;
-  const config = picked.length === 1 ? picked[0]!.config : null;
   return {
     setting,
-    sources:
-      setting.acceptsReference && config !== null
-        ? settingSecretSources(config, setting.saved, resolve)
-        : [],
+    sources: setting.acceptsReference ? newProviderSources(picked, setting.saved, resolve) : [],
   };
+}
+
+/** Where a secret can come from. A reference names one environment's own, so several take none. */
+export function newProviderSources(
+  picked: NewProviderView["picked"],
+  saved: Parameters<typeof settingSecretSources>[1],
+  resolve: M = mSource,
+) {
+  const config = picked.length === 1 ? picked[0]!.config : null;
+  return config === null ? [] : settingSecretSources(config, saved, resolve);
 }
 
 export type NewProviderProblem = "name" | "id" | ProviderTextId;
@@ -573,7 +675,7 @@ export function newProviderView(
   if (option === null || entry === undefined) return null;
   const { draft, texts } = entry;
   const chatGpt = draft.chatGptId !== undefined;
-  const targets = newProviderTargets(environments, option, form.choice);
+  const targets = newProviderTargets(environments, option, draft.agent, form.choice);
   const { attempt } = form.choice;
   const picked = targets.listed.flatMap((item) => (item.picked ? [item.environment] : []));
   const ready = picked.filter(isReady);
@@ -590,6 +692,7 @@ export function newProviderView(
     sentBefore?.instanceId ?? draft.chatGptId ?? newProviderInstanceId(draft, taken);
   const idProblem =
     sentBefore === null ? newProviderInstanceIdProblem(instanceId, taken, resolve) : null;
+  const edited = description === undefined ? null : applyProviderDraft(texts, description);
   const badColor =
     draft.accentColor.trim() !== "" &&
     normalizeProviderAccentColor(draft.accentColor) === undefined;
@@ -601,14 +704,15 @@ export function newProviderView(
           ...(badColor ? (["accentColor"] as const) : []),
           ...(idProblem === null ? [] : (["id"] as const)),
           ...providerDraftProblems(texts, description),
+          ...(option.key === ACP_MANUAL_KEY && edited !== null ? acpManualProblems(edited) : []),
         ];
   const sent: SentProvider | null =
     sentBefore ??
-    (description === undefined || problems.length > 0
+    (edited === null || problems.length > 0
       ? null
       : {
           instanceId: ProviderInstanceId.make(instanceId),
-          instance: applyProviderDraft(texts, description),
+          instance: edited,
         });
   return {
     option,
@@ -616,6 +720,14 @@ export function newProviderView(
     provider: providerName(draft.driver),
     /** Takes a name and nothing else. */
     chatGpt,
+    agent: draft.agent,
+    title: draft.agent?.name ?? resolve(option.label),
+    /** The provider's own settings, which a searched agent and a ChatGPT account come with. */
+    hasOwnSettings: !chatGpt && option.key !== ACP_AGENT_KEY,
+    /** A command takes its variables with it. Any other provider gets them on its own page. */
+    takesVariables: description?.hasCommandArguments === true,
+    /** Adding it downloads the agent first, which can take minutes. */
+    downloads: edited !== null && acpAgentToPrepare(edited) !== null,
     draft,
     texts,
     targets,

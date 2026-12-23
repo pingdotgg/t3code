@@ -165,7 +165,11 @@ export function providerConfigSections(
         key={id}
         title={field.label}
         problem={
-          props.problems.has(id) ? m(msg("Enter a valid value. It was not saved.")) : undefined
+          !props.problems.has(id)
+            ? undefined
+            : (draft.texts[id] ?? saved).trim() === ""
+              ? m(msg("Enter a value."))
+              : m(msg("Enter a valid value. It was not saved."))
         }
         {...footer}
       >

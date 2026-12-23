@@ -1,4 +1,6 @@
 {
+  "aba00bc39c08e837": ["Redan tillagd på ", ["environments"]],
+  "6b938dd7b55e7e27": ["Inte tillgänglig på ", ["environments"]],
   "a412efdadf33bfca": "Den här modellen stöder ljud. Du kan aktivera originalljud i röstinställningarna.",
   "86e2b95d33827ca8": "Röstinställningar",
   "fb3692e31c480e22": "Spela in ljud",
@@ -184,6 +186,8 @@
   "b1b6544a2908aef6": "Ärenden",
   "883cb1fd1467ce6f": "Användning",
   "a08fa7fae2c83e8c": "Codex med din ChatGPT-prenumeration",
+  "a1dd2ca7b02c0f85": "ACP Registry",
+  "281495af8cfb8c0b": "Sök agenter som stöder Agent Client Protocol",
   "a4656c0da1840e7b": [["names"], " kräver ", ["providerName"], " ", ["version"], " eller senare, men Homebrew-casken claude-code har bara ", ["latestVersion"], ". Byt till casken claude-code@latest: ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -7636,6 +7640,7 @@
   "26be4b5c77d7d068": "Instans-ID måste börja med en bokstav och bara innehålla bokstäver, siffror, '-' eller '_'.",
   "1353c99d1abbf66b": ["En instans med namnet '", ["id"], "' finns redan."],
   "169e08ba80f5ac2b": "Den här sessionen kan visa leverantörer men inte ändra deras inställningar.",
+  "20fb9b2fa519d081": "Redan tillagd",
   "f2d17df44c89ca5c": [["provider"], " är inte installerat. Du kan installera det när du loggar in."],
   "b32fc56bbecf4451": [["provider"], "-arbetsyta"],
   "a9985abc10c7d5b5": "Körbar fil krävs.",
@@ -7650,6 +7655,7 @@
   "c269e209043238c5": "Visa mer",
   "f26ff5861e819ae9": "Fler leverantörer",
   "b52d5696e3dd83ca": "Ange manuellt",
+  "89f5fbe6118a6737": "Ett register-ID eller ett kommando i miljön",
   "c3f9fa259cdecbbd": ["Kör en installerad ACP-fil på ", ["environment"], "."],
   "75f79257fbe9b637": "Ange ett officiellt register-ID och eventuell lokal körbar fil eller autentiseringsöverstyrning.",
   "27fc1a3908e0c7bd": ["Öppna dokumentationen för ", ["name"], " (", ["id"], ")"],

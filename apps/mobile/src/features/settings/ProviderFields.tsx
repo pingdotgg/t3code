@@ -173,7 +173,13 @@ export function ProviderConfigSections({
             <SettingsSection
               title={field.label}
               footer={footer}
-              problem={problems.has(id) ? gt`Enter a valid value. It was not saved.` : undefined}
+              problem={
+                !problems.has(id)
+                  ? undefined
+                  : (draft.texts[id] ?? savedProviderText(instance, id)).trim() === ""
+                    ? gt`Enter a value.`
+                    : gt`Enter a valid value. It was not saved.`
+              }
             >
               <ListInputRow
                 accessibilityLabel={field.label}

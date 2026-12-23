@@ -7,7 +7,10 @@ import {
 import {
   addProviderTo,
   applyNewProviderInstance,
+  chooseAcpAgent,
   chooseNewProvider,
+  newProviderSources,
+  updateNewProviderArguments,
   hasSignedInAccount,
   MULTIPLE_ACCOUNTS_FAQ_URL,
   type NewProviderOption,
@@ -29,6 +32,10 @@ import {
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   providerSecretDraft,
+  type ProviderVariableForm,
+  providerVariableForm,
+  settleProviderVariable,
+  withoutProviderVariable,
   type ProviderSecretSetting,
   settleProviderSecret,
 } from "@t3tools/client-runtime/provider-secret-forms";
@@ -36,6 +43,12 @@ import type { ProvidersEnvironment } from "@t3tools/client-runtime/providers-mat
 import type { SecretSettingDraft } from "@t3tools/client-runtime/secret-request";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { acpAgentChoices, acpAgentSearchKey } from "@t3tools/client-runtime/acp-agents";
+import type { AcpRegistrySearchAgent } from "@t3tools/contracts/acpRegistry";
+import type { ProviderInstanceEnvironmentVariable } from "@t3tools/contracts/providerInstance";
+import { useAtomValue } from "@effect/atom-react";
+import { useDebouncedValue } from "../../state/queries";
+import { acpAgentSearchAtom } from "./providers";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Keyboard, type ScrollViewInstance, View } from "react-native";
@@ -56,12 +69,12 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { uuidv4 } from "../../lib/uuid";
 import { serverEnvironment } from "../../state/server";
 import { MatrixListRow } from "./components/EnvironmentMatrix";
-import { ProviderConfigSections } from "./ProviderFields";
-import { SecretValueSections } from "./ProviderSecretSheets";
+import { ProviderConfigSections, ProviderEnvironmentSection } from "./ProviderFields";
+import { ProviderVariableSections, SecretValueSections } from "./ProviderSecretSheets";
 import { ProviderAccount } from "./ProviderAccount";
 import { AccentSwatches } from "./SettingsProviderRouteScreen";
 
-type Step = "environments" | "details" | "sign-in";
+type Step = "environments" | "agent" | "details" | "sign-in";
 type DetailsScroller = ReturnType<typeof detailsScroller>;
 
 /** Brings the first problem of the details into view, or their top. */
@@ -102,6 +115,11 @@ export function AddProviderSheet(props: {
     readonly draft: SecretSettingDraft;
     readonly problem?: string | undefined;
   } | null>(null);
+  const [variable, setVariable] = useState<{
+    readonly original: ProviderInstanceEnvironmentVariable | null;
+    readonly form: ProviderVariableForm;
+    readonly problem?: string | undefined;
+  } | null>(null);
   const [scroller] = useState(detailsScroller);
   const [finished, setFinished] = useState(false);
   const [landedShown, setLandedShown] = useState(false);
@@ -117,7 +135,7 @@ export function AddProviderSheet(props: {
   const choose = (option: NewProviderOption) => {
     setForm((current) => chooseNewProvider(current, option, uuidv4, m));
     setLandedShown(false);
-    setSteps([environments.length > 1 ? "environments" : "details"]);
+    setSteps([environments.length > 1 ? "environments" : option.searches ? "agent" : "details"]);
   };
   const back = (step: Step) => () => setSteps((current) => current.slice(0, current.indexOf(step)));
   // Both a reply and the environment's own report can say it was added.
@@ -154,6 +172,13 @@ export function AddProviderSheet(props: {
           // A failure's cause can hold what was typed, so it's shown and not logged.
           { reportFailure: false, reportDefect: false },
         ),
+      (environmentId, agentId) =>
+        runAtomCommand(
+          appAtomRegistry,
+          serverEnvironment.prepareAcpRegistryAgent,
+          { environmentId, input: { agentId } },
+          { reportFailure: false, reportDefect: false },
+        ),
     );
     setForm((latest) => ({
       ...latest,
@@ -180,7 +205,7 @@ export function AddProviderSheet(props: {
           confirm: {
             label: gt`Next`,
             disabled: !view.targets.listed.some(({ picked }) => picked),
-            onPress: () => setSteps(["environments", "details"]),
+            onPress: () => setSteps(["environments", view.option.searches ? "agent" : "details"]),
           },
           children: (
             <SheetFormScrollView>
@@ -188,12 +213,29 @@ export function AddProviderSheet(props: {
             </SheetFormScrollView>
           ),
         };
+  const agentPage: SheetPage | null =
+    view === null || !steps.includes("agent")
+      ? null
+      : {
+          key: "agent",
+          title: gt`Choose an agent`,
+          onBack: back("agent"),
+          children: (
+            <AgentChoices
+              environments={view.picked}
+              onChoose={(agent) => {
+                setForm((current) => chooseAcpAgent(current, agent));
+                setSteps((open) => [...open, "details"]);
+              }}
+            />
+          ),
+        };
   const detailsPage: SheetPage | null =
     view === null || !steps.includes("details")
       ? null
       : {
           key: "details",
-          title: view.option.label,
+          title: view.title,
           onBack: back("details"),
           confirm: {
             label: view.targets.complete
@@ -212,6 +254,11 @@ export function AddProviderSheet(props: {
               onOpenSecret={(setting) =>
                 setSecret({ id: setting.id, draft: providerSecretDraft(setting) })
               }
+              onOpenVariable={(name) => {
+                const original =
+                  view.description?.environment.find((entry) => entry.name === name) ?? null;
+                setVariable({ original, form: providerVariableForm(original) });
+              }}
             />
           ),
         };
@@ -272,19 +319,84 @@ export function AddProviderSheet(props: {
             </SheetFormScrollView>
           ),
         };
-  const { featured, more } = newProviderOptions(environments);
+  const description = view?.description;
+  const variableSources =
+    view === null || variable === null || !variable.form.sensitive
+      ? []
+      : newProviderSources(view.picked, variable.original?.value, m);
+  const variablePage: SheetPage | null =
+    variable === null || description === undefined || steps.at(-1) !== "details"
+      ? null
+      : {
+          key: "variable",
+          title: variable.original === null ? gt`Add variable` : gt`Environment variable`,
+          onBack: () => setVariable(null),
+          confirm: {
+            label: gt`Done`,
+            onPress: () => {
+              const settled = settleProviderVariable(
+                description,
+                variable.original,
+                variable.form,
+                variableSources,
+                m,
+              );
+              if ("problem" in settled) {
+                setVariable({ ...variable, problem: settled.problem });
+                return;
+              }
+              setForm((current) => applyNewProviderInstance(current, settled.next));
+              setVariable(null);
+            },
+          },
+          children: (
+            <SheetFormScrollView>
+              <ProviderVariableSections
+                original={variable.original}
+                form={variable.form}
+                sources={variableSources}
+                problem={variable.problem}
+                saving={false}
+                onChange={(patch) =>
+                  setVariable({
+                    original: variable.original,
+                    form: { ...variable.form, ...patch },
+                  })
+                }
+              />
+              {variable.original === null ? null : (
+                <ListSection>
+                  <ListActionRow
+                    icon="trash"
+                    tone="danger"
+                    label={gt`Remove variable`}
+                    onPress={() => {
+                      const next = withoutProviderVariable(description, variable.original!.name);
+                      setForm((current) => applyNewProviderInstance(current, next));
+                      setVariable(null);
+                    }}
+                  />
+                </ListSection>
+              )}
+            </SheetFormScrollView>
+          ),
+        };
+  const { featured, more, agents } = newProviderOptions(environments);
 
   return (
     <Sheet
       title={gt({ context: "verb, adds a provider" })`Add provider`}
       fullHeight
       open={!finished}
-      dismissDisabled={saving}
+      // An agent can take minutes to download, and is still added after the sheet has closed.
+      dismissDisabled={saving && view?.downloads !== true}
       pages={[
         ...(environmentsPage === null ? [] : [environmentsPage]),
+        ...(agentPage === null ? [] : [agentPage]),
         ...(detailsPage === null ? [] : [detailsPage]),
         ...(signInPage === null ? [] : [signInPage]),
         ...(secretPage === null ? [] : [secretPage]),
+        ...(variablePage === null ? [] : [variablePage]),
       ]}
       onClose={() =>
         props.onClose(
@@ -297,6 +409,9 @@ export function AddProviderSheet(props: {
         <ProviderChoices options={featured} onChoose={choose} />
         {more.length === 0 ? null : (
           <ProviderChoices title={gt`More providers`} options={more} onChoose={choose} />
+        )}
+        {agents.length === 0 ? null : (
+          <ProviderChoices title={gt`Other agents`} options={agents} onChoose={choose} />
         )}
       </SheetFormScrollView>
     </Sheet>
@@ -315,7 +430,7 @@ function ProviderChoices(props: {
         <MatrixListRow
           key={option.key}
           leading={<ProviderIcon provider={option.driverKind} size={22} />}
-          title={option.label}
+          title={m(option.label)}
           note={option.note === undefined ? null : { tone: "muted", text: m(option.note) }}
           {...(option.badgeLabel ? { value: option.badgeLabel } : {})}
           chevron
@@ -323,6 +438,65 @@ function ProviderChoices(props: {
         />
       ))}
     </ListSection>
+  );
+}
+
+/** Searches the ACP Registry for what runs on the chosen environments. */
+function AgentChoices(props: {
+  readonly environments: ReadonlyArray<ProvidersEnvironment>;
+  readonly onChoose: (agent: AcpRegistrySearchAgent) => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const [query, setQuery] = useState("");
+  const online = props.environments.filter(({ config }) => config !== null);
+  const searches = useAtomValue(
+    acpAgentSearchAtom(acpAgentSearchKey(online, useDebouncedValue(query, 300))),
+  );
+  const { choices, more, pending, problem } = acpAgentChoices(searches, online, m);
+  return (
+    <SheetFormScrollView>
+      <ListSection>
+        <ListInputRow
+          accessibilityLabel={gt`Search ACP Registry`}
+          placeholder={gt`Search agents…`}
+          value={query}
+          keyboard="verbatim"
+          onChangeText={setQuery}
+        />
+      </ListSection>
+      <ListSection
+        separated
+        problem={problem ?? undefined}
+        footer={more ? gt`Search to see more agents.` : undefined}
+      >
+        {choices.map(({ agent, note, added }) => (
+          <MatrixListRow
+            key={agent.id}
+            leading={<ProviderIcon provider="acpRegistry" iconUrl={agent.icon} size={22} />}
+            title={agent.name}
+            note={{ tone: "muted", text: note === null ? agent.description : m(note) }}
+            {...(added ? { value: gt`Added` } : {})}
+            disabled={added}
+            chevron={!added}
+            onPress={() => props.onChoose(agent)}
+          />
+        ))}
+        {choices.length > 0 || problem !== null ? null : (
+          <MatrixListRow
+            key="empty"
+            dimmed
+            title={
+              online.length === 0
+                ? gt`None of these environments is connected. What you entered is kept.`
+                : pending
+                  ? gt`Searching the registry...`
+                  : gt`No compatible agents found`
+            }
+          />
+        )}
+      </ListSection>
+    </SheetFormScrollView>
   );
 }
 
@@ -383,6 +557,8 @@ function ProviderDetails(props: {
   readonly onChange: UpdateForm;
   readonly scroller: DetailsScroller;
   readonly onOpenSecret: (setting: ProviderSecretSetting) => void;
+  /** Null adds one. */
+  readonly onOpenVariable: (name: string | null) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -403,12 +579,18 @@ function ProviderDetails(props: {
       </SheetFormScrollView>
     );
   }
+  const agentUrl = view.agent?.website || view.agent?.repository || null;
   const notes = [
     fixed ? undefined : view.programNote === null ? undefined : m(view.programNote),
     draft.driver === "claudeAgent" && !fixed
       ? gt`To use an account that is already signed in, enter its config folder below.`
       : undefined,
     chatGpt ? gt`T3 Code downloads and manages Codex for you.` : undefined,
+    !view.downloads || fixed
+      ? undefined
+      : view.picked.length === 1
+        ? gt`Adding it downloads the agent onto ${{ environment: view.picked[0]!.label }}, which can take a few minutes.`
+        : gt`Adding it downloads the agent onto each environment you chose, which can take a few minutes.`,
   ].filter((note) => note !== undefined);
   return (
     <SheetFormScrollView ref={(next) => scroller.attach(next)}>
@@ -464,6 +646,15 @@ function ProviderDetails(props: {
               ]}
         </ListSection>
       </View>
+      {agentUrl === null ? null : (
+        <ListSection>
+          <ListActionRow
+            icon="globe"
+            label={gt`About ${{ name: view.title }}`}
+            onPress={() => void tryOpenExternalUrl(agentUrl, "external-link")}
+          />
+        </ListSection>
+      )}
       {hasSignedInAccount(view.picked, draft.driver) ? (
         <ListSection
           footer={gt`We do not recommend managing multiple ${{ provider }} accounts in T3 Code.`}
@@ -493,20 +684,35 @@ function ProviderDetails(props: {
               />
             </ListSection>
           </View>
-          <ProviderConfigSections
-            description={description}
-            locked={fixed}
-            disabled={fixed}
-            draft={texts}
-            problems={new Set([...problems].filter((id) => id !== "id" && id !== "name"))}
-            onPlaceSection={scroller.place}
-            onOpenSecret={props.onOpenSecret}
-            onChangeText={(id, text) =>
-              onChange((current) => updateNewProviderText(current, description.instance, id, text))
-            }
-            onChangeArguments={() => {}}
-            onApply={(next) => onChange((current) => applyNewProviderInstance(current, next))}
-          />
+          {view.hasOwnSettings ? (
+            <ProviderConfigSections
+              description={description}
+              locked={fixed}
+              disabled={fixed}
+              draft={texts}
+              problems={new Set([...problems].filter((id) => id !== "id" && id !== "name"))}
+              onPlaceSection={scroller.place}
+              onOpenSecret={props.onOpenSecret}
+              onChangeText={(id, text) =>
+                onChange((current) =>
+                  updateNewProviderText(current, description.instance, id, text),
+                )
+              }
+              onChangeArguments={(rows) =>
+                onChange((current) =>
+                  updateNewProviderArguments(current, description.instance, rows),
+                )
+              }
+              onApply={(next) => onChange((current) => applyNewProviderInstance(current, next))}
+            />
+          ) : null}
+          {view.takesVariables ? (
+            <ProviderEnvironmentSection
+              description={description}
+              disabled={fixed}
+              onOpenVariable={props.onOpenVariable}
+            />
+          ) : null}
         </>
       )}
     </SheetFormScrollView>

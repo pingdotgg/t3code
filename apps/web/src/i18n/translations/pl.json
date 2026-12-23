@@ -1,4 +1,6 @@
 {
+  "aba00bc39c08e837": ["Już dodano w: ", ["environments"]],
+  "6b938dd7b55e7e27": ["Niedostępne w: ", ["environments"]],
   "a412efdadf33bfca": "Ten model obsługuje dźwięk. W ustawieniach głosu możesz włączyć oryginalne audio.",
   "86e2b95d33827ca8": "Ustawienia głosu",
   "fb3692e31c480e22": "Nagraj dźwięk",
@@ -190,6 +192,8 @@
   "b1b6544a2908aef6": "Zgłoszenia",
   "883cb1fd1467ce6f": "Użycie",
   "a08fa7fae2c83e8c": "Codex z Twoją subskrypcją ChatGPT",
+  "a1dd2ca7b02c0f85": "Rejestr ACP",
+  "281495af8cfb8c0b": "Szukaj agentów obsługujących Agent Client Protocol",
   "a4656c0da1840e7b": ["Używanie ", ["names"], " wymaga ", ["providerName"], " w wersji ", ["version"], " lub nowszej, ale cask Homebrew claude-code ma najwyżej ", ["latestVersion"], ". Przejdź na cask claude-code@latest: ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -8516,6 +8520,7 @@
   "26be4b5c77d7d068": "Identyfikator instancji musi zaczynać się od litery i używać tylko liter, cyfr, \\\"-\\\" lub \\\"_\\\".",
   "1353c99d1abbf66b": ["Instancja o nazwie '", ["id"], "' już istnieje."],
   "169e08ba80f5ac2b": "Ta sesja może wyświetlać dostawców, ale nie może zmieniać ich ustawień.",
+  "20fb9b2fa519d081": "Już dodano",
   "f2d17df44c89ca5c": [["provider"], " nie jest zainstalowany. Możesz go zainstalować podczas logowania."],
   "b32fc56bbecf4451": ["Obszar roboczy ", ["provider"]],
   "a9985abc10c7d5b5": "Plik wykonywalny jest wymagany.",
@@ -8530,6 +8535,7 @@
   "c269e209043238c5": "Pokaż więcej",
   "f26ff5861e819ae9": "Więcej dostawców",
   "b52d5696e3dd83ca": "Wprowadź ręcznie",
+  "89f5fbe6118a6737": "Identyfikator z rejestru albo polecenie w środowisku",
   "c3f9fa259cdecbbd": ["Uruchom zainstalowany plik wykonywalny ACP na ", ["environment"], "."],
   "75f79257fbe9b637": "Wprowadź identyfikator z oficjalnego rejestru oraz dowolny lokalny plik wykonywalny lub nadpisanie uwierzytelniania.",
   "27fc1a3908e0c7bd": ["Otwórz dokumentację ", ["name"], " (", ["id"], ")"],
