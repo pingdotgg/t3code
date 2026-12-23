@@ -255,6 +255,8 @@ export type EnvironmentContextRecord = typeof EnvironmentContextRecord.Type;
 export const BrowserTabContextRecord = Schema.Struct({
   ...recordBase,
   kind: Schema.Literal("browser-tab"),
+  /** Only an agent on this machine can reach the tab, or the same page at its `url`. */
+  environmentId: EnvironmentId,
   tabId: PreviewTabId,
   /** Null for a blank tab, or for an address too long to carry whole. */
   url: Schema.NullOr(PageUrl),

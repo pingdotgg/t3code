@@ -6654,6 +6654,7 @@
   "7428cee66ea1309a": ["Próxima reconexão às ", { "i": 1, "v": "v" }],
   "bfa67bf6b0dd1bdf": "Trocando de branch...",
   "2bc2042ad0d9099f": "Thread anexada indisponível",
+  "a6afde3f2ce84a5c": "Aba do navegador anexada indisponível",
   "e0739762afd0b0ff": ["\"", ["title"], "\" está em outra máquina. Volte para a máquina dela ou remova-a do rascunho."],
   "53224e9bbdc3dd86": ["\"", ["title"], "\" está em outra máquina. Volte para ", ["owner"], " ou remova-a do rascunho."],
   "355c1fda8a1cc178": "Não foi possível enfileirar a tarefa",

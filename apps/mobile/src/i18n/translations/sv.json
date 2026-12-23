@@ -6460,6 +6460,7 @@
   "7428cee66ea1309a": ["Nästa återanslutning kl. ", { "i": 1, "v": "v" }],
   "bfa67bf6b0dd1bdf": "Byter gren...",
   "2bc2042ad0d9099f": "Den bifogade tråden är inte tillgänglig",
+  "a6afde3f2ce84a5c": "Den bifogade webbläsarfliken är inte tillgänglig",
   "e0739762afd0b0ff": ["”", ["title"], "” finns på en annan dator. Byt tillbaka till dess dator eller ta bort den från utkastet."],
   "53224e9bbdc3dd86": ["”", ["title"], "” finns på en annan dator. Byt tillbaka till ", ["owner"], " eller ta bort den från utkastet."],
   "355c1fda8a1cc178": "Kunde inte köa uppgiften",

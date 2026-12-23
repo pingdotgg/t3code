@@ -5787,6 +5787,7 @@
   "9bdfe3b2dfeb36f3": "Verbindung zur Umgebung wird wiederhergestellt. Versuche es erneut, sobald sie verbunden ist.",
   "13e193600720c760": "Nebenchat nicht gestartet",
   "730c223883093527": "Angehängter Thread liegt auf einem anderen Rechner",
+  "3970402678dd79a7": "Angehängter Browser-Tab liegt auf einem anderen Rechner",
   "062584d739230c90": ["Der Agent dieses Rechners kann „", ["title"], "“ nicht lesen. Entferne es oder wechsle zum Senden zurück zu seinem Rechner."],
   "c23bff417172c50d": ["Der Agent dieses Rechners kann „", ["title"], "“ nicht lesen. Entferne es oder wechsle zum Senden zurück zu ", ["owner"], "."],
   "ea46833a09cc8dd7": "Entferne die Anhänge und den Kontext und sende dann erneut.",

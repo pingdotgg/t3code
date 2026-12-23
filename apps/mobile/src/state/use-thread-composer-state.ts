@@ -204,7 +204,7 @@ export function appendReviewCommentToDraft(
 }
 
 /** Resolve per call so callbacks created before editing still target the current draft. */
-function activeComposerDraftKey(thread: {
+export function activeComposerDraftKey(thread: {
   readonly environmentId: EnvironmentId;
   readonly id: ThreadId;
 }): string {

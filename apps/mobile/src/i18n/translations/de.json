@@ -6844,6 +6844,7 @@
   "7428cee66ea1309a": ["Nächster Verbindungsversuch um ", { "i": 1, "v": "v" }],
   "bfa67bf6b0dd1bdf": "Branch wird gewechselt...",
   "2bc2042ad0d9099f": "Angehängter Thread nicht verfügbar",
+  "a6afde3f2ce84a5c": "Angehängter Browser-Tab nicht verfügbar",
   "e0739762afd0b0ff": ["„", ["title"], "“ ist auf einem anderen Rechner. Wechsle zurück zu seinem Rechner oder entferne ihn aus dem Entwurf."],
   "53224e9bbdc3dd86": ["„", ["title"], "“ ist auf einem anderen Rechner. Wechsle zurück zu ", ["owner"], " oder entferne ihn aus dem Entwurf."],
   "355c1fda8a1cc178": "Aufgabe konnte nicht eingereiht werden",

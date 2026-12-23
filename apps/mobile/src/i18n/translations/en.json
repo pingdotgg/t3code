@@ -6208,6 +6208,7 @@
   "7428cee66ea1309a": ["Next reconnect at ", { "i": 1, "v": "v" }],
   "bfa67bf6b0dd1bdf": "Switching branch...",
   "2bc2042ad0d9099f": "Attached thread unavailable",
+  "a6afde3f2ce84a5c": "Attached browser tab unavailable",
   "e0739762afd0b0ff": ["\"", ["title"], "\" is on another machine. Switch back to its machine or remove it from the draft."],
   "53224e9bbdc3dd86": ["\"", ["title"], "\" is on another machine. Switch back to ", ["owner"], " or remove it from the draft."],
   "355c1fda8a1cc178": "Could not queue task",

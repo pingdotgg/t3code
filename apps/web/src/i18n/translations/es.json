@@ -5609,6 +5609,7 @@
   "9bdfe3b2dfeb36f3": "Reconectando con el entorno. Vuelve a intentarlo cuando esté conectado.",
   "13e193600720c760": "Chat lateral no iniciado",
   "730c223883093527": "El hilo adjunto está en otra máquina",
+  "3970402678dd79a7": "La pestaña del navegador adjunta está en otra máquina",
   "062584d739230c90": ["El agente de esta máquina no puede leer \"", ["title"], "\". Quítalo o vuelve a su máquina para enviarlo."],
   "c23bff417172c50d": ["El agente de esta máquina no puede leer \"", ["title"], "\". Quítalo o vuelve a ", ["owner"], " para enviar."],
   "ea46833a09cc8dd7": "Quita los adjuntos y el contexto, y vuelve a enviarlo.",

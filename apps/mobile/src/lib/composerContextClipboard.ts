@@ -16,7 +16,7 @@ import {
   encodeComposerContextFragment,
 } from "@t3tools/shared/composerContextClipboard";
 import {
-  threadContextsOutsideEnvironment,
+  contextsOutsideEnvironment,
   threadLinkContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -138,16 +138,16 @@ export async function importComposerContextClipboard(
     records: fragment.records,
   });
   const imported = reidentifyComposerContext(threads.text, selected?.records ?? [], uuidv4);
-  const skippedThreads =
+  const skippedContexts =
     destinationEnvironmentId === undefined
       ? []
-      : threadContextsOutsideEnvironment({
+      : contextsOutsideEnvironment({
           text: imported.text,
           records: imported.context.records,
           environmentId: destinationEnvironmentId,
           linkedEnvironments,
         });
-  const skippedIds = new Set(skippedThreads.map((record) => record.contextId));
+  const skippedIds = new Set(skippedContexts.map((record) => record.contextId));
   const retained = imported.context.records.filter((record) => !skippedIds.has(record.contextId));
   if (existingContextCount + retained.length > COMPOSER_CONTEXT_MAX_RECORDS)
     throw new Error(m(msg("Remove some context items from the draft before pasting more.")));
@@ -183,7 +183,7 @@ export async function importComposerContextClipboard(
       context: { version: 1 as const, records },
       attachments,
       failures,
-      skippedThreads: skippedThreads.map((record) => record.title),
+      skippedContexts: skippedContexts.map((record) => record.label),
     };
   } catch (error) {
     await Promise.all(

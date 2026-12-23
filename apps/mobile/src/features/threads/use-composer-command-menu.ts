@@ -618,7 +618,12 @@ export function useComposerCommandMenu({
           : [];
       return [
         ...threadItems,
-        ...matchComposerBrowserTabItems({ tabs: browserTabs, query: trigger.query }, messages),
+        ...(environmentId
+          ? matchComposerBrowserTabItems(
+              { environmentId, tabs: browserTabs, query: trigger.query },
+              messages,
+            )
+          : []),
         ...environmentItems,
         ...modelItems,
         ...(environmentId

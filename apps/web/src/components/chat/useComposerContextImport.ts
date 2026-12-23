@@ -526,6 +526,7 @@ export function useComposerContextImport(input: {
         case "browser-tab": {
           // A machine means the same machine from any thread, and a tab also names its page, so a
           // pasted one is kept, but not in an answer to an agent's question, which carries neither.
+          // Sending stops on a tab from another machine.
           if (questionAttachmentTarget !== null) break;
           addComposerDraftTargetContexts(composerDraftTarget, [record], {
             appendReference: false,

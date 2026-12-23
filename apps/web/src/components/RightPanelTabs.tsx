@@ -16,7 +16,6 @@ import { Atom } from "effect/reactivity";
 import { useProjects, useServerConfigs } from "~/state/entities";
 import { environmentThreadShells } from "~/state/threads";
 import type {
-  BrowserTabContextRecord,
   ContextMenuItem,
   EnvironmentId,
   IssueTrackerKind,
@@ -106,7 +105,7 @@ import {
 import { useBrowserDefaults } from "~/browser/browserDefaults";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { PanelTabCloseButton } from "~/components/ui/panel-tab-close-button";
-import { browserTabContextRecord } from "@t3tools/shared/composerContextReferences";
+import { browserTabContextLabel } from "@t3tools/shared/composerContextReferences";
 import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
 import { useTheme } from "~/hooks/useTheme";
 import { useDeviceState } from "~/state/device";
@@ -183,7 +182,7 @@ export interface RightPanelTabsProps {
   onCopyFilePath: (relativePath: string) => void;
   onDuplicateBrowser?: (surface: RightPanelSurface) => void;
   /** Unset where the panel sits beside no composer. */
-  onAddBrowserTabsToChat?: ((tabs: ReadonlyArray<BrowserTabContextRecord>) => void) | undefined;
+  onAddBrowserTabsToChat?: ((tabs: ReadonlyArray<PreviewSessionSnapshot>) => void) | undefined;
   onAddBrowser: () => void;
   /** Keep separate from the DOM click handler so a MouseEvent cannot become a profile id. */
   onAddBrowserInProfile: (profileId: string) => void;
@@ -1017,12 +1016,12 @@ function SortableTabList(props: {
   onMove: RightPanelTabsProps["onMoveSurfaces"];
   /** Unset where tabs cannot be dropped on a composer. */
   onAddToChat: RightPanelTabsProps["onAddBrowserTabsToChat"];
-  chatTabsOf: (surfaceIds: readonly string[]) => BrowserTabContextRecord[];
+  chatTabsOf: (surfaceIds: readonly string[]) => PreviewSessionSnapshot[];
   children: ReactNode;
 }) {
   const { onAddToChat } = props;
   const sensorRef = useRef<SidebarPointerSensor | null>(null);
-  const dragRef = useRef<{ y: number; tabs: BrowserTabContextRecord[] } | null>(null);
+  const dragRef = useRef<{ y: number; tabs: PreviewSessionSnapshot[] } | null>(null);
   const liftedTabs = (point: { y: number }) =>
     dragRef.current && point.y - dragRef.current.y > TAB_LIFT_DISTANCE ? dragRef.current.tabs : [];
   const sensors = useSensors(
@@ -1044,7 +1043,7 @@ function SortableTabList(props: {
           return false;
         }
         moveThreadContextDrag(point, {
-          title: tabs[0].label,
+          title: browserTabContextLabel(tabs[0]),
           count: tabs.length,
           kind: "browser-tab",
         });
@@ -1576,7 +1575,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         : null;
       const session = tabId === null ? undefined : props.previewSessions[tabId];
       // Agents drive the environment's browser and cannot reach tabs the desktop app runs itself.
-      return session?.runtime === "server" ? [browserTabContextRecord(session)] : [];
+      return session?.runtime === "server" ? [session] : [];
     });
   // The composer is found by hit-testing the main window, so a popped-out panel uses the menu.
   const onDropOnChat = view === window ? props.onAddBrowserTabsToChat : undefined;

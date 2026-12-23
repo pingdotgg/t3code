@@ -5567,6 +5567,7 @@
   "9bdfe3b2dfeb36f3": "Reconectando ao ambiente. Tente novamente quando estiver conectado.",
   "13e193600720c760": "Chat paralelo não iniciado",
   "730c223883093527": "A thread anexada está em outra máquina",
+  "3970402678dd79a7": "A aba do navegador anexada está em outra máquina",
   "062584d739230c90": ["O agente desta máquina não consegue ler \"", ["title"], "\". Remova-o ou volte para a máquina dele para enviar."],
   "c23bff417172c50d": ["O agente desta máquina não consegue ler \"", ["title"], "\". Remova-a ou volte para ", ["owner"], " para enviar."],
   "ea46833a09cc8dd7": "Remova os anexos e o contexto e envie novamente.",

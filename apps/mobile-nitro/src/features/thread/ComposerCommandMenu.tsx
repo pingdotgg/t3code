@@ -861,7 +861,10 @@ function MenuPopover(props: {
                 },
                 m,
               ),
-              ...matchComposerBrowserTabItems({ tabs: browserTabs, query: trigger.query }, m),
+              ...matchComposerBrowserTabItems(
+                { environmentId, tabs: browserTabs, query: trigger.query },
+                m,
+              ),
               ...matchComposerEnvironmentItems(
                 {
                   environments,

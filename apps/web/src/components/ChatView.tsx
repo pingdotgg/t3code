@@ -105,12 +105,12 @@ import {
   WORKSPACE_MISSING_ERROR_CODE,
   type AssistantCitation,
   type ResponseContextRecord,
-  type BrowserTabContextRecord,
   type ChatFileAttachment,
   type EnvironmentId,
   type MessageId,
   type ModelSelection,
   type PreviewAnnotationPayload,
+  type PreviewSessionSnapshot,
   ProviderInstanceId,
   type ServerProvider,
   type OrchestrationV2ProjectedTurnItem,
@@ -165,6 +165,7 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
+import { browserTabContextRecord } from "@t3tools/shared/composerContextReferences";
 import { projectScriptCwd, resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
@@ -873,7 +874,13 @@ export default function ChatView(props: ChatViewProps) {
   };
   const citeAssistantTextStable = useStableCallback(citeAssistantText);
   const addBrowserTabsToChatStable = useStableCallback(
-    (tabs: ReadonlyArray<BrowserTabContextRecord>) => composerRef.current?.addBrowserTabs(tabs),
+    // A tab's menu can outlive a thread switch, and an agent only reaches its own thread's tabs.
+    (tabs: ReadonlyArray<PreviewSessionSnapshot>) =>
+      composerRef.current?.addBrowserTabs(
+        tabs
+          .filter((tab) => tab.threadId === threadId)
+          .map((tab) => browserTabContextRecord(environmentId, tab)),
+      ),
   );
   const replyToResponseStable = useStableCallback((response: ResponseContextRecord) => {
     const accepted = composerRef.current?.replyToResponse(response) ?? false;
@@ -1601,7 +1608,11 @@ export default function ChatView(props: ChatViewProps) {
   const composerHasAttachments = useComposerDraftStore((store) => {
     if (!canAutoBalanceDraft) return false;
     const draft = store.getComposerDraft(composerDraftTarget);
-    return (draft?.images.length ?? 0) > 0 || (draft?.files.length ?? 0) > 0;
+    return (
+      (draft?.images.length ?? 0) > 0 ||
+      (draft?.files.length ?? 0) > 0 ||
+      (draft?.targetContexts.some((record) => record.kind === "browser-tab") ?? false)
+    );
   });
   const automaticEnvironment = Boolean(
     clientSettingsHydrated &&

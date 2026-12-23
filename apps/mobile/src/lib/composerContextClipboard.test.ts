@@ -185,7 +185,7 @@ describe("mobile context clipboard imports", () => {
       expect.objectContaining({ name: image.name, fileUri: "file:///owned.png" }),
     ]);
     expect(result!.failures).toEqual([]);
-    expect(result!.skippedThreads).toEqual([foreignThread.title]);
+    expect(result!.skippedContexts).toEqual([foreignThread.title]);
     const references = collectComposerContextReferences(result!.text);
     expect(references.map((reference) => reference.label)).toEqual(
       mixedRecords.map((record) => record.label),

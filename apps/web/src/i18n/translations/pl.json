@@ -6126,6 +6126,7 @@
   "9bdfe3b2dfeb36f3": "Ponowne łączenie ze środowiskiem. Spróbuj ponownie po połączeniu.",
   "13e193600720c760": "Czat boczny nie został uruchomiony",
   "730c223883093527": "Załączony wątek jest na innym komputerze",
+  "3970402678dd79a7": "Załączona karta przeglądarki jest na innym komputerze",
   "062584d739230c90": ["Agent tego komputera nie może odczytać \\\"", ["title"], "\\\". Usuń go albo przełącz z powrotem na jego komputer, aby wysłać."],
   "c23bff417172c50d": ["Agent tego komputera nie może odczytać \\\"", ["title"], "\\\". Usuń go albo przełącz z powrotem na ", ["owner"], ", aby wysłać."],
   "ea46833a09cc8dd7": "Usuń załączniki i kontekst, a potem wyślij ponownie.",

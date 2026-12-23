@@ -5647,6 +5647,7 @@
   "9bdfe3b2dfeb36f3": "Reconnexion à l’environnement. Réessayez une fois la connexion établie.",
   "13e193600720c760": "Discussion annexe non démarrée",
   "730c223883093527": "Le fil joint se trouve sur une autre machine",
+  "3970402678dd79a7": "L’onglet du navigateur joint se trouve sur une autre machine",
   "062584d739230c90": ["L’agent de cette machine ne peut pas lire « ", ["title"], " ». Retirez-le, ou revenez sur sa machine pour l’envoyer."],
   "c23bff417172c50d": ["L’agent de cette machine ne peut pas lire « ", ["title"], " ». Retirez-le, ou revenez à ", ["owner"], " pour envoyer."],
   "ea46833a09cc8dd7": "Retirez les pièces jointes et le contexte, puis renvoyez.",

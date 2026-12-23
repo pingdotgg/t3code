@@ -578,9 +578,9 @@ export function queueComposerDraft(
   writeDraft(key, key, text);
 }
 
-/** Appends `record` to the thread's draft as a chip. False, after an alert, when the draft is full. */
+/** Appends `record` to the draft the composer shows, as a chip. False, after an alert, when it is full. */
 export function attachComposerRecord(ref: ScopedThreadRef, record: ComposerContextRecord): boolean {
-  const key = draftKeyOf(ref);
+  const key = composerDraftKey(ref);
   if (!addComposerDraftRecord(key, record)) {
     alert(
       resolveNow(msg("Too many context items")),
@@ -589,10 +589,10 @@ export function attachComposerRecord(ref: ScopedThreadRef, record: ComposerConte
     return false;
   }
   const draft = readComposerDraft(key).text;
-  queueComposerDraft(
-    ref,
+  writeDraft(
+    draftKeyOf(ref),
+    key,
     `${draft}${leadingBoundary(draft, draft.length)}${formatComposerContextReference(record)} `,
-    "append",
   );
   return true;
 }
@@ -1271,8 +1271,12 @@ export const Composer = memo(function Composer(props: {
       }
       if (records.some((record) => record.kind === "browser-tab")) {
         void showAlert(
-          "Side chat not started",
-          "The side chat's agent can't reach this thread's browser tabs. Remove the tab, then send it again.",
+          m(msg("Side chat not started")),
+          m(
+            msg(
+              "The side chat's agent can't reach this thread's browser tabs. Remove the tab, then send it again.",
+            ),
+          ),
         );
         return;
       }

@@ -131,8 +131,17 @@ function pageHost(url: string): string | undefined {
   }
 }
 
+export function browserTabContextLabel(tab: Pick<PreviewSessionSnapshot, "navStatus">): string {
+  const page = tab.navStatus._tag === "Idle" ? null : tab.navStatus;
+  return sanitizeComposerContextLabel(
+    page?.title.trim() || (page && pageHost(page.url)) || "Browser",
+    "browser-tab",
+  );
+}
+
 /** One record per tab, so attaching the same tab twice reuses its chip. */
 export function browserTabContextRecord(
+  environmentId: EnvironmentId,
   tab: Pick<PreviewSessionSnapshot, "tabId" | "navStatus">,
 ): BrowserTabContextRecord {
   const page = tab.navStatus._tag === "Idle" ? null : tab.navStatus;
@@ -140,10 +149,8 @@ export function browserTabContextRecord(
     version: 1,
     kind: "browser-tab",
     contextId: toKindScopedComposerContextId("browser-tab", tab.tabId),
-    label: sanitizeComposerContextLabel(
-      page?.title.trim() || (page && pageHost(page.url)) || "Browser",
-      "browser-tab",
-    ),
+    label: browserTabContextLabel(tab),
+    environmentId,
     tabId: tab.tabId,
     url: page && page.url.length <= COMPOSER_CONTEXT_PAGE_URL_MAX_CHARS ? page.url : null,
   };
@@ -645,24 +652,25 @@ export function composerContextProviderTextForDisplay(text: string): string {
   return result + text.slice(cursor);
 }
 
-// An agent reads threads on its own machine and on those it links to, even when a draft
-// moves between machines.
-export function threadContextsOutsideEnvironment(input: {
+// A draft can move between machines, but an agent reads threads only on its own machine and
+// those it links to, and browser tabs only on its own.
+export function contextsOutsideEnvironment(input: {
   text: string;
   records: ReadonlyArray<ComposerContextRecord>;
   environmentId: EnvironmentId;
   linkedEnvironments: ReadonlyMap<EnvironmentId, string>;
-}): ThreadContextRecord[] {
+}): (ThreadContextRecord | BrowserTabContextRecord)[] {
   const referenced = new Set(
     collectComposerContextReferences(input.text).map((occurrence) => occurrence.contextId),
   );
   return input.records.filter(
-    (record): record is ThreadContextRecord =>
-      record.kind === "thread" &&
-      "threadId" in record &&
+    (record): record is ThreadContextRecord | BrowserTabContextRecord =>
+      ((record.kind === "thread" &&
+        "threadId" in record &&
+        !input.linkedEnvironments.has(record.environmentId)) ||
+        (record.kind === "browser-tab" && "tabId" in record)) &&
       referenced.has(record.contextId) &&
-      record.environmentId !== input.environmentId &&
-      !input.linkedEnvironments.has(record.environmentId),
+      record.environmentId !== input.environmentId,
   );
 }
 

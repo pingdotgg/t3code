@@ -259,6 +259,7 @@ export function useComposerMenuItems({
         ),
         ...matchComposerBrowserTabItems(
           {
+            environmentId,
             tabs: Object.values(previewState.sessions).filter(
               (session) =>
                 browserTabContextSupported &&

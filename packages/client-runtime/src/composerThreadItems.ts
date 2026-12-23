@@ -200,6 +200,7 @@ const withoutScheme = (url: string) => url.replace(/^https?:\/\//iu, "");
  */
 export function matchComposerBrowserTabItems(
   input: {
+    environmentId: EnvironmentId;
     tabs: ReadonlyArray<PreviewSessionSnapshot>;
     query: string;
   },
@@ -209,7 +210,7 @@ export function matchComposerBrowserTabItems(
   if (query.length === 0) return [];
   return input.tabs
     .map((tab) => {
-      const record = browserTabContextRecord(tab);
+      const record = browserTabContextRecord(input.environmentId, tab);
       return { record, address: withoutScheme(record.url ?? "") };
     })
     .filter(

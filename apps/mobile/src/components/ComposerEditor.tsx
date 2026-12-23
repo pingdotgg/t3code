@@ -168,13 +168,13 @@ export function ComposerEditor({
         warnings.push(
           gt`Some attachments could not be copied. Reconnect to the source environment and copy them again.`,
         );
-      if (result.skippedThreads.length > 0)
+      if (result.skippedContexts.length > 0)
         warnings.push(
           gt`${plural(
-            { count: result.skippedThreads.length },
+            { count: result.skippedContexts.length },
             {
-              one: part`${{ titles: result.skippedThreads.map((title) => `"${title}"`).join(", ") }} is on another machine.`,
-              other: part`${{ titles: result.skippedThreads.map((title) => `"${title}"`).join(", ") }} are on another machine.`,
+              one: part`${{ titles: result.skippedContexts.map((title) => `"${title}"`).join(", ") }} is on another machine.`,
+              other: part`${{ titles: result.skippedContexts.map((title) => `"${title}"`).join(", ") }} are on another machine.`,
             },
           )}`,
         );

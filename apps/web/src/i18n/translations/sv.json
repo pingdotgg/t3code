@@ -5368,6 +5368,7 @@
   "9bdfe3b2dfeb36f3": "Återansluter till miljön. Försök igen när den är ansluten.",
   "13e193600720c760": "Sidochatten startades inte",
   "730c223883093527": "Den bifogade tråden finns på en annan dator",
+  "3970402678dd79a7": "Den bifogade webbläsarfliken finns på en annan dator",
   "062584d739230c90": ["Agenten på den här datorn kan inte läsa ”", ["title"], "”. Ta bort den eller byt tillbaka till dess dator för att skicka."],
   "c23bff417172c50d": ["Den här datorns agent kan inte läsa ”", ["title"], "”. Ta bort den eller byt tillbaka till ", ["owner"], " för att skicka."],
   "ea46833a09cc8dd7": "Ta bort bilagorna och kontexten och skicka sedan igen.",

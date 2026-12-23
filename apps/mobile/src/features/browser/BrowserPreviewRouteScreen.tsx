@@ -24,6 +24,7 @@ import { useEnvironmentServerConfig } from "../../state/entities";
 import { useThreadServerBrowserTabs } from "../../state/preview";
 import { insertComposerDraftContext } from "../../state/use-composer-drafts";
 import { usePreparedConnection } from "../../state/session";
+import { activeComposerDraftKey } from "../../state/use-thread-composer-state";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { BrowserChrome } from "./BrowserBar";
 import { BrowserTabMenu } from "./BrowserTabMenu";
@@ -124,11 +125,14 @@ function BrowserPreviewScreen({
   const browserTabContextSupported =
     useEnvironmentServerConfig(environmentId)?.environment.capabilities.browserTabContext === true;
   const addToChat = (added: PreviewSessionSnapshot) => {
-    const record = browserTabContextRecord(added);
-    const inserted = insertComposerDraftContext(`${environmentId}:${threadId}`, {
-      text: formatComposerContextReference(record),
-      context: { version: 1, records: [record] },
-    });
+    const record = browserTabContextRecord(environmentId, added);
+    const inserted = insertComposerDraftContext(
+      activeComposerDraftKey({ environmentId, id: threadId }),
+      {
+        text: formatComposerContextReference(record),
+        context: { version: 1, records: [record] },
+      },
+    );
     if (inserted) return onClose();
     Dialog.alert(
       resolveMessage(msg("Too many context items")),

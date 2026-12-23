@@ -24,7 +24,7 @@ import {
   repositoryGroupingKeyOf,
   ThreadId,
 } from "@t3tools/contracts";
-import { threadContextsOutsideEnvironment } from "@t3tools/shared/composerContextReferences";
+import { contextsOutsideEnvironment } from "@t3tools/shared/composerContextReferences";
 import { isTriagePrompt, replaceTriagePlaybookLink } from "@t3tools/shared/triagePrompt";
 import * as Arr from "effect/Array";
 import { pipe } from "effect/Function";
@@ -856,7 +856,7 @@ export function NewTaskFlowProvider(
       return null;
     }
     if (
-      threadContextsOutsideEnvironment({
+      contextsOutsideEnvironment({
         text: draft.text,
         records: draft.context?.records ?? [],
         environmentId: selectedProject.environmentId,

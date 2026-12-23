@@ -55,7 +55,7 @@ import {
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
-import { threadContextsOutsideEnvironment } from "@t3tools/shared/composerContextReferences";
+import { contextsOutsideEnvironment } from "@t3tools/shared/composerContextReferences";
 
 import { makeTurnCommandMetadata } from "../../lib/commandMetadata";
 
@@ -682,21 +682,23 @@ export function NewTaskDraftScreen(props: {
       Dialog.alert(gt`Too much context`, contextBlockReason);
       return null;
     }
-    const strandedThread = threadContextsOutsideEnvironment({
+    const stranded = contextsOutsideEnvironment({
       text: draft.text,
       records: draft.context?.records ?? [],
       environmentId: selectedProject.environmentId,
       linkedEnvironments: flow.linkedEnvironments,
     })[0];
-    if (strandedThread) {
+    if (stranded) {
       const owner = flow.environments.find(
-        (environment) => environment.environmentId === strandedThread.environmentId,
+        (environment) => environment.environmentId === stranded.environmentId,
       )?.environmentLabel;
       Dialog.alert(
-        gt`Attached thread unavailable`,
+        stranded.kind === "thread"
+          ? gt`Attached thread unavailable`
+          : gt`Attached browser tab unavailable`,
         owner === undefined
-          ? gt`"${{ title: strandedThread.title }}" is on another machine. Switch back to its machine or remove it from the draft.`
-          : gt`"${{ title: strandedThread.title }}" is on another machine. Switch back to ${{ owner }} or remove it from the draft.`,
+          ? gt`"${{ title: stranded.label }}" is on another machine. Switch back to its machine or remove it from the draft.`
+          : gt`"${{ title: stranded.label }}" is on another machine. Switch back to ${{ owner }} or remove it from the draft.`,
       );
       return null;
     }

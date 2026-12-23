@@ -6718,6 +6718,7 @@
   "7428cee66ea1309a": ["Prochaine reconnexion à ", { "i": 1, "v": "v" }],
   "bfa67bf6b0dd1bdf": "Changement de branche...",
   "2bc2042ad0d9099f": "Fil joint indisponible",
+  "a6afde3f2ce84a5c": "Onglet du navigateur joint indisponible",
   "e0739762afd0b0ff": ["« ", ["title"], " » est sur une autre machine. Revenez sur sa machine ou retirez-le du brouillon."],
   "53224e9bbdc3dd86": ["« ", ["title"], " » est sur une autre machine. Revenez sur ", ["owner"], " ou retirez-le du brouillon."],
   "355c1fda8a1cc178": "Impossible de mettre la tâche en file d’attente",

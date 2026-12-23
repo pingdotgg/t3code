@@ -35,7 +35,6 @@ import {
   type PreviewAnnotationPayload,
   type ResponseContextRecord,
   type ScopedThreadRef,
-  type ThreadContextRecord,
   type ThreadId,
   ProviderInteractionMode,
   RuntimeMode,
@@ -157,7 +156,7 @@ import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
-  threadContextsOutsideEnvironment,
+  contextsOutsideEnvironment,
 } from "@t3tools/shared/composerContextReferences";
 import {
   draftFanoutSelectionsAtom,
@@ -675,30 +674,29 @@ export function useComposerSend(input: ComposerSendInput) {
         upload({ environmentId, image: attachment, draftTarget: composerDraftTarget });
       }
     };
-    const warnStrandedThreadContext = (
-      text: string,
-      records: ReadonlyArray<ThreadContextRecord>,
-    ) => {
-      const strandedThread = threadContextsOutsideEnvironment({
+    const warnStrandedContext = (text: string, records: ReadonlyArray<ComposerContextRecord>) => {
+      const stranded = contextsOutsideEnvironment({
         text,
         records,
         environmentId,
         linkedEnvironments,
       })[0];
-      if (!strandedThread) return false;
-      const owner =
-        readEnvironmentPresentation(strandedThread.environmentId)?.entry.target.label ?? null;
+      if (!stranded) return false;
+      const owner = readEnvironmentPresentation(stranded.environmentId)?.entry.target.label ?? null;
       toastManager.add(
         stackedThreadToast({
           type: "warning",
-          title: m(msg("Attached thread is on another machine")),
+          title:
+            stranded.kind === "thread"
+              ? m(msg("Attached thread is on another machine"))
+              : m(msg("Attached browser tab is on another machine")),
           description:
             owner === null
               ? m(
-                  msg`This machine's agent can't read "${{ title: strandedThread.title }}". Remove it, or switch back to its machine to send.`,
+                  msg`This machine's agent can't read "${{ title: stranded.label }}". Remove it, or switch back to its machine to send.`,
                 )
               : m(
-                  msg`This machine's agent can't read "${{ title: strandedThread.title }}". Remove it, or switch back to ${{ owner }} to send.`,
+                  msg`This machine's agent can't read "${{ title: stranded.label }}". Remove it, or switch back to ${{ owner }} to send.`,
                 ),
         }),
       );
@@ -754,7 +752,7 @@ export function useComposerSend(input: ComposerSendInput) {
         );
         return;
       }
-      if (warnStrandedThreadContext(prompt, sendCtx.threadContexts)) return;
+      if (warnStrandedContext(prompt, sendCtx.threadContexts)) return;
       const snapshot = snapshotComposerSend({
         ...sendCtx,
         prompt,
@@ -921,7 +919,8 @@ export function useComposerSend(input: ComposerSendInput) {
     const replyTo =
       useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo ?? null;
     const promptForSend = withReplyReference(draftPrompt, replyTo);
-    if (warnStrandedThreadContext(promptForSend, composerThreadContexts)) return;
+    if (warnStrandedContext(promptForSend, [...composerThreadContexts, ...composerTargetContexts]))
+      return;
     if (queuedRunEdit.isEditing) {
       // A queued message stays in its thread, so saving `/side` would send it to main.
       if (!directAnnotation && parseSideChatCommand(promptAtSend)) {

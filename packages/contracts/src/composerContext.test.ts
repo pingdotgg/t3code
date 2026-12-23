@@ -122,6 +122,7 @@ const knownRecords: Record<(typeof COMPOSER_CONTEXT_KINDS)[number], Record<strin
     ...base,
     kind: "browser-tab",
     label: "Sign in",
+    environmentId: "environment-1",
     tabId: "tab-1",
     url: "http://localhost:5173/login",
   },
