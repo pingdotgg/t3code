@@ -2649,6 +2649,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     readonly tags?: ReadonlyArray<string>;
     readonly rejected?: string;
   }>([
+    { name: "nothing", tags: ["placement:default"] },
     { name: "the review profile", placementProfile: "review", tags: ["placement:review"] },
     { name: "a profile named by label", placementProfile: "REVIEW", tags: ["placement:review"] },
     { name: "a model it names", pinned: true, tags: [] },
@@ -2664,13 +2665,19 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     Effect.gen(function* () {
       const driver = ProviderDriverKind.make("codex");
       const modelSelection = { instanceId: codexInstanceId, model: "gpt-5.4" };
-      const entries = [{ selection: modelSelection, enabled: true }];
+      const placed = { instanceId: ProviderInstanceId.make("codex-placed"), model: "gpt-5.5" };
+      const entries = [{ selection: placed, enabled: true }];
       const layerTest = layerIsolatedMcpEnvironment({
         name: "mcp-delegation-placement",
-        adapters: [makeStubAdapter(codexInstanceId, driver)],
-        providers: [providerSnapshot({ ...modelSelection, driver })],
+        adapters: [codexInstanceId, placed.instanceId].map((id) => makeStubAdapter(id, driver)),
+        providers: [modelSelection, placed].map((account) =>
+          providerSnapshot({ ...account, driver }),
+        ),
         settings: {
-          providerInstances: { [codexInstanceId]: { driver, enabled: true } },
+          providerInstances: {
+            [codexInstanceId]: { driver, enabled: true },
+            [placed.instanceId]: { driver, enabled: true },
+          },
           placementProfiles: {
             default: { label: "Default", entries },
             review: { label: "Review", entries },
@@ -2712,15 +2719,16 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           attachments: [],
           dispatchMode: { type: "start_immediately" },
         });
+        const target = asked.pinned
+          ? { target: { providerInstanceId: codexInstanceId, model: modelSelection.model } }
+          : {};
         const delegated = service.delegateTask(scope, {
           task: "Review the change.",
           role: "review",
           ...(asked.placementProfile === undefined
             ? {}
             : { placementProfile: asked.placementProfile }),
-          ...(asked.pinned
-            ? { target: { providerInstanceId: codexInstanceId, model: modelSelection.model } }
-            : {}),
+          ...target,
           mode: "async",
           clientRequestId: "placement-child",
         });
@@ -2739,6 +2747,16 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         if (!childThreadId) return yield* Effect.die("Delegation did not create a child thread");
         const child = yield* orchestrator.getThreadProjection(childThreadId);
         assert.deepEqual(child.thread.tags ?? [], asked.tags);
+
+        // `create_threads` takes no profile: its threads join this one's unless they name a model.
+        if (asked.placementProfile !== undefined) return;
+        const { threads } = yield* service.createThreads(scope, {
+          threads: [target],
+          clientRequestId: "placement-thread",
+        });
+        const created = yield* orchestrator.getThreadProjection(threads[0]!.threadId);
+        assert.deepEqual(created.thread.tags ?? [], asked.tags);
+        assert.deepEqual(created.thread.modelSelection, asked.pinned ? modelSelection : placed);
       }).pipe(Effect.provide(layerTest));
     }),
   );

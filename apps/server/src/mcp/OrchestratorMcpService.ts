@@ -184,6 +184,7 @@ import {
   launchProfileId,
   launchSelection,
   placementCapabilities,
+  targetPinsRun,
 } from "../placement/placementLaunch.ts";
 import { placementTagCommands } from "../placement/placementPick.ts";
 
@@ -1970,6 +1971,45 @@ const make = Effect.gen(function* () {
     );
   };
 
+  /** The account the scheduler picks in the profile now. */
+  const targetInProfile = Effect.fn("OrchestratorMcpService.targetInProfile")(function* (
+    input: Pick<Parameters<typeof launchSelection>[0], "profileId" | "settings"> &
+      Pick<Parameters<typeof resolveTargetRechecking>[0], "parent" | "providers" | "cwd">,
+  ) {
+    const placed = yield* launchSelection({
+      profileId: input.profileId,
+      settings: input.settings,
+      providers: input.providers,
+      projectId: input.parent.thread.projectId,
+    });
+    if (placed === null) {
+      return yield* failure(
+        "model_unavailable",
+        `No account in the "${input.profileId}" profile can run: each one is turned off or unavailable.`,
+      );
+    }
+    return yield* resolveTargetRechecking({
+      parent: input.parent,
+      target: {
+        providerInstanceId: placed.instanceId,
+        model: placed.model,
+        ...(placed.options === undefined ? {} : { options: placed.options }),
+      },
+      providers: input.providers,
+      cwd: input.cwd,
+    });
+  });
+
+  /** Puts a thread that was just created in the profile (null: in none). */
+  const setProfile = (input: Parameters<typeof placementTagCommands>[0]) =>
+    Effect.forEach(placementTagCommands(input), (command) => threadManagement.dispatch(command), {
+      discard: true,
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("placement.child-tag-failed", { childThreadId: input.threadId, cause }),
+      ),
+    );
+
   /**
    * The user's top starred model on this instance, else their top visible model. With every model
    * hidden it falls back to the provider's first model, as before, rather than refusing the call.
@@ -3464,31 +3504,13 @@ const make = Effect.gen(function* () {
                 parentProfile: placementProfileOfTags(parent.thread.tags),
                 pinned,
               });
-        const placed =
+        const target =
           childProfile === null || placementSettings === null
-            ? null
-            : yield* launchSelection({
+            ? requestedTarget
+            : yield* targetInProfile({
                 profileId: childProfile,
                 settings: placementSettings,
-                providers,
-                projectId: parent.thread.projectId,
-              });
-        if (childProfile !== null && placed === null) {
-          return yield* failure(
-            "model_unavailable",
-            `No account in the "${childProfile}" profile can run: each one is turned off or unavailable.`,
-          );
-        }
-        const target =
-          placed === null
-            ? requestedTarget
-            : yield* resolveTargetRechecking({
                 parent,
-                target: {
-                  providerInstanceId: placed.instanceId,
-                  model: placed.model,
-                  ...(placed.options === undefined ? {} : { options: placed.options }),
-                },
                 providers,
                 cwd: yield* parentWorkspaceCwd(parent),
               });
@@ -3673,23 +3695,15 @@ const make = Effect.gen(function* () {
                   stored.event.type === "thread.created" && stored.event.threadId === childThreadId,
               );
               // The child copies the parent's tags, so it starts in the parent's profile.
-              yield* Effect.forEach(
-                placementTagCommands({
-                  threadId: childThreadId,
-                  tags:
-                    childCreated?.event.type === "thread.created"
-                      ? (childCreated.event.payload.tags ?? [])
-                      : [],
-                  profileId: childProfile,
-                  commandId,
-                }),
-                (command) => threadManagement.dispatch(command),
-                { discard: true },
-              ).pipe(
-                Effect.catchCause((cause) =>
-                  Effect.logWarning("placement.child-tag-failed", { childThreadId, cause }),
-                ),
-              );
+              yield* setProfile({
+                threadId: childThreadId,
+                tags:
+                  childCreated?.event.type === "thread.created"
+                    ? (childCreated.event.payload.tags ?? [])
+                    : [],
+                profileId: childProfile,
+                commandId,
+              });
             }
             const childRunEvent = result.storedEvents.find(
               (stored) =>
@@ -3962,6 +3976,9 @@ const make = Effect.gen(function* () {
         const providers = yield* loadProviders;
         const cwd = yield* parentWorkspaceCwd(parent);
         const key = yield* requestKey(input.clientRequestId);
+        const placementSettings = yield* serverSettings.getSettings.pipe(
+          Effect.orElseSucceed(() => null),
+        );
         const created = yield* Effect.forEach(
           input.threads,
           (request, index) =>
@@ -3983,7 +4000,7 @@ const make = Effect.gen(function* () {
                     .getThreadShell(threadId)
                     .pipe(Effect.mapError(threadManagementFailure))
                 : null;
-              const target = yield* resolveTargetRechecking({
+              const requestedTarget = yield* resolveTargetRechecking({
                 parent,
                 target:
                   committedThread === null
@@ -3997,6 +4014,24 @@ const make = Effect.gen(function* () {
                 skipProjectEnablementFilter: isRetryOfAcceptedCreation,
                 skipAgentModeRefusal: isRetryOfAcceptedCreation,
               });
+              const profileId =
+                placementSettings === null || isRetryOfAcceptedCreation
+                  ? null
+                  : launchProfileId({
+                      settings: placementSettings,
+                      parentProfile: placementProfileOfTags(parent.thread.tags),
+                      pinned: targetPinsRun(request.target),
+                    });
+              const target =
+                profileId === null || placementSettings === null
+                  ? requestedTarget
+                  : yield* targetInProfile({
+                      profileId,
+                      settings: placementSettings,
+                      parent,
+                      providers,
+                      cwd,
+                    });
               const runtimeMode = yield* resolveRuntimeMode(
                 parent.thread.runtimeMode,
                 request.runtimeMode,
@@ -4058,6 +4093,7 @@ const make = Effect.gen(function* () {
                     ),
                   ),
                 );
+              yield* setProfile({ threadId, tags: [], profileId, commandId });
               // A receipt can appear after target resolution; use the committed thread's selection.
               const resolvedModelSelection = (yield* threadManagement
                 .getThreadRecords(threadId, [])
