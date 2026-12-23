@@ -31,7 +31,7 @@ export function ProviderUsagePanel() {
   return (
     <section
       aria-label={title}
-      className="dropdown-glass isolate flex min-h-0 flex-col overflow-hidden rounded-2xl"
+      className="dropdown-glass pointer-events-auto isolate flex min-h-0 flex-col overflow-hidden rounded-2xl"
       data-provider-usage
       // Themes style the details card by this attribute, as for the agent tree.
       data-thread-details-card

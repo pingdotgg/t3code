@@ -128,7 +128,7 @@ export function ThreadDetailsCard({
   const card = (
     <div
       className={cn(
-        "dropdown-glass pointer-events-auto isolate contain-paint grid max-h-full min-h-0 grid-rows-[minmax(0,1fr)] overflow-hidden rounded-2xl",
+        "dropdown-glass pointer-events-auto isolate contain-paint grid max-h-full min-h-0 shrink-0 grid-rows-[minmax(0,1fr)] overflow-hidden rounded-2xl",
         mode === "popover" &&
           "max-h-[min(calc(100dvh-6.5rem),calc(var(--available-height,100dvh)-1rem))]",
       )}
@@ -144,10 +144,8 @@ export function ThreadDetailsCard({
   const belowCard = below ? (
     <div
       ref={setBelowElement}
-      className={cn(
-        "pointer-events-auto flex shrink-0 flex-col gap-3 empty:hidden",
-        mode === "inline" ? "max-h-1/2" : "max-h-[40dvh]",
-      )}
+      // Takes what the details card leaves; only its cards catch the pointer.
+      className="flex min-h-0 flex-auto flex-col gap-3 empty:hidden"
     >
       {below}
     </div>
