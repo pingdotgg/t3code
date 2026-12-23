@@ -12117,6 +12117,31 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         }).pipe(Effect.provide(layerAdapterTest)),
     );
 
+    it.effect.each([
+      { taskType: "local_bash", status: "active" },
+      { taskType: "mcp_task", status: "complete" },
+    ] as const)("leaves /goal $status when a $taskType outlives the turn", ({ taskType, status }) =>
+      Effect.gen(function* () {
+        const condition = "The export has started";
+        const h = yield* makeClaudeHarness();
+        yield* h.startTurn(`/goal ${condition}`);
+        yield* h.claude.emitAll([
+          syntheticFrame(`Goal set: ${condition}`),
+          F.taskStarted({
+            taskId: "export-task",
+            toolUseId: "toolu_export",
+            description: "files/export",
+            taskType,
+          }),
+          F.assistantText("The export has started."),
+          F.result({ result: "The export has started." }),
+        ]);
+        yield* h.awaitTerminal(1);
+        const updates = h.harness.eventsOf("provider_thread.updated");
+        assert.equal(updates.at(-1)?.providerThread.goal?.status, status);
+      }).pipe(Effect.provide(layerAdapterTest)),
+    );
+
     it.effect("keeps /goal active when Claude's Stop-hook block cap ends the turn", () =>
       Effect.gen(function* () {
         const condition = "The file never.txt exists";
