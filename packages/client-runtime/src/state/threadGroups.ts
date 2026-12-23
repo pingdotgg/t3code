@@ -1,5 +1,6 @@
 import { resolveSidebarRowLayout, type SidebarRowLayout } from "../threadRowLayout.ts";
-import type { ProjectIconColor, ThreadGroup } from "@t3tools/contracts";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import type { ProjectIconColor } from "@t3tools/contracts/project";
 import { foldSearchText } from "@t3tools/shared/path";
 import {
   legacyThreadPullRequestKey,
@@ -134,6 +135,8 @@ export interface GroupDifferences {
   readonly layout: SidebarRowLayout;
 }
 
+const DIFFERENCES_WITH_SUBAGENTS = new WeakMap<GroupDifferences, SidebarRowLayout>();
+
 // One shared object for each combination, so a row re-renders only when its traits change.
 const DIFFERENCES: readonly GroupDifferences[] = Array.from({ length: 16 }, (_, mask) => {
   const [environment, model, pullRequest, project] = [1, 2, 4, 8].map((bit) => (mask & bit) !== 0);
@@ -143,15 +146,14 @@ const DIFFERENCES: readonly GroupDifferences[] = Array.from({ length: 16 }, (_, 
     "title",
     ...(pullRequest ? ["pullRequest"] : []),
   ];
-  const detail = [...(environment ? ["environment:wide"] : []), ...(model ? ["agents"] : [])];
-  return {
-    environment: environment!,
-    model: model!,
-    pullRequest: pullRequest!,
-    project: project!,
-    multiline,
+  const layoutFor = (subagents: boolean) => {
+    const detail = [
+      ...(environment ? ["environment:wide"] : []),
+      ...(subagents ? ["subagents"] : []),
+      ...(model ? ["agents"] : []),
+    ];
     // An item takes its first place, so a trait placed above is not hidden.
-    layout: resolveSidebarRowLayout({
+    return resolveSidebarRowLayout({
       top: multiline ? top : [...top, ...detail],
       bottom: multiline ? detail : [],
       keep: multiline ? ["bottom"] : [],
@@ -167,9 +169,28 @@ const DIFFERENCES: readonly GroupDifferences[] = Array.from({ length: 16 }, (_, 
         "agents",
         "time",
       ],
-    }),
+    });
   };
+  const differences: GroupDifferences = {
+    environment: environment!,
+    model: model!,
+    pullRequest: pullRequest!,
+    project: project!,
+    multiline,
+    layout: layoutFor(false),
+  };
+  DIFFERENCES_WITH_SUBAGENTS.set(differences, layoutFor(true));
+  return differences;
 });
+
+export function threadGroupRowLayout(
+  differences: GroupDifferences,
+  rowLayout: SidebarRowLayout,
+): SidebarRowLayout {
+  return rowLayout.hidden.some((token) => token.id === "subagents")
+    ? differences.layout
+    : (DIFFERENCES_WITH_SUBAGENTS.get(differences) ?? differences.layout);
+}
 
 function groupDifferences<T extends GroupMember>(
   members: readonly T[],
