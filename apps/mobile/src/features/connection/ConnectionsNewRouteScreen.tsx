@@ -14,7 +14,8 @@ import {
   type StaticScreenProps,
 } from "@react-navigation/native";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
+import { pairingDraftAtom } from "@t3tools/client-runtime/pairing-draft";
 import { useEffect, useRef, useState } from "react";
 import { Linking, Pressable, StyleSheet, View } from "react-native";
 import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
@@ -73,7 +74,11 @@ export function ConnectionsNewRouteScreen({
 type PairingFormProps = {
   readonly routePairingUrl: string;
   readonly routeFor: EnvironmentId | undefined;
-  readonly linked: { readonly label: string; readonly host: string | null } | null;
+  readonly linked: {
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+    readonly host: string | null;
+  } | null;
 };
 
 function CloudPairingForm(props: PairingFormProps) {
@@ -94,16 +99,18 @@ function PairingForm({
 }: PairingFormProps & { readonly account?: "loading" | "signed-in" | "signed-out" }) {
   const m = useMessages();
   const gt = useGT();
-  const { connectionPairingUrl, onChangeConnectionPairingUrl, onConnectPress } =
-    useRemoteConnections();
+  const { onConnectPress } = useRemoteConnections();
+  const linkedId = linked?.environmentId ?? null;
+  const [pairingDraft, setPairingDraft] = useAtom(pairingDraftAtom);
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const [initialPairing] = useState(() => parsePairingUrl(routePairingUrl || connectionPairingUrl));
-  const [hostInput, setHostInput] = useState(linked?.host ?? initialPairing.host);
-  // A code kept from another machine's form must not be sent to the linked one.
-  const [codeInput, setCodeInput] = useState(
-    linked && linked.host !== initialPairing.host ? "" : initialPairing.code,
-  );
+  const [initialPairing] = useState(() => {
+    if (routePairingUrl) return parsePairingUrl(routePairingUrl);
+    if (pairingDraft?.linked === linkedId) return pairingDraft;
+    return { host: linked?.host ?? "", code: "" };
+  });
+  const [hostInput, setHostInput] = useState(initialPairing.host);
+  const [codeInput, setCodeInput] = useState(initialPairing.code);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   // The user's own edit or submit dismisses the dev auto-connect report.
@@ -141,11 +148,11 @@ function PairingForm({
     setOwnAttempt(true);
   };
 
-  // Kept outside the form, as a scanned link is: Android's routed sheet can't refuse a stray tap.
+  // Kept outside the form: Android's routed sheet can't refuse a stray tap.
   const changeInputs = (host: string, code: string) => {
     setHostInput(host);
     setCodeInput(code);
-    onChangeConnectionPairingUrl(buildPairingUrl(host, code));
+    setPairingDraft(host || code ? { host, code, linked: linkedId } : null);
   };
 
   const handleHostChange = (value: string) => {
@@ -187,9 +194,7 @@ function PairingForm({
     try {
       const pairingUrl = extractPairingUrlFromQrPayload(data);
       const { host, code } = parsePairingUrl(pairingUrl);
-      setHostInput(host);
-      setCodeInput(code);
-      onChangeConnectionPairingUrl(pairingUrl);
+      changeInputs(host, code);
       setScannerPaused(true);
       setScannerLocked(false);
     } catch (error) {
@@ -211,7 +216,6 @@ function PairingForm({
     setOwnAttempt(true);
     setSubmitError(null);
     setIsSubmitting(true);
-    onChangeConnectionPairingUrl(pairingUrl);
     const outcome = await onConnectPress(pairingUrl, routeFor);
     if (!mountedRef.current) return;
     setIsSubmitting(false);

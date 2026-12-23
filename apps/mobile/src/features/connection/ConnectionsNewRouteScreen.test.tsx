@@ -8,7 +8,7 @@ const { Children, harness } = vi.hoisted(() => ({
   harness: {
     // The app-wide error slot other features (composer sends, branch refreshes) write to.
     pendingConnectionError: null as string | null,
-    connectionPairingUrl: "",
+    pairingDraft: null as unknown,
     linked: null as { environmentId: string; label: string; host: string } | null,
     connectPress: vi.fn(),
     isFocused: true,
@@ -44,7 +44,15 @@ vi.mock("@react-navigation/native", () => ({
   useNavigation: () => harness.navigation,
   useRoute: () => ({ name: "ConnectionsNew" }),
 }));
-vi.mock("@effect/atom-react", () => ({ useAtomValue: () => harness.linked }));
+vi.mock("@effect/atom-react", () => ({
+  useAtomValue: () => harness.linked,
+  useAtom: () => [
+    harness.pairingDraft,
+    (draft: unknown) => {
+      harness.pairingDraft = draft;
+    },
+  ],
+}));
 vi.mock("@clerk/expo", () => ({ useAuth: () => ({ isLoaded: false, isSignedIn: false }) }));
 vi.mock("expo-camera", () => ({
   CameraView: () => null,
@@ -122,12 +130,8 @@ vi.mock("../../state/use-remote-environment-registry", () => ({
     harness.pendingConnectionError = message;
   },
   useRemoteConnections: () => ({
-    connectionPairingUrl: harness.connectionPairingUrl,
     connectedEnvironments: [],
     pairingConnectionError: harness.pendingConnectionError,
-    onChangeConnectionPairingUrl: (url: string) => {
-      harness.connectionPairingUrl = url;
-    },
     onConnectPress: harness.connectPress,
     onSetEnvironmentEnabled: vi.fn(),
     onRemoveEnvironmentPress: vi.fn(),
@@ -140,7 +144,7 @@ it("splits a pasted pairing link and preserves the code during address edits", (
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.stubGlobal("__DEV__", false);
   harness.pendingConnectionError = null;
-  harness.connectionPairingUrl = "";
+  harness.pairingDraft = null;
   const container = document.createElement("div");
   const root = createRoot(container);
 
@@ -177,7 +181,7 @@ it("splits a pasted pairing link and preserves the code during address edits", (
 it("keeps typed input after closing, but never offers its code to another linked machine", () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.stubGlobal("__DEV__", false);
-  harness.connectionPairingUrl = "";
+  harness.pairingDraft = null;
   const container = document.createElement("div");
   const field = (label: string) =>
     container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
@@ -199,11 +203,11 @@ it("keeps typed input after closing, but never offers its code to another linked
 
   let root = open();
   try {
-    enter("Address", "http://100.82.53.91:3773");
+    enter("Address", "http://");
     enter("Code", "typed-code");
     act(() => root.unmount());
     root = open();
-    expect(field("Address").value).toBe("http://100.82.53.91:3773");
+    expect(field("Address").value).toBe("http://");
     expect(field("Code").value).toBe("typed-code");
     act(() => root.unmount());
 
