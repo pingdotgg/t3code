@@ -27,6 +27,7 @@ import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import { resolveWorktreeT3Home } from "@t3tools/shared/devHome";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
+import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Layer from "effect/Layer";
@@ -123,6 +124,7 @@ const SETTLE_SCRIPT_GRACE_MS = 60_000;
 const ORPHAN_WORKTREE_GRACE_MS = 60 * 60 * 1_000;
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+const THREAD_READ_BATCH = 500;
 const REPORT_ENTRY_LIMIT = 200;
 const WORKTREE_BYTES_ENTRY_LIMIT = 2_000_000;
 const isGitCommandError = Schema.is(GitCommandError);
@@ -658,65 +660,38 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  // Only worktree-bound threads and their subagent ancestors are needed; hydrating the full
-  // shell snapshot decodes and retains every thread in the database for the entire sweep.
-  const readThreadShellsById = Effect.fnUntraced(function* (threadIds: ReadonlyArray<ThreadId>) {
-    const shells: Array<OrchestrationV2ThreadShell> = [];
-    for (let offset = 0; offset < threadIds.length; offset += 500) {
-      const batch = threadIds.slice(offset, offset + 500);
-      const batchSnapshot = yield* projections
-        .getShellSnapshot({ threadIds: batch })
-        .pipe(NodeSqliteClient.readOnly);
-      shells.push(...batchSnapshot.threads, ...batchSnapshot.archivedThreads);
-    }
-    return shells;
-  });
-
+  // Threads without a worktree matter only as subagent ancestors. A sweep holds what it reads
+  // until it ends, so loading every thread here can exhaust the heap.
   const readThreads = Effect.fn("StorageCleanup.readThreads")(function* () {
-    const [worktreeBindings, projects] = yield* Effect.all([
-      projections.getThreadWorktreePaths({ includeArchived: true }).pipe(NodeSqliteClient.readOnly),
-      projectStore.listShells(),
-    ]);
-    const liveIds = [...new Set(worktreeBindings.map((binding) => binding.threadId))];
-    const liveShells = liveIds.length === 0 ? [] : yield* readThreadShellsById(liveIds);
+    const bindings = yield* projections.getThreadWorktreePaths({ includeArchived: true });
+    const requested = new Set(bindings.map((binding) => binding.threadId));
     const threadsById = new Map<ThreadId, OrchestrationV2ThreadShell>();
-    const liveThreads: Array<OrchestrationV2ThreadShell> = [];
-    for (const shell of liveShells) {
-      if (shell.worktreePath === null) continue;
-      threadsById.set(shell.id, shell);
-      liveThreads.push(shell);
-    }
-    const visitedAncestors = new Set<ThreadId>(threadsById.keys());
-    let frontier: Array<ThreadId> = [];
-    for (const thread of liveThreads) {
-      const parentId = thread.lineage.parentThreadId;
-      if (
-        thread.lineage.relationshipToParent === "subagent" &&
-        parentId !== null &&
-        !visitedAncestors.has(parentId)
-      ) {
-        visitedAncestors.add(parentId);
-        frontier.push(parentId);
-      }
-    }
-    while (frontier.length > 0) {
-      const parents = yield* readThreadShellsById(frontier);
-      const nextFrontier: Array<ThreadId> = [];
-      for (const parent of parents) {
-        threadsById.set(parent.id, parent);
-        const grandparentId = parent.lineage.parentThreadId;
-        if (
-          parent.lineage.relationshipToParent === "subagent" &&
-          grandparentId !== null &&
-          !visitedAncestors.has(grandparentId)
-        ) {
-          visitedAncestors.add(grandparentId);
-          nextFrontier.push(grandparentId);
+    let pending = [...requested];
+    while (pending.length > 0) {
+      const parents: Array<ThreadId> = [];
+      for (const threadIds of Arr.chunksOf(pending, THREAD_READ_BATCH)) {
+        const snapshot = yield* projections.getShellSnapshot({ threadIds });
+        for (const thread of [...snapshot.threads, ...snapshot.archivedThreads]) {
+          threadsById.set(thread.id, thread);
+          const { parentThreadId, relationshipToParent } = thread.lineage;
+          if (
+            relationshipToParent !== "subagent" ||
+            parentThreadId === null ||
+            requested.has(parentThreadId)
+          )
+            continue;
+          requested.add(parentThreadId);
+          parents.push(parentThreadId);
         }
       }
-      frontier = nextFrontier;
+      pending = parents;
     }
-    return { projects, liveThreads, threadsById };
+    const projects = yield* projectStore.listShells();
+    return {
+      projects,
+      threadsById,
+      liveThreads: [...threadsById.values()].filter((thread) => thread.worktreePath !== null),
+    };
   });
 
   const containsProjectRoot = Effect.fn("StorageCleanup.containsProjectRoot")(function* (

@@ -396,7 +396,7 @@ const cleanupFixture = (
       include: ((worktree: string) => boolean) | undefined;
     }> = [];
     let snapshotReads = 0;
-    const shellSnapshotThreadIds: Array<ReadonlyArray<ThreadId> | undefined> = [];
+    const loadedThreadIds = new Set<ThreadId>();
     let terminals: TerminalSummary[] = [];
     let taskFolders: Pick<TaskFolders.TaskFolders["Service"], "find" | "remove"> = {
       find: () => Effect.succeed(null),
@@ -440,12 +440,11 @@ const cleanupFixture = (
         getShellSnapshot: (input?: { location?: string; threadIds?: ReadonlyArray<ThreadId> }) =>
           Effect.sync(() => {
             snapshotReads++;
-            shellSnapshotThreadIds.push(input?.threadIds);
-            const allowedIds = input?.threadIds ? new Set(input.threadIds) : null;
             const visible = threads.filter(
               (thread) =>
-                thread.deletedAt === null && (allowedIds === null || allowedIds.has(thread.id)),
+                thread.deletedAt === null && (input?.threadIds?.includes(thread.id) ?? true),
             );
+            for (const thread of visible) loadedThreadIds.add(thread.id);
             return {
               threads:
                 input?.location === "archive"
@@ -687,7 +686,7 @@ const cleanupFixture = (
       worktreeListCalls: () => [...worktreeListCalls],
       statusCommands: () => statusCommands,
       snapshotReads: () => snapshotReads,
-      shellSnapshotThreadIds: () => shellSnapshotThreadIds,
+      loadedThreadIds,
       activate: (domainEvents: Stream.Stream<OrchestrationV2DomainEvent>) => {
         events = domainEvents;
         return Deferred.succeed(activated, undefined);
@@ -2047,6 +2046,10 @@ describe("subagent worktree ownership", () => {
       });
       fixture.setThreads([child, middle, root]);
       const report = yield* fixture.service.runNow;
+      expect(
+        fixture.loadedThreadIds.has(middle.id),
+        "only worktree threads and their ancestors are loaded",
+      ).toBe(child.lineage.parentThreadId === middle.id);
       const removed = ["child", "grandchild", "immediate"].includes(scenario);
       expect(yield* fixture.fs.exists(fixture.worktree)).toBe(!removed);
       expect(report.entries[0]).toMatchObject({
@@ -4053,67 +4056,5 @@ describe("settled worktree rechecks", () => {
           expect(yield* fixture.fs.exists(fixture.worktree)).toBe(true);
         }),
       ),
-  );
-});
-
-describe("targeted worktree thread hydration", () => {
-  it.effect("hydrates only worktree threads and their subagent ancestors during a sweep", () =>
-    runCleanupTest(
-      Effect.gen(function* () {
-        yield* TestClock.setTime(NOW_MS);
-        const fixture = yield* cleanupFixture({
-          ...DEFAULT_SERVER_SETTINGS.storageCleanup,
-          worktreeSettledAfterDays: 0,
-        });
-        const unrelated = shell({
-          id: ThreadId.make("thread-unrelated"),
-          branch: null,
-          worktreePath: null,
-        });
-        const parentId = ThreadId.make("thread-parent");
-        const parent = shell({
-          id: parentId,
-          branch: null,
-          worktreePath: null,
-          settledAt: at(-20 * DAY_MS),
-          settledOverride: "settled",
-          updatedAt: at(-10 * DAY_MS),
-          lineage: {
-            rootThreadId: parentId,
-            parentThreadId: null,
-            relationshipToParent: null,
-          },
-        });
-        const subagent = shell({
-          id: ThreadId.make("thread-subagent"),
-          branch: "feature",
-          worktreePath: fixture.worktree,
-          status: "completed",
-          latestRunCompletedAt: null,
-          settledAt: null,
-          settledOverride: null,
-          lineage: {
-            parentThreadId: parent.id,
-            relationshipToParent: "subagent",
-            rootThreadId: parent.id,
-          },
-        });
-        fixture.setThreads([unrelated, parent, subagent]);
-
-        const report = yield* fixture.service.runNow;
-
-        const calls = fixture.shellSnapshotThreadIds();
-        expect(calls.length).toBeGreaterThan(0);
-        for (const threadIds of calls) {
-          expect(threadIds).toBeDefined();
-        }
-        const hydratedIds = new Set(calls.flatMap((ids) => ids ?? []));
-        expect(hydratedIds.has(subagent.id)).toBe(true);
-        expect(hydratedIds.has(parent.id)).toBe(true);
-        expect(hydratedIds.has(unrelated.id)).toBe(false);
-        expect(report.entries[0]?.outcome).toBe("removed");
-        expect(yield* fixture.fs.exists(fixture.worktree)).toBe(false);
-      }),
-    ),
   );
 });
