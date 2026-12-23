@@ -1,6 +1,6 @@
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useNavigation } from "@react-navigation/native";
-import { type HtmlRenderForm, htmlRenderForm } from "@t3tools/client-runtime/html-render-forms";
+import { type HtmlRenderForm, openHtmlRenderForm } from "@t3tools/client-runtime/html-render-forms";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
   HTML_RENDER_NATIVE_FORM_STATE_SCRIPT,
@@ -103,8 +103,8 @@ export function HtmlRenderWebView(props: {
   readonly uri: string;
   readonly title: string;
   readonly nested: boolean;
-  /** Keeps what the reader enters, for a page that goes away under them. */
-  readonly form?: HtmlRenderForm;
+  /** Opens the store for what the reader enters, for a page that goes away under them. */
+  readonly openForm?: () => HtmlRenderForm;
   readonly onLoad?: () => void;
   readonly onLoadError?: () => void;
 }) {
@@ -116,6 +116,7 @@ export function HtmlRenderWebView(props: {
   const [overflow, setOverflow] = useState(NO_OVERFLOW);
   const [preview, setPreview] = useState<FilePreviewSource | null>(null);
   const webView = useRef<WebView<object>>(null);
+  const [form, setForm] = useState(props.openForm);
   const crashes = useRef(0);
   const shownTheme = useRef<HtmlRenderTheme | null>(null);
   const source = { uri: props.uri + htmlRenderThemeFragment(initialTheme) };
@@ -134,6 +135,7 @@ export function HtmlRenderWebView(props: {
     shownTheme.current = null;
     setLoaded(false);
     setOverflow(NO_OVERFLOW);
+    setForm(props.openForm);
     setGeneration((value) => value + 1);
   };
   const cutLoad = useCutWebViewLoad(() => props.onLoadError?.());
@@ -183,8 +185,6 @@ export function HtmlRenderWebView(props: {
           setLoaded(true);
           shownTheme.current = theme;
           if (theme !== initialTheme) postTheme(webView.current, theme);
-          const saved = props.form?.restoreMessage();
-          if (saved !== undefined) postToPage(webView.current, saved);
         }}
         onError={props.onLoadError}
         onHttpError={props.onLoadError}
@@ -199,7 +199,8 @@ export function HtmlRenderWebView(props: {
         }
         onMessage={(event: WebViewMessageEvent) => {
           const message = parseMessage(event.nativeEvent.data);
-          props.form?.keep(message);
+          const reply = form?.receive(message);
+          if (reply !== undefined) postToPage(webView.current, reply);
           const image = imagePreviewSource(message);
           if (image !== null) {
             setPreview(image);
@@ -311,7 +312,7 @@ export function ThreadHtmlRender(props: {
             uri={uri}
             title={title}
             nested
-            form={htmlRenderForm(props.environmentId, attachmentId)}
+            openForm={() => openHtmlRenderForm(props.environmentId, attachmentId)}
             onLoadError={handleLoadError}
           />
         ) : failed || asset._tag === "Failure" ? (

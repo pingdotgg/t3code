@@ -13,6 +13,7 @@ import {
   KEY_DOWN_METHOD,
   OPEN_IMAGE_METHOD,
   FORM_FIELD_METHOD,
+  FORM_PAGE_METHOD,
   RESTORE_FORM_METHOD,
   THEME_FRAGMENT_KEY,
   CONTAIN_SCROLL_FRAGMENT_KEY,
@@ -468,6 +469,16 @@ export function readHtmlRenderKeyDown(data: unknown):
 const MAX_FORM_FIELDS = 1_000;
 
 export type HtmlRenderFormField = readonly [index: number, field: string, value: string | boolean];
+
+/** False when the frame starts a new document, true once that document can take its saved form. */
+export function readHtmlRenderFormPage(data: unknown): boolean | undefined {
+  if (typeof data !== "object" || data === null) return undefined;
+  const { jsonrpc, method, params } = data as Record<string, unknown>;
+  if (jsonrpc !== "2.0" || method !== FORM_PAGE_METHOD) return undefined;
+  if (typeof params !== "object" || params === null) return undefined;
+  const { loaded } = params as Record<string, unknown>;
+  return typeof loaded === "boolean" ? loaded : undefined;
+}
 
 /** A form field the reader changed: its place in the page, its identity and its value. */
 export function readHtmlRenderFormField(data: unknown): HtmlRenderFormField | undefined {

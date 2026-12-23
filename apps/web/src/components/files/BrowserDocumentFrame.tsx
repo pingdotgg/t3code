@@ -372,8 +372,8 @@ export function HtmlRenderDocument(props: {
   readonly onUnhandledEscape?: () => void;
   /** Keeps the page's scrollIntoView calls from scrolling the host, for frames inline in the chat. */
   readonly containScroll?: boolean | undefined;
-  /** Keeps what the reader enters, for a page that goes away under them. */
-  readonly form?: HtmlRenderForm | undefined;
+  /** Opens the store for what the reader enters, for a page that goes away under them. */
+  readonly openForm?: (() => HtmlRenderForm) | undefined;
   /** Reports fullscreen changes so virtualized rows can stay mounted. */
   readonly onFullscreenChange?: ((fullscreen: boolean) => void) | undefined;
 }) {
@@ -393,6 +393,7 @@ export function HtmlRenderDocument(props: {
   };
   const [expandedImage, setExpandedImage] = useState<ExpandedImagePreview | null>(null);
   const [followHeight] = useState(htmlRenderHeightFollower);
+  const [form] = useState(props.openForm);
   const postTheme = () => {
     frameRef.current?.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
   };
@@ -495,7 +496,10 @@ export function HtmlRenderDocument(props: {
       props.onContentHeight?.(followHeight(size.height, event.timeStamp), size);
       return;
     }
-    props.form?.keep(event.data);
+    const reply = form?.receive(event.data);
+    if (reply !== undefined && frame.contentWindow !== null) {
+      postMessageFrom(frame.ownerDocument.defaultView ?? window, frame.contentWindow, reply);
+    }
     if (frame.ownerDocument.activeElement !== frame) return;
     const key = readHtmlRenderKeyDown(event.data);
     // Escape does not grant transient user activation.
@@ -562,10 +566,6 @@ export function HtmlRenderDocument(props: {
           // Covers a theme change that landed while the page was loading.
           postTheme();
           postShortcuts();
-          const saved = props.form?.restoreMessage();
-          if (saved !== undefined && frame.contentWindow !== null) {
-            postMessageFrom(frame.ownerDocument.defaultView ?? window, frame.contentWindow, saved);
-          }
         }}
         // Match the blank document's scheme to avoid dark-mode white flashes, then follow the app after load.
         className={cn("border-0 scheme-light", props.className)}

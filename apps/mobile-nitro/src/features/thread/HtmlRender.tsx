@@ -1,4 +1,4 @@
-import { type HtmlRenderForm, htmlRenderForm } from "@t3tools/client-runtime/html-render-forms";
+import { type HtmlRenderForm, openHtmlRenderForm } from "@t3tools/client-runtime/html-render-forms";
 import type { AssetResource, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
   HTML_RENDER_NATIVE_FORM_STATE_SCRIPT,
@@ -78,8 +78,8 @@ function htmlRenderResource(attachmentId: string, title: string) {
 function HtmlRenderFrame(props: {
   readonly uri: string;
   readonly nested: boolean;
-  /** Keeps what the reader enters, for a page that goes away under them. */
-  readonly form?: HtmlRenderForm;
+  /** Opens the store for what the reader enters, for a page that goes away under them. */
+  readonly openForm?: () => HtmlRenderForm;
   readonly onLoad: () => void;
   readonly onLoadError?: () => void;
 }) {
@@ -88,6 +88,7 @@ function HtmlRenderFrame(props: {
   const [generation, setGeneration] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [overflow, setOverflow] = useState(NO_OVERFLOW);
+  const [form, setForm] = useState(props.openForm);
   const crashes = useRef(0);
   const post = useRef<PostToPage | null>(null);
   const shownTheme = useRef<HtmlRenderTheme | null>(null);
@@ -105,6 +106,7 @@ function HtmlRenderFrame(props: {
     shownTheme.current = null;
     setLoaded(false);
     setOverflow(NO_OVERFLOW);
+    setForm(props.openForm);
     setGeneration((value) => value + 1);
   };
   return (
@@ -137,14 +139,13 @@ function HtmlRenderFrame(props: {
           props.onLoad();
           shownTheme.current = theme;
           if (theme !== initialTheme) post.current?.(htmlRenderThemeMessage(theme));
-          const saved = props.form?.restoreMessage();
-          if (saved !== undefined) post.current?.(saved);
         }}
         onLoadError={() => props.onLoadError?.()}
         onTerminate={restart}
         onMessage={(data) => {
           const message = parseMessage(data);
-          props.form?.keep(message);
+          const reply = form?.receive(message);
+          if (reply !== undefined) post.current?.(reply);
           const next = props.nested ? readOverflowMessage(message) : null;
           if (next !== null) setOverflow(next);
         }}
@@ -297,7 +298,7 @@ export function TimelineHtmlRender(props: {
             key={page.key}
             uri={page.uri}
             nested
-            form={htmlRenderForm(props.environmentId, attachmentId)}
+            openForm={() => openHtmlRenderForm(props.environmentId, attachmentId)}
             onLoad={page.handleLoad}
             onLoadError={page.handleLoadError}
           />

@@ -6,6 +6,8 @@ export const SHORTCUTS_METHOD = "t3/notifications/shortcuts";
 export const KEY_DOWN_METHOD = "t3/notifications/keydown";
 export const OPEN_IMAGE_METHOD = "t3/notifications/open-image";
 
+// `loaded` is false when a new document starts, and true once it is ready for its saved form.
+export const FORM_PAGE_METHOD = "t3/notifications/form-page";
 export const FORM_FIELD_METHOD = "t3/notifications/form-field";
 export const RESTORE_FORM_METHOD = "t3/html-render/restore-form";
 /** The most text kept for one page's fields, as JSON. */

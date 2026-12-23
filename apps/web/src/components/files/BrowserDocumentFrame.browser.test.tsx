@@ -452,7 +452,8 @@ describe("HtmlRenderFrame", () => {
     async ({ name, build }) => {
       // The sandbox is an opaque origin, so the page reports its note to the host instead.
       const html = injectHtmlRenderBootstrap(
-        `<!doctype html><html><body><div id="root"></div><script>
+        `<!doctype html><html><body><div id="root"></div>
+        <button onclick="location.reload()">Start over</button><script>
         const report = () =>
           parent.postMessage({ note: document.querySelector("textarea")?.value }, "*");
         const build = () => {
@@ -465,8 +466,8 @@ describe("HtmlRenderFrame", () => {
         });
       </script></body></html>`,
       );
-      htmlRenderAssets.url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
-      using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(htmlRenderAssets.url) };
+      // Chromium does not reload a blob URL from a sandboxed frame.
+      htmlRenderAssets.url = `data:text/html,${encodeURIComponent(html)}`;
       const notes: Array<{ source: MessageEventSource | null; note: string }> = [];
       const onMessage = (event: MessageEvent) => {
         if (typeof event.data?.note === "string")
@@ -478,7 +479,7 @@ describe("HtmlRenderFrame", () => {
       };
       const environmentId = EnvironmentId.make("local");
       const threadRef = scopeThreadRef(environmentId, ThreadId.make("thread"));
-      const formThread = (
+      const renderFormThread = () => (
         <HtmlRenderFrame
           environmentId={environmentId}
           threadRef={threadRef}
@@ -489,28 +490,34 @@ describe("HtmlRenderFrame", () => {
           }}
         />
       );
-      await using screen = await render(formThread);
+      await using screen = await render(renderFormThread());
       const iframe = () => screen.container.querySelector("iframe")!;
-      await page
-        .frameLocator(screen.getByTitle("Question form"))
-        .getByRole("textbox")
-        .fill("My answer");
-      await vi.waitFor(() => expect(notes.at(-1)?.note).toBe("My answer"));
+      const form = page.frameLocator(screen.getByTitle("Question form"));
+      const expectNote = (note: string) =>
+        vi.waitFor(() => {
+          const shown = iframe().contentWindow;
+          shown?.postMessage("read-note", "*");
+          expect(notes.findLast((entry) => entry.source === shown)?.note).toBe(note);
+        });
+      const switchThreadsAndBack = async () => {
+        await screen.rerender(<p>Other thread</p>);
+        await vi.waitFor(() => expect(screen.container.querySelector("iframe")).toBeNull());
+        await screen.rerender(renderFormThread());
+        await vi.waitFor(() => expect(iframe()).not.toBeNull());
+      };
 
-      // Switching threads unmounts the chat timeline, then going back mounts the render again.
-      await screen.rerender(<p>Other thread</p>);
-      await vi.waitFor(() => expect(screen.container.querySelector("iframe")).toBeNull());
-      await screen.rerender(formThread);
-      await vi.waitFor(() => expect(iframe()).not.toBeNull());
-      const shown = iframe().contentWindow;
+      await form.getByRole("textbox").fill("My answer");
+      await expectNote("My answer");
+      await switchThreadsAndBack();
+      await expectNote("My answer");
 
-      await vi.waitFor(() => {
-        shown?.postMessage("read-note", "*");
-        expect(
-          notes.filter((entry) => entry.source === shown).map((entry) => entry.note),
-          "the reopened render lost the typed note",
-        ).toContain("My answer");
-      });
+      // A page that reloads itself has cleared its form, so only what follows is kept.
+      await form.getByRole("button", { name: "Start over" }).click();
+      await expectNote("");
+      await form.getByRole("textbox").fill("Second");
+      await expectNote("Second");
+      await switchThreadsAndBack();
+      await expectNote("Second");
     },
   );
 });

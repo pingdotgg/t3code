@@ -1,4 +1,4 @@
-import { htmlRenderForm } from "@t3tools/client-runtime/html-render-forms";
+import { openHtmlRenderForm } from "@t3tools/client-runtime/html-render-forms";
 import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import {
   HTML_RENDER_COLUMN_WIDTH,
@@ -111,7 +111,7 @@ export function HtmlRenderFrame(props: {
             threadRef={props.threadRef}
             className="block size-full"
             containScroll
-            form={htmlRenderForm(props.environmentId, attachmentId)}
+            openForm={() => openHtmlRenderForm(props.environmentId, attachmentId)}
             onContentHeight={(displayHeight, measured) => {
               // Older published pages only send a height.
               rememberRenderHeight(

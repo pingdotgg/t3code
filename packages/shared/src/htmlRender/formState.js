@@ -1,4 +1,9 @@
-import { FORM_FIELD_METHOD, MAX_FORM_LENGTH, RESTORE_FORM_METHOD } from "./protocol.ts";
+import {
+  FORM_FIELD_METHOD,
+  FORM_PAGE_METHOD,
+  MAX_FORM_LENGTH,
+  RESTORE_FORM_METHOD,
+} from "./protocol.ts";
 
 const FIELDS =
   "textarea,select,input:not([type=hidden],[type=password],[type=file],[type=button],[type=submit],[type=reset],[type=image])";
@@ -31,7 +36,7 @@ function writeField(field, value) {
 
 /**
  * An opaque origin has no storage, so the host keeps what the reader entered while the page is
- * away, and posts it back once the page has loaded. A page nobody touches does no work here.
+ * away, and posts it back once the page has loaded. A page nobody touches only announces itself.
  */
 export function keepFormState(post) {
   const host = window.parent;
@@ -93,4 +98,12 @@ export function keepFormState(post) {
       if (readField(field) !== value) writeField(field, value);
     }
   });
+
+  const announce = (loaded) =>
+    post({ jsonrpc: "2.0", method: FORM_PAGE_METHOD, params: { loaded } });
+  announce(false);
+  // Waits for the page's own load handlers, which can build the form.
+  const ready = () => setTimeout(announce, 0, true);
+  if (document.readyState === "complete") ready();
+  else window.addEventListener("load", ready);
 }

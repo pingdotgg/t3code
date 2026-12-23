@@ -136,13 +136,10 @@ if (sheet) {
     true,
   );
   if (window.parent !== window) {
-    // Only the frame inline in a chat goes away under the reader, and only its host keeps the form.
-    if (containScroll) {
-      Element.prototype.scrollIntoView = containedScrollIntoView;
-      keepFormState((message) => window.parent.postMessage(message, "*"));
-    }
+    if (containScroll) Element.prototype.scrollIntoView = containedScrollIntoView;
     reportSize();
     listenForImages((message) => window.parent.postMessage(message, "*"));
     listenForShortcuts();
+    keepFormState((message) => window.parent.postMessage(message, "*"));
   }
 }
