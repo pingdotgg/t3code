@@ -345,14 +345,17 @@ function collectHighlightLayout(
 ): HighlightLayoutEvent {
   const highlights: HighlightRect[] = [];
   segments.forEach((segment, index) => {
-    if (segmentHighlights[index]!.highlights.length === 0) return;
+    const { docIndices } = segmentHighlights[index]!;
     const rects = segmentRects.get(segment.sourceOffset);
     if (!rects?.length) return;
     const layout = segmentLayouts.get(segment.sourceOffset);
     const dx = layout?.x ?? 0;
     const dy = layout?.y ?? 0;
     for (const rect of rects) {
-      highlights.push({ ...rect, x: rect.x + dx, y: rect.y + dy });
+      // A segment can still hold rects for highlights that have since moved to another segment.
+      const docIndex = docIndices[rect.index];
+      if (docIndex === undefined) continue;
+      highlights.push({ ...rect, index: docIndex, x: rect.x + dx, y: rect.y + dy });
     }
   });
   highlights.sort((a, b) => a.index - b.index);
@@ -483,16 +486,8 @@ function SegmentedEnrichedMarkdownText(
     props.onTextPress(tap);
   };
 
-  const handleHighlightLayout = (
-    sourceOffset: number,
-    docIndices: ReadonlyArray<number>,
-    event: HighlightLayoutEvent,
-  ) => {
-    const mapped = event.highlights.map((rect) => ({
-      ...rect,
-      index: docIndices[rect.index] ?? rect.index,
-    }));
-    if (mapped.length > 0) segmentRectsRef.current.set(sourceOffset, mapped);
+  const handleHighlightLayout = (sourceOffset: number, event: HighlightLayoutEvent) => {
+    if (event.highlights.length > 0) segmentRectsRef.current.set(sourceOffset, event.highlights);
     else segmentRectsRef.current.delete(sourceOffset);
     emitHighlightLayout();
   };
@@ -543,8 +538,7 @@ function SegmentedEnrichedMarkdownText(
               }
               onHighlightLayout={
                 props.onHighlightLayout
-                  ? (event) =>
-                      handleHighlightLayout(segment.sourceOffset, localHighlights.docIndices, event)
+                  ? (event) => handleHighlightLayout(segment.sourceOffset, event)
                   : undefined
               }
               onTaskListItemPress={
