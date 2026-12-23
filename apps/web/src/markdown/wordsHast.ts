@@ -1501,8 +1501,14 @@ function populateMathSearchText(walk: Walk): void {
     if (Array.isArray(className) && className.includes("sr-only")) return;
     const block = THREAD_FIND_BLOCK_TAGS.has(current.tagName);
     if (block) flushActive();
+    const outer = active;
     for (const child of current.children) visit(child, inPre || current.tagName === "pre");
     if (block) flushActive();
+    // An unescaped pipe splits cells, and a row drops extra cells, closing marker included.
+    if (current.tagName === "tr" && active >= 0 && active !== outer) {
+      results[active] = segments.join(THREAD_FIND_MATH_SEGMENT_SEPARATOR);
+      resetActive();
+    }
   };
 
   for (const child of plain.children) visit(child, false);
