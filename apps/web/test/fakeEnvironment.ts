@@ -1,25 +1,26 @@
 // An in-process environment for app render scenarios: a fetch stub for its HTTP API and a
 // session that answers the shell, thread and config subscriptions from fixtures. Other RPCs
 // stay pending so nothing retries on timers. Everything above the wire is the app's own.
+import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import {
-  AuthStandardClientScopes,
   EnvironmentId,
-  ExecutionEnvironmentDescriptor,
   MessageId,
-  OrchestrationV2DispatchCommandError,
-  ORCHESTRATION_PROTOCOL_VERSION,
-  ORCHESTRATION_V2_WS_METHODS,
   ProjectId,
-  ProviderInstanceId,
   RunId,
-  ServerConfig,
   ThreadId,
   TurnItemId,
-  WS_METHODS,
-  WsRpcGroup,
-  type VcsStatusStreamEvent,
-  type ModelSelection,
-  type OrchestrationProjectShell,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  ExecutionEnvironmentDescriptor,
+  ORCHESTRATION_PROTOCOL_VERSION,
+} from "@t3tools/contracts/environment";
+import type { VcsStatusStreamEvent } from "@t3tools/contracts/git";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import {
+  OrchestrationV2DispatchCommandError,
+  ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2Command,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ProjectedTurnItem,
@@ -30,9 +31,11 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2TurnItem,
-  type TerminalMetadataStreamEvent,
-  type ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
+import { ServerConfig } from "@t3tools/contracts/server";
+import type { TerminalMetadataStreamEvent } from "@t3tools/contracts/terminal";
 import type {
   ConnectionAttemptError,
   ConnectionCatalogEntry,

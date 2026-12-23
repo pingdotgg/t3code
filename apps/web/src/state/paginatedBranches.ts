@@ -1,4 +1,4 @@
-import type { VcsListRefsResult } from "@t3tools/contracts";
+import type { VcsListRefsResult } from "@t3tools/contracts/git";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 

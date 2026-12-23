@@ -18,14 +18,13 @@ import {
   withWorkflowRun,
 } from "@t3tools/client-runtime/workflows";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
-  ThreadId,
   type WorkflowRunReference,
   type WorkflowRunSubject,
-  WorkflowRequestError,
   type WorkflowStep,
-} from "@t3tools/contracts";
+  WorkflowRequestError,
+} from "@t3tools/contracts/workflow";
 import { useMessages, part, plural, T, useGT, Var } from "gt-react";
 import {
   ArrowLeftIcon,

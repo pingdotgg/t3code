@@ -1,11 +1,11 @@
-import {
-  type AssetCreateUrlInput,
-  type AssetCreateUrlResult,
-  type AssetImageDimensions,
-  type AssetResource,
-  EnvironmentId,
-  type ProjectCloneSnapshot,
-} from "@t3tools/contracts";
+import type {
+  AssetCreateUrlInput,
+  AssetCreateUrlResult,
+  AssetImageDimensions,
+  AssetResource,
+} from "@t3tools/contracts/assets";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectCloneSnapshot } from "@t3tools/contracts/projectClone";
 import { mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 import {

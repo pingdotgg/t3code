@@ -16,13 +16,9 @@ import {
   resolveUserMessagePresentation,
   withoutVoiceReferences,
 } from "@t3tools/client-runtime/user-message";
-import {
-  AuthOrchestrationOperateScope,
-  type ChatAttachment,
-  type EnvironmentId,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import * as Atom from "effect/reactivity/Atom";
 import { Image } from "expo-image";
 import * as Haptics from "expo-haptics";

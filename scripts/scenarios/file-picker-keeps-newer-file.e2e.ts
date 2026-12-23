@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
-import type { EnvironmentId, ProjectSearchEntriesInput } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectSearchEntriesInput } from "@t3tools/contracts/project";
 import { expect } from "e2e";
 import type * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as Atom from "effect/reactivity/Atom";

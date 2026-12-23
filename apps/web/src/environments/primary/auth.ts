@@ -9,11 +9,14 @@ import type {
   AuthConnectDeviceRequest,
   AuthEnvironmentScope,
   ServerAuthSessionMethod,
-  AuthSessionId,
   AuthSessionState,
-} from "@t3tools/contracts";
-import { EnvironmentHttpCommonError, PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts";
-import type { EnvironmentHttpCommonError as EnvironmentHttpCommonErrorType } from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { AuthSessionId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentHttpCommonError,
+  type EnvironmentHttpCommonError as EnvironmentHttpCommonErrorType,
+} from "@t3tools/contracts/environmentHttp";
+import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts/ipc";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as HttpClientError from "effect/http/HttpClientError";

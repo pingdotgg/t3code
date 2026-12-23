@@ -1,23 +1,23 @@
 import { RegistryContext } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { AssetResource } from "@t3tools/contracts/assets";
 import {
   CheckpointRef,
-  DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
   ProjectId,
   RunId,
   ThreadId,
   TurnItemId,
-  type AssetResource,
-  type ClientSettings,
-  type OrchestrationGetTurnDiffResult,
-  type ReviewBranchCommitsResult,
-  type ReviewDiffPreviewResult,
-  type ReviewDiffPreviewSource,
-  type ScopedThreadRef,
-  type VcsListRefsResult,
-  type VcsStatusResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationGetTurnDiffResult } from "@t3tools/contracts/checkpointDiff";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { VcsListRefsResult, VcsStatusResult } from "@t3tools/contracts/git";
+import type {
+  ReviewBranchCommitsResult,
+  ReviewDiffPreviewResult,
+  ReviewDiffPreviewSource,
+} from "@t3tools/contracts/review";
+import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";

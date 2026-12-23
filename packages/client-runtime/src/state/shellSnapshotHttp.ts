@@ -1,4 +1,5 @@
-import { EnvironmentHttpCommonError, OrchestrationV2ShellResumable } from "@t3tools/contracts";
+import { EnvironmentHttpCommonError } from "@t3tools/contracts/environmentHttp";
+import { OrchestrationV2ShellResumable } from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

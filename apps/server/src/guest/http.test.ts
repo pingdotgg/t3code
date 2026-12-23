@@ -4,20 +4,23 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
   EventId,
+  MessageId,
+  ProjectId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   GUEST_HISTORY_ROUTE,
   GUEST_ROUTE_PREFIX,
   GUEST_SHARE_PARAM,
-  GuestStreamEvent,
-  MessageId,
+  guestSessionCookieName,
+} from "@t3tools/contracts/guestShare";
+import { GuestStreamEvent } from "@t3tools/contracts/guestStream";
+import {
   OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2TurnItem,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ThreadId,
-  TurnItemId,
-  guestSessionCookieName,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as RelayClient from "@t3tools/shared/relayClient";
 import { assert, it } from "@effect/vitest";

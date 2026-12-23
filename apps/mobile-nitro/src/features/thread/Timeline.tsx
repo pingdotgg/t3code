@@ -45,18 +45,14 @@ import {
   type ToolGroupSummaryKind,
   toolGroupAction,
 } from "@t3tools/client-runtime/work-log/presentation";
-import {
-  type AssistantCitation,
-  type ChatAttachment,
-  type EnvironmentId,
-  isThreadMoveMessage,
-  MessageId,
-  type OrchestrationV2ProjectedTurnItem,
-  type ReviewCommentContextRecord,
-  type RunId,
-  type ScopedThreadRef,
-  type ThreadGuestMessage,
-} from "@t3tools/contracts";
+import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import { type EnvironmentId, type RunId, MessageId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ReviewCommentContextRecord } from "@t3tools/contracts/composerContext";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadGuestMessage } from "@t3tools/contracts/guestShare";
+import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
+import { isThreadMoveMessage } from "@t3tools/contracts/orchestratorMcp";
 import {
   assistantCitationLabel,
   assistantCitationsToPlainText,

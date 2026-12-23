@@ -1,19 +1,21 @@
 import {
   EnvironmentId,
   MessageId,
-  ORCHESTRATION_V2_WS_METHODS,
-  OrchestrationV2ShellStreamItem,
-  OrchestrationV2ThreadStreamItem,
   RunId,
   ThreadId,
   TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2ShellStreamItem,
+  OrchestrationV2ThreadStreamItem,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItem,
-  type ServerConfigStreamEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ServerConfigStreamEvent } from "@t3tools/contracts/server";
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";

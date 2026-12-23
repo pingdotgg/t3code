@@ -1,9 +1,5 @@
-import {
-  AuthFilesystemReadScope,
-  EnvironmentId,
-  ThreadId,
-  type AuthSessionState,
-} from "@t3tools/contracts";
+import { AuthFilesystemReadScope, type AuthSessionState } from "@t3tools/contracts/auth";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 

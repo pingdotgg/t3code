@@ -1,12 +1,14 @@
 import {
   defaultInstanceIdForDriver,
   ProviderDriverKind,
-  ServerProviderUpdateError,
   type ProviderInstanceId,
+} from "@t3tools/contracts/providerInstance";
+import {
+  ServerProviderUpdateError,
   type ServerProvider,
   type ServerProviderUpdatedPayload,
   type ServerProviderUpdateState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
 import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";

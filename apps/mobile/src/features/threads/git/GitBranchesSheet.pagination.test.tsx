@@ -1,4 +1,4 @@
-import type { VcsListRefsInput, VcsListRefsResult, VcsRef } from "@t3tools/contracts";
+import type { VcsListRefsInput, VcsListRefsResult, VcsRef } from "@t3tools/contracts/git";
 import { RegistryContext } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";

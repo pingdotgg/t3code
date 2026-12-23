@@ -4,7 +4,7 @@ import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
-import type { PullRequestDetail, PullRequestMergeMethod } from "@t3tools/contracts";
+import type { PullRequestDetail, PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useMessages, select, part, plural } from "gt-react-native";

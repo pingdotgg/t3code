@@ -4,8 +4,8 @@ import {
   SERVER_EXIT_CODE_STATE_DIR_OWNED,
   DesktopBackendBootstrap,
   type DesktopBackendBootstrap as DesktopBackendBootstrapValue,
-  DesktopTelemetryControlMessage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopBootstrap";
+import { DesktopTelemetryControlMessage } from "@t3tools/contracts/resourceTelemetry";
 import {
   DATABASE_MIGRATION_PROGRESS_MESSAGE,
   DATABASE_MIGRATIONS_FINISHED_MESSAGE,

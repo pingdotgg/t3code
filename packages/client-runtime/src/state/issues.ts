@@ -1,8 +1,7 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   ISSUE_SUMMARY_BATCH_LIMIT,
   IssueListResult,
-  WS_METHODS,
-  type EnvironmentId,
   type IssueAssigneeCandidate,
   type IssueCandidates,
   type IssueComment,
@@ -17,7 +16,8 @@ import {
   type IssueSummary,
   type IssueCandidatesInput,
   type ThreadIssueLink,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Arr from "effect/Array";
 import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";

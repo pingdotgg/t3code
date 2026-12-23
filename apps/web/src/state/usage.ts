@@ -1,11 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  AuthProvidersManageScope,
-  AuthDiagnosticsReadScope,
-  type EnvironmentId,
-  type UsageProviderKind,
-  type UsageSummaryInput,
-} from "@t3tools/contracts";
+import { AuthProvidersManageScope, AuthDiagnosticsReadScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { UsageProviderKind, UsageSummaryInput } from "@t3tools/contracts/usage";
 import { refreshUsage, usageSummaryInput } from "@t3tools/client-runtime/state/usage";
 import {
   resolveUsageAccess,

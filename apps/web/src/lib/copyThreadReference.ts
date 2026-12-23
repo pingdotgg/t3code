@@ -7,12 +7,10 @@ import {
   threadChipCopyTarget,
   type ThreadReferenceCopyTarget,
 } from "@t3tools/client-runtime/thread-reference";
-import type {
-  ComposerContextClipboardFragment,
-  EnvironmentId,
-  ScopedThreadRef,
-  ThreadPullRequestLink,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ComposerContextClipboardFragment } from "@t3tools/contracts/composerContextClipboard";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   encodeComposerContextFragment,

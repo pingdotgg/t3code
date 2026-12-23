@@ -1,4 +1,5 @@
-import { CommandId, EnvironmentHttpApi } from "@t3tools/contracts";
+import { CommandId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

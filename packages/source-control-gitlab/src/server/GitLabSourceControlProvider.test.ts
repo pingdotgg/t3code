@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import { refineUnknownRemoteProvider } from "@t3tools/source-control-core/server/discovery";

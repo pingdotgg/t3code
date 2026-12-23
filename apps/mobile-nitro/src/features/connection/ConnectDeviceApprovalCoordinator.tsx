@@ -8,8 +8,8 @@ import {
   AuthAccessWriteScope,
   type AuthConnectDevice,
   type AuthPairingLink,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, part, plural } from "gt-i18n";
 import { Fragment, useEffect, useRef } from "react";

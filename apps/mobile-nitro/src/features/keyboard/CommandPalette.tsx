@@ -19,11 +19,9 @@ import {
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
 import { pickTriageEnvironment } from "@t3tools/client-runtime/state/triage-target";
-import {
-  type EnvironmentId,
-  type ScopedThreadRef,
-  THREAD_JUMP_KEYBINDING_COMMANDS,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts/keybindings";
 import {
   foldSearchQuery,
   isMessageWordMatch,

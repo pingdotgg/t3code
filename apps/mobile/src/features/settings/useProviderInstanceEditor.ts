@@ -15,14 +15,13 @@ import {
   removedInstanceManagedAgent,
   settleProviderInstanceSave,
 } from "@t3tools/client-runtime/provider-instance-settings";
-import {
-  AuthProvidersManageScope,
-  AuthSettingsWriteScope,
-  type ProjectId,
-  type ProviderInstanceConfig,
-  type ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { AuthProvidersManageScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ProviderInstanceConfig,
+  ProviderInstanceId,
+} from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";

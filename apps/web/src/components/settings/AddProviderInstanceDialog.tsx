@@ -13,16 +13,16 @@ import {
 } from "@t3tools/client-runtime/provider-instance-ids";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
+import type { AcpRegistrySearchAgent } from "@t3tools/contracts/acpRegistry";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
 import {
-  type AcpRegistrySearchAgent,
-  AuthProvidersManageScope,
   ProviderInstanceId,
   ProviderDriverKind,
-  type EnvironmentId,
   type ProviderInstanceConfig,
   type ProviderInstanceEnvironmentVariable,
-  isManagedDriverAllowed,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
 
 import {
   useEnvironmentSettings,

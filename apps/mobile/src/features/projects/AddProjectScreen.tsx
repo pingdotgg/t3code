@@ -58,15 +58,16 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   AuthFilesystemReadScope,
+} from "@t3tools/contracts/auth";
+import {
   CommandId,
-  type EnvironmentId,
-  type EnvironmentMachineKind,
   ProjectId,
-  type ScopedThreadRef,
+  type EnvironmentId,
   type TurnItemId,
-  resolveEnvironmentMachineKind,
-  SourceControlProviderKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import {
   StackActions,
   useNavigation,

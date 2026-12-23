@@ -1,15 +1,15 @@
 import type { EditQueuedRunInput } from "@t3tools/client-runtime/operations";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
-  ChatAttachmentId,
-  ComposerContextId,
   MessageId,
-  ProviderInstanceId,
   RunId,
   EnvironmentId,
   ProjectId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

@@ -12,7 +12,7 @@ import {
   selectionChanges,
   toggleSelection,
 } from "@t3tools/client-runtime/pull-request-selection";
-import type { PullRequestLabelCandidate } from "@t3tools/contracts";
+import type { PullRequestLabelCandidate } from "@t3tools/contracts/pullRequest";
 import { withTextDirectionMark } from "@t3tools/shared/textDirection";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMessages, T, useGT } from "gt-react-native";

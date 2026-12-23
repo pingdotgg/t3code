@@ -1,13 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  ThreadId,
-  AuthFilesystemReadScope,
-  EnvironmentAuthorizationError,
-  type FilesystemEntryMetadata,
-  type FilesystemGetMetadataInput,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import { AuthFilesystemReadScope, EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  FilesystemEntryMetadata,
+  FilesystemGetMetadataInput,
+} from "@t3tools/contracts/filesystem";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

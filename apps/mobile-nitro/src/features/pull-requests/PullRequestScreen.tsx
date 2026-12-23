@@ -26,19 +26,19 @@ import {
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { workflowRunsAboutPullRequest } from "@t3tools/client-runtime/workflows";
 import { pullRequestArtifactDocument } from "@t3tools/shared/pullRequestArtifact";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   PullRequestActivity,
   PullRequestComment,
   PullRequestCommit,
   PullRequestConversationThread,
   PullRequestDetail,
   PullRequestListEntry,
-  PullRequestReviewGuideStop,
   PullRequestStack,
   PullRequestSummary,
-  SourceControlProviderKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import type { PullRequestReviewGuideStop } from "@t3tools/contracts/pullRequestReviewGuide";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";

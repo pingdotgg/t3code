@@ -1,4 +1,14 @@
 import {
+  type McpServerConfig,
+  type McpServerTransport,
+  type McpServerName,
+  type ResolvedMcpServer,
+  mcpServerTransportSummary,
+  mcpServerVariableRecord,
+} from "@t3tools/contracts/agentTools";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
+import {
   type McpGatewayServerInput,
   type McpGatewaySignOutInput,
   type McpGatewayServers,
@@ -6,23 +16,16 @@ import {
   type McpServerIcons as McpServerIconsResult,
   type McpGatewaySignInCompleteInput,
   type McpGatewaySignInStartResult,
-  type McpServerConfig,
-  type McpServerTransport,
-  type McpServerName,
-  managedCapabilityDenial,
-  type ServerSettings as ServerSettingsValue,
-  mcpServerTransportSummary,
-  mcpServerVariableRecord,
-  ProviderMcpSignInError,
-  type ResolvedMcpServer,
   type ProviderMcpSignInCompleteInput,
   type ProviderMcpSignInCompleteResult,
   type ProviderMcpSignInStartInput,
   type ProviderMcpSignInStartResult,
-  type ProjectId,
-  type ServerSettingsError,
-  type ThreadId,
-} from "@t3tools/contracts";
+  ProviderMcpSignInError,
+} from "@t3tools/contracts/provider";
+import type {
+  ServerSettings as ServerSettingsValue,
+  ServerSettingsError,
+} from "@t3tools/contracts/settings";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";

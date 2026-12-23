@@ -1,5 +1,5 @@
 import { noIssuePicks } from "@t3tools/client-runtime/issue-selection";
-import type { IssueAssigneeCandidate, IssueLabelCandidate } from "@t3tools/contracts";
+import type { IssueAssigneeCandidate, IssueLabelCandidate } from "@t3tools/contracts/issue";
 import * as Atom from "effect/reactivity/Atom";
 
 // Outside the sheets: a sheet is gone before its write lands, and one reopened in between must

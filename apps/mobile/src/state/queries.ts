@@ -12,15 +12,14 @@ import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/files
 import { environmentSession } from "./session";
 import { useEnvironmentConnection } from "./presentation";
 import { mergeBranchRefPages, type VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
-import type {
-  EnvironmentId,
-  OrchestrationV2ProjectedTurnItem,
-  ProjectId,
-  ThreadPullRequestLink,
-  VcsListRefsInput,
-  VcsListRefsResult,
-  VcsRef,
-} from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type ProjectId,
+  trimAsciiWhitespace,
+} from "@t3tools/contracts/baseSchemas";
+import type { VcsListRefsInput, VcsListRefsResult, VcsRef } from "@t3tools/contracts/git";
+import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   createThreadSearchResultsAtomFamily,
   makeThreadSearchKey,
@@ -31,7 +30,6 @@ import {
   type ThreadSearchResultsState,
   type ThreadSearchScope,
 } from "@t3tools/client-runtime/state/thread-search";
-import { trimAsciiWhitespace } from "@t3tools/contracts";
 import { messageSearchTokens } from "@t3tools/shared/paletteSearch";
 import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
 import { useAtomValue } from "@effect/atom-react";

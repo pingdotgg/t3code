@@ -1,18 +1,19 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
-  DeviceHostUnavailableError,
-  DeviceId,
-  DeviceOperationError,
   EnvironmentId,
   EventId,
   MessageId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderThreadId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import {
+  DeviceHostUnavailableError,
+  DeviceId,
+  DeviceOperationError,
+} from "@t3tools/contracts/device";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as DateTime from "effect/DateTime";

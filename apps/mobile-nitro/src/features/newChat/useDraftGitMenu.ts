@@ -7,7 +7,8 @@ import {
   resolveQuickAction,
   vcsActionLabelText,
 } from "@t3tools/client-runtime/state/vcs";
-import { AuthSourceControlWriteScope, type VcsStatusResult } from "@t3tools/contracts";
+import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
+import type { VcsStatusResult } from "@t3tools/contracts/git";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";

@@ -7,7 +7,9 @@ import {
   revisionedQuery,
   workingTreeStatusRevision,
 } from "@t3tools/client-runtime/state/revisionedQuery";
-import type { EnvironmentId, ScopedThreadRef, ThreadId, VcsStatusResult } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { VcsStatusResult } from "@t3tools/contracts/git";
 import {
   buildReviewCommentTarget,
   formatReviewSelectedRangeLabel,

@@ -7,13 +7,13 @@ import { ensureDeviceDirectory } from "./DeviceDirectory.ts";
  */
 import {
   DeviceBootError,
-  type DeviceHostSummary,
   DeviceHostUnavailableError,
   DeviceOperationError,
+  type DeviceHostSummary,
   type DevicePlatform,
   type EasDeviceHostConfig,
-  type SettingsSecretValue,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/device";
+import type { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";

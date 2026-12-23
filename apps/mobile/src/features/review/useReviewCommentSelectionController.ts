@@ -6,7 +6,7 @@ import * as Arr from "effect/Array";
 import * as Function from "effect/Function";
 import * as Result from "effect/Result";
 
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { appendReviewCommentToDraft } from "../../state/use-thread-composer-state";
 import {

@@ -6,15 +6,15 @@
  */
 import {
   DeviceBootError,
-  type DeviceHostSummary,
   DeviceHostUnavailableError,
   DeviceOperationError,
+  type DeviceHostSummary,
   type DevicePlatform,
   type DevicePlatformAvailability,
-  type ServerSettingsError,
-  type SettingsSecretValue,
   type SimlockDeviceHostConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/device";
+import type { ServerSettingsError } from "@t3tools/contracts/settings";
+import type { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";

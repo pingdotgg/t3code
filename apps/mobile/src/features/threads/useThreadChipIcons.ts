@@ -4,7 +4,9 @@ import {
   buildHomeProjectScopes,
   homeProjectIconFallbacksByKey,
 } from "@t3tools/client-runtime/state/home-project-scopes";
-import type { ComposerContextRecord, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { FaviconColorScheme } from "@t3tools/shared/projectFaviconColorScheme";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import * as Equal from "effect/Equal";

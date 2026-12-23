@@ -39,15 +39,13 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as CommandLine from "effect/process/CommandLine";
 
+import type { WorktreeSubmodules } from "@t3tools/contracts/environment";
+import { GitCommandError, VcsRef, VcsListRefsResult } from "@t3tools/contracts/git";
 import {
-  GitCommandError,
   ReviewDiffPreviewInput,
-  VcsRef,
-  VcsListRefsResult,
   type ReviewDiffFileContentsInput,
   type ReviewDiffPreviewResult,
-  type WorktreeSubmodules,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/review";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as ServerConfig from "../config.ts";
 import {

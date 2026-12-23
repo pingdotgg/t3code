@@ -1,11 +1,7 @@
-import {
-  clampedPositiveInt,
-  NonNegativeInt,
-  OrchestratorMcpFailure,
-  PreviewAutomationError,
-  PreviewListResult,
-  PreviewTabId,
-} from "@t3tools/contracts";
+import { NonNegativeInt } from "@t3tools/contracts/baseSchemas";
+import { clampedPositiveInt, OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { PreviewListResult, PreviewTabId } from "@t3tools/contracts/preview";
+import { PreviewAutomationError } from "@t3tools/contracts/previewAutomation";
 import * as Schema from "effect/Schema";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as Tool from "effect/ai/Tool";

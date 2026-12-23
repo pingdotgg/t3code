@@ -1,16 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  COMPOSER_CONTEXT_MAX_RECORDS,
   ForwardCompatibleArray,
-  type ComposerContextRecord,
   EnvironmentId,
-  ModelSelection,
-  OrchestrationMessageContext,
   ProjectId,
-  type RunId,
-  RuntimeMode,
   ThreadId,
-} from "@t3tools/contracts";
+  type RunId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  COMPOSER_CONTEXT_MAX_RECORDS,
+  OrchestrationMessageContext,
+  type ComposerContextRecord,
+} from "@t3tools/contracts/composerContext";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   mergeSavedDraftAttachments,
   readSavedDrafts,

@@ -12,17 +12,21 @@ import * as Semaphore from "effect/Semaphore";
 import {
   GitRefName,
   NonNegativeInt,
-  requireSettingsSecretLiteral,
-  SettingsSecretUnresolvedError,
-  SourceControlProviderKind,
   TrimmedNonEmptyString,
   trimAsciiWhitespace,
-  type ServerSettings,
+} from "@t3tools/contracts/baseSchemas";
+import type { ServerSettings } from "@t3tools/contracts/settings";
+import {
+  requireSettingsSecretLiteral,
+  SettingsSecretUnresolvedError,
+} from "@t3tools/contracts/settingsSecretValue";
+import {
+  SourceControlProviderKind,
   type SourceControlProviderAuth,
   type SourceControlProviderInfo,
   type SourceControlRepositoryCloneUrls,
   type SourceControlRepositoryVisibility,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sourceControl";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";

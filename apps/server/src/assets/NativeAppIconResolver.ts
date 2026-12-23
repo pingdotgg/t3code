@@ -1,5 +1,5 @@
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import type { NativeAppIconReference } from "@t3tools/contracts";
+import type { NativeAppIconReference } from "@t3tools/contracts/assets";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
