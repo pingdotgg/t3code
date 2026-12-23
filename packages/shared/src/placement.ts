@@ -26,6 +26,7 @@ import * as DateTime from "effect/DateTime";
 
 import {
   hubModelSlug,
+  instanceHubs,
   isModelScopedWindow,
   isUsageSpent,
   modelUsageWindows,
@@ -465,6 +466,31 @@ function bankedCredit(
 }
 
 /**
+ * The readings a reset can be redeemed on. Another hub can list the same model, so only a hub the
+ * instance sends its requests to counts; without one, the credit is the provider's own.
+ */
+function redeemableReadings(
+  selection: ModelSelection,
+  providers: ReadonlyArray<ServerProvider>,
+  sources: ReadonlyArray<UsageLimitSourceSnapshot>,
+  now: number,
+) {
+  const provider = providers.find((entry) => entry.instanceId === selection.instanceId);
+  const hubs = provider === undefined ? [] : instanceHubs(provider, sources);
+  return placementReadings(selection, providers, hubs, now);
+}
+
+/** The resets banked on the selection's account, which `placementBankedReset` can use. */
+export function placementResetCredits(
+  selection: ModelSelection,
+  providers: ReadonlyArray<ServerProvider>,
+  sources: ReadonlyArray<UsageLimitSourceSnapshot>,
+  now: number,
+) {
+  return redeemableReadings(selection, providers, sources, now)[0]?.resetCredits;
+}
+
+/**
  * The banked reset that would bring the selection's account back, and when its usage was read.
  * Null while the account has room, or when no banked reset refills what is spent. `ifSpent` asks
  * as though that window were spent.
@@ -476,7 +502,7 @@ export function placementBankedReset(
   now: number,
   ifSpent?: "session" | "weekly",
 ): { readonly input: ProviderConsumeResetCreditInput; readonly checkedAt: number } | null {
-  const readings = placementReadings(selection, providers, sources, now);
+  const readings = redeemableReadings(selection, providers, sources, now);
   const spentWindows = (reading: PlacementReading) =>
     reading.windows.filter((window) => isUsageSpent(liveUsed(window, now)));
   if (ifSpent === undefined && readings.some((reading) => spentWindows(reading).length === 0)) {

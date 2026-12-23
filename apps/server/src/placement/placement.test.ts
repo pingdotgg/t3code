@@ -41,6 +41,7 @@ import {
   placementMinimumHold,
   recordPeerCooldowns,
   recordPlacementLimit,
+  recordPlacementRefill,
   recordSessionSample,
   shareablePlacementCooldowns,
 } from "./PlacementBook.ts";
@@ -216,7 +217,7 @@ const provider: ServerProvider = {
   installed: true,
   version: "1.0.0",
   status: "ready",
-  auth: { status: "authenticated" },
+  auth: { status: "authenticated", endpoint: "http://hub" },
   checkedAt: "2026-11-21T18:00:00.000Z",
   models: [
     {
@@ -296,6 +297,12 @@ const profileThread = (overrides: Record<string, unknown>) =>
     ...overrides,
   }) as unknown as OrchestrationV2ThreadShell;
 
+/** What a test changes between and during sweeps. */
+interface Hub {
+  sources: ReadonlyArray<UsageLimitSourceSnapshot>;
+  settings: ServerSettings;
+}
+
 /** A worker against one profile thread, with the queue's runs kept as dispatches change them. */
 const harness = (input: {
   readonly thread: OrchestrationV2ThreadShell;
@@ -307,9 +314,10 @@ const harness = (input: {
   readonly queued?: ReadonlyArray<{ readonly id: string; readonly userMessageId: string }>;
   readonly sources?: ReadonlyArray<UsageLimitSourceSnapshot>;
   readonly messages?: ReadonlyArray<Record<string, unknown>>;
+  readonly turnItems?: ReadonlyArray<Record<string, unknown>>;
   /** What the hub reports once it is read again, and once a banked reset was used. */
-  readonly onRefresh?: (hub: { sources: ReadonlyArray<UsageLimitSourceSnapshot> }) => void;
-  readonly onRedeem?: (hub: { sources: ReadonlyArray<UsageLimitSourceSnapshot> }) => void;
+  readonly onRefresh?: (hub: Hub) => void;
+  readonly onRedeem?: (hub: Hub) => void;
   readonly parentRecord?:
     | {
         readonly archivedAt?: DateTime.Utc | null;
@@ -326,7 +334,7 @@ const harness = (input: {
     const arms: Array<Record<string, unknown>> = [];
     let readingRequests = 0;
     const redeemed: Array<Record<string, unknown>> = [];
-    const hub = { sources: input.sources ?? [] };
+    const hub: Hub = { sources: input.sources ?? [], settings: input.settings };
     const state = {
       thread: input.thread,
       runs: (input.queued ?? []).map((run, index) => ({
@@ -338,7 +346,9 @@ const harness = (input: {
       })) as Array<Record<string, unknown>>,
     };
     const layer = Layer.mergeAll(
-      ServerSettingsService.layerTest(input.settings),
+      Layer.succeed(ServerSettingsService.ServerSettingsService, {
+        getSettings: Effect.sync(() => hub.settings),
+      } as unknown as ServerSettingsService.ServerSettingsService["Service"]),
       Layer.succeed(ProviderRegistry.ProviderRegistry, {
         getProviders: Effect.succeed(input.providers ?? [provider]),
       } as unknown as ProviderRegistry.ProviderRegistry["Service"]),
@@ -382,6 +392,7 @@ const harness = (input: {
             ],
             runs: state.runs,
             messages: input.messages ?? [],
+            turnItems: input.turnItems ?? [],
           }));
         },
       } as unknown as ProjectionStore.ProjectionStoreV2["Service"]),
@@ -442,6 +453,7 @@ const harness = (input: {
       recovered,
       arms,
       state,
+      hub,
       redeemed,
       readingRequests: () => readingRequests,
     };
@@ -508,6 +520,34 @@ describe("local placement decisions", () => {
     });
     expect(decision?.next).toEqual(one);
     expect(decideProfile(book, { ...input, now: t0 + 60_000 })?.next).toEqual(david);
+  });
+
+  it("ignores only the reports from before a banked reset", () => {
+    const book = makePlacementBook();
+    const t0 = 1_000_000;
+    const report = (until: number) =>
+      recordPeerCooldowns(
+        book,
+        { environmentId: "env-a" },
+        [{ key: "claudeAgent/claude-david", until: DateTime.makeUnsafe(until) }],
+        t0,
+      );
+    const next = () =>
+      decideProfile(book, {
+        profileId: "coding",
+        settings: codingSettings(),
+        providers: [provider],
+        now: t0 + 1,
+      })?.next;
+    const weeklyReset = t0 + 5 * 24 * 3_600_000;
+    const refill = { at: t0, resets: [weeklyReset] };
+    report(weeklyReset);
+    recordPlacementRefill(book, david, [david], { ...refill, confirmed: false });
+    expect(next()).toEqual(one);
+    recordPlacementRefill(book, david, [david], { ...refill, confirmed: true });
+    expect(next()).toEqual(david);
+    report(t0 + 3_600_000);
+    expect(next()).toEqual(one);
   });
 });
 
@@ -1170,6 +1210,7 @@ describe("local placement worker", () => {
       id: UsageLimitSourceId.make("hub"),
       kind: "cliproxy",
       label: "hub",
+      origin: "http://hub",
       checkedAt,
       accounts: used.map(([model, usedPercent]) => ({
         id: model.slice(0, model.indexOf("/")),
@@ -1241,7 +1282,7 @@ describe("local placement worker", () => {
     Effect.gen(function* () {
       let now = Date.parse("2026-11-21T18:00:00.000Z");
       const settings = ruled({ minSessionPercent: 20 }, false);
-      const { book, worker, dispatched, state, arms } = yield* harness({
+      const { book, worker, dispatched, state, arms, hub } = yield* harness({
         thread: profileThread({}),
         settings,
         nowMs: () => now,
@@ -1287,7 +1328,57 @@ describe("local placement worker", () => {
       ]);
       // The provider refused nothing, so linked machines hear of no cooldown.
       expect(shareablePlacementCooldowns(book, now)).toEqual([]);
+      // An account that cannot be read is no sign that it has room again; a lowered minimum is.
+      now += 60_000;
+      hub.sources = [];
+      yield* worker.sweep();
       expect(dispatched).toHaveLength(3);
+      hub.settings = ruled({ minSessionPercent: 5 }, false);
+      hub.sources = hubAt("2026-11-21T18:01:00.000Z", [[david.model, 78]]);
+      yield* worker.sweep();
+      expect(dispatched.slice(3)).toEqual([
+        expect.objectContaining({
+          type: "message.dispatch",
+          modelSelection: david,
+          manualContinuationOfRunId: "run-refused",
+        }),
+      ]);
+    }),
+  );
+
+  it.effect("arms the resume of a thread that limit recovery only snoozed at its minimum", () =>
+    Effect.gen(function* () {
+      const now = Date.parse("2026-11-21T18:00:00.000Z");
+      const resetAt = "2026-11-21T22:00:00.000Z";
+      const { worker, dispatched } = yield* harness({
+        thread: profileThread({
+          status: "failed",
+          activityRunStatus: undefined,
+          activeRunId: null,
+          lastErrorClass: "usage_limit",
+          lastErrorCode: PLACEMENT_MINIMUM_FAILURE_CODE,
+          usageLimitResetAt: resetAt,
+          latestRunCompletedAt: DateTime.makeUnsafe(now - 1_000),
+          snoozedUntil: DateTime.makeUnsafe(resetAt),
+          limitRecovery: {
+            runId: "run-active",
+            resetAt,
+            autoResume: false,
+            snooze: true,
+            requestId: "limit-arm:thr-q",
+          },
+        }),
+        settings: ruled({ minSessionPercent: 20 }, false),
+        nowMs: () => now,
+        sources: hubAt("2026-11-21T17:59:00.000Z", [[david.model, 80]]),
+      });
+      yield* worker.sweep();
+      expect(dispatched).toEqual([
+        expect.objectContaining({
+          type: "thread.metadata.update",
+          limitRecovery: { runId: "run-active", resetAt, autoResume: true },
+        }),
+      ]);
     }),
   );
 
@@ -1334,7 +1425,14 @@ describe("local placement worker", () => {
     }),
   );
 
-  it.effect("never interrupts a compaction to keep a minimum", () =>
+  it.effect.each([
+    { of: "a /compact", text: "/compact", turnItems: [] },
+    {
+      of: "the agent's own",
+      text: "Fix the bug",
+      turnItems: [{ type: "compaction", status: "running" }],
+    },
+  ])("never interrupts a compaction to keep a minimum ($of)", ({ text, turnItems }) =>
     Effect.gen(function* () {
       const { worker, dispatched, state } = yield* harness({
         thread: profileThread({}),
@@ -1344,69 +1442,126 @@ describe("local placement worker", () => {
           [david.model, 85],
           [one.model, 10],
         ]),
-        messages: [{ id: "msg-compact", role: "user", text: "/compact", attachments: [] }],
+        messages: [{ id: "msg-active", role: "user", text, attachments: [] }],
+        turnItems,
       });
-      state.runs = [{ id: "run-active", userMessageId: "msg-compact", status: "running" }];
+      state.runs = [{ id: "run-active", userMessageId: "msg-active", status: "running" }];
       yield* worker.sweep();
       expect(dispatched).toEqual([]);
     }),
   );
 
-  it.effect.each([
-    { fresh: "spent", freshPercent: 100, resets: 1 },
-    // Another machine used one since the last reading: this one keeps its credit.
-    { fresh: "refilled", freshPercent: 0, resets: 0 },
-  ])(
-    "uses a banked reset only when a fresh reading is still spent ($fresh)",
-    ({ freshPercent, resets }) =>
-      Effect.gen(function* () {
-        let now = Date.parse("2026-11-21T18:00:00.000Z");
-        const { worker, dispatched, redeemed } = yield* harness({
-          thread: profileThread({
-            status: "failed",
-            activityRunStatus: undefined,
-            activeRunId: null,
-            lastErrorClass: "usage_limit",
-            usageLimitResetAt: "2026-11-21T22:00:00.000Z",
-            latestRunCompletedAt: DateTime.makeUnsafe(now - 1_000),
-          }),
-          settings: ruled({ useBankedResets: true }, false),
-          nowMs: () => now,
-          sources: hubAt("2026-11-21T17:56:00.000Z", [[david.model, 100]], 2),
-          onRefresh: (hub) => {
-            hub.sources = hubAt("2026-11-21T18:00:00.000Z", [[david.model, freshPercent]], 2);
-          },
-          // The provider's usage lags behind the reset it just applied.
-          onRedeem: (hub) => {
-            hub.sources = hubAt("2026-11-21T18:00:01.000Z", [[david.model, 100]], 1);
-          },
-        });
-        yield* worker.sweep();
-        now += 60_000;
-        yield* worker.sweep();
-        expect(redeemed).toEqual(
-          Array.from({ length: resets }, () => ({
-            sourceId: "hub",
-            accountId: "claude-david",
-            creditId: "grant-session",
-          })),
-        );
-        expect(dispatched).toEqual([]);
-      }),
+  const outOfUsage = (failedAtMs: number, overrides: Record<string, unknown> = {}) =>
+    profileThread({
+      status: "failed",
+      activityRunStatus: undefined,
+      activeRunId: null,
+      lastErrorClass: "usage_limit",
+      usageLimitResetAt: "2026-11-21T22:00:00.000Z",
+      latestRunCompletedAt: DateTime.makeUnsafe(failedAtMs),
+      ...overrides,
+    });
+
+  it.effect.each<{ fresh: string; onRefresh: (hub: Hub) => void; resets: number; resumes: number }>(
+    [
+      {
+        fresh: "still spent",
+        onRefresh: (hub) => {
+          hub.sources = hubAt("2026-11-21T18:00:00.000Z", [[david.model, 100]], 2);
+        },
+        resets: 1,
+        resumes: 0,
+      },
+      {
+        fresh: "refilled by another machine",
+        onRefresh: (hub) => {
+          hub.sources = hubAt("2026-11-21T18:00:00.000Z", [[david.model, 0]], 2);
+        },
+        resets: 0,
+        resumes: 1,
+      },
+      {
+        fresh: "of another account in the pool, read earlier",
+        onRefresh: (hub) => {
+          hub.sources = hubAt("2026-11-21T17:58:00.000Z", [[david.model, 100]], 2).map(
+            (source) => ({
+              ...source,
+              accounts: source.accounts.map((account) => ({ ...account, id: "other" })),
+            }),
+          );
+        },
+        resets: 0,
+        resumes: 0,
+      },
+      {
+        fresh: "spent, but the rule was switched off meanwhile",
+        onRefresh: (hub) => {
+          hub.sources = hubAt("2026-11-21T18:00:00.000Z", [[david.model, 100]], 2);
+          hub.settings = ruled({}, false);
+        },
+        resets: 0,
+        resumes: 0,
+      },
+    ],
+  )("uses one banked reset on a fresh reading of the spent account only ($fresh)", (scenario) =>
+    Effect.gen(function* () {
+      let now = Date.parse("2026-11-21T18:00:00.000Z");
+      const { worker, dispatched, redeemed } = yield* harness({
+        thread: outOfUsage(now - 1_000),
+        settings: ruled({ useBankedResets: true }, false),
+        nowMs: () => now,
+        sources: hubAt("2026-11-21T17:56:00.000Z", [[david.model, 100]], 2),
+        onRefresh: scenario.onRefresh,
+        // The provider's usage lags behind the reset it just applied.
+        onRedeem: (hub) => {
+          hub.sources = hubAt("2026-11-21T18:00:01.000Z", [[david.model, 100]], 1);
+        },
+      });
+      yield* worker.sweep();
+      now += 60_000;
+      yield* worker.sweep();
+      expect(redeemed).toEqual(
+        Array.from({ length: scenario.resets }, () => ({
+          sourceId: "hub",
+          accountId: "claude-david",
+          creditId: "grant-session",
+        })),
+      );
+      expect(dispatched.map((cmd) => cmd.modelSelection)).toEqual(
+        Array.from({ length: scenario.resumes }, () => david),
+      );
+    }),
   );
 
-  it.effect("continues a thread on its own account once a banked reset refilled it", () =>
+  it.effect.each([
+    { failed: "just now", overrides: {}, resumes: 1 },
+    {
+      failed: "in a window that reset long ago",
+      overrides: {
+        latestRunCompletedAt: DateTime.makeUnsafe("2026-11-11T18:00:00.000Z"),
+        usageLimitResetAt: "2026-11-11T22:00:00.000Z",
+        snoozedUntil: null,
+      },
+      resumes: 0,
+    },
+  ])("a banked reset continues a run that failed $failed", ({ overrides, resumes }) =>
     Effect.gen(function* () {
       const now = Date.parse("2026-11-21T18:00:00.000Z");
+      const resetAt = "2026-11-21T22:00:00.000Z";
       const { worker, dispatched } = yield* harness({
-        thread: profileThread({
-          status: "failed",
-          activityRunStatus: undefined,
-          activeRunId: null,
-          lastErrorClass: "usage_limit",
-          usageLimitResetAt: "2026-11-21T22:00:00.000Z",
-          latestRunCompletedAt: DateTime.makeUnsafe(now - 1_000),
+        // Neither a waiting message nor limit recovery's own snooze keeps it from continuing.
+        thread: outOfUsage(now - 1_000, {
+          snoozedUntil: DateTime.makeUnsafe(resetAt),
+          limitRecovery: {
+            runId: "run-active",
+            resetAt,
+            autoResume: false,
+            snooze: true,
+            requestId: "limit-arm:thr-q",
+          },
+          ...overrides,
         }),
+        queued: [{ id: "run-waiting", userMessageId: "msg-waiting" }],
         settings: ruled({ useBankedResets: true }),
         nowMs: () => now,
         sources: hubAt("2026-11-21T17:56:00.000Z", [[david.model, 100]], 1),
@@ -1419,13 +1574,60 @@ describe("local placement worker", () => {
       });
       yield* worker.sweep();
       yield* worker.sweep();
-      expect(dispatched).toEqual([
-        expect.objectContaining({
-          type: "message.dispatch",
-          modelSelection: david,
-          expectedLatestRunId: "run-active",
-        }),
-      ]);
+      expect(dispatched).toEqual(
+        Array.from({ length: resumes }, () =>
+          expect.objectContaining({
+            type: "message.dispatch",
+            modelSelection: david,
+            manualContinuationOfRunId: "run-active",
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect.each([
+    { of: "thread", overrides: {} },
+    {
+      of: "delegate",
+      overrides: {
+        creationSource: "mcp",
+        lineage: { parentThreadId: ThreadId.make("thr-parent"), relationshipToParent: "subagent" },
+      },
+    },
+  ])("keeps a refused $of on its account while its banked reset is confirmed", ({ overrides }) =>
+    Effect.gen(function* () {
+      let now = Date.parse("2026-11-21T18:00:00.000Z");
+      const readings = (used: number) =>
+        hubAt(
+          DateTime.formatIso(DateTime.makeUnsafe(now)),
+          [
+            [david.model, used],
+            [one.model, 10],
+          ],
+          1,
+        );
+      const { worker, dispatched, redeemed, recovered } = yield* harness({
+        thread: outOfUsage(now - 1_000, overrides),
+        settings: ruled({ useBankedResets: true }),
+        nowMs: () => now,
+        sources: readings(97),
+        // The reading never catches up with the refusal.
+        onRefresh: (hub) => {
+          hub.sources = readings(98);
+        },
+      });
+      now += 1_000;
+      yield* worker.sweep();
+      now += 30_000;
+      yield* worker.sweep();
+      expect(dispatched).toEqual([]);
+      // Nor does a delegate's parent hear of a failure that is about to be undone.
+      expect(recovered).toEqual([]);
+      now += 90_000;
+      yield* worker.sweep();
+      expect(dispatched.map((cmd) => cmd.modelSelection)).toEqual([one]);
+      expect(redeemed).toEqual([]);
     }),
   );
 
