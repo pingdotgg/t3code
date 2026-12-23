@@ -3732,11 +3732,16 @@ describe("storage cleanup reports and local file policies", () => {
     runCleanupTest(
       Effect.gen(function* () {
         const { service, fs, repo, worktree, setThreads, command } = yield* cleanupFixture();
+        yield* fs.writeFileString(`${worktree}/config.txt`, "tracked\n");
+        yield* command(worktree, ["add", "config.txt"]);
+        yield* command(worktree, ["commit", "--quiet", "-m", "config"]);
         const branch = "t3code/delegated/0123456789abcdef";
         yield* command(worktree, ["branch", "-m", branch]);
         setThreads([shell({ branch, worktreePath: worktree })]);
         yield* fs.writeFileString(`${worktree}/tracked.txt`, "copied edit\n");
         yield* fs.writeFileString(`${worktree}/draft.txt`, "copied file\n");
+        yield* fs.remove(`${worktree}/config.txt`);
+        yield* fs.writeFileString(`${worktree}/.gitignore`, "config.txt\n");
         yield* command(worktree, ["add", "-A"]);
         const tree = (yield* command(worktree, ["write-tree"])).stdout.trim();
         yield* command(worktree, ["reset", "--quiet"]);
@@ -3767,6 +3772,11 @@ describe("storage cleanup reports and local file policies", () => {
         yield* expectKept;
 
         yield* command(worktree, ["reset", "--quiet"]);
+        yield* fs.writeFileString(`${worktree}/config.txt`, "ignored, and only here\n");
+        yield* expectKept;
+        expect(yield* fs.readFileString(`${worktree}/config.txt`)).toBe("ignored, and only here\n");
+
+        yield* fs.remove(`${worktree}/config.txt`);
         expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "removed" });
         expect(yield* fs.exists(worktree)).toBe(false);
       }),
