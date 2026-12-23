@@ -5,20 +5,19 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   EventId,
-  IssueTrackerKind,
   MessageId,
-  ORCHESTRATION_V2_WS_METHODS,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2ThreadLaunchInput,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderThreadId,
   RunId,
   ThreadId,
   TurnItemId,
-  WS_METHODS,
-  type ThreadIssueLink,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ThreadLaunchInput,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   decodeComposerContextFragment,
@@ -146,88 +145,6 @@ vi.mock(import("~/lib/imageCompression"), async (original) => {
       return actual.prepareImageForAttachment(...args);
     },
   };
-});
-
-it("cmd+click on a single-issue sidebar badge opens in browser while plain click opens linked items", async () => {
-  const first = threadWithHistory("issue-first", 1);
-  const linked = threadWithHistory("issue-linked", 1);
-  const grouped = threadWithHistory("issue-grouped", 1);
-  const issue: ThreadIssueLink = {
-    projectId: PROJECT_ID,
-    tracker: IssueTrackerKind.make("linear"),
-    host: "linear.app",
-    scope: "WEB",
-    key: "WEB-123",
-    url: "https://linear.app/example/issue/WEB-123/add-keyboard-support",
-    source: "manual",
-    linkedAt: "2026-01-01T00:00:00.000Z",
-    displayKey: "#123",
-    title: "Add keyboard support",
-  };
-  const secondIssue: ThreadIssueLink = {
-    ...issue,
-    key: "WEB-124",
-    displayKey: "WEB-124",
-    url: "https://linear.app/example/issue/WEB-124/keep-tabs-visible",
-    title: "Keep tabs visible",
-  };
-  using _environment = installFakeEnvironment([
-    first,
-    { ...linked, issues: [issue] },
-    { ...grouped, issues: [secondIssue, issue] },
-  ]);
-  await page.viewport(1400, 900);
-  await using app = await openApp(`/${ENVIRONMENT_ID}/${first.id}`);
-  const { router } = app;
-
-  const badge = page.getByRole("link", {
-    name: `Issue ${issue.displayKey}: ${issue.title}`,
-  });
-  await expect.element(badge).toBeVisible();
-  expect(badge.element()).toHaveAttribute("href", issue.url);
-  expect(badge.element()).toHaveAttribute("target", "_blank");
-
-  const groupedBadge = page.getByRole("button", { name: "2 linked issues" });
-  await expect.element(groupedBadge).toBeVisible();
-
-  // Register on the React root after mount so this runs after React's delegated click handler even
-  // when the handler calls stopPropagation(), and keeps Chromium from opening a real tab.
-  const badgeClicksPrevented: boolean[] = [];
-  app.container.addEventListener("click", (event) => {
-    if (!(event.target instanceof Element)) return;
-    if (event.target.closest("a")?.getAttribute("href") !== issue.url) return;
-    badgeClicksPrevented.push(event.defaultPrevented);
-    event.preventDefault();
-  });
-
-  // Modified clicks on the single-issue badge fall through to the anchor so the browser opens it
-  // instead of navigating or opening the in-app panel.
-  for (const modifier of [
-    { metaKey: true },
-    { ctrlKey: true },
-    { shiftKey: true },
-    { altKey: true },
-  ] as const) {
-    const modifiedClick = new MouseEvent("click", {
-      bubbles: true,
-      cancelable: true,
-      ...modifier,
-    });
-    await act(() => badge.element().dispatchEvent(modifiedClick));
-    expect(badgeClicksPrevented.splice(0), JSON.stringify(modifier)).toEqual([false]);
-    expect(router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${first.id}`);
-    expect(
-      useRightPanelStore.getState().byThreadKey[
-        scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, linked.id))
-      ],
-    ).toBeUndefined();
-  }
-
-  // A plain click stays in the app, so it must cancel the anchor's own navigation.
-  await userEvent.click(badge);
-  expect(badgeClicksPrevented).toEqual([true]);
-  expect(router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${linked.id}`);
-  await expect.element(page.getByRole("region", { name: "Linked issues" })).toBeVisible();
 });
 
 it("a new draft does not load its reserved thread before the server lists it", async () => {

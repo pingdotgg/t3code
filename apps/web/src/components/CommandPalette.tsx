@@ -50,15 +50,14 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   AuthFilesystemReadScope,
-  type DesktopWslState,
-  type EnvironmentId,
-  type FilesystemBrowseResult,
-  SourceControlProviderKind,
-  PRIMARY_LOCAL_ENVIRONMENT_ID,
-  type Project,
-  resolveEnvironmentMachineKind,
-  type ScopedProjectRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import type { FilesystemBrowseResult } from "@t3tools/contracts/filesystem";
+import { type DesktopWslState, PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts/ipc";
+import type { Project } from "@t3tools/contracts/project";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import {
@@ -1841,7 +1840,7 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:link-pull-request",
-      searchTerms: ["link", "pull request", "pr", "attach", "stack"],
+      searchTerms: ["link", "pull request", "pr", "merge request", "mr", "attach", "stack"],
       title: gt`Link pull request to thread`,
       icon: <PullRequestGlyph.link className={ITEM_ICON_CLASS} />,
       run: async () => {
@@ -1851,7 +1850,7 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:open-thread-pull-requests",
-      searchTerms: ["pull requests", "issues", "linked", "stack", "prs"],
+      searchTerms: ["pull requests", "merge requests", "issues", "linked", "stack", "prs", "mrs"],
       title: gt`Show linked items`,
       disabled:
         visibleThreadPullRequests(activeThread.pullRequests).length === 0 &&

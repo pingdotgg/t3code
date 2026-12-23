@@ -3,7 +3,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Metric from "effect/Metric";
-import { dual } from "effect/Function";
+import * as Function from "effect/Function";
 
 import { compactMetricAttributes, outcomeFromExit } from "./Attributes.ts";
 
@@ -212,7 +212,7 @@ export const withMetrics: {
     options: WithMetricsOptions,
   ): <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
   <A, E, R>(effect: Effect.Effect<A, E, R>, options: WithMetricsOptions): Effect.Effect<A, E, R>;
-} = dual(2, withMetricsImpl);
+} = Function.dual(2, withMetricsImpl);
 
 // Shaped as an `Effect.fn` combinator: the command is the instrumented function's argument.
 export const withCommandMetrics = <A, E, R>(

@@ -1,4 +1,5 @@
-import type { DevicePlatform, PreviewViewportSetting } from "@t3tools/contracts";
+import type { DevicePlatform } from "@t3tools/contracts/device";
+import type { PreviewViewportSetting } from "@t3tools/contracts/preview";
 
 import type { BrowserSurfaceContentPresentation } from "~/browser/browserSurfaceStore";
 import {

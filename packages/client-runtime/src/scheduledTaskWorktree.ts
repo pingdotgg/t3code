@@ -1,4 +1,5 @@
-import { trimAsciiWhitespace, type VcsRef } from "@t3tools/contracts";
+import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
+import type { VcsRef } from "@t3tools/contracts/git";
 import { refSearchMatcher, sanitizeNewRefName } from "@t3tools/shared/git";
 
 /** An empty base is automatic: the project's default branch, else `main` or `master`. */

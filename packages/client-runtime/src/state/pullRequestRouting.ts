@@ -1,16 +1,15 @@
 import { msg } from "gt-i18n";
 import { translatableMessage } from "../errors/translatable.ts";
+import { ProjectId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  WS_METHODS,
   PullRequestRef,
   PullRequestInvalidateInput,
   PullRequestState,
   PullRequestUnavailableError,
-  ProjectId,
-  type EnvironmentId,
   type PullRequestRoutingResult,
   type PullRequestRoutingIdentityResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
