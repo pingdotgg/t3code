@@ -10,6 +10,10 @@ T3 Connect links your host to your other devices without router port-forwarding.
 - **CLI / headless host**: Run `t3 up` (or `t3 connect` / `t3 up --connect --lan --yes` for non-interactive scripts) and complete the printed sign-in link on any device. Check status with `t3 status [--json]`.
 - **Other devices**: Sign in to the same T3 Connect account. Every environment on the account is added and connects by itself. To leave one out on a device, switch it off or remove it in **Settings → Environments**. A removed environment stays removed on that device until you add it again or sign out.
 
+On Linux, **Keep running in tray** needs a desktop with a system tray. Without one, closing the window quits T3 Code.
+
+While T3 Code is hidden in the tray, it can still notify you when a thread finishes or needs you. If notifications are off, choose **Turn on notifications** next to the setting.
+
 ### Add a machine without signing in on it
 
 On the machine you want to add, run this command with a verified email address on your T3 account. Check the address carefully. Whoever owns it can approve the request and control this machine.
@@ -29,8 +33,6 @@ Run `t3 connect request status` to check progress or `t3 connect request cancel`
 ### Name your environments
 
 Environments use their machine's name. To rename one on every device, choose **Rename…** from its menu in **Settings → Environments**, run `t3 environment name "Big Box"` on the host, or set `"environmentName"` in its `userdata/settings.json`. Connected devices show the new name right away.
-
-On Linux, close-to-tray needs system tray support from your desktop environment. If no tray icon appears, launch T3 Code again to restore the window.
 
 ### Approve new devices
 

@@ -718,6 +718,7 @@ export const CLIENT_LABS_SETTING_KEYS = [
   "boringSidebarMultilineRows",
   "sidebarThreadGroupTint",
   "threadPopoutWindowsEnabled",
+  "keepRunningInTray",
 ] as const satisfies ReadonlyArray<keyof ClientSettings>;
 export type ClientSettingsPatch = Partial<ClientSettings>;
 
