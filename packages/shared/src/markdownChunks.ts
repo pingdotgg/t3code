@@ -1405,8 +1405,8 @@ function splitMarkdownBlocks(
     } else if (
       first &&
       FRONTMATTER_OPEN.test(line) &&
-      !startsWithMarkdownRule(text) &&
-      hasFrontmatterClose(sourceLines)
+      hasFrontmatterClose(sourceLines) &&
+      !startsWithMarkdownRule(text)
     ) {
       closes = (next) => {
         openedStandaloneBlock = FRONTMATTER_CLOSE.test(next);

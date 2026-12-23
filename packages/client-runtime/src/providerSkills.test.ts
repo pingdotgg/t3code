@@ -52,6 +52,8 @@ describe("providerSkillInstructions", () => {
     ["\uFEFF---\r\nname: verify\r\n...\r\nRead the diff.\r\n", "Read the diff."],
     ["Read the diff.\n\n---\n\nRun checks.", "Read the diff.\n\n---\n\nRun checks."],
     ["---\nname: empty\n---\n", null],
+    ["---\n\n{ name: verify, description: Check }\n---\nRun checks.", "Run checks."],
+    ["---\n\n# verify\n\ndescription: Check\n---\nRun checks.", "Run checks."],
   ])("inserts the instruction body from %j", (contents, expected) => {
     expect(providerSkillInstructions({ contents: contents!, truncated: false })).toBe(expected);
   });
