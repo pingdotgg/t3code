@@ -22,6 +22,7 @@ export type ThreadHistoryRangeRequest = {
   readonly gapSeamItemId?: string;
   /** With a target: narrow loaded deferred-turn expansion to this run when known. */
   readonly runId?: RunId | null;
+  readonly hold?: boolean;
 };
 
 export type ThreadHistoryHandler = {

@@ -2216,6 +2216,7 @@ describe("MessagesTimeline thread find", () => {
       ),
     );
     const onLoadEarlier = vi.fn();
+    const onHoldEarlier = vi.fn();
     await using screen = await renderElement(
       <div style={{ height: 480, width: 720 }}>
         <MessagesTimeline
@@ -2227,6 +2228,7 @@ describe("MessagesTimeline thread find", () => {
             loading: false,
             error: null,
             onLoadEarlier,
+            onHoldEarlier,
           }}
         />
       </div>,
@@ -2238,6 +2240,9 @@ describe("MessagesTimeline thread find", () => {
       expect(screen.container.querySelector('[data-in-view="true"]')).not.toBeNull();
       return node!;
     });
+    expect(onHoldEarlier).not.toHaveBeenCalled();
+    await userEvent.keyboard("{PageUp}");
+    expect(onHoldEarlier).toHaveBeenCalledTimes(1);
     expect(onLoadEarlier).not.toHaveBeenCalled();
 
     // Scroll upward into the prefetch zone while staying well below the top wall.
