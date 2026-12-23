@@ -134,6 +134,20 @@ it("preserves actionable T3 errors wrapped by turn startup", () => {
     }).message,
     unanswered.message,
   );
+  const unconfirmed = new ProviderAdapter.ProviderAdapterProtocolError({
+    driver: ProviderDriverKind.make("vibe"),
+    detail: "Vibe did not confirm the turn start",
+    outcomeUnknown: true,
+  });
+  assert.deepInclude(
+    makeProviderFailure({
+      cause: Cause.fail({ _tag: "ProviderAdapterEventStreamError", cause: unconfirmed }),
+    }),
+    {
+      message: "The provider did not confirm the request. It may still have acted on it.",
+      retryable: false,
+    },
+  );
 });
 
 it("explains ACP sign-in and MCP startup failures without exposing agent details", () => {

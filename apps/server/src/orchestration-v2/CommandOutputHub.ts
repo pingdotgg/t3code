@@ -144,7 +144,7 @@ export const make = Effect.gen(function* () {
 
   const append: CommandOutputHubShape["append"] = ({ chunk, replace, ...target }) =>
     Effect.suspend(() => {
-      if (chunk.length === 0) return Effect.void;
+      if (chunk.length === 0 && !replace) return Effect.void;
       const key = commandKey(target);
       const tail = appendTerminalOutputScreen(
         replace === true
@@ -152,6 +152,11 @@ export const make = Effect.gen(function* () {
           : (tails.get(key) ?? EMPTY_TERMINAL_OUTPUT_SCREEN),
         chunk,
       );
+      if (replace && finished.has(key)) {
+        tails.delete(key);
+        setBounded(finished, key, tail, MAX_FINISHED_COMMANDS);
+        return wakeAll(key, chunk, replace);
+      }
       setBounded(tails, key, tail, MAX_LIVE_COMMANDS, (oldest) => {
         // Eviction invalidates viewers' state; resync on their next frame.
         for (const subscriber of subscribers.get(oldest) ?? []) {
