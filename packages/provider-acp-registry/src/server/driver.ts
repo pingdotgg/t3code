@@ -680,6 +680,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
     );
     if (Option.isSome(runtimeCoordinator)) {
+      yield* runtimeCoordinator.value.provideCustomModels(instanceId, config.customModels);
       yield* runtimeCoordinator.value.clearAvailableCommands(instanceId);
       yield* runtimeCoordinator.value.clearLiveConfiguration(instanceId);
       yield* Effect.addFinalizer(() =>

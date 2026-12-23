@@ -131,13 +131,13 @@ const AUTO_COMPACT_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({
   autoCompactWindow: "300000",
 });
 const ALIAS_CUSTOM_MODEL_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({
-  customModels: ["haiku", "sonnet"],
+  customModels: ["haiku", "sonnet", "haiku-6"],
 });
-const claudeInstanceWithCustomModels = (customModels: ReadonlyArray<string>) => ({
+const claudeInstanceWithCustomModels = (customModels?: ReadonlyArray<string>) => ({
   providerInstances: {
     [ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID]: {
       driver: ProviderDriverKind.make("claudeAgent"),
-      config: { customModels },
+      ...(customModels && { config: { customModels } }),
     },
   },
 });
@@ -4649,7 +4649,12 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
                 claudeAgent: {
                   profiles: {},
                   models: [
-                    { slug: "claude-haiku-6", name: "Claude Haiku 6", status: "current" },
+                    {
+                      slug: "claude-haiku-6",
+                      name: "Claude Haiku 6",
+                      status: "current",
+                      aliases: ["haiku-6"],
+                    },
                     {
                       slug: "claude-sonnet-6",
                       name: "Claude Sonnet 6",
@@ -4700,18 +4705,27 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         // A session kept for background work outlives the list it was opened with, and a custom
         // model added since must not route to the built-in model that shares its name.
         yield* (yield* ServerSettings.ServerSettingsService).updateSettings(
-          claudeInstanceWithCustomModels(["haiku", "sonnet", "sonnet-6"]),
+          claudeInstanceWithCustomModels(["haiku", "sonnet", "haiku-6", "sonnet-6"]),
         );
         yield* h.startTurn("Six", { modelSelection: sel("sonnet-6") });
-        assert.deepEqual(
-          h.claude.selectionWrites().findLast((write) => "model" in write),
-          { model: "sonnet-6" },
+        const lastModelWrite = () =>
+          h.claude.selectionWrites().findLast((write) => "model" in write);
+        assert.deepEqual(lastModelWrite(), { model: "sonnet-6" });
+        yield* h.finishTurn();
+
+        // Removing the instance's config resets it to the defaults, which name no custom models.
+        yield* (yield* ServerSettings.ServerSettingsService).updateSettings(
+          claudeInstanceWithCustomModels(),
         );
+        yield* h.startTurn("Seven", { modelSelection: sel("haiku-6") });
+        assert.deepEqual(lastModelWrite(), { model: "haiku" });
       }).pipe(
         Effect.provide(
           Layer.merge(
             layerAdapterTest,
-            ServerSettings.layerTest(claudeInstanceWithCustomModels(["haiku", "sonnet"])),
+            ServerSettings.layerTest(
+              claudeInstanceWithCustomModels(["haiku", "sonnet", "haiku-6"]),
+            ),
           ),
         ),
       ),

@@ -6855,22 +6855,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   const { attachmentsDir, fileSystem, path, random, idAllocator, queryRunner } = adapterOptions;
   // A session kept through a model-list edit for its background work outlives the list it was
   // opened with, and a custom model named like a built-in alias routes by the current one.
-  let customModels = {
-    config: undefined as unknown,
-    models: adapterOptions.settings.customModels,
-  };
+  let customModels: { readonly config: unknown; readonly models: ClaudeSettings["customModels"] };
   const currentCustomModels = Option.isNone(serverSettings)
     ? Effect.succeed(adapterOptions.settings.customModels)
     : serverSettings.value.getSettings.pipe(
         Effect.map(({ providerInstances }) => {
+          // No config is a reset to the defaults, which name no custom models.
           const config = Object.hasOwn(providerInstances, adapterOptions.instanceId)
             ? providerInstances[adapterOptions.instanceId]?.config
             : undefined;
-          if (config === undefined) return adapterOptions.settings.customModels;
-          if (config !== customModels.config) {
+          if (customModels === undefined || config !== customModels.config) {
             customModels = {
               config,
-              models: decodeClaudeSettings(config).pipe(
+              models: decodeClaudeSettings(config ?? {}).pipe(
                 Option.match({
                   onNone: () => adapterOptions.settings.customModels,
                   onSome: (settings) => settings.customModels,

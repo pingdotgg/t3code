@@ -1490,8 +1490,10 @@ it.effect.each<{
   readonly keeps: string;
   readonly owesResult?: true;
   readonly beforeIdleCheck?: true;
+  readonly outlivesProcess?: true;
 }>([
   { keeps: "a running background command" },
+  { keeps: "work its adapter does not tie to the process", outlivesProcess: true },
   { keeps: "a finished command's result", owesResult: true },
   { keeps: "a command the idle check has not answered for", beforeIdleCheck: true },
 ])("a model-list edit keeps $keeps through the next turn", (row) =>
@@ -1536,7 +1538,7 @@ it.effect.each<{
           state,
           idleTimeoutMs: 60_000,
           superseded,
-          backgroundTasksEndWithProcess: true,
+          backgroundTasksEndWithProcess: row.outlivesProcess !== true,
           hasPendingBackgroundWork: Ref.getAndUpdate(probes, (count) => count + 1).pipe(
             // The idle check's probe is still out when the next turn opens the session.
             Effect.tap((count) =>

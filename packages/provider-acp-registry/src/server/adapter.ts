@@ -257,6 +257,26 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
   // the unquoted "T3 Code (Beta).exe" path). Both take T3's MCP endpoint over ACP HTTP.
   const useHttpMcpServers =
     copilotRouting !== undefined || prefersHttpMcpTransport(options.settings);
+  // A session kept for its background work after a model-list edit takes the edited list.
+  let customModels = {
+    settings: options.settings.customModels,
+    slugs: readCustomModelEntries(options.settings.customModels).map((entry) => entry.slug),
+  };
+  const currentCustomModels =
+    runtimeCoordinator === undefined
+      ? Effect.succeed(customModels.slugs)
+      : runtimeCoordinator.getCustomModels(options.instanceId).pipe(
+          Effect.map((published) => {
+            const settings = Option.getOrElse(published, () => options.settings.customModels);
+            if (settings !== customModels.settings) {
+              customModels = {
+                settings,
+                slugs: readCustomModelEntries(settings).map((entry) => entry.slug),
+              };
+            }
+            return customModels.slugs;
+          }),
+        );
   const flavor: AcpAdapterFlavor = {
     driver: ACP_REGISTRY_PROVIDER,
     // Cancelling a Copilot prompt also kills the background agents it started.
@@ -266,7 +286,7 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
           turns: { ...AcpProviderCapabilities.turns, supportsSteeringByInterruptRestart: false },
         }
       : AcpProviderCapabilities,
-    customModels: readCustomModelEntries(options.settings.customModels).map((entry) => entry.slug),
+    customModels: currentCustomModels,
     compactViaAdvertisedCommand: true,
     // Claude Code has native ToolSearch; Copilot uses dynamic tools/list_changed; other ACP agents defer via tool_search/tool_call.
     ...(isClaude ? {} : { deferMcpTools: "proxy" as const }),

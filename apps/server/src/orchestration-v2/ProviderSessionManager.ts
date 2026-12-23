@@ -2095,9 +2095,10 @@ export const layerWithOptions = (
             superseded && !hasPendingRuntimeWork && (yield* owesResult(probedRuntime));
           // Closing a session stops its agent scope and descendant tracker, which would kill a
           // dev server the agent started while its thread is still active.
-          const hasListeningAgentServer = runtimeProcessBound
-            ? false
-            : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
+          const hasListeningAgentServer =
+            runtimeProcessBound || owesAgentResult
+              ? false
+              : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
           const hasPendingWork =
             hasPendingRuntimeWork ||
             owesAgentResult ||
@@ -2134,7 +2135,7 @@ export const layerWithOptions = (
                   ...latestEntry,
                   pinnedSinceMs,
                   ...(superseded && {
-                    losesWorkIfReplaced: runtimeProcessBound || owesAgentResult,
+                    losesWorkIfReplaced: hasPendingRuntimeWork || owesAgentResult,
                   }),
                 });
                 return [true, updated] as const;
@@ -3991,14 +3992,15 @@ export const layerWithOptions = (
                 existing.openedCwd !== cwd;
               const replaced =
                 existing?.superseded !== undefined && (yield* Deferred.isDone(existing.superseded));
-              // After a model-list edit, work that ends with the process outranks the new catalog.
-              // The idle check that follows every turn knows; a turn that starts before it answers
-              // stays on a session that could hold such work, and the check replaces it afterwards.
+              // After a model-list edit, background work outranks the new catalog: closing the
+              // session ends it, whatever the adapter promises about its process. The idle check
+              // that follows every turn knows; a turn that starts before it answers stays on a
+              // session that could hold such work, and the check replaces it afterwards.
               const keepsWork =
                 existing !== undefined &&
                 !workspaceChanged &&
                 (existing.losesWorkIfReplaced ??
-                  (existing.runtime.backgroundTasksEndWithProcess === true ||
+                  (existing.runtime.hasPendingBackgroundWork !== undefined ||
                     existing.runtime.releaseOnNetworkChange !== undefined));
               if (existing && (workspaceChanged || replaced) && !keepsWork) {
                 // Pins such as a listening dev server must not keep a new turn on a stale catalog or directory.
