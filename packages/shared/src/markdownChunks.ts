@@ -66,8 +66,6 @@ const BLANK_LINE = /^[ \t]*\r?$/;
 // A tab after `>` is left in the content, so tab-indented quote lines never count as headings.
 const QUOTE_MARKERS = /^(?: {0,3}> ?)+/;
 const INDENTED_CODE = /^(?: {4}| {0,3}\t)/;
-// Quoted raw HTML or math, or a nested `>` that a tab kept out of QUOTE_MARKERS.
-const QUOTED_RAW_OPEN = /^ {0,3}(?:[<>]|\$\$|\\\[)/;
 const QUOTED_FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*\r?$/;
 const QUOTED_BLANK_LINE = /^(?: {0,3}>)+[ \t]*\r?$/;
 const closesAtBlankLine = (next: string) => BLANK_LINE.test(next);
@@ -499,6 +497,32 @@ const containedContent = (line: string) => line.slice(CONTAINED_PREFIX.exec(line
 const DEFINITION_LITERAL_ESCAPES = /[\\<>"&]/g;
 const escapeDefinitionLiteral = (value: string) =>
   value.replace(DEFINITION_LITERAL_ESCAPES, "\\$&").replace(/\n/g, "&#10;").replace(/\r/g, "&#13;");
+
+/** Corrects the body-line marks of a block with quoted code, whose limits the line scan can miss. */
+function markContainedBlocks(text: string, start: number, isBodyLine: Uint8Array, math: boolean) {
+  let tree;
+  try {
+    tree = math ? parseMarkdownWithMath(text) : flowParser.parse(text);
+  } catch {
+    // Deeply nested containers can exhaust the parser's stack; their lines keep counting.
+    return;
+  }
+  const pending: RootContent[] = [...tree.children];
+  for (const node of pending) {
+    if (!node.position) continue;
+    const { start: open, end } = node.position;
+    const line = start + open.line - 1;
+    if (node.type === "code" || node.type === "html" || node.type === "math") {
+      // A block cut off by the end of its container ends at column 1 of the line after it.
+      isBodyLine.fill(0, line, start + (end.column === 1 ? end.line - 1 : end.line));
+    } else if (node.type === "paragraph") {
+      // Keeps a stray backtick from pairing with one in the paragraph before.
+      if (isBodyLine[line] === 1) isBodyLine[line] = 3;
+    } else if (node.type === "blockquote" || node.type === "list" || node.type === "listItem") {
+      pending.push(...node.children);
+    }
+  }
+}
 
 /** Link definitions nested in quotes, lists or footnotes, rebuilt without their container markers. */
 function readContainedLinks(lines: readonly string[], start: number) {
@@ -1151,10 +1175,8 @@ function splitMarkdownBlocks(
   let afterQuotedDefinition = false;
   // A `$$` inside a quoted fence is code; a shallower quote line ends the fence with its quote.
   let quotedFence: { marker: string; depth: number } | undefined;
-  // After a quoted list item, raw HTML or math a fence line may open nothing, so refs still count.
-  let quotedFenceUnsure = false;
-  // Lines of quoted code, dropped once their block ends without the scan turning unsure.
-  let quotedCodeLines: number[] = [];
+  // Flow starts of the blocks with a quoted fence, whose code is found by parsing them.
+  const quotedFenceFlows = new Set<number>();
   // Remark-math's quoted `$$` can turn the quoted lines after it into paragraph text.
   let quotedMath = false;
   // Quote depth of the bare `$$` that opened display math, or -1 after a `$$` line this scan cannot pair.
@@ -1599,9 +1621,6 @@ function splitMarkdownBlocks(
           }
           paragraphOpen = false;
           afterQuote = false;
-          quotedFence = undefined;
-          // The lines of a definition inside a quote or list are skipped, with any fence they hold.
-          quotedFenceUnsure ||= containedFootnoteEnd >= 0;
           openedStandaloneBlock = false;
           handledAsFootnote = true;
         } else {
@@ -1898,27 +1917,11 @@ function splitMarkdownBlocks(
           const quoted = quoteLine ? QUOTE_MARKERS.exec(line)![0] : undefined;
           const quotedContent = quoted === undefined ? "" : line.slice(quoted.length);
           const depth = quoted?.split(">").length ?? 0;
-          // Indent a quoted line by columns: the optional space after `>` takes one from a tab.
-          const quotedLine = quotedContent.replace(/^ *\t[ \t]*/, (indent) =>
-            " ".repeat(
-              indentationColumn(indent, quoted!.length) - quoted!.replace(/>$/, "> ").length,
-            ),
-          );
-          // A quote in a list can open or close a fence on a line this scan does not see as quoted.
-          quotedFenceUnsure ||= listContentIndent !== Infinity;
-          // Deeper `>` markers inside a quoted fence are code, not a nested quote.
-          const inQuotedFence = quotedFence !== undefined && depth >= quotedFence.depth;
-          // With the quoted code dropped, stray backticks outside it could pair up around a real ref.
-          quotedFenceUnsure ||=
-            !inQuotedFence &&
-            line.includes("`") &&
-            (line.includes("```") || line.split(/`+/).length % 2 === 0) &&
-            !FENCE_OPEN.test(quoted === undefined ? line : quotedLine);
-          if (quotedFence && inQuotedFence) {
-            const closer = QUOTED_FENCE_CLOSE.exec(quotedLine)?.[1];
+          const inQuotedFence = quotedFence?.depth === depth;
+          if (quotedFence?.depth === depth) {
+            const closer = QUOTED_FENCE_CLOSE.exec(quotedContent)?.[1];
             if (
               closer !== undefined &&
-              depth === quotedFence.depth &&
               closer[0] === quotedFence.marker[0] &&
               closer.length >= quotedFence.marker.length
             ) {
@@ -1929,9 +1932,9 @@ function splitMarkdownBlocks(
             quotedMath = false;
             quotedMathDepth = 0;
           } else {
-            const marker = FENCE_OPEN.exec(quotedLine)?.[1];
+            const marker = FENCE_OPEN.exec(quotedContent)?.[1];
             quotedFence = marker === undefined ? undefined : { marker, depth };
-            quotedFenceUnsure ||= LIST_ITEM.test(quotedLine) || QUOTED_RAW_OPEN.test(quotedLine);
+            if (quotedFence && isBodyLine) quotedFenceFlows.add(flowStart);
             quotedMath ||= math && DISPLAY_MATH_OPEN.test(quotedContent);
             if (depth < quotedMathDepth) quotedMathDepth = 0;
             if (math && QUOTED_MATH_FENCE.test(quotedContent)) {
@@ -1997,7 +2000,6 @@ function splitMarkdownBlocks(
             !(quoteLine && QUOTED_BLANK_LINE.test(line)) &&
             (!isSpanningBlockOpen(line, math) || INLINE_MATH_LINE.test(line))
           ) {
-            if (inQuotedFence || quotedFence) quotedCodeLines.push(lineIndex);
             isBodyLine[lineIndex] =
               atxHeading || thematicBreak || setextHeading
                 ? 2
@@ -2023,10 +2025,6 @@ function splitMarkdownBlocks(
       flush(heldCut);
       openWrappers = 0;
     }
-    if (blank || lineIndex === sourceLines.length - 1) {
-      if (!quotedFenceUnsure) for (const line of quotedCodeLines) isBodyLine![line] = 0;
-      quotedCodeLines = [];
-    }
     afterBlankLine = blank;
     afterClosedBlock = closedBlock;
     afterPlainProse = plainProse;
@@ -2034,7 +2032,6 @@ function splitMarkdownBlocks(
     if (afterBlankLine) {
       ambiguousHtml = false;
       quotedFence = undefined;
-      quotedFenceUnsure = false;
       quotedMath = false;
       quotedMathDepth = 0;
       resetFlow(lineIndex + 1, false);
@@ -2058,6 +2055,21 @@ function splitMarkdownBlocks(
     chunks.length > 1 &&
     capturedFootnoteKeys.size > 0
   ) {
+    let end = 0;
+    for (const start of quotedFenceFlows) {
+      // An indented first line can belong to a list opened above the block.
+      if (start < end || /^[ \t]/.test(sourceLines[start]!)) continue;
+      end = start + 1;
+      while (end < sourceLines.length && !BLANK_LINE.test(sourceLines[end]!)) end++;
+      const block = text.slice(
+        lineStarts[start],
+        lineStarts[end - 1]! + sourceLines[end - 1]!.length,
+      );
+      // Past the budget the code's references still count.
+      if (!block.includes("[^") || block.length > parseBudget) continue;
+      parseBudget -= Math.max(block.length, MIN_FLOW_PARSE_COST);
+      markContainedBlocks(block, start, isBodyLine, math);
+    }
     let anyRef = false;
     const chunkRefs: string[][] = chunkLineRanges.map(([start, end], index) => {
       // Oversized chunks display as source, so their references have no anchors.
