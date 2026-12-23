@@ -1,9 +1,15 @@
-import type { McpServerConfig } from "@t3tools/contracts";
+import type { McpServerConfig } from "@t3tools/contracts/agentTools";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { draftConfig, draftOf, draftProblem, saveServerDraft } from "./mcpServerForm.ts";
+import {
+  draftConfig,
+  draftOf,
+  draftProblem,
+  initialDraft,
+  saveServerDraft,
+} from "./mcpServerForm.ts";
 
 const saved: McpServerConfig = {
   enabled: false,
@@ -124,6 +130,7 @@ describe("MCP server form", () => {
       },
       save,
       hasServer: () => true,
+      canSetStartup: true,
     });
     expect(steps).toEqual(["sign out tracker", "save"]);
 
@@ -132,6 +139,7 @@ describe("MCP server form", () => {
       signOut: async () => AsyncResult.failure(Cause.fail("offline")),
       save,
       hasServer: () => true,
+      canSetStartup: true,
     });
     expect(result?._tag).toBe("Failure");
     expect(steps).toEqual([]);
@@ -144,8 +152,39 @@ describe("MCP server form", () => {
       },
       save,
       hasServer: () => exists,
+      canSetStartup: true,
     });
     expect(removed.result).toBeNull();
     expect(steps).toEqual([]);
+  });
+
+  it("saves how a command server starts with the server, unless a policy decides it", async () => {
+    const mode = {
+      kind: "edit" as const,
+      name: "files",
+      config: {
+        enabled: true,
+        transport: { type: "stdio" as const, command: "files-mcp", args: [], env: [] },
+      },
+    };
+    const patches: Array<object> = [];
+    const commands = {
+      signOut: async () => AsyncResult.success(undefined),
+      save: async (patch: object) => {
+        patches.push(patch);
+        return AsyncResult.success(undefined);
+      },
+      hasServer: () => true,
+    };
+    const draft = initialDraft(mode, ["files"]);
+    expect(draft.eager).toBe(true);
+    const mcpServers = { files: mode.config };
+    const off = { ...draft, eager: false };
+    await saveServerDraft(mode, off, { ...commands, canSetStartup: true });
+    await saveServerDraft(mode, off, { ...commands, canSetStartup: false });
+    expect(patches).toEqual([
+      { mcpServers, setMcpServerEager: { name: "files", eager: false } },
+      { mcpServers },
+    ]);
   });
 });
