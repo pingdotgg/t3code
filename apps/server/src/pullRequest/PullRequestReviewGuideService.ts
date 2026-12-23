@@ -416,7 +416,7 @@ const make = Effect.gen(function* () {
         .execute({
           operation: "PullRequestReviewGuideService.readChange",
           cwd,
-          // Override user diff prefixes so the parser can find headers.
+          // Override user diff settings that hide submodule updates or change the headers the parser reads.
           args: [
             "-c",
             "core.quotePath=false",
