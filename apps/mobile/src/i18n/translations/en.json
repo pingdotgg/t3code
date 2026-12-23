@@ -2511,6 +2511,7 @@
   "f58539dda26ef3a3": "Thread moved",
   "bec2ae5558e973aa": "from another machine",
   "50f167ba2a9765f4": "Context handoff",
+  "1ab7245a1a413ac2": "Context merged back. Your next message will include it.",
   "5ba1a795e4ccbb92": "Could not move the thread.",
   "f3ea92a83471df49": "The thread moves with its conversation and its code, including commits you have not pushed and uncommitted changes. This copy becomes read-only.",
   "1c0a01f61338cfd9": "This machine has no linked machines. Link one in Settings on desktop or web.",
@@ -7088,5 +7089,9 @@
   "35191466396e93e0": ["+", ["percent"], "% now"],
   "eb1790e015a8b351": ["+", ["percent"], "% Resets momentarily"],
   "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]],
+  "76d971e4bb0bb02c": "The T3 Connect sign-in did not load.",
+  "55253b2649fa3c7a": "This device's T3 Connect sign-in did not load",
+  "c2ab471c74abf17c": "Reload or restart T3 Code on this device.",
+  "9e2a4250338e7b0b": "If it still does not load, sign in to T3 Connect again in Settings.",
   "69b9a667f6add019": ["Reference in ", ["source"]]
 }

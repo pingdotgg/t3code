@@ -2511,6 +2511,7 @@
   "f58539dda26ef3a3": "Tråd flyttad",
   "bec2ae5558e973aa": "från en annan dator",
   "50f167ba2a9765f4": "Kontextöverlämning",
+  "1ab7245a1a413ac2": "Kontexten har mergats tillbaka. Ditt nästa meddelande tar med den.",
   "5ba1a795e4ccbb92": "Det gick inte att flytta tråden.",
   "f3ea92a83471df49": "Tråden flyttas med sin konversation och sin kod, inklusive commits som du inte har pushat och ändringar som inte är committade. Den här kopian blir skrivskyddad.",
   "1c0a01f61338cfd9": "Den här datorn har inga länkade datorer. Länka en i Inställningar på datorn eller webben.",
@@ -7340,5 +7341,9 @@
   "35191466396e93e0": ["+", ["percent"], " % nu"],
   "eb1790e015a8b351": ["+", ["percent"], " % Återställs strax"],
   "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]],
+  "76d971e4bb0bb02c": "T3 Connect-inloggningen lästes inte in.",
+  "55253b2649fa3c7a": "Den här enhetens T3 Connect-inloggning lästes inte in",
+  "c2ab471c74abf17c": "Läs in igen eller starta om T3 Code på den här enheten.",
+  "9e2a4250338e7b0b": "Om den fortfarande inte läses in loggar du in på T3 Connect igen under Inställningar.",
   "69b9a667f6add019": ["Referens i ", ["source"]]
 }
