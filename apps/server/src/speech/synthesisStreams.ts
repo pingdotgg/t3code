@@ -40,6 +40,9 @@ const UNREAD_GRACE: Duration.Input = "30 seconds";
 const RECONNECT_GRACE: Duration.Input = "5 seconds";
 // Stop aborts timings and audio in either order. An earlier timing failure must not rule out a reconnect.
 const STOP_WINDOW_MS = 250;
+// Cloudflare tunnels report a canceled audio request 30 seconds late. A live reading always has a
+// timings request open or about to be, so one without any after its client starts another is over.
+const SUPERSEDED_GRACE: Duration.Input = "1 second";
 // Finished audio stays for players that re-request it after playing.
 const FINISHED_RETENTION: Duration.Input = "2 minutes";
 // A timings read answers by then even when nothing changed, so a lost client is not held.
@@ -58,6 +61,7 @@ function joined(chunks: ReadonlyArray<Uint8Array>) {
 }
 
 type Job = {
+  readonly client: string | undefined;
   readonly chunks: Uint8Array[];
   readonly words: SpeechSynthesisWord[];
   readonly levels: SpeechSynthesisLevel[];
@@ -75,6 +79,7 @@ type Job = {
   failed: boolean;
   readers: number;
   timingReaders: number;
+  timingReads: number;
   timingAbortUntil: number;
   everRead: boolean;
   idle: number;
@@ -83,10 +88,14 @@ type Job = {
 export class SpeechSynthesisStreams extends Context.Service<
   SpeechSynthesisStreams,
   {
-    /** Resolves with a token once the first audio exists, so provider errors surface here. */
+    /**
+     * Resolves with a token once the first audio exists, so provider errors surface here.
+     * Ends unfinished readings the same `client` no longer follows.
+     */
     readonly start: (
       provider: SpeechSynthesisProvider,
       request: SpeechSynthesisRequest,
+      client?: string,
     ) => Effect.Effect<string, SpeechSynthesisError | ServerSettingsError>;
     /**
      * The audio from its start, or from the frame playing at `at` seconds, then live as it is
@@ -117,6 +126,20 @@ const make = Effect.gen(function* () {
   const scope = yield* Effect.scope;
   const jobs = new Map<string, Job>();
 
+  const end = Effect.fnUntraced(function* (token: string, job: Job) {
+    jobs.delete(token);
+    if (job.fiber) yield* Fiber.interrupt(job.fiber);
+    if (job.alignment) yield* Fiber.interrupt(job.alignment);
+  });
+
+  const endSuperseded = Effect.fnUntraced(function* (token: string, job: Job) {
+    const reads = job.timingReads;
+    yield* Effect.sleep(SUPERSEDED_GRACE);
+    const { done } = yield* SubscriptionRef.get(job.progress);
+    if (!done && reads > 0 && job.timingReads === reads && job.timingReaders === 0)
+      yield* end(token, job);
+  });
+
   // A later reader or idle period supersedes this one through `job.idle`.
   const expireWhenIdle = Effect.fnUntraced(function* (token: string, job: Job) {
     const generation = ++job.idle;
@@ -126,21 +149,24 @@ const make = Effect.gen(function* () {
         done ? FINISHED_RETENTION : job.everRead ? RECONNECT_GRACE : UNREAD_GRACE,
       );
     if (job.idle !== generation || job.readers > 0) return;
-    jobs.delete(token);
-    if (job.fiber) yield* Fiber.interrupt(job.fiber);
-    if (job.alignment) yield* Fiber.interrupt(job.alignment);
+    yield* end(token, job);
   });
 
   const start = Effect.fn("SpeechSynthesisStreams.start")(function* (
     provider: SpeechSynthesisProvider,
     request: SpeechSynthesisRequest,
+    client?: string,
   ) {
+    for (const [token, job] of jobs)
+      if (client !== undefined && job.client === client)
+        yield* endSuperseded(token, job).pipe(Effect.forkIn(scope));
     const source: Stream.Stream<
       CloudSpeech.SpeechSynthesisPart,
       SpeechSynthesisError | ServerSettingsError
     > = provider === "local" ? local.stream(request) : cloud.stream(provider, request);
     const first = yield* Deferred.make<void, SpeechSynthesisError | ServerSettingsError>();
     const job: Job = {
+      client,
       chunks: [],
       words: [],
       levels: [],
@@ -155,6 +181,7 @@ const make = Effect.gen(function* () {
       failed: false,
       readers: 0,
       timingReaders: 0,
+      timingReads: 0,
       timingAbortUntil: 0,
       everRead: false,
       idle: 0,
@@ -406,6 +433,7 @@ const make = Effect.gen(function* () {
     const job = jobs.get(token);
     if (!job) return { words: [], done: true };
     job.timingReaders++;
+    job.timingReads++;
     job.timingAbortUntil = 0;
     yield* SubscriptionRef.changes(job.progress).pipe(
       Stream.filter(

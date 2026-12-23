@@ -281,8 +281,8 @@ effectIt.effect.each([false, true])(
       expect(start).toHaveBeenCalledTimes(allowed ? 2 : 0);
       if (allowed) {
         expect(yield* Effect.promise(() => response.json())).toEqual({ token: "stream-token" });
-        expect(start).toHaveBeenCalledWith("xai", payload);
-        expect(start).toHaveBeenCalledWith("local", payload);
+        expect(start).toHaveBeenCalledWith("xai", payload, "voice-test");
+        expect(start).toHaveBeenCalledWith("local", payload, "voice-test");
         expect((yield* call("a".repeat(SPEECH_SYNTHESIS_MAX_TEXT + 1))).status).toBe(400);
         expect(start).toHaveBeenCalledTimes(2);
         start.mockReturnValueOnce(
