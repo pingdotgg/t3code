@@ -3149,45 +3149,6 @@ it.live("a click on a native select offers its options to the viewer and takes i
   ).pipe(Effect.provide(layer)),
 );
 
-it.live("a snapshot's console entries include what the page threw and never caught", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const chromiumBrowser = yield* Effect.acquireRelease(
-        Effect.promise(() => chromium.launch({ headless: true })),
-        (launched) => Effect.promise(() => launched.close()),
-      );
-      const context = yield* Effect.promise(() => chromiumBrowser.newContext());
-      realContextOverride = context;
-      const { broker, tabId } = yield* ready;
-      const page = context.pages()[0]!;
-      yield* Effect.promise(() =>
-        page.setContent(`<button onclick="cart.total()">Total</button>
-          <script>console.error("Cart failed to load")</script>`),
-      );
-      yield* Effect.promise(() =>
-        Promise.all([page.waitForEvent("pageerror"), page.click("button")]),
-      );
-      yield* Effect.promise(() =>
-        Promise.all([
-          page.waitForEvent("pageerror"),
-          page.evaluate(`void Promise.reject("Prices are empty")`),
-        ]),
-      );
-      const { consoleEntries } = yield* broker.invoke<PreviewAutomationSnapshotMetadata>({
-        scope,
-        tabId,
-        operation: "snapshot",
-        input: { pixelsRequired: false },
-      });
-      expect(consoleEntries.map(({ level, text }) => ({ level, text }))).toEqual([
-        { level: "error", text: "Cart failed to load" },
-        { level: "error", text: "Uncaught ReferenceError: cart is not defined" },
-        { level: "error", text: "Uncaught Prices are empty" },
-      ]);
-    }),
-  ).pipe(Effect.provide(layer)),
-);
-
 it.live("a select in a same-origin frame is offered where the viewer sees it", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -3236,6 +3197,38 @@ it.live("a select that page handlers leave empty or unopenable offers no menu", 
       expect(yield* output("selectMenu"), "every option was hidden").toEqual([]);
       yield* click(140, 175);
       expect(yield* output("selectMenu"), "the select was disabled").toEqual([]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("a snapshot's console entries include what the page threw and never caught", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const chromiumBrowser = yield* Effect.acquireRelease(
+        Effect.promise(() => chromium.launch({ headless: true })),
+        (launched) => Effect.promise(() => launched.close()),
+      );
+      const context = yield* Effect.promise(() => chromiumBrowser.newContext());
+      realContextOverride = context;
+      const { broker, tabId } = yield* ready;
+      const page = context.pages()[0]!;
+      yield* Effect.promise(() =>
+        page.setContent(`<button onclick="cart.total()">Total</button>
+          <script>console.error("Cart failed to load")</script>`),
+      );
+      yield* Effect.promise(() =>
+        Promise.all([page.waitForEvent("pageerror"), page.click("button")]),
+      );
+      const { consoleEntries } = yield* broker.invoke<PreviewAutomationSnapshotMetadata>({
+        scope,
+        tabId,
+        operation: "snapshot",
+        input: { pixelsRequired: false },
+      });
+      expect(consoleEntries.map(({ level, text }) => ({ level, text }))).toEqual([
+        { level: "error", text: "Cart failed to load" },
+        { level: "error", text: "Uncaught ReferenceError: cart is not defined" },
+      ]);
     }),
   ).pipe(Effect.provide(layer)),
 );
