@@ -9,7 +9,7 @@ import {
   type SpeechSynthesisWord,
 } from "@t3tools/contracts";
 import type * as Effect from "effect/Effect";
-import type { HttpClient } from "effect/http";
+import { HttpClient } from "effect/http";
 import type { PreparedConnection } from "./connection/model.ts";
 import {
   getSpeechSynthesisModels,
@@ -314,7 +314,12 @@ export function createEnvironmentReadAloud(options: {
         }),
         signal,
       );
+      // Ends a stopped reading at once: tunnels report its closed requests late. Environments
+      // without this answer 404 and end it once its requests close.
+      const cancel = () => void options.run(HttpClient.post(url)).catch(() => {});
+      if (signal.aborted) cancel();
       signal.throwIfAborted();
+      signal.addEventListener("abort", cancel, { once: true });
       // Audio a provider already sped up plays at 1×; later speed changes are relative to it.
       const synthesizedSpeed = speechSpeedAppliedByProvider(catalog, model) ? settings.speed : 1;
       return {

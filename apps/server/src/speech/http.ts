@@ -213,9 +213,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         "startSynthesis",
         Effect.fn("environment.voice.startSynthesis")(function* (args) {
           yield* guard(args.endpoint.identifier);
-          const { sessionId } = yield* EnvironmentAuthenticatedPrincipal;
-          const started = synthesisStreams.start(args.params.provider, args.payload, sessionId);
-          const token = yield* started.pipe(
+          const token = yield* synthesisStreams.start(args.params.provider, args.payload).pipe(
             Effect.catchTags({
               SpeechSynthesisError: (error) =>
                 Effect.fail(
