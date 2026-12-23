@@ -194,6 +194,17 @@ type ProviderReadinessSnapshot = Pick<
   "status" | "installed" | "auth" | "models" | "subProviders" | "modelsRetained"
 >;
 
+/**
+ * Whether this is the placeholder a provider reports until its first check finishes, which also
+ * follows a settings change. It reads as not installed, but nothing is known yet. An ACP Registry
+ * agent that is not prepared reports the same fields for good.
+ */
+export function isProviderCheckPending(
+  snapshot: Pick<ServerProvider, "installed" | "status" | "auth">,
+): boolean {
+  return !snapshot.installed && snapshot.status === "warning" && snapshot.auth.status === "unknown";
+}
+
 /** A warning still offers the models of sub-providers that report no problem of their own. */
 export function isProviderSnapshotHealthy(snapshot: ProviderReadinessSnapshot): boolean {
   if (snapshot.status === "ready") return true;
