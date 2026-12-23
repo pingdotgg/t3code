@@ -112,9 +112,17 @@ function wordIndexAt(words: ReadonlyArray<SpeechSynthesisWord>, seconds: number)
   return found;
 }
 
-/** Spreads the words of `text` over its audio by length, with longer pauses after punctuation. */
-function estimateWordTimings(text: string, durationSeconds: number): SpeechSynthesisWord[] {
-  const matches = [...text.matchAll(/\S+/g)];
+/**
+ * Spreads the words of `text` from offset `from` over its audio by length, with longer pauses
+ * after punctuation.
+ */
+function estimateWordTimings(
+  text: string,
+  durationSeconds: number,
+  from = 0,
+  fromSeconds = 0,
+): SpeechSynthesisWord[] {
+  const matches = [...text.slice(from).matchAll(/\S+/g)];
   const weights = matches.map(
     ([word]) =>
       word.length + 1 + (/[.!?。！？]$/u.test(word) ? 4 : /[,;:，、；：]$/u.test(word) ? 2 : 0),
@@ -122,15 +130,38 @@ function estimateWordTimings(text: string, durationSeconds: number): SpeechSynth
   const total = weights.reduce((sum, weight) => sum + weight, 0);
   let elapsed = 0;
   return matches.map((match, index) => {
-    const startSeconds = (elapsed / total) * durationSeconds;
+    const startSeconds = fromSeconds + (elapsed / total) * durationSeconds;
     elapsed += weights[index] ?? 0;
     return {
-      start: match.index,
-      end: match.index + match[0].length,
+      start: from + match.index,
+      end: from + match.index + match[0].length,
       startSeconds,
-      endSeconds: (elapsed / total) * durationSeconds,
+      endSeconds: fromSeconds + (elapsed / total) * durationSeconds,
     };
   });
+}
+
+// A typical voice at 1×, in Latin letters; a Chinese, Japanese or Korean one takes about three.
+const SPOKEN_LETTERS_PER_SECOND = 16;
+const CJK = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}]/gu;
+const spokenLetters = (text: string) => text.length + 2 * (text.match(CJK)?.length ?? 0);
+
+/** Words after the `timed` ones, at the pace of those once they are long enough to tell. */
+function provisionalWords(
+  text: string,
+  timed: ReadonlyArray<SpeechSynthesisWord>,
+  speed: number,
+): SpeechSynthesisWord[] {
+  const first = timed[0];
+  const last = timed.at(-1);
+  const from = last?.end ?? 0;
+  const seconds = first && last ? last.endSeconds - first.startSeconds : 0;
+  const pace =
+    first && seconds >= 2
+      ? spokenLetters(text.slice(first.start, from)) / seconds
+      : SPOKEN_LETTERS_PER_SECOND * speed;
+  const duration = spokenLetters(text.slice(from)) / pace;
+  return estimateWordTimings(text, duration, from, last?.endSeconds);
 }
 
 export type PlaybackClock = {
@@ -172,10 +203,25 @@ export function createTimedWords(input: {
   ) => Promise<SpeechSynthesisTimings>;
   readonly clock: () => PlaybackClock;
   readonly levels?: boolean;
+  /**
+   * For timings that can trail the audio: until they arrive, words are estimated for a voice at
+   * `speed`. With `fromWord` the audio starts partway, at a word only the environment knows.
+   */
+  readonly provisional?: { readonly speed: number; readonly fromWord: boolean } | undefined;
 }) {
   const loading = new AbortController();
   const listeners = new Set<(word: SpokenWord | null) => void>();
+  // The words with real times, and those followed by provisional ones.
+  let timed: ReadonlyArray<SpeechSynthesisWord> = [];
   let words: ReadonlyArray<SpeechSynthesisWord> = [];
+  const extend = () => {
+    const { provisional } = input;
+    words =
+      provisional && (timed.length || !provisional.fromWord)
+        ? [...timed, ...provisionalWords(input.text, timed, provisional.speed)]
+        : timed;
+  };
+  extend();
   const levels: SpeechSynthesisLevel[] = [];
   let estimated = false;
   let current = -1;
@@ -215,17 +261,22 @@ export function createTimedWords(input: {
       );
       received.push(...timings.words);
       levels.push(...(timings.levels ?? []));
-      words = received;
-      if (timings.done && words.length === 0 && timings.durationSeconds) {
-        words = estimateWordTimings(input.text, timings.durationSeconds);
+      timed = received;
+      if (timings.done && received.length === 0 && timings.durationSeconds) {
+        timed = estimateWordTimings(input.text, timings.durationSeconds);
         estimated = true;
       }
+      if (timings.done) words = timed;
+      else if (timings.words.length) extend();
       refresh();
       if (timings.done) return;
     }
   };
   // Highlighting is best effort; the audio plays on without it.
-  void load().catch(() => {});
+  void load().catch(() => {
+    words = timed;
+    refresh();
+  });
   return {
     subscribe: (listener: (word: SpokenWord | null) => void) => {
       listeners.add(listener);
@@ -258,7 +309,7 @@ export function createTimedWords(input: {
     secondsAt: (at: number) => {
       // An estimate can land words early or late, so seeking to one skips or repeats speech.
       if (estimated) return undefined;
-      const word = words.find((entry) => entry.end > at);
+      const word = timed.find((entry) => entry.end > at);
       // Timings group only at spaces, so one can span sentences that no space separates; its start
       // is an earlier sentence's.
       return word && word.start >= spokenWordAt(input.text, at).start
@@ -352,6 +403,11 @@ export function createEnvironmentReadAloud(options: {
               options.run(getSpeechSynthesisTimings(prepared, token, after, levelsAfter), loading),
             clock,
             levels,
+            // Cloud speech plays as it is made, before its words can be timed from it.
+            provisional:
+              provider === "local" || catalog.wordTimings
+                ? undefined
+                : { speed: synthesizedSpeed, fromWord: from !== undefined },
           }),
       };
     },

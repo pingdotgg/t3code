@@ -245,9 +245,13 @@ it.effect("splits CJK replies into pieces of at most 1,000 characters", () =>
   }),
 );
 
-it.effect("speaks the first sentence of an aligned reply alone, then grows its pieces", () =>
+it.effect("speaks the first sentence of an aligned reply alone only when its voice is fixed", () =>
   Effect.gen(function* () {
-    const upstream = vi.fn<typeof fetch>(async () => new Response(new Uint8Array(2)));
+    const upstream = vi.fn<typeof fetch>(async (input) =>
+      new URL(String(input)).pathname.endsWith("/models")
+        ? Response.json({ data: [{ id: "acme/voiceless", supported_voices: null }] })
+        : new Response(new Uint8Array(2), { headers: { "content-type": "audio/pcm" } }),
+    );
     const service = yield* CloudSpeech.CloudSpeech.pipe(
       Effect.provide(
         CloudSpeech.layer.pipe(
@@ -260,21 +264,37 @@ it.effect("speaks the first sentence of an aligned reply alone, then grows its p
       ),
     );
     yield* service.setKey("xai", Redacted.make("speech-key"));
-    const sentence = "This sentence is exactly fifty characters long ok.";
-    const endless = "word ".repeat(300).trim();
-    const text = `1. ${Array.from({ length: 40 }, () => sentence).join(" ")} ✅\n${endless}`;
-    yield* service
-      .stream("xai", { text, model: "grok-tts", voice: "", speed: 1, language: "en" }, true)
-      .pipe(Stream.runDrain, Effect.provideService(FetchHttpClient.Fetch, upstream));
-    const inputs = upstream.mock.calls.map(
-      ([, init]) => (JSON.parse(String(init?.body)) as { text: string }).text,
-    );
-    expect(inputs.map((input) => input.split(sentence).length - 1)).toEqual([
-      1, 1, 2, 4, 9, 18, 5, 0, 0,
-    ]);
-    expect(inputs[0]).toBe(`1. ${sentence}`);
-    expect(inputs.every((input) => input.length <= 1000)).toBe(true);
-    expect(inputs.join(" ")).toBe(text.replace("\n", " "));
+    yield* service.setKey("openrouter", Redacted.make("speech-key"));
+    const rest = Array.from({ length: 10 }, () => "Then it says more.").join(" ");
+    const text = `1. It starts here. ✅ ${rest}`;
+    const spoken = Effect.fnUntraced(function* (
+      provider: "xai" | "openrouter",
+      voice: string,
+      aligns: boolean,
+    ) {
+      upstream.mockClear();
+      yield* service
+        .stream(
+          provider,
+          { text, model: "acme/voiceless", voice, speed: 1, language: "en" },
+          Effect.succeed(aligns),
+        )
+        .pipe(Stream.runDrain, Effect.provideService(FetchHttpClient.Fetch, upstream));
+      return upstream.mock.calls.flatMap(([, init]) => {
+        if (!init?.body) return [];
+        const body = JSON.parse(String(init.body)) as {
+          text?: string;
+          input?: string;
+        };
+        return [body.text ?? body.input];
+      });
+    });
+    const split = ["1. It starts here.", `✅ ${rest}`];
+    expect(yield* spoken("xai", "", true)).toEqual(split);
+    expect(yield* spoken("openrouter", "reader", true)).toEqual(split);
+    // Without a voice to name, a second request could come back in another speaker's.
+    expect(yield* spoken("openrouter", "", true)).toEqual([text]);
+    expect(yield* spoken("xai", "", false)).toEqual([text]);
   }),
 );
 

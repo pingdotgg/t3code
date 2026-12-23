@@ -190,6 +190,8 @@ type SynthesisBackend = {
     HttpClientRequest.HttpClientRequest,
     SpeechSynthesisError | ServerSettingsError
   >;
+  /** Whether requests for PCM name a voice; without one, each may pick a different speaker. */
+  fixedVoice?: (input: SpeechSynthesisRequest) => boolean;
   /** Raw PCM responses are encoded to MP3 here; MP3 responses stream through unchanged. */
   pcmFormat?: (
     response: HttpClientResponse.HttpClientResponse,
@@ -225,37 +227,24 @@ export type SpeechSynthesisPart =
 // gpt-4o-mini-tts accepts 2,000 tokens, which Chinese or Japanese reaches near 2,000 characters,
 // and OpenRouter's Seed Audio accepts 3,000 characters. Pieces stream back to back, so small is cheap.
 const CLOUD_SYNTHESIS_TEXT_LIMIT = 1000;
-const ALIGNED_SECOND_PIECE_LIMIT = 60;
 const XAI_SPEECH_RATE = 24_000;
 const SYNTHESIS_STALL_TIMEOUT = "30 seconds";
 
 /**
  * Pieces for audio whose words are timed from it, which takes a whole piece: the first sentence
- * alone, so its words are timed as it starts to play, then growing, so timing stays ahead of
- * playback without a request for every sentence. A sentence without letters, such as "1." or an
- * emoji, joins its neighbor, since a voice may refuse it alone.
+ * alone, so its words are timed early, then the rest. Sentences without letters, such as "1." or
+ * an emoji, stay with a neighbor, since a voice may refuse them alone.
  */
 function alignedPieces(text: string) {
-  const pieces: Array<{ start: number; end: number; speaks: boolean }> = [];
-  let limit = 0;
-  for (const sentence of speechSentenceSpans(text)) {
-    const { start, end } = sentence;
-    const speaks = /\p{L}/u.test(sentence.text);
-    const piece = pieces.at(-1);
-    if (piece && (!piece.speaks || !speaks || end - piece.start <= limit)) {
-      piece.end = end;
-      piece.speaks ||= speaks;
-      continue;
-    }
-    if (piece)
-      limit = Math.min(limit * 2 || ALIGNED_SECOND_PIECE_LIMIT, CLOUD_SYNTHESIS_TEXT_LIMIT);
-    pieces.push({ start, end, speaks });
-  }
-  return pieces.flatMap((piece) =>
-    splitReadAloudSpans(text.slice(piece.start, piece.end), CLOUD_SYNTHESIS_TEXT_LIMIT).map(
-      (span) => ({ ...span, start: piece.start + span.start }),
-    ),
-  );
+  const spoken = speechSentenceSpans(text).filter((sentence) => /\p{L}/u.test(sentence.text));
+  const rest = spoken[1]?.start ?? text.length;
+  return [
+    ...splitReadAloudSpans(text.slice(0, rest), CLOUD_SYNTHESIS_TEXT_LIMIT),
+    ...splitReadAloudSpans(text.slice(rest), CLOUD_SYNTHESIS_TEXT_LIMIT).map((span) => ({
+      ...span,
+      start: rest + span.start,
+    })),
+  ];
 }
 
 function elevenLabsAudioBody(audio: File, language: string, options: SpeechTranscriptionOptions) {
@@ -324,12 +313,12 @@ export class CloudSpeech extends Context.Service<
     ) => Effect.Effect<SpeechSynthesisCatalog, SpeechSynthesisError | ServerSettingsError>;
     /**
      * MP3 that streams through as the provider produces it, with word timings where it has them.
-     * `alignsWords` when the caller times the words of PCM parts.
+     * `alignsWords` is whether the caller times the words of PCM parts, asked only if it matters.
      */
     readonly stream: (
       provider: CloudSpeechSynthesisProvider,
       request: SpeechSynthesisRequest,
-      alignsWords?: boolean,
+      alignsWords?: Effect.Effect<boolean>,
     ) => Stream.Stream<SpeechSynthesisPart, SpeechSynthesisError | ServerSettingsError>;
     readonly configured: (
       warm?: CloudSpeechProvider,
@@ -547,6 +536,7 @@ export const layer = Layer.effect(
               }),
             ),
           ),
+        fixedVoice: () => true,
         pcmFormat: () => ({ rate: XAI_SPEECH_RATE, channels: 1 }),
         errorReason: synthesisErrorReason,
       },
@@ -582,6 +572,7 @@ export const layer = Layer.effect(
             }),
           );
         }),
+        fixedVoice: (input) => input.voice !== "",
         pcmFormat: (response) => {
           const contentType = response.headers["content-type"] ?? "";
           // A model that answers with encoded audio anyway plays as it is, without word timings.
@@ -787,16 +778,19 @@ export const layer = Layer.effect(
     const stream = (
       provider: CloudSpeechSynthesisProvider,
       request: SpeechSynthesisRequest,
-      alignsWords = false,
+      alignsWords: Effect.Effect<boolean> = Effect.succeed(false),
     ) =>
       Stream.suspend(() => {
         let elapsed = 0;
         const backend: SynthesisBackend = synthesisBackends[provider];
-        return Stream.fromIterable(
-          alignsWords && backend.pcmFormat
-            ? alignedPieces(request.text)
-            : splitReadAloudSpans(request.text, CLOUD_SYNTHESIS_TEXT_LIMIT),
-        ).pipe(
+        const pieces = (backend.fixedVoice?.(request) ? alignsWords : Effect.succeed(false)).pipe(
+          Effect.map((aligned) =>
+            aligned
+              ? alignedPieces(request.text)
+              : splitReadAloudSpans(request.text, CLOUD_SYNTHESIS_TEXT_LIMIT),
+          ),
+        );
+        return Stream.fromIterableEffect(pieces).pipe(
           // Some providers return audio only once a whole piece is spoken, so the next piece is
           // requested while this one plays.
           Stream.mapEffect(

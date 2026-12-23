@@ -1,6 +1,9 @@
 import { expect, it, vi } from "vite-plus/test";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { DEFAULT_READ_ALOUD_SETTINGS } from "@t3tools/contracts/readAloud";
+import {
+  DEFAULT_READ_ALOUD_SETTINGS,
+  type SpeechSynthesisTimings,
+} from "@t3tools/contracts/readAloud";
 import { readAloudTapAtShown } from "@t3tools/shared/read-aloud";
 import {
   appleSystemSpeechRate,
@@ -641,6 +644,76 @@ it("follows the environment's word timings on the audio clock and estimates them
     // Estimated times only highlight; a seek reads again from the word instead of guessing.
     expect(estimated.secondsAt(4)).toBeUndefined();
     estimated.stop();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("highlights from the first sound on estimated times until the environment's arrive", async () => {
+  vi.useFakeTimers();
+  try {
+    const text = "The first sentence ends here. More comes later. Then we finish.";
+    let seconds = 0;
+    const clock = () => ({ seconds, rate: 1, playing: true });
+    const aligned = [...text.slice(0, 29).matchAll(/\S+/g)].map((match, index) => ({
+      start: match.index,
+      end: match.index + match[0].length,
+      startSeconds: 0.024 + index * 0.5,
+      endSeconds: 0.024 + (index + 1) * 0.5,
+    }));
+    const follow = (provisional: { speed: number; fromWord: boolean }) => {
+      const answers = [
+        deferred<SpeechSynthesisTimings>(),
+        deferred<SpeechSynthesisTimings>(),
+      ] as const;
+      let asked = 0;
+      const timed = createTimedWords({
+        text,
+        load: () => answers[asked++]!.promise,
+        clock,
+        provisional,
+      });
+      const heard: Array<string | null> = [];
+      timed.subscribe((word) => heard.push(word && text.slice(word.start, word.end)));
+      return { answers, timed, heard };
+    };
+
+    // The response is still open, so the environment has timed nothing when playback starts.
+    const { answers, timed, heard } = follow({ speed: 1, fromWord: false });
+    timed.refresh();
+    expect(heard).toEqual(["The"]);
+    seconds = 0.9;
+    timed.refresh();
+    expect(heard).toEqual(["The", "sentence"]);
+    // A guess is no place to seek to.
+    expect(timed.secondsAt(5)).toBeUndefined();
+
+    seconds = 1.6;
+    answers[0].resolve({ words: aligned, done: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(heard.at(-1)).toBe("ends");
+    expect(timed.secondsAt(5)).toBeCloseTo(0.524);
+    // The words after the timed ones go on at their pace until they are timed too.
+    seconds = 2.6;
+    timed.refresh();
+    expect(heard.at(-1)).toBe("More");
+    expect(timed.secondsAt(text.indexOf("More"))).toBeUndefined();
+    answers[1].resolve({ words: [], done: true, durationSeconds: 5 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(heard.at(-1)).toBe("here.");
+    timed.stop();
+
+    // Speech the provider sped up gets through its words sooner.
+    seconds = 0.9;
+    const fast = follow({ speed: 1.5, fromWord: false });
+    fast.timed.refresh();
+    expect(fast.heard).toEqual(["here."]);
+    fast.timed.stop();
+    // Audio picked up partway starts at a word only the environment knows.
+    const picked = follow({ speed: 1, fromWord: true });
+    picked.timed.refresh();
+    expect(picked.heard).toEqual([]);
+    picked.timed.stop();
   } finally {
     vi.useRealTimers();
   }

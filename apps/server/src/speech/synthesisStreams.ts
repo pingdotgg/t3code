@@ -134,7 +134,11 @@ const make = Effect.gen(function* () {
     > =
       provider === "local"
         ? local.stream(request)
-        : cloud.stream(provider, request, (yield* local.wordTiming)?.state === "installed");
+        : cloud.stream(
+            provider,
+            request,
+            local.wordTiming.pipe(Effect.map((install) => install?.state === "installed")),
+          );
     const first = yield* Deferred.make<void, SpeechSynthesisError | ServerSettingsError>();
     const job: Job = {
       chunks: [],

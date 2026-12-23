@@ -119,7 +119,8 @@ you scroll away. ElevenLabs reports when each word is spoken. For Grok TTS, Open
 models, the highlighted word is an estimate unless you download **Word timing** (about 200 MB) in
 **Settings → Voice → Read aloud**. With it, your environment lines the reply's words up with the
 audio, and reading picked up at a word starts right on it rather than at its sentence. Words not
-written in the Latin alphabet are still estimated.
+written in the Latin alphabet are still estimated, as are words Grok TTS or OpenRouter speaks
+before your environment has timed them.
 
 While a reply is read, a small player above the composer pauses, stops, and changes the speed,
 and brings you back to the word being read after you scroll away. Click or tap any word in the
