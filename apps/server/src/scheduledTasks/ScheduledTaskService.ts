@@ -1150,10 +1150,11 @@ export const layer = Layer.effect(
                     .pipe(Effect.map(({ runs }) => runs)),
             ),
           );
-      const isUnsentCancelledUsageLimitRetry = (candidate: OrchestrationV2Run) =>
+      const isUnsentCancelledRetry = (candidate: OrchestrationV2Run) =>
         candidate.status === "cancelled" &&
         candidate.startedAt === null &&
-        candidate.usageLimitContinuationOfRunId !== undefined;
+        (candidate.usageLimitContinuationOfRunId !== undefined ||
+          candidate.manualContinuationOfRunId !== undefined);
       const followContinuation = (
         start: OrchestrationV2Run,
         runs: ReadonlyArray<OrchestrationV2Run>,
@@ -1164,7 +1165,7 @@ export const layer = Layer.effect(
           const next = ordered.find(
             (candidate) =>
               !seen.has(candidate.id) &&
-              !isUnsentCancelledUsageLimitRetry(candidate) &&
+              !isUnsentCancelledRetry(candidate) &&
               (candidate.restartContinuationOfRunId === active.id ||
                 candidate.usageLimitContinuationOfRunId === active.id ||
                 (active.status === "failed" && candidate.manualContinuationOfRunId === active.id)),
@@ -1250,7 +1251,7 @@ export const layer = Layer.effect(
           continue;
         }
         if ((yield* readMessageRunId) !== messageRunId) continue;
-        if (run.id !== messageRunId && isUnsentCancelledUsageLimitRetry(run)) continue;
+        if (run.id !== messageRunId && isUnsentCancelledRetry(run)) continue;
         // A message steered into another run's turn is settled only once its delivery is. A
         // late fallback moves it to its own run, which this watch then follows.
         let undelivered = false;
