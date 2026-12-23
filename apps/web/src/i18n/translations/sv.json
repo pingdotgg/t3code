@@ -12125,7 +12125,7 @@
   "7a3993309ef1ada6": "Anslut alla",
   "3def0d73d1916f2b": "Läser ditt år…",
   "7a4e5e17bc86fd03": "Starta",
-  "482164fb84e686ef": "Inga prompter än.",
+  "5e977b85d08e5a17": "Inte tillräckligt många prompter än.",
   "aed763efb0a6d555": "Ny tråd",
   "e05cc9a80f484300": "Min huvudmodell",
   "4f6fc5a5be3a4bef": ["i ", ["count", "plural", { "one": [["formatted"], " dag"], "other": [["formatted"], " dagar"] }]],

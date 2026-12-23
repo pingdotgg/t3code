@@ -38,6 +38,9 @@ export function wrappedFamilyOf(driver: string | null, model: string): WrappedFa
 export const wrappedModelName = (name: string) =>
   name.replace(/^Claude /u, "").replace(/ \((?:Minimal|Low|Medium|High|Max)\)$/u, "");
 
+/** With fewer prompts than this, a year has nothing to tell. */
+export const WRAPPED_MIN_PROMPTS = 20;
+
 /** How much time one bar covers. Most people are new, so short histories use weeks or days. */
 export type WrappedUnit = "month" | "week" | "day";
 
@@ -518,7 +521,7 @@ export function buildWrappedReport(
     peakAgents,
     rankings: [],
   };
-  if (!first || prompts.length < 20) return base;
+  if (!first || prompts.length < WRAPPED_MIN_PROMPTS) return base;
 
   const periods = splitPeriods(prompts, unit);
   const comparedFrom = Date.parse(COMPARED_FROM);

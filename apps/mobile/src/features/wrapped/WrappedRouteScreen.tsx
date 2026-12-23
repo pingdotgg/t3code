@@ -10,7 +10,7 @@ import {
 } from "@t3tools/client-runtime/state/wrapped";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
-import type { WrappedReport } from "@t3tools/shared/wrappedReport";
+import { WRAPPED_MIN_PROMPTS, type WrappedReport } from "@t3tools/shared/wrappedReport";
 import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
 import { T, useGT, useLocale } from "gt-react-native";
@@ -244,7 +244,7 @@ export function WrappedRouteScreen() {
   }, [navigation, playing, statusBarDark]);
 
   const isBusy = live.isPending || connectable.connectingIds.size > 0;
-  const isEmpty = playing?.prompts === 0;
+  const isEmpty = playing !== null && playing.prompts < WRAPPED_MIN_PROMPTS;
   const unread = live.environments.filter(
     ({ status }) => status === "offline" || status === "failed",
   );
@@ -309,7 +309,7 @@ export function WrappedRouteScreen() {
           paddingHorizontal: 24,
         }}
       >
-        {isEmpty ? <T>No prompts yet.</T> : <T>Your year in T3 Code.</T>}
+        {isEmpty ? <T>Not enough prompts yet.</T> : <T>Your year in T3 Code.</T>}
       </Text>
 
       <Animated.View entering={FadeIn.duration(650).easing(EASE)}>

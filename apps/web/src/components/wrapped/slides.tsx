@@ -408,15 +408,31 @@ function Named({
   family,
   dark = false,
   color = familyColor(family, dark),
+  long = false,
   children,
 }: {
   readonly family: WrappedFamily;
   readonly dark?: boolean;
   readonly color?: string;
+  /** A name that can be wider than a phone. It breaks only when it has no line it fits on. */
+  readonly long?: boolean;
   readonly children: ReactNode;
 }) {
   return (
-    <span style={{ color, whiteSpace: "nowrap" }}>
+    <span
+      style={{
+        color,
+        ...(long
+          ? {
+              display: "inline-block",
+              maxWidth: "100%",
+              overflowWrap: "break-word",
+              // Balanced lines would split "GPT-5.3" at its hyphen.
+              textWrap: "wrap",
+            }
+          : { whiteSpace: "nowrap" }),
+      }}
+    >
       <Logo
         family={family}
         style={{
@@ -475,15 +491,17 @@ const DAY_MS = 86_400_000;
 function FirstPromptsSlide({ report, vp }: SlideProps) {
   const locale = useLocale();
   const since = report.since!;
-  const first = Date.parse(since);
   const last = Date.parse(report.daily.at(-1)!.day);
-  const days = Math.max(1, Math.round((last - first) / DAY_MS) + 1);
+  // A line for each day of a week at least, so one or two days are not giant blocks.
+  const from = Math.min(Date.parse(since), last - 6 * DAY_MS);
+  const days = Math.round((last - from) / DAY_MS) + 1;
   // One line per day gets thinner than a pixel on a phone, so days share a line there.
   const lines = Math.min(days, Math.floor(vp.w / (vp.portrait ? 4 : 5)));
   const heights = Array.from({ length: lines }, () => 0);
+  const lineOf = (day: string) =>
+    Math.floor((Math.round((Date.parse(day) - from) / DAY_MS) / days) * lines);
   for (const { day, prompts } of report.daily) {
-    const at = Math.floor((Math.round((Date.parse(day) - first) / DAY_MS) / days) * lines);
-    heights[at] = Math.max(heights[at]!, prompts);
+    heights[lineOf(day)] = Math.max(heights[lineOf(day)]!, prompts);
   }
   const most = Math.max(...heights);
   return (
@@ -522,7 +540,7 @@ function FirstPromptsSlide({ report, vp }: SlideProps) {
             style={{
               flex: 1,
               height: value === 0 ? 0 : `${Math.max(1.5, (value / most) ** 0.75 * 100)}%`,
-              background: index === 0 ? "var(--hg-accent)" : "var(--hg-ink)",
+              background: index === lineOf(since) ? "var(--hg-accent)" : "var(--hg-ink)",
               ...d(200 + Math.round((index / lines) * 420)),
             }}
           />
@@ -537,10 +555,14 @@ function FirstPromptsSlide({ report, vp }: SlideProps) {
           ...d(700),
         }}
       >
-        <Label vp={vp} strong style={{ color: "var(--hg-accent)" }}>
-          {format.shortDay(since, locale)}
-        </Label>
-        <Label vp={vp}>{format.shortDay(report.daily.at(-1)!.day, locale)}</Label>
+        {from === Date.parse(since) ? (
+          <Label vp={vp} strong style={{ color: "var(--hg-accent)" }}>
+            {format.shortDay(since, locale)}
+          </Label>
+        ) : (
+          <Label vp={vp}>{format.shortDay(from, locale)}</Label>
+        )}
+        <Label vp={vp}>{format.shortDay(last, locale)}</Label>
       </div>
     </Slide>
   );
@@ -894,7 +916,9 @@ export function MainModelSlide({ report, vp }: SlideProps) {
       title={
         <T>
           <Var>
-            <Named family={top!.model.family}>{top!.model.name}</Named>
+            <Named family={top!.model.family} long>
+              {top!.model.name}
+            </Named>
           </Var>{" "}
           was your main model for{" "}
           <Plural

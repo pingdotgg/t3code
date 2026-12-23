@@ -11,12 +11,14 @@ export const topPercent = (value: number, locale: string) =>
     minimumFractionDigits: 0,
   });
 
-const date = (day: string, locale: string, options: Intl.DateTimeFormatOptions) =>
-  new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" }).format(Date.parse(day));
+const date = (day: string | number, locale: string, options: Intl.DateTimeFormatOptions) =>
+  new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" }).format(
+    typeof day === "string" ? Date.parse(day) : day,
+  );
 
 export const longDay = (day: string, locale: string) =>
   date(day, locale, { month: "long", day: "numeric" });
-export const shortDay = (day: string, locale: string) =>
+export const shortDay = (day: string | number, locale: string) =>
   date(day, locale, { month: "short", day: "numeric" });
 export const shortMonth = (day: string, locale: string) => date(day, locale, { month: "short" });
 export const longMonth = (day: string, locale: string) => date(day, locale, { month: "long" });

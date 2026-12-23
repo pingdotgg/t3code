@@ -260,17 +260,26 @@ export function buildShareCard(
   );
 
   const settled = report.settledThreads > 0;
-  stat(
-    { x: right.x, y: row(1), w: settled ? half : right.w, h: rowH },
-    "#B81D0C",
-    format.count(report.prompts, copy.locale),
-    copy.prompts,
-    "#FFF6EC",
-    "rgba(255,246,236,.88)",
-  );
+  // Without a main model the large tile already counts the prompts.
+  const counted = !top && settled;
+  if (!counted) {
+    stat(
+      { x: right.x, y: row(1), w: settled ? half : right.w, h: rowH },
+      "#B81D0C",
+      format.count(report.prompts, copy.locale),
+      copy.prompts,
+      "#FFF6EC",
+      "rgba(255,246,236,.88)",
+    );
+  }
   if (settled) {
     stat(
-      { x: right.x + half + gap, y: row(1), w: half, h: rowH },
+      {
+        x: counted ? right.x : right.x + half + gap,
+        y: row(1),
+        w: counted ? right.w : half,
+        h: rowH,
+      },
       "#CFF3E1",
       format.count(report.settledThreads, copy.locale),
       copy.threads,

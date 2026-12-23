@@ -11,7 +11,7 @@ import {
   deduplicateWrappedEnvironments,
   type EnvironmentWrappedStatus,
 } from "@t3tools/client-runtime/state/wrapped";
-import type { WrappedReport } from "@t3tools/shared/wrappedReport";
+import { WRAPPED_MIN_PROMPTS, type WrappedReport } from "@t3tools/shared/wrappedReport";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
@@ -250,9 +250,9 @@ export function WrappedPage() {
             </div>
           }
         />
-      ) : playing.prompts === 0 ? (
+      ) : playing.prompts < WRAPPED_MIN_PROMPTS ? (
         <StartSlide
-          title={<T>No prompts yet.</T>}
+          title={<T>Not enough prompts yet.</T>}
           actions={
             <div className="flex sm:justify-end">
               <Button size="lg" onClick={() => void navigate({ to: "/" })}>

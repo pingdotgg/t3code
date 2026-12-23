@@ -9,7 +9,7 @@ import {
 } from "@t3tools/client-runtime/state/wrapped";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
-import type { WrappedReport } from "@t3tools/shared/wrappedReport";
+import { WRAPPED_MIN_PROMPTS, type WrappedReport } from "@t3tools/shared/wrappedReport";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 import { useEffect, useState } from "react";
@@ -145,7 +145,7 @@ export function WrappedScreen() {
   const [playing, setPlaying] = useState<WrappedReport | null>(null);
 
   const isBusy = live.isPending || connectable.connectingIds.size > 0;
-  const isEmpty = playing?.prompts === 0;
+  const isEmpty = playing !== null && playing.prompts < WRAPPED_MIN_PROMPTS;
   const unread = live.environments.filter(
     ({ status }) => status === "offline" || status === "failed",
   );
@@ -198,7 +198,7 @@ export function WrappedScreen() {
               }}
             >
               <Text fontSize={46} fontWeight="bold" color={START.ink} layout={{ maxWidth: 300 }}>
-                {isEmpty ? m(msg("No prompts yet.")) : m(msg("Your year in T3 Code."))}
+                {isEmpty ? m(msg("Not enough prompts yet.")) : m(msg("Your year in T3 Code."))}
               </Text>
               <View layout={{ height: 18 }} />
               <T3Reflection />

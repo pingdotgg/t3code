@@ -101,18 +101,19 @@ export function finaleLayout(v: Vp) {
 }
 
 export function smoothPath(pts: readonly (readonly [number, number])[]): string {
+  // Between a steep fall and a flat stretch the curve would swing below its lowest point.
+  const lowest = Math.max(...pts.map(([, y]) => y));
+  const y = (value: number) => Math.min(value, lowest).toFixed(1);
   let out = `M${pts[0]![0]},${pts[0]![1]}`;
   for (let i = 0; i < pts.length - 1; i++) {
     const p0 = pts[Math.max(0, i - 1)]!;
     const p1 = pts[i]!;
     const p2 = pts[i + 1]!;
     const p3 = pts[Math.min(pts.length - 1, i + 2)]!;
-    out += ` C${(p1[0] + (p2[0] - p0[0]) / 6).toFixed(1)},${(p1[1] + (p2[1] - p0[1]) / 6).toFixed(1)} ${(
+    out += ` C${(p1[0] + (p2[0] - p0[0]) / 6).toFixed(1)},${y(p1[1] + (p2[1] - p0[1]) / 6)} ${(
       p2[0] -
       (p3[0] - p1[0]) / 6
-    ).toFixed(
-      1,
-    )},${(p2[1] - (p3[1] - p1[1]) / 6).toFixed(1)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}`;
+    ).toFixed(1)},${y(p2[1] - (p3[1] - p1[1]) / 6)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}`;
   }
   return out;
 }
