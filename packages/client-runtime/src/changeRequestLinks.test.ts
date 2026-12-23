@@ -12,7 +12,53 @@ import {
   pullRequestReferenceHostTarget,
   resolveChangeRequestLinkTarget,
   resolvePullRequestPreviewTarget,
+  selectProjectForChangeRequest,
 } from "./changeRequestLinks.ts";
+
+describe("selectProjectForChangeRequest", () => {
+  const project = (id: string, repository: string, environmentId = "local") =>
+    ({
+      id,
+      environmentId,
+      repositoryIdentity: {
+        canonicalKey: `github.com/acme/${repository}`,
+        provider: "github",
+        owner: "acme",
+        name: repository,
+      },
+    }) as never as { readonly id: ProjectId; readonly environmentId: EnvironmentId };
+  const frontend = project("frontend", "frontend");
+  const backend = project("backend", "backend");
+  const backendClone = project("backend-clone", "backend");
+  const remote = project("remote", "backend", "remote");
+  const link = { host: "github.com", repository: "acme/backend", number: 7 };
+  const select = (
+    projects: ReadonlyArray<typeof frontend>,
+    ownProjectId: string | null,
+    lendHostProject = true,
+  ) =>
+    selectProjectForChangeRequest(projects, link, {
+      ownProjectId: ownProjectId as ProjectId | null,
+      environmentId: EnvironmentId.make("local"),
+      lendHostProject,
+    });
+
+  it("takes the own project among several checkouts of the repository", () => {
+    expect(select([frontend, backend, backendClone], "backend-clone")).toBe(backendClone);
+    expect(select([frontend, backend, backendClone], "frontend")).toBe(backend);
+  });
+
+  it("lends a project on the host, the own one first, only when asked", () => {
+    const sibling = project("sibling", "sibling");
+    expect(select([sibling, frontend], "frontend")).toBe(frontend);
+    expect(select([sibling, frontend], null)).toBe(sibling);
+    expect(select([sibling, frontend], "frontend", false)).toBeUndefined();
+  });
+
+  it("stays inside the given environment", () => {
+    expect(select([remote, frontend], "remote")).toBe(frontend);
+  });
+});
 
 describe("findProjectOnChangeRequestHost", () => {
   const project = (id: string, identity: Record<string, unknown>) =>

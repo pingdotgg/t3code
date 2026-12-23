@@ -32,6 +32,7 @@ const state = vi.hoisted(() => ({
   pullRequests: [] as unknown[],
   projectMergeMethods: {} as Record<string, "merge" | "squash" | "rebase">,
   hostReads: 0,
+  onceReads: 0,
 }));
 
 vi.mock(import("~/state/use-atom-command"), () => ({
@@ -91,6 +92,9 @@ vi.mock(import("~/state/query"), async (importOriginal) => ({
     state.hostReads += 1;
     return select(AsyncResult.success(queryData()));
   }) as never,
+  useEnvironmentQueryOnce: (atom: unknown) => {
+    if (atom !== null) state.onceReads += 1;
+  },
   useEnvironmentQueryIsNewer: () => true,
   useEnvironmentQueryRefresh: () => ({ refresh: vi.fn(), isPending: () => false }),
   useEnvironmentQuery: (() => ({
@@ -248,6 +252,7 @@ async function setup() {
   state.pullRequests = [];
   state.projectMergeMethods = {};
   state.hostReads = 0;
+  state.onceReads = 0;
   useComposerDraftStore.getState().clearComposerContent(threadRef);
   removeThreadDetailsExpanded(threadRef);
   useUiStateStore.getState().setPullRequestMergeMethod("merge");
@@ -309,6 +314,8 @@ it.each(["merged", "closed"] as const)(
       await screen.rerender(row(ended));
     });
     expect(state.hostReads).toBe(0);
+    // Merged is final. A closed pull request can be reopened, so its row asks the host once.
+    expect(state.onceReads > 0).toBe(ended === "closed");
     expect(screen.container.textContent).toContain("Stored title");
     const checks = () => screen.container.querySelector('[aria-label^="Open checks"]');
     expect(checks()).not.toBeNull();

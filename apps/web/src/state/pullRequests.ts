@@ -1,7 +1,4 @@
-import {
-  findProjectForChangeRequest,
-  findProjectOnChangeRequestHost,
-} from "@t3tools/client-runtime/change-request-links";
+import { selectProjectForChangeRequest } from "@t3tools/client-runtime/change-request-links";
 import {
   mergePullRequestLists,
   type MergedPullRequestList,
@@ -855,24 +852,6 @@ export function useSharedPullRequestSummary(
 }
 type LinkedPullRequestIdentity = Pick<ThreadPullRequestLink, "host" | "repository" | "number">;
 
-/** The project a thread reads a linked pull request through: its own when that reaches the host. */
-export function linkedThreadPullRequestProject(
-  projects: ReadonlyArray<EnvironmentProject>,
-  environmentId: EnvironmentId,
-  threadProjectId: ProjectId | null,
-  { host, repository, number }: LinkedPullRequestIdentity,
-): EnvironmentProject | undefined {
-  const link = { host, repository, number };
-  const candidates = projects.filter((project) => project.environmentId === environmentId);
-  const own = candidates.filter((candidate) => candidate.id === threadProjectId);
-  return (
-    findProjectForChangeRequest(own, link) ??
-    findProjectForChangeRequest(candidates, link) ??
-    findProjectOnChangeRequestHost(own, link) ??
-    findProjectOnChangeRequestHost(candidates, link)
-  );
-}
-
 export function linkedThreadPullRequestReference(
   projects: ReadonlyArray<EnvironmentProject>,
   environmentId: EnvironmentId,
@@ -881,8 +860,11 @@ export function linkedThreadPullRequestReference(
 ): PullRequestRef | null {
   const link = { host, repository, number };
   const projectId =
-    linkedThreadPullRequestProject(projects, environmentId, threadProjectId, link)?.id ??
-    threadProjectId;
+    selectProjectForChangeRequest(projects, link, {
+      ownProjectId: threadProjectId,
+      environmentId,
+      lendHostProject: true,
+    })?.id ?? threadProjectId;
   return projectId === null ? null : { projectId, ...link };
 }
 

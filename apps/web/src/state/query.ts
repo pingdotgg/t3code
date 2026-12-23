@@ -1,11 +1,12 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useMessages, msg } from "gt-react";
-import { useContext } from "react";
+import { useContext, useEffect } from "react";
 
 import type { MessageResolver } from "../i18n/messages";
 
@@ -115,6 +116,27 @@ function queryIsNewerAtom(query: QueryResultAtom, than: QueryResultAtom): Atom.A
     byThan.set(than, atom);
   }
   return atom;
+}
+
+/**
+ * Reads a query once when it is first shown, without keeping it mounted, so a query that
+ * refreshes on an interval while mounted is not re-read.
+ */
+export function useEnvironmentQueryOnce<A, E>(
+  atom: Atom.Atom<AsyncResult.AsyncResult<A, E>> | null,
+): void {
+  const registry = useContext(RegistryContext);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the server once per shown query; the answer reaches readers through the query's own cache
+  useEffect(() => {
+    if (atom === null) return;
+    const controller = new AbortController();
+    void executeAtomQuery(registry, atom, {
+      reportFailure: false,
+      reportDefect: false,
+      signal: controller.signal,
+    });
+    return () => controller.abort();
+  }, [registry, atom]);
 }
 
 export function useEnvironmentQueryIsNewer(

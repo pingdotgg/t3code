@@ -35,6 +35,7 @@ import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useUiStateStore } from "~/uiStateStore";
 import {
   useEnvironmentQueryIsNewer,
+  useEnvironmentQueryOnce,
   useEnvironmentQueryRefresh,
   useEnvironmentQuerySelector,
 } from "~/state/query";
@@ -212,6 +213,13 @@ export function ThreadDetailsPrRow({
     detailInput === null || ended !== null
       ? null
       : pullRequestEnvironment.detail({ environmentId, input: detailInput });
+  // The server stops re-reading a link a day after it closed, so a closed row asks once whether
+  // the pull request was reopened; the answer reaches the stored state this row renders from.
+  useEnvironmentQueryOnce(
+    ended?.state === "closed" && detailInput !== null
+      ? pullRequestEnvironment.detail({ environmentId, input: detailInput })
+      : null,
+  );
   // Select query parts because polling rebuilds unchanged results.
   const detailData = useEnvironmentQuerySelector(detailAtom, selectEnvironmentQueryData);
   const detailQuery = useEnvironmentQueryRefresh(detailAtom);

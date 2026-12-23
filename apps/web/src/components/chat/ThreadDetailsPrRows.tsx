@@ -16,10 +16,12 @@ import { useMessages } from "gt-react";
 import type { ComponentProps, MouseEvent as ReactMouseEvent } from "react";
 
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { findProjectForChangeRequest } from "@t3tools/client-runtime/change-request-links";
+import {
+  findProjectForChangeRequest,
+  selectProjectForChangeRequest,
+} from "@t3tools/client-runtime/change-request-links";
 import type { ComposerThreadTarget } from "~/composerDraftStore";
 import { useProjects, useQuietThreadShell } from "~/state/entities";
-import { linkedThreadPullRequestProject } from "~/state/pullRequests";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { setThreadDetailsExpanded, useThreadDetailsExpanded } from "~/threadDetailsExpandedStore";
@@ -43,7 +45,13 @@ function linkedRowProject(
   link: ThreadPullRequestLink,
 ): EnvironmentProject | null {
   if (ownProject !== null && findProjectForChangeRequest([ownProject], link)) return ownProject;
-  return linkedThreadPullRequestProject(projects, environmentId, projectId, link) ?? null;
+  return (
+    selectProjectForChangeRequest(projects, link, {
+      ownProjectId: projectId,
+      environmentId,
+      lendHostProject: true,
+    }) ?? null
+  );
 }
 
 function ThreadDetailsPrLinkRow({

@@ -48,6 +48,47 @@ export function findProjectOnChangeRequestHost<Project extends ChangeRequestProj
 }
 
 /**
+ * The project a change request is read through: one checked out from its repository, else,
+ * when `lendHostProject`, one on its host. `ownProjectId`'s project wins either kind.
+ */
+export function selectProjectForChangeRequest<Project extends ChangeRequestProject>(
+  projects: ReadonlyArray<Project>,
+  link: ChangeRequestLink,
+  options: {
+    readonly ownProjectId?: ProjectId | null | undefined;
+    /** Only projects of this environment; without one, every project given. */
+    readonly environmentId?: EnvironmentId | undefined;
+    readonly lendHostProject: boolean;
+  },
+): Project | undefined {
+  let holder: Project | undefined;
+  let ownOnHost: Project | undefined;
+  let onHost: Project | undefined;
+  for (const project of projects) {
+    if (options.environmentId !== undefined && project.environmentId !== options.environmentId) {
+      continue;
+    }
+    const identity = project.repositoryIdentity;
+    if (identity?.provider === undefined) continue;
+    const client = sourceControlClients.get(identity.provider);
+    const own = project.id === options.ownProjectId;
+    if (client.isChangeRequestInRepository(identity, link)) {
+      if (own) return project;
+      holder ??= project;
+    } else if (
+      options.lendHostProject &&
+      holder === undefined &&
+      (own ? ownOnHost === undefined : onHost === undefined) &&
+      client.canReadChangeRequestOnHost(identity, link)
+    ) {
+      if (own) ownOnHost = project;
+      else onHost = project;
+    }
+  }
+  return holder ?? ownOnHost ?? onHost;
+}
+
+/**
  * Where every client opens a change request link in the app, or null for the browser. A link
  * opened into a pull request view may borrow any project on its host, so a mirror's or a
  * sibling repository's link still opens in the app.
@@ -90,12 +131,11 @@ export function resolveChangeRequestLinkTarget<Project extends ChangeRequestProj
         Number(left.environmentId === primaryEnvironmentId),
   );
   const project =
-    findProjectForChangeRequest(candidates, link) ??
+    selectProjectForChangeRequest(candidates, link, { ownProjectId: projectId, lendHostProject }) ??
     (lendHostProject
-      ? (findProjectOnChangeRequestHost(candidates, link) ??
-        // A folder of several repositories has no remote of its own; the server reads its
+      ? // A folder of several repositories has no remote of its own; the server reads its
         // pull requests through its tracked folders.
-        candidates.find((candidate) => candidate.id === projectId && !candidate.repositoryIdentity))
+        candidates.find((candidate) => candidate.id === projectId && !candidate.repositoryIdentity)
       : undefined);
   if (project === undefined || !configLoaded(project.environmentId)) return null;
   return {

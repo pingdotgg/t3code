@@ -364,6 +364,35 @@ describe("pull request list answers across a reload", () => {
     }),
   );
 
+  effectIt.effect(
+    "shows a closed pull request as open once a host answer says it was reopened",
+    () =>
+      Effect.gen(function* () {
+        const projectLookup = vi
+          .spyOn(environmentProjects, "projectAtom")
+          .mockReturnValue(Atom.make(project));
+        try {
+          const environmentId = EnvironmentId.make("reopened");
+          const detail = observations.handlers!.detail!;
+          const closedAt = "2026-07-03T00:00:00Z";
+          yield* detail(
+            { environmentId, input: hosted },
+            { ...openMergeRequest, state: "closed", updatedAt: closedAt, closedAt },
+            registry,
+          );
+          expect(useSharedPullRequestSummary(environmentId, hosted)?.state).toBe("closed");
+          yield* detail(
+            { environmentId, input: hosted },
+            { ...openMergeRequest, updatedAt: "2026-07-05T00:00:00Z" },
+            registry,
+          );
+          expect(useSharedPullRequestSummary(environmentId, hosted)?.state).toBe("open");
+        } finally {
+          projectLookup.mockRestore();
+        }
+      }),
+  );
+
   it("states the checks result of a detail restored from storage, as a live answer does", () => {
     const held = new Map<string, string>();
     const localStorage = {
