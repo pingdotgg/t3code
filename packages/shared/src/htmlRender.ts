@@ -305,12 +305,7 @@ export const HTML_RENDER_FULLSCREEN_PARAM = "t3-fullscreen";
 // Served with the fullscreen document so previously published pages get the bridge too.
 export const HTML_RENDER_ESCAPE_SCRIPT = `<script>${escape}</script>`;
 
-export interface HtmlRenderContentSize {
-  readonly width: number | undefined;
-  readonly height: number;
-}
-
-export function readHtmlRenderContentSize(data: unknown): HtmlRenderContentSize | undefined {
+export function readHtmlRenderContentSize(data: unknown) {
   if (typeof data !== "object" || data === null) return undefined;
   const { jsonrpc, method, params } = data as Record<string, unknown>;
   if (jsonrpc !== "2.0" || method !== SIZE_CHANGED_METHOD) return undefined;
@@ -328,125 +323,71 @@ export function readHtmlRenderContentHeight(data: unknown) {
   return readHtmlRenderContentSize(data)?.height;
 }
 
-export const HTML_RENDER_PROBE_SETTLE_MS = 300;
-
-export interface HtmlRenderHeightFollower {
-  (reported: number, now: number, width?: number): number;
-  probing(): boolean;
-  settle(now: number): number | undefined;
-}
+const GROWTH_PAUSE_MS = 300;
 
 /**
- * Holds a frame that chases its own height by flipping direction or growing at a fixed width.
- * Repeated growth pauses once, settles if quiet, and holds on an echo or after 1 s; width
- * changes and decreases release a growth hold.
+ * Holds the frame of a page that chases its height: for good once it keeps changing direction, or
+ * until it shrinks or changes width once it keeps growing. A chasing page is quiet while the frame
+ * pauses and grows right after; the second pause is longer, so steady growth cannot match both.
  */
-export function htmlRenderHeightFollower(): HtmlRenderHeightFollower {
+export function htmlRenderHeightFollower() {
   let previous: number | undefined;
-  let lastWidth: number | undefined;
+  let previousWidth: number | undefined;
   let direction = 0;
   let flips: number[] = [];
+  let flipHeld = false;
   let grows: number[] = [];
-  let flipHeld: number | undefined;
-  let growthHeld: number | undefined;
-  let probed: { readonly height: number; readonly at: number } | undefined;
-  let probePassedAt: number | undefined;
-  let settledProbeAt: number | undefined;
-
-  const clearGrowth = () => {
-    grows = [];
-    probed = undefined;
-    probePassedAt = undefined;
-    settledProbeAt = undefined;
-    growthHeld = undefined;
-  };
-
-  const recordFlip = (next: number, height: number, now: number) => {
+  let chases = 0;
+  let resumedAt = -Infinity;
+  let pause: ReturnType<typeof setTimeout> | undefined;
+  return (reported: number, width: number, apply: (height: number) => void) => {
+    const now = performance.now();
+    const paused = pause !== undefined;
+    clearTimeout(pause);
+    pause = undefined;
+    if (flipHeld) return apply(previous!);
+    // Changes count as the frame shows them, so a page past the fit cap is never held.
+    const height = clampHtmlRenderFitHeight(reported);
+    const shown = previous ?? height;
+    const next = Math.sign(height - shown);
+    const resized = width !== previousWidth;
+    previousWidth = width;
     if (next !== 0 && next === -direction) {
       flips = [...flips.filter((at) => now - at < 1000), now];
-      if (flips.length >= 4) flipHeld = Math.max(height, previous ?? height);
-    }
-  };
-
-  const follow = (reported: number, now: number, width?: number): number => {
-    if (flipHeld !== undefined) return flipHeld;
-    // Flips and growth count as the frame shows them, so a page past the fit cap is never held.
-    const height = clampHtmlRenderFitHeight(reported);
-    if (width !== undefined && lastWidth !== undefined && width !== lastWidth) {
-      clearGrowth();
-    }
-    if (width !== undefined) lastWidth = width;
-    if (growthHeld !== undefined) {
-      if (height >= growthHeld) return growthHeld;
-      clearGrowth();
-    }
-    if (probed !== undefined) {
-      if (height === probed.height) return previous!;
-      const selfDriven = height > previous! && now - probed.at <= 500;
-      probed = undefined;
-      probePassedAt = selfDriven ? now : undefined;
-      grows = selfDriven ? [now] : [];
-      const next = Math.sign(height - previous!);
-      recordFlip(next, height, now);
-      if (flipHeld !== undefined) {
-        clearGrowth();
-        return flipHeld;
-      }
-      if (next !== 0) direction = next;
-      previous = height;
-      return height;
-    }
-    const next = previous === undefined ? 0 : Math.sign(height - previous);
-    recordFlip(next, height, now);
-    if (flipHeld !== undefined) {
-      clearGrowth();
-      return flipHeld;
-    }
-    if (next > 0) {
-      if (settledProbeAt !== undefined) {
-        const echo = now - settledProbeAt <= 500;
-        settledProbeAt = undefined;
-        if (echo) {
-          growthHeld = previous!;
-          return growthHeld;
-        }
-      }
-      if (grows.length > 0 && now - grows.at(-1)! > 500) probePassedAt = undefined;
-      grows = [...grows.filter((at) => now - at < 2000), now];
-      if (probePassedAt !== undefined && now - probePassedAt >= 1000) {
-        growthHeld = previous!;
-        return growthHeld;
-      }
-      if (probePassedAt === undefined && grows.length >= 8) {
-        probed = { height, at: now };
-        return previous!;
-      }
-    } else if (next < 0) {
-      grows = [];
-      probePassedAt = undefined;
-      settledProbeAt = undefined;
+      flipHeld = flips.length >= 4;
     }
     if (next !== 0) direction = next;
-    previous = height;
-    return height;
-  };
-
-  return Object.assign(follow, {
-    probing: () => probed !== undefined,
-    settle(now: number): number | undefined {
-      if (probed === undefined || flipHeld !== undefined || growthHeld !== undefined) {
-        return undefined;
-      }
-      const height = probed.height;
-      probed = undefined;
+    if (flipHeld) {
+      previous = Math.max(height, shown);
+      return apply(previous);
+    }
+    if (resized || next < 0 || paused) {
       grows = [];
-      probePassedAt = undefined;
-      settledProbeAt = now;
-      direction = 1;
-      previous = height;
-      return height;
-    },
-  });
+      chases = 0;
+    } else if (next > 0) {
+      if (chases === 2) return apply(shown);
+      grows = [...grows.filter((at) => now - at < 2000), now];
+      chases = now - resumedAt <= GROWTH_PAUSE_MS ? chases + 1 : 0;
+      if (chases > 0 || grows.length >= 8) {
+        if (chases < 2) {
+          // oxlint-disable-next-line effecttsgo/global-timers -- runs in the browser, outside Effect
+          pause = setTimeout(
+            () => {
+              pause = undefined;
+              grows = [];
+              resumedAt = performance.now();
+              previous = height;
+              apply(height);
+            },
+            GROWTH_PAUSE_MS * (chases + 1),
+          );
+        }
+        return apply(shown);
+      }
+    }
+    previous = height;
+    apply(height);
+  };
 }
 
 export function readHtmlRenderLinkRequest(data: unknown):

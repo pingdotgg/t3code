@@ -11,11 +11,9 @@ import {
   filePreviewRestoreScrollMessage,
   isFilePreviewScrollRestored,
   readFilePreviewScroll,
-  type HtmlRenderContentSize,
   type HtmlRenderShortcut,
   htmlRenderShortcutsMessage,
   HTML_RENDER_CONTAIN_SCROLL_FRAGMENT,
-  HTML_RENDER_PROBE_SETTLE_MS,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
   htmlRenderHeightFollower,
@@ -364,7 +362,10 @@ export function HtmlRenderDocument(props: {
   readonly frameRef?: React.RefObject<HTMLIFrameElement | null>;
   readonly className?: string;
   readonly threadRef?: ScopedThreadRef | undefined;
-  readonly onContentHeight?: (displayHeight: number, measured: HtmlRenderContentSize) => void;
+  readonly onContentHeight?: (
+    displayHeight: number,
+    measured: { readonly width: number | undefined; readonly height: number },
+  ) => void;
   /** The page has reported in and finished loading, so it is not an error or cut page. */
   readonly onComplete?: () => void;
   readonly onUnhandledEscape?: () => void;
@@ -481,14 +482,18 @@ export function HtmlRenderDocument(props: {
     onFullscreenChange?.(true);
     return () => onFullscreenChange?.(false);
   }, [expandedImage, onFullscreenChange]);
-  const onContentHeight = useEffectEvent((height: number, measured: HtmlRenderContentSize) => {
-    report("hasHeight");
-    props.onContentHeight?.(height, measured);
-  });
   // Links, keys and images require frame focus and recent reader activity: a page can take
   // focus by script, so this blocks opens on load, though not a page that waits for the
   // reader's next input.
   const onFrameMessage = useEffectEvent((frame: HTMLIFrameElement, event: MessageEvent) => {
+    const size = readHtmlRenderContentSize(event.data);
+    if (size !== undefined) {
+      report("hasHeight");
+      followHeight(size.height, frame.clientWidth, (height) =>
+        props.onContentHeight?.(height, size),
+      );
+      return;
+    }
     if (frame.ownerDocument.activeElement !== frame) return;
     const key = readHtmlRenderKeyDown(event.data);
     // Escape does not grant transient user activation.
@@ -522,41 +527,14 @@ export function HtmlRenderDocument(props: {
   useLayoutEffect(() => {
     const frame = frameRef.current;
     if (frame === null) return;
+    const onMessage = (event: MessageEvent) => {
+      if (event.source === frame.contentWindow) onFrameMessage(frame, event);
+    };
     // A frame in a thread pop-out posts to the pop-out's window.
     const view = frame.ownerDocument.defaultView ?? window;
-    let probeTimer: number | undefined;
-    const clearProbeTimer = () => {
-      if (probeTimer !== undefined) {
-        view.clearTimeout(probeTimer);
-        probeTimer = undefined;
-      }
-    };
-    const onMessage = (event: MessageEvent) => {
-      if (event.source !== frame.contentWindow) return;
-      const size = readHtmlRenderContentSize(event.data);
-      if (size !== undefined) {
-        onContentHeight(followHeight(size.height, event.timeStamp, frame.clientWidth), size);
-        if (followHeight.probing()) {
-          if (probeTimer === undefined) {
-            probeTimer = view.setTimeout(() => {
-              probeTimer = undefined;
-              const settled = followHeight.settle(view.performance.now());
-              if (settled !== undefined) onContentHeight(settled, size);
-            }, HTML_RENDER_PROBE_SETTLE_MS);
-          }
-        } else {
-          clearProbeTimer();
-        }
-        return;
-      }
-      onFrameMessage(frame, event);
-    };
     view.addEventListener("message", onMessage);
-    return () => {
-      clearProbeTimer();
-      view.removeEventListener("message", onMessage);
-    };
-  }, [followHeight, frameRef]);
+    return () => view.removeEventListener("message", onMessage);
+  }, [frameRef]);
   return (
     <>
       <iframe
