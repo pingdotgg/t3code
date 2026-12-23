@@ -1,4 +1,4 @@
-import { closingDelimiterRunEnd } from "./composerEditor/richText.ts";
+import { closingDelimiterRun, inlineMarkdownLineMarks } from "./composerEditor/richText.ts";
 import { rankModelPickerSearch, type ModelPickerSearchableModel } from "./modelSearch.ts";
 
 const COMPOSER_MODEL_MENTION_LIMIT = 8;
@@ -86,17 +86,23 @@ export function collectComposerModelMentions(
 ): ReadonlyArray<ComposerModelMentionOccurrence> {
   if (!text.includes("model:")) return [];
   const occurrences: ComposerModelMentionOccurrence[] = [];
+  // Parsed once per line: a slug can hold many runs and a line many mentions.
+  let line: ReturnType<typeof inlineMarkdownLineMarks> | undefined;
   for (const match of text.matchAll(MODEL_MENTION_PATTERN)) {
     const instanceId = match[1]!;
     const start = match.index;
     const slugStart = start + "model:".length + instanceId.length + 1;
-    // A slug may hold `*` or `~`, so only a run that closes styling around the mention ends it.
+    // A slug may hold `*` or `~`, even paired as in `foo*bar*`, so only a run closing styling
+    // that was open where the mention starts ends it.
     let slug = match[2]!;
     let delimiterEnd = -1;
     for (const run of slug.matchAll(/[*~]+/gu)) {
-      delimiterEnd = closingDelimiterRunEnd(text, slugStart + run.index);
-      if (delimiterEnd === -1) continue;
-      slug = slug.slice(0, run.index);
+      if (line === undefined || start >= line.start + line.marks.length)
+        line = inlineMarkdownLineMarks(text, start);
+      const closing = closingDelimiterRun(text, slugStart + run.index, line, start);
+      if (closing === null) continue;
+      delimiterEnd = closing.end;
+      slug = slug.slice(0, closing.start - slugStart);
       break;
     }
     const model = trimModelSlug(slug);

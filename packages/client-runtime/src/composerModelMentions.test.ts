@@ -111,10 +111,25 @@ describe("collectComposerModelMentions", () => {
     ["use model:local/qwen~~ next", "qwen~~", ""],
     ["use model:local/star** next", "star**", ""],
     ["**bold** model:local/star** next", "star**", ""],
+    // Styling that opens inside the name is not around the mention.
+    ["use model:local/foo*bar* next", "foo*bar*", ""],
+    ["use model:local/foo~~bar~~ next", "foo~~bar~~", ""],
+    ["**use model:local/foo*bar* now** next", "foo*bar*", ""],
+    ["**use model:local/foo~~bar~~** next", "foo~~bar~~", "**"],
+    ["**use model:local/foo*bar*** next", "foo*bar*", "**"],
   ])("ends the slug at a closing delimiter run only: %s", (text, model, run) => {
     const [mention] = collectComposerModelMentions(text);
     expect(mention?.model).toBe(model);
     expect(text.slice(mention!.end, mention!.delimiterEnd)).toBe(run);
+  });
+
+  it("parses a line once however many delimiter runs its slugs hold", () => {
+    const text = `**use model:local/${"a~".repeat(20_000)} model:local/b** next`;
+    // Reparsing the line for each run would take this past the test timeout.
+    expect(collectComposerModelMentions(text).map((mention) => mention.model)).toEqual([
+      "a~".repeat(20_000),
+      "b",
+    ]);
   });
 
   it.each([

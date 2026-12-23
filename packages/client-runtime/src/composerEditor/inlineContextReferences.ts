@@ -6,7 +6,7 @@ import {
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 import { collectComposerPromptInlineTokens } from "./mentions.ts";
-import { closingDelimiterRunEnd, flanksPunctuation, inlineMarkdownUnitMarks } from "./richText.ts";
+import { closingDelimiterRun, flanksPunctuation, inlineMarkdownUnitMarks } from "./richText.ts";
 
 export interface ComposerContextReference {
   kind: ComposerContextKind;
@@ -80,7 +80,7 @@ export function leadingBoundary(prompt: string, start: number): "" | " " | "\n" 
 
 /** Where the run closing styling at `end` stops, or -1; a space before it would leave it literal. */
 function closingRunEnd(prompt: string, end: number): number {
-  const runEnd = closingDelimiterRunEnd(prompt, end);
+  const runEnd = closingDelimiterRun(prompt, end)?.end ?? -1;
   // A chip ends with punctuation, so the run stays a closer only before the same flanking.
   return runEnd !== -1 &&
     flanksPunctuation(Array.from(prompt.slice(runEnd, runEnd + 2))[0] ?? "") &&

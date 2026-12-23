@@ -266,24 +266,37 @@ export function inlineMarkdownUnitMarks(text: string): Array<RichTextMark[] | nu
   return result;
 }
 
+/** Marks for the line of `text` holding `at`, from `start`. Parse once to ask about several runs. */
+export function inlineMarkdownLineMarks(text: string, at: number) {
+  const start = text.lastIndexOf("\n", at - 1) + 1;
+  const end = text.indexOf("\n", at);
+  return { start, marks: inlineMarkdownUnitMarks(text.slice(start, end === -1 ? undefined : end)) };
+}
+
 /**
- * Where the `*` or `~` run at `at` ends when it closes styling open before it, or -1.
+ * The part of the `*` or `~` run at `at` that closes styling covering `openAt`, or null. Styling
+ * that opened after `openAt` closes first, so its delimiters lead the run and are left out.
  * Reads `text`'s line only, so a caller that cares about code blocks checks them itself.
  */
-export function closingDelimiterRunEnd(text: string, at: number): number {
+export function closingDelimiterRun(
+  text: string,
+  at: number,
+  line = inlineMarkdownLineMarks(text, at),
+  openAt = at - 1,
+): { start: number; end: number } | null {
   const next = text[at];
-  if (at === 0 || (next !== "*" && next !== "~")) return -1;
-  const lineStart = text.lastIndexOf("\n", at - 1) + 1;
-  const lineEnd = text.indexOf("\n", at);
-  const marks = inlineMarkdownUnitMarks(
-    text.slice(lineStart, lineEnd === -1 ? undefined : lineEnd),
-  );
-  const from = at - lineStart;
+  if (at === 0 || (next !== "*" && next !== "~")) return null;
+  const { start, marks } = line;
+  const from = at - start;
   const inner = marks[from - 1];
-  if (marks[from] !== null || !inner?.length) return -1;
+  const open = marks[openAt - start];
+  if (marks[from] !== null || !inner?.length || !open?.length) return null;
   let after = from;
-  while (after < marks.length && marks[after] === null && "*~".includes(text[lineStart + after]!))
+  while (after < marks.length && marks[after] === null && "*~".includes(text[start + after]!))
     after += 1;
-  const outer = marks[after] ?? [];
-  return inner.some((mark) => !outer.includes(mark)) ? lineStart + after : -1;
+  const closed = inner.filter((mark) => !(marks[after] ?? []).includes(mark));
+  if (!closed.some((mark) => open.includes(mark))) return null;
+  const nested = closed.filter((mark) => !open.includes(mark));
+  const skipped = nested.reduce((length, mark) => length + (mark === "italic" ? 1 : 2), 0);
+  return { start: at + skipped, end: start + after };
 }
