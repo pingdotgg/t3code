@@ -30,9 +30,11 @@ it.effect("protects unknown desktop visibility until an explicit hidden report a
       expect(channel.isShown(key)).toBe(true);
 
       yield* send({ type: "shown", ...key, shown: false });
+      yield* send({ type: "recording", ...key, recording: true });
       yield* send({ type: "attached", threadId: key.threadId, tabId: "sentinel-1" });
       yield* channel.awaitAttached({ threadId: key.threadId, tabId: "sentinel-1" }, "5 seconds");
       expect(channel.isShown(key)).toBe(false);
+      expect(channel.isRecording(key)).toBe(true);
 
       const shown = yield* channel.awaitShown(key, "5 seconds").pipe(Effect.forkChild);
       yield* send({ type: "shown", ...key, shown: true });
@@ -44,6 +46,7 @@ it.effect("protects unknown desktop visibility until an explicit hidden report a
       yield* send({ type: "attached", threadId: key.threadId, tabId: "sentinel-3" });
       yield* channel.awaitAttached({ threadId: key.threadId, tabId: "sentinel-3" }, "5 seconds");
       expect(channel.isShown(key)).toBe(true);
+      expect(channel.isRecording(key)).toBe(false);
     }).pipe(
       Effect.provideServiceEffect(
         DesktopBrowserChannel.DesktopBrowserChannel,
@@ -127,6 +130,7 @@ it.layer(layer)("DesktopBrowserChannel over a desktop socket", (it) => {
         desktop.frames,
         [
           attached,
+          JSON.stringify({ type: "recording", ...key, recording: true }),
           JSON.stringify({ type: "loadFailed", ...key, ...loadFailure }),
           JSON.stringify({ type: "shown", ...key, shown: false }),
         ].join("\n"),
@@ -138,6 +142,7 @@ it.layer(layer)("DesktopBrowserChannel over a desktop socket", (it) => {
       yield* desktop.awaitPulls(2);
       expect(yield* channel.isAttached(key)).toBe(true);
       expect(channel.loadFailure(key)).toEqual(loadFailure);
+      expect(channel.isRecording(key)).toBe(true);
       expect(channel.isShown(key)).toBe(false);
       const shownResult = yield* Deferred.make<boolean>();
       const shown = yield* channel.awaitShown(key, "5 seconds").pipe(
@@ -165,6 +170,7 @@ it.layer(layer)("DesktopBrowserChannel over a desktop socket", (it) => {
       yield* Fiber.interrupt(session);
       expect(yield* channel.isAttached(key)).toBe(false);
       expect(channel.loadFailure(key)).toBeUndefined();
+      expect(channel.isRecording(key)).toBe(false);
       expect(channel.isShown(key)).toBe(true);
     }),
   );

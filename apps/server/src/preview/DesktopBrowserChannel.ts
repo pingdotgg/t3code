@@ -72,6 +72,8 @@ export class DesktopBrowserChannel extends Context.Service<
     readonly isAttached: (key: DesktopTabKey) => Effect.Effect<boolean>;
     /** Whether a desktop window draws the tab on screen, which no streamed viewer counts. */
     readonly isShown: (key: DesktopTabKey) => boolean;
+    /** Whether the desktop app itself records the tab, which it can do while the tab is hidden. */
+    readonly isRecording: (key: DesktopTabKey) => boolean;
     /** Resolves true once the tab is shown, or false on timeout. */
     readonly awaitShown: (key: DesktopTabKey, timeout: Duration.Input) => Effect.Effect<boolean>;
     /** A load failure the desktop saw, possibly before the server connected to the tab. */
@@ -110,6 +112,7 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
   const activeThreads = new Set<string>();
   // Missing reports protect desktop tabs until the renderer explicitly marks them hidden.
   const shownTabs = new Map<string, boolean>();
+  const recordingTabs = new Set<string>();
   const shownReports = yield* PubSub.unbounded<string>();
   const loadFailures = new Map<string, PreviewAutomationLoadError>();
   const inbound = new Map<string, Queue.Queue<string>>();
@@ -131,7 +134,7 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
       ),
     );
 
-  const receive = (event: DesktopBrowserEventType) => {
+  const receive = (event: DesktopBrowserEventType, isCurrent = () => true) => {
     const key = { threadId: event.threadId, tabId: event.tabId };
     const id = keyOf(key);
     switch (event.type) {
@@ -156,37 +159,45 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
         });
         return Effect.void;
       case "detached":
-        return detach(id, key);
+        return detach(id, key, isCurrent);
       case "shown":
         shownTabs.set(id, event.shown);
         return event.shown ? PubSub.publish(shownReports, id) : Effect.void;
+      case "recording":
+        if (event.recording) recordingTabs.add(id);
+        else recordingTabs.delete(id);
+        return Effect.void;
     }
   };
 
-  const detach = (id: string, key: DesktopTabKey, isCurrent = () => true) => {
+  const detach = Effect.fn("DesktopBrowserChannel.detach")(function* (
+    id: string,
+    key: DesktopTabKey,
+    isCurrent: () => boolean,
+  ) {
+    if (!isCurrent()) return;
     attachedTabs.delete(id);
     shownTabs.delete(id);
+    recordingTabs.delete(id);
     loadFailures.delete(id);
     const queue = inbound.get(id);
-    return (queue ? Queue.shutdown(queue) : Effect.void).pipe(
-      Effect.andThen(() =>
-        isCurrent() ? PubSub.publish(changes, { key, attached: false }) : Effect.void,
-      ),
-      Effect.asVoid,
-    );
+    if (queue) yield* Queue.shutdown(queue);
+    if (isCurrent()) yield* PubSub.publish(changes, { key, attached: false });
+  });
+
+  const clearTabReports = () => {
+    shownTabs.clear();
+    recordingTabs.clear();
+    loadFailures.clear();
   };
 
   const detachAll = (isCurrent: () => boolean) =>
     Effect.suspend(() => {
       if (!isCurrent()) return Effect.void;
-      shownTabs.clear();
-      loadFailures.clear();
-      return Effect.forEach(
-        [...attachedTabs],
-        ([id, key]) =>
-          Effect.suspend(() => (isCurrent() ? detach(id, key, isCurrent) : Effect.void)),
-        { discard: true },
-      );
+      clearTabReports();
+      return Effect.forEach([...attachedTabs], ([id, key]) => detach(id, key, isCurrent), {
+        discard: true,
+      });
     });
 
   if (pipe !== undefined) {
@@ -197,12 +208,7 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
         Option.isSome(decoded) ? receive(decoded.value) : Effect.void,
       ),
       Effect.catchCause((cause) => Effect.logWarning("desktop browser channel stopped", { cause })),
-      Effect.ensuring(
-        Effect.sync(() => {
-          shownTabs.clear();
-          loadFailures.clear();
-        }),
-      ),
+      Effect.ensuring(Effect.sync(clearTabReports)),
       Effect.forkScoped,
     );
   }
@@ -247,7 +253,9 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
             line.trim().length === 0 || currentSocket !== connection
               ? Effect.void
               : decodeEventLine(line).pipe(
-                  Effect.flatMap((event) => (isCurrent() ? receive(event) : Effect.void)),
+                  Effect.flatMap((event) =>
+                    isCurrent() ? receive(event, isCurrent) : Effect.void,
+                  ),
                   Effect.ignore,
                 ),
           { discard: true },
@@ -346,6 +354,7 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
       return Effect.sync(() => attachedTabs.has(keyOf(key)));
     }),
     isShown,
+    isRecording: (key) => recordingTabs.has(keyOf(key)),
     awaitShown: Effect.fn("DesktopBrowserChannel.awaitShown")(function (key, timeout) {
       return Effect.scoped(
         Effect.gen(function* () {
@@ -415,6 +424,7 @@ const make = Effect.gen(function* () {
         return Effect.void;
       }),
       isShown: () => false,
+      isRecording: () => false,
       awaitShown: Effect.fn("DesktopBrowserChannel.awaitShown")(function () {
         return Effect.succeed(false);
       }),
