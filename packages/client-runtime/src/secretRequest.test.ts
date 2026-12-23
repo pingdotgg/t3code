@@ -11,6 +11,7 @@ import {
   detectPastedSecret,
   detectPastedSecrets,
   pastedSecretsInEdit,
+  resolveNativeTextPaste,
   secretRequestAnswerInput,
   secretRequestDisplay,
   secretRequestFailureMessage,
@@ -19,6 +20,11 @@ import {
   secretRequestReasonParts,
   configuredSecretSources,
 } from "./secretRequest.ts";
+import {
+  PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES,
+  pastedTextDisposition,
+  replaceTextSelection,
+} from "./textPaste.ts";
 
 describe("secretRequestDisplay", () => {
   it("never offers the form for a request inherited from another thread", () => {
@@ -277,6 +283,90 @@ describe("detectPastedSecret", () => {
       ],
       text: `# config\r\n${publicLine}\r\nPORT=3000`,
     });
+  });
+
+  it.each([
+    { bytes: PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES - 1, disposition: "inline" },
+    { bytes: PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES, disposition: "attachment" },
+  ])(
+    "keeps saved keys out of a $bytes-byte remainder and its inline fallback",
+    async ({ bytes, disposition }) => {
+      const key = `sk-or-v1-${hex(64)}`;
+      const body = "x".repeat(bytes);
+      const clipboard = {
+        value: "before old after",
+        selection: { start: 7, end: 10 },
+        text: `TOKEN=${key}\n${body}`,
+      };
+      const paste = await resolveNativeTextPaste({
+        clipboard,
+        canStore: true,
+        fillPending: () => false,
+        confirm: async () => "private",
+        store: async ({ secrets }) => {
+          expect(secrets.map((secret) => secret.value)).toEqual([key]);
+          return ["TOKEN_REF"];
+        },
+        isCurrent: () => true,
+      });
+      if (!paste) throw new Error("Expected the rest of the paste");
+      expect(paste).toEqual({
+        value: "before TOKEN_REF  after",
+        selection: { start: 17, end: 17 },
+        text: body,
+      });
+      expect(pastedTextDisposition({ text: paste.text, canAttach: true })).toBe(disposition);
+      expect(replaceTextSelection(paste).value).toBe(`before TOKEN_REF ${body} after`);
+    },
+  );
+
+  it("only releases a detected key as plain text on explicit choice when storage is available", async () => {
+    const clipboard = {
+      value: "",
+      selection: { start: 0, end: 0 },
+      text: `TOKEN=sk-or-v1-${hex(64)}\nPORT=3000`,
+    };
+    const input = {
+      clipboard,
+      canStore: true,
+      fillPending: () => false,
+      store: async () => [],
+      isCurrent: () => true,
+    };
+    expect(await resolveNativeTextPaste({ ...input, confirm: async () => "plain" })).toEqual(
+      clipboard,
+    );
+    expect(await resolveNativeTextPaste({ ...input, confirm: async () => "dismiss" })).toBeNull();
+    expect(await resolveNativeTextPaste({ ...input, confirm: async () => "private" })).toEqual({
+      ...clipboard,
+      text: "PORT=3000",
+    });
+    expect(
+      await resolveNativeTextPaste({
+        ...input,
+        confirm: async () => "plain",
+        isCurrent: () => false,
+      }),
+    ).toBeNull();
+  });
+
+  it("routes a lone key to a pending request without inserting it or opening a second prompt", async () => {
+    const key = `sk-or-v1-${hex(64)}`;
+    const paste = await resolveNativeTextPaste({
+      clipboard: {
+        value: "",
+        selection: { start: 0, end: 0 },
+        text: `TOKEN=${key}\n${" ".repeat(PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES)}`,
+      },
+      canStore: true,
+      fillPending: (value) => value === key,
+      confirm: async () => {
+        throw new Error("Unexpected prompt");
+      },
+      store: async () => [],
+      isCurrent: () => true,
+    });
+    expect(paste).toBeNull();
   });
 
   it("leaves a NAME=value line alone when a build tool publishes that name", () => {
