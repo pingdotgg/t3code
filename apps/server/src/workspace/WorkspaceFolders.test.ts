@@ -667,10 +667,10 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
           folders: [],
           extraRoots: [],
         });
-        const project = { id: projectId, workspaceRoot };
+        const project = { projectId, workspaceRoot, hasRepositoryIdentity: false };
         assert.equal(
           yield* workspaceFolders.resolveRepository({
-            project,
+            ...project,
             worktreePath: null,
             repositoryPath: repository.path,
           }),
@@ -679,7 +679,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         // A single worktree does not inherit access to the project's other checkouts.
         const outside = yield* workspaceFolders
           .resolveRepository({
-            project,
+            ...project,
             worktreePath: worktree,
             repositoryPath: repository.path,
           })
@@ -772,6 +772,27 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         // A lookup on the empty table first, so the write has to clear what it learned.
         assert.isNull(yield* taskFolders.findContaining(path.join(taskRoot, "app")));
         yield* taskFolders.put(taskFolder);
+        const checkout = path.join(taskRoot, "app");
+        yield* fileSystem.writeFileString(
+          path.join(checkout, ".git"),
+          "gitdir: ../.git/worktrees/app",
+        );
+        const select = (repositoryPath: string) =>
+          workspaceFolders.resolveRepository({
+            projectId,
+            workspaceRoot: ctx,
+            hasRepositoryIdentity: false,
+            worktreePath: taskFolder.projectPath,
+            repositoryPath,
+          });
+        assert.equal(yield* select(checkout), checkout);
+        const physical = yield* fileSystem.realPath(checkout);
+        assert.equal(yield* select(physical), checkout);
+        yield* fileSystem.makeDirectory(path.join(taskFolder.projectPath, ".git"));
+        const physicalRoot = yield* fileSystem.realPath(taskFolder.projectPath);
+        assert.equal(yield* select(physicalRoot), taskFolder.projectPath);
+        yield* fileSystem.remove(path.join(checkout, ".git"));
+        assert.equal((yield* select(physical).pipe(Effect.flip))._tag, "RepositorySelectionError");
         const expected = {
           folders: [
             {

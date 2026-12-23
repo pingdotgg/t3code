@@ -2,7 +2,6 @@ import { graphemePrefix } from "@t3tools/shared/graphemes";
 
 import {
   PROJECT_TRACKED_FOLDERS_MAX,
-  type OrchestrationProjectShell,
   type ProjectId,
   type ProjectTrackedFolder,
   type TaskFolder,
@@ -83,10 +82,9 @@ export class WorkspaceFolders extends Context.Service<
     }) => Effect.Effect<ThreadWorkspace, WorkspaceFoldersError>;
     /** Resolve against this thread's checkouts, never the project copies they came from. */
     readonly resolveRepository: (input: {
-      readonly project: Pick<
-        OrchestrationProjectShell,
-        "id" | "workspaceRoot" | "repositoryIdentity"
-      >;
+      readonly projectId: ProjectId;
+      readonly workspaceRoot: string;
+      readonly hasRepositoryIdentity: boolean;
       readonly worktreePath: string | null;
       readonly repositoryPath?: string | undefined;
     }) => Effect.Effect<string, WorkspaceFoldersError | RepositorySelectionError>;
@@ -779,23 +777,29 @@ const make = Effect.gen(function* () {
 
   const resolveRepository: WorkspaceFolders["Service"]["resolveRepository"] = Effect.fn(
     "WorkspaceFolders.resolveRepository",
-  )(function* ({ project, worktreePath, repositoryPath }) {
-    const root = worktreePath ?? project.workspaceRoot;
-    const selected = repositoryPath === undefined ? undefined : path.resolve(root, repositoryPath);
-    if (selected === undefined && project.repositoryIdentity != null) return root;
+  )(function* (input) {
+    const root = input.worktreePath ?? input.workspaceRoot;
+    if (input.repositoryPath === undefined && input.hasRepositoryIdentity) return root;
+    const selected =
+      input.repositoryPath === undefined
+        ? undefined
+        : yield* realPath(path.resolve(root, input.repositoryPath));
     if (
-      (selected === undefined || selected === path.resolve(root)) &&
+      (selected === undefined || selected === (yield* realPath(root))) &&
       (yield* exists(path.join(root, ".git")))
     ) {
       return root;
     }
 
-    const { folders } = yield* forThread({ projectId: project.id, worktreePath });
+    const { folders } = yield* forThread(input);
     const repositories = folders.filter((folder) => folder.isGitRepository);
     if (selected !== undefined) {
-      const checkout = repositories.find((folder) => path.resolve(folder.path) === selected);
-      // A recorded worktree can lose its .git file. Git would then use its parent repository.
-      if (checkout && (yield* exists(path.join(checkout.path, ".git")))) return checkout.path;
+      // Git can report a physical path for a checkout registered through a symlink.
+      // Only return the registered path, and never let Git fall back to its parent.
+      for (const folder of repositories) {
+        if (folder.path !== selected && (yield* realPath(folder.path)) !== selected) continue;
+        if (yield* exists(path.join(folder.path, ".git"))) return folder.path;
+      }
       return yield* new RepositorySelectionError({
         reason: "unavailable",
         candidates: [],

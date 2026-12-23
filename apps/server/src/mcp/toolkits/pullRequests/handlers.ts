@@ -1393,7 +1393,9 @@ const make = Effect.gen(function* () {
         }
         const cwd = yield* workspaceFolders
           .resolveRepository({
-            project,
+            projectId: project.id,
+            workspaceRoot: project.workspaceRoot,
+            hasRepositoryIdentity: project.repositoryIdentity != null,
             worktreePath: thread.worktreePath,
             repositoryPath: input.repositoryPath,
           })
