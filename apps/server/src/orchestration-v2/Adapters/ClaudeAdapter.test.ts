@@ -5213,7 +5213,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
         items.map((i) => i.status),
         ["running", "running", "completed"],
       );
-      assert.isNull(items[0]?.title);
+      assert.equal(items[0]?.title, "get weather");
       for (const item of items.slice(1)) {
         assert.equal(item.title, "Check weather");
         assert.deepEqual(item.toolIcon, {
