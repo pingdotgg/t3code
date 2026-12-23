@@ -18,6 +18,7 @@ import {
   rankMachinesByHint,
 } from "@t3tools/client-runtime/link-request";
 import {
+  executeAtomQuery,
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
@@ -357,6 +358,26 @@ function LinkRequestSheet(props: {
         environmentId: target.environmentId,
       });
     }
+    // Naming the machine lets the server move its link, which a typed address must not do. Links made
+    // elsewhere are not pushed, so this asks again; a link found now is offered as it is.
+    if (target.kind === "machine" && needsAddress) {
+      const links = await executeAtomQuery(
+        appAtomRegistry,
+        peerLinkEnvironment.list({ environmentId: props.environmentId, input: {} }),
+        { reportFailure: false, refresh: true },
+      );
+      if (links._tag === "Failure") {
+        setError(linkRequestFailureMessage(squashAtomCommandFailure(links), mNow));
+        return null;
+      }
+      if (
+        links.value.links.some(
+          (link) => link.environmentId === target.environmentId && link.status !== "expired",
+        )
+      ) {
+        return null;
+      }
+    }
     let code = pairingCode.current.key === targetKey ? pairingCode.current.code : "";
     if (canMint && targetId !== null) {
       const minted = await mintPairingCodeOn(targetId, access);
@@ -369,7 +390,12 @@ function LinkRequestSheet(props: {
     }
     return linkRequestAnswerInput(item, {
       type: "link",
-      target: target.kind === "machine" && target.urls.length > 0 ? target : { url: address },
+      target:
+        target.kind === "address"
+          ? { url: address }
+          : needsAddress
+            ? { ...target, urls: [address.trim()] }
+            : target,
       access,
       pairingCode: code,
     });

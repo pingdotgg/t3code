@@ -37,6 +37,7 @@ import {
 import { mintPairingCodeOn } from "../../state/peerPairingCode";
 import { peerLinkEnvironment, useLinkableMachines } from "../../state/peerLinks";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { accessConfig } from "../auth/ConnectAgentSurface";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { LinkAccessPicker } from "../settings/LinkAccessPicker";
@@ -216,6 +217,10 @@ function LinkRequestDialog(props: {
     reportFailure: false,
     reportDefect: false,
   });
+  const readLinks = useAtomQueryRunner(peerLinkEnvironment.list, {
+    reportFailure: false,
+    refresh: true,
+  });
   const selected = choice ?? linkRequestInitialMachine(item, machines);
   const target = linkRequestTarget(item, machines, selected, messages);
   const targetName =
@@ -293,6 +298,22 @@ function LinkRequestDialog(props: {
         environmentId: target.environmentId,
       });
     }
+    // Naming the machine lets the server move its link, which a typed address must not do. Links made
+    // elsewhere are not pushed, so this asks again; a link found now is offered as it is.
+    if (target.kind === "machine" && needsAddress) {
+      const links = await readLinks({ environmentId: props.environmentId, input: {} });
+      if (links._tag === "Failure") {
+        setError(linkRequestFailureMessage(squashAtomCommandFailure(links), messages));
+        return null;
+      }
+      if (
+        links.value.links.some(
+          (link) => link.environmentId === target.environmentId && link.status !== "expired",
+        )
+      ) {
+        return null;
+      }
+    }
     let code = pairingCode;
     if (canMint && targetId !== null) {
       const minted = await mintPairingCodeOn(targetId, access);
@@ -305,7 +326,12 @@ function LinkRequestDialog(props: {
     }
     return linkRequestAnswerInput(item, {
       type: "link",
-      target: target.kind === "machine" && target.urls.length > 0 ? target : { url: address },
+      target:
+        target.kind === "address"
+          ? { url: address }
+          : needsAddress
+            ? { ...target, urls: [address.trim()] }
+            : target,
       access,
       pairingCode: code,
     });
