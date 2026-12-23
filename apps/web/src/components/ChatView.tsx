@@ -1996,7 +1996,6 @@ export default function ChatView(props: ChatViewProps) {
     threadDetailRef: routeThreadDetailRef,
     runs: serverProjection?.runs ?? EMPTY_RUNS,
     activityRun: activeActivityRun,
-    providerInstanceEntries,
     localPreparing: isLocallyPreparingWorktree,
     sendQueuesBehindSetup,
     // Include optimistic sends to retire the row before the server echo.

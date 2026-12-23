@@ -1,3 +1,4 @@
+import { explicitComposerModelSelection } from "../../lib/chatThreadActions";
 import { useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
@@ -425,11 +426,9 @@ export function usePendingThreadRequests(input: {
       const providerAnswers = { ...answers };
       const threadDraft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
       const pick =
-        typeof composerDraftTarget !== "string" &&
-        threadDraft?.modelSelectionExplicit &&
-        threadDraft.activeProvider
-          ? threadDraft.modelSelectionByProvider[threadDraft.activeProvider]
-          : undefined;
+        typeof composerDraftTarget === "string"
+          ? undefined
+          : explicitComposerModelSelection(threadDraft);
       const questionDrafts = pendingInput.questions.map((question) => {
         const target = questionAttachmentDraftId(
           environmentId,

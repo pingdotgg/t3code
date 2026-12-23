@@ -15,7 +15,7 @@ import { msg, useMessages } from "gt-react";
 import { useState } from "react";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import type { ProviderInstanceEntry } from "../../providerInstances";
+import { explicitComposerModelSelection } from "../../lib/chatThreadActions";
 import { useThreadStructureValue } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { threadEnvironment } from "../../state/threads";
@@ -48,7 +48,6 @@ export function useWorktreeSetup(input: {
   readonly threadDetailRef: ScopedThreadRef | null;
   readonly runs: ThreadStructure["runs"];
   readonly activityRun: Thread["latestRun"] | null;
-  readonly providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry>;
   readonly localPreparing: boolean;
   readonly sendQueuesBehindSetup: boolean;
   readonly userMessages: ReadonlyArray<{ readonly id: string; readonly createdAt: string }>;
@@ -61,7 +60,6 @@ export function useWorktreeSetup(input: {
     threadDetailRef,
     runs,
     activityRun,
-    providerInstanceEntries,
     localPreparing,
     sendQueuesBehindSetup,
     userMessages,
@@ -203,20 +201,15 @@ export function useWorktreeSetup(input: {
     if (!threadRef || retryingWorkspacePreparationRunIds.has(runId)) return;
     retryingWorkspacePreparationRunIds.add(runId);
     // The thread's own draft: while a queued message is edited, the composer shows that one's model.
-    const draft = useComposerDraftStore.getState().getComposerDraft(threadRef);
-    const pick =
-      draft?.modelSelectionExplicit && draft.activeProvider
-        ? draft.modelSelectionByProvider[draft.activeProvider]
-        : undefined;
-    const pickAvailable = providerInstanceEntries.some(
-      (entry) => entry.instanceId === pick?.instanceId && entry.enabled && entry.isAvailable,
+    const modelSelection = explicitComposerModelSelection(
+      useComposerDraftStore.getState().getComposerDraft(threadRef),
     );
     void retryWorkspacePreparation({
       environmentId: threadRef.environmentId,
       input: {
         threadId: threadRef.threadId,
         runId,
-        ...(pick && pickAvailable ? { modelSelection: pick } : {}),
+        ...(modelSelection === undefined ? {} : { modelSelection }),
       },
     })
       .then((result) => {

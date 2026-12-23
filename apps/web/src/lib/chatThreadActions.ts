@@ -53,16 +53,19 @@ export function resolveNewThreadModelSelectionOverride(input: {
   );
 }
 
+/** The model the user picked and has not sent yet; a seeded model is not a pick. */
+export function explicitComposerModelSelection(
+  draft: ComposerModelSelectionState | null | undefined,
+): ModelSelection | undefined {
+  return draft?.modelSelectionExplicit && draft.activeProvider
+    ? draft.modelSelectionByProvider[draft.activeProvider]
+    : undefined;
+}
+
 export function hasExplicitComposerModelSelection(
   draft: ComposerModelSelectionState | null | undefined,
 ): boolean {
-  const activeProvider = draft?.activeProvider;
-  return (
-    draft?.modelSelectionExplicit === true &&
-    activeProvider !== null &&
-    activeProvider !== undefined &&
-    draft.modelSelectionByProvider[activeProvider] !== undefined
-  );
+  return explicitComposerModelSelection(draft) !== undefined;
 }
 
 export function threadHasStarted(
