@@ -110,13 +110,13 @@ export function HtmlRenderFrame(props: {
             threadRef={props.threadRef}
             className="block size-full"
             containScroll
-            onContentHeight={(height, reportedWidth) => {
+            onContentHeight={(displayHeight, measured) => {
               // Older published pages only send a height.
               rememberRenderHeight(
-                renderHeightKey(props.environmentId, attachmentId, reportedWidth ?? width),
-                height,
+                renderHeightKey(props.environmentId, attachmentId, measured.width ?? width),
+                measured.height,
               );
-              setContentHeight(height);
+              setContentHeight(displayHeight);
             }}
             onFullscreenChange={onFullscreenChange}
           />

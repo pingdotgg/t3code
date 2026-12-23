@@ -1,5 +1,6 @@
 import { Debouncer } from "@tanstack/react-pacer";
 import type { EnvironmentId } from "@t3tools/contracts";
+import { clampHtmlRenderFitHeight } from "@t3tools/shared/htmlRender";
 import * as Schema from "effect/Schema";
 
 import { readLocalStorageValue, writeLocalStorageValue } from "~/hooks/useLocalStorage";
@@ -30,7 +31,7 @@ export function renderHeightKey(environmentId: EnvironmentId, attachmentId: stri
 
 export function rememberRenderHeight(key: string, height: number) {
   pending.delete(key);
-  pending.set(key, height);
+  pending.set(key, clampHtmlRenderFitHeight(height));
   if (pending.size > MAX_MEASUREMENTS) pending.delete(pending.keys().next().value!);
   window.addEventListener("pagehide", flush, { once: true });
   save.maybeExecute();

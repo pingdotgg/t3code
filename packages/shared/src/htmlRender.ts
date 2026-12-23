@@ -60,7 +60,7 @@ function readMeasuredHeights(value: unknown) {
     entry[0] <= 10_000 &&
     typeof entry[1] === "number" &&
     Number.isFinite(entry[1])
-      ? [[entry[0] as number, fitHtmlRenderHeight(Math.round(entry[1]))] as const]
+      ? [[entry[0] as number, clampHtmlRenderFitHeight(Math.round(entry[1]))] as const]
       : [],
   );
   return heights.length === value.length
@@ -124,7 +124,7 @@ export function htmlRenderFrameHeight(reference: HtmlRenderReference, width: num
   return clampHtmlRenderHeight(Math.min(cap, measuredHeight(heights, width)));
 }
 
-const fitHtmlRenderHeight = (contentHeight: number) =>
+export const clampHtmlRenderFitHeight = (contentHeight: number) =>
   Math.min(HTML_RENDER_MAX_FIT_HEIGHT, Math.max(HTML_RENDER_MIN_HEIGHT, Math.ceil(contentHeight)));
 
 /** A fitted frame starts at the closest sampled width until the page reports its actual size. */
@@ -133,7 +133,7 @@ export function htmlRenderFitHeight(
   width: number,
   contentHeight?: number,
 ) {
-  if (contentHeight !== undefined) return fitHtmlRenderHeight(contentHeight);
+  if (contentHeight !== undefined) return clampHtmlRenderFitHeight(contentHeight);
   const heights = reference.heights;
   if (!heights?.length || width < heights[0]![0] || width > heights[heights.length - 1]![0]) {
     return htmlRenderFrameHeight(reference, width);
@@ -141,7 +141,7 @@ export function htmlRenderFitHeight(
   const nearest = heights.reduce((best, sample) =>
     Math.abs(sample[0] - width) < Math.abs(best[0] - width) ? sample : best,
   );
-  return fitHtmlRenderHeight(nearest[1]);
+  return clampHtmlRenderFitHeight(nearest[1]);
 }
 
 export function htmlRenderFileName(title: string) {
@@ -336,7 +336,7 @@ export function htmlRenderHeightFollower() {
   return (reported: number, now: number): number => {
     if (held !== undefined) return held;
     // Flips count as the frame shows them, so a page past the fit cap is never held.
-    const height = fitHtmlRenderHeight(reported);
+    const height = clampHtmlRenderFitHeight(reported);
     const next = previous === undefined ? 0 : Math.sign(height - previous);
     if (next !== 0 && next === -direction) {
       flips = [...flips.filter((at) => now - at < 1000), now];

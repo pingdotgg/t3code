@@ -100,11 +100,15 @@ describe("HtmlRenderDocument", () => {
     );
 
     const frame = screen.getByTitle("Report").element() as HTMLIFrameElement;
-    await vi.waitFor(() => expect(onContentHeight).toHaveBeenCalledWith(601, frame.clientWidth));
+    await vi.waitFor(() =>
+      expect(onContentHeight).toHaveBeenCalledWith(601, { width: frame.clientWidth, height: 601 }),
+    );
 
     const nextWidth = frame.clientWidth + 100;
     frame.style.width = `${nextWidth}px`;
-    await vi.waitFor(() => expect(onContentHeight).toHaveBeenCalledWith(601, nextWidth));
+    await vi.waitFor(() =>
+      expect(onContentHeight).toHaveBeenCalledWith(601, { width: nextWidth, height: 601 }),
+    );
 
     // Listeners run in registration order, so once this one sees the message the frame's has too.
     const delivered = new Promise<void>((resolve) =>
