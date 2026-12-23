@@ -53,11 +53,23 @@ export function ProviderAccount({
   const installation = useEnvironmentQuery(
     providerNeedsInstall(provider) ? serverEnvironment.providerInstallState(target) : null,
   );
+  // While an install runs, so the environment's next look at the provider can be told from this one.
+  const [checkedDuringInstall, setCheckedDuringInstall] = useState<string | null>(null);
   const megabytes = new Intl.NumberFormat(useFormattingLocale(), {
     minimumFractionDigits: 1,
     maximumFractionDigits: 1,
   });
-  const install = providerInstallStep(provider, installation.data, environment.label, megabytes, m);
+  const install = providerInstallStep(
+    provider,
+    installation.data,
+    environment.label,
+    checkedDuringInstall,
+    megabytes,
+    m,
+  );
+  if (install?.kind === "running" && checkedDuringInstall !== provider.checkedAt) {
+    setCheckedDuringInstall(provider.checkedAt);
+  }
   const options = { reportFailure: false, reportDefect: false };
   const start = useAtomCommand(serverEnvironment.startProviderAuth, options);
   const respond = useAtomCommand(serverEnvironment.respondProviderAuth, options);

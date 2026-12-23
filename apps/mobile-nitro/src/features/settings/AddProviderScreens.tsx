@@ -113,7 +113,7 @@ export function AddProviderScreen() {
   return editor === null ? <Closing /> : <ProviderChoices {...editor} />;
 }
 
-function ProviderChoices({ id, form, view, environments, change }: Editor) {
+function ProviderChoices({ id, form, view, environments, saving, change }: Editor) {
   const m = useMessages();
   const navigation = useSettingsNavigation();
   const leave = useEffectEvent(() => {
@@ -138,6 +138,7 @@ function ProviderChoices({ id, form, view, environments, change }: Editor) {
       note={option.note === undefined ? null : { tone: "muted", text: m(option.note) }}
       {...(option.badgeLabel ? { value: option.badgeLabel } : {})}
       chevron
+      disabled={saving}
       onPress={() => {
         change((form) => chooseNewProvider(form, option, randomUUID, m));
         navigation.push(
@@ -234,11 +235,11 @@ export function AddProviderAgentScreen() {
   );
 }
 
-function AgentChoices({ view, change }: StepProps) {
+function AgentChoices({ view, saving, change }: StepProps) {
   const m = useMessages();
   const navigation = useSettingsNavigation();
   const [query, setQuery] = useState("");
-  const online = view.picked.filter(({ config }) => config !== null);
+  const online = view.searched.filter(({ config }) => config !== null);
   const searches = useAtomValue(acpAgentSearchAtom(acpAgentSearchKey(online, query)));
   const { choices, more, pending, problem } = acpAgentChoices(searches, online, m);
   return (
@@ -262,7 +263,7 @@ function AgentChoices({ view, change }: StepProps) {
               title={agent.name}
               note={{ tone: "muted", text: note === null ? agent.description : m(note) }}
               {...(added ? { value: m(msg("Added")) } : {})}
-              disabled={added}
+              disabled={added || saving}
               chevron={!added}
               onPress={() => {
                 dismissKeyboard();
@@ -360,7 +361,7 @@ function ProviderDetails(
       });
       return;
     }
-    if (await saveAddProvider(id, sent, targets)) signIn();
+    if (await saveAddProvider(id, view, m)) signIn();
     else setScrollTo({ key: several ? "environments" : "accentColor" });
   };
 
@@ -422,7 +423,7 @@ function ProviderDetails(
               }}
             />,
             <FieldRow
-              key={`color:${picks}`}
+              key={`color:${picks}:${fixed}`}
               label={m(msg("Hex color"))}
               placeholder="#2563eb"
               defaultValue={draft.accentColor}

@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts/providerInstance";
 import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
 import type { ServerSettings } from "@t3tools/contracts/settings";
+import { containsSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 import { type M, mSource, msg, type Msg } from "gt-i18n";
 
@@ -57,6 +58,7 @@ import {
   settleProviderSecret,
   settleProviderVariable,
 } from "./providerSecretForms.ts";
+import { deriveProviderSettingsFields } from "./providerSettingsForm.ts";
 import { getProviderSummary } from "./providerStatus.ts";
 import type { ProvidersEnvironment } from "./providersMatrix.ts";
 import {
@@ -203,11 +205,13 @@ export function newProviderInstanceIdProblem(
   return taken.has(id) ? resolve(msg`An instance named '${{ id }}' already exists.`) : null;
 }
 
+const CHATGPT_NAME_PREFIX = "ChatGPT - ";
+
 export const newChatGptAccountId = (uuid: string) => ProviderInstanceId.make(`codex_${uuid}`);
 
 export const newChatGptAccount = (name: string): ProviderInstanceConfig => ({
   driver: CODEX_DRIVER,
-  displayName: `ChatGPT - ${name.trim()}`,
+  displayName: `${CHATGPT_NAME_PREFIX}${name.trim()}`,
   enabled: true,
   config: { enabled: true, setupMode: "managed" },
 });
@@ -284,14 +288,9 @@ function newProviderDenial(
 function newProviderLock(
   environment: ProvidersEnvironment,
   option: Pick<NewProviderOption, "key" | "driverKind">,
-  agent: AcpRegistrySearchAgent | undefined,
 ) {
   if (!environment.canManage) {
     return msg("This session can view providers but can't change their settings.");
-  }
-  const instances = environment.config?.settings.providerInstances ?? {};
-  if (agent !== undefined && isConfiguredAcpRegistryAgent(instances, agent.id)) {
-    return msg("Already added");
   }
   return newProviderDenial(environment.config?.managedPolicy, option);
 }
@@ -337,9 +336,44 @@ export const sameSentProvider = (left: SentProvider, right: SentProvider) =>
   left.instanceId === right.instanceId &&
   JSON.stringify(left.instance) === JSON.stringify(right.instance);
 
+const configOf = ({ config }: ProviderInstanceConfig): Record<string, unknown> =>
+  config !== null && typeof config === "object" ? (config as Record<string, unknown>) : {};
+
+/** Whether an environment holds the instance as it was sent. It never sends a secret's value back. */
+function holdsSentProvider(
+  held: ProviderInstanceConfig | undefined,
+  sent: ProviderInstanceConfig,
+): boolean {
+  if (
+    held === undefined ||
+    held.driver !== sent.driver ||
+    held.displayName !== sent.displayName ||
+    held.accentColor !== sent.accentColor
+  ) {
+    return false;
+  }
+  const definition = providerClients.get(sent.driver);
+  const secretKeys = new Set(
+    (definition === undefined ? [] : deriveProviderSettingsFields(definition))
+      .filter(({ secret }) => secret === true)
+      .map(({ key }) => key),
+  );
+  const [heldConfig, sentConfig] = [configOf(held), configOf(sent)];
+  const comparable = (variables: ProviderInstanceConfig["environment"] = []) =>
+    JSON.stringify(
+      variables.map(({ name, sensitive, value }) => [name, sensitive, sensitive ? null : value]),
+    );
+  return (
+    [...new Set([...Object.keys(heldConfig), ...Object.keys(sentConfig)])].every(
+      (key) =>
+        secretKeys.has(key) || JSON.stringify(heldConfig[key]) === JSON.stringify(sentConfig[key]),
+    ) && comparable(held.environment) === comparable(sent.environment)
+  );
+}
+
 /**
  * The environments Add provider lists, and the ones its next save goes to. One whose reply was lost
- * counts as saved once it reports the instance: its ID was free when it was sent.
+ * counts as saved once it reports the instance as it was sent.
  */
 function newProviderTargets(
   environments: ReadonlyArray<ProvidersEnvironment>,
@@ -348,21 +382,58 @@ function newProviderTargets(
   choice: NewProviderChoice,
 ) {
   const { attempt } = choice;
-  const targets = environmentFormTargets({
-    environments,
-    choice,
-    landed: (attempt?.outcome.failed ?? []).flatMap(({ environment: { environmentId } }) => {
-      const now = environments.find((entry) => entry.environmentId === environmentId);
-      const { instanceId, instance } = attempt!.draft;
-      const added = now?.config?.settings.providerInstances[instanceId];
-      return added?.driver === instance.driver && added.displayName === instance.displayName
-        ? [environmentId]
-        : [];
-    }),
-    ready: isReady,
-    lock: (environment) => newProviderLock(environment, option, agent),
-    lists: () => true,
-  });
+  /** Under an ID other than the one this form gave it. */
+  const hasAgent = ({ config }: ProvidersEnvironment) => {
+    if (agent === undefined) return false;
+    const others = Object.fromEntries(
+      Object.entries(config?.settings.providerInstances ?? {}).filter(
+        ([id]) => id !== attempt?.draft.instanceId,
+      ),
+    );
+    return isConfiguredAcpRegistryAgent(others, agent.id);
+  };
+  const targetsWith = (lock: (environment: ProvidersEnvironment) => Msg | string | null) =>
+    environmentFormTargets({
+      environments,
+      // Where the agent already is, there is nothing to add, so the save doesn't wait for it.
+      choice: {
+        ...choice,
+        picked: new Set(
+          environments.flatMap((environment) =>
+            choice.picked.has(environment.environmentId) && !hasAgent(environment)
+              ? [environment.environmentId]
+              : [],
+          ),
+        ),
+      },
+      landed: (attempt?.outcome.failed ?? []).flatMap(({ environment: { environmentId } }) => {
+        const now = environments.find((entry) => entry.environmentId === environmentId);
+        const { instanceId, instance } = attempt!.draft;
+        return holdsSentProvider(now?.config?.settings.providerInstances[instanceId], instance)
+          ? [environmentId]
+          : [];
+      }),
+      ready: isReady,
+      lock,
+      lists: () => true,
+    });
+  const lockOf = (environment: ProvidersEnvironment) =>
+    hasAgent(environment) ? msg("Already added") : newProviderLock(environment, option);
+  let targets = targetsWith(lockOf);
+  if (targets.fixed && attempt !== null && containsSecretReference(attempt.draft.instance)) {
+    // The others would get the very same reference, which names a secret they don't have.
+    const { saved, failed } = attempt.outcome;
+    const owners = new Set([
+      ...choice.saved,
+      ...saved.map(({ environmentId }) => environmentId),
+      ...failed.map(({ environment }) => environment.environmentId),
+    ]);
+    targets = targetsWith((environment) =>
+      owners.has(environment.environmentId)
+        ? lockOf(environment)
+        : msg("The details use a secret of another environment. Add the provider here separately."),
+    );
+  }
   const { listed } = targets;
   return {
     ...targets,
@@ -375,6 +446,25 @@ function newProviderTargets(
     stuck: targets.chosen.length === 0 && targets.waiting.length > 0,
   };
 }
+
+/** The form as it was sent, for once that can't change any more. */
+const sentEntry = ({ instance }: SentProvider, chatGpt: boolean): NewProviderEntry => ({
+  draft: {
+    driver: instance.driver,
+    label: (instance.displayName ?? "").slice(chatGpt ? CHATGPT_NAME_PREFIX.length : 0),
+    accentColor: instance.accentColor ?? "",
+    instanceIdOverride: null,
+    config: configOf(instance),
+    environment: instance.environment,
+  },
+  texts: EMPTY_PROVIDER_DRAFT,
+  named: true,
+  variables: (instance.environment ?? []).map((variable, index) => ({
+    id: -1 - index,
+    form: providerVariableForm(variable),
+  })),
+  secrets: {},
+});
 
 /** Adds the instance to each environment with a write of its own. */
 export function addProviderTo(
@@ -573,7 +663,8 @@ export function chooseNewProvider(
   resolve: M = mSource,
 ): NewProviderForm {
   const { key } = option;
-  if (form.option?.key === key) return form;
+  // A save on its way belongs to the provider it was started for.
+  if (form.option?.key === key || form.choice.saving.size > 0) return form;
   return {
     option,
     drafts: {
@@ -591,27 +682,29 @@ export function chooseNewProvider(
   };
 }
 
-/** Picks the registry agent to add. Another one starts over, with its own name. */
-export const chooseAcpAgent = (
+/** Picks the registry agent to add. Another one starts over, also where the last one was saved. */
+export function chooseAcpAgent(
   form: NewProviderForm,
   agent: AcpRegistrySearchAgent,
-): NewProviderForm =>
-  updateEntry({ ...form, attempted: false }, ({ draft }) =>
-    draft.agent?.id === agent.id
-      ? {}
-      : {
-          draft: {
-            driver: draft.driver,
-            agent,
-            label: agent.name,
-            accentColor: "",
-            instanceIdOverride: null,
-            config: acpRegistryAgentConfig(agent),
-          },
-          texts: EMPTY_PROVIDER_DRAFT,
-          named: false,
-        },
+): NewProviderForm {
+  const entry = form.option === null ? undefined : form.drafts[form.option.key];
+  if (entry?.draft.agent?.id === agent.id || form.choice.saving.size > 0) return form;
+  return updateEntry(
+    { ...form, choice: environmentFormChoice([...form.choice.picked]), attempted: false },
+    ({ draft }) => ({
+      draft: {
+        driver: draft.driver,
+        agent,
+        label: agent.name,
+        accentColor: "",
+        instanceIdOverride: null,
+        config: acpRegistryAgentConfig(agent),
+      },
+      texts: EMPTY_PROVIDER_DRAFT,
+      named: false,
+    }),
   );
+}
 
 const withoutReferences = (entry: NewProviderEntry): NewProviderEntry => ({
   ...entry,
@@ -754,9 +847,7 @@ export function newProviderCloseQuestion(
   return form.choice.saving.size > 0 && view?.downloads === true
     ? {
         title: msg("Close while it downloads?"),
-        message: msg(
-          "The agent is added once its download finishes. If that fails, you have to add it again.",
-        ),
+        message: msg("The agent is still added once its download finishes."),
         stay: msg("Keep open"),
         leave: msg("Close"),
       }
@@ -767,6 +858,21 @@ export function newProviderCloseQuestion(
         leave: msg("Discard changes"),
       };
 }
+
+/** What to say when a save fails after its sheet was closed, or null when all of it worked. */
+export const newProviderLateFailure = (
+  outcome: EnvironmentWriteOutcome<ProvidersEnvironment>,
+  title: string,
+  resolve: M,
+): { readonly title: string; readonly message: string } | null =>
+  outcome.failed.length === 0
+    ? null
+    : {
+        title: resolve(msg`Could not add ${{ provider: title }}`),
+        message: outcome.failed
+          .map(({ environment, reason }) => `${environment.label}: ${reason(resolve)}`)
+          .join("\n"),
+      };
 
 export type NewProviderProblem = "name" | "id" | "variables" | ProviderTextId;
 
@@ -889,7 +995,6 @@ export function newProviderView(
   const { option } = form;
   const entry = option === null ? undefined : form.drafts[option.key];
   if (option === null || entry === undefined) return null;
-  const { texts, secrets, variables } = entry;
   const { driver } = entry.draft;
   const chatGpt = entry.draft.chatGptId !== undefined;
   const targets = newProviderTargets(environments, option, entry.draft.agent, form.choice);
@@ -898,18 +1003,15 @@ export function newProviderView(
   const ready = picked.filter(isReady);
   // Once an environment has it, or may, the others get the very same one.
   const sentBefore = targets.fixed && attempt !== null ? attempt.draft : null;
+  const shown = sentBefore === null ? entry : sentEntry(sentBefore, chatGpt);
+  const { texts, secrets, variables } = shown;
   const taken = takenProviderInstanceIds(...ready.map(({ config }) => config.settings));
   // Only the provider's first account goes by the provider's own name.
   const suggestedName =
     !chatGpt && taken.has(defaultInstanceIdForDriver(driver)) ? "" : entry.draft.label;
   const draft: NewProviderDraft = {
-    ...entry.draft,
-    label:
-      sentBefore !== null && !chatGpt
-        ? (sentBefore.instance.displayName ?? "")
-        : entry.named
-          ? entry.draft.label
-          : suggestedName,
+    ...shown.draft,
+    label: shown.named ? shown.draft.label : suggestedName,
   };
   const describe = (edited: NewProviderDraft) =>
     // An environment that is away doesn't take the details with it.
@@ -918,7 +1020,8 @@ export function newProviderView(
   const { withSecrets, secretProblems } = applySecrets(draft, secrets, describe, picked, resolve);
   const { edited: complete, variableProblems } = applyVariables(
     withSecrets,
-    variables,
+    // What was sent is complete, and its secrets are not shown again.
+    sentBefore === null ? variables : [],
     describe,
     picked,
     resolve,
@@ -962,8 +1065,10 @@ export function newProviderView(
     provider: providerName(draft.driver),
     /** Takes a name and nothing else. */
     chatGpt,
-    agent: draft.agent,
-    title: draft.agent?.name ?? resolve(option.label),
+    agent: entry.draft.agent,
+    /** The chosen environments, also where the picked agent already is. */
+    searched: environments.filter(({ environmentId }) => form.choice.picked.has(environmentId)),
+    title: entry.draft.agent?.name ?? resolve(option.label),
     /** The provider's own settings, which a searched agent and a ChatGPT account come with. */
     hasOwnSettings: !chatGpt && option.key !== ACP_AGENT_KEY,
     /** A command takes its variables with it. Any other provider gets them on its own page. */

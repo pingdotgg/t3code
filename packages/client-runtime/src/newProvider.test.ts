@@ -118,6 +118,17 @@ describe("new provider", () => {
       instanceId: "acpRegistry_devin",
       instance: { displayName: "Devin" },
     });
+
+    // Where it already is, there is nothing to add, so the rest is not held up.
+    const has = environment("mini", { other: sent!.instance });
+    expect(view(form, mac, has).targets).toMatchObject({ chosen: [{ label: "mac" }], waiting: [] });
+    const choice = settleFormSave(form.choice, sent!, new Set(), outcome, sameSentProvider);
+    form = chooseAcpAgent({ ...form, choice }, {
+      id: "amp",
+      name: "Amp",
+      icon: null,
+    } as AcpRegistrySearchAgent);
+    expect(view(form, mac, mini).sent).toMatchObject({ instance: { config: { agentId: "amp" } } });
   });
 
   it("keeps a secret as typed, and drops a reference once the environments change", () => {
@@ -144,6 +155,24 @@ describe("new provider", () => {
     expect(view(form, mac)).toMatchObject({ sent: null, problems: [id] });
     form = toggleNewProviderEnvironment(form, mac.environmentId);
     expect(view(form, mac).problems).toEqual([]);
+
+    const mini = environment("mini");
+    form = toggleNewProviderEnvironment(form, mac.environmentId);
+    const { sent } = view(form, mac);
+    const reference = { _tag: "SecretReference", provider: "vault", reference: "op://a/b" };
+    const draft = {
+      ...sent!,
+      instance: { ...sent!.instance, config: { serverPassword: reference } },
+    };
+    const choice = settleFormSave(
+      form.choice,
+      draft,
+      new Set(),
+      { saved: [mac], failed: [] },
+      sameSentProvider,
+    );
+    form = toggleNewProviderEnvironment({ ...form, choice }, mini.environmentId);
+    expect(view(form, mac, mini).targets).toMatchObject({ chosen: [], stuck: true });
   });
 
   it("keeps a command's variables as typed and sends them once they are right", () => {
@@ -191,6 +220,12 @@ describe("new provider", () => {
     const partly = view(form, environment("mac", saved), mini);
     expect(partly.sent).toEqual(sent);
     expect(partly.targets).toMatchObject({ chosen: [{ label: "mini" }], complete: false });
+    // The locked fields say what the others will get.
+    expect(partly.draft.label).toBe("Side");
+    const other = { [sent.instanceId]: { ...sent.instance, config: { homePath: "~/.other" } } };
+    expect(view(form, environment("mac", saved), environment("mini", other)).targets.complete).toBe(
+      false,
+    );
     expect(view(form, environment("mac", saved), environment("mini", saved)).targets).toMatchObject(
       { chosen: [], complete: true, landed: true },
     );

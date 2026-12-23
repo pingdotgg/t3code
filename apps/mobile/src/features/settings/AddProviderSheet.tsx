@@ -11,6 +11,7 @@ import {
   chooseNewProvider,
   updateNewProviderArguments,
   newProviderCloseQuestion,
+  newProviderLateFailure,
   newProviderVariable,
   newProviderVariablePage,
   type NewProviderVariable,
@@ -74,6 +75,17 @@ import { AccentSwatches } from "./SettingsProviderRouteScreen";
 type Step = "environments" | "agent" | "details" | "sign-in";
 type DetailsScroller = ReturnType<typeof detailsScroller>;
 
+/** Tells a save that finishes late whether its sheet is still there to say so. */
+function sheetClosing() {
+  let closed = false;
+  return {
+    close: () => {
+      closed = true;
+    },
+    isClosed: () => closed,
+  };
+}
+
 /** Brings the first problem of the details into view, or their top. */
 function detailsScroller() {
   let view: ScrollViewInstance | null = null;
@@ -116,6 +128,7 @@ export function AddProviderSheet(props: {
     readonly checked: boolean;
   } | null>(null);
   const [scroller] = useState(detailsScroller);
+  const [closing] = useState(sheetClosing);
   const [finished, setFinished] = useState(false);
   const [landedShown, setLandedShown] = useState(false);
   const view = newProviderView(form, environments, m);
@@ -175,6 +188,11 @@ export function AddProviderSheet(props: {
           { reportFailure: false, reportDefect: false },
         ),
     );
+    if (closing.isClosed()) {
+      const failure = newProviderLateFailure(outcome, current.title, m);
+      if (failure !== null) Dialog.alert(failure.title, failure.message);
+      return;
+    }
     setForm((latest) => ({
       ...latest,
       choice: settleFormSave(latest.choice, sent, targets.reached, outcome, sameSentProvider),
@@ -218,7 +236,8 @@ export function AddProviderSheet(props: {
           onBack: back("agent"),
           children: (
             <AgentChoices
-              environments={view.picked}
+              environments={view.searched}
+              disabled={saving}
               onChoose={(agent) => {
                 setForm((current) => chooseAcpAgent(current, agent));
                 setSteps((open) => [...open, "details"]);
@@ -355,7 +374,10 @@ export function AddProviderSheet(props: {
             {
               text: m(question.leave),
               style: "destructive",
-              onPress: () => setDiscarded(true),
+              onPress: () => {
+                closing.close();
+                setDiscarded(true);
+              },
             },
           ]);
   const { featured, more, agents } = newProviderOptions(environments);
@@ -384,12 +406,22 @@ export function AddProviderSheet(props: {
       }
     >
       <SheetFormScrollView>
-        <ProviderChoices options={featured} onChoose={choose} />
+        <ProviderChoices options={featured} disabled={saving} onChoose={choose} />
         {more.length === 0 ? null : (
-          <ProviderChoices title={gt`More providers`} options={more} onChoose={choose} />
+          <ProviderChoices
+            title={gt`More providers`}
+            options={more}
+            disabled={saving}
+            onChoose={choose}
+          />
         )}
         {agents.length === 0 ? null : (
-          <ProviderChoices title={gt`Other agents`} options={agents} onChoose={choose} />
+          <ProviderChoices
+            title={gt`Other agents`}
+            options={agents}
+            disabled={saving}
+            onChoose={choose}
+          />
         )}
       </SheetFormScrollView>
     </Sheet>
@@ -399,6 +431,7 @@ export function AddProviderSheet(props: {
 function ProviderChoices(props: {
   readonly title?: string;
   readonly options: ReadonlyArray<NewProviderOption>;
+  readonly disabled: boolean;
   readonly onChoose: (option: NewProviderOption) => void;
 }) {
   const m = useMessages();
@@ -412,6 +445,7 @@ function ProviderChoices(props: {
           note={option.note === undefined ? null : { tone: "muted", text: m(option.note) }}
           {...(option.badgeLabel ? { value: option.badgeLabel } : {})}
           chevron
+          disabled={props.disabled}
           onPress={() => props.onChoose(option)}
         />
       ))}
@@ -422,6 +456,7 @@ function ProviderChoices(props: {
 /** Searches the ACP Registry for what runs on the chosen environments. */
 function AgentChoices(props: {
   readonly environments: ReadonlyArray<ProvidersEnvironment>;
+  readonly disabled: boolean;
   readonly onChoose: (agent: AcpRegistrySearchAgent) => void;
 }) {
   const gt = useGT();
@@ -455,7 +490,7 @@ function AgentChoices(props: {
             title={agent.name}
             note={{ tone: "muted", text: note === null ? agent.description : m(note) }}
             {...(added ? { value: gt`Added` } : {})}
-            disabled={added}
+            disabled={added || props.disabled}
             chevron={!added}
             onPress={() => props.onChoose(agent)}
           />

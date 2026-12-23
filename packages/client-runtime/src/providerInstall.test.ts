@@ -9,6 +9,7 @@ it("follows an install by what the environment reports, until it reports the pro
     driver: "codex",
     enabled: true,
     installed: false,
+    checkedAt: "before",
     status: "error",
     auth: { status: "unauthenticated" },
     setup: { canAuthenticate: true, canInstall: true },
@@ -19,7 +20,7 @@ it("follows an install by what the environment reports, until it reports the pro
     downloadedBytes: 0,
   } as ProviderInstallState;
   const step = (installation: ProviderInstallState | null, provider = codex) =>
-    providerInstallStep(provider, installation, "Mac mini", new Intl.NumberFormat("en"));
+    providerInstallStep(provider, installation, "Mac mini", "before", new Intl.NumberFormat("en"));
 
   // Nothing is offered until the environment has answered, as after a dropped connection.
   expect(step(null)).toMatchObject({ kind: "checking" });
@@ -37,4 +38,8 @@ it("follows an install by what the environment reports, until it reports the pro
   });
   expect(step({ ...idle, phase: "succeeded" })).toMatchObject({ kind: "checking" });
   expect(step({ ...idle, phase: "succeeded" }, { ...codex, installed: true })).toBeNull();
+  // Removed again, or never found: the last install doesn't stand in the way of another.
+  expect(step({ ...idle, phase: "succeeded" }, { ...codex, checkedAt: "after" })).toMatchObject({
+    kind: "offer",
+  });
 });

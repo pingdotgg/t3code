@@ -60,6 +60,8 @@ export function providerInstallStep(
   provider: ServerProvider,
   installation: ProviderInstallState | null,
   environment: string,
+  /** `checkedAt` of the provider while the install ran, or null if none was seen running. */
+  checkedDuringInstall: string | null,
   format: Intl.NumberFormat,
   resolve: M = mSource,
 ): ProviderInstallStep | null {
@@ -78,10 +80,11 @@ export function providerInstallStep(
       operationId,
     };
   }
-  // The environment looks at the provider again by itself once an install is done.
+  // The environment looks at the provider again by itself once an install is done. If that finds
+  // nothing, or the program was removed since, it is offered again.
   if (
     installation === null ||
-    installation.phase === "succeeded" ||
+    (installation.phase === "succeeded" && provider.checkedAt === checkedDuringInstall) ||
     isProviderCheckPending(provider)
   ) {
     return { kind: "checking", status: resolve(msg`Checking ${{ name }}.`) };

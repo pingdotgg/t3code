@@ -178,6 +178,8 @@ export function ProviderAccount(props: {
   );
   const installError =
     installResult._tag === "Failure" ? m(msg("Could not read the installation state.")) : null;
+  // While an install runs, so the environment's next look at the provider can be told from this one.
+  const [checkedDuringInstall, setCheckedDuringInstall] = useState<string | null>(null);
   const megabytes = new Intl.NumberFormat(useFormattingLocale(), {
     minimumFractionDigits: 1,
     maximumFractionDigits: 1,
@@ -186,9 +188,13 @@ export function ProviderAccount(props: {
     provider,
     AsyncResult.getOrElse(installResult, () => null),
     props.environmentLabel,
+    checkedDuringInstall,
     megabytes,
     m,
   );
+  if (install?.kind === "running" && checkedDuringInstall !== provider.checkedAt) {
+    setCheckedDuringInstall(provider.checkedAt);
+  }
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [consented, setConsented] = useState<string | null>(null);

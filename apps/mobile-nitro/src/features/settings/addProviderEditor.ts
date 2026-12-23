@@ -3,6 +3,7 @@ import {
   addProviderTo,
   type NewProviderForm,
   type newProviderCloseQuestion,
+  newProviderLateFailure,
   newProviderForm,
   type NewProviderView,
   sameSentProvider,
@@ -101,9 +102,10 @@ export async function askToCloseAddProvider(
 /** Adds the provider where it is still missing. True once every chosen environment has it. */
 export async function saveAddProvider(
   id: number,
-  sent: NonNullable<NewProviderView["sent"]>,
-  { chosen, reached, waiting }: NewProviderView["targets"],
+  { sent, targets: { chosen, reached, waiting }, title }: NewProviderView,
+  m: MessageResolver,
 ): Promise<boolean> {
+  if (sent === null) return false;
   updateAddProvider(id, (form) => ({
     ...form,
     attempted: true,
@@ -130,6 +132,12 @@ export async function saveAddProvider(
         { reportFailure: false, reportDefect: false },
       ),
   );
+  if (read(id) === null) {
+    // The sheet that would say so was closed meanwhile.
+    const failure = newProviderLateFailure(outcome, title, m);
+    if (failure !== null) void showAlert(failure.title, failure.message);
+    return false;
+  }
   updateAddProvider(id, (form) => ({
     ...form,
     choice: settleFormSave(form.choice, sent, reached, outcome, sameSentProvider),
