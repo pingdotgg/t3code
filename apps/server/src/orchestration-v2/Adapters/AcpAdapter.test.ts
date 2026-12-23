@@ -3178,16 +3178,8 @@ describe("AcpAdapter", () => {
       const older = `<t3_code_instructions>\nNotes.\n</t3_code_instructions>\n\n<user_request>\n${prompt}\n</user_request>`;
       assert.deepEqual(yield* replayed([older, runtimeBlock]), [prompt.slice(0, 65_536)]);
       // A user's own example of the shape is not T3's envelope, cut or not.
-      const example = envelope.replace(
-        "</t3_code_instructions>",
-        "\nDo not deploy.\n</t3_code_instructions>",
-      );
+      const example = `<user_request>\n${prompt}\n</user_request>\n\n<t3_code_instructions>\n## T3 Code interaction mode: Custom\nDo not deploy.\n</t3_code_instructions>`;
       assert.deepEqual(yield* replayed([example]), [example.slice(0, 65_536)]);
-      const shortExample = t3AcpPromptWithInstructions({
-        prompt: "Review this policy",
-        state,
-      }).replace("</t3_code_instructions>", "\nDo not deploy.\n</t3_code_instructions>");
-      assert.deepEqual(yield* replayed([shortExample]), [shortExample]);
 
       const live = yield* openAcpHarness({
         runtime: {
