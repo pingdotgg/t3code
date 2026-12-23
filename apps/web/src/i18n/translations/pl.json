@@ -4775,7 +4775,6 @@
   "62c756d18cdfaa1a": "Parowanie nie powiodło się",
   "d3d17822e1244e3f": "Dodać ten backend?",
   "a27785e04cae4305": "Parowanie backendu",
-  "b76d0fbe8c84322f": "Otwieranie T3 Code…",
   "8049e9ba2e8b4867": "Token parowania",
   "4f7aa9206a014532": ["Host:", " ", { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }],
   "ff5f1c260e87ecde": "Sprawdź, czy backend jest osiągalny z tej przeglądarki, obsługuje CORS dla klientów hostowanych i jest serwowany po HTTPS, gdy ta strona jest otwierana z HTTPS.",

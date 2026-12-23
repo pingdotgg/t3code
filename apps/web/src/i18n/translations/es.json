@@ -4277,7 +4277,6 @@
   "62c756d18cdfaa1a": "Falló el emparejamiento",
   "d3d17822e1244e3f": "¿Añadir este backend?",
   "a27785e04cae4305": "Backend de emparejamiento",
-  "b76d0fbe8c84322f": "Abriendo T3 Code…",
   "8049e9ba2e8b4867": "Token de emparejamiento",
   "4f7aa9206a014532": ["Host:", " ", { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }],
   "ff5f1c260e87ecde": "Comprueba que se puede acceder al backend desde este navegador, que admite CORS para clientes alojados y que se sirve por HTTPS cuando abres esta página desde HTTPS.",

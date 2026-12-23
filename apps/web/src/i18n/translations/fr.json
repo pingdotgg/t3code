@@ -4308,7 +4308,6 @@
   "62c756d18cdfaa1a": "Échec de l’appairage",
   "d3d17822e1244e3f": "Ajouter ce backend ?",
   "a27785e04cae4305": "Backend d’appairage",
-  "b76d0fbe8c84322f": "Ouverture de T3 Code…",
   "8049e9ba2e8b4867": "Jeton d’appairage",
   "4f7aa9206a014532": ["Hôte :", " ", { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }],
   "ff5f1c260e87ecde": "Vérifiez que le backend est joignable depuis ce navigateur, qu’il prend en charge CORS pour les clients hébergés et qu’il est servi en HTTPS si cette page est ouverte en HTTPS.",

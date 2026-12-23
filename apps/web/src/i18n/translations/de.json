@@ -4442,7 +4442,6 @@
   "62c756d18cdfaa1a": "Kopplung fehlgeschlagen",
   "d3d17822e1244e3f": "Dieses Backend hinzufügen?",
   "a27785e04cae4305": "Backend wird gekoppelt",
-  "b76d0fbe8c84322f": "T3 Code wird geöffnet…",
   "8049e9ba2e8b4867": "Kopplungstoken",
   "4f7aa9206a014532": ["Host:", " ", { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }],
   "ff5f1c260e87ecde": "Prüfe, ob das Backend von diesem Browser aus erreichbar ist, CORS für gehostete Clients unterstützt und über HTTPS ausgeliefert wird, wenn du diese Seite über HTTPS öffnest.",

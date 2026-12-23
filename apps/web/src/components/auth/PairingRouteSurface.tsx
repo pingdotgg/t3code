@@ -19,27 +19,8 @@ import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { MessageResolver } from "../../i18n/messages";
 
-/** For someone who only opened a link, there is nothing here to read or do. */
-function OpeningSurface() {
-  return (
-    <div
-      role="status"
-      className="flex h-full items-center justify-center bg-background text-sm text-muted-foreground"
-    >
-      {/* Same place as the boot splash around it, so the logo stays still. */}
-      <div className="relative">
-        <img alt="" src="/apple-touch-icon.png" className="size-16 object-contain" />
-        <p className="absolute top-full left-1/2 mt-6 -translate-x-1/2 whitespace-nowrap">
-          <T>Opening T3 Code…</T>
-        </p>
-      </div>
-    </div>
-  );
-}
-
 export function PairingPendingSurface() {
   const gt = useGT();
-  if (peekPairingTokenFromUrl()) return <OpeningSurface />;
   return (
     <StandalonePage>
       <StandalonePageHeader
@@ -110,7 +91,7 @@ export function PairingRouteSurface({
     autoSubmit(autoPairToken);
   }, [autoPairToken]);
 
-  if (isOpeningLink) return <OpeningSurface />;
+  if (isOpeningLink) return <PairingPendingSurface />;
 
   return (
     <StandalonePage>

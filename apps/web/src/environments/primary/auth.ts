@@ -377,20 +377,40 @@ export async function submitServerAuthCredential(credential: string): Promise<vo
   stripPairingTokenFromUrl();
 }
 
-let linkSignIn: { readonly credential: string; readonly result: Promise<boolean> } | null = null;
-
-/** One exchange per link, since route loads can overlap and its code works once. */
-function signInWithLink(credential: string): Promise<boolean> {
-  if (linkSignIn?.credential !== credential) {
-    linkSignIn = {
-      credential,
-      result: submitServerAuthCredential(credential).then(
-        () => true,
-        () => false,
-      ),
-    };
+async function resolvePairingGate(linkCredential: string | null): Promise<ServerAuthGateState> {
+  const currentSession = await fetchSessionState();
+  // Without a session nothing has connected yet, so a link can sign in before the app mounts
+  // instead of reloading it afterwards. The pairing page retries a failure and explains it.
+  if (linkCredential !== null && !currentSession.authenticated) {
+    const signedIn = await submitServerAuthCredential(linkCredential).then(
+      () => true,
+      () => false,
+    );
+    if (signedIn) return { status: "authenticated" };
   }
-  return linkSignIn.result;
+  return { status: "requires-auth", auth: currentSession.auth };
+}
+
+let linkGate: {
+  readonly credential: string;
+  readonly result: Promise<ServerAuthGateState>;
+} | null = null;
+
+/**
+ * Route loads can overlap and a link's code works once, so they share one attempt. A refused link
+ * stays remembered: the load that follows mounting must not race the pairing page's own retry.
+ */
+function resolveLinkGate(credential: string): Promise<ServerAuthGateState> {
+  if (linkGate?.credential === credential) return linkGate.result;
+  const attempt = { credential, result: resolvePairingGate(credential) };
+  linkGate = attempt;
+  const forget = () => {
+    if (linkGate === attempt) linkGate = null;
+  };
+  void attempt.result.then((state) => {
+    if (state.status === "authenticated") forget();
+  }, forget);
+  return attempt.result;
 }
 
 export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGateState> {
@@ -401,14 +421,8 @@ export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGat
     explicitPairingRequested = true;
   }
   if (explicitPairingRequested) {
-    const currentSession = await fetchSessionState();
-    const linkCredential = currentSession.authenticated ? null : peekPairingTokenFromUrl();
-    // Without a session nothing has connected yet, so a link can sign in before the app mounts
-    // instead of reloading it afterwards. The pairing page retries a failure and explains it.
-    if (linkCredential !== null && (await signInWithLink(linkCredential))) {
-      return { status: "authenticated" };
-    }
-    return { status: "requires-auth", auth: currentSession.auth };
+    const linkCredential = peekPairingTokenFromUrl();
+    return linkCredential ? resolveLinkGate(linkCredential) : resolvePairingGate(null);
   }
 
   const urlCredential = takePairingTokenFromUrl();
@@ -449,7 +463,7 @@ export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGat
 }
 
 export function __resetServerAuthBootstrapForTests() {
-  linkSignIn = null;
+  linkGate = null;
   bootstrapPromise = null;
   resolvedAuthenticatedGateState = null;
   explicitPairingRequested = false;
