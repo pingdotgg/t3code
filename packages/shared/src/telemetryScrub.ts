@@ -167,6 +167,8 @@ export function scrubErrorTag(name: unknown): string {
 // A stack location: V8 writes `at fn (location)` or `at location`, and Safari and Firefox write
 // `fn@location`.
 const STACK_LOCATION = /^(?:at (?:.*\()?|[^\s@]*@)(\S+?):(\d{1,7})(?::\d+)?\)?$/u;
+// A frame line, also one without a file, such as `at Array.map (<anonymous>)`.
+const STACK_FRAME = /^(?:at\s|[^\s@]*@)/u;
 // The shapes ingest keeps: a workspace source file or a bundle chunk.
 const APP_FILE =
   /(?:^|\/)((?:apps|packages)\/[a-z0-9-]{1,40}\/src\/[A-Za-z0-9_./-]{1,160}|(?:dist|assets)\/[A-Za-z0-9._-]{1,120})$/u;
@@ -189,7 +191,7 @@ export function extractAppStackFrames(error: unknown, maxFrames = 8): Array<stri
   }
   const lines = stack.split("\n").map((line) => line.trim().replaceAll("\\", "/"));
   while (lines.at(-1) === "") lines.pop();
-  const first = lines.findLastIndex((line) => !STACK_LOCATION.test(line)) + 1;
+  const first = lines.findLastIndex((line) => !STACK_FRAME.test(line)) + 1;
   const frames: Array<string> = [];
   for (const line of lines.slice(first)) {
     if (frames.length >= maxFrames) break;

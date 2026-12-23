@@ -138,6 +138,9 @@ describe("extractAppStackFrames", () => {
     const stack = [
       `TypeError: ${message}`,
       "    at handler (/Users/sam/Code/t3code/apps/server/src/ws.ts:120:14)",
+      // Frames without a file location are still frames.
+      "    at Array.map (<anonymous>)",
+      "    at async Promise.all (index 0)",
       "    at C:\\Users\\sam\\t3code\\packages\\shared\\src\\model.ts:8:2",
       "    at run (/Users/sam/Code/t3code/node_modules/effect/dist/Effect.js:10:1)",
       "    at main (/usr/lib/node_modules/t3/dist/bin.mjs:4411:9)",
