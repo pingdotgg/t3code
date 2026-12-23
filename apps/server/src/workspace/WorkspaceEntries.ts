@@ -806,18 +806,14 @@ export const make = Effect.gen(function* () {
     // and keep only the first paths in sort order to bound memory.
     const query = input.query?.toLowerCase() ?? "";
     const foldedQuery = foldSearchText(query);
-    // Folding composes marks it keeps ("α\u0301" -> "ά"), so the plain match stays too.
-    const matchesQuery = (entry: string) =>
-      entry.toLowerCase().includes(query) || foldSearchText(entry).includes(foldedQuery);
     let paths: Array<string> = [];
+    // Kept apart so accent-insensitive matches never push a literal match past the limit.
+    let foldedPaths: Array<string> = [];
     let truncated = false;
     let pending = Buffer.alloc(0);
-    const keepSmallest = () => {
-      paths = paths.toSorted();
-      if (paths.length > IGNORED_FILES_LIMIT) {
-        truncated = true;
-        paths = paths.slice(0, IGNORED_FILES_LIMIT);
-      }
+    const smallest = (matches: Array<string>) => {
+      if (matches.length > IGNORED_FILES_LIMIT) truncated = true;
+      return matches.toSorted().slice(0, IGNORED_FILES_LIMIT);
     };
     const onStdoutChunk = (chunk: Uint8Array) => {
       const buffer = pending.length === 0 ? Buffer.from(chunk) : Buffer.concat([pending, chunk]);
@@ -825,9 +821,17 @@ export const make = Effect.gen(function* () {
       for (let end = buffer.indexOf(0); end !== -1; end = buffer.indexOf(0, start)) {
         const entry = buffer.toString("utf8", start, end);
         start = end + 1;
-        if (entry.length > 0 && !entry.endsWith("/") && matchesQuery(entry)) {
+        if (entry.length === 0 || entry.endsWith("/")) continue;
+        if (entry.toLowerCase().includes(query)) {
           paths.push(entry);
-          if (paths.length > IGNORED_FILES_LIMIT * 4) keepSmallest();
+          if (paths.length > IGNORED_FILES_LIMIT * 4) paths = smallest(paths);
+        } else if (
+          // Folding an ASCII path changes nothing, so only an accented query can still match it.
+          (foldedQuery !== query || /[^\x00-\x7f]/.test(entry)) &&
+          foldSearchText(entry).includes(foldedQuery)
+        ) {
+          foldedPaths.push(entry);
+          if (foldedPaths.length > IGNORED_FILES_LIMIT * 4) foldedPaths = smallest(foldedPaths);
         }
       }
       pending = buffer.subarray(start);
@@ -858,7 +862,11 @@ export const make = Effect.gen(function* () {
       })
       .pipe(Effect.orElseSucceed(() => undefined));
     if (!result || result.exitCode !== 0) return { files: [], truncated: false };
-    keepSmallest();
+    paths = [...smallest(paths), ...smallest(foldedPaths)];
+    if (paths.length > IGNORED_FILES_LIMIT) {
+      truncated = true;
+      paths = paths.slice(0, IGNORED_FILES_LIMIT);
+    }
     const files = yield* Effect.forEach(
       paths,
       (relativePath) =>
