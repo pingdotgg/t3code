@@ -77,6 +77,10 @@ function treePath(entry: ProjectEntry): string {
   return entry.kind === "directory" ? `${entry.path}/` : entry.path;
 }
 
+function normalizeSearchQuery(query: string): string {
+  return query.replace(/^(?:\.\/|\/)+/, "");
+}
+
 function RefreshFilesButton(props: { isPending: boolean; onRefresh: () => void }) {
   const gt = useGT();
   return (
@@ -209,16 +213,21 @@ export default function FileBrowserPanel({
     loadingDirectories,
   } = useDirectoryEntries(environmentId, cwd);
   const [query, setQuery] = useState("");
+  const normalizedQuery = normalizeSearchQuery(query);
   const rebuildingTreeRef = useRef(false);
   const [expandAll, setExpandAll] = useState(false);
   const pathSearch = useProjectPathSearch(
-    { environmentId, cwd: hostFolder ? null : cwd, query: query.trim().slice(0, 256) },
+    {
+      environmentId,
+      cwd: hostFolder ? null : cwd,
+      query: normalizedQuery.trim().slice(0, 256),
+    },
     200,
     undefined,
     messages,
   );
   const { entries, entryKinds, treePaths, directoryPaths, expandableDirectoryPaths } =
-    buildTreeEntries(directoryEntries, pathSearch.entries, pathSearch.isPending, query);
+    buildTreeEntries(directoryEntries, pathSearch.entries, pathSearch.isPending, normalizedQuery);
   const entryKindsRef = useRef(entryKinds);
   const previousTreePathsRef = useRef<readonly string[] | null>(null);
   const syncingSelectionRef = useRef(false);
@@ -528,8 +537,9 @@ export default function FileBrowserPanel({
     followedRevealRef.current = null;
   };
   const handleSearchValueChange = (value: string) => {
-    if (value.trim().length === 0) search.close();
-    else search.setValue(value.replace(/^(?:\.\/|\/)+/, ""));
+    const normalizedValue = normalizeSearchQuery(value);
+    if (normalizedValue.trim().length === 0) search.close();
+    else search.setValue(normalizedValue);
     setQuery(value);
   };
   const refreshDirectories = () => {
@@ -539,14 +549,14 @@ export default function FileBrowserPanel({
   };
   const handleRefresh = () => {
     refreshDirectories();
-    if (query.trim()) pathSearch.refresh();
+    if (normalizedQuery.trim()) pathSearch.refresh();
     onRefreshSelectedFile?.();
   };
   useWorkspaceMutationRefresh({
     mutationId: workspaceMutationId,
     refresh: () => {
       refreshDirectories();
-      if (query.trim()) pathSearch.refresh();
+      if (normalizedQuery.trim()) pathSearch.refresh();
     },
     resourceKey: `files:${environmentId}:${cwd}`,
   });
@@ -583,9 +593,9 @@ export default function FileBrowserPanel({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- expands every directory in the Pierre tree model while expand-all is on and no search is active
   useEffect(() => {
-    if (expandAll && !query.trim())
+    if (expandAll && !normalizedQuery.trim())
       setAllDirectoriesExpanded(model, expandableDirectoryPaths, true);
-  }, [expandableDirectoryPaths, expandAll, model, query]);
+  }, [expandableDirectoryPaths, expandAll, model, normalizedQuery]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveals an externally selected path in the Pierre tree model by expanding, selecting and scrolling
   useEffect(() => {
@@ -725,7 +735,7 @@ export default function FileBrowserPanel({
           {gt`${{ error: error ?? pathSearch.error }} Click to retry.`}
         </button>
       ) : null}
-      {query.trim() && pathSearch.truncated && !pathSearch.isPending ? (
+      {normalizedQuery.trim() && pathSearch.truncated && !pathSearch.isPending ? (
         <div className="px-3 py-1 text-xs text-muted-foreground">
           <T>More matches available. Refine your search.</T>
         </div>

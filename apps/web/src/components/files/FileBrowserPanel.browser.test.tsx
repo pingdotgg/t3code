@@ -12,6 +12,8 @@ const entries: readonly ProjectEntry[] = [
   { path: "README.md", kind: "file" },
 ];
 const loadingDirectories: ReadonlySet<string> = new Set();
+const loadDirectory = vi.fn(() => Promise.resolve());
+const searchQueries = vi.hoisted(() => [] as string[]);
 const directory: {
   entries: readonly ProjectEntry[];
   load: () => Promise<void>;
@@ -23,7 +25,7 @@ const directory: {
   loadingDirectories: ReadonlySet<string>;
 } = {
   entries,
-  load: () => Promise.resolve(),
+  load: loadDirectory,
   refresh: () => {},
   revalidate: () => {},
   ready: true,
@@ -40,7 +42,12 @@ const pathSearch = {
 };
 
 vi.mock("./useDirectoryEntries", () => ({ useDirectoryEntries: () => directory }));
-vi.mock("~/state/queries", () => ({ useProjectPathSearch: () => pathSearch }));
+vi.mock("~/state/queries", () => ({
+  useProjectPathSearch: (input: { query: string }) => {
+    searchQueries.push(input.query);
+    return pathSearch;
+  },
+}));
 vi.mock("~/fileContextMenu", () => ({
   useFileContextMenu: () => ({ buildItems: () => [], activate: () => Promise.resolve() }),
 }));
@@ -268,7 +275,33 @@ describe("FileBrowserPanel", () => {
       await userEvent.fill(search, query);
 
       await expect.element(search).toHaveValue(query);
+      await vi.waitFor(() => expect(searchQueries).toContain("src/index.ts"));
       await vi.waitFor(() => expect(findTreeRow("src/index.ts")).not.toBeNull());
+    },
+  );
+
+  it.each(["/", "./"])(
+    "closes a search made only of a path prefix so folders can expand: $query",
+    async (query) => {
+      await using _screen = await render(
+        <FileBrowserPanel
+          environmentId={EnvironmentId.make("env-files-search-prefix-only")}
+          cwd="/repo-search-prefix-only"
+          projectName="repo"
+          selectedPath={null}
+          selectedPathRevealId={0}
+          onOpenFile={() => {}}
+          workspaceMutationId={null}
+        />,
+      );
+      const search = page.getByRole("searchbox", { name: "Search repo files" });
+      await userEvent.fill(search, query);
+
+      await expect.element(search).toHaveValue(query);
+      await vi.waitFor(() => expect(searchQueries.at(-1)).toBe(""));
+      await vi.waitFor(() => expect(findTreeRow("src/")).not.toBeNull());
+      findTreeRow("src/")!.click();
+      await vi.waitFor(() => expect(loadDirectory).toHaveBeenCalledWith("src"));
     },
   );
 
