@@ -1,3 +1,5 @@
+import * as NodeOS from "node:os";
+
 import { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -44,7 +46,7 @@ export class McpSessionRegistry extends Context.Service<
 >()("t3/mcp/McpSessionRegistry") {}
 
 interface AliveMark {
-  readonly wallMs: number;
+  readonly uptimeMs: number;
   readonly monotonicMs: number;
 }
 
@@ -62,8 +64,10 @@ interface RegistryState {
 
 export interface McpSessionRegistryOptions {
   readonly livenessWindowMs?: number;
-  /** Drives both the wall and monotonic readings. */
+  /** Drives the wall, monotonic and uptime readings. */
   readonly now?: () => number;
+  /** Drives only the uptime reading. */
+  readonly uptimeMs?: () => number;
 }
 
 /**
@@ -78,13 +82,13 @@ const bytesToHex = (bytes: Uint8Array): string =>
 
 const tokenFromBytes = (bytes: Uint8Array): string => Buffer.from(bytes).toString("base64url");
 
-// The larger elapsed reading wins: stepping the wall clock back cannot extend a token,
-// and wall time that passes while the host sleeps still counts.
+// Uptime counts host sleep, which the monotonic clock can miss. Wall time stays out: a correction
+// that undoes an earlier backward step looks exactly like sleep.
 const idleMs = (since: AliveMark, now: AliveMark): number =>
-  Math.max(now.wallMs - since.wallMs, now.monotonicMs - since.monotonicMs);
+  Math.max(now.uptimeMs - since.uptimeMs, now.monotonicMs - since.monotonicMs);
 
 const latestAliveMark = (previous: AliveMark, next: AliveMark): AliveMark => ({
-  wallMs: next.wallMs,
+  uptimeMs: Math.max(previous.uptimeMs, next.uptimeMs),
   monotonicMs: Math.max(previous.monotonicMs, next.monotonicMs),
 });
 
@@ -103,17 +107,14 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
   const httpServer = yield* HttpServer.HttpServer;
   const state = yield* SynchronizedRef.make<RegistryState>({ records: new Map() });
   const { now } = options;
-  const currentAliveMark: Effect.Effect<AliveMark> = now
-    ? Effect.sync(() => {
-        const timestamp = now();
-        return { wallMs: timestamp, monotonicMs: timestamp };
-      })
-    : Effect.all({
-        wallMs: Clock.currentTimeMillis,
-        monotonicMs: Clock.monotonicTimeNanos.pipe(
-          Effect.map((nanos) => Number(nanos / 1_000_000n)),
-        ),
-      });
+  const readUptimeMs = options.uptimeMs ?? now ?? (() => NodeOS.uptime() * 1_000);
+  const currentWallMs = now ? Effect.sync(now) : Clock.currentTimeMillis;
+  const currentAliveMark: Effect.Effect<AliveMark> = Effect.all({
+    uptimeMs: Effect.sync(readUptimeMs),
+    monotonicMs: now
+      ? Effect.sync(now)
+      : Clock.monotonicTimeNanos.pipe(Effect.map((nanos) => Number(nanos / 1_000_000n))),
+  });
   const livenessWindowMs = options.livenessWindowMs ?? DEFAULT_LIVENESS_WINDOW_MS;
   const endpoint = NetAddress.isInetAddress(httpServer.address)
     ? `http://${getHttpMcpEndpointHost(httpServer.address.address)}:${httpServer.address.port}/mcp`
@@ -148,7 +149,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
           "issues",
           ...(request.capabilities ?? (browserToolsAvailable ? (["preview"] as const) : [])),
         ]),
-        issuedAt: issuedAlive.wallMs,
+        issuedAt: yield* currentWallMs,
       };
       yield* SynchronizedRef.update(state, ({ records }) => {
         const next = new Map(records);
