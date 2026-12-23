@@ -198,6 +198,7 @@ import {
   restartContinuationBlockReason,
   runOutcome,
 } from "./RestartBackgroundNote.ts";
+import { hasClaudeSkillMention } from "../provider/Drivers/ClaudeSkillDispatch.ts";
 import { isInitialSteerCommand, renderPromptMessagePart } from "./restartSteerPrompt.ts";
 import {
   isBufferedProviderNotification,
@@ -15175,12 +15176,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               )
             )
               break;
-            const needsOwnTurn = yield* (
-              adapter?.needsOwnTurn?.({
-                text: msg.text,
-                providerThreadId: state.providerThread.id,
-              }) ?? Effect.succeed(false)
-            ).pipe(Effect.orElseSucceed(() => false));
+            // No turn has loaded the skills yet, so any mention keeps the message out of the prompt.
+            const needsOwnTurn =
+              adapter?.needsOwnTurn !== undefined && hasClaudeSkillMention(msg.text);
             const addedLength = renderPromptMessagePart(msg, lastCreatedBy).length;
             const nextLength =
               addedLength === 0
@@ -15249,10 +15247,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 nativeItemRef: null,
                 parentItemId: null,
                 ordinal: nextOrdinal++,
-                status: "pending",
+                status: "completed",
                 title: null,
                 startedAt: now,
-                completedAt: null,
+                completedAt: now,
                 updatedAt: now,
                 type: "user_message",
                 messageId: msg.id,

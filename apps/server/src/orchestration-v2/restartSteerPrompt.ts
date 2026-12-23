@@ -54,7 +54,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
     readonly providerMessage: OrchestrationV2ConversationMessage;
     readonly manualResume: boolean;
     readonly session: ProviderAdapterSessionRuntime;
-    readonly turnItems?: ReadonlyArray<OrchestrationV2TurnItem>;
+    readonly turnItems: ReadonlyArray<OrchestrationV2TurnItem>;
   }) {
     const { attempt, providerMessage } = input;
     const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -89,28 +89,22 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
             )
             .toSorted((a, b) => a.ordinal - b.ordinal)
         : [];
-    const initialSteerItems =
+    // Steers folded in at release are stored completed, like the run's own message.
+    const initialSteers =
       attempt.reason === "initial" && !input.manualResume && !isInitialSteerCommand(providerMessage)
-        ? (input.turnItems ?? [])
+        ? input.turnItems
             .flatMap((item) =>
               item.type === "user_message" &&
               item.runId === attempt.runId &&
               item.nodeId === attempt.rootNodeId &&
               item.providerThreadId === attempt.providerThreadId &&
-              item.providerTurnId === null &&
-              item.status === "pending" &&
-              item.messageId !== providerMessage.id &&
-              !item.textOmitted &&
-              !isInitialSteerCommand(item) &&
-              (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
-                ? [item]
+              item.status === "completed" &&
+              item.inputIntent === "promoted_queued_to_steer"
+                ? [withMessageReferences(item, input.session, false)]
                 : [],
             )
             .toSorted((a, b) => a.ordinal - b.ordinal)
         : [];
-    const initialSteers = initialSteerItems.map((item) =>
-      withMessageReferences(item, input.session, false),
-    );
     const promptMessages = [...carriedSteers, providerMessage, ...initialSteers];
     const promptText = promptMessages
       .map((part, index) => renderPromptMessagePart(part, promptMessages[index - 1]?.createdBy))
@@ -121,7 +115,6 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
       promptText,
       promptAttachments,
       carriedSteerMessageIds: carriedSteers.map((steer) => steer.messageId),
-      initialSteerItems,
     };
   },
 );
