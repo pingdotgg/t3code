@@ -126,8 +126,9 @@ export const make = Effect.gen(function* () {
     const machines = there.flat();
     const leastBusy = <M extends (typeof machines)[number]>(among: ReadonlyArray<M>) => {
       const chosen = chooseLoadBalancedEnvironment(
-        [here, ...among].map((machine) => ({
+        [{ ...here, projectId: undefined }, ...among].map((machine) => ({
           ...machine,
+          needsClone: machine.projectId === null,
           receivedAt: now,
           weight: weightOf(machine.environmentId),
           workingThreads:

@@ -39,7 +39,6 @@ const hostResourcesAtom = Atom.family((environmentIdsKey: string) =>
         alwaysOn: get(serverEnvironment.configValueAtom(environmentId))?.environment.alwaysOn,
         workingThreads: get(workingThreadCountAtom(environmentId)),
         pending: result._tag === "Initial" || result.waiting,
-        failed: result._tag === "Failure",
       };
     });
     // Re-read when the next fresh snapshot ages out, so a frozen evaluatedAt never selects it.
@@ -79,6 +78,7 @@ export async function sampleHostForAuto(
 export function useLoadBalancedEnvironment(
   environmentIds: readonly EnvironmentId[],
   weights: Readonly<Record<string, number>>,
+  needsClone: (environmentId: EnvironmentId) => boolean,
 ) {
   const registry = useContext(RegistryContext);
   const refresh = (ids: readonly EnvironmentId[]) => {
@@ -91,6 +91,7 @@ export function useLoadBalancedEnvironment(
       ids.map(async (environmentId) => ({
         ...(await sampleHostForAuto(registry, environmentId)),
         weight: weights[environmentId] ?? 50,
+        needsClone: needsClone(environmentId),
       })),
     );
     return chooseLoadBalancedEnvironment(candidates, Date.now()) as EnvironmentId | null;
@@ -101,6 +102,7 @@ export function useLoadBalancedEnvironment(
     resources.map((resource) => ({
       ...resource,
       weight: weights[resource.environmentId] ?? 50,
+      needsClone: needsClone(resource.environmentId),
     })),
     evaluatedAt,
   ) as EnvironmentId | null;
@@ -109,6 +111,5 @@ export function useLoadBalancedEnvironment(
     refreshSelection,
     pending,
     environmentId,
-    failed: !pending && environmentId === null && resources.some((resource) => resource.failed),
   };
 }
