@@ -63,7 +63,7 @@ const pickAndAttach = async (element: Element) => {
     (button) => button.textContent === "Attach",
   );
   const listenerIndex = listeners.mock.contexts.findIndex(
-    (target, index) => target === attach && listeners.mock.calls[index]?.[0] === "click",
+    (target, index) => target === attach && listeners.mock.calls[index]?.[0] === "command",
   );
   const listener = listeners.mock.calls[listenerIndex]?.[1];
   if (!attach || typeof listener !== "function") throw new Error("Attach listener not found");

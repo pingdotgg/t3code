@@ -61,16 +61,21 @@ const MAX_MARQUEE_ELEMENTS = 20;
 const ELEMENT_CONTEXT_TIMEOUT_MS = 5_000;
 const CONTENT_LAYER_Z_INDEX = 1;
 const CHROME_LAYER_Z_INDEX = 10;
-// Page dialogs (Radix, react-remove-scroll) dismiss, refocus or block scrolling on document events
-// that shadow retargeting attributes to the overlay host.
-const PAGE_ISOLATED_EVENTS = [
+// Page dialogs (Radix, react-remove-scroll) dismiss, refocus or block scrolling on events that
+// shadow retargeting attributes to the overlay host. Presses and focus are hidden from the page's
+// capture listeners too; scrolling only needs to stop at the host.
+const PAGE_HIDDEN_EVENTS = [
   "pointerdown",
+  "mousedown",
+  "touchstart",
+  "pointerup",
+  "mouseup",
+  "touchend",
+  "click",
   "focusin",
   "focusout",
-  "wheel",
-  "touchstart",
-  "touchmove",
 ] as const;
+const HOST_STOPPED_EVENTS = ["wheel", "touchmove"] as const;
 
 let recordingCursor: ReturnType<typeof installRecordingCursor> | null = null;
 ipcRenderer.on(
@@ -165,6 +170,7 @@ interface AnnotationSession {
   applyTheme: (theme: DesktopPreviewAnnotationTheme) => void;
   setSendEnabled: (enabled: boolean) => void;
   handleOverlayKey: (event: KeyboardEvent) => void;
+  handleOverlayPointer: (event: PointerEvent) => void;
 }
 
 let activeSession: AnnotationSession | null = null;
@@ -255,6 +261,25 @@ const isolateOverlayKey = (event: KeyboardEvent): void => {
 
 for (const type of ["keydown", "keypress", "keyup"] as const)
   window.addEventListener(type, isolateOverlayKey, true);
+
+// Stopping an event here also hides it from the overlay's own listeners and from the recording
+// cursor, so both are called directly. Buttons act on `command` instead of `click`: the browser
+// fires it, trusted, on the exact button even when the click's propagation was stopped.
+const isolateOverlayPress = (event: Event): void => {
+  if (!activeSession || !(event.target instanceof Element) || !isAnnotationNode(event.target))
+    return;
+  event.stopImmediatePropagation();
+  if (!event.isTrusted || !(event instanceof PointerEvent)) return;
+  if (event.type !== "pointerdown" && event.type !== "pointerup") return;
+  if (event.pointerType !== "touch")
+    recordingCursor?.press(
+      { x: event.clientX, y: event.clientY },
+      event.type === "pointerdown" ? "down" : "up",
+    );
+  activeSession.handleOverlayPointer(event);
+};
+
+for (const type of PAGE_HIDDEN_EVENTS) window.addEventListener(type, isolateOverlayPress, true);
 
 let replayedThumbPress: { readonly x: number; readonly y: number } | null = null;
 ipcRenderer.on(
@@ -530,6 +555,8 @@ async function captureElement(element: Element): Promise<PickedElementPayload> {
 function createButton(label: string, title: string): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button";
+  button.command = "--press";
+  button.commandForElement = button;
   button.textContent = label;
   button.title = title;
   button.className =
@@ -837,11 +864,8 @@ function startAnnotation(
     voice.shortcuts.some((shortcut) =>
       matchesKeybindingShortcut(event, shortcut, navigator.platform),
     );
-  for (const button of [voiceButton, voiceCancel, voiceSkip]) {
-    button.addEventListener("pointerdown", (event) => event.preventDefault());
-  }
   // Page scripts cannot reach the closed shadow root, and a synthetic click never counts.
-  voiceButton.addEventListener("click", (event) => {
+  voiceButton.addEventListener("command", (event) => {
     if (!event.isTrusted) return;
     if (voiceSettings) {
       sendVoice("settings");
@@ -850,12 +874,12 @@ function startAnnotation(
     if (!voiceAvailable || (voiceBusy && voicePhase !== "recording")) return;
     sendVoice(voicePhase === "recording" ? "stop" : "start");
   });
-  voiceCancel.addEventListener("click", (event) => {
+  voiceCancel.addEventListener("command", (event) => {
     if (!event.isTrusted) return;
     pendingVoiceSubmission = null;
     sendVoice("cancel");
   });
-  voiceSkip.addEventListener("click", (event) => {
+  voiceSkip.addEventListener("command", (event) => {
     if (event.isTrusted) sendVoice("skip");
   });
   const onVoiceState = (
@@ -1333,7 +1357,7 @@ function startAnnotation(
     aspectLock.classList.toggle("bg-muted", !aspectLocked);
     aspectLock.classList.toggle("text-muted-foreground", !aspectLocked);
   };
-  aspectLock.addEventListener("click", () => {
+  aspectLock.addEventListener("command", () => {
     aspectLocked = !aspectLocked;
     refreshAspectButton();
   });
@@ -1413,7 +1437,7 @@ function startAnnotation(
   for (const [candidate, label, title] of tools) {
     const button = createButton(label, title);
     button.className += " h-8 px-2.5 text-sm";
-    button.addEventListener("click", () => {
+    button.addEventListener("command", () => {
       tool = candidate;
       refreshToolButtons();
     });
@@ -1495,7 +1519,7 @@ function startAnnotation(
     });
   }
 
-  adjust.addEventListener("click", () => {
+  adjust.addEventListener("command", () => {
     if (selected.size === 0) return;
     if (!editorExpanded) {
       const rect = editor.getBoundingClientRect();
@@ -1552,9 +1576,7 @@ function startAnnotation(
     event.preventDefault();
     event.stopPropagation();
   };
-  dragHandle.addEventListener("pointerdown", onEditorPointerDown);
   dragHandle.addEventListener("pointermove", onEditorPointerMove);
-  dragHandle.addEventListener("pointerup", onEditorPointerUp);
   dragHandle.addEventListener("pointercancel", onEditorPointerUp);
 
   // A scroll moves the page under a still pointer without a pointermove.
@@ -1834,11 +1856,9 @@ function startAnnotation(
     window.removeEventListener("keyup", onVoiceKeyUp, true);
     window.removeEventListener("scroll", onScroll, true);
     window.removeEventListener("resize", repaint);
-    dragHandle.removeEventListener("pointerdown", onEditorPointerDown);
     dragHandle.removeEventListener("pointermove", onEditorPointerMove);
-    dragHandle.removeEventListener("pointerup", onEditorPointerUp);
     dragHandle.removeEventListener("pointercancel", onEditorPointerUp);
-    for (const type of PAGE_ISOLATED_EVENTS) host.removeEventListener(type, stopAtOverlay);
+    for (const type of HOST_STOPPED_EVENTS) host.removeEventListener(type, stopAtOverlay);
     window.removeEventListener("toggle", onPageToggle, true);
     detachObserver.disconnect();
     document.documentElement.removeEventListener("focusout", onFocusOutToOverlay);
@@ -1985,7 +2005,7 @@ function startAnnotation(
         teardown(true);
       });
   };
-  submit.addEventListener("click", (event) => {
+  submit.addEventListener("command", (event) => {
     if (event.isTrusted) submitAnnotation("attach");
   });
   const handleOverlayKey = (event: KeyboardEvent): void => {
@@ -1999,6 +2019,19 @@ function startAnnotation(
     event.preventDefault();
     submitAnnotation(submission);
   };
+  const handleOverlayPointer = (event: PointerEvent): void => {
+    if (event.type === "pointerup") {
+      // A region or stroke dragged off the page can end over the overlay.
+      onPointerUp(event);
+      onEditorPointerUp(event);
+      return;
+    }
+    const pressed = shadowRoot.elementFromPoint(event.clientX, event.clientY);
+    if (dragHandle.contains(pressed)) onEditorPointerDown(event);
+    // Voice controls leave focus in the comment.
+    else if ([voiceButton, voiceCancel, voiceSkip].some((button) => button.contains(pressed)))
+      event.preventDefault();
+  };
 
   window.addEventListener("pointermove", onPointerMove, { capture: true, passive: false });
   window.addEventListener("pointerdown", onPointerDown, { capture: true, passive: false });
@@ -2011,8 +2044,7 @@ function startAnnotation(
   window.addEventListener("keyup", onVoiceKeyUp, { capture: true });
   window.addEventListener("scroll", onScroll, { capture: true, passive: true });
   window.addEventListener("resize", repaint, { passive: true });
-  // Bubble phase, so the overlay's own handlers still see these events.
-  for (const type of PAGE_ISOLATED_EVENTS)
+  for (const type of HOST_STOPPED_EVENTS)
     host.addEventListener(type, stopAtOverlay, { passive: true });
   document.documentElement.addEventListener("focusout", onFocusOutToOverlay);
   ipcRenderer.on(CANCEL_PICK_CHANNEL, onCancel);
@@ -2037,6 +2069,7 @@ function startAnnotation(
       updateSendHint();
     },
     handleOverlayKey,
+    handleOverlayPointer,
   };
 }
 
