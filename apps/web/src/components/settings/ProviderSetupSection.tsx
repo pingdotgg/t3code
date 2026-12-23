@@ -300,11 +300,12 @@ function ProviderSetupActions({
                   !usesCustomBinary &&
                   (managedRuntime ||
                     !installed ||
-                    // The vendor scripts (Claude Code, and Codex outside ChatGPT account mode)
-                    // stop at an installed CLI, so they cannot reinstall it.
+                    // The vendor scripts (Claude Code, OpenCode, and Codex outside ChatGPT account
+                    // mode) stop at an installed CLI, so they cannot reinstall it.
                     (installation?.installedVersion &&
                       provider.driver !== "claudeAgent" &&
-                      provider.driver !== "codex")) ? (
+                      provider.driver !== "codex" &&
+                      provider.driver !== "opencode")) ? (
                   <Button
                     size="sm"
                     variant="outline"

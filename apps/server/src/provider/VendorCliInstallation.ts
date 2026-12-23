@@ -2,6 +2,7 @@ import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ProviderInstallState } from "@t3tools/contracts/providerSetup";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { nodeRuntimeUnavailableMessage } from "@t3tools/shared/nodeRuntime";
 import {
   CommandResolutionCache,
   resolveCommandPath,
@@ -388,6 +389,14 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
           if (Option.isSome(existing)) return yield* succeed(existing.value);
           yield* update({ phase: "downloading", message: `Running the ${name} installer.` });
           const script = yield* runScript(driver, input.env).pipe(Effect.result);
+          // OpenCode's Windows install is the only one that runs npm.
+          const npmMissing =
+            driver === "opencode" &&
+            platform === "win32" &&
+            (yield* resolveCommandPath("npm", { env: input.env }).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+            )) === null;
           const scriptFailure =
             script._tag === "Failure"
               ? script.failure
@@ -395,7 +404,9 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
                 ? failure(
                     driver,
                     "install",
-                    `The ${name} installer failed (exit code ${script.success}).`,
+                    npmMissing
+                      ? nodeRuntimeUnavailableMessage("Installing OpenCode with npm")
+                      : `The ${name} installer failed (exit code ${script.success}).`,
                   )
                 : undefined;
           if (scriptFailure === undefined) {

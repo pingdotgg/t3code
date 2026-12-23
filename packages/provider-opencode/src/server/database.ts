@@ -10,12 +10,17 @@ import * as Path from "effect/Path";
 export const openCodeDatabasePath = Effect.fn("openCodeDatabasePath")(function* (
   environment: NodeJS.ProcessEnv,
 ) {
-  const file = environment.OPENCODE_DB || "opencode.db";
+  const windows = yield* HostProcess.isWindows;
+  const read = (name: string) =>
+    windows
+      ? Object.entries(environment).findLast(([key]) => key.toUpperCase() === name)?.[1]
+      : environment[name];
+  const file = read("OPENCODE_DB") || "opencode.db";
   if (file === ":memory:") return null;
   const path = yield* Path.Path;
-  const home = (yield* HostProcess.isWindows) ? environment.USERPROFILE : environment.HOME;
+  const home = read(windows ? "USERPROFILE" : "HOME");
   const dataHome =
-    environment.XDG_DATA_HOME ||
+    read("XDG_DATA_HOME") ||
     path.join(home || (yield* HostProcess.HomeDirectory), ".local", "share");
   // OpenCode's SQLite runtime trims the resolved path, preserving spaces inside it.
   const database = path.resolve(dataHome, "opencode", file).trimEnd();

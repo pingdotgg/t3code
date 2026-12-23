@@ -144,7 +144,12 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
     Effect.catch((error) =>
       SubscriptionRef.update(snapshot, (current) => ({
         ...current,
-        state: { ...current.state, methods: current.state.methods ?? [], message: error.detail },
+        state: {
+          ...current.state,
+          methods: current.state.methods ?? [],
+          // A running sign-in keeps its own message, which can hold the code to enter.
+          message: operation === "idle" ? error.detail : current.state.message,
+        },
       })),
     ),
   );
