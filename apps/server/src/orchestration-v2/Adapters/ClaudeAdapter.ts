@@ -17585,8 +17585,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             // The turn can also end after the steer is registered, so check again in the same
             // scheduler step as the send.
             const send = Effect.gen(function* () {
-              if (currentTurn.steersClosed) return yield* endedBeforeSend();
-              yield* existing.query.offer(userMessage, commitOffer);
+              if (!currentTurn.steersClosed) {
+                return yield* existing.query.offer(userMessage, commitOffer);
+              }
+              // A steer whose process exited is still pending, so the orchestrator requeues it.
+              if ((yield* Ref.get(queryContext)) !== existing) return yield* endedBeforeSend();
+              // The closed turn already settled this steer. Declining queues it at once, where a
+              // failure is dropped if the turn's end is not saved before the retries run out.
+              return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                driver: CLAUDE_PROVIDER,
+                providerThreadId: turnInput.providerThread.id,
+                providerTurnId: turnInput.providerTurnId,
+              });
             }).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, Number.POSITIVE_INFINITY));
             yield* Effect.uninterruptibleMask((restore) =>
               restore(send).pipe(Effect.tap(() => Effect.sync(commitOffer))),
