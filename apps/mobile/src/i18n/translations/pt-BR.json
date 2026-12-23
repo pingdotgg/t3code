@@ -1465,6 +1465,8 @@
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
   "eaa192350a5a77de": "Checkout rápido de worktree",
   "852caba091be79ab": "No Mac, clona novos worktrees a partir de um checkout em cache na pasta T3 home em vez de gravar cada arquivo. Usa o checkout normal do Git quando não consegue. Desativar exclui o cache.",
+  "5d4bc25be26e6736": "Excluir chamadas de ferramenta antigas",
+  "770555c758a61386": "Exclui permanentemente chamadas de ferramenta e raciocínio quando um subagente fica 2 dias inativo ou outra thread fica 30 dias, e as entradas e saídas longas de ferramentas anteriores a uma compactação após 2 dias. Mensagens e respostas permanecem. Só é executado quando o banco de dados passa de 1 GiB.",
   "bfe8496c33b2169d": "Compactação em segundo plano",
   "889c35cc22f62748": "Gateway MCP",
   "26cd67453faa971d": "O T3 Code gerencia o login nos servidores MCP HTTP. Se você entrou em outro lugar, entre novamente aqui. Assim que o T3 Code identifica as ferramentas, o Claude inicia os servidores de comandos no primeiro uso. Para iniciar um servidor em todas as sessões, acesse Configurações → Ferramentas. As alterações entram em vigor quando o agente é reiniciado.",
