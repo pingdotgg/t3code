@@ -32,6 +32,7 @@ import {
   TurnItemId,
   type ServerProviderModel,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, describe, it } from "@effect/vitest";
 import * as CodexError from "effect-codex-app-server/errors";
 import * as CodexSchema from "effect-codex-app-server/schema";
@@ -1750,6 +1751,34 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         const methods = controller.requests().map((request) => request.method);
         assert.isBelow(methods.indexOf("thread/inject_items"), methods.indexOf("turn/start"));
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    { shellVariables: {}, expected: "" },
+    { shellVariables: { NO_PROXY: "packages.corp.example" }, expected: undefined },
+  ])("hides an added NO_PROXY from shells unless the user set one: %j", (row) =>
+    Effect.gen(function* () {
+      const { controller } = yield* openCodexHarness({
+        scenario: "shell-no-proxy",
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method === "config/read"
+              ? Effect.succeed({
+                  config: { shell_environment_policy: { set: row.shellVariables } },
+                  origins: {},
+                })
+              : fallback(),
+        },
+      });
+      const startParams = controller.requests().find(({ method }) => method === "thread/start")
+        ?.params as { readonly config: Record<string, unknown> } | undefined;
+      assert.isDefined(startParams);
+      assert.equal(startParams.config["shell_environment_policy.set.NO_PROXY"], row.expected);
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "darwin"),
+      Effect.scoped,
+      Effect.provide(layerAdapterTest),
+    ),
   );
 
   it.effect("adds session MCP servers, stdio thread ids, user MCP servers and skill switches", () =>

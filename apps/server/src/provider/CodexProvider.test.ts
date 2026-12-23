@@ -21,7 +21,6 @@ import {
   codexCustomEndpoint,
   codexRoutesSpendNativeQuota,
   codexSupportedRuntimeModes,
-  codexSystemProxyBypass,
   makeCodexSkillsProbe,
   mapCodexModelCapabilities,
 } from "./CodexProvider.ts";
@@ -410,22 +409,4 @@ it("keeps Codex's requests to T3's loopback MCP endpoint off an HTTP proxy", () 
     "127.0.0.1",
     "localhost",
   ]);
-});
-
-it("bypasses the macOS system proxy for Codex without changing its shells' proxy lookup", () => {
-  const environment = codexAppServerEnvironment({});
-  assert.notProperty(environment, "NO_PROXY");
-
-  const bypass = codexSystemProxyBypass(environment, "darwin");
-  assert.include(bypass.environment.NO_PROXY?.split(",") ?? [], "127.0.0.1");
-  assert.deepStrictEqual(bypass.args, ["-c", 'shell_environment_policy.set.NO_PROXY=""']);
-
-  assert.deepStrictEqual(codexSystemProxyBypass(environment, "win32"), {
-    environment: {},
-    args: [],
-  });
-});
-
-it("keeps a wildcard NO_PROXY as it is", () => {
-  assert.strictEqual(codexAppServerEnvironment({ no_proxy: "*" }).NO_PROXY, "*");
 });

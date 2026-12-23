@@ -39,6 +39,7 @@ import {
 
 import { codexModelFamily, createModelCapabilities } from "@t3tools/shared/model";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import { configuredNoProxy, withLoopbackNoProxy } from "./codexProxyBypass.ts";
 import {
   codexAppServerArgs,
   codexUsesStrictConfig,
@@ -631,47 +632,17 @@ const requestCodexChatGptModels = Effect.fn("requestCodexChatGptModels")(functio
   );
 });
 
-const LOOPBACK_NO_PROXY = "127.0.0.1,localhost,::1";
-
-/** T3's MCP endpoint is plain HTTP on loopback; a proxy would refuse it and see its bearer token. */
-const loopbackProxyBypass = (environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv => {
-  const bypass = environment.NO_PROXY || environment.no_proxy;
-  if (bypass) {
-    // curl and Python honor "*" only when it is the whole value.
-    return { NO_PROXY: bypass.trim() === "*" ? bypass : `${bypass},${LOOPBACK_NO_PROXY}` };
-  }
-  // With no proxy variables, NO_PROXY would only make Codex ignore Windows' own bypass list.
-  return environment.HTTP_PROXY ||
-    environment.http_proxy ||
-    environment.ALL_PROXY ||
-    environment.all_proxy
-    ? { NO_PROXY: LOOPBACK_NO_PROXY }
-    : {};
-};
-
 /** Set originator at spawn; the pre-initialize refresh otherwise overwrites shared cache with plain-CLI models. */
 export const codexAppServerEnvironment = (
   environment: NodeJS.ProcessEnv | undefined,
-): NodeJS.ProcessEnv => ({
-  CODEX_INTERNAL_ORIGINATOR_OVERRIDE: CODEX_CLIENT_NAME,
-  ...environment,
-  ...loopbackProxyBypass(environment ?? {}),
-});
-
-/**
- * Codex sends loopback requests to the macOS system proxy unless NO_PROXY is set. Its shells get
- * an empty value: Python ignores the system proxy when NO_PROXY has one.
- */
-export const codexSystemProxyBypass = (
-  environment: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform,
-): { readonly environment: NodeJS.ProcessEnv; readonly args: ReadonlyArray<string> } =>
-  platform === "darwin" && !environment.NO_PROXY
-    ? {
-        environment: { NO_PROXY: LOOPBACK_NO_PROXY },
-        args: ["-c", 'shell_environment_policy.set.NO_PROXY=""'],
-      }
-    : { environment: {}, args: [] };
+): NodeJS.ProcessEnv => {
+  const noProxy = configuredNoProxy(environment ?? {});
+  return {
+    CODEX_INTERNAL_ORIGINATOR_OVERRIDE: CODEX_CLIENT_NAME,
+    ...environment,
+    ...(noProxy === undefined ? {} : { NO_PROXY: withLoopbackNoProxy(noProxy) }),
+  };
+};
 
 export function buildCodexInitializeParams(): CodexSchema.InitializeParams {
   return {
