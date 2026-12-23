@@ -299,7 +299,11 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     const settingsChanged =
       options?.forceRefresh === true || input.haveSettingsChanged(previousSettings, nextSettings);
     // Nothing watches credential files, so any settings apply rechecks a failed sign-in.
-    const { snapshot: currentSnapshot, retainedAuth } = yield* Ref.get(snapshotStateRef);
+    const {
+      snapshot: currentSnapshot,
+      retainedAuth,
+      enrichmentGeneration,
+    } = yield* Ref.get(snapshotStateRef);
     const forceRefresh =
       options?.forceRefresh === true ||
       (currentSnapshot.enabled && currentSnapshot.auth.status === "unauthenticated");
@@ -354,11 +358,12 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         (check === "catalog" && probedSnapshot.modelsRetained)) &&
       probedSnapshot.auth.status !== "unauthenticated"
     ) {
-      const { snapshot, enrichmentGeneration } = yield* Ref.get(snapshotStateRef);
+      const { snapshot } = yield* Ref.get(snapshotStateRef);
       if (snapshot.enabled && snapshot.status === "ready") {
         yield* Ref.set(recheckPendingRef, check);
         yield* Queue.offer(refreshIntervalChanges, undefined);
-        // A missing list can still bring new defaults from a successful config read.
+        // A missing list can still bring new defaults from a successful config read, but a usage
+        // read may have switched accounts since this check began.
         if (probedSnapshot.modelsRetained) {
           const retained = { ...snapshot, models: probedSnapshot.models };
           yield* publishEnrichedSnapshot(enrichmentGeneration, retained);
