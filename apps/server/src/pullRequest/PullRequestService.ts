@@ -17,12 +17,14 @@ import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import {
   PullRequestOperationError,
   PullRequestUnavailableError,
   resolvePullRequestAuthorFilter,
-  type OrchestrationProjectShell,
-  type ProjectId,
+  PullRequestStack,
+  PullRequestSummary,
   type PullRequestAction,
   type PullRequestActionInput,
   type PullRequestActivity,
@@ -72,19 +74,20 @@ import {
   type PullRequestSetFilesViewedInput,
   type PullRequestState,
   type PullRequestSubmitReviewInput,
-  PullRequestStack,
-  PullRequestSummary,
   type PullRequestThreadReplyInput,
   type PullRequestThreadResolutionInput,
   type PullRequestThreadCommentsInput,
   type PullRequestThreadCommentsResult,
   type PullRequestUpdateInput,
+} from "@t3tools/contracts/pullRequest";
+import {
   type SourceControlProviderInfo,
   SourceControlProviderKind,
-  type ThreadPullRequestKey,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sourceControl";
+import type { ThreadPullRequestKey } from "@t3tools/contracts/threadPullRequest";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
+import { mergeListSlices, parseResumePoint } from "../sourceControl/mergedListPage.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 
 import * as ProjectService from "../project/ProjectService.ts";
@@ -189,14 +192,24 @@ const routingCredential = Context.Reference<{
 } | null>("t3/PullRequestService/routingCredential", { defaultValue: () => null });
 const credentialNamespace = Symbol("pullRequestCredentialNamespace");
 const checksAskedAt = Symbol("pullRequestChecksAskedAt");
+const refillFailed = Symbol("pullRequestListRefillFailed");
 type CredentialRef = PullRequestRef & { readonly [credentialNamespace]?: string };
 
 export class PullRequestService extends Context.Service<
   PullRequestService,
   {
     readonly list: (
-      input: PullRequestListInput,
-    ) => Effect.Effect<PullRequestListResult, PullRequestError>;
+      input: PullRequestListInput & {
+        /** Holds the merged list to `limit`, which otherwise bounds each repository. */
+        readonly cutToLimit?: boolean;
+      },
+    ) => Effect.Effect<
+      PullRequestListResult & {
+        /** Repositories with more rows that `nextCursors` cannot reach. */
+        readonly ended?: ReadonlyArray<{ readonly host: string; readonly repository: string }>;
+      },
+      PullRequestError
+    >;
     readonly listStats: (
       input: PullRequestListStatsInput,
     ) => Effect.Effect<PullRequestListStatsResult, PullRequestError>;
@@ -442,6 +455,8 @@ interface RepositoryBatch {
   readonly entries: ReadonlyArray<PullRequestListEntry>;
   readonly errors: ReadonlyArray<PullRequestListProjectError>;
   readonly truncated: boolean;
+  readonly thinned?: boolean | undefined;
+  readonly refillFailed?: boolean;
   readonly nextCursor: string | null;
 }
 
@@ -488,10 +503,11 @@ function nextListCursor(
   /** A provider may consume malformed offset-paged rows that never appear in `delivered`. */
   cursorAdvance = delivered.length,
   resumeAfter?: string,
+  thinned = false,
 ): string | null {
   if (fetched.length === 0) {
     // A host that filters rows itself can empty a whole slice and still have a place to resume.
-    if (resumeAfter === undefined) return null;
+    if (resumeAfter === undefined && !thinned) return null;
     const boundary = previous?.updatedBefore ?? "1970-01-01T00:00:00.000Z";
     return listCursorAt(previous, boundary, fetched, cursorAdvance, resumeAfter);
   }
@@ -539,6 +555,9 @@ function repositoryReadError(
 ): string {
   if (error?.reason === "rate-limited" && error.retryAt !== undefined) {
     return `Reads of ${repository} are paused due to a rate limit. ${SourceControlRateLimit.retryHint(error.retryAt)}`;
+  }
+  if (error?.reason === "rate-limited") {
+    return `${repository} could not be read due to a rate limit. Try again later.`;
   }
   return error?.accessHint === undefined
     ? `${repository} could not be read.`
@@ -1575,12 +1594,13 @@ const make = Effect.gen(function* () {
 
   const decodeCursors = (
     cursors: PullRequestListInput["cursors"],
-  ): Effect.Effect<ReadonlyMap<string, ListCursor> | null, PullRequestError> => {
+  ): Effect.Effect<ReadonlyMap<string, ListCursor | undefined> | null, PullRequestError> => {
     if (cursors === undefined) return Effect.succeed(null);
-    const decoded = new Map<string, ListCursor>();
+    const decoded = new Map<string, ListCursor | undefined>();
     for (const [key, raw] of Object.entries(cursors)) {
-      const cursor = parseListCursor(raw);
-      if (cursor === null) {
+      const from = parseResumePoint(raw);
+      const cursor = from?.cursor === undefined ? undefined : parseListCursor(from.cursor);
+      if (from === null || cursor === null) {
         return Effect.fail(
           new PullRequestOperationError({
             operation: "list",
@@ -1883,6 +1903,7 @@ const make = Effect.gen(function* () {
                   .map((item) => toEntry({ project, item, viewer, observedAt })),
                 errors: [],
                 truncated: page.truncated,
+                thinned: page.thinned,
                 nextCursor:
                   page.continues && page.truncated
                     ? nextListCursor(
@@ -1891,6 +1912,7 @@ const make = Effect.gen(function* () {
                         items,
                         page.cursorAdvance,
                         page.resumeAfter,
+                        page.thinned,
                       )
                     : null,
               };
@@ -1908,8 +1930,8 @@ const make = Effect.gen(function* () {
                   },
                 ],
                 // A continuation keeps its cursor so the next load retries the slice that failed.
-                truncated: cursor !== undefined,
-                nextCursor: cursor === undefined ? null : (input.cursors?.[key] ?? null),
+                truncated: input.cursors?.[key] !== undefined,
+                nextCursor: input.cursors?.[key] ?? null,
               }),
             ),
           );
@@ -1926,7 +1948,7 @@ const make = Effect.gen(function* () {
       const fill = (batch: RepositoryBatch, reads: number): Effect.Effect<RepositoryBatch> => {
         const cursor = batch.nextCursor === null ? null : parseListCursor(batch.nextCursor);
         if (
-          input.filters === undefined ||
+          (input.filters === undefined && batch.thinned !== true) ||
           cursor === null ||
           batch.errors.length > 0 ||
           batch.entries.length >= limit ||
@@ -1938,7 +1960,7 @@ const make = Effect.gen(function* () {
           Effect.flatMap((next) =>
             // A slice that failed keeps the cursor before it, so the reader can try again.
             next.errors.length > 0
-              ? Effect.succeed(batch)
+              ? Effect.succeed({ ...batch, errors: next.errors, refillFailed: true })
               : fill({ ...next, entries: [...batch.entries, ...next.entries] }, reads + 1),
           ),
         );
@@ -2173,11 +2195,28 @@ const make = Effect.gen(function* () {
       }
     }
     for (const batch of batches) {
-      if (batch.nextCursor !== null) nextCursors[batch.key] = batch.nextCursor;
+      if (batch.errors.length > 0 && !batch.refillFailed && batch.nextCursor !== null) {
+        nextCursors[batch.key] = batch.nextCursor;
+      }
     }
-    const entries = batches
-      .flatMap((batch) => batch.entries)
-      .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+    const merged = mergeListSlices(
+      batches
+        // A failed refill still has the rows read before it.
+        .filter((batch) => batch.errors.length === 0 || batch.refillFailed)
+        .map((batch) => ({
+          key: batch.key,
+          from: parseResumePoint(input.cursors?.[batch.key])!,
+          rows: batch.entries,
+          nextCursor: batch.nextCursor,
+        })),
+      {
+        limit: input.cutToLimit === true ? limit : undefined,
+        idOf: (entry) => String(entry.number),
+        compare: (left, right) => right.updatedAt.localeCompare(left.updatedAt),
+      },
+    );
+    const entries = merged.rows;
+    Object.assign(nextCursors, merged.nextCursors);
     // Hover cards on listed rows read from here. A pinned account or a mid-read refresh is another
     // scope; half the cache stays free for previews read directly.
     if ((yield* routingCredential) === null && epochCounter === epochAtStart) {
@@ -2208,8 +2247,21 @@ const make = Effect.gen(function* () {
       providers,
       entries,
       errors: [...unreadable, ...batches.flatMap((batch) => batch.errors)],
-      truncated: batches.some((batch) => batch.truncated) || Object.keys(nextCursors).length > 0,
+      truncated:
+        batches.some((batch) => batch.truncated) ||
+        merged.ended.length > 0 ||
+        Object.keys(nextCursors).length > 0,
       nextCursors,
+      ...(batches.some((batch) => batch.refillFailed) ? { [refillFailed]: true } : {}),
+      ...(merged.ended.length === 0
+        ? {}
+        : {
+            ended: selected.flatMap((project) =>
+              merged.ended.includes(project.cursorKey)
+                ? [{ host: project.host, repository: project.repository }]
+                : [],
+            ),
+          }),
     };
   });
 
@@ -3914,6 +3966,7 @@ const make = Effect.gen(function* () {
         host,
         limit,
         query,
+        cutToLimit,
         cursorEntries,
       ] = JSON.parse(key) as [
         number,
@@ -3925,6 +3978,7 @@ const make = Effect.gen(function* () {
         string | null,
         number | null,
         string | null,
+        boolean,
         ReadonlyArray<[string, string]> | null,
       ];
       return listUncached({
@@ -3936,14 +3990,16 @@ const make = Effect.gen(function* () {
         ...(host === null ? {} : { host }),
         ...(limit === null ? {} : { limit }),
         ...(query === null ? {} : { query }),
+        cutToLimit,
         ...(cursorEntries === null ? {} : { cursors: Object.fromEntries(cursorEntries) }),
-      } as PullRequestListInput);
+      } as Parameters<typeof listUncached>[0]);
     },
     {
       capacity: LIST_CACHE_CAPACITY,
-      // A continuation that failed somewhere is retried with the same cursors, so it must read again.
+      // A failed continuation or refill is retried with the same key, so it must read again.
       timeToLive: (exit, key) =>
         Exit.isSuccess(exit) &&
+        !(refillFailed in exit.value) &&
         (exit.value.errors.length === 0 ||
           (JSON.parse(key) as ReadonlyArray<unknown>).at(-1) === null)
           ? LIST_CACHE_TTL
@@ -3971,6 +4027,7 @@ const make = Effect.gen(function* () {
       input.limit ?? null,
       // Hosts' search answers canonically equivalent text differently (GitHub: "café" vs NFD).
       input.query?.normalize("NFC") ?? null,
+      input.cutToLimit === true,
       input.cursors === undefined
         ? null
         : Object.entries(input.cursors).toSorted(([left], [right]) => left.localeCompare(right)),
