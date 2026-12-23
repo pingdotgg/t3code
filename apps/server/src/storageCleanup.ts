@@ -658,11 +658,65 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  // Large snapshots take seconds; use the reader worker instead of blocking the event loop.
+  // Only worktree-bound threads and their subagent ancestors are needed; hydrating the full
+  // shell snapshot decodes and retains every thread in the database for the entire sweep.
+  const readThreadShellsById = Effect.fnUntraced(function* (threadIds: ReadonlyArray<ThreadId>) {
+    const shells: Array<OrchestrationV2ThreadShell> = [];
+    for (let offset = 0; offset < threadIds.length; offset += 500) {
+      const batch = threadIds.slice(offset, offset + 500);
+      const batchSnapshot = yield* projections
+        .getShellSnapshot({ threadIds: batch })
+        .pipe(NodeSqliteClient.readOnly);
+      shells.push(...batchSnapshot.threads, ...batchSnapshot.archivedThreads);
+    }
+    return shells;
+  });
+
   const readThreads = Effect.fn("StorageCleanup.readThreads")(function* () {
-    const snapshot = yield* projections.getShellSnapshot().pipe(NodeSqliteClient.readOnly);
-    const projects = yield* projectStore.listShells();
-    return { projects, threads: [...snapshot.threads, ...snapshot.archivedThreads] };
+    const [worktreeBindings, projects] = yield* Effect.all([
+      projections.getThreadWorktreePaths({ includeArchived: true }).pipe(NodeSqliteClient.readOnly),
+      projectStore.listShells(),
+    ]);
+    const liveIds = [...new Set(worktreeBindings.map((binding) => binding.threadId))];
+    const liveShells = liveIds.length === 0 ? [] : yield* readThreadShellsById(liveIds);
+    const threadsById = new Map<ThreadId, OrchestrationV2ThreadShell>();
+    const liveThreads: Array<OrchestrationV2ThreadShell> = [];
+    for (const shell of liveShells) {
+      if (shell.worktreePath === null) continue;
+      threadsById.set(shell.id, shell);
+      liveThreads.push(shell);
+    }
+    const visitedAncestors = new Set<ThreadId>(threadsById.keys());
+    let frontier: Array<ThreadId> = [];
+    for (const thread of liveThreads) {
+      const parentId = thread.lineage.parentThreadId;
+      if (
+        thread.lineage.relationshipToParent === "subagent" &&
+        parentId !== null &&
+        !visitedAncestors.has(parentId)
+      ) {
+        visitedAncestors.add(parentId);
+        frontier.push(parentId);
+      }
+    }
+    while (frontier.length > 0) {
+      const parents = yield* readThreadShellsById(frontier);
+      const nextFrontier: Array<ThreadId> = [];
+      for (const parent of parents) {
+        threadsById.set(parent.id, parent);
+        const grandparentId = parent.lineage.parentThreadId;
+        if (
+          parent.lineage.relationshipToParent === "subagent" &&
+          grandparentId !== null &&
+          !visitedAncestors.has(grandparentId)
+        ) {
+          visitedAncestors.add(grandparentId);
+          nextFrontier.push(grandparentId);
+        }
+      }
+      frontier = nextFrontier;
+    }
+    return { projects, liveThreads, threadsById };
   });
 
   const containsProjectRoot = Effect.fn("StorageCleanup.containsProjectRoot")(function* (
@@ -1695,9 +1749,8 @@ const make = Effect.gen(function* () {
                 ),
               ),
     );
-    const snapshot = yield* readThreads();
-    const threadsById = new Map(snapshot.threads.map((thread) => [thread.id, thread]));
-    const projectsById = new Map(snapshot.projects.map((entry) => [entry.id, entry]));
+    const { projects, liveThreads, threadsById } = yield* readThreads();
+    const projectsById = new Map(projects.map((entry) => [entry.id, entry]));
     // Failures are cached too, so one broken repository costs one fetch per sweep.
     const refreshedDefaultRefs = new Map<string, Map<string, Exit.Exit<void, GitCommandError>>>();
     const defaultBranches = new Map<string, string | null>();
@@ -1774,7 +1827,6 @@ const make = Effect.gen(function* () {
       return yield* Effect.forEach(sessionRows, (row) => decodeCleanupSession(row.payload_json));
     });
     let sweepSessions: Effect.Success<ReturnType<typeof readActiveSessions>> | undefined;
-    const liveThreads = snapshot.threads.filter((thread) => thread.worktreePath !== null);
     const liveKeys = yield* Effect.forEach(liveThreads, (thread) =>
       canonical(thread.worktreePath!),
     );
@@ -1936,7 +1988,7 @@ const make = Effect.gen(function* () {
         // Re-read this path's threads and sessions so new activity cancels removal. Screening before
         // the lease reuses the sweep's snapshot; the check under the lease reads everything again.
         const blockedSinceCheck = Effect.fnUntraced(function* (fresh: boolean) {
-          const latestProjects = fresh ? yield* projectStore.listShells() : snapshot.projects;
+          const latestProjects = fresh ? yield* projectStore.listShells() : projects;
           if (
             yield* containsProjectRoot(
               guardedPaths,
@@ -2189,13 +2241,7 @@ const make = Effect.gen(function* () {
         if (dirtyReason !== undefined) return keep(dirtyReason);
         const pathReason = yield* worktreePathReason(worktreePath);
         if (pathReason !== null) return keep(pathReason);
-        if (
-          yield* containsProjectRoot(
-            worktreePaths,
-            [project, ...snapshot.projects],
-            projectRealPaths,
-          )
-        )
+        if (yield* containsProjectRoot(worktreePaths, [project, ...projects], projectRealPaths))
           return keep("contains a project checkout");
         const changed = yield* branchChanged(worktreePath, thread.branch);
         if (changed === "unborn") return keep("branch ref is missing");
