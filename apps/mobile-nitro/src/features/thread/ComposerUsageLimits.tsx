@@ -192,6 +192,9 @@ function AccountLimits(props: {
           input={resetCreditInput}
           credits={account.limits.resetCredits}
           now={now}
+          provider={driverLabel}
+          accountName={instanceLabel}
+          accountEmail={account.email}
         />
       ) : null}
     </View>

@@ -61,6 +61,22 @@ export function toggleUsageProvider(
   return next;
 }
 
+/**
+ * What a reset credit confirmation shows beside the provider, so the account to be charged is
+ * recognizable. A name that only repeats the provider or the email is dropped.
+ */
+export function resetCreditAccount(
+  provider: string,
+  name: string | null | undefined,
+  email: string | undefined,
+): { readonly name: string | null; readonly email: string | null } {
+  const trimmed = name?.trim() ?? "";
+  const repeats =
+    trimmed.toLowerCase() === provider.toLowerCase() ||
+    (email !== undefined && trimmed.includes(email));
+  return { name: trimmed && !repeats ? trimmed : null, email: email ?? null };
+}
+
 /** The server's reason a reset credit could not be used, or a generic line when it gave none. */
 export function resetCreditFailureText(
   result: { readonly cause: Cause.Cause<unknown> },

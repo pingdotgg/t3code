@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
+import { resetCreditAccount, resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
 import {
   AuthProvidersManageScope,
   EnvironmentId,
@@ -89,6 +89,9 @@ export function ResetCredits(props: {
   readonly input: ProviderConsumeResetCreditInput;
   readonly credits: ServerProviderResetCredits;
   readonly now: number;
+  readonly provider: string;
+  readonly accountName: string | null | undefined;
+  readonly accountEmail: string | undefined;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -99,6 +102,10 @@ export function ResetCredits(props: {
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
+
+  const { provider } = props;
+  const account = resetCreditAccount(provider, props.accountName, props.accountEmail);
+  const accountText = [account.name, account.email].filter(Boolean).join(" · ");
 
   const redeem = async (choice: ResetCreditChoice) => {
     if (!readEnvironmentScope(props.environmentId, AuthProvidersManageScope)) return;
@@ -142,8 +149,13 @@ export function ResetCredits(props: {
           {confirming === choice.key ? (
             <View layout={{ gap: 8 }}>
               <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
-                {m(msg("Use a reset credit?"))}
+                {m(msg`Use a reset credit for ${{ provider }}?`)}
               </Text>
+              {accountText ? (
+                <Text fontSize={14} color={theme.foreground} numberOfLines={0}>
+                  {accountText}
+                </Text>
+              ) : null}
               <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
                 {choice.confirmDescription}
               </Text>
@@ -296,6 +308,9 @@ export function UsageAccountScreen() {
                 input={account.redeem.input}
                 credits={account.limits.resetCredits}
                 now={now}
+                provider={providerClients.get(account.driver)?.label ?? account.driver}
+                accountName={account.displayName}
+                accountEmail={account.email}
               />
             </Card>
           ) : null}

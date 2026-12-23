@@ -279,8 +279,8 @@ function SegmentPopover({
 
 /**
  * Every segment on the page shares one popover, so hovering or clicking another
- * segment moves it instead of opening a second one. The payload is the segment
- * it currently describes.
+ * segment moves it instead of opening a second one. Once clicked, only another
+ * click moves it. The payload is the segment it currently describes.
  */
 type SegmentPayload = Omit<Parameters<typeof SegmentPopover>[0], "now" | "onRedeem" | "badgeText">;
 const SegmentPopoverContext = createContext<ReturnType<
@@ -375,6 +375,9 @@ function RedeemableSegment({
       <ResetCreditDialog
         open={redeem.confirming}
         onOpenChange={redeem.setConfirming}
+        provider={providerClients.get(props.account.driver)?.label ?? String(props.account.driver)}
+        accountName={props.account.displayName}
+        accountEmail={props.account.email}
         choice={redeem.choice}
         onConfirm={() => void redeem.redeem()}
         disabled={!redeem.canManageProviders}
@@ -838,6 +841,7 @@ export function UsageLimitsPooled({
   const m = useMessages();
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
+  const segmentPinned = useRef(false);
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
   const quotaSources = collectHttpQuotaSources(presentations);
   const notices = collectLimitNotices(presentations, m);
@@ -866,7 +870,19 @@ export function UsageLimitsPooled({
           </Fragment>
         ))}
       </SegmentPopoverContext>
-      <Popover handle={segmentPopover} actionsRef={segmentPopoverActions}>
+      <Popover
+        handle={segmentPopover}
+        actionsRef={segmentPopoverActions}
+        onOpenChange={(open, details) => {
+          // Base UI moves even a clicked popover to any bar the pointer crosses, which would swap
+          // the account under its reset button.
+          if (segmentPinned.current && details.reason === "trigger-hover") {
+            details.cancel();
+            return;
+          }
+          segmentPinned.current = open && details.reason === "trigger-press";
+        }}
+      >
         {({ payload }) =>
           payload ? (
             <ActiveSegmentPopover

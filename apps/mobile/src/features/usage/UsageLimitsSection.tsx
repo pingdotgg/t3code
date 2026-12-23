@@ -1,5 +1,9 @@
 import { usageLimitsShowUsedAtom } from "../../state/preferences";
-import { environmentIdsKey, resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
+import {
+  environmentIdsKey,
+  resetCreditAccount,
+  resetCreditFailureText,
+} from "@t3tools/client-runtime/state/usage";
 import * as Dialog from "../../components/ui/Dialog";
 import { RegistryContext, useAtomMount, useAtomValue } from "@effect/atom-react";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
@@ -261,6 +265,9 @@ export function ResetCredits(props: {
   readonly input: ProviderConsumeResetCreditInput;
   readonly credits: ServerProviderResetCredits;
   readonly now: number;
+  readonly provider: string;
+  readonly accountName: string | null | undefined;
+  readonly accountEmail: string | undefined;
   readonly dense?: boolean;
 }) {
   const { environmentId, input, credits, now, dense = false } = props;
@@ -289,10 +296,17 @@ export function ResetCredits(props: {
 
   const confirm = (choice: ResetCreditChoice) => {
     if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
-    Dialog.alert(m(msg("Use a reset credit?")), choice.confirmDescription, [
-      { text: m(msg("Cancel")), style: "cancel" },
-      { text: m(msg("Use credit")), onPress: () => void redeem(choice) },
-    ]);
+    const { provider } = props;
+    const account = resetCreditAccount(provider, props.accountName, props.accountEmail);
+    const accountText = [account.name, account.email].filter(Boolean).join(" · ");
+    Dialog.alert(
+      m(msg`Use a reset credit for ${{ provider }}?`),
+      accountText ? `${accountText}\n\n${choice.confirmDescription}` : choice.confirmDescription,
+      [
+        { text: m(msg("Cancel")), style: "cancel" },
+        { text: m(msg("Use credit")), onPress: () => void redeem(choice) },
+      ],
+    );
   };
 
   return (

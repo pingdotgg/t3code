@@ -10,7 +10,7 @@ import {
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import { resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
+import { resetCreditAccount, resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
 import {
   type LimitPace,
   paceOf,
@@ -21,7 +21,7 @@ import {
 } from "@t3tools/shared/usageLimits";
 import { GaugeIcon, TrendingDownIcon, TrendingUpIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { Fragment, useLayoutEffect, useState } from "react";
+import { Fragment, useLayoutEffect, useRef, useState } from "react";
 
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { observeResize } from "../../lib/observeResize";
@@ -40,6 +40,7 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
+import { RedactedSensitiveText } from "../settings/RedactedSensitiveText";
 import { UsageLimitsPooled } from "./UsageLimitsPooled";
 import { formatResetsIn, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
@@ -311,32 +312,63 @@ export function useResetCredit(environmentId: EnvironmentId) {
   return { canManageProviders, choice, confirming, setConfirming, confirm, busy, status, redeem };
 }
 
+function ResetCreditAccountLine({ value }: { readonly value: string }) {
+  const gt = useGT();
+  return value.includes("@") ? (
+    <RedactedSensitiveText
+      key={value}
+      value={value}
+      ariaLabel={gt`Toggle account label visibility`}
+      revealTooltip={gt`Click to reveal account`}
+      hideTooltip={gt`Click to hide account`}
+      className="max-w-full truncate"
+    />
+  ) : (
+    <span dir="auto" className="max-w-full truncate">
+      {value}
+    </span>
+  );
+}
+
 /** Require confirmation because redemption spends credits. Mount outside popovers, which stack above
  * dialogs and unmount on close. */
 export function ResetCreditDialog({
   open,
   onOpenChange,
+  provider,
+  accountName,
+  accountEmail,
   choice,
   onConfirm,
   disabled = false,
 }: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
+  readonly provider: string;
+  readonly accountName: string | null | undefined;
+  readonly accountEmail: string | undefined;
   readonly choice: ResetCreditChoice | null;
   readonly onConfirm: () => void;
   readonly disabled?: boolean;
 }) {
+  const gt = useGT();
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const { name, email } = resetCreditAccount(provider, accountName, accountEmail);
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogPopup>
+      <AlertDialogPopup initialFocus={cancelRef}>
         <AlertDialogHeader>
-          <AlertDialogTitle>
-            <T>Use a reset credit?</T>
-          </AlertDialogTitle>
+          <AlertDialogTitle>{gt`Use a reset credit for ${{ provider }}?`}</AlertDialogTitle>
+          {name || email ? (
+            <div className="flex min-w-0 flex-col items-start text-sm text-foreground max-sm:items-center">
+              {name ? <ResetCreditAccountLine value={name} /> : null}
+              {email ? <ResetCreditAccountLine value={email} /> : null}
+            </div>
+          ) : null}
           <AlertDialogDescription>{choice?.confirmDescription}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogClose render={<Button variant="outline" />}>
+          <AlertDialogClose render={<Button ref={cancelRef} variant="outline" />}>
             <T>Cancel</T>
           </AlertDialogClose>
           <Button disabled={disabled} onClick={onConfirm}>
@@ -353,11 +385,17 @@ export function ResetCredits({
   input,
   credits,
   now,
+  provider,
+  accountName,
+  accountEmail,
 }: {
   readonly environmentId: EnvironmentId;
   readonly input: ProviderConsumeResetCreditInput;
   readonly credits: ServerProviderResetCredits;
   readonly now: number;
+  readonly provider: string;
+  readonly accountName: string | null | undefined;
+  readonly accountEmail: string | undefined;
 }) {
   const { canManageProviders, choice, confirming, setConfirming, confirm, busy, status, redeem } =
     useResetCredit(environmentId);
@@ -385,6 +423,9 @@ export function ResetCredits({
       <ResetCreditDialog
         open={confirming}
         onOpenChange={setConfirming}
+        provider={provider}
+        accountName={accountName}
+        accountEmail={accountEmail}
         choice={choice}
         onConfirm={() => void redeem()}
         disabled={!canManageProviders}

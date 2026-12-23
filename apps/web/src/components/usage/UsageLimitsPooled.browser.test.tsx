@@ -15,6 +15,7 @@ import {
   resolveProviderInstanceInitials,
 } from "~/providerInstances";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { ResetCreditDialog } from "./UsageLimits";
 import { UsageLimitsPooled } from "./UsageLimitsPooled";
 
 const now = Date.parse("2026-01-01T00:00:00.000Z");
@@ -92,7 +93,10 @@ it.each([
   }).toEqual({ default: defaultBadge, second: secondBadge });
 });
 
-it("keeps a clicked Codex popover when the pointer crosses the Claude bar", async () => {
+it.each([
+  ["clicked", false],
+  ["hovered, then clicked", true],
+])("keeps a %s Codex popover when the pointer crosses the Claude bar", async (_, hoverFirst) => {
   const claudeProvider = claude("claudeAgent", 88, "2026-01-03T00:00:00.000Z");
   const codexProvider: ServerProvider = {
     ...claude("codex", 40, "2026-01-05T00:00:00.000Z"),
@@ -122,10 +126,12 @@ it("keeps a clicked Codex popover when the pointer crosses the Claude bar", asyn
   );
 
   const panel = () => page.getByRole("dialog").query()?.querySelector("[data-current]");
-  await screen
-    .getByRole("button", { name: /60% left/ })
-    .first()
-    .click();
+  const codexBar = screen.getByRole("button", { name: /60% left/ }).first();
+  if (hoverFirst) {
+    await codexBar.hover();
+    await expect.poll(() => panel()?.textContent).toContain("60%");
+  }
+  await codexBar.click();
   await expect.poll(() => panel()?.textContent).toContain("60%");
 
   // The popover covers the middle of the Claude bar, so cross its exposed end.
@@ -135,4 +141,23 @@ it("keeps a clicked Codex popover when the pointer crosses the Claude bar", asyn
   });
   await page.getByRole("dialog").getByText("Signed in").last().hover();
   expect(panel()?.textContent).toContain("60%");
+});
+
+it("names the provider and account a reset credit is spent on", async () => {
+  await using screen = await render(
+    <ResetCreditDialog
+      open
+      onOpenChange={() => {}}
+      provider="Codex"
+      accountName="Work"
+      accountEmail="work@example.com"
+      choice={null}
+      onConfirm={() => {}}
+    />,
+  );
+  const dialog = page.getByRole("alertdialog", { name: "Use a reset credit for Codex?" });
+  await expect.element(dialog.getByText("Work", { exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  await dialog.getByRole("button", { name: "Toggle account label visibility" }).click();
+  await expect.element(dialog.getByText("work@example.com")).toBeVisible();
 });

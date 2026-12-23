@@ -181,6 +181,13 @@ function UsageLimitsBannerBody({
                   input={resetCreditInput}
                   credits={account.limits.resetCredits}
                   now={now}
+                  provider={providerClients.get(account.driver)?.label ?? String(account.driver)}
+                  accountName={
+                    account.instanceId
+                      ? account.displayName?.trim() || account.instanceId
+                      : account.label
+                  }
+                  accountEmail={account.email}
                 />
               ) : null}
             </div>

@@ -11,7 +11,7 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
-import { refreshUsage, refreshUsageLimits } from "./usage.ts";
+import { refreshUsage, refreshUsageLimits, resetCreditAccount } from "./usage.ts";
 
 const input = {
   sinceDay: UsageDay.make("2026-09-05"),
@@ -155,5 +155,17 @@ describe("limits refresh cooldown", () => {
     expect(await joined).toBe("new limits");
     expect(newCheck).toHaveBeenCalledTimes(1);
     expect(otherManual).not.toHaveBeenCalled();
+  });
+});
+
+describe("resetCreditAccount", () => {
+  it.each([
+    ["Work", "me@example.com", { name: "Work", email: "me@example.com" }],
+    ["codex", "me@example.com", { name: null, email: "me@example.com" }],
+    ["Hub · me@example.com", "me@example.com", { name: null, email: "me@example.com" }],
+    ["other@example.com", "me@example.com", { name: "other@example.com", email: "me@example.com" }],
+    [null, undefined, { name: null, email: null }],
+  ])("identifies %s with %s", (name, email, expected) => {
+    expect(resetCreditAccount("Codex", name, email)).toEqual(expected);
   });
 });

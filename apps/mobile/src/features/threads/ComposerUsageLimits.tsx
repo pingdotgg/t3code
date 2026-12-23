@@ -67,6 +67,13 @@ export function ComposerUsageLimits({
                     input={resetCreditInput}
                     credits={account.limits.resetCredits}
                     now={now}
+                    provider={driverLabel}
+                    accountName={
+                      account.instanceId
+                        ? account.displayName?.trim() || account.instanceId
+                        : account.label
+                    }
+                    accountEmail={account.email}
                   />
                 ) : undefined
               }

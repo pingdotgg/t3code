@@ -868,6 +868,9 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                   input={account.redeem.input}
                   credits={account.limits.resetCredits}
                   now={now}
+                  provider={providerClients.get(account.driver)?.label ?? account.driver}
+                  accountName={account.displayName}
+                  accountEmail={account.email}
                 />
               </View>
             ) : null}

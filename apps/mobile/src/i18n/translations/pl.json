@@ -2686,7 +2686,7 @@
   "caba8b8c1ca63a47": [["count", "plural", { "few": [["tokens"], " tokeny"], "many": [["tokens"], " tokenów"], "one": [["tokens"], " token"], "other": [["tokens"], " tokena"] }]],
   "95937b8d260b6a03": ["pozostało ", ["timeLeft"], "% okna"],
   "5994784ab1680709": "Korzystanie…",
-  "490557ab1227b83b": "Użyć kredytu resetu?",
+  "388a7d8994f10391": ["Użyć kredytu resetu dla ", ["provider"], "?"],
   "29178d667d6088bb": "Użyj kredytu",
   "b7a969be583e9bde": "To połączenie nie może zarządzać kontami dostawców.",
   "f4371ee0a9c00c07": "To konto nie zgłasza już limitów w wybranych środowiskach.",
