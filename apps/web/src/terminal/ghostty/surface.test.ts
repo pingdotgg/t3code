@@ -620,6 +620,37 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(harness.onData.mock.calls).toEqual([["\x1b[<8;1;1M"], ["\x1b[<8;1;1m"]]);
   });
 
+  it("keeps rejected Alt-clicked file links in terminal mouse tracking", async () => {
+    const harness = createHarness();
+    const validateLink = vi.fn(async () => false);
+    const surface = await harness.create({ canActivateLink: () => false, validateLink });
+    surface.write("src/missing.ts");
+    harness.flushFrame();
+    surface.write("\x1b[?1000h\x1b[?1006h");
+    harness.pointer("pointerdown", 5, 1, { altKey: true });
+    harness.pointer("pointerup", 5, 0, { altKey: true });
+    expect(harness.onData.mock.calls).toEqual([["\x1b[<8;1;1M"], ["\x1b[<8;1;1m"]]);
+    expect(validateLink).not.toHaveBeenCalled();
+  });
+
+  it("keeps validating Alt-clicked file links without mouse tracking", async () => {
+    const harness = createHarness();
+    const onLinkActivate = vi.fn();
+    const surface = await harness.create({
+      canActivateLink: () => false,
+      validateLink: async () => true,
+      onLinkActivate,
+    });
+    surface.write("src/main.ts");
+    harness.flushFrame();
+    harness.pointer("pointerdown", 5, 1, { altKey: true });
+    harness.pointer("pointerup", 5, 0, { altKey: true });
+    await vi.waitFor(() =>
+      expect(onLinkActivate).toHaveBeenCalledWith("src/main.ts", expect.anything()),
+    );
+    expect(harness.onData).not.toHaveBeenCalled();
+  });
+
   it("reports focus transitions only while DEC 1004 is enabled", async () => {
     vi.stubGlobal("navigator", { platform: "Linux x86_64" });
     const harness = createHarness();

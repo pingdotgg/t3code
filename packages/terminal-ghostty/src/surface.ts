@@ -1826,11 +1826,12 @@ export class GhosttyTerminalSurface {
     }
     this.focus();
     const altClick = event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey;
+    const mouseTracking = this.core.isMouseTracking();
     const altClickLink =
       altClick && isTerminalPrimaryPress(event)
-        ? this.linkAt(event.clientX, event.clientY, true)
+        ? this.linkAt(event.clientX, event.clientY, !mouseTracking)
         : null;
-    if (shouldReportTerminalMouse(this.core.isMouseTracking(), event) && !altClickLink) {
+    if (shouldReportTerminalMouse(mouseTracking, event) && !altClickLink) {
       const button = ghosttyMouseButton(event.button);
       if (button === null) return;
       event.preventDefault();
