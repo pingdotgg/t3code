@@ -43,8 +43,10 @@ function makeModelRuntime(
   const setConfigOption = Effect.fn("AntigravityAcpSupportTest.setConfigOption")(function* (
     configId: string,
     value: string | boolean,
-    options?: { readonly allowUnlistedValue?: boolean },
+    options?: { readonly allowUnlistedValue?: boolean; readonly resendCurrentValue?: boolean },
   ) {
+    const current = configOptions.find((option) => option.id === configId)?.currentValue;
+    if (current === value && options?.resendCurrentValue !== true) return { configOptions };
     selections.push(
       `${configId}=${String(value)}${options?.allowUnlistedValue === true ? " (unlisted)" : ""}`,
     );
