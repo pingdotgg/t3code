@@ -63,9 +63,9 @@ import { forStep, KeyValues, layerKeyValues, EngineLink, layerEngineLink } from 
 import { WorkflowAgents } from "./WorkflowAgents.ts";
 import { answerProblem, settleTurn, TurnEnd, TurnWatch } from "./workflowAgent.ts";
 import {
+  answersPullRequestQuery,
   type Issue,
   isSettled,
-  matchesPullRequestQuery,
   type PullRequest,
   type PullRequestAddress,
   type PullRequestPage,
@@ -550,7 +550,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       });
       read.push(...page.entries);
       // Nonmatches still count for paging and for advancing the trigger's mark.
-      const matches = matchesPullRequestQuery(page.localSearchHosts, trigger.query);
+      const matches = answersPullRequestQuery(page.localSearchHosts, trigger.query);
       incomplete ||= page.incomplete;
       const oldestByRepository = new Map<string, number>();
       for (const entry of page.entries) {

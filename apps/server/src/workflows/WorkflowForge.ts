@@ -19,7 +19,7 @@ import {
   PullRequestListEntry,
 } from "@t3tools/contracts/pullRequest";
 import { WorkflowReferenceKind } from "@t3tools/contracts/workflow";
-import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
+import { matchesPullRequestQuery } from "@t3tools/shared/pullRequestComposerTrigger";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -161,27 +161,17 @@ export interface IssuePage {
 /** One slice of a listing, and where the next one starts; no `cursors` when there is none. */
 export interface PullRequestPage {
   readonly entries: ReadonlyArray<PullRequest>;
+  /** Hosts that cannot search: their rows are here whether or not they match the query. */
   readonly localSearchHosts: ReadonlySet<string>;
   readonly cursors: PullRequestListCursors | undefined;
   readonly incomplete: boolean;
 }
 
-/** A host that searched can match text outside the row. For the rest, match the PR list's fields. */
-export const matchesPullRequestQuery = (
-  localSearchHosts: ReadonlySet<string>,
-  query: string | undefined,
-) => {
-  const terms = foldPullRequestCompletionSearch(query ?? "")
-    .split(/\s+/u)
-    .filter(Boolean);
-  return (entry: PullRequest) => {
-    if (terms.length === 0 || !localSearchHosts.has(entry.host)) return true;
-    const text = foldPullRequestCompletionSearch(
-      `#${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch} ${entry.author?.login ?? ""}`,
-    );
-    return terms.every((term) => text.includes(term));
-  };
-};
+/** A host that searched can match text outside the row, so only the other hosts' rows are checked. */
+export const answersPullRequestQuery =
+  (localSearchHosts: ReadonlySet<string>, query = "") =>
+  (entry: PullRequest) =>
+    !localSearchHosts.has(entry.host) || matchesPullRequestQuery(entry, query);
 
 type PullRequestSeen = Parameters<typeof pullRequestReference>[1];
 /** A pull request as a run's reference, under the key every way of naming it shares. */
@@ -551,7 +541,7 @@ export const layer = Layer.effect(
       const entries =
         purpose === "poll"
           ? result.entries
-          : result.entries.filter(matchesPullRequestQuery(localSearchHosts, query.query));
+          : result.entries.filter(answersPullRequestQuery(localSearchHosts, query.query));
       const problem = result.errors[0];
       if (entries.length === 0 && problem !== undefined) {
         return yield* new WorkflowForgeError({
