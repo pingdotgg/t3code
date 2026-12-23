@@ -419,8 +419,11 @@ class ComposerPasteTest {
 
   @Test
   @Config(sdk = [24, 36])
-  fun pasteKeepsTextCopiedBesideAnImage() {
-    val clip = imageClip("screenshot.png").apply { addItem(ClipData.Item("hello")) }
+  fun pasteKeepsTextAndLinksCopiedBesideAnImage() {
+    val clip = imageClip("screenshot.png").apply {
+      addItem(ClipData.Item("hello"))
+      addItem(ClipData.Item(Uri.parse("https://example.com/article")))
+    }
     clipboard.setPrimaryClip(clip)
     editor.setText("before old after")
     editor.setSelection(10, 7)
@@ -429,8 +432,8 @@ class ComposerPasteTest {
 
     assertTrue(editor.onTextContextMenuItem(android.R.id.paste))
     assertEquals(listOf(listOf("content://images/screenshot.png")), received)
-    assertEquals("before hello after", editor.text.toString())
-    assertEquals(12, editor.selectionStart)
+    assertEquals("before hello\nhttps://example.com/article after", editor.text.toString())
+    assertEquals(40, editor.selectionStart)
   }
 
   private fun dragEvent(clip: ClipData, action: Int = DragEvent.ACTION_DROP): DragEvent =

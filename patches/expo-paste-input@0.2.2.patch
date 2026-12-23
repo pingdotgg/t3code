@@ -1,5 +1,5 @@
 diff --git a/android/src/main/java/expo/modules/pasteinput/ExpoPasteInputView.kt b/android/src/main/java/expo/modules/pasteinput/ExpoPasteInputView.kt
-index 99b0fa68814e57404d4c7f97c7fb47ced5ca59f1..05722fc1bd15b9112958fa3f9b2db88b2da615fd 100644
+index 99b0fa68814e57404d4c7f97c7fb47ced5ca59f1..ae49cd6e0e095540c16a872653de1e145d6c53b8 100644
 --- a/android/src/main/java/expo/modules/pasteinput/ExpoPasteInputView.kt
 +++ b/android/src/main/java/expo/modules/pasteinput/ExpoPasteInputView.kt
 @@ -184,7 +184,8 @@ class ExpoPasteInputView(context: Context, appContext: AppContext) : ExpoView(co
@@ -7,8 +7,8 @@ index 99b0fa68814e57404d4c7f97c7fb47ced5ca59f1..05722fc1bd15b9112958fa3f9b2db88b
          processMultipleImagePaste(parsed.imageUris, parsed.gifUris)
          // Consume image content to prevent default EditText "can't paste image" UX.
 -        return@OnReceiveContentListener null
-+        // Text items copied beside the images still paste natively.
-+        return@OnReceiveContentListener payload.partition { item -> item.uri == null }.first
++        // Text and link items copied beside the images still paste natively.
++        return@OnReceiveContentListener payload.partition { item -> isTextItem(item) }.first
        }
        
        if (!parsed.textContent.isNullOrEmpty()) {
@@ -21,16 +21,23 @@ index 99b0fa68814e57404d4c7f97c7fb47ced5ca59f1..05722fc1bd15b9112958fa3f9b2db88b
        mode?.finish()
        return true
      }
-@@ -303,6 +306,16 @@ class ExpoPasteInputView(context: Context, appContext: AppContext) : ExpoView(co
+@@ -303,6 +306,23 @@ class ExpoPasteInputView(context: Context, appContext: AppContext) : ExpoView(co
      return true
    }
  
++  // A web link is text; any other URI is an attachment, or a provider that coerceToText would read.
++  private fun isTextItem(item: android.content.ClipData.Item): Boolean {
++    val uri = item.uri ?: return true
++    return (uri.scheme == "http" || uri.scheme == "https") &&
++      !isLikelyImageUri(uri) && !isLikelyGifUri(uri)
++  }
++
 +  // Joined with newlines, as a native paste joins a clip's items.
 +  private fun textBesideImages(clipData: android.content.ClipData?, sourceContext: Context): String {
 +    if (clipData == null) return ""
 +    return (0 until clipData.itemCount)
 +      .map(clipData::getItemAt)
-+      .filter { it.uri == null }
++      .filter(::isTextItem)
 +      .mapNotNull { it.coerceToText(sourceContext) }
 +      .joinToString("\n")
 +  }

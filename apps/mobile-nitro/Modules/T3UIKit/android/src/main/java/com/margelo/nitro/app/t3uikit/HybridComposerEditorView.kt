@@ -706,11 +706,17 @@ class ComposerEditText(context: Context) : EditText(context) {
     return true
   }
 
-  // Native paste would also insert the images' URIs, so insert only the separate text items.
+  // A web link is text; any other URI is an attachment, or a provider that coerceToText would read.
+  private fun ClipData.Item.isTextItem(): Boolean {
+    val scheme = (uri ?: return true).scheme
+    return scheme == "http" || scheme == "https"
+  }
+
+  // Native paste would also insert the images' URIs, so insert only the separate text and link items.
   private fun pasteTextBesideImages(clip: ClipData) {
     val pasted = (0 until clip.itemCount)
       .map(clip::getItemAt)
-      .filter { it.uri == null }
+      .filter { it.isTextItem() }
       .mapNotNull { it.coerceToText(context) }
       .joinToString("\n")
     if (pasted.isEmpty()) return
