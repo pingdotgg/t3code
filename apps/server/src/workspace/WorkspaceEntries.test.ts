@@ -452,6 +452,20 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           );
 
         expect(yield* search(".worktrees/x/src/only.ts")).toEqual([".worktrees/x/src/only.ts"]);
+
+        expect(
+          yield* search(String.raw`.worktrees\x\src\only.ts`).pipe(
+            Effect.provideService(HostProcess.Platform, "win32"),
+          ),
+        ).toEqual([".worktrees/x/src/only.ts"]);
+
+        // A pasted POSIX path can contain a literal backslash and must not select its slash sibling.
+        if (!(yield* HostProcess.isWindows)) {
+          const literal = String.raw`src/back\slash.ts`;
+          yield* writeTextFile(cwd, `.worktrees/x/${literal}`);
+          yield* writeTextFile(cwd, ".worktrees/x/src/back/slash.ts");
+          expect(yield* search(literal)).toEqual([`.worktrees/x/${literal}`]);
+        }
         // `x` holds a `.worktrees/x` directory of its own, absent from the parent.
         yield* writeTextFile(cwd, ".worktrees/x/.worktrees/x/inner.ts");
         expect(yield* search(".worktrees/x/inner.ts")).toEqual([
@@ -493,6 +507,61 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         );
 
         expect(listings).toHaveLength(1);
+      }),
+    );
+
+    it.effect("asks Git for nested worktrees only when the checkout may have some", () =>
+      Effect.gen(function* () {
+        const vcsProcess = yield* VcsProcess.VcsProcess;
+        const listedIn: Array<string> = [];
+        const wrappedVcsProcess = Layer.succeed(
+          VcsProcess.VcsProcess,
+          VcsProcess.VcsProcess.of({
+            run: (input) => {
+              // Count only the first `-z` call; pre-2.36 Git retries without it.
+              if (
+                input.operation === "WorkspaceEntries.listWorktrees" &&
+                input.args.includes("-z")
+              ) {
+                listedIn.push(input.cwd);
+              }
+              return vcsProcess.run(input);
+            },
+          }),
+        );
+        const workspaceEntriesLayer = Layer.effect(
+          WorkspaceEntries.WorkspaceEntries,
+          WorkspaceEntries.make,
+        ).pipe(
+          Layer.provide(Layer.fresh(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer)),
+          Layer.provide(wrappedVcsProcess),
+        );
+        const search = (cwd: string) =>
+          searchWorkspaceEntries({ cwd, query: "src/only.ts", limit: 10 }).pipe(
+            Effect.map((result) => result.entries),
+            Effect.provide(workspaceEntriesLayer),
+          );
+        const cwd = yield* makeTempDir({ git: true });
+        yield* writeTextFile(cwd, ".gitignore", ".worktrees/\nwt/\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-m", "init"]);
+
+        expect(yield* search(cwd)).toEqual([]);
+        expect(listedIn).toEqual([]);
+
+        yield* git(cwd, ["worktree", "add", ".worktrees/x"]);
+        yield* writeTextFile(cwd, ".worktrees/x/src/only.ts");
+        expect(yield* search(cwd)).toEqual([{ path: ".worktrees/x/src/only.ts", kind: "file" }]);
+        expect(listedIn).toEqual([cwd]);
+
+        // Git skips an inner `.git` without HEAD and objects and finds the parent repository.
+        const inner = (yield* Path.Path).join(cwd, "sub");
+        yield* writeTextFile(inner, ".gitignore", "wt/\n");
+        yield* writeTextFile(inner, ".git/refs/heads/main");
+        yield* git(cwd, ["worktree", "add", "sub/wt"]);
+        yield* writeTextFile(inner, "wt/src/only.ts");
+        expect(yield* search(inner)).toEqual([{ path: "wt/src/only.ts", kind: "file" }]);
+        expect(listedIn).toEqual([cwd, inner]);
       }),
     );
 

@@ -46,6 +46,7 @@ import {
 } from "lucide-react";
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
 import { RadioGroup } from "~/components/ui/radio-group";
+import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { cn } from "~/lib/utils";
@@ -380,9 +381,12 @@ function GitActionProgressButtonContent({
         <div className="min-h-0 overflow-hidden">
           <SharedTooltipTrigger
             render={
-              <p className="truncate pt-0.5 text-left text-2xs font-normal text-muted-foreground" />
+              <p
+                dir="ltr"
+                className="truncate pt-0.5 text-left text-2xs font-normal text-muted-foreground"
+              />
             }
-            label={progress.output}
+            label={<bdi dir="ltr">{progress.output}</bdi>}
             side="bottom"
             className="max-w-96 break-words"
           >
@@ -404,7 +408,7 @@ function GitActionSuccessButtonContent({ success }: { success: InlineGitActionSu
       role="status"
     >
       <CheckIcon aria-hidden="true" className="size-3.5 shrink-0 text-success" />
-      <p className={cn("min-w-0 truncate text-left", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
+      <p dir="auto" className={cn("min-w-0 truncate text-left", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
         {success.title}
       </p>
       <div
@@ -416,7 +420,10 @@ function GitActionSuccessButtonContent({ success }: { success: InlineGitActionSu
         <div className="min-h-0 overflow-hidden">
           <SharedTooltipTrigger
             render={
-              <p className="truncate pt-0.5 text-left text-2xs font-normal text-muted-foreground" />
+              <p
+                dir="auto"
+                className="truncate pt-0.5 text-left text-2xs font-normal text-muted-foreground"
+              />
             }
             label={success.description}
             side="bottom"
@@ -839,6 +846,7 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                       <T context="git remote name">Remote</T>
                     </span>
                     <Input
+                      dir="ltr"
                       id="publish-remote-name"
                       value={publishRemoteName}
                       onChange={(event) => setPublishRemoteName(event.target.value)}
@@ -1028,10 +1036,15 @@ function CheckoutGitActionsControl({
     AuthSourceControlWriteScope,
   );
   const canOperateThread = useEnvironmentScope(activeEnvironmentId, AuthOrchestrationOperateScope);
-  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(activeEnvironmentId));
+  const configAtom = serverEnvironment.configValueAtom(activeEnvironmentId);
+  const availableEditors = useAtomValue(configAtom, (config) => config?.availableEditors);
+  const offeredSourceControlProviders = useAtomValue(
+    configAtom,
+    (config) => config?.settings.offeredSourceControlProviders,
+  );
   const openInPreferredEditor = useOpenInPreferredEditor(
     activeEnvironmentId,
-    serverConfig?.availableEditors ?? [],
+    availableEditors ?? [],
   );
   const threadToastData = activeThreadRef ? { threadRef: activeThreadRef } : undefined;
   const canCreateFeatureBranch = canWriteSourceControl && (branchFollower?.canFollow() ?? true);
@@ -1821,40 +1834,53 @@ function CheckoutGitActionsControl({
               {changesBaseLabel ? (
                 <SharedTooltipTrigger
                   render={
-                    <span className="pointer-events-auto min-w-0 truncate font-normal text-muted-foreground" />
+                    <span
+                      dir="ltr"
+                      className="pointer-events-auto min-w-0 truncate font-normal text-muted-foreground"
+                    />
                   }
-                  label={changesBaseLabel}
+                  label={<bdi dir="ltr">{changesBaseLabel}</bdi>}
                   className="max-w-96 break-words"
                 >
                   {changesBaseLabel}
                 </SharedTooltipTrigger>
               ) : null}
-              <span
-                role="group"
-                aria-label={gt`${{ additions: changesTotals.insertions }} additions, ${{ deletions: changesTotals.deletions }} deletions`}
-                className="ml-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums"
-              >
+              {resolvedChangesTotals ? (
                 <span
-                  aria-hidden="true"
-                  className={
-                    changesTotals.insertions
-                      ? "text-diff-addition-foreground"
-                      : "text-muted-foreground"
-                  }
+                  role="group"
+                  aria-label={gt`${{ additions: changesTotals.insertions }} additions, ${{ deletions: changesTotals.deletions }} deletions`}
+                  className="ml-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums"
                 >
-                  +{formatDiffTotal(changesTotals.insertions)}
+                  <span
+                    aria-hidden="true"
+                    className={
+                      changesTotals.insertions
+                        ? "text-diff-addition-foreground"
+                        : "text-muted-foreground"
+                    }
+                  >
+                    +{formatDiffTotal(changesTotals.insertions)}
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className={
+                      changesTotals.deletions
+                        ? "text-diff-deletion-foreground"
+                        : "text-muted-foreground"
+                    }
+                  >
+                    -{formatDiffTotal(changesTotals.deletions)}
+                  </span>
                 </span>
-                <span
-                  aria-hidden="true"
-                  className={
-                    changesTotals.deletions
-                      ? "text-diff-deletion-foreground"
-                      : "text-muted-foreground"
-                  }
-                >
-                  -{formatDiffTotal(changesTotals.deletions)}
+              ) : gitStatusError ? null : (
+                <span className="ml-auto flex shrink-0 items-center gap-2 self-center ps-2">
+                  <Skeleton shape="pill" className="h-3 w-5" />
+                  <Skeleton shape="pill" className="h-3 w-5" />
+                  <span className="sr-only">
+                    <T>Loading totals</T>
+                  </span>
                 </span>
-              </span>
+              )}
             </span>
           </TooltipTrigger>
           {changesBreakdown && (changesTotals.insertions > 0 || changesTotals.deletions > 0) ? (
@@ -1892,7 +1918,9 @@ function CheckoutGitActionsControl({
                 <span className="text-muted-foreground">
                   <T context="the folder Git actions run in">Folder</T>
                 </span>
-                <span className="min-w-0 truncate font-medium">{target?.name}</span>
+                <span dir="ltr" className="min-w-0 truncate font-medium">
+                  {target?.name}
+                </span>
                 <span className="text-muted-foreground">
                   <T context="git branch">Branch</T>
                 </span>
@@ -1977,6 +2005,17 @@ function CheckoutGitActionsControl({
                         <div className="space-y-1 p-1">
                           {allFiles.map((file) => {
                             const isExcluded = excludedFiles.has(file.path);
+                            const toggleExcluded = () => {
+                              setExcludedFiles((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(file.path)) {
+                                  next.delete(file.path);
+                                } else {
+                                  next.add(file.path);
+                                }
+                                return next;
+                              });
+                            };
                             return (
                               <div
                                 key={file.path}
@@ -1985,31 +2024,33 @@ function CheckoutGitActionsControl({
                                 {isEditingFiles && (
                                   <Checkbox
                                     aria-label={gt`Include ${{ path: file.path }}`}
-                                    checked={!excludedFiles.has(file.path)}
-                                    onCheckedChange={() => {
-                                      setExcludedFiles((prev) => {
-                                        const next = new Set(prev);
-                                        if (next.has(file.path)) {
-                                          next.delete(file.path);
-                                        } else {
-                                          next.add(file.path);
-                                        }
-                                        return next;
-                                      });
-                                    }}
+                                    checked={!isExcluded}
+                                    onCheckedChange={toggleExcluded}
                                   />
                                 )}
                                 <button
                                   type="button"
                                   className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left enabled:cursor-pointer"
-                                  disabled={!canOperateThread || workingTreeRoot === null}
-                                  aria-label={gt`Open ${{ path: file.path }} in editor`}
+                                  disabled={
+                                    !isEditingFiles &&
+                                    (!canOperateThread || workingTreeRoot === null)
+                                  }
+                                  aria-label={
+                                    isEditingFiles
+                                      ? gt`Include ${{ path: file.path }}`
+                                      : gt`Open ${{ path: file.path }} in editor`
+                                  }
+                                  aria-pressed={isEditingFiles ? !isExcluded : undefined}
                                   aria-description={
                                     isExcluded
                                       ? undefined
                                       : gt`${{ additions: file.insertions }} additions, ${{ deletions: file.deletions }} deletions`
                                   }
-                                  onClick={() => openChangedFileInEditor(file.path)}
+                                  onClick={() =>
+                                    isEditingFiles
+                                      ? toggleExcluded()
+                                      : openChangedFileInEditor(file.path)
+                                  }
                                 >
                                   <StartTruncatedPath
                                     path={file.path}
@@ -2064,7 +2105,6 @@ function CheckoutGitActionsControl({
                 <T>Commit message (optional)</T>
               </p>
               <Textarea
-                dir="auto"
                 value={dialogCommitMessage}
                 onChange={(event) => setDialogCommitMessage(event.target.value)}
                 placeholder={gt`Leave empty to auto-generate`}
@@ -2112,7 +2152,7 @@ function CheckoutGitActionsControl({
           environmentId={activeEnvironmentId}
           threadRef={activeThreadRef}
           gitCwd={gitCwd}
-          offeredProviders={serverConfig?.settings.offeredSourceControlProviders}
+          offeredProviders={offeredSourceControlProviders}
         />
       ) : null}
 

@@ -1,4 +1,4 @@
-import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 
 import {
   ModelSelection,
@@ -10,6 +10,7 @@ import {
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitResult,
   ProjectId,
+  ProjectTrackedFolders,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -189,7 +190,12 @@ const decodeToolResult = Schema.decodeUnknownEffect(ToolResult);
 
 const ProjectListResult = Schema.Struct({
   projects: Schema.Array(
-    Schema.Struct({ id: ProjectId, title: Schema.String, workspaceRoot: Schema.String }),
+    Schema.Struct({
+      id: ProjectId,
+      title: Schema.String,
+      workspaceRoot: Schema.String,
+      trackedFolders: Schema.optional(ProjectTrackedFolders),
+    }),
   ),
   nextCursor: Schema.NullOr(Schema.Int),
 });
@@ -413,7 +419,8 @@ const PROJECT_ID_PATTERN =
 /**
  * A project id, or a path inside a project's folder (deepest project wins).
  * A path inside a git worktree resolves as the same path in the repository's
- * other checkouts.
+ * other checkouts. An explicitly tracked folder resolves to its project when
+ * neither a registered root nor a linked checkout already matches.
  */
 export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
   tools: ThreadTools,
@@ -512,6 +519,37 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
     }
   }
   if (containingMatch?.absent) return containingMatch.project;
+
+  const resolveTrackedFolder = Effect.fnUntraced(function* () {
+    const depths = yield* Effect.forEach(projects, (project) =>
+      Effect.gen(function* () {
+        const trackedRoots = yield* Effect.forEach(
+          (project.trackedFolders ?? []).filter((folder) => folder.discovered !== true),
+          (folder) => realPath(folder.path),
+        );
+        const depth = trackedRoots.reduce(
+          (longest, root) =>
+            contains(root, checkoutTarget) ? Math.max(longest, root.length) : longest,
+          0,
+        );
+        return { project, depth };
+      }),
+    );
+    const deepest = Math.max(0, ...depths.map(({ depth }) => depth));
+    if (deepest === 0) return yield* projectNotFound();
+    const [match, ...others] = depths
+      .filter(({ depth }) => depth === deepest)
+      .map(({ project }) => project);
+    if (match === undefined) return yield* projectNotFound();
+    if (others.length > 0) {
+      const names = [match, ...others].map((project) => `${project.title} (${project.id})`);
+      return yield* new ThreadUsageError({
+        detail: `'${identifier}' is in a folder tracked by several projects: ${names.join(", ")}. Pass a project id instead.`,
+      });
+    }
+    return match;
+  });
+
   const listed = yield* listGitCheckouts(gitDirectory).pipe(
     Effect.flatMap((paths) => Effect.forEach(paths, realPath)),
     Effect.provide(ProcessRunner.layer),
@@ -519,9 +557,7 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
   const ownCheckout = listed
     .filter((checkout) => contains(checkout, checkoutTarget))
     .toSorted((left, right) => right.length - left.length)[0];
-  if (ownCheckout === undefined) {
-    return yield* projectNotFound();
-  }
+  if (ownCheckout === undefined) return yield* resolveTrackedFolder();
   const relative = path.relative(ownCheckout, checkoutTarget);
   const matches = new Map<ProjectId, (typeof projects)[number]>();
   for (const checkout of listed) {
@@ -534,9 +570,7 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
     }
   }
   const [match, ...others] = matches.values();
-  if (match === undefined) {
-    return yield* projectNotFound();
-  }
+  if (match === undefined) return yield* resolveTrackedFolder();
   if (others.length > 0) {
     const names = [match, ...others].map((project) => `${project.title} (${project.id})`);
     return yield* new ThreadUsageError({
@@ -903,20 +937,7 @@ const titleFromMessage = (message: string) => {
       .split(/[\r\n\u2028\u2029]/, 1)[0]
       ?.trim() ?? "";
   if (firstLine.length <= TITLE_MAX_CHARS) return firstLine;
-  const kept: string[] = [];
-  let length = 0;
-  let next = "";
-  for (const { segment } of graphemeSegmenter().segment(firstLine)) {
-    if (length + segment.length > TITLE_MAX_CHARS - 1) {
-      next = segment;
-      break;
-    }
-    kept.push(segment);
-    length += segment.length;
-  }
-  // Some marks, such as Myanmar vowel signs, start their own grapheme; never cut one off its letter.
-  while (kept.length > 0 && /^\p{M}/u.test(next)) next = kept.pop() ?? "";
-  return `${kept.join("").trimEnd()}…`;
+  return `${graphemePrefix(firstLine, TITLE_MAX_CHARS - 1).trimEnd()}…`;
 };
 
 /** A title read off a `/compact` message was not chosen, so the next real message names the thread. */
@@ -1216,6 +1237,7 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
   tools: ThreadTools,
   threadId: ThreadId,
   message: string,
+  fresh: boolean,
 ) {
   const { requestIds } = yield* tools.call(
     "t3_pending_request",
@@ -1224,6 +1246,11 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
   );
   const [requestId, ...others] = requestIds;
   if (requestId === undefined) return null;
+  if (fresh) {
+    return yield* new ThreadUsageError({
+      detail: `Thread ${threadId} is waiting on a question, so --fresh can't start a new session. Answer the question first (send without --fresh, or in T3 Code).`,
+    });
+  }
   if (others.length > 0) {
     return yield* new ThreadUsageError({
       detail: `Thread ${threadId} is waiting on ${requestIds.length} questions. Answer them in T3 Code.`,
@@ -1257,6 +1284,12 @@ const threadSendCommand = Command.make("send", {
   ...projectLocationFlags,
   thread: threadArgument,
   message: messageArgument,
+  fresh: Flag.Boolean("fresh").pipe(
+    Flag.withDescription(
+      "Start a new provider session without the thread's earlier context, like /clear in the composer.",
+    ),
+    Flag.withDefault(false),
+  ),
   outputSchema: outputSchemaFlag,
   wait: waitFlag,
   json: jsonFlag,
@@ -1274,7 +1307,7 @@ const threadSendCommand = Command.make("send", {
         Effect.fn("cli.thread.send")(function* (tools) {
           // Work already running when this is sent is not this message's to wait for.
           const followWakes = flags.wait ? yield* threadIsIdle(tools, threadId) : false;
-          const requestId = yield* answerPendingQuestion(tools, threadId, message);
+          const requestId = yield* answerPendingQuestion(tools, threadId, message, flags.fresh);
           if (requestId !== null) {
             if (flags.wait) {
               const { thread } = yield* tools.call(
@@ -1293,7 +1326,13 @@ const threadSendCommand = Command.make("send", {
           }
           const sent = yield* tools.call(
             "t3_thread_send",
-            { threadId, message, mode: "queue", ...output },
+            {
+              threadId,
+              message,
+              mode: "queue",
+              ...(flags.fresh ? { freshContext: true } : {}),
+              ...output,
+            },
             OrchestratorMcpThreadSendResult,
           );
           if (flags.wait) {

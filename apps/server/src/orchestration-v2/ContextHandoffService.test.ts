@@ -415,6 +415,7 @@ it.effect("inherited history stops at a missing fork ancestor", () =>
     };
     const items = yield* ContextHandoffService.readInheritedHandoffItems(
       {
+        getBoundedHandoffItems: () => Effect.succeed([]),
         getForkSourceRunIds: () => Effect.succeed([]),
         getThreadRecords: (missing) =>
           Effect.fail(new ProjectionStoreThreadNotFoundError({ threadId: missing })),
@@ -519,6 +520,12 @@ const readClearFork = Effect.fn(function* (
       Effect.succeed(
         threadId === clearSourceId ? [clearAncestorRunId] : sourceRuns.map((run) => run.id),
       ),
+    getBoundedHandoffItems: (threadId: ThreadId) =>
+      Effect.succeed(
+        threadId === clearAncestorId
+          ? [clearUserItem("anc", clearAncestorId, clearAncestorRunId, "ancestor history", 1)]
+          : sourceItems,
+      ),
     getThreadRecords: (threadId: ThreadId) =>
       Effect.succeed(
         (threadId === clearAncestorId
@@ -526,15 +533,11 @@ const readClearFork = Effect.fn(function* (
               thread: clearThread(clearAncestorId, null),
               runs: [clearRun(clearAncestorRunId, clearAncestorId, 1)],
               attempts: [],
-              turnItems: [
-                clearUserItem("anc", clearAncestorId, clearAncestorRunId, "ancestor history", 1),
-              ],
             }
           : {
               thread: sourceThread,
               runs: sourceRuns,
               attempts: [],
-              turnItems: sourceItems,
             }) as never,
       ),
   };
@@ -544,7 +547,7 @@ const readClearFork = Effect.fn(function* (
     sourceRuns.at(-1)!,
     fork,
   );
-  return items.map((item) => (item.type === "user_message" ? item.text : ""));
+  return items.map((item) => ("type" in item && item.type === "user_message" ? item.text : ""));
 });
 
 it.effect("portable fork history stops at /clear (freshContext) and drops ancestor history", () =>

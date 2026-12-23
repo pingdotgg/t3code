@@ -110,7 +110,7 @@ const writeCommandItem = (
   threadId: ThreadId,
   fields: Pick<
     Extract<OrchestrationV2TurnItem, { type: "command_execution" }>,
-    "status" | "output" | "exitCode"
+    "status" | "output" | "exitCode" | "savedOutputPath"
   > & {
     readonly driver?: ProviderDriverKind;
     readonly startedAt?: DateTime.Utc;
@@ -217,11 +217,13 @@ layer("CommandOutputHub", (it) => {
           status: "completed",
           exitCode: 0,
           output: "building\n100%\ndone\n",
+          savedOutputPath: "/logs/output.txt",
         });
         const final = yield* takeFrame(frames);
         assert.deepEqual(final, {
           kind: "replace",
           text: "building\n100%\ndone\n",
+          savedOutputPath: "/logs/output.txt",
           truncated: false,
           running: false,
         });
