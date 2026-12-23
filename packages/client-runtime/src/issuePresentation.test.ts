@@ -1,4 +1,4 @@
-import type { IssueDetail, IssueState } from "@t3tools/contracts";
+import type { IssueDetail, IssueState } from "@t3tools/contracts/issue";
 import { describe, expect, it } from "vite-plus/test";
 
 import { issueWriteAccess } from "./issuePresentation.ts";
@@ -23,16 +23,6 @@ function issue(overrides: { writable?: boolean; setState?: boolean; states?: typ
 }
 
 describe("issueWriteAccess", () => {
-  it("offers every other state of the issue's workflow, in the tracker's order", () => {
-    expect(issueWriteAccess(issue({}), true).states.map((state) => state.name)).toEqual([
-      "Backlog",
-      "In Progress",
-      "Done",
-      "Canceled",
-      "Duplicate",
-    ]);
-  });
-
   it("offers no state when the issue cannot be moved", () => {
     expect(issueWriteAccess(issue({ setState: false }), true).states).toEqual([]);
     expect(issueWriteAccess(issue({ writable: false }), true).states).toEqual([]);

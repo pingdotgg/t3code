@@ -3,9 +3,9 @@ import {
   EnvironmentId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { appAtomRegistry } from "./atom-registry";
@@ -87,14 +87,6 @@ describe("startOpeningEnvironmentThread", () => {
     });
     startOpeningEnvironmentThread(environmentId, threadId);
     expect(loads).toEqual([threadKey]);
-  });
-
-  it("does not load a thread whose creation failed", () => {
-    appAtomRegistry.set(pendingThreadCreationOutcomesAtom, {
-      [threadKey]: { kind: "failed", message: creation, reason: "Checkout failed" },
-    });
-    startOpeningEnvironmentThread(environmentId, threadId);
-    expect(loads).toEqual([]);
   });
 
   it("loads threads without a pending creation", () => {

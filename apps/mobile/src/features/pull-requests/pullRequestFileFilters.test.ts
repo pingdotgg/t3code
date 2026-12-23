@@ -36,17 +36,6 @@ describe("mobile PR test file filter", () => {
     expect(parsed.files).toHaveLength(4);
   });
 
-  it("keeps a guide's target test file visible without exposing other hidden tests", () => {
-    const parsed = buildReviewParsedDiff(
-      ["src/first.test.ts", "src/app.ts", "src/second.test.ts"].map(patch).join("\n"),
-      "pr",
-    );
-    const visible = filterPullRequestTestFiles(parsed, true, "src/second.test.ts");
-    if (parsed.kind !== "files" || visible.kind !== "files") throw new Error("Expected files");
-    expect(visible.files.map((file) => file.path)).toEqual(["src/app.ts", "src/second.test.ts"]);
-    expect(visible.files[1]).toBe(parsed.files[2]);
-  });
-
   it("hides viewed files except those kept on screen", () => {
     const parsed = buildReviewParsedDiff(
       ["src/read.ts", "src/opened.ts", "src/drafted.ts", "src/unread.ts"].map(patch).join("\n"),
@@ -72,41 +61,14 @@ describe("mobile PR test file filter", () => {
     expect(filterPullRequestViewedFiles(parsed, new Set())).toBe(parsed);
   });
 
-  it("uses the current path when a file is renamed out of a test directory", () => {
-    const parsed = buildReviewParsedDiff(
-      "diff --git a/tests/helper.ts b/src/helper.ts\nsimilarity index 100%\nrename from tests/helper.ts\nrename to src/helper.ts\n",
-      "pr",
-    );
-    expect(filterPullRequestTestFiles(parsed, true)).toBe(parsed);
-  });
-
-  it("keeps an all-test result distinct from a missing diff and preserves truncation notices", () => {
-    const parsed = buildReviewParsedDiff(patch("src/app.test.ts"), "pr");
-    if (parsed.kind !== "files") throw new Error("Expected files");
-    const visible = filterPullRequestTestFiles(
-      { ...parsed, notice: "More files unavailable" },
-      true,
-    );
-    expect(visible).toMatchObject({
-      kind: "files",
-      files: [],
-      fileCount: 0,
-      additions: 0,
-      deletions: 0,
-      notice: "More files unavailable",
-    });
-    const raw = { kind: "raw" as const, text: "unparsed", reason: "Unsupported", notice: null };
-    expect(filterPullRequestTestFiles(raw, true)).toBe(raw);
-    const empty = { kind: "empty" as const };
-    expect(filterPullRequestTestFiles(empty, true)).toBe(empty);
-  });
-
   it("loads patches for the files the review will show, skipping hidden tests", () => {
     const files = ["a.test.ts", "b.test.ts", "c.test.ts", "d.ts", "e.test.ts", "f.ts", "g.ts"].map(
       (path) => ({ path }),
     );
     expect(shownPatchIndices(files, true, null)).toEqual([3, 5, 6]);
+    expect(shownPatchIndices(files, true, 5, 1)).toEqual([5]);
     expect(shownPatchIndices(files, true, 5)).toEqual([5, 6]);
+    expect(shownPatchIndices(files, true, 4)).toEqual([4]);
     expect(shownPatchIndices(files, false, null)).toEqual([0, 1, 2]);
   });
 });

@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import type { RelayEnvironmentView } from "../connection/useConnectionController";
 import type { ConnectedEnvironmentSummary } from "../../state/remote-runtime-types";
@@ -39,12 +39,13 @@ const pocketPiEndpoint = {
 
 export const SHOWCASE_CONNECTED_CLOUD_ENVIRONMENTS: ReadonlyArray<ConnectedEnvironmentSummary> = [
   {
-    environmentId: EnvironmentId.make("showcase-aurora-gpu"),
+    environmentId: EnvironmentId.make("showcase-studio-gpu"),
     // oxlint-disable-next-line t3code/no-untranslated-copy -- showcase fixture data
-    environmentLabel: "Aurora GPU Pod",
-    displayUrl: "https://aurora-gpu.t3.sh",
+    environmentLabel: "Studio GPU Pod",
+    displayUrl: "https://studio-gpu.t3.sh",
     isRelayManaged: true,
     isEnabled: true,
+    isPinned: false,
     connectionState: "connected",
     connectionError: null,
     connectionErrorTraceId: null,

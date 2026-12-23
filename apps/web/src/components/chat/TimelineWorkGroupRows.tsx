@@ -1,7 +1,12 @@
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
+import {
+  type WorkEntryIconName,
+  toolGroupSummaryIconName,
+  workEntryIconName,
+} from "@t3tools/client-runtime/work-log/entry-icon";
 import { WorkLogButton, WorkLogList, WorkLogRow } from "./WorkLog";
-import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
-import { type ToolActivityIcon } from "@t3tools/contracts";
+import type { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
+import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
 import {
   liveThoughtLine,
   resolveViewedImageAsset,
@@ -9,16 +14,18 @@ import {
 } from "@t3tools/client-runtime/work-log/presentation";
 import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/scroll-anchor";
 import { useAssetUrls } from "~/assets/assetUrls";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 import { tickTextContent } from "~/lib/tickTextContent";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, plural, part } from "gt-react";
 import { memo, use, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
 import ChatMarkdown from "../ChatMarkdown";
+import { escapeAsterisksOutsideMath } from "~/markdown/wordsHast";
 import { assetMediaActionsSource } from "./ChatMarkdownMedia";
-import { Minimize2Icon, XIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, Minimize2Icon, XIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
 import {
@@ -32,6 +39,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Spinner } from "../ui/spinner";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";
 import { cn } from "~/lib/utils";
+import { textDirection, type TextDirection } from "~/textDirection";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import {
   TimelineRowCtx,
@@ -46,7 +54,6 @@ import { TimelineRowTimestamp, ActivityShimmerOverlay } from "./TimelineRowParts
 import {
   failedToolIconClassName,
   toolIconAcceptsTint,
-  type WorkEntryIconName,
   ToolActivityIconView,
 } from "./TimelineToolActivityIcon";
 import {
@@ -58,11 +65,11 @@ import {
 } from "./TimelineWorkEntryRow";
 import {
   sliceThoughtPreviewSource,
+  thoughtPreviewDirection,
   thoughtPreviewMarkdown,
-  toolGroupSummaryIconName,
-  workEntryIconName,
 } from "./TimelineWorkEntryRow.logic";
 import { formatWorkingTimerNow } from "./TimelineWorkGroupRows.logic";
+import { useMcpServerIcon } from "./McpServerIconsContext";
 
 export const WorkGroupSection = memo(function WorkGroupSection({
   anchorKey,
@@ -75,16 +82,11 @@ export const WorkGroupSection = memo(function WorkGroupSection({
   isExpandedToolGroup: boolean;
   displayLabel?: string | undefined;
 }) {
-  const { workspaceRoot, routeThreadKey, onToggleWorkEntry, pendingApprovals } =
-    use(TimelineRowCtx);
+  const { workspaceRoot, routeThreadKey } = use(TimelineRowCtx);
   const gt = useGT();
-  const nonEmptyEntries = groupedEntries.filter((entry) => {
-    const item = entry.projectedItem?.item;
-    return (
-      (item?.type === "approval_request" && pendingApprovals.has(item.requestId)) ||
-      workEntryIsVisibleInGroup(entry, isExpandedToolGroup)
-    );
-  });
+  const nonEmptyEntries = groupedEntries.filter(
+    (entry) => entry.itemType !== "reasoning" || workEntryIsVisibleInGroup(entry),
+  );
 
   if (nonEmptyEntries.length === 0) return null;
   if (isExpandedToolGroup && nonEmptyEntries.every((entry) => entry.itemType === "reasoning")) {
@@ -110,7 +112,7 @@ export const WorkGroupSection = memo(function WorkGroupSection({
           workEntry={workEntry}
           workspaceRoot={workspaceRoot}
           displayLabel={displayLabel}
-          onToggleEntry={() => onToggleWorkEntry(anchorKey)}
+          groupAnchorKey={anchorKey}
         />
       ))}
     </section>
@@ -118,17 +120,22 @@ export const WorkGroupSection = memo(function WorkGroupSection({
 });
 
 function WorkingTimer({ createdAt }: { createdAt: string }) {
+  const m = useMessages();
   const { activeThreadEnvironmentId } = use(TimelineRowCtx);
   return (
     <span
-      ref={tickTextContent(() => formatWorkingTimerNow(createdAt, activeThreadEnvironmentId), true)}
+      ref={tickTextContent(
+        () => formatWorkingTimerNow(createdAt, activeThreadEnvironmentId, m),
+        true,
+      )}
       className="tabular-nums"
     />
   );
 }
 
-const compactWorkEntryHeight = 24;
-const workGroupOverflowAllowance = 2 * compactWorkEntryHeight;
+const groupedWorkEntryHeight = 28;
+const workGroupOverflowAllowance = 2 * groupedWorkEntryHeight;
+const workGroupOverflowAllowanceVar = "--work-group-overflow-allowance";
 
 // The thumbnail strip below the group is its own virtualized row, so the gallery an expanded
 // entry opens is built from the same entries rather than from the strip's mounted images.
@@ -194,7 +201,6 @@ function ExpandedWorkGroupEntries({
   const [restoringPosition, setRestoringPosition] = useState(initialScrollIndex !== undefined);
   const listRef = useRef<LegendListRef>(null);
   const [expandedContentHeight, setExpandedContentHeight] = useState(0);
-  const [fitsWithAllowance, setFitsWithAllowance] = useState(true);
   const [fades, setFades] = useState({ top: false, bottom: false, viewportHeight: 0 });
   const [appendState, setAppendState] = useState({ entries, follow: false });
   // Capture the pre-change edge once per incoming array, before new layout
@@ -214,7 +220,7 @@ function ExpandedWorkGroupEntries({
     viewedImages,
     onToggleEntry: () => onToggleWorkEntry(anchorKey),
   };
-  const updateScrollFades = () => {
+  const updateScrollFades = useStableCallback(() => {
     const element = listRef.current?.getScrollableNode();
     if (!element) return;
     const distanceFromEnd = element.scrollHeight - element.clientHeight - element.scrollTop;
@@ -228,7 +234,7 @@ function ExpandedWorkGroupEntries({
         ? previous
         : { top, bottom, viewportHeight },
     );
-  };
+  });
 
   const handleScroll = () => {
     const state = listRef.current?.getState();
@@ -263,20 +269,32 @@ function ExpandedWorkGroupEntries({
   useLayoutEffect(() => {
     const element = listRef.current?.getScrollableNode();
     if (!element) return;
+    let hasAllowance = false;
+    const setAllowance = (allowed: boolean) => {
+      hasAllowance = allowed;
+      element.style.setProperty(
+        workGroupOverflowAllowanceVar,
+        `${allowed ? workGroupOverflowAllowance : 0}px`,
+      );
+    };
+    const overflow = () => element.scrollHeight - element.clientHeight;
     const updateLayout = () => {
-      const overflow = element.scrollHeight - element.clientHeight;
-      // Fractional zoom can round scrollHeight 1px above clientHeight on content that fits;
-      // without this slack the allowance toggles on every layout pass.
-      setFitsWithAllowance(overflow <= (fitsWithAllowance ? 1 : workGroupOverflowAllowance - 1));
+      // Fractional zoom can round scrollHeight 1px above clientHeight on content that fits.
+      if (!hasAllowance && overflow() <= workGroupOverflowAllowance - 1) setAllowance(true);
+      // Content can measure taller with the allowance than without it, so it is checked once
+      // applied; otherwise each resize it causes would undo it and the list would never settle.
+      if (hasAllowance && overflow() > 1) setAllowance(false);
       updateScrollFades();
     };
     updateLayout();
     const content = element.firstElementChild;
     return observeResize(content ? [element, content] : element, updateLayout);
-  }, [fitsWithAllowance, updateScrollFades]);
+  }, [updateScrollFades]);
 
   const renderEntry = ({ item }: { item: TimelineWorkEntry }) => (
-    <SimpleWorkEntryRow key={item.id} workEntry={item} workspaceRoot={workspaceRoot} />
+    <div className="min-h-7">
+      <SimpleWorkEntryRow key={item.id} workEntry={item} workspaceRoot={workspaceRoot} />
+    </div>
   );
 
   const updateExpandedContentHeight = () => {
@@ -286,7 +304,7 @@ function ExpandedWorkGroupEntries({
       if (state?.indexByKey(entryId) === undefined) continue;
       height += Math.max(
         0,
-        (state.sizes.get(entryId) ?? compactWorkEntryHeight) - compactWorkEntryHeight,
+        (state.sizes.get(entryId) ?? groupedWorkEntryHeight) - groupedWorkEntryHeight,
       );
     }
     setExpandedContentHeight(height);
@@ -304,7 +322,7 @@ function ExpandedWorkGroupEntries({
           extraData={workspaceRoot}
           keyExtractor={workEntryKey}
           renderItem={renderEntry}
-          estimatedItemSize={compactWorkEntryHeight}
+          estimatedItemSize={groupedWorkEntryHeight}
           drawDistance={240}
           recycleItems
           {...(initialScrollIndex ? { initialScrollIndex } : {})}
@@ -327,9 +345,7 @@ function ExpandedWorkGroupEntries({
           aria-label={gt`Tool calls`}
           data-tool-group-scroll
           style={{
-            maxHeight: `calc(min(18rem, 50dvh) + ${
-              expandedContentHeight + (fitsWithAllowance ? workGroupOverflowAllowance : 0)
-            }px)`,
+            maxHeight: `calc(min(18rem, 50dvh) + ${expandedContentHeight}px + var(${workGroupOverflowAllowanceVar}, 0px))`,
           }}
           className={cn(
             "scrollbar-gutter-stable scroll-py-6 overflow-x-hidden rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
@@ -343,7 +359,48 @@ function ExpandedWorkGroupEntries({
 
 const workEntryKey = (entry: TimelineWorkEntry) => entry.id;
 
+export function WorkDisclosure({
+  expanded,
+  loading,
+  onToggle,
+  agents,
+  label,
+}: {
+  expanded: boolean;
+  loading?: boolean;
+  onToggle: () => void;
+  agents: Extract<TimelineRow, { kind: "turn-fold" }>["agents"];
+  label: ReactNode;
+}) {
+  const gt = useGT();
+  const count = agents?.running ?? 0;
+  const Chevron = expanded ? ChevronDownIcon : ChevronRightIcon;
+  return (
+    <button
+      type="button"
+      aria-expanded={expanded}
+      data-scroll-anchor-ignore
+      onClick={onToggle}
+      aria-busy={loading}
+      className="flex min-w-0 cursor-pointer select-none items-center gap-1 rounded-md px-1 text-sm leading-relaxed text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+    >
+      <span>
+        {label}
+        {!expanded && count > 0 ? (
+          <>
+            {" "}
+            ·{" "}
+            {gt`${plural({ count }, { one: part`${{ count }} active agent`, other: part`${{ count }} active agents` })}`}
+          </>
+        ) : null}
+      </span>
+      <Chevron className="size-3.5 shrink-0" />
+    </button>
+  );
+}
+
 export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "working" }> }) {
+  const { onToggleWorkGroup } = use(TimelineRowCtx);
   const { isCompacting, isPreparingWorktree, backgroundWorktreeSetup } =
     use(TimelineRowActivityCtx);
   const compacting = row.compacting === true || isCompacting;
@@ -359,16 +416,31 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   ) : (
     <T>Working...</T>
   );
+  const agents = row.agents;
   return (
-    <div className="border-b border-border/60 pb-2 pt-1">
-      <div className="flex h-6 min-w-0 items-baseline gap-2 px-1 text-sm leading-relaxed text-muted-foreground tabular-nums">
-        <span
-          ref={shimmer ? observeVisibleAnimation : undefined}
-          className="relative shrink-0 overflow-hidden whitespace-nowrap"
-        >
-          {label}
-          {shimmer ? <ActivityShimmerOverlay>{label}</ActivityShimmerOverlay> : null}
-        </span>
+    <div className="border-b border-border/60 pb-2 pt-1 select-none">
+      <div
+        className={cn(
+          "flex min-w-0 gap-2 text-sm leading-relaxed text-muted-foreground tabular-nums",
+          agents ? "min-h-6 items-center" : "h-6 items-baseline px-1",
+        )}
+      >
+        {agents ? (
+          <WorkDisclosure
+            label={label}
+            expanded={agents.expanded}
+            agents={agents}
+            onToggle={() => onToggleWorkGroup(agents.groupId, row.id)}
+          />
+        ) : (
+          <span
+            ref={shimmer ? observeVisibleAnimation : undefined}
+            className="relative shrink-0 overflow-hidden whitespace-nowrap"
+          >
+            {label}
+            {shimmer ? <ActivityShimmerOverlay>{label}</ActivityShimmerOverlay> : null}
+          </span>
+        )}
         {backgroundWorktreeSetup ? (
           <BackgroundWorktreeSetupChip snapshot={backgroundWorktreeSetup} />
         ) : null}
@@ -445,15 +517,16 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
   if (isPreparingWorktree || isCompacting) return <WorkLogRow label="" />;
   // A failed group keeps this disclosure while an approval waits, but nothing is thinking then.
   const live = ctx.pendingApprovals.size === 0;
+  const label =
+    (providerStartingLabel === null ? null : m(providerStartingLabel)) ??
+    row.label ??
+    liveAnswerPreview ??
+    gt`Thinking`;
   const activity = (
     <LiveActivityRow
-      label={
-        (providerStartingLabel === null ? null : m(providerStartingLabel)) ??
-        row.label ??
-        liveAnswerPreview ??
-        gt`Thinking`
-      }
-      iconName="brain"
+      label={label}
+      dir={textDirection(label)}
+      iconName={row.label === undefined ? "brain" : "bot"}
       iconNode={
         providerStarting === null ? undefined : (
           <ProviderStartingIcon
@@ -483,6 +556,7 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
 
 function LiveActivityRow({
   label,
+  dir,
   iconName,
   iconNode,
   toolIcon,
@@ -491,6 +565,8 @@ function LiveActivityRow({
   shimmer = false,
 }: {
   label: ReactNode;
+  /** The direction of a label the agent wrote. */
+  dir?: TextDirection | undefined;
   iconName?: WorkEntryIconName;
   /** Replaces the named icon. */
   iconNode?: ReactNode;
@@ -508,6 +584,7 @@ function LiveActivityRow({
     >
       <LiveActivityContent
         label={label}
+        dir={dir}
         iconName={iconName}
         iconNode={iconNode}
         toolIcon={toolIcon}
@@ -519,6 +596,7 @@ function LiveActivityRow({
         <ActivityShimmerOverlay>
           <LiveActivityContent
             label={label}
+            dir={dir}
             iconName={iconName}
             iconNode={iconNode}
             toolIcon={toolIcon}
@@ -532,6 +610,7 @@ function LiveActivityRow({
 
 function LiveActivityContent({
   label,
+  dir,
   iconName,
   iconNode,
   toolIcon,
@@ -541,6 +620,7 @@ function LiveActivityContent({
   highlighted = false,
 }: {
   label: ReactNode;
+  dir?: TextDirection | undefined;
   iconName: WorkEntryIconName | undefined;
   iconNode?: ReactNode;
   toolIcon?: ToolActivityIcon | undefined;
@@ -587,10 +667,14 @@ function LiveActivityContent({
           className={cn(
             "block truncate",
             highlighted && "text-foreground",
-            active && "live-tool-shine",
+            active && "live-tool-shine relative",
           )}
+          dir={dir}
         >
           {label}
+          {active ? (
+            <ActivityShimmerOverlay className="truncate">{label}</ActivityShimmerOverlay>
+          ) : null}
         </span>
       }
       trailing={
@@ -608,6 +692,7 @@ export function LiveWorkEntryTimelineRow({
   row: Extract<TimelineRow, { kind: "work-live" }>;
 }) {
   const ctx = use(TimelineRowCtx);
+  const serverIcon = useMcpServerIcon(row.entry.toolSource?.key);
   const gt = useGT();
   const m = useMessages();
   const threadTarget = useThreadReadTarget(
@@ -615,7 +700,7 @@ export function LiveWorkEntryTimelineRow({
     ctx.activeThreadEnvironmentId,
     ctx.threadRef !== null,
   );
-  const label = liveWorkEntryLabel(row.entry, ctx.workspaceRoot, row.active, m);
+  const label = liveWorkEntryLabel(row.entry, ctx.workspaceRoot, row.active, m, ctx.windowsHost);
   const threadLabel = threadReadLabel(label, row.entry, threadTarget, m);
 
   const item = row.entry.projectedItem?.item;
@@ -626,9 +711,13 @@ export function LiveWorkEntryTimelineRow({
   const failed = workEntryDisplayIndicatesToolFailure(row.entry);
   const thoughtLine =
     row.thought && !row.expanded
-      ? liveThoughtLine(sliceThoughtPreviewSource(row.thought.detail ?? ""))
+      ? liveThoughtLine(row.thought.detail ?? "", sliceThoughtPreviewSource)
       : "";
   const thoughtIsStatus = thoughtLine !== "" && row.entry === row.thought;
+  const thoughtPreview =
+    !thoughtIsStatus && row.entry.itemType === "reasoning"
+      ? sliceThoughtPreviewSource(row.entry.detail ?? label)
+      : null;
 
   return (
     <button
@@ -658,13 +747,13 @@ export function LiveWorkEntryTimelineRow({
             </span>
           }
           label={
-            <span className="line-clamp-4">
+            <span className="line-clamp-4 w-fit text-start" dir={textDirection(thoughtLine)}>
               <ChatMarkdown
                 inline
-                text={thoughtLine}
+                text={escapeAsterisksOutsideMath(thoughtLine)}
                 cwd={ctx.markdownCwd}
                 parseRawHtml={false}
-                extensions={thoughtPreviewMarkdown(gt`Thought`)}
+                extensions={thoughtPreviewMarkdown(gt`Thought`, "text")}
               />
             </span>
           }
@@ -679,10 +768,10 @@ export function LiveWorkEntryTimelineRow({
             ) : (
               gt`Thought`
             )
-          ) : row.entry.itemType === "reasoning" ? (
+          ) : thoughtPreview !== null ? (
             <ChatMarkdown
               inline
-              text={sliceThoughtPreviewSource(row.entry.detail ?? label)}
+              text={thoughtPreview}
               cwd={ctx.markdownCwd}
               parseRawHtml={false}
               extensions={
@@ -697,8 +786,9 @@ export function LiveWorkEntryTimelineRow({
             label
           )
         }
+        dir={thoughtPreview === null ? undefined : thoughtPreviewDirection(thoughtPreview)}
         iconName={workEntryIconName(row.entry)}
-        toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon}
+        toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon ?? serverIcon}
         failed={failed}
         active={row.active}
       />
@@ -712,11 +802,12 @@ export function WorkGroupToggleTimelineRow({
   row: Extract<TimelineRow, { kind: "work-toggle" }>;
 }) {
   const ctx = use(TimelineRowCtx);
+  const serverIcon = useMcpServerIcon(row.toolSourceKey);
   return (
     <WorkGroupHeader
       label={row.summary}
       iconName={row.toolSurface ?? toolGroupSummaryIconName(row.summaryKind)}
-      toolIcon={row.toolIcon}
+      toolIcon={row.toolIcon ?? serverIcon}
       failed={row.hasFailure}
       expanded={row.expanded}
       createdAt={row.createdAt}

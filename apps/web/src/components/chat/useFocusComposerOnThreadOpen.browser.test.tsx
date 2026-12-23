@@ -1,5 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useRef, useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -28,14 +28,13 @@ function ThreadProbe(props: { threadId: string }) {
 
 // regression: #27195 double-clicking another thread's row lost its rename field to the composer
 it("keeps the sidebar rename input when a double-click opens another thread", async () => {
-  // The first render schedules the frame.
+  // Focus lands immediately on mount and must not steal a rename input on the next frame either.
   using _frames = fakeTimers();
   await using screen = await render(<ThreadProbe threadId="alpha" />, {
     // A bare hook probe; nothing here navigates.
     router: false,
   });
-  await act(() => vi.advanceTimersToNextFrame());
-  await expect.element(screen.getByRole("textbox", { name: "Message" })).toHaveFocus();
+  expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Message" }).element());
 
   const renameInput = screen.getByRole("textbox", { name: "Thread title" });
   renameInput.element().focus();

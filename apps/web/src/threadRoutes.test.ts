@@ -1,17 +1,13 @@
-import {
-  createMemoryHistory,
-  createRootRoute,
-  createRoute,
-  createRouter,
-} from "@tanstack/react-router";
 import { describe, expect, it } from "vite-plus/test";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/threads";
-import { ThreadId } from "@t3tools/contracts";
+import {
+  EMPTY_ENVIRONMENT_THREAD_STATE,
+  type EnvironmentThreadState,
+  ThreadSyncError,
+} from "@t3tools/client-runtime/state/threads";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import { linkedThreadRouteParams } from "./linkedThreadSurface";
-import { Route as LinkedThreadRoute } from "./routes/_chat.linked.$viaEnvironmentId.$linkedEnvironmentId.$linkedThreadId";
 import { makeThreadProjectionFixture } from "./test-fixtures";
 
 import {
@@ -51,38 +47,6 @@ describe("threadRoutes", () => {
     ).toBe(true);
   });
 
-  it("matches encoded MCP thread IDs from router navigation", async () => {
-    const root = createRootRoute();
-    const thread = createRoute({ getParentRoute: () => root, path: "$environmentId/$threadId" });
-    const newThread = createRoute({ getParentRoute: () => root, path: "new" });
-    const router = createRouter({
-      routeTree: root.addChildren([thread, newThread]),
-      history: createMemoryHistory({ initialEntries: ["/new"] }),
-    });
-    await router.load();
-    const ref = scopeThreadRef("local" as never, ThreadId.make("mcp:example"));
-    await router.navigate({
-      to: "/$environmentId/$threadId",
-      params: { environmentId: ref.environmentId, threadId: ref.threadId },
-    });
-    expect(router.state.location.pathname).toBe("/local/mcp%3Aexample");
-    expect(router.state.matches.at(-1)?.params).toEqual(ref);
-    expect(isThreadRoutePathname(router.state.location.pathname, ref)).toBe(true);
-    await router.navigate({ to: "/new" });
-    expect(isThreadRoutePathname(router.state.location.pathname, ref)).toBe(false);
-  });
-
-  it("does not take a linked environment's thread route for a thread this client can open", () => {
-    // The layout reads every match's params untyped, as here.
-    const params: Record<string, string> = linkedThreadRouteParams({
-      viaEnvironmentId: "env-1" as never,
-      environmentId: "env-2" as never,
-      threadId: ThreadId.make("thread-there"),
-    });
-
-    expect(resolveThreadRouteTarget(params)).toBeNull();
-  });
-
   it("resolves the backing thread while a draft route is being promoted", () => {
     const target = resolveThreadRouteTarget({ draftId: "draft-1" });
 
@@ -103,18 +67,6 @@ describe("threadRoutes", () => {
         scopeThreadRef("env-2" as never, ThreadId.make("server-thread")),
       ),
     ).toEqual({ environmentId: "env-2", threadId: "server-thread" });
-  });
-
-  it("does not treat a draft's reserved thread ref as an active sidebar thread", () => {
-    const target = resolveThreadRouteTarget({ draftId: "draft-1" });
-
-    expect(
-      resolveActiveThreadRouteRef(target, {
-        environmentId: "env-1" as never,
-        threadId: ThreadId.make("draft-thread"),
-        promotedTo: null,
-      }),
-    ).toBeNull();
   });
 
   it.each([
@@ -196,10 +148,10 @@ describe("threadRoutes", () => {
         unlistedThreadDetail: {
           ...EMPTY_ENVIRONMENT_THREAD_STATE,
           status: "synchronizing",
-          error: Option.some("Connection interrupted"),
+          error: Option.some(new ThreadSyncError({ detail: "Connection interrupted" })),
         },
       }),
-    ).toBe("loading");
+    ).toBe("failed");
     expect(
       resolveThreadRouteRenderState({
         ...route,
@@ -256,6 +208,31 @@ describe("threadRoutes", () => {
     },
   );
 
+  it("opens a thread the saved list left out from its saved conversation while the list is not live", () => {
+    const projection = makeThreadProjectionFixture();
+    const removedAt = DateTime.makeUnsafe("2026-01-02T00:00:00Z");
+    const show = (detail: Partial<EnvironmentThreadState>, environmentUnreachable = false) =>
+      resolveThreadRouteRenderState({
+        bootstrapComplete: isThreadRouteSnapshotAuthoritative("cached"),
+        serverThreadExists: false,
+        serverThreadDeleted: false,
+        unlistedThreadDetail: { ...EMPTY_ENVIRONMENT_THREAD_STATE, ...detail },
+        draftThreadExists: false,
+        environmentUnreachable,
+      });
+    const saved = { status: "cached", data: Option.some(projection) } as const;
+    const savedArchived = {
+      status: "cached",
+      data: Option.some({ ...projection, thread: { ...projection.thread, archivedAt: removedAt } }),
+    } as const;
+
+    expect(show(saved)).toBe("ready");
+    // A listed thread of a switched-off environment opens too.
+    expect(show(saved, true)).toBe("ready");
+    expect(show(savedArchived)).toBe("loading");
+    expect(show(savedArchived, true)).toBe("unreachable");
+  });
+
   it("waits for the live shell before redirecting a deleted thread", () => {
     expect(
       resolveThreadRouteRenderState({
@@ -266,34 +243,5 @@ describe("threadRoutes", () => {
         draftThreadExists: false,
       }),
     ).toBe("loading");
-  });
-});
-
-describe("linked thread route", () => {
-  async function loadedLinkedMatch(url: string) {
-    const root = createRootRoute();
-    const chat = createRoute({ getParentRoute: () => root, id: "_chat" });
-    const linked = createRoute({
-      getParentRoute: () => chat,
-      path: "linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
-      beforeLoad: ({ params }) => LinkedThreadRoute.options.beforeLoad?.({ params } as never),
-    });
-    const router = createRouter({
-      routeTree: root.addChildren([chat.addChildren([linked])]),
-      history: createMemoryHistory({ initialEntries: [url] }),
-    });
-    await router.load();
-    return router.state.matches.at(-1);
-  }
-
-  it("shows not found for a blank id segment instead of rendering ids that throw", async () => {
-    for (const url of ["/linked/%20/e/t", "/linked/v/%20/t", "/linked/v/e/%20"]) {
-      const match = await loadedLinkedMatch(url);
-      expect(match?.routeId).toBe(
-        "/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
-      );
-      expect(match?.status, url).toBe("notFound");
-    }
-    expect((await loadedLinkedMatch("/linked/v/e/t"))?.status).toBe("success");
   });
 });

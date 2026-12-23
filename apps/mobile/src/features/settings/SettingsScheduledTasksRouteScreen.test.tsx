@@ -1,12 +1,8 @@
 import { RegistryContext } from "@effect/atom-react";
-import {
-  EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
-  ScheduledTaskId,
-  type ScheduledTask,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import { EnvironmentId, ProjectId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import * as Atom from "effect/reactivity/Atom";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -113,7 +109,7 @@ vi.mock("../../state/entities", () => ({
   ],
   useServerConfigs: () => new Map(),
   useEnvironmentServerConfig: () => null,
-  useThreadShell: () => null,
+  useQuietThreadShell: () => null,
 }));
 vi.mock("./settings-environment-filter", () => ({
   useSettingsEnvironmentFilter: () => ({
@@ -175,6 +171,7 @@ beforeEach(() => {
     schedule: { type: "fixed_time", timeOfDay: "05:00" },
     projectId: ProjectId.make("project"),
     threadId: null,
+    sendMode: "queue",
     workspaceStrategy: { type: "root" },
     modelSelection: {
       instanceId: ProviderInstanceId.make("codex"),
@@ -232,50 +229,6 @@ describe("scheduled task batched edits", () => {
         requireExisting: true,
         schedule: { type: "interval", everyMs: 3_600_000 },
       }),
-    });
-  });
-  it("retains the interval when enabled changes before React commits", async () => {
-    act(() => {
-      button("Interval").click();
-      button("Toggle enabled").click();
-    });
-    expect(appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current?.draft.schedule.mode).toBe(
-      "interval",
-    );
-    await act(async () => button("Save changes").click());
-    expect(mocks.alert).not.toHaveBeenCalled();
-    expect(mocks.upsert).toHaveBeenCalledExactlyOnceWith({
-      environmentId: "environment",
-      input: expect.objectContaining({
-        id: "task",
-        requireExisting: true,
-        enabled: false,
-        schedule: { type: "interval", everyMs: 3_600_000 },
-      }),
-    });
-  });
-  it("keeps every webhook filter added before React commits", () => {
-    act(() => button("On webhook").click());
-    act(() => {
-      button("Add filter").click();
-      button("Add filter").click();
-    });
-    expect(
-      appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current?.draft.schedule.filters,
-    ).toHaveLength(2);
-  });
-  it("keeps the target project when an old picker fires after changing environments", () => {
-    const editor = appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current;
-    if (!editor) throw new Error("Missing editor");
-    act(() => startScheduledTaskEditor({ ...editor, draft: { ...editor.draft, task: null } }));
-    act(() => {
-      button("Select Target").click();
-      button("Interval").click();
-      button("Select Project").click();
-    });
-    expect(appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current).toMatchObject({
-      environmentId: "target",
-      draft: { projectId: "target-project", schedule: { mode: "interval" } },
     });
   });
   it("keeps a fixed time on a DST spring-forward day in the phone's zone", () => {

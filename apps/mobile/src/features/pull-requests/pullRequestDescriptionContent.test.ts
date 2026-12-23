@@ -28,28 +28,20 @@ describe("PR attachments", () => {
     ]);
   });
 
-  it("captions image links with their decoded file name", () => {
-    const media = splitPullRequestBody(
-      "https://drop.example.com/My%20Screenshot.png\n\nhttps://drop.example.com/caf%C3%A9.png\n\nhttps://drop.example.com/100%.png",
-      markdownReferenceDefinitions,
-    );
+  it("lists uploads a forge links root-relative, with a video written as an image as a video", () => {
+    const document = {
+      type: "root",
+      children: [
+        { type: "image", url: "/uploads/shot.png", alt: "Screenshot" },
+        { type: "image", url: "/uploads/demo.mp4", alt: "Demo" },
+      ],
+    } as MarkdownNode;
     expect(
-      pullRequestDescriptionContent({ type: "root" } as MarkdownNode, media).attachments.map(
-        (attachment) => attachment.caption,
-      ),
-    ).toEqual(["My Screenshot.png", "café.png", "100%.png"]);
-  });
-
-  it("collects videos from a before/after table", () => {
-    const media = splitPullRequestBody(
-      "<table>\n<tr><th>Before</th><th>After</th></tr>\n<tr><td>\n\nhttps://drop.example.com/before.mp4\n\n</td><td>\n\nhttps://drop.example.com/after.mp4\n\n</td></tr>\n</table>",
-      markdownReferenceDefinitions,
-    );
-    expect(
-      pullRequestDescriptionContent({ type: "root" } as MarkdownNode, media).attachments,
+      pullRequestDescriptionContent(document, [], undefined, (url) => `https://forge.dev${url}`)
+        .attachments,
     ).toEqual([
-      { uri: "https://drop.example.com/before.mp4", caption: "Video", kind: "video" },
-      { uri: "https://drop.example.com/after.mp4", caption: "Video", kind: "video" },
+      { uri: "https://forge.dev/uploads/shot.png", caption: "Screenshot", kind: "image" },
+      { uri: "https://forge.dev/uploads/demo.mp4", caption: "Demo", kind: "video" },
     ]);
   });
 });
