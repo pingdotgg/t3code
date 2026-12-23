@@ -60,6 +60,21 @@ describe("DesktopUpdates", () => {
     }),
   );
 
+  it.effect("turns updates off when the macOS app runs from a read-only volume", () => {
+    const harness = makeHarness({ platform: "darwin", readOnlyBundle: true });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        yield* TestClock.adjust("1 minute");
+        const state = yield* updates.getState;
+        assert.equal(state.status, "disabled");
+        assert.isString(state.message);
+        assert.equal(harness.checkCount(), 0);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
   it.effect("checks an extracted AppImage without allowing a local or remote install", () => {
     const harness = makeHarness({
       platform: "linux",
