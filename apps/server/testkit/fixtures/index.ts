@@ -38,6 +38,8 @@ import { claudeNestedSubagentModelInput } from "./claude_nested_subagent_model/i
 import { assertClaudeNestedSubagentModelOutput } from "./claude_nested_subagent_model/output.ts";
 import { claudeMcpToolPresentationInput } from "./claude_mcp_tool_presentation/input.ts";
 import { assertClaudeMcpToolPresentationOutput } from "./claude_mcp_tool_presentation/output.ts";
+import { claudeSendUserMessageInput } from "./claude_send_user_message/input.ts";
+import { assertClaudeSendUserMessageOutput } from "./claude_send_user_message/output.ts";
 import { claudeResultIsErrorInput } from "./claude_result_is_error/input.ts";
 import { assertClaudeResultIsErrorOutput } from "./claude_result_is_error/output.ts";
 import { assertClaudeUsageLimitOutput } from "./usage_limit/claude_output.ts";
@@ -505,6 +507,21 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         ),
         modelSelection: CLAUDE_MODEL_SELECTION,
         assertOutput: assertClaudeMcpToolPresentationOutput,
+      },
+    ],
+  },
+  {
+    name: "claude_send_user_message",
+    buildInput: claudeSendUserMessageInput,
+    providers: [
+      {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        transcriptFile: new URL(
+          "./claude_send_user_message/claude_transcript.ndjson",
+          import.meta.url,
+        ),
+        modelSelection: CLAUDE_MODEL_SELECTION,
+        assertOutput: assertClaudeSendUserMessageOutput,
       },
     ],
   },
