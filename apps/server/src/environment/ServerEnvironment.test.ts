@@ -127,6 +127,34 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
     }),
   );
   it.effect.each([
+    { launchPort: "4100", advertised: true },
+    { launchPort: "4101", advertised: undefined },
+  ])(
+    "advertises an SSH launch only on the port it was launched for ($launchPort)",
+    ({ launchPort, advertised }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const config = yield* makeServerConfig(yield* fs.makeTempDirectoryScoped());
+        yield* fs.makeDirectory(config.stateDir, { recursive: true });
+        const descriptor = yield* Effect.gen(function* () {
+          const environment = yield* ServerEnvironment.ServerEnvironment;
+          return yield* environment.getDescriptor;
+        }).pipe(
+          Effect.provide(
+            ServerEnvironment.layer.pipe(
+              Layer.provide(layerEmptySecretStore),
+              Layer.provide(ServerSettings.layerTest()),
+              Layer.provide(ServerConfig.layer({ ...config, port: 4100 })),
+            ),
+          ),
+          Effect.provideService(HostProcess.Environment, {
+            T3CODE_DESKTOP_SSH_LAUNCH_PORT: launchPort,
+          }),
+        );
+        expect(descriptor.capabilities.desktopSshLaunch).toBe(advertised);
+      }),
+  );
+  it.effect.each([
     { desktopAppUpdate: false, advertised: undefined },
     { desktopAppUpdate: true, advertised: true },
   ])(

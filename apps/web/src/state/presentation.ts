@@ -19,17 +19,34 @@ import {
   providersByEnvironmentIgnoringCheckedAtAtom,
   serverEnvironment,
 } from "./server";
+import { environmentSession } from "./session";
 import { expectsPrimaryEnvironment } from "./shell";
 
-const presentationConfigAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get) => {
+const presentationConfigAtom = Atom.family((environmentId: EnvironmentId) => {
+  let borrowed: Record<"source" | "environment", ServerConfig["environment"]> | null = null;
+  return Atom.make((get) => {
     const config = get(serverEnvironment.configValueAtom(environmentId));
     if (config === null) return null;
     const { hostPressure: _hostPressure, ...presentation } = config;
+    // This desktop never replaces a server that another desktop started.
+    if (
+      config.environment.capabilities.desktopSshLaunch === true &&
+      Option.getOrNull(get(environmentSession.preparedConnectionValueAtom(environmentId)))
+        ?.remoteServerKind === "external"
+    ) {
+      if (borrowed?.source !== config.environment) {
+        const { desktopSshLaunch: _launch, ...capabilities } = config.environment.capabilities;
+        borrowed = {
+          source: config.environment,
+          environment: { ...config.environment, capabilities },
+        };
+      }
+      presentation.environment = borrowed.environment;
+    }
     const previous = Option.getOrNull(get.self<Omit<ServerConfig, "hostPressure"> | null>());
     return previous !== null && shallow(previous, presentation) ? previous : presentation;
-  }).pipe(Atom.withLabel(`web-environment-presentation-config:${environmentId}`)),
-);
+  }).pipe(Atom.withLabel(`web-environment-presentation-config:${environmentId}`));
+});
 
 export const environmentPresentations = createEnvironmentPresentationAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,

@@ -177,6 +177,8 @@ export interface PreparedConnection {
   readonly socketHeaders?: Readonly<Record<string, string>>;
   readonly httpAuthorization: PreparedHttpAuthorization | null;
   readonly target: ConnectionTarget;
+  /** Over SSH: "managed" when this desktop started the server, "external" when it only found it. */
+  readonly remoteServerKind?: "external" | "managed";
   /** What the server said about itself while this connection was prepared. */
   readonly descriptor?: ExecutionEnvironmentDescriptor;
 }

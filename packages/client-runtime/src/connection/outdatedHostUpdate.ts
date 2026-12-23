@@ -1,4 +1,5 @@
 import { msg } from "gt-i18n";
+import { DESKTOP_SSH_UPDATE_NOTE } from "../contractLabels.ts";
 import { MarkedText, translatableMessage } from "../errors/translatable.ts";
 import {
   ORCHESTRATION_PROTOCOL_VERSION,
@@ -115,7 +116,9 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
       return yield* new OutdatedHostUpdateError({
         environmentId,
         ...translatableMessage(
-          msg`Update T3 Code on ${{ host: descriptor.label }} manually; it cannot update itself.`,
+          capabilities.desktopSshLaunch === true
+            ? DESKTOP_SSH_UPDATE_NOTE
+            : msg`Update T3 Code on ${{ host: descriptor.label }} manually; it cannot update itself.`,
         ),
       });
     }

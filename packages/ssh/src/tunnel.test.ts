@@ -1250,6 +1250,14 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
           }),
         );
 
+        const port = JSON.parse(
+          yield* fs.readFileString(`${home}/.t3/userdata/server-runtime.json`),
+        ).port;
+        assert.include(
+          (yield* fs.readFileString(`/proc/${serverPid}/environ`)).split("\0"),
+          `T3CODE_DESKTOP_SSH_LAUNCH_PORT=${port}`,
+        );
+
         const otherDesktop = yield* launch("b".repeat(32));
         assert.equal(
           yield* fs.readFileString(`${stateDir}/launcher`),

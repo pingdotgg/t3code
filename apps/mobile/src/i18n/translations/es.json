@@ -2951,6 +2951,7 @@
   "f999afca00c8768e": "Detenido",
   "1c0b60942485e277": [["organization"], " gestiona las actualizaciones de T3 Code."],
   "3790963245580be2": [["organization"], " gestiona las actualizaciones de T3 Code. Solo se pueden instalar versiones estables."],
+  "bd53a6cb6956ccff": "La app de escritorio que inició este servidor lo actualiza cuando vuelve a conectarse.",
   "78f24f0bffc911e5": [["organization"], " limita los hilos a Supervisado."],
   "3d01047596ba4f86": [["organization"], " limita los hilos a Aceptar ediciones automáticamente."],
   "82c17aed007413e9": [["organization"], " limita los hilos a Automático."],

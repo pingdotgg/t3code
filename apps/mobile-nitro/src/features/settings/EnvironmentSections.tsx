@@ -19,7 +19,10 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
+import {
+  DESKTOP_SSH_UPDATE_NOTE,
+  managedUpdatesDenial,
+} from "@t3tools/client-runtime/contract-labels";
 import { serverUpdateFailureText } from "@t3tools/client-runtime/state/server";
 import {
   AuthEnvironmentMaintainScope,
@@ -314,6 +317,13 @@ export function ServerUpdateSection(props: {
             : m(msg`Managed by ${{ organization: managedPolicy.organization }}.`),
           updatesDenial,
           updatesDenial === undefined ? status : undefined,
+          release?.targetVersion != null &&
+          !canUpdate &&
+          updatesDenial === undefined &&
+          capabilities?.serverSelfUpdate === undefined &&
+          capabilities?.desktopSshLaunch === true
+            ? m(DESKTOP_SSH_UPDATE_NOTE)
+            : undefined,
           notice,
           capabilities?.serverSelfUpdate === "desktop-managed"
             ? m(msg("The desktop app on this machine closes and relaunches to update."))

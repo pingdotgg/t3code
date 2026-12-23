@@ -2951,6 +2951,7 @@
   "f999afca00c8768e": "Stalled",
   "1c0b60942485e277": [["organization"], " manages T3 Code updates."],
   "3790963245580be2": [["organization"], " manages T3 Code updates. Only stable releases can be installed."],
+  "bd53a6cb6956ccff": "The desktop app that started this server updates it when it reconnects.",
   "78f24f0bffc911e5": [["organization"], " limits threads to Supervised."],
   "3d01047596ba4f86": [["organization"], " limits threads to Auto-accept edits."],
   "82c17aed007413e9": [["organization"], " limits threads to Auto."],

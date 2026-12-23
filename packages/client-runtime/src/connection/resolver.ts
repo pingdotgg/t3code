@@ -253,9 +253,11 @@ const makeSshBroker = Effect.fn("clientRuntime.connection.broker.makeSsh")(funct
       bearerToken: prepared.bearerToken,
       connectionMethod: "ssh",
     });
+    const { remoteServerKind } = prepared.bootstrap;
     return {
       ...authorized,
       target,
+      ...(remoteServerKind === undefined ? {} : { remoteServerKind }),
     } satisfies PreparedConnection;
   });
 });

@@ -212,6 +212,11 @@ export const make = Effect.gen(function* () {
     launcherManaged: launcher.managed,
   });
   const serverInstallation = serverSelfUpdate === null ? yield* resolveServerInstallation : null;
+  // Agents and their servers inherit the variable, but not the port this server holds.
+  const desktopSshLaunch =
+    serverSelfUpdate === null &&
+    (yield* HostProcess.Environment)["T3CODE_DESKTOP_SSH_LAUNCH_PORT"] ===
+      String(serverConfig.port);
   // The desktop reports whether it can install updates; requests travel over its control fd.
   const desktopAppUpdate =
     serverSelfUpdate === "desktop-managed" &&
@@ -309,6 +314,7 @@ export const make = Effect.gen(function* () {
       voicePcm16: true,
       voiceM4a: (yield* findVoiceDecoder) ? "decode" : "passthrough",
       ...(serverSelfUpdate === null ? {} : { serverSelfUpdate }),
+      ...(desktopSshLaunch ? { desktopSshLaunch: true } : {}),
       ...(serverInstallation === null ? {} : { serverInstallation }),
       ...(serverSelfUpdate === "boot-service" || desktopAppUpdate
         ? { serverSelfUpdateProgress: true }

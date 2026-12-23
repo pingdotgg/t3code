@@ -18,6 +18,7 @@ import { getLocale, type M, mSource, msg, plural, part } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
 import {
+  isDesktopSshLaunched,
   resolveServerSelfUpdateCapability,
   resolveVersionMismatch,
   supportsDesktopAppUpdate,
@@ -98,6 +99,19 @@ export function resolveFleetTargetVersion(
     : appTarget;
 }
 
+/** Reconnecting over SSH never moves a server to an older version, so that stays manual. */
+function manualUpdateReason(
+  config: NonNullable<UpdateEverythingMachine["serverConfig"]>,
+  targetVersion: string | null,
+  resolve: MessageResolver,
+): string {
+  return isDesktopSshLaunched(config) &&
+    targetVersion !== null &&
+    compareSemverVersions(targetVersion, config.environment.serverVersion) > 0
+    ? resolve(msg("updates when the desktop app reconnects"))
+    : resolve(msg("needs a manual update"));
+}
+
 /** Skip current and app-hosted servers; the latter update with the app and would relaunch mid-run.
  * Desktop-managed servers use their own feed. Each server's updater checks that it can install the
  * release before it restarts, so no registry precheck runs here. */
@@ -139,7 +153,7 @@ export function collectServerUpdateTargets(
     }
     const desktopAppUpdate = supportsDesktopAppUpdate(config);
     if (selfUpdate === null) {
-      skip(resolve(msg("needs a manual update")));
+      skip(manualUpdateReason(config, targetVersion, resolve));
       continue;
     }
     if (selfUpdate === "desktop-managed" && !desktopAppUpdate) {
@@ -367,7 +381,7 @@ export function collectChannelSwitchTargets(
       sameTrack &&
       resolveVersionMismatch(serverVersion, release.version) === null
     ) {
-      const move = trackSwitchMove(config, true, resolve);
+      const move = trackSwitchMove(config, true, release.version, resolve);
       if (
         !("skip" in move) &&
         move.selfUpdate === "desktop-managed" &&
@@ -388,7 +402,7 @@ export function collectChannelSwitchTargets(
       skip(managedDenial);
       continue;
     }
-    const move = trackSwitchMove(config, sameTrack, resolve);
+    const move = trackSwitchMove(config, sameTrack, release.version, resolve);
     if ("skip" in move) {
       skip(move.skip);
       continue;
@@ -431,7 +445,7 @@ export function awaitsTrackSwitch(
     !machine.hostedByThisApp &&
     config !== null &&
     !isOnTrack(config.environment.serverVersion, channel) &&
-    !("skip" in trackSwitchMove(config, false, m))
+    !("skip" in trackSwitchMove(config, false, null, m))
   );
 }
 
@@ -443,13 +457,16 @@ function isOnTrack(version: string, channel: DesktopUpdateChannel): boolean {
 function trackSwitchMove(
   config: NonNullable<UpdateEverythingMachine["serverConfig"]>,
   sameTrack: boolean,
+  releaseVersion: string | null,
   resolve: MessageResolver,
 ): { readonly selfUpdate: ServerSelfUpdateCapability } | { readonly skip: string } {
   if (cliReleaseChannelOf(config.environment.serverVersion) === "preview") {
     return { skip: resolve(msg("runs a preview build")) };
   }
   const selfUpdate = resolveServerSelfUpdateCapability(config);
-  if (selfUpdate === null) return { skip: resolve(msg("needs a manual update")) };
+  if (selfUpdate === null) {
+    return { skip: manualUpdateReason(config, releaseVersion, resolve) };
+  }
   if (selfUpdate !== "desktop-managed") return { selfUpdate };
   if (config.environment.capabilities.desktopAppChannelSwitch !== true) {
     return {

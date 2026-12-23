@@ -86,6 +86,11 @@ export function managedNightlyDeniedMessage(organization: string, resolve: M = m
   );
 }
 
+/** Replaces the manual update instructions for a server with the `desktopSshLaunch` capability. */
+export const DESKTOP_SSH_UPDATE_NOTE = msg(
+  "The desktop app that started this server updates it when it reconnects.",
+);
+
 /** @public */
 export function managedUpdatesDenial(
   summary: ManagedPolicySummary | undefined,
