@@ -432,6 +432,8 @@ jobs:
       actions: write
     steps:
       - name: Start Fork nightly retry
+        # A failed job here would look like a real failure, and the schedule would not retry it.
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run fork-nightly-retry.yml --repo "$GITHUB_REPOSITORY" --ref main -f run="$GITHUB_RUN_ID"
