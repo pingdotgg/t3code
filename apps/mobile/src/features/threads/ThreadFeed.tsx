@@ -4111,6 +4111,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       return;
     }
     const media = resolveMarkdownMediaPreview(href, {
+      readHomeDirectory,
       environmentId: props.environmentId,
       threadId: props.threadId,
       workspaceRoot: props.workspaceRoot,

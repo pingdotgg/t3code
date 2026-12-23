@@ -30,7 +30,13 @@ describe("resolveMarkdownMediaPreview", () => {
 
   it("keeps captured host media unavailable while allowing direct media", () => {
     const captured = { ...input, captured: true };
-    for (const href of ["./image.png", "./clip.mp4", "./report.pdf", "./sound.mp3"]) {
+    for (const href of [
+      "./image.png",
+      "./clip.mp4",
+      "./report.pdf",
+      "./report.docx",
+      "./sound.mp3",
+    ]) {
       expect(resolveMarkdownMediaPreview(href, captured)).toBeNull();
     }
     expect(resolveMarkdownMediaPreview("https://cdn.example.com/report.pdf", captured)?.kind).toBe(
@@ -52,6 +58,32 @@ describe("resolveMarkdownMediaPreview", () => {
   it.each(["javascript:report.csv"])("rejects blocked document links and embeds: %s", (href) => {
     expect(resolveMarkdownMediaPreview(href, input)).toBeNull();
     expect(resolveMarkdownMediaPreview(href, { ...input, imageEmbed: true })).toBeNull();
+  });
+
+  it.each([
+    [
+      "/projects/Design%20brief.docx",
+      "/projects/Design brief.docx",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ],
+    [
+      "~/Downloads/Budget.XLSX",
+      "/home/demo/Downloads/Budget.XLSX",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ],
+    ["slides.ppt", "/repo/slides.ppt", "application/vnd.ms-powerpoint"],
+  ])("requests a native document download for %s", (href, path, mimeType) => {
+    const tap = { ...input, readHomeDirectory: () => "/home/demo" };
+    const resource = {
+      _tag: "media-file",
+      threadId: input.threadId,
+      path,
+      disposition: "attachment",
+    };
+    expect(resolveMarkdownMediaPreview(href, tap)).toMatchObject({
+      kind: "document",
+      source: { mimeType, resource, actionsSource: { resource, mimeType } },
+    });
   });
 
   it.each(["src/main.ts", "report.csv", "LICENSE"])(
