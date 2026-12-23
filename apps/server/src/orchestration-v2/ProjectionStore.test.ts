@@ -166,6 +166,7 @@ const assertShellIndexCoversShells = Effect.fnUntraced(function* () {
       .pipe(Effect.withTracer(tracer));
     assert.deepEqual(targeted.threads.map(awareness), [awareness(shell)]);
     assert.deepEqual(targeted.threads[0]?.archivedAt, shell.archivedAt);
+    assert.equal(targeted.threads[0]?.runningSubagentCount, shell.runningSubagentCount ?? 0);
   }
   assert.isFalse(statements.some((statement) => /COUNT\(\*\)|GROUP BY/i.test(statement)));
   // The relay reads this per thread event; the event log is not awareness state.
@@ -3939,7 +3940,26 @@ it.effect("SQL snapshot windows leave handoff bodies in SQLite without changing 
       ),
     );
 
-    const window = yield* store.getThreadSnapshotWindow(threadId, { rowLimit: 10 });
+    const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+    const window = yield* store.getThreadSnapshotWindow(threadId, { rowLimit: 10 }).pipe(
+      Effect.provideService(Statement.CurrentTransformer, (statement) => {
+        statements.push(statement.compile());
+        return Effect.succeed(statement);
+      }),
+    );
+    const [query, params] = statements.find(([text]) =>
+      text.includes("orchestration_v2_projection_context_handoffs AS handoff"),
+    )!;
+    const sql = yield* SqlClient.SqlClient;
+    const plan = yield* sql.unsafe<{ readonly detail: string }>(
+      `EXPLAIN QUERY PLAN ${query}`,
+      params,
+    );
+    // Covering: SQLite never loads the stored bodies to answer it.
+    assert.include(
+      plan.map((row) => row.detail).join("\n"),
+      "USING COVERING INDEX orchestration_v2_projection_context_handoffs_window_idx",
+    );
     const windowHandoffs = window.projection.contextHandoffs;
     assert.deepEqual(
       windowHandoffs.map((row) => row.id),
@@ -7824,6 +7844,38 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         ),
         [archivedThreadId],
       );
+
+      // A page can cut through a timestamp tie whose ids sort differently in SQLite and JS.
+      const childId = ThreadId.make("thread:sql-project-shell:a-Z");
+      const stepId = ThreadId.make("thread:sql-project-shell:step");
+      for (const id of [childId, ThreadId.make("thread:sql-project-shell:side"), stepId]) {
+        yield* projectionStore.apply(
+          threadCreatedEvent(
+            `event:${id}:created`,
+            makeThread(id, DateTime.makeUnsafe(now), {
+              projectId,
+              lineage: {
+                parentThreadId: activeThreadId,
+                rootThreadId: activeThreadId,
+                relationshipToParent: id === childId ? "subagent" : "fork",
+                sideChat: id !== childId && id !== stepId,
+                workflowStep: id === stepId,
+              },
+            }),
+          ),
+        );
+      }
+      const expected = [activeThreadId, forkThreadId, childId].sort((a, b) => b.localeCompare(a));
+      for (let cursor = 0; cursor <= expected.length; cursor++) {
+        const page = yield* projectionStore.listActiveThreadPage({ projectId, cursor, limit: 1 });
+        assert.equal(page.total, expected.length);
+        assert.deepEqual(
+          page.threads.map(({ id }) => id),
+          expected.slice(cursor, cursor + 1),
+        );
+      }
+      // Later tests in this shared store expect only listed threads in awareness snapshots.
+      yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${now} WHERE thread_id = ${stepId}`;
     }),
   );
 
@@ -10993,7 +11045,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         recovery.runs.map((run) => run.id),
         [firstRunId, secondRunId],
       );
-      assert.lengthOf(statements, 2);
+      assert.lengthOf(statements, 1);
+      assert.include(statements[0]!, "orchestration_v2_projection_threads");
       for (const statement of statements.filter((query) => query.includes("turn_items"))) {
         const plan = (yield* sql.unsafe<{ readonly detail: string }>(
           `EXPLAIN QUERY PLAN ${statement}`,
@@ -14308,7 +14361,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         yield* createCompletedRun(indexThread, runSel, nodeSel, promptSel, 2);
         yield* addUserPrompt(indexThread, runSel, nodeSel, promptSel, ord++, "Selected run");
         const selAnchorOrd = ord;
-        for (let i = 0; i < 10; i += 1) {
+        for (let i = 0; i < THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT; i += 1) {
           yield* addWork(indexThread, runSel, nodeSel, ord++);
         }
         const selIntermediate = yield* addAssistant(
@@ -14323,9 +14376,14 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           runSel,
           nodeSel,
           ord++,
-          `Completed the full review across every contract, store query, and client merge path, verified all wire bounds, and confirmed no duplicate rows remain across pages. ${"Detailed verification notes. ".repeat(15)}`,
+          `Completed the full review across every contract, store query, and client merge path, verified all wire bounds, and confirmed no duplicate rows remain across pages. ${"Detailed verification notes. ".repeat(5)}`,
         );
-        yield* addWork(indexThread, runSel, nodeSel, ord++, "mcp__t3-code__watch_pull_request");
+        // Three housekeeping tools require a second pass before the short sign-off.
+        const housekeepingIds = [];
+        for (const name of ["link_issue", "link_pull_request", "watch_pull_request"]) {
+          housekeepingIds.push(`item:${indexThread}:tool:${ord}`);
+          yield* addWork(indexThread, runSel, nodeSel, ord++, `mcp__t3-code__${name}`);
+        }
         const selSignoff = yield* addAssistant(indexThread, runSel, nodeSel, ord++, "Watching PR.");
 
         // Reply-only run after runSel, plus a latest cursor run.
@@ -14365,6 +14423,18 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           position: tailPromptOrd - 1,
           ordinal: tailPromptOrd,
         });
+
+        const older = yield* store.getThreadHistoryPage(
+          indexThread,
+          tailCursor,
+          undefined,
+          false,
+          "deferred-turns",
+        );
+        const olderIds = new Set(older.items.map((row) => row.sourceItemId));
+        assert.isTrue(olderIds.has(selSubstantive.itemId));
+        assert.isTrue(olderIds.has(selSignoff.itemId));
+        assert.isFalse(olderIds.has(selIntermediate.itemId));
 
         // Non-detached jump to replyOnlyAns uses readSnapshotTimelineIndex; no foldable run is in
         // the jumped page, so zero turn-fold metadata queries run and the index scan never reads $.text.
@@ -14407,25 +14477,24 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         );
         assert.isDefined(selAnchor?.item.deferredWork);
         assert.isTrue(selAnchor!.item.deferredWork!.deferredTurn);
-        // Full timeline index was cached and not re-read; only the scoped run metadata query ran.
+        // Keep the index cached and read only the tools needed to classify the sign-off.
         assert.isEmpty(
-          foldJumpTrace.statements.filter(
-            (stmt) =>
-              stmt.includes("FROM orchestration_v2_projection_turn_items AS item") &&
-              !stmt.includes("orchestration_v2_projection_turn_items_thread_run_idx"),
+          foldJumpTrace.statements.filter((stmt) =>
+            stmt.includes("FROM orchestration_v2_projection_turn_items AS item"),
           ),
         );
-        assert.equal(
-          foldJumpTrace.statements.filter((stmt) =>
-            stmt.includes("orchestration_v2_projection_turn_items_thread_run_idx"),
-          ).length,
-          1,
-        );
         const turnMetaQueries = foldJumpCompiled.filter(([query]) =>
-          query.includes("orchestration_v2_projection_turn_items_thread_run_idx"),
+          query.includes("orchestration_v2_projection_turn_items_fold_run_idx"),
         );
         assert.equal(turnMetaQueries.length, 1);
         const [turnMetaSql, turnMetaParams] = turnMetaQueries[0]!;
+        assert.notInclude(turnMetaSql, "$.input");
+        assert.notInclude(turnMetaSql, "$.toolName");
+        const detailQueries = foldJumpCompiled.filter(([query]) => query.includes("$.toolName"));
+        const requestedIds = detailQueries.flatMap(
+          ([, params]) => JSON.parse(String(params[0])) as string[],
+        );
+        assert.sameMembers(requestedIds, housekeepingIds);
         const wantedRunsClause = "FROM json_each(?) AS wanted";
         const wantedRunsIndex = turnMetaSql.indexOf(wantedRunsClause);
         assert.isAtLeast(wantedRunsIndex, 0);
