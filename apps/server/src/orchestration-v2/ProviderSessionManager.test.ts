@@ -1494,6 +1494,7 @@ it.effect.each(["running", "waking"] as const)(
       const superseded = yield* Deferred.make<void>();
       const working = yield* Ref.make(true);
       const probed = yield* Queue.unbounded<void>();
+      const eventStreamsEnded = yield* Queue.unbounded<ProviderSessionId>();
       const probe = (value: Effect.Effect<boolean>) =>
         value.pipe(Effect.tap(() => Queue.offer(probed, undefined)));
       yield* Effect.gen(function* () {
@@ -1521,7 +1522,8 @@ it.effect.each(["running", "waking"] as const)(
           { providerSessionId, providerThreadId: providerThread.id, runOrdinal: 1 },
           Deferred.succeed(superseded, undefined),
         );
-        yield* Queue.take(probed);
+        // Waiting for the close too makes a lost session fail here instead of hanging.
+        yield* Effect.raceFirst(Queue.take(probed), Queue.take(eventStreamsEnded));
         assert.strictEqual(yield* manager.open(input), runtime);
 
         yield* Ref.set(working, false);
@@ -1531,6 +1533,7 @@ it.effect.each(["running", "waking"] as const)(
           layerTest({
             state,
             idleTimeoutMs: 60_000,
+            eventStreamsEnded,
             superseded,
             ...(phase === "running"
               ? { hasPendingBackgroundWork: probe(Ref.get(working)) }

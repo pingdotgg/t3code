@@ -1122,7 +1122,8 @@ export class ProviderAdapter extends Context.Service<
     readonly retired?: Effect.Effect<void>;
     /**
      * Completes when a newer configuration of this instance takes new sessions. Sessions this
-     * adapter opened finish their running turn, then are released so the next turn uses the new one.
+     * adapter opened finish their running turn and any work that ends with their process, then are
+     * released so the next turn uses the new one.
      */
     readonly superseded?: Effect.Effect<void>;
     /** The running process loads helpers from the installation that an update replaces. */

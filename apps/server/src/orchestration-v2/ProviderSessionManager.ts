@@ -790,7 +790,7 @@ export const layerWithOptions = (
           return true;
         });
         let update = requestIdleRelease;
-        do {
+        while (true) {
           const ready =
             update === undefined
               ? yield* wait
@@ -806,7 +806,7 @@ export const layerWithOptions = (
             if (yield* owesWake(runtime)) continue;
           }
           if ((yield* check) !== "retry") return;
-        } while (true);
+        }
       });
       const maxIdlePinMs = Math.max(0, options.maxIdlePinMs ?? DEFAULT_MAX_IDLE_PIN_MS);
       interface PreparedMcpCredential {
@@ -3875,7 +3875,6 @@ export const layerWithOptions = (
                 (workspaceChanged ||
                   (existing.superseded && (yield* Deferred.isDone(existing.superseded))))
               ) {
-                const { runtime } = existing;
                 // Pins such as a listening dev server must not keep a new turn on a stale catalog or
                 // directory. A stale catalog alone must not end work that dies with the process.
                 yield* releaseEntry({
@@ -3885,7 +3884,7 @@ export const layerWithOptions = (
                     ? "The thread's working directory changed."
                     : `Provider instance ${existing.runtime.instanceId} was reconfigured.`,
                   keepIfBusyOtherThan: { providerThreadIds: [], throughRunOrdinal: 0 },
-                  ...(!workspaceChanged && { keepIf: losesWorkOnRelease(runtime) }),
+                  ...(!workspaceChanged && { keepIf: losesWorkOnRelease(existing.runtime) }),
                 });
                 existing = (yield* Ref.get(sessions)).get(key);
                 if (workspaceChanged && existing !== undefined) {
