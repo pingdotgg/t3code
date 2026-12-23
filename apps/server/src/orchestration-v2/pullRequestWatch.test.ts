@@ -942,9 +942,11 @@ describe("evaluatePullRequestWatch", () => {
 
   it("keeps other replies and outcomes actionable beside CodeRabbit progress and limit notices", () => {
     const limitMarker = "<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->";
+    const limitNotice = `${limitMarker}\n\n> [!WARNING]\n> ## Review limit reached\n> \n> Wait.`;
     const bodies = [
       codeRabbitReply("Full review triggered.", "Actions performed"),
-      `${limitMarker}\n\n> [!WARNING]\n> ## Review limit reached\n> \n> Wait.`,
+      limitNotice,
+      `${limitNotice.padEnd(2_500)}\n<summary>❌ Failed checks (1 warning)</summary>`,
       `${limitMarker}\n\n> [!IMPORTANT]\n> ## Review skipped\n> \n> Too many files!`,
       codeRabbitReply("Unable to review.", "Action not completed"),
       codeRabbitReply("Here is the answer to your question."),

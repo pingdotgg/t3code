@@ -100,9 +100,11 @@ function isReviewAcknowledgement(remark: PullRequestComment): boolean {
       remark.body.slice(0, 1_000),
     ) ||
     // Other notices share this marker, such as "Too many files!", which the agent can act on.
-    /<!-- This is an auto-generated comment: rate limited by coderabbit\.ai -->\s*> \[!WARNING\]\s*> ## Review limit reached\s/.test(
+    // A limit notice can also sit above an earlier walkthrough whose failed checks nobody saw yet.
+    (/<!-- This is an auto-generated comment: rate limited by coderabbit\.ai -->\s*> \[!WARNING\]\s*> ## Review limit reached\s/.test(
       remark.body.slice(0, 2_000),
-    )
+    ) &&
+      !remark.body.includes("Failed checks"))
   );
 }
 
