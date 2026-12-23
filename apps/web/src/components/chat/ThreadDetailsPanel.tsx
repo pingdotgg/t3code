@@ -203,9 +203,9 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
       {(density) => {
         // Section flags follow the rows that will render, so no empty section steals the divider rule.
         const show = {
-          environment: density === "full" && visible.environment,
-          workspace: density === "full" && visible.workspace,
-          openIn: density !== "essential" && visible.openIn && props.showOpenInPicker,
+          environment: visible.environment,
+          workspace: visible.workspace,
+          openIn: visible.openIn && props.showOpenInPicker,
           scripts: visible.scripts && props.activeProjectScripts !== undefined,
           branch: offersGit && folderIsRepo && visible.branch,
           // Without a branch selector, linked pull requests and issues still need somewhere to show.
@@ -360,7 +360,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         return (
           <>
             <div className="group/details-items">
-              <ThreadDetailsBlocks order={order} blocks={blocks} density={density} />
+              <ThreadDetailsBlocks order={order} blocks={blocks} />
 
               {/* Shown only when no section above has content, so an emptied card can be refilled.
                   `:not(:empty)` instead of `>*` makes WebKit restyle the page for each added icon. */}
