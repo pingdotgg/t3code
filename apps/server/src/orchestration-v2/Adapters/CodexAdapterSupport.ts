@@ -144,6 +144,8 @@ export interface CodexAppServerClientFactoryShape {
   readonly open: (input: CodexAppServerClientOpenInput) => Effect.Effect<
     CodexClient.CodexAppServerClient["Service"] & {
       readonly windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>;
+      /** Whether this Codex would send a request for T3's loopback endpoint to an HTTP proxy. */
+      readonly proxiesLoopback?: Effect.Effect<boolean>;
     },
     ProviderAdapter.ProviderAdapterOpenSessionError,
     Scope.Scope

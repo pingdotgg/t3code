@@ -49,6 +49,7 @@ import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { TestClock } from "effect/testing";
@@ -81,7 +82,6 @@ const layerAdapterTest = Layer.merge(AdapterHarness.testLayer(), ServerSettings.
 const isProviderAdapterEventStreamError = Schema.is(
   ProviderAdapter.ProviderAdapterEventStreamError,
 );
-const defaultCodexSettings = Schema.decodeSync(CodexSettings)({});
 const encodeUnknownJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const decodeTurnCompletedNotification = Schema.decodeEffect(
   CodexSchema.V2TurnCompletedNotification,
@@ -7939,41 +7939,90 @@ describe("CodexAdapter file-change approval paths", () => {
   );
 });
 
-describe("CodexAdapter app-server environment", () => {
-  it.effect.each([
-    {
-      name: "an environment proxy",
-      platform: "linux" as const,
-      environment: { HTTP_PROXY: "http://proxy.example:8080" },
-    },
-    { name: "the macOS system proxy", platform: "darwin" as const, environment: {} },
-  ])("exempts T3's loopback MCP endpoint from $name", ({ platform, environment }) =>
-    Effect.gen(function* () {
-      let spawned: Record<string, unknown> | undefined;
-      const spawner = ChildProcessSpawner.make((command) => {
-        if (command._tag === "StandardCommand") spawned = command.options.env;
-        return Effect.die("spawn captured");
-      });
-      yield* CodexAdapter.openCodexAppServerClient({
-        instanceId: CODEX_DEFAULT_INSTANCE_ID,
-        threadId: ThreadId.make("thread-proxy"),
-        providerSessionId: ProviderSessionId.make("session-proxy"),
-        runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
-        settings: defaultCodexSettings,
-        environment,
-      }).pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.provideService(
-          ProviderEventLoggers.ProviderEventLoggers,
-          ProviderEventLoggers.NoOpProviderEventLoggers,
-        ),
-        Effect.provideService(HostProcess.Platform, platform),
-        Effect.exit,
-      );
+describe("CodexAdapter loopback proxy detection", () => {
+  const proxy = { HTTP_PROXY: "http://proxy.example:8080" };
+  const macProxyOn =
+    "<dictionary> {\n  HTTPEnable : 1\n  HTTPPort : 7897\n  HTTPProxy : 127.0.0.1\n}\n";
+  const macProxyOff = "<dictionary> {\n  HTTPEnable : 0\n  HTTPSEnable : 1\n}\n";
+  const windowsProxy = (value: string) =>
+    `\r\nHKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\r\n    ProxyEnable    REG_DWORD    ${value}\r\n\r\n`;
 
-      assert.isDefined(spawned);
-      const bypass = String(spawned?.NO_PROXY ?? spawned?.no_proxy ?? "").split(",");
-      assert.include(bypass, "127.0.0.1");
-    }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerAdapterTest, PortScanner.layerTest))),
+  it.effect.each([
+    { name: "an environment proxy", platform: "linux", environment: proxy, expected: true },
+    {
+      name: "an environment proxy that exempts 127.0.0.1",
+      platform: "darwin",
+      environment: { ...proxy, no_proxy: "intranet.example, 127.0.0.1" },
+      expected: false,
+    },
+    {
+      name: "an environment proxy with other exemptions",
+      platform: "linux",
+      environment: { all_proxy: "socks5://proxy.example:1080", NO_PROXY: "localhost" },
+      expected: true,
+    },
+    { name: "no proxy on Linux", platform: "linux", environment: {}, expected: false },
+    {
+      name: "the macOS system proxy",
+      platform: "darwin",
+      environment: {},
+      system: macProxyOn,
+      expected: true,
+    },
+    {
+      name: "a macOS system proxy that is off",
+      platform: "darwin",
+      environment: {},
+      system: macProxyOff,
+      expected: false,
+    },
+    {
+      name: "the Windows system proxy",
+      platform: "win32",
+      environment: { NO_PROXY: "intranet.example" },
+      system: windowsProxy("0x1"),
+      expected: true,
+    },
+    {
+      name: "a Windows system proxy that is off",
+      platform: "win32",
+      environment: {},
+      system: windowsProxy("0x0"),
+      expected: false,
+    },
+  ] as const)(
+    "reads $name as proxied: $expected",
+    ({ platform, environment, expected, ...probe }) =>
+      Effect.gen(function* () {
+        const system = "system" in probe ? probe.system : undefined;
+        const spawner = ChildProcessSpawner.make(() =>
+          system === undefined
+            ? Effect.die("the environment decides without a system probe")
+            : Effect.succeed(
+                ChildProcessSpawner.makeHandle({
+                  pid: ChildProcessSpawner.ProcessId(1),
+                  exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+                  exitStatus: Effect.succeed({
+                    _tag: "Exited" as const,
+                    code: ChildProcessSpawner.ExitCode(0),
+                  }),
+                  isRunning: Effect.succeed(false),
+                  kill: () => Effect.void,
+                  unref: Effect.succeed(Effect.void),
+                  stdin: Sink.drain,
+                  stdout: Stream.make(new TextEncoder().encode(system)),
+                  stderr: Stream.empty,
+                  all: Stream.empty,
+                  getInputFd: () => Sink.drain,
+                  getOutputFd: () => Stream.empty,
+                }),
+              ),
+        );
+        const proxied = yield* CodexAdapter.codexProxiesLoopback(environment).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(HostProcess.Platform, platform),
+        );
+        assert.strictEqual(proxied, expected);
+      }),
   );
 });

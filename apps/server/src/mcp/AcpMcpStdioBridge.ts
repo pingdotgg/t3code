@@ -11,6 +11,7 @@ import * as Stream from "effect/Stream";
 import { discardResponseBody, responsePayloads } from "@t3tools/shared/mcpResponsePayloads";
 
 import {
+  MCP_DIRECT_TOOLS_HEADER,
   MCP_TOOL_EXPOSURE_HEADER,
   type McpToolExposureMode,
   parseMcpToolExposureMode,
@@ -58,6 +59,8 @@ export interface AcpMcpStdioBridgeOptions {
   readonly endpoint: string;
   readonly authorization: string;
   readonly toolExposure?: McpToolExposureMode | undefined;
+  /** Ask for the tools a provider registers a second time as plain tool calls. */
+  readonly directTools?: boolean | undefined;
   readonly input: NodeJS.ReadableStream;
   readonly output: { write(chunk: string): unknown };
   readonly fetchImplementation?: (url: string, init?: RequestInit) => Promise<Response>;
@@ -313,6 +316,7 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
                 ...(options.toolExposure === undefined
                   ? {}
                   : { [MCP_TOOL_EXPOSURE_HEADER]: options.toolExposure }),
+                ...(options.directTools === true ? { [MCP_DIRECT_TOOLS_HEADER]: "1" } : {}),
                 ...(sessionId === null ? {} : { "mcp-session-id": sessionId }),
                 ...(requestProtocolVersion === null
                   ? {}
@@ -468,6 +472,7 @@ export async function runAcpMcpCliFastPath(
         endpoint,
         authorization,
         ...(toolExposure === undefined ? {} : { toolExposure }),
+        directTools: process.env.T3_ACP_MCP_DIRECT_TOOLS === "1",
         input: process.stdin,
         output: process.stdout,
       }),

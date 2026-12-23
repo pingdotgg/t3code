@@ -72,6 +72,11 @@ import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
+  resolveSelfInvocation,
+  selfInvocationArgs,
+  type SelfInvocation,
+} from "@t3tools/shared/nodeRuntime";
+import {
   COMPUTER_USE_TOOL_SOURCE,
   dynamicToolSurface,
   dynamicToolTitle,
@@ -1913,40 +1918,46 @@ function codexThreadRuntimeParams(input: {
   readonly reasoningEffort?: string | undefined;
   readonly backgroundCompaction: boolean;
   readonly lateBackgroundCompaction: boolean;
+  /** Set when Codex would send T3's loopback endpoint to an HTTP proxy; T3's servers then run over stdio. */
+  readonly mcpBridge?: SelfInvocation | undefined;
 }): {
   readonly cwd?: string;
   readonly model?: string;
   readonly config: Readonly<Record<string, Schema.Json>>;
 } {
   const { mcpSession, threadId } = input;
-  const t3Server =
+  const { mcpBridge } = input;
+  const t3Server = (direct: boolean) =>
     mcpSession === undefined
       ? undefined
       : {
-          url: mcpSession.endpoint,
+          ...(mcpBridge === undefined
+            ? {
+                url: mcpSession.endpoint,
+                http_headers: {
+                  Authorization: mcpSession.authorizationHeader,
+                  ...(direct ? { [McpProviderSession.MCP_DIRECT_TOOLS_HEADER]: "1" } : {}),
+                },
+              }
+            : codexMcpBridgeServer(mcpBridge, mcpSession, mcpSession.endpoint, direct)),
           tool_timeout_sec: CODEX_T3_MCP_TOOL_TIMEOUT_SEC,
-          http_headers: { Authorization: mcpSession.authorizationHeader },
         };
   const tools = mcpSession?.tools ?? McpProviderSession.EMPTY_MCP_PROVIDER_SESSION_TOOLS;
   const mcpServerConfig: Record<string, Schema.Json> =
-    t3Server === undefined
+    mcpSession === undefined
       ? {}
       : {
           // Override only T3's servers so launch-argument MCP servers survive;
           // the user's servers go in the same way, one key each.
-          ...codexUserMcpServers(tools.servers, threadId),
+          ...codexUserMcpServers(tools.servers, threadId, mcpBridge && { mcpBridge, mcpSession }),
           [`mcp_servers.${CODEX_T3_MCP_SERVER}`]: {
-            ...t3Server,
+            ...t3Server(false),
             disabled_tools: CODEX_DIRECT_ONLY_T3_TOOLS,
           },
           // Code Mode runs a blocking wait or delegate wait as a nested call, and the model
           // keeps polling it. A second, direct-only registration makes it a plain tool call.
           [`mcp_servers.${CODEX_T3_DIRECT_MCP_SERVER}`]: {
-            ...t3Server,
-            http_headers: {
-              ...t3Server.http_headers,
-              [McpProviderSession.MCP_DIRECT_TOOLS_HEADER]: "1",
-            },
+            ...t3Server(true),
             enabled_tools: CODEX_DIRECT_ONLY_T3_TOOLS,
             omit_tools_from: ["code_mode", "deferred"],
           },
@@ -2018,47 +2029,137 @@ function codexThreadRuntimeParams(input: {
   };
 }
 
+/** A T3 loopback MCP endpoint as a stdio server: T3's own bridge process, which no proxy sits in front of. */
+function codexMcpBridgeServer(
+  self: SelfInvocation,
+  session: { readonly authorizationHeader: string },
+  endpoint: string,
+  direct: boolean,
+) {
+  return {
+    command: self.command,
+    args: [...selfInvocationArgs(self, ["acp-mcp-bridge"])],
+    env: {
+      ELECTRON_RUN_AS_NODE: "1",
+      T3_ACP_MCP_ENDPOINT: endpoint,
+      T3_ACP_MCP_AUTHORIZATION: session.authorizationHeader,
+      ...(direct ? { T3_ACP_MCP_DIRECT_TOOLS: "1" } : {}),
+    },
+  };
+}
+
+const CODEX_LOOPBACK_NO_PROXY = new Set(["*", "127.0.0.1", "127.0.0.0/8"]);
+const CODEX_SYSTEM_PROXY_PROBE_TIMEOUT = "2 seconds";
+
+/**
+ * Whether Codex would send T3's loopback MCP endpoint to an HTTP proxy. Codex takes the proxy
+ * from the environment or, on macOS and Windows, from the system settings, and only a NO_PROXY
+ * variable naming 127.0.0.1 keeps a request for it off that proxy.
+ */
+export const codexProxiesLoopback = Effect.fn("CodexAdapter.codexProxiesLoopback")(function* (
+  environment: NodeJS.ProcessEnv,
+) {
+  const read = (name: string) => environment[name] || environment[name.toLowerCase()];
+  if (
+    read("NO_PROXY")
+      ?.split(",")
+      .some((entry) => CODEX_LOOPBACK_NO_PROXY.has(entry.trim()))
+  )
+    return false;
+  if (read("HTTP_PROXY") || read("ALL_PROXY")) return true;
+  const platform = yield* HostProcess.Platform;
+  const probe =
+    platform === "darwin"
+      ? {
+          command: "/usr/sbin/scutil",
+          args: ["--proxy"],
+          enabled: /^[ \t]*HTTPEnable[ \t]*:[ \t]*1[ \t]*$/m,
+        }
+      : platform === "win32"
+        ? {
+            command: `${environment.SystemRoot ?? environment.SYSTEMROOT ?? "C:\\Windows"}\\System32\\reg.exe`,
+            args: [
+              "query",
+              "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings",
+              "/v",
+              "ProxyEnable",
+            ],
+            enabled: /ProxyEnable[ \t]+REG_DWORD[ \t]+0x0*[1-9a-f]/i,
+          }
+        : undefined;
+  if (probe === undefined) return false;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  return yield* spawner
+    .spawn(ChildProcess.make(probe.command, probe.args, { stdin: "ignore", stderr: "ignore" }))
+    .pipe(
+      Effect.flatMap((handle) => handle.stdout.pipe(Stream.decodeText(), Stream.mkString)),
+      Effect.map((stdout) => probe.enabled.test(stdout)),
+      Effect.scoped,
+      Effect.timeoutOption(CODEX_SYSTEM_PROXY_PROBE_TIMEOUT),
+      Effect.map(Option.getOrElse(() => false)),
+      Effect.orElseSucceed(() => false),
+    );
+});
+
 /** The user's MCP servers as `mcp_servers.<name>` keys, which leave other servers alone. */
 function codexUserMcpServers(
   servers: ReadonlyArray<ResolvedMcpServer>,
   threadId: ThreadId | null,
+  bridge?: {
+    readonly mcpBridge: SelfInvocation;
+    readonly mcpSession: McpProviderSession.McpProviderSessionConfig;
+  },
 ): Record<string, Schema.Json> {
   return Object.fromEntries(
     servers.map((server) => [
       `mcp_servers.${server.name}`,
-      server.transport.type === "stdio"
-        ? {
-            command: server.transport.command,
-            args: [...server.transport.args],
-            env: {
-              ...mcpServerVariableRecord(server.transport.env),
-              ...(threadId === null
+      // T3's gateway serves these from the same loopback endpoint, with the session's bearer.
+      bridge !== undefined &&
+      server.transport.type === "http" &&
+      server.transport.url.startsWith(`${bridge.mcpSession.endpoint}/up/`)
+        ? codexMcpBridgeServer(
+            bridge.mcpBridge,
+            {
+              authorizationHeader:
+                mcpServerVariableRecord(server.transport.headers).Authorization ??
+                bridge.mcpSession.authorizationHeader,
+            },
+            server.transport.url,
+            false,
+          )
+        : server.transport.type === "stdio"
+          ? {
+              command: server.transport.command,
+              args: [...server.transport.args],
+              env: {
+                ...mcpServerVariableRecord(server.transport.env),
+                ...(threadId === null
+                  ? {}
+                  : {
+                      ...(isBrowserMcpServer(server.transport)
+                        ? {}
+                        : { [PortScanner.AGENT_THREAD_ENV]: threadId }),
+                      [PortScanner.AGENT_MCP_SERVER_ENV]: "1",
+                    }),
+              },
+              ...(threadId !== null && isBrowserMcpServer(server.transport)
+                ? { startup_timeout_sec: ownStartLimit(threadId) }
+                : {}),
+            }
+          : {
+              url: server.transport.url,
+              http_headers: mcpServerVariableRecord(server.transport.headers),
+              ...(server.transport.oauth === undefined
                 ? {}
                 : {
-                    ...(isBrowserMcpServer(server.transport)
-                      ? {}
-                      : { [PortScanner.AGENT_THREAD_ENV]: threadId }),
-                    [PortScanner.AGENT_MCP_SERVER_ENV]: "1",
+                    oauth: {
+                      client_id: server.transport.oauth.clientId,
+                      ...(server.transport.oauth.clientSecret?.value
+                        ? { client_secret: server.transport.oauth.clientSecret.value }
+                        : {}),
+                    },
                   }),
             },
-            ...(threadId !== null && isBrowserMcpServer(server.transport)
-              ? { startup_timeout_sec: ownStartLimit(threadId) }
-              : {}),
-          }
-        : {
-            url: server.transport.url,
-            http_headers: mcpServerVariableRecord(server.transport.headers),
-            ...(server.transport.oauth === undefined
-              ? {}
-              : {
-                  oauth: {
-                    client_id: server.transport.oauth.clientId,
-                    ...(server.transport.oauth.clientSecret?.value
-                      ? { client_secret: server.transport.oauth.clientSecret.value }
-                      : {}),
-                  },
-                }),
-          },
     ]),
   );
 }
@@ -2297,9 +2398,14 @@ export const openCodexAppServerClient: (
   const portDiscovery = yield* PortScanner.PortDiscovery;
   const scope = yield* Scope.Scope;
   const environment = {
-    ...codexAppServerEnvironment(input.environment, yield* HostProcess.Platform),
+    ...codexAppServerEnvironment(input.environment),
     ...(input.settings.homePath ? { CODEX_HOME: input.settings.homePath } : {}),
   };
+  // Read while Codex starts: the answer is first needed when a thread registers T3's MCP servers.
+  const proxiesLoopback = yield* codexProxiesLoopback(input.environment).pipe(
+    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    Effect.forkIn(scope),
+  );
   const binaryPath = input.settings.binaryPath || "codex";
   const args = yield* resolveCodexAppServerArgs({
     binaryPath,
@@ -2349,9 +2455,11 @@ export const openCodexAppServerClient: (
     Effect.provide(context),
   );
   const jobPids = agentScope.windowsJobPids;
-  if (unit === undefined || jobPids === undefined) return client;
+  if (unit === undefined || jobPids === undefined)
+    return { ...client, proxiesLoopback: Fiber.join(proxiesLoopback) };
   return {
     ...client,
+    proxiesLoopback: Fiber.join(proxiesLoopback),
     windowsShellThreads: Effect.gen(function* () {
       const binding = yield* WindowsProcessEnvironment.NativeBinding;
       if (binding === null) return [];
@@ -2424,6 +2532,7 @@ export const createCodexAdapter = Effect.fn("CodexAdapter.createCodexAdapter")(f
         ? mergedEnvironment
         : yield* withVendorCliInstallPath(mergedEnvironment),
     clientFactory,
+    selfInvocation: yield* resolveSelfInvocation(),
     digest,
     fileSystem,
     idAllocator,
@@ -2443,6 +2552,8 @@ export interface CodexAdapterOptions {
   readonly settings: CodexSettings;
   readonly environment: NodeJS.ProcessEnv;
   readonly clientFactory: CodexAppServerClientFactoryShape;
+  /** How to start this server's own CLI. Omitting it keeps T3's MCP servers on HTTP. */
+  readonly selfInvocation?: SelfInvocation;
   readonly onUsageLimits?: ManagedServerProvider["applyUsageLimits"];
   readonly usageLogin?: () => { readonly account: string };
   /** The provider's published models, read per turn for catalog defaults. */
@@ -2538,6 +2649,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           settings: resolvedRuntime?.config ?? adapterOptions.settings,
           environment: resolvedRuntime?.environment ?? adapterOptions.environment,
         });
+        const mcpBridge =
+          client.proxiesLoopback !== undefined && (yield* client.proxiesLoopback)
+            ? adapterOptions.selfInvocation
+            : undefined;
         const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
         const codexZone = codexTimeZone(resolvedRuntime?.environment ?? adapterOptions.environment);
         const additionalContextByThread = yield* Ref.make(
@@ -9285,6 +9400,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               yield* resumeNativeThread(threadId, mcpServerNames, {
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
+                  mcpBridge,
                   backgroundCompaction: asyncCompaction,
                   lateBackgroundCompaction: supportsCompactionThreshold,
                   threadId: turnInput.threadId,
@@ -9749,6 +9865,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   resumeNativeThread(threadId, mcpServerNames, {
                     excludeTurns: true,
                     ...codexThreadRuntimeParams({
+                      mcpBridge,
                       backgroundCompaction,
                       lateBackgroundCompaction: supportsCompactionThreshold,
                       threadId: providerThread.appThreadId,
@@ -9949,6 +10066,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 client
                   .request("thread/start", {
                     ...codexThreadRuntimeParams({
+                      mcpBridge,
                       backgroundCompaction,
                       lateBackgroundCompaction: supportsCompactionThreshold,
                       threadId: threadInput.threadId,
@@ -10012,6 +10130,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const resume = resumeNativeThread(nativeThreadId, mcpServerNames, {
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
+                  mcpBridge,
                   backgroundCompaction: asyncCompaction,
                   lateBackgroundCompaction: supportsCompactionThreshold,
                   threadId: appThreadId,
@@ -11365,6 +11484,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 yield* resumeNativeThread(threadId, mcpServerNames, {
                   excludeTurns: true,
                   ...codexThreadRuntimeParams({
+                    mcpBridge,
                     backgroundCompaction: asyncCompaction,
                     lateBackgroundCompaction: supportsCompactionThreshold,
                     threadId: threadInput.providerThread.appThreadId,
@@ -11422,6 +11542,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 excludeTurns: true,
                 ...(boundary.lastTurnId === undefined ? {} : { lastTurnId: boundary.lastTurnId }),
                 ...codexThreadRuntimeParams({
+                  mcpBridge,
                   backgroundCompaction: forkBackgroundCompaction,
                   lateBackgroundCompaction: supportsCompactionThreshold,
                   threadId: threadInput.targetThreadId,
