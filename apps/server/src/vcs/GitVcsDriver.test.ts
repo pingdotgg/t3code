@@ -2551,6 +2551,186 @@ const makeMeteredDriver = Effect.fn("test.makeMeteredDriver")(function* (exitCod
   );
 });
 
+it.effect("prepared targeted restore updates only changed paths and cleans empty dirs safely", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const liveProcess = yield* VcsProcess.VcsProcess;
+    const commands: Array<ReadonlyArray<string>> = [];
+    let recording = false;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(VcsProcess.VcsProcess, {
+        run: (input) => {
+          if (recording) commands.push(input.args);
+          return liveProcess.run(input);
+        },
+      }),
+    );
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-targeted-restore-" });
+    const git = (args: ReadonlyArray<string>) => driver.execute({ operation: "test", cwd, args });
+    yield* git(["init"]);
+    yield* git(["config", "user.email", "test@test.com"]);
+    yield* git(["config", "user.name", "Test"]);
+    yield* fileSystem.writeFileString(path.join(cwd, "keep.txt"), "original\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "deleted.txt"), "bring back\n");
+    yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "ignored.txt\n");
+    yield* fileSystem.makeDirectory(path.join(cwd, "excluded"), { recursive: true });
+    yield* fileSystem.writeFileString(path.join(cwd, "excluded", "stay.txt"), "initial\n");
+    yield* git(["add", "."]);
+    yield* git(["commit", "-m", "initial"]);
+
+    const targetRef = CheckpointRef.make("refs/t3/orchestration-v2/checkpoints/test/ordinal/0");
+    const preRewindRef = CheckpointRef.make("refs/t3/orchestration-v2/checkpoints/test/pre-rewind");
+    yield* driver.checkpoints.captureCheckpoint({
+      cwd,
+      checkpointRef: targetRef,
+      excludePaths: ["excluded"],
+    });
+
+    // Mutate workspace: modify tracked, delete tracked, add untracked in subdir, add empty dir,
+    // add ignored file, and modify excluded folder.
+    yield* fileSystem.writeFileString(path.join(cwd, "keep.txt"), "edited\n");
+    yield* fileSystem.remove(path.join(cwd, "deleted.txt"));
+    yield* fileSystem.makeDirectory(path.join(cwd, "added", "sub"), { recursive: true });
+    yield* fileSystem.writeFileString(path.join(cwd, "added", "sub", "new.txt"), "remove me\n");
+    yield* fileSystem.makeDirectory(path.join(cwd, "empty-dir", "inner"), { recursive: true });
+    yield* fileSystem.writeFileString(path.join(cwd, "ignored.txt"), "keep ignored\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "excluded", "stay.txt"), "keep excluded\n");
+
+    const { prepared } = yield* Effect.all(
+      {
+        captured: driver.checkpoints.captureCheckpoint({
+          cwd,
+          checkpointRef: preRewindRef,
+          excludePaths: ["excluded"],
+        }),
+        prepared: driver.checkpoints.prepareRestore!({
+          cwd,
+          checkpointRef: targetRef,
+          excludePaths: ["excluded"],
+        }),
+      },
+      { concurrency: "unbounded" },
+    );
+    assert.isDefined(prepared);
+
+    commands.length = 0;
+    recording = true;
+    assert.isTrue(
+      yield* driver.checkpoints.restoreCheckpoint({
+        cwd,
+        checkpointRef: targetRef,
+        fallbackToHead: false,
+        excludePaths: ["excluded"],
+        currentCheckpointRef: preRewindRef,
+        prepared,
+      }),
+    );
+    recording = false;
+
+    assert.strictEqual(yield* fileSystem.readFileString(path.join(cwd, "keep.txt")), "original\n");
+    assert.strictEqual(
+      yield* fileSystem.readFileString(path.join(cwd, "deleted.txt")),
+      "bring back\n",
+    );
+    assert.isFalse(yield* fileSystem.exists(path.join(cwd, "added")));
+    assert.isFalse(yield* fileSystem.exists(path.join(cwd, "empty-dir")));
+    assert.strictEqual(
+      yield* fileSystem.readFileString(path.join(cwd, "ignored.txt")),
+      "keep ignored\n",
+    );
+    assert.strictEqual(
+      yield* fileSystem.readFileString(path.join(cwd, "excluded", "stay.txt")),
+      "keep excluded\n",
+    );
+    // Proves the targeted path ran without full-tree `--staged` restore, `clean -fd`, or `reset`.
+    assert.isFalse(commands.some((args) => args.includes("--staged")));
+    assert.isFalse(commands.some((args) => args.includes("clean")));
+    assert.isFalse(commands.some((args) => args.includes("reset")));
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect(
+  "prepared targeted restore falls back safely for gitignore, case renames, D/F swaps, and index.lock",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-targeted-fallback-" });
+      const git = (args: ReadonlyArray<string>) => driver.execute({ operation: "test", cwd, args });
+      yield* git(["init"]);
+      yield* git(["config", "user.email", "test@test.com"]);
+      yield* git(["config", "user.name", "Test"]);
+      yield* git(["config", "core.ignoreCase", "true"]);
+      yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "always-ignored.txt\n");
+      yield* fileSystem.makeDirectory(path.join(cwd, "Components"));
+      yield* fileSystem.writeFileString(path.join(cwd, "Components", "Button.tsx"), "button\n");
+      yield* fileSystem.writeFileString(path.join(cwd, "swap"), "file-version\n");
+      yield* git(["add", "."]);
+      yield* git(["commit", "-m", "initial"]);
+
+      const targetRef = CheckpointRef.make("refs/t3/orchestration-v2/checkpoints/fb/ordinal/0");
+      const preRewindRef = CheckpointRef.make("refs/t3/orchestration-v2/checkpoints/fb/pre-rewind");
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: targetRef });
+
+      const prepareAndRestore = Effect.gen(function* () {
+        const { prepared } = yield* Effect.all(
+          {
+            captured: driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: preRewindRef }),
+            prepared: driver.checkpoints.prepareRestore!({ cwd, checkpointRef: targetRef }),
+          },
+          { concurrency: "unbounded" },
+        );
+        return yield* driver.checkpoints.restoreCheckpoint({
+          cwd,
+          checkpointRef: targetRef,
+          fallbackToHead: false,
+          currentCheckpointRef: preRewindRef,
+          ...(prepared === undefined ? {} : { prepared }),
+        });
+      });
+
+      // 1. Modified tracked .gitignore hiding a newly created untracked file.
+      yield* fileSystem.writeFileString(
+        path.join(cwd, ".gitignore"),
+        "always-ignored.txt\n*.tmp\n",
+      );
+      yield* fileSystem.writeFileString(path.join(cwd, "hidden.tmp"), "remove after restore\n");
+      assert.isTrue(yield* prepareAndRestore);
+      assert.isFalse(yield* fileSystem.exists(path.join(cwd, "hidden.tmp")));
+
+      // 2. Case-only rename on core.ignoreCase=true.
+      yield* git(["mv", "Components", "renaming"]);
+      yield* git(["mv", "renaming", "components"]);
+      yield* git(["commit", "-m", "lowercase"]);
+      assert.isTrue(yield* prepareAndRestore);
+      assert.isTrue(yield* fileSystem.exists(path.join(cwd, "Components", "Button.tsx")));
+      assert.strictEqual(
+        yield* fileSystem.readFileString(path.join(cwd, "Components", "Button.tsx")),
+        "button\n",
+      );
+
+      // 3. Directory/file replacement conflict.
+      yield* fileSystem.remove(path.join(cwd, "swap"));
+      yield* fileSystem.makeDirectory(path.join(cwd, "swap"));
+      yield* fileSystem.writeFileString(path.join(cwd, "swap", "child.txt"), "dir-version\n");
+      assert.isTrue(yield* prepareAndRestore);
+      assert.strictEqual(
+        yield* fileSystem.readFileString(path.join(cwd, "swap")),
+        "file-version\n",
+      );
+
+      // 4. Held index.lock must fail via Git rather than mutating files on the targeted path.
+      yield* fileSystem.writeFileString(path.join(cwd, "swap"), "edited\n");
+      const lockPath = path.join(cwd, ".git", "index.lock");
+      yield* fileSystem.writeFileString(lockPath, "");
+      const lockedError = yield* prepareAndRestore.pipe(Effect.flip);
+      assert.strictEqual(lockedError._tag, "VcsProcessExitError");
+      yield* fileSystem.remove(lockPath, { force: true });
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 it.effect("GitVcsDriver meters each git command once under its operation", () =>
   Effect.gen(function* () {
     const operation = "GitVcsDriver.checkpoints.resolveHeadCommit";
