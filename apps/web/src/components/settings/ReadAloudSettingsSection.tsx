@@ -29,6 +29,7 @@ import {
   type SpeechSynthesisProvider,
   WORD_TIMING_MODEL_ID,
 } from "@t3tools/contracts";
+import { foldSearchText } from "@t3tools/shared/path";
 import {
   getClientSettings,
   useClientSettings,
@@ -431,6 +432,7 @@ function LocalSpeechModelLink({
           size="compact"
           aria-label={gt`Path to a model file or folder already on this environment`}
           placeholder={gt`Already downloaded elsewhere? Paste the model file or folder path`}
+          dir="ltr"
           value={path}
           onChange={(event) => setPath(event.target.value)}
         />
@@ -477,7 +479,7 @@ function LocalSpeechModelBrowser({
   const spoken = [...new Set(models.flatMap((entry) => entry.languages ?? []))];
   const defaultLanguage = preferred.find((code) => spoken.includes(code));
   const selectedLanguages = selection ?? (defaultLanguage ? [defaultLanguage] : []);
-  const query = search.trim().toLocaleLowerCase();
+  const query = foldSearchText(search.trim());
   const order = (entry: LocalModelEntry) =>
     entry.id === selectedModel
       ? 0
@@ -491,7 +493,7 @@ function LocalSpeechModelBrowser({
       (entry) =>
         selectedLanguages.every((code) => entry.languages?.includes(code) ?? true) &&
         (!downloadedOnly || entry.install?.state === "installed") &&
-        (!query || `${entry.name} ${entry.description ?? ""}`.toLocaleLowerCase().includes(query)),
+        (!query || foldSearchText(`${entry.name} ${entry.description ?? ""}`).includes(query)),
     )
     .toSorted((left, right) =>
       sort === "size"

@@ -1013,6 +1013,40 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
       }),
   );
 
+  it.effect("readThread names where a moved thread continues", () => {
+    const movedTo = {
+      environmentId: EnvironmentId.make("environment-destination"),
+      label: "Destination",
+      threadId: ThreadId.make("thread:import:moved"),
+    };
+    const shell: OrchestrationV2ThreadShell = {
+      ...makeShell({ threadId: childThreadId, title: "Moved", status: "completed" }),
+      handoff: { state: "departed", handoffId: "handoff:moved", ...movedTo },
+    };
+    const projection = makeProjection(shell);
+    const moved = { ...projection, thread: { ...projection.thread, handoff: shell.handoff } };
+    return Effect.gen(function* () {
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const read = yield* service.readThread(
+        { ...makeScope(), thread: undefined },
+        { threadId: childThreadId },
+      );
+      const encoded = yield* encodeThreadRead(read);
+      expect(encoded.thread.movedTo).toEqual(movedTo);
+    }).pipe(
+      Effect.provide(
+        layerService({
+          getThreadRecords: () => Effect.succeed(moved),
+          getProjectThreadRecords: () => Effect.succeed(moved),
+          getThreadShell: () => Effect.succeed(shell),
+          getTimelinePage: () =>
+            Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
+          getRunCount: () => Effect.succeed(0),
+        }),
+      ),
+    );
+  });
+
   it.effect("readThread and sendToThread reach threads in other projects", () =>
     Effect.gen(function* () {
       let parentShell: OrchestrationV2ThreadShell | null = null;
@@ -1505,7 +1539,8 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         getTimelinePage: () =>
           Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
         getRunCount: () => Effect.succeed(1),
-        listProjectThreads: () => Effect.succeed([...threads.values()]),
+        listActiveThreadPage: () =>
+          Effect.succeed({ threads: [...threads.values()], total: threads.size }),
         getShellSnapshot: () => Effect.succeed(makeShellSnapshot([...threads.values()])),
         sendToThread: (input) => {
           sends.push(input.threadId);

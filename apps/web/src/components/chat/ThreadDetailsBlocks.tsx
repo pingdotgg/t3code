@@ -171,9 +171,10 @@ export function ThreadDetailsBlocks(props: {
                 }
                 data-thread-details-unit
                 // A unit hides when its blocks render nothing; a divider follows only a unit that shows.
+                // `:not(:empty)` instead of `>*` makes WebKit restyle the page for each added icon.
                 className={cn(
-                  "not-has-[[data-thread-details-block]:not(:empty)]:hidden",
-                  "border-border/65 [[data-thread-details-unit]:has([data-thread-details-block]:not(:empty))~&]:border-t",
+                  "not-has-[[data-thread-details-block]>*]:hidden",
+                  "border-border/65 [[data-thread-details-unit]:has([data-thread-details-block]>*)~&]:border-t",
                 )}
               >
                 {group === null ? (

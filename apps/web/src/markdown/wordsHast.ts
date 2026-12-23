@@ -9,12 +9,17 @@ import { decodeHTML, decodeHTMLAttribute } from "entities";
 import { find, html as htmlSchema, svg as svgSchema } from "property-information";
 import { resolveCodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { resolveCodexFileCitationLink } from "@t3tools/shared/codexFileCitations";
+import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import type { ReferenceAutolink } from "@t3tools/client-runtime/source-control-clients";
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
 import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation";
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
-import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
+import {
+  GITHUB_ALERT_MARKER,
+  GITHUB_ALERT_MARKER_PREFIX,
+} from "@t3tools/shared/markdownGithubAlerts";
+import { parseUrl } from "@t3tools/shared/url";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
 import { absoluteFilePathMatches, literalFileLinkLabel } from "@t3tools/shared/markdownLinks";
 import {
@@ -50,9 +55,12 @@ export interface MarkdownExtensions {
   };
   /** A change request's body: root-relative media resolve on its host, and references link. */
   readonly changeRequest?: {
-    readonly repositoryUrl: string;
+    readonly provider: string;
+    readonly url: string;
     readonly autolinks: ((text: string) => ReadonlyArray<ReferenceAutolink>) | null;
   };
+  /** An issue's body: root-relative media resolve on its host, with no other forge formatting. */
+  readonly mediaPage?: { readonly provider: string; readonly url: string };
   /** Expand GitHub `:alias:` emoji shortcodes in prose outside code. */
   readonly githubEmoji?: boolean;
   /**
@@ -73,6 +81,9 @@ export interface WordsHastOptions {
   readonly escapeHtml: boolean;
   /** `★ Insight ───` blocks render as insight callouts. */
   readonly insights: boolean;
+  /** An agent's reply: a Codex question block that ends it renders without its `:::` lines. */
+  readonly questions?: boolean;
+  readonly localFileLinks?: boolean;
   readonly extensions: MarkdownExtensions;
 }
 
@@ -190,6 +201,35 @@ const markdownHardBreaks = new WeakSet<Element>();
 /** Whether `node` is a Markdown hard line break from Words, not a raw HTML `<br>`. */
 export function isMarkdownHardBreak(node: ElementContent | undefined): boolean {
   return node?.type === "element" && markdownHardBreaks.has(node);
+}
+
+const escapedAlertQuotes = new WeakSet<Element>();
+
+/** Whether `quote` opens with an alert marker its source escaped or entity-encoded. */
+export function isEscapedAlertQuote(quote: Element): boolean {
+  return escapedAlertQuotes.has(quote);
+}
+
+const WRITTEN_ALERT_MARKER = /(?<!\\)\[!(?=(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\])/gi;
+
+// A loop, not recursion: raw HTML can nest deeper than the call stack.
+function blockquotes(root: Root): Element[] {
+  const found: Element[] = [];
+  const pending: Array<Root | Element> = [root];
+  for (let node = pending.pop(); node; node = pending.pop()) {
+    if (node.type === "element" && node.tagName === "blockquote") found.push(node);
+    for (let index = node.children.length - 1; index >= 0; index--) {
+      const child = node.children[index]!;
+      if (child.type === "element") pending.push(child);
+    }
+  }
+  return found;
+}
+
+function opensWithAlertMarker(quote: Element): boolean {
+  const paragraph = quote.children.find((child) => child.type === "element");
+  const first = paragraph?.tagName === "p" ? paragraph.children[0] : undefined;
+  return first?.type === "text" && GITHUB_ALERT_MARKER_PREFIX.test(first.value);
 }
 
 /**
@@ -488,6 +528,27 @@ function parse(markdown: string, options: RenderOptions): Root {
       }
     }
   }
+  const quotes = markdown.includes(">") ? blockquotes(root) : [];
+  if (quotes.some(opensWithAlertMarker)) {
+    // Escaped and entity-written markers render as the same text. Respelling each marker written
+    // as is leaves the block structure alone, so a quote still showing one got it from an escape.
+    const probed = blockquotes(
+      tokenize(
+        decoder.decode(
+          renderToHtml(markdown.replace(WRITTEN_ALERT_MARKER, "[\uE000"), {
+            ...options,
+            sourcePositions: true,
+          }),
+        ),
+        offsetOf,
+      ).root,
+    );
+    quotes.forEach((quote, index) => {
+      const twin = probed[index];
+      if (twin && opensWithAlertMarker(twin) && opensWithAlertMarker(quote))
+        escapedAlertQuotes.add(quote);
+    });
+  }
   if (!options.escapeHtml && !options.skipHtml && /data-sourcepos/i.test(markdown)) {
     verifyPositions(positioned, render(true).positioned);
   }
@@ -565,6 +626,15 @@ function normalizeRawTable(node: Element) {
 const UNSAFE_URL_CHARACTERS = /[\\[\]`{}|^"<> ]/g;
 const normalizeUri = (value: string) =>
   value.replace(UNSAFE_URL_CHARACTERS, (character) => encodeURIComponent(character));
+
+// Words also escapes the brackets delimiting an IPv6 host. Restore only those, not URL data.
+const restoreIpv6Host = (href: string) => {
+  const restored = href.replace(
+    /^(https?:\/\/)%5B([\da-f:.]+)%5D(?=(?::\d+)?(?:[/?#]|$))/i,
+    "$1[$2]",
+  );
+  return restored !== href && parseUrl(restored) ? restored : href;
+};
 
 const windowsPath = (url: string) => {
   const path = url.replace(/%5C/gi, "\\");
@@ -866,14 +936,17 @@ const link = (href: string, label: string, properties: Element["properties"] = {
 function linkText(value: string, walk: Walk): ElementContent[] | null {
   let parts: ElementContent[] = [];
   let offset = 0;
-  for (const { index, path } of absoluteFilePathMatches(value)) {
+  const paths = walk.options.localFileLinks === false ? [] : absoluteFilePathMatches(value);
+  for (const { index, path } of paths) {
     if (index > offset) parts.push({ type: "text", value: value.slice(offset, index) });
+    // A path in prose holds no escapes: `%20` in it is part of the file's name.
+    const href = path.replaceAll("%", "%25");
     // A drive path links as a Markdown link to it does; ChatMarkdown keeps it text on a host
     // that cannot open drive paths.
     parts.push(
       isWindowsDrivePath(path)
-        ? link(driveFileUrl(path), path, { dataBareDrivePath: "" })
-        : link(path, path),
+        ? link(driveFileUrl(href), path, { dataBareDrivePath: "" })
+        : link(href, path),
     );
     offset = index + path.length;
   }
@@ -990,12 +1063,13 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
     } else if (tagName === "a" && typeof props.href === "string") {
       // remarkNormalizeLinksAndTagInlineCode: a Windows drive path links as a file URL.
       const path = windowsPath(props.href);
-      props.href = path ? driveFileUrl(path) : normalizeUri(props.href);
+      const page = walk.options.extensions.changeRequest ?? walk.options.extensions.mediaPage;
+      const href = page ? resolveChangeRequestMediaUrl(props.href, page) : props.href;
+      props.href = path ? driveFileUrl(path) : normalizeUri(href);
+      if (child.position) props.href = restoreIpv6Host(props.href);
     } else if (tagName === "img" && typeof props.src === "string") {
-      const changeRequest = walk.options.extensions.changeRequest;
-      const src = changeRequest
-        ? resolveChangeRequestMediaUrl(props.src, changeRequest.repositoryUrl)
-        : props.src;
+      const page = walk.options.extensions.changeRequest ?? walk.options.extensions.mediaPage;
+      const src = page ? resolveChangeRequestMediaUrl(props.src, page) : props.src;
       props.src = windowsPath(src) ?? normalizeUri(src);
     } else if (tagName === "code" && isElement(node, "pre")) {
       if (props.dataMeta !== undefined) {
@@ -1073,6 +1147,7 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
         const match = insight
           ? ([insight[0], "insight"] as const)
           : alert &&
+              !escapedAlertQuotes.has(child) &&
               (hardBreak ||
                 (leadingSpace === 0 &&
                   (alert[0].endsWith("\n") || paragraph.children.length === 1)))
@@ -1606,8 +1681,9 @@ function applyFootnoteMode(hast: Root, mode: NonNullable<MarkdownExtensions["foo
 }
 
 /** ChatMarkdown's sanitized hast for `text`, rendered by Words. */
-export function wordsHast(text: string, options: WordsHastOptions): Root {
+export function wordsHast(markdown: string, options: WordsHastOptions): Root {
   const { extensions } = options;
+  const text = options.questions === true ? blankCodexQuestionFences(markdown) : markdown;
   const mathEnabled = options.math && !extensions.userMessage;
   const renderOptions: RenderOptions = {
     math: mathEnabled,
@@ -1770,7 +1846,7 @@ export function markdownTree(
 
 /** The formulas Words reads in `text`, as source offsets, for editors that keep math as source. */
 export function markdownMathRanges(text: string): Array<{ start: number; end: number }> {
-  if (!/[$\\]|(?:`{3,}|~{3,})[ \t]*math\b/.test(text)) return [];
+  if (!/[$\\]|(?:(?<!`)`{3,}|(?<!~)~{3,})[ \t]*math\b/.test(text)) return [];
   const ranges: Array<{ start: number; end: number }> = [];
   const visit = (node: Root | Element) => {
     for (const child of node.children) {

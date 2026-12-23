@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as Electron from "electron";
@@ -128,7 +129,11 @@ function makeFakeBrowserWindow() {
     loadURL: vi.fn<(url: string) => Promise<void>>(() => Promise.resolve()),
     maximize: vi.fn(),
     on: vi.fn((eventName: string, listener: (...args: readonly unknown[]) => void) => {
-      windowListeners.set(eventName, listener);
+      const earlier = windowListeners.get(eventName);
+      windowListeners.set(eventName, (...args) => {
+        earlier?.(...args);
+        listener(...args);
+      });
     }),
     once: vi.fn((eventName: string, listener: (...args: readonly unknown[]) => void) => {
       windowListeners.set(eventName, listener);
@@ -136,12 +141,14 @@ function makeFakeBrowserWindow() {
     restore: vi.fn(),
     setBackgroundColor: vi.fn(),
     setAutoHideCursor: vi.fn(),
+    setBounds: vi.fn(),
     setFullScreen: vi.fn(),
     setOpacity: vi.fn(),
     setTitle: vi.fn(),
     setTitleBarOverlay: vi.fn(),
     setWindowButtonPosition: vi.fn(),
     show: vi.fn(),
+    unmaximize: vi.fn(),
     webContents,
   };
 
@@ -155,6 +162,8 @@ function makeFakeBrowserWindow() {
     isMinimized: window.isMinimized,
     loadURL: window.loadURL,
     maximize: window.maximize,
+    setBounds: window.setBounds,
+    unmaximize: window.unmaximize,
     openDevTools: webContents.openDevTools,
     reload: webContents.reload,
     reloadIgnoringCache: webContents.reloadIgnoringCache,
@@ -338,6 +347,7 @@ function layerTest(input: {
           register: () => Effect.void,
           recordMetrics: () => Effect.void,
           shutdown: Effect.void,
+          mainRendererGone: Stream.empty,
         }),
         input.platform === undefined
           ? layerDesktopEnvironment
@@ -1161,5 +1171,99 @@ describe("DesktopWindow", () => {
         ]);
       }).pipe(Effect.provide(layer));
     }),
+  );
+
+  it.effect(
+    "returns restored Windows windows and pop-outs to their previous display only while it is connected",
+    () =>
+      Effect.gen(function* () {
+        const displayOne = { x: 0, y: 0, width: 1920, height: 1080 };
+        const displayTwo = { x: 1920, y: 0, width: 1920, height: 1080 };
+        const getAllDisplays = vi.mocked(Electron.screen.getAllDisplays);
+        const mainWindow = makeFakeBrowserWindow();
+        const popout = makeFakeBrowserWindow();
+        const displayTwoNormalBounds = { x: 2330, y: 126, width: 1100, height: 780 };
+
+        const layer = layerTest({
+          window: mainWindow.window,
+          createCount: yield* Ref.make(0),
+          mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+          platform: "win32",
+        });
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+          const didCreateWindow = mainWindow.webContentsListeners.get("did-create-window");
+          if (!didCreateWindow) {
+            return yield* Effect.die("did-create-window listener was not registered");
+          }
+          didCreateWindow(popout.window, { frameName: "t3-thread-popout:1" });
+
+          const afterRestoreEvent = Effect.callback<void>((resume) => {
+            setImmediate(() => resume(Effect.void));
+          });
+
+          for (const fakeWindow of [mainWindow, popout]) {
+            getAllDisplays.mockReturnValue([
+              { bounds: displayOne, workArea: displayOne },
+              { bounds: displayTwo, workArea: displayTwo },
+            ] as unknown as Electron.Display[]);
+            fakeWindow.isMaximized.mockReturnValue(true);
+            fakeWindow.getBounds.mockReturnValue(displayTwo);
+            fakeWindow.getNormalBounds.mockReturnValue(displayTwoNormalBounds);
+
+            const move = fakeWindow.windowListeners.get("move");
+            const minimize = fakeWindow.windowListeners.get("minimize");
+            const restore = fakeWindow.windowListeners.get("restore");
+            if (!move || !minimize || !restore) {
+              return yield* Effect.die("expected move, minimize, and restore listeners");
+            }
+
+            move();
+            fakeWindow.isMinimized.mockReturnValue(true);
+            fakeWindow.getBounds.mockReturnValue({ x: -32000, y: -32000, width: 160, height: 28 });
+            minimize();
+
+            // Electron can emit move on the primary display before emitting restore.
+            fakeWindow.isMinimized.mockReturnValue(false);
+            fakeWindow.getBounds.mockReturnValue(displayOne);
+            move();
+            restore();
+            assert.equal(fakeWindow.setBounds.mock.calls.length, 0);
+            yield* afterRestoreEvent;
+
+            assert.equal(fakeWindow.unmaximize.mock.calls.length, 1);
+            assert.deepEqual(fakeWindow.setBounds.mock.calls, [[displayTwoNormalBounds]]);
+            assert.equal(fakeWindow.maximize.mock.calls.length, 1);
+            assert.isBelow(
+              fakeWindow.unmaximize.mock.invocationCallOrder[0]!,
+              fakeWindow.setBounds.mock.invocationCallOrder[0]!,
+            );
+            assert.isBelow(
+              fakeWindow.setBounds.mock.invocationCallOrder[0]!,
+              fakeWindow.maximize.mock.invocationCallOrder[0]!,
+            );
+
+            fakeWindow.getBounds.mockReturnValue(displayTwo);
+            move();
+            fakeWindow.isMinimized.mockReturnValue(true);
+            minimize();
+            getAllDisplays.mockReturnValue([
+              { bounds: displayOne, workArea: displayOne },
+            ] as unknown as Electron.Display[]);
+            fakeWindow.isMinimized.mockReturnValue(false);
+            fakeWindow.getBounds.mockReturnValue(displayOne);
+            restore();
+            yield* afterRestoreEvent;
+
+            assert.equal(fakeWindow.setBounds.mock.calls.length, 1);
+          }
+        }).pipe(
+          Effect.provide(layer),
+          Effect.ensuring(Effect.sync(() => getAllDisplays.mockReset())),
+        );
+      }),
   );
 });
