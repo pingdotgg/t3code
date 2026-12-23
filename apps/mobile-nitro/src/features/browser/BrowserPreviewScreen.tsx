@@ -86,15 +86,10 @@ export function BrowserPreviewScreen(props?: {
   };
   const browserTabContextSupported = useBrowserTabContextSupported(environmentId);
   const addToChat = (added: PreviewSessionSnapshot) => {
-    if (
-      !attachComposerRecord(
-        { environmentId, threadId },
-        browserTabContextRecord(environmentId, added),
-      )
-    )
-      return;
+    const record = browserTabContextRecord(environmentId, added);
     // The inspector sits beside the composer; the full screen covers it.
-    if (inspector === undefined) navigation.goBack();
+    if (attachComposerRecord({ environmentId, threadId }, record) && inspector === undefined)
+      navigation.goBack();
   };
   const live = (focused && foreground) || pictureInPicture.active;
   const ready = streaming && canControl;

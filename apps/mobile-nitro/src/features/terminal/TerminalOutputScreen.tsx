@@ -53,8 +53,7 @@ export function TerminalOutputScreen() {
       lineEnd: range.end + 1,
       text: selectedText,
     };
-    const { environmentId, threadId } = params;
-    if (!attachComposerRecord({ environmentId, threadId }, record)) return;
+    if (!attachComposerRecord(params, record)) return;
     // Back past the terminal to the thread, whose composer now holds the chip.
     navigation.pop(2);
   };

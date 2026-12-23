@@ -21,6 +21,7 @@ import { unified } from "unified";
 import { expandAssistantCitationsForProvider } from "./assistantCitations.ts";
 import { graphemeCutIndex, trimCutPrefix } from "./String.ts";
 import { replaceThreadLinks, threadLinkCandidates, threadLinkLabelText } from "./threadLinks.ts";
+import { parseUrl } from "./url.ts";
 
 const CONTEXT_PROTOCOL = "t3-context:";
 const COMPOSER_CONTEXT_HREF_PREFIX = `${CONTEXT_PROTOCOL}//v1/`;
@@ -123,18 +124,10 @@ export function environmentContextRecord(
   };
 }
 
-function pageHost(url: string): string | undefined {
-  try {
-    return new URL(url).host;
-  } catch {
-    return undefined;
-  }
-}
-
 export function browserTabContextLabel(tab: Pick<PreviewSessionSnapshot, "navStatus">): string {
   const page = tab.navStatus._tag === "Idle" ? null : tab.navStatus;
   return sanitizeComposerContextLabel(
-    page?.title.trim() || (page && pageHost(page.url)) || "Browser",
+    page?.title.trim() || (page && parseUrl(page.url)?.host) || "Browser",
     "browser-tab",
   );
 }

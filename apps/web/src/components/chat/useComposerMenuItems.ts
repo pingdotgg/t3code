@@ -38,11 +38,7 @@ import {
 } from "@t3tools/client-runtime/providerSkills";
 import { searchProviderSkills } from "../../providerSkillSearch";
 import { useThreadPreviewState } from "~/previewStateStore";
-import {
-  useEnvironmentSupportsBrowserTabContext,
-  useProjects,
-  useVisibleThreadShells,
-} from "~/state/entities";
+import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { useEnvironmentIdentities, useEnvironmentMachines } from "~/state/environments";
 import { offersLinkedEnvironmentsAtom } from "~/state/peerLinks";
 import {
@@ -52,6 +48,7 @@ import {
 } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
 import { useComposerPathSearch, useDebouncedValue, useThreadSearch } from "~/state/queries";
+import { serverEnvironment } from "~/state/server";
 import {
   matchesPullRequestQuery,
   rankPullRequestMatches,
@@ -134,7 +131,10 @@ export function useComposerMenuItems({
   const messages = useMessages();
   // Thread mentions rank by recency as of when the composer mounted.
   const [now] = useState(() => Date.now());
-  const browserTabContextSupported = useEnvironmentSupportsBrowserTabContext(environmentId);
+  const browserTabContextSupported = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.capabilities.browserTabContext === true,
+  );
   const composerTriggerKind = composerTrigger?.kind ?? null;
   const pathTriggerQuery = composerTrigger?.kind === "path" ? composerTrigger.query : "";
   const pullRequestTriggerQuery =
@@ -165,7 +165,7 @@ export function useComposerMenuItems({
   // An answer to an agent's question carries thread links, not browser tabs or machines.
   const offersTargets = questionAttachmentTarget === null;
   const previewState = useThreadPreviewState(
-    isPathTrigger && offersTargets && activeThreadId !== null
+    isPathTrigger && offersTargets && browserTabContextSupported && activeThreadId !== null
       ? { environmentId, threadId: activeThreadId }
       : null,
   );
@@ -262,7 +262,6 @@ export function useComposerMenuItems({
             environmentId,
             tabs: Object.values(previewState.sessions).filter(
               (session) =>
-                browserTabContextSupported &&
                 session.runtime === "server" &&
                 !isHiddenFromPanel(session, previewState.closingTabIds),
             ),

@@ -1570,10 +1570,10 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
 
   const chatTabsOf = (surfaceIds: readonly string[]) =>
     props.surfaces.flatMap((surface) => {
-      const tabId = surfaceIds.includes(surface.id)
-        ? previewTabIdOf(surface, props.previewSessions)
-        : null;
-      const session = tabId === null ? undefined : props.previewSessions[tabId];
+      const session =
+        surface.kind === "preview" && surface.resourceId && surfaceIds.includes(surface.id)
+          ? props.previewSessions[surface.resourceId]
+          : undefined;
       // Agents drive the environment's browser and cannot reach tabs the desktop app runs itself.
       return session?.runtime === "server" ? [session] : [];
     });
