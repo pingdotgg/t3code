@@ -10398,7 +10398,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // A checkout stamps most files in the second it writes the index, and Git re-reads every file
   // stamped in the index's own second or later ("racily clean") on each status, diff and add.
   // T3's own git calls never rewrite a worktree's index, so refresh it once. Hashing a large
-  // checkout takes seconds, so by default the worktree is usable while that runs.
+  // checkout takes seconds, so by default the worktree is usable once the current second ends.
   const refreshNewWorktreeIndex = Effect.fn("refreshNewWorktreeIndex")(function* (
     worktreePath: string,
     beforeReturning: boolean,
@@ -10451,8 +10451,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return;
     }
     // Refresh a copy and take index.lock only to swap it in, unless Git holds it or the index
-    // changed: the setup script and agent already run Git here. Returns the swapped index's stamp
-    // and how long that took.
+    // changed: the setup script and agent already run Git here. Returns the swapped index's stamp.
     const refreshCopyOf = (expected: { readonly key: string }) =>
       Effect.acquireUseRelease(
         Effect.tryPromise({ try: () => copyIndex(indexPath), catch: swapFailed }),
@@ -10476,22 +10475,29 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             (file) => fileSystem.remove(file, { force: true }).pipe(Effect.ignore),
             { discard: true },
           ),
-      ).pipe(Effect.timed, newWorktreeIndexRefreshes.withPermit);
-    yield* Effect.gen(function* () {
-      const [hashing, refreshed] = yield* refreshCopyOf(checkout);
-      const delay = refreshed && (yield* delayUntilRefreshAgain(refreshed));
-      if (refreshed === null || delay === null) return Effect.void;
-      const again = refreshCopyOf(refreshed).pipe(Effect.delay(Duration.millis(delay)));
-      // Status and capture each hash a racy checkout more than once. Keep them waiting for the
-      // second refresh unless hashing is quicker than the wait for it to start, as in a small one.
-      if (delay >= Duration.toMillis(hashing)) return again;
-      yield* again;
-      return Effect.void;
-    }).pipe(
-      (refreshes) => firstIndexRefreshes.track(worktreePath, refreshes),
-      Effect.flatten,
+      ).pipe(newWorktreeIndexRefreshes.withPermit);
+    const firstEnded = yield* Deferred.make<void>();
+    // Git trusts a same-size edit stamped in the same second as the file it hashed, if it saves the
+    // index in a later one. So keep the worktree until no edit can get a stamp from before now. A
+    // checkout stamped ahead of this clock cannot tell when that is, so it waits for the refresh.
+    const untilEditsAreSafe = Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      const ended = Deferred.await(firstEnded);
+      if (checkoutTime * 1000 > now) return yield* ended;
+      yield* ended.pipe(Effect.timeoutOption(Duration.millis(1050 - (now % 1000))));
+    });
+    yield* firstIndexRefreshes.track(worktreePath, refreshCopyOf(checkout)).pipe(
+      Effect.ensuring(Deferred.succeed(firstEnded, undefined)),
+      Effect.flatMap(
+        Effect.fnUntraced(function* (refreshed) {
+          const delay = refreshed && (yield* delayUntilRefreshAgain(refreshed));
+          if (refreshed === null || delay === null) return;
+          yield* refreshCopyOf(refreshed).pipe(Effect.delay(Duration.millis(delay)));
+        }),
+      ),
       Effect.ignore({ log: "Debug" }),
       FiberMap.run(indexRefreshes, path.resolve(worktreePath)),
+      Effect.andThen(untilEditsAreSafe),
       // Interrupts once the driver has shut down, but the worktree itself is complete.
       Effect.ignoreCause,
     );

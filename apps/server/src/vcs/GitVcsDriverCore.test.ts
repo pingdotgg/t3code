@@ -2895,7 +2895,7 @@ const withHeldIndexRefresh = <A, E, R>(
     );
   });
 
-it.effect("returns a new worktree while its checkout is still being hashed", () =>
+it.live("returns a new worktree while its checkout is still being hashed", () =>
   withHeldIndexRefresh(({ events, held }) =>
     Effect.gen(function* () {
       const cwd = yield* makeTmpDir();
@@ -2930,7 +2930,7 @@ it.effect("returns a new worktree while its checkout is still being hashed", () 
   ),
 );
 
-it.effect.each(["edited", "staged"] as const)(
+it.live.each(["edited", "staged"] as const)(
   "reads a file %s during a new worktree's index refresh",
   (change) =>
     withHeldIndexRefresh(({ events, release }) =>
@@ -2948,9 +2948,12 @@ it.effect.each(["edited", "staged"] as const)(
           newRefName: "feature/new",
         });
         const readme = path.join(worktree.path, "README.md");
-        // The same size, in what is usually the second Git stamped on the checkout.
         const edited = NodeFS.readFileSync(readme, "utf8").replace(/\S/, "~");
         NodeFS.writeFileSync(readme, edited);
+        const gitDir = yield* git(worktree.path, ["rev-parse", "--absolute-git-dir"]);
+        const secondOf = (file: string) => Math.floor(NodeFS.statSync(file).mtimeMs / 1000);
+        // Git may have hashed the file already, and trusts a same-size edit stamped in that second.
+        assert.isAbove(secondOf(readme), secondOf(path.join(gitDir, "index")));
         if (change === "staged") yield* git(worktree.path, ["add", "README.md"]);
 
         const checkpointRef = CheckpointRef.make("refs/t3/checkpoints/new/turn/0");
@@ -2974,11 +2977,6 @@ it.effect.each(["edited", "staged"] as const)(
         assert.equal(
           yield* git(worktree.path, ["diff", "--cached", "--name-only"]),
           change === "staged" ? "README.md" : "",
-        );
-        const gitDir = yield* git(worktree.path, ["rev-parse", "--absolute-git-dir"]);
-        assert.deepEqual(
-          NodeFS.readdirSync(gitDir).filter((name) => name.startsWith("index")),
-          ["index"],
         );
       }),
     ),

@@ -245,8 +245,8 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
     { path: path.join(tmp, "web"), name: "web" },
   ];
   const plan = yield* taskFolders.plan({ projectId });
-  // On the live clock a new worktree can swap in a second refreshed index a second later, briefly
-  // holding index.lock; a rewind landing then fails. The test clock leaves that second one out.
+  // On the live clock a new worktree swaps in a refreshed index a second later, briefly holding
+  // index.lock; a rewind landing then fails. The test clock keeps that refresh in the foreground.
   const { taskFolder } = yield* taskFolders
     .create({
       plan: plan!,
