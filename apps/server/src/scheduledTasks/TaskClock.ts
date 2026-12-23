@@ -1,5 +1,6 @@
 import {
   ScheduledTaskError,
+  ScheduledTaskSchedule,
   type ScheduledTask,
   type ScheduledTaskClockStatus,
 } from "@t3tools/contracts/scheduledTask";
@@ -12,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -71,6 +73,8 @@ export class TaskClock extends Context.Service<
   }
 >()("t3/scheduledTasks/TaskClock") {}
 
+const decodeScheduleJson = Schema.decodeUnknownEffect(Schema.fromJsonString(ScheduledTaskSchedule));
+
 type ListDueTasks = (
   now: DateTime.DateTime,
 ) => Effect.Effect<ReadonlyArray<ScheduledTask>, SqlError.SqlError, SqlClient.SqlClient>;
@@ -87,17 +91,26 @@ const makeLocal = Effect.fn("TaskClock.makeLocal")(function* (listDueTasks: List
     tasks: Tasks,
     now: DateTime.Zoned,
   ) {
-    for (const task of yield* tasks.list) {
-      if (!task.enabled || task.nextRunAt === null || task.lastRunStatus === "running") continue;
-      const saved = DateTime.make(task.nextRunAt);
-      if (Option.isNone(saved)) continue;
-      const slot = Schedule.rezonedFixedTimeSlot(task.schedule, saved.value, now);
+    // Decoded row by row, so one corrupt task cannot stop the others.
+    const rows = yield* sql<{
+      readonly task_id: string;
+      readonly schedule_json: string;
+      readonly next_run_at: string;
+    }>`
+      SELECT task_id, schedule_json, next_run_at FROM scheduled_tasks
+      WHERE enabled = 1 AND next_run_at IS NOT NULL AND last_run_status <> 'running'
+    `.pipe(NodeSqliteClient.readOnly);
+    for (const row of rows) {
+      const schedule = yield* Effect.option(decodeScheduleJson(row.schedule_json));
+      const saved = DateTime.make(row.next_run_at);
+      if (Option.isNone(schedule) || Option.isNone(saved)) continue;
+      const slot = Schedule.rezonedFixedTimeSlot(schedule.value, saved.value, now);
       if (slot === null) continue;
       const updated = yield* sql`
         UPDATE scheduled_tasks
         SET next_run_at = ${DateTime.formatIso(slot)}, updated_at = ${DateTime.formatIso(now)}
-        WHERE task_id = ${task.id} AND next_run_at = ${task.nextRunAt}
-          AND updated_at = ${task.updatedAt} AND last_run_status <> 'running'
+        WHERE task_id = ${row.task_id} AND next_run_at = ${row.next_run_at}
+          AND schedule_json = ${row.schedule_json} AND last_run_status <> 'running'
         RETURNING task_id
       `;
       if (updated.length === 0) continue;
