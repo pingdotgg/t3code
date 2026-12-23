@@ -406,6 +406,11 @@ interface LiveSessionEntry {
    * while that check has not answered since the last turn.
    */
   readonly losesWorkIfReplaced: boolean | undefined;
+  /**
+   * A turn opened this session after the model-list edit. Until it is marked busy, idle checks
+   * wait for their timer, or the edit's standing request would close the session under the turn.
+   */
+  readonly keptForNextTurn: boolean;
   /** Keyed by native thread: a fresh session leaves the replaced one to unload on its own timer. */
   readonly idleThreadUnloads: ReadonlyMap<ProviderThreadId, IdleThreadUnload>;
   /** The machine's address each thread's connection was opened from, to notice that it is dead. */
@@ -2258,15 +2263,18 @@ export const layerWithOptions = (
               idleFiber,
               ...(options?.providerActivity === true ? { pinnedSinceMs: null } : {}),
             });
-            return [latestEntry.idleFiber, updated] as const;
+            return [
+              { idleFiber: latestEntry.idleFiber, awaitsTurn: latestEntry.keptForNextTurn },
+              updated,
+            ] as const;
           });
           if (previous === undefined) return;
-          yield* cancelIdleFiber(previous);
+          yield* cancelIdleFiber(previous.idleFiber);
           yield* checkWhenIdle(
             entry.runtime,
             releaseIfStillIdle({ providerSessionId, idleFiber }),
             undefined,
-            entry.requestIdleRelease,
+            previous.awaitsTurn ? undefined : entry.requestIdleRelease,
           );
         }).pipe(Effect.forkIn(layerScope, { startImmediately: true }));
       });
@@ -2523,6 +2531,7 @@ export const layerWithOptions = (
                 idleFiber: null,
                 pinnedSinceMs: null,
                 losesWorkIfReplaced: undefined,
+                keptForNextTurn: false,
               });
               return [{ idleFiber: entry.idleFiber }, updated] as const;
             });
@@ -3995,7 +4004,7 @@ export const layerWithOptions = (
               // After a model-list edit, background work outranks the new catalog: closing the
               // session ends it, whatever the adapter promises about its process. The idle check
               // that follows every turn knows; a turn that starts before it answers stays on a
-              // session that could hold such work, and the check replaces it afterwards.
+              // session that could hold such work, and the check after that turn replaces it.
               const keepsWork =
                 existing !== undefined &&
                 !workspaceChanged &&
@@ -4021,6 +4030,15 @@ export const layerWithOptions = (
                       "The session is still busy in the previous working directory. Retry when the turn finishes.",
                   });
                 }
+              }
+              if (existing !== undefined && replaced) {
+                const kept = existing.runtime;
+                yield* Ref.update(sessions, (current) => {
+                  const entry = current.get(key);
+                  return entry?.runtime === kept
+                    ? new Map(current).set(key, { ...entry, keptForNextTurn: true })
+                    : current;
+                });
               }
               if (existing !== undefined) {
                 const attached = existing.attachedThreadIds.has(input.threadId);
@@ -4180,6 +4198,7 @@ export const layerWithOptions = (
                 idleFiber: null,
                 pinnedSinceMs: null,
                 losesWorkIfReplaced: undefined,
+                keptForNextTurn: false,
                 idleThreadUnloads: new Map(),
                 internetAddressByThread: new Map(),
               };

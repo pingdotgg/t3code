@@ -1500,8 +1500,10 @@ it.effect.each<{
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
     const superseded = yield* Deferred.make<void>();
-    const working = yield* Ref.make(true);
+    // Only the idle check that follows the edit finds the work; it has ended by the next one.
     const probes = yield* Ref.make(0);
+    const owedProbes = yield* Ref.make(0);
+    const probed = yield* Deferred.make<void>();
     yield* Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -1525,12 +1527,17 @@ it.effect.each<{
       );
       assert.isTrue(yield* manager.isLive(providerSessionId));
 
+      // The session belongs to the turn that opens it next, also once the work has ended.
+      yield* Deferred.await(probed);
       assert.strictEqual(yield* manager.open(input), runtime);
       assert.equal((yield* Ref.get(state)).closeCount, 0);
+      const startedOn = yield* manager.holdForTurnStart(
+        { providerSessionId, providerThreadId: providerThread.id, runOrdinal: 2 },
+        manager.get(providerSessionId, { touchActivity: false }),
+      );
+      assert.strictEqual(Option.getOrUndefined(startedOn), runtime);
 
-      // The thread moves to the new list once nothing is left to lose.
-      yield* Ref.set(working, false);
-      yield* TestClock.adjust("1 minute");
+      // The thread moves to the new list once that turn ends with nothing left to lose.
       assert.notStrictEqual(yield* manager.open(input), runtime);
     }).pipe(
       Effect.provide(
@@ -1540,14 +1547,20 @@ it.effect.each<{
           superseded,
           backgroundTasksEndWithProcess: row.outlivesProcess !== true,
           hasPendingBackgroundWork: Ref.getAndUpdate(probes, (count) => count + 1).pipe(
-            // The idle check's probe is still out when the next turn opens the session.
-            Effect.tap((count) =>
-              row.beforeIdleCheck && count === 0 ? Effect.never : Effect.void,
+            Effect.tap(() => Deferred.succeed(probed, undefined)),
+            Effect.flatMap((count) =>
+              // The idle check's probe is still out when the next turn opens the session.
+              row.beforeIdleCheck && count === 0
+                ? Effect.never
+                : Effect.succeed(count === 0 && !row.owesResult),
             ),
-            Effect.andThen(row.owesResult ? Effect.succeed(false) : Ref.get(working)),
           ),
           ...(row.owesResult && {
-            runtime: { releaseOnNetworkChange: Ref.get(working).pipe(Effect.map((owed) => !owed)) },
+            runtime: {
+              releaseOnNetworkChange: Ref.getAndUpdate(owedProbes, (count) => count + 1).pipe(
+                Effect.map((count) => count > 0),
+              ),
+            },
           }),
         }),
       ),

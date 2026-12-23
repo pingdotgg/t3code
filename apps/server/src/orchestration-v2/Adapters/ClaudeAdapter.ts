@@ -6855,35 +6855,33 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   const { attachmentsDir, fileSystem, path, random, idAllocator, queryRunner } = adapterOptions;
   // A session kept through a model-list edit for its background work outlives the list it was
   // opened with, and a custom model named like a built-in alias routes by the current one.
-  let customModels: { readonly config: unknown; readonly models: ClaudeSettings["customModels"] };
-  const currentCustomModels = Option.isNone(serverSettings)
-    ? Effect.succeed(adapterOptions.settings.customModels)
-    : serverSettings.value.getSettings.pipe(
-        Effect.map(({ providerInstances }) => {
+  // Followed from settings changes, so a turn reads it without touching the settings.
+  let customModels = adapterOptions.settings.customModels;
+  if (Option.isSome(serverSettings)) {
+    let seen: { readonly config: unknown } | undefined;
+    yield* (yield* serverSettings.value.subscribeChanges).pipe(
+      Stream.runForEach(({ providerInstances }) =>
+        Effect.sync(() => {
           // No config is a reset to the defaults, which name no custom models.
           const config = Object.hasOwn(providerInstances, adapterOptions.instanceId)
             ? providerInstances[adapterOptions.instanceId]?.config
             : undefined;
-          if (customModels === undefined || config !== customModels.config) {
-            customModels = {
-              config,
-              models: decodeClaudeSettings(config ?? {}).pipe(
-                Option.match({
-                  onNone: () => adapterOptions.settings.customModels,
-                  onSome: (settings) => settings.customModels,
-                }),
-              ),
-            };
-          }
-          return customModels.models;
+          if (seen !== undefined && seen.config === config) return;
+          seen = { config };
+          customModels = decodeClaudeSettings(config ?? {}).pipe(
+            Option.match({
+              onNone: () => adapterOptions.settings.customModels,
+              onSome: (settings) => settings.customModels,
+            }),
+          );
         }),
-        Effect.orElseSucceed(() => adapterOptions.settings.customModels),
-      );
-  const loadModelCatalog = Effect.zipWith(
-    adapterOptions.modelCatalog ?? Effect.succeed(BUNDLED_CLAUDE_MODEL_CATALOG),
-    currentCustomModels,
-    scopeClaudeModelCatalog,
-  );
+      ),
+      Effect.forkScoped,
+    );
+  }
+  const loadModelCatalog = (
+    adapterOptions.modelCatalog ?? Effect.succeed(BUNDLED_CLAUDE_MODEL_CATALOG)
+  ).pipe(Effect.map((catalog) => scopeClaudeModelCatalog(catalog, customModels)));
   // Reloaded at each turn and steer so downloaded manifest updates apply without a release.
   let modelCatalog = yield* loadModelCatalog;
   // Results report the window Claude Code compacts against; outside the catalog it is the only source.
