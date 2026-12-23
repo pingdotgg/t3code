@@ -90,6 +90,139 @@ const readableText = (row: string) =>
 // inside <...> (as file citations and image embeds write it), and either address may carry a "title".
 const ESCAPE = /\\([!-/:-@[-`{-~])|&#9([13]);/y;
 const DRIVE_PATH = /(?<!\w)[A-Za-z]:[\\/]\S*/y;
+const HTML_ANCHOR_HINT = /<\/?a(?=[\s/>])/i;
+const HTML_ATTR_NAME_START = /[A-Za-z_:]/;
+const HTML_ATTR_NAME_CHAR = /[A-Za-z0-9_.:-]/;
+
+type HtmlAnchorTag =
+  | { readonly kind: "close"; readonly end: number; readonly multiline: boolean }
+  | {
+      readonly kind: "open";
+      readonly end: number;
+      readonly bare: boolean;
+      readonly selfClosing: boolean;
+      readonly multiline: boolean;
+    };
+
+const isBlankLineAfterNewline = (text: string, afterNewline: number) => {
+  let pos = afterNewline;
+  while (pos < text.length && (text[pos] === " " || text[pos] === "\t")) pos += 1;
+  return pos >= text.length || text[pos] === "\n" || text[pos] === "\r";
+};
+
+// Matches inline HTML `<a>` and `</a>` tags as rendered in assistant messages, without crossing a blank line.
+const scanHtmlAnchorTag = (text: string, start: number): HtmlAnchorTag | null => {
+  const next = text[start + 1];
+  let multiline = false;
+  const skipWs = (from: number) => {
+    let pos = from;
+    while (pos < text.length) {
+      const ch = text[pos]!;
+      if (ch === " " || ch === "\t" || ch === "\f") {
+        pos += 1;
+        continue;
+      }
+      if (ch === "\n" || ch === "\r") {
+        const after = ch === "\r" && text[pos + 1] === "\n" ? pos + 2 : pos + 1;
+        if (isBlankLineAfterNewline(text, after)) return -1;
+        multiline = true;
+        pos = after;
+        continue;
+      }
+      break;
+    }
+    return pos;
+  };
+
+  if (next === "/") {
+    const tag = text[start + 2];
+    if (tag !== "a" && tag !== "A") return null;
+    const pos = skipWs(start + 3);
+    if (pos === -1 || text[pos] !== ">") return null;
+    return { kind: "close", end: pos + 1, multiline };
+  }
+
+  if (next !== "a" && next !== "A") return null;
+  let pos = start + 2;
+  const boundary = text[pos];
+  if (
+    boundary !== ">" &&
+    boundary !== "/" &&
+    boundary !== " " &&
+    boundary !== "\t" &&
+    boundary !== "\f" &&
+    boundary !== "\n" &&
+    boundary !== "\r"
+  ) {
+    return null;
+  }
+
+  let hasAttributes = false;
+  while (pos < text.length) {
+    const wsStart = pos;
+    pos = skipWs(pos);
+    if (pos === -1 || pos >= text.length) return null;
+    const ch = text[pos]!;
+    if (ch === ">") {
+      return { kind: "open", end: pos + 1, bare: !hasAttributes, selfClosing: false, multiline };
+    }
+    if (ch === "/" && text[pos + 1] === ">") {
+      return { kind: "open", end: pos + 2, bare: !hasAttributes, selfClosing: true, multiline };
+    }
+    if (pos === wsStart || !HTML_ATTR_NAME_START.test(ch)) return null;
+    pos += 1;
+    while (pos < text.length && HTML_ATTR_NAME_CHAR.test(text[pos]!)) pos += 1;
+    hasAttributes = true;
+    const afterName = pos;
+    const eqPos = skipWs(pos);
+    if (eqPos === -1) return null;
+    if (text[eqPos] !== "=") {
+      pos = afterName;
+      continue;
+    }
+    pos = skipWs(eqPos + 1);
+    if (pos === -1 || pos >= text.length) return null;
+    const quote = text[pos]!;
+    if (quote === '"' || quote === "'") {
+      pos += 1;
+      while (pos < text.length && text[pos] !== quote) {
+        const qch = text[pos]!;
+        if (qch === "\n" || qch === "\r") {
+          const after = qch === "\r" && text[pos + 1] === "\n" ? pos + 2 : pos + 1;
+          if (isBlankLineAfterNewline(text, after)) return null;
+          multiline = true;
+          pos = after;
+          continue;
+        }
+        pos += 1;
+      }
+      if (text[pos] !== quote) return null;
+      pos += 1;
+    } else {
+      const valueStart = pos;
+      while (pos < text.length) {
+        const vch = text[pos]!;
+        if (
+          vch === " " ||
+          vch === "\t" ||
+          vch === "\f" ||
+          vch === "\n" ||
+          vch === "\r" ||
+          vch === '"' ||
+          vch === "'" ||
+          vch === "<" ||
+          vch === ">" ||
+          vch === "`"
+        ) {
+          break;
+        }
+        pos += 1;
+      }
+      if (pos === valueStart) return null;
+    }
+  }
+  return null;
+};
 
 const indexLineBackticks = (text: string, start: number, limit: number) => {
   const runs = new Map<number, number[]>();
@@ -108,11 +241,12 @@ const indexLineBackticks = (text: string, start: number, limit: number) => {
   return runs;
 };
 
-const decodeSearchText = (base: string) => {
+const decodeSearchText = (base: string, parseRawHtml = false) => {
   if (
     !base.includes("\\") &&
     !base.includes("&#9") &&
-    (!base.includes("[") || !base.includes("]("))
+    (!base.includes("[") || !base.includes("](")) &&
+    (!parseRawHtml || !HTML_ANCHOR_HINT.test(base))
   ) {
     return { plain: base, stored: null };
   }
@@ -134,6 +268,7 @@ const decodeSearchText = (base: string) => {
   const tokens: string[] = [];
   const stack: Array<{ open: "[" | "!["; tokenIndex: number; active: boolean }> = [];
   const activeLinks: Array<{ active: boolean }> = [];
+  const htmlAnchors: Array<{ readonly tokenIndex: number; readonly nested: boolean } | null> = [];
   const backtickCursors = new Map<number, number>();
   let lineBackticks: Map<number, number[]> | null = null;
   let scanDestination: ReturnType<typeof markdownLinkDestinationScanner> | undefined;
@@ -225,6 +360,40 @@ const decodeSearchText = (base: string) => {
       i = openEnd;
       continue;
     }
+    if (parseRawHtml && ch === "<") {
+      const tag = scanHtmlAnchorTag(base, i);
+      if (tag !== null) {
+        flushRaw(i);
+        if (tag.kind === "open") {
+          if (!tag.selfClosing) {
+            if (tag.bare) {
+              const nested = htmlAnchors.at(-1) === null;
+              htmlAnchors.push({ tokenIndex: tokens.length, nested });
+              tokens.push(base.slice(i, tag.end));
+            } else {
+              const outer = htmlAnchors.lastIndexOf(null);
+              if (outer >= 0) htmlAnchors.splice(outer);
+              htmlAnchors.push(null);
+            }
+          }
+        } else {
+          const anchor = htmlAnchors.pop();
+          if (anchor) {
+            tokens[anchor.tokenIndex] = "";
+            if (anchor.nested) htmlAnchors.pop();
+          }
+        }
+        if (tag.multiline) {
+          stack.length = 0;
+          activeLinks.length = 0;
+          lineBackticks = null;
+          backtickCursors.clear();
+        }
+        i = tag.end;
+        sliceStart = i;
+        continue;
+      }
+    }
     if (ch === "[" || (ch === "!" && base[i + 1] === "[")) {
       const open = ch === "[" ? "[" : "![";
       flushRaw(i);
@@ -258,6 +427,10 @@ const decodeSearchText = (base: string) => {
         if (frame.open === "[") {
           for (const ancestor of activeLinks) ancestor.active = false;
           activeLinks.length = 0;
+          if (parseRawHtml) {
+            const outer = htmlAnchors.lastIndexOf(null);
+            if (outer >= 0) htmlAnchors.splice(outer);
+          }
         }
         i = destination.end;
         sliceStart = i;
@@ -281,10 +454,12 @@ const decodeSearchText = (base: string) => {
  * percent-encoded link replaced by its words and comment. NULL when that is
  * the stored text, so most messages store nothing extra.
  */
-export const readableSearchText = (text: string) => decodeSearchText(text).stored;
+export const readableSearchText = (text: string, role?: string) =>
+  decodeSearchText(text, role === "assistant").stored;
 
 /** A message's text as it reads, for thread search. */
-export const plainSearchText = (text: string) => decodeSearchText(text).plain;
+export const plainSearchText = (text: string, role?: string) =>
+  decodeSearchText(text, role === "assistant").plain;
 
 /** What the index stores for a message, so a scan matches the folded query as the index does. */
 const foldedMessageSearchText = (sql: SqlClient.SqlClient, row = "messages") =>

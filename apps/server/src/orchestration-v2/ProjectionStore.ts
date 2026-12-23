@@ -4138,7 +4138,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               const payload = encoded === undefined ? payloadJson : insertedPayload;
               const searchText = event.payload.streaming
                 ? null
-                : readableSearchText(event.payload.text);
+                : readableSearchText(event.payload.text, event.payload.role);
               const insert = sql`
               INSERT INTO orchestration_v2_projection_messages (
                 message_id,
