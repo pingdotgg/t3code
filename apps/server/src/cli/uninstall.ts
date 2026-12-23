@@ -9,7 +9,10 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as GlobalFlag from "effect/cli/GlobalFlag";
+import * as Prompt from "effect/cli/Prompt";
 
 import * as BootService from "../cloud/bootService.ts";
 import {
@@ -238,7 +241,7 @@ export const uninstallCommand = Command.make("uninstall", {
   Command.withHandler((flags) =>
     Effect.gen(function* () {
       const logLevel = yield* GlobalFlag.LogLevel;
-      const config = yield* resolveCliAuthConfig(flags, logLevel);
+      const config = yield* resolveCliAuthConfig(flags, logLevel, { prepareDirectories: false });
       return yield* runUninstall({ baseDir: config.baseDir, assumeYes: flags.yes }).pipe(
         Effect.provide(CliService.layer(config)),
       );

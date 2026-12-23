@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest"
 import {
   Cause,
+  Clock,
   Deferred,
   Duration,
   Effect,
@@ -9,6 +10,7 @@ import {
   Latch,
   Layer,
   Option,
+  Random,
   Ref,
   Schedule,
   Schema,
@@ -1740,5 +1742,105 @@ describe("WorkflowEngine", () => {
           new Workflow.Complete({ exit: Exit.succeed("B:done") })
         )
       }).pipe(Effect.provide(layer))
+    }))
+
+  it.effect("layerMemory retries an activity on a durable schedule across suspensions", () =>
+    Effect.gen(function*() {
+      const attempts: Array<[attempt: number, minute: number]> = []
+      let runs = 0
+      const workflow = Workflow.make("WorkflowEngine/DurableRetry", {
+        payload: { id: Schema.String },
+        error: Schema.String,
+        idempotencyKey: ({ id }) => id
+      })
+      const layer = workflow.toLayer(() => {
+        runs++
+        return Activity.make({
+          name: "CallExternalApi",
+          error: Schema.String,
+          execute: Effect.gen(function*() {
+            attempts.push([yield* Activity.CurrentAttempt, (yield* Clock.currentTimeMillis) / 60_000])
+            return yield* Effect.fail("temporarily unavailable")
+          })
+        }).pipe(
+          // Recorded times keep `upTo` from restarting on replay.
+          Activity.retry({
+            schedule: Schedule.exponential("10 minutes").pipe(Schedule.upTo({ duration: "25 minutes" }))
+          })
+        )
+      }).pipe(Layer.provideMerge(WorkflowEngine.layerMemory))
+
+      yield* Effect.gen(function*() {
+        const executionId = yield* workflow.execute({ id: "a" }, { discard: true })
+        let result = yield* workflow.poll(executionId)
+        for (let i = 0; i < 60 && !(Option.isSome(result) && result.value._tag === "Complete"); i++) {
+          yield* TestClock.adjust("1 minute")
+          result = yield* workflow.poll(executionId)
+        }
+        assert.deepStrictEqual(attempts, [[1, 0], [2, 10], [3, 30]])
+        assert.strictEqual(runs, 3)
+        assert(Option.isSome(result) && result.value._tag === "Complete" && Exit.isFailure(result.value.exit))
+        assert.deepStrictEqual(Cause.findErrorOption(result.value.exit.cause), Option.some("temporarily unavailable"))
+      }).pipe(Effect.provide(layer))
+    }))
+
+  it.effect("layerMemory durable retry replays the schedule's random draws", () =>
+    Effect.gen(function*() {
+      const setupDraws: Array<number> = []
+      const stepDraws: Array<number> = []
+      const workflow = Workflow.make("WorkflowEngine/DurableRetrySeeded", {
+        payload: { id: Schema.String },
+        error: Schema.String,
+        idempotencyKey: ({ id }) => id
+      })
+      // Replay skips the activity's draw, but must preserve the step's draw.
+      const schedule = Schedule.fromStep(Effect.gen(function*() {
+        setupDraws.push(yield* Random.next)
+        yield* Activity.make({ name: "SetupDraw", success: Schema.Number, execute: Random.next })
+        return (_now: number, _input: string) =>
+          Effect.map(Random.next, (draw) => {
+            stepDraws.push(draw)
+            return [draw, Duration.minutes(10)] as [number, Duration.Duration]
+          })
+      }))
+      const layer = workflow.toLayer(() =>
+        Activity.make({
+          name: "CallExternalApi",
+          error: Schema.String,
+          execute: Effect.gen(function*() {
+            if ((yield* Activity.CurrentAttempt) === 1) return yield* Effect.fail("temporarily unavailable")
+          })
+        }).pipe(Activity.retry({ schedule }))
+      ).pipe(Layer.provideMerge(WorkflowEngine.layerMemory))
+
+      yield* Effect.gen(function*() {
+        const executionId = yield* workflow.execute({ id: "a" }, { discard: true })
+        yield* pollUntil(workflow, executionId, "Suspended")
+        yield* TestClock.adjust("10 minutes")
+        yield* pollUntil(workflow, executionId, "Complete")
+        assert.strictEqual(setupDraws.length, 2)
+        assert.strictEqual(setupDraws[0], setupDraws[1])
+        assert.strictEqual(stepDraws.length, 2)
+        assert.strictEqual(stepDraws[0], stepDraws[1])
+      }).pipe(Effect.provide(layer))
+    }))
+
+  it.effect("layerMemory durable retry propagates mixed causes like Effect.retry", () =>
+    Effect.gen(function*() {
+      const workflow = Workflow.make("WorkflowEngine/DurableRetryMixedCause", {
+        payload: { id: Schema.String },
+        success: Schema.String,
+        idempotencyKey: ({ id }) => id
+      })
+      const layer = workflow.toLayer(() =>
+        Effect.failCause(Cause.combine(Cause.fail("typed"), Cause.die("defect"))).pipe(
+          Activity.retry({ name: "Mixed", schedule: Schedule.spaced("1 minute") }),
+          Effect.exit,
+          Effect.map((exit) => Exit.isFailure(exit) ? exit.cause.reasons.map((reason) => reason._tag).join(",") : "ok")
+        )
+      ).pipe(Layer.provideMerge(WorkflowEngine.layerMemory))
+
+      const result = yield* workflow.execute({ id: "a" }).pipe(Effect.provide(layer))
+      assert.strictEqual(result, "Die,Die")
     }))
 })

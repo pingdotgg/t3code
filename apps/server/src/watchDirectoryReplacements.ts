@@ -4,6 +4,7 @@ import * as NodePath from "node:path";
 
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
 import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -12,6 +13,49 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+
+interface DirectoryWatchHandle {
+  on(event: "error", listener: (error: unknown) => void): unknown;
+  on(event: "close", listener: () => void): unknown;
+  readonly close: () => void;
+}
+
+interface DirectoryWatchBackendService {
+  readonly watch: (
+    directory: string,
+    listener: (event: string, filename: string | null) => void,
+  ) => DirectoryWatchHandle;
+  readonly statIdentity: (path: string) => string | null;
+  readonly realPath: (entry: string) => Effect.Effect<string, NodeJS.ErrnoException>;
+}
+
+const defaultStatIdentity = (path: string): string | null => {
+  try {
+    const info = NodeFS.statSync(path, { bigint: true });
+    return `${info.dev}:${info.ino}:${info.birthtimeNs}`;
+  } catch {
+    return null;
+  }
+};
+
+// Node's JS realpath can collapse `..` before resolving a symlink in the preceding segment.
+const defaultRealPath = (entry: string) =>
+  Effect.callback<string, NodeJS.ErrnoException>((resume) => {
+    NodeFS.realpath.native(entry, (error, resolved) => {
+      resume(error ? Effect.fail(error) : Effect.succeed(resolved));
+    });
+  });
+
+export const DirectoryWatchBackend = Context.Reference<DirectoryWatchBackendService>(
+  "t3/watchDirectoryReplacements/DirectoryWatchBackend",
+  {
+    defaultValue: () => ({
+      watch: (directory, listener) => NodeFS.watch(directory, listener),
+      statIdentity: defaultStatIdentity,
+      realPath: defaultRealPath,
+    }),
+  },
+);
 
 /** Buffer parent events before opening the child watch so a replacement cannot strand it. */
 export const watchDirectoryReplacements = <R>(
@@ -47,53 +91,43 @@ export const watchDirectoryEntry = (path: string, ready: Deferred.Deferred<void>
       pathOrDescriptor: directory,
       cause,
     });
-  const identity = () => {
-    try {
-      const info = NodeFS.statSync(path, { bigint: true });
-      return `${info.dev}:${info.ino}:${info.birthtimeNs}`;
-    } catch {
-      return null;
-    }
-  };
   // Filter in the native callback to avoid queueing and statting unrelated entries.
   return Stream.callback<void, PlatformError.PlatformError>(
     (events) =>
-      Effect.acquireRelease(
-        Effect.try({
-          try: () => {
-            let watched = identity();
-            const watcher = NodeFS.watch(directory, (_, filename) => {
-              if (filename !== name && filename !== null) return;
-              // Windows reports "change" for a folder whenever something inside it is written,
-              // and Linux reports "rename" for a chmod of it, even one that changes nothing.
-              const current = identity();
-              const replaced = current !== watched;
-              watched = current;
-              if (replaced || filename === null) {
-                Queue.offerUnsafe(events, undefined);
-              }
-            });
-            watcher.on("error", (error) =>
-              Queue.failCauseUnsafe(events, Cause.fail(watchError(error))),
-            );
-            watcher.on("close", () => Queue.endUnsafe(events));
-            return watcher;
-          },
-          catch: watchError,
-        }),
-        (watcher) => Effect.sync(() => watcher.close()),
-      ).pipe(Effect.tap(() => Deferred.succeed(ready, undefined))),
+      Effect.gen(function* () {
+        const backend = yield* DirectoryWatchBackend;
+        return yield* Effect.acquireRelease(
+          Effect.try({
+            try: () => {
+              let watched = backend.statIdentity(path);
+              const watcher = backend.watch(directory, (_, filename) => {
+                if (filename !== name && filename !== null) return;
+                // Windows reports "change" for a folder whenever something inside it is written,
+                // and Linux reports "rename" for a chmod of it, even one that changes nothing.
+                const current = backend.statIdentity(path);
+                const replaced = current !== watched;
+                watched = current;
+                if (replaced || filename === null) {
+                  Queue.offerUnsafe(events, undefined);
+                }
+              });
+              watcher.on("error", (error) =>
+                Queue.failCauseUnsafe(events, Cause.fail(watchError(error))),
+              );
+              watcher.on("close", () => Queue.endUnsafe(events));
+              return watcher;
+            },
+            catch: watchError,
+          }),
+          (watcher) => Effect.sync(() => watcher.close()),
+        ).pipe(Effect.tap(() => Deferred.succeed(ready, undefined)));
+      }),
     { bufferSize: 1, strategy: "sliding" },
   );
 };
 
-// Node's JS realpath can collapse `..` before resolving a symlink in the preceding segment.
 const realPath = (entry: string) =>
-  Effect.callback<string, NodeJS.ErrnoException>((resume) => {
-    NodeFS.realpath.native(entry, (error, resolved) => {
-      resume(error ? Effect.fail(error) : Effect.succeed(resolved));
-    });
-  });
+  Effect.flatMap(DirectoryWatchBackend, (backend) => backend.realPath(entry));
 
 const resolveLinkedPath = Effect.fn("watchDirectoryReplacements.resolveLinkedPath")(function* (
   entry: string,

@@ -13,6 +13,12 @@ export function dismissKeyboard(): void {
   native.dismiss();
 }
 
+/** See T3UIKit.bottomBarLine. */
+export function bottomBarLine(): number | undefined {
+  native ??= new T3UIKit();
+  return native.bottomBarLine();
+}
+
 export function isListScrolling(): boolean {
   native ??= new T3UIKit();
   return native.isListScrolling();
@@ -127,12 +133,15 @@ export async function confirmAlert(input: {
   return index === 1;
 }
 
-export async function showCameraError(title: string): Promise<void> {
+export async function showCameraError(title: string, error: unknown): Promise<void> {
   native ??= new T3UIKit();
-  if (Platform.OS === "ios" && native.cameraPermission() === "denied") {
+  const microphoneDenied = String(error).includes("Microphone access was denied.");
+  if (microphoneDenied || (Platform.OS === "ios" && native.cameraPermission() === "denied")) {
     const open = await confirmAlert({
-      title: m(msg("Camera access needed")),
-      message: m(msg("Camera access was denied for this app. Open Settings to enable it.")),
+      title: microphoneDenied ? m(msg("Microphone access")) : m(msg("Camera access needed")),
+      message: microphoneDenied
+        ? m(msg("Allow microphone access in Settings to record video with sound."))
+        : m(msg("Camera access was denied for this app. Open Settings to enable it.")),
       confirmTitle: m(msg("Open Settings")),
     });
     if (open) t3Platform().openAppSettings();
@@ -160,11 +169,19 @@ export function confirm(input: {
 /** Resolves the entered text, or undefined when cancelled. */
 export function prompt(input: {
   readonly title: string;
+  readonly message?: string;
+  readonly placeholder?: string;
   readonly initialValue: string;
   readonly confirmText: string;
 }): Promise<string | undefined> {
   native ??= new T3UIKit();
-  return native.prompt(input.title, input.initialValue, input.confirmText);
+  return native.prompt(
+    input.title,
+    input.message ?? "",
+    input.placeholder ?? "",
+    input.initialValue,
+    input.confirmText,
+  );
 }
 
 /**
@@ -283,10 +300,14 @@ export function setFocusedTextSelection(start: number, end: number = start): voi
   native.setFocusedTextSelection(start, end);
 }
 
-/** See T3UIKit.setComposeTabHidden: hides the floating tab bar while a tab has a screen pushed. */
+/**
+ * See T3UIKit.setComposeTabHidden and setComposeFabShown: hides the tab bar while a tab has a
+ * screen pushed, and shows Android's compose FAB on every tab, like apps/mobile and iOS.
+ */
 export function setComposeTabHidden(hidden: boolean): void {
   native ??= new T3UIKit();
   native.setComposeTabHidden(hidden);
+  native.setComposeFabShown(true);
 }
 
 /** See T3UIKit.setAndroidNavigationStyle: syncs the native chrome palette. */
@@ -338,6 +359,12 @@ export function shareUrl(url: string): void {
 export function shareFile(bytes: Uint8Array, fileName: string): Promise<boolean> {
   native ??= new T3UIKit();
   return native.shareFile(Base64.encode(bytes), fileName);
+}
+
+/** The system viewer over one cache file: Quick Look on iOS, an app the user picks on Android. */
+export function previewCacheFile(path: string, name: string): void {
+  native ??= new T3UIKit();
+  native.previewCacheFiles([path], [name], 0);
 }
 
 const LIBRARY_IMAGE_MIME_TYPE = /^image\/(png|jpe?g|gif|webp|heic|heif)$/i;

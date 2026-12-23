@@ -1,9 +1,8 @@
+import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2Run,
   OrchestrationV2StoredEvent,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -27,6 +26,12 @@ const OUTCOMES: ReadonlySet<OrchestrationV2Run["status"]> = new Set([
   "cancelled",
   "interrupted",
 ]);
+
+// Provider and server timestamps can disagree. Keep the outcome, not an impossible latency.
+const elapsed = (start: DateTime.Utc | null, end: DateTime.Utc | null) =>
+  start === null || end === null || DateTime.toEpochMillis(end) < DateTime.toEpochMillis(start)
+    ? undefined
+    : DateTime.distance(start, end);
 
 export interface RunOutcome {
   readonly runId: RunId;
@@ -70,12 +75,8 @@ export const makeRunOutcomeRecorder = <E>(
           outcome: run.status,
           delegated,
         }),
-        queueWait:
-          run.startedAt === null ? undefined : DateTime.distance(run.requestedAt, run.startedAt),
-        duration:
-          run.startedAt === null || run.completedAt === null
-            ? undefined
-            : DateTime.distance(run.startedAt, run.completedAt),
+        queueWait: elapsed(run.requestedAt, run.startedAt),
+        duration: elapsed(run.startedAt, run.completedAt),
       });
     }
     return outcomes;

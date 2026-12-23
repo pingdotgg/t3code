@@ -2,7 +2,7 @@ import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { minuteTick } from "@t3tools/client-runtime/clock";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   collectHttpQuotaSources,
   collectLimitAccounts,
@@ -12,6 +12,7 @@ import {
   remainingPercent,
   usageLimitDisplayPercent,
   type LimitAccount,
+  type LimitPool,
   type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
 import {
@@ -19,9 +20,9 @@ import {
   collectLimitNotices,
   cursorUsageWindowDetails,
 } from "@t3tools/shared/usageLimitsCopy";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { type ReactNode, useRef, useState, useSyncExternalStore } from "react";
+import { memo, type ReactNode, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
@@ -136,23 +137,40 @@ function AccountChip(props: { readonly email: string }) {
 const FILL = { position: "absolute", top: 0, bottom: 0, left: 0, right: 0 } as const;
 
 /** Where the window would be at an even burn rate, with a card-colored gap so it reads on any fill. */
-function PaceTick(props: { readonly timeLeft: number | null }) {
+function PaceTick(props: { readonly timeLeft: number | null; readonly notched?: boolean }) {
   const theme = useTheme();
   const fraction = paceTickFraction(props.timeLeft);
   if (fraction === null) return null;
+  const mark = (
+    <View
+      layout={{ width: 2, flex: 1 }}
+      style={{ background: theme.foreground, cornerRadius: 1 }}
+    />
+  );
   return (
     <View layout={{ ...FILL, flexDirection: "row" }} isUserInteractionEnabled={false}>
-      <View layout={{ flex: fraction }} />
-      <View
-        layout={{ width: 6, alignItems: "center", paddingTop: 2, paddingBottom: 2 }}
-        style={{ background: theme.groupedCard }}
-      >
+      {fraction > 0 ? <View layout={{ flex: fraction }} /> : null}
+      {props.notched ? (
+        <View layout={{ width: 6, justifyContent: "space-between" }}>
+          {[0, 1].map((edge) => (
+            <View
+              key={edge}
+              layout={{ height: 6, alignItems: "center", paddingTop: 1, paddingBottom: 1 }}
+              style={{ background: theme.groupedCard }}
+            >
+              {mark}
+            </View>
+          ))}
+        </View>
+      ) : (
         <View
-          layout={{ width: 2, flex: 1 }}
-          style={{ background: theme.foreground, cornerRadius: 1 }}
-        />
-      </View>
-      <View layout={{ flex: 1 - fraction }} />
+          layout={{ width: 6, alignItems: "center", paddingTop: 2, paddingBottom: 2 }}
+          style={{ background: theme.groupedCard }}
+        >
+          {mark}
+        </View>
+      )}
+      {fraction < 1 ? <View layout={{ flex: 1 - fraction }} /> : null}
     </View>
   );
 }
@@ -235,27 +253,31 @@ function PoolWindowRow(props: {
           const timeLeft = paceRemainingPercent(window, now);
           const fill = (
             <>
-              <View layout={{ ...FILL, flexDirection: "row" }} isUserInteractionEnabled={false}>
-                <View
-                  layout={{ flex: displayed }}
-                  style={{ background: color, opacity: single ? 0.85 : 0.35 }}
-                />
-                <View layout={{ flex: 100 - displayed }} />
-              </View>
+              {displayed > 0 ? (
+                <View layout={{ ...FILL, flexDirection: "row" }} isUserInteractionEnabled={false}>
+                  <View
+                    layout={{ flex: displayed }}
+                    style={{ background: color, opacity: single ? 0.85 : 0.35 }}
+                  />
+                  {displayed < 100 ? <View layout={{ flex: 100 - displayed }} /> : null}
+                </View>
+              ) : null}
               {refillPercent > 0 ? (
                 <View layout={{ ...FILL, flexDirection: "row" }} isUserInteractionEnabled={false}>
                   {showUsed ? (
                     <>
-                      <View layout={{ flex: Math.max(0, displayed - refillPercent) }} />
+                      {displayed > refillPercent ? (
+                        <View layout={{ flex: displayed - refillPercent }} />
+                      ) : null}
                       <View
                         layout={{ flex: refillPercent }}
                         style={{ background: color, opacity: 0.12 }}
                       />
-                      <View layout={{ flex: 100 - displayed }} />
+                      {displayed < 100 ? <View layout={{ flex: 100 - displayed }} /> : null}
                     </>
                   ) : (
                     <>
-                      <View layout={{ flex: 100 - refillPercent }} />
+                      {refillPercent < 100 ? <View layout={{ flex: 100 - refillPercent }} /> : null}
                       <View
                         layout={{ flex: refillPercent }}
                         style={{ background: color, opacity: 0.12 }}
@@ -266,6 +288,7 @@ function PoolWindowRow(props: {
               ) : null}
               <PaceTick
                 timeLeft={timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed)}
+                notched={!single}
               />
             </>
           );
@@ -302,6 +325,9 @@ function PoolWindowRow(props: {
       </View>
       {resetDetail || pool.pace ? (
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          {refill === null ? null : (
+            <Icon name="arrow.clockwise" size={12} color={theme.secondary} />
+          )}
           <Text fontSize={12} color={theme.secondary} layout={{ flex: 1 }} numberOfLines={0}>
             {resetDetail ?? ""}
           </Text>
@@ -383,202 +409,301 @@ function PoolWindowRow(props: {
   );
 }
 
-/** Subscription limits for the selected environments, pooled per provider like apps/mobile. */
-export function UsageLimitsSection(props: {
+const CARD_SLOT_LAYOUT = { paddingTop: 12 } as const;
+const EMPTY_PRESENTATIONS_ATOM = Atom.make<
+  Atom.Type<typeof environmentPresentations.presentationsWithProvidersAtom>
+>(new Map());
+
+const LimitPoolCard = memo(function LimitPoolCard(props: {
+  readonly pool: LimitPool;
   readonly now: number;
-  readonly failedLabels: readonly string[];
-  readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
+  readonly environmentIds: readonly string[] | null;
 }) {
-  const { now, failedLabels, selectedEnvironmentIds } = props;
-  const showUsed = useAtomValue(preferencesAtom, (preferences) => preferences.usageLimitsShowUsed);
+  const { pool, now, environmentIds } = props;
   const theme = useTheme();
   const colors = useProviderColors();
   const m = useMessages();
-  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
-  const selected = selectPresentations(presentations, selectedEnvironmentIds);
-  const pools = collectLimitPools(collectLimitAccounts(selected), now);
-  const quotaSources = collectHttpQuotaSources(selected);
-  const notices = collectLimitNotices(selected, m);
-  const externalLinks = collectExternalUsageLinks(selected, m);
-  const empty =
-    pools.length === 0 &&
-    notices.length === 0 &&
-    failedLabels.length === 0 &&
-    externalLinks.length === 0 &&
-    quotaSources.length === 0;
-
-  return (
-    <View layout={{ gap: 12, paddingTop: 12 }}>
-      {empty ? (
-        <Text
-          fontSize={16}
-          color={theme.secondary}
-          textAlign="center"
-          numberOfLines={0}
-          layout={{ paddingTop: 48, paddingBottom: 48 }}
-        >
-          {selected.size === 0
-            ? m(msg("Select an environment to see limits."))
-            : m(msg("No provider on the selected environments reports subscription limits."))}
+  const single = pool.accounts.length === 1 ? pool.accounts[0] : undefined;
+  const label = providerClients.get(pool.driver)?.label ?? pool.driver;
+  const heading = (
+    <View layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8 }}>
+      <ProviderIcon driver={pool.driver} size={20} />
+      <View layout={{ flex: 1, gap: 2 }}>
+        <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={2}>
+          {label}
         </Text>
-      ) : null}
-      {quotaSources.map((source) => (
-        <View
-          key={source.key}
-          layout={{ gap: 12, padding: 16 }}
-          style={{ background: theme.groupedCard, cornerRadius: 24 }}
-        >
-          <Text fontSize={16} fontWeight="medium" color={theme.foreground}>
-            {source.label}
+        {single?.displayName && single.displayName !== label ? (
+          <Text fontSize={13} color={theme.secondary} numberOfLines={1}>
+            {single.displayName}
           </Text>
-          {source.quotaAccounts?.map((account) => (
-            <View key={account.id} layout={{ gap: 4 }}>
-              <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
-                {account.label}
-              </Text>
-              {account.windows.map((window) => {
-                const remaining = remainingPercent(window);
-                const reset = resetLabels(window, now, m);
-                return (
-                  <View
-                    key={window.id}
-                    layout={{ flexDirection: "row", justifyContent: "space-between", gap: 12 }}
-                  >
-                    <Text fontSize={14} color={theme.secondary} layout={{ flexShrink: 1 }}>
-                      {window.label}
-                    </Text>
-                    <Text fontSize={14} color={theme.secondary}>
-                      {`${
-                        showUsed
-                          ? m(msg`${{ used: usageLimitDisplayPercent(remaining, true) }}% used`)
-                          : m(msg`${{ remaining }}% left`)
-                      }${reset ? ` · ${reset.compact}` : ""}`}
-                    </Text>
-                  </View>
-                );
-              })}
-            </View>
-          ))}
-        </View>
-      ))}
-      {pools.map((pool) => {
-        const single = pool.accounts.length === 1 ? pool.accounts[0] : undefined;
-        const label = providerClients.get(pool.driver)?.label ?? pool.driver;
-        const heading = (
-          <View layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8 }}>
-            <ProviderIcon driver={pool.driver} size={20} />
-            <View layout={{ flex: 1, gap: 2 }}>
-              <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={2}>
-                {label}
-              </Text>
-              {single?.displayName && single.displayName !== label ? (
-                <Text fontSize={13} color={theme.secondary} numberOfLines={1}>
-                  {single.displayName}
-                </Text>
-              ) : null}
-            </View>
-            {single?.email ? <AccountChip email={single.email} /> : null}
-            {single ? <CreditCount account={single} /> : null}
-          </View>
-        );
-        const rows = displayLimitWindows(pool).map((window) => ({
-          window,
-          details:
-            pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined,
-        }));
-        const inlineHeading = rows.length === 1 && rows[0]?.details?.label === null;
-        return (
-          <View
-            key={pool.driver}
-            layout={{ gap: 16, padding: 16 }}
-            style={{ background: theme.groupedCard, cornerRadius: 24, cornerCurve: "continuous" }}
-          >
-            {inlineHeading ? null : <View layout={{ flexDirection: "row" }}>{heading}</View>}
-            {rows.map(({ window, details }) => (
-              <PoolWindowRow
-                key={`${window.kind}:${window.id}`}
-                pool={window}
-                color={colors[usageProviderKind(pool.driver) ?? "codex"]}
-                now={now}
-                environmentIds={
-                  selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds]
-                }
-                heading={inlineHeading ? heading : null}
-                label={details?.label}
-                description={details?.description}
-              />
-            ))}
-          </View>
-        );
-      })}
-      {externalLinks.map((link) => (
-        <View
-          key={`${link.driver}:${link.url}`}
-          layout={{ gap: 8, padding: 16, borderWidth: 1 }}
-          style={{ borderColor: theme.border, cornerRadius: 12 }}
-        >
-          <Text fontSize={16} fontWeight="medium" color={theme.foreground}>
-            {link.label}
-          </Text>
-          <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
-            {link.accounts.join(", ")}
-          </Text>
-          {link.message ? (
-            <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
-              {link.message}
-            </Text>
-          ) : null}
-          <ManageUsage url={link.url} />
-        </View>
-      ))}
-      {notices.length > 0 || failedLabels.length > 0 ? (
-        <View
-          layout={{
-            flexDirection: "row",
-            alignItems: "flex-start",
-            gap: 8,
-            paddingLeft: 14,
-            paddingRight: 14,
-            paddingTop: 12,
-            paddingBottom: 12,
-            borderWidth: 1,
-          }}
-          style={{
-            background: theme.warningBackground,
-            borderColor: theme.warningBorder,
-            cornerRadius: 12,
-          }}
-        >
-          <Icon name="exclamationmark.triangle" size={16} color={theme.warningForeground} />
-          <View layout={{ flex: 1, gap: 2 }}>
-            {notices.map((notice) => (
-              <Text
-                key={notice}
-                fontSize={14}
-                fontWeight="medium"
-                color={theme.warningForeground}
-                numberOfLines={0}
-              >
-                {notice}
-              </Text>
-            ))}
-            {failedLabels.length > 0 ? (
-              <Text
-                fontSize={14}
-                fontWeight="medium"
-                color={theme.warningForeground}
-                numberOfLines={0}
-              >
-                {m(
-                  msg`${{ labels: failedLabels.join(", ") }} could not refresh limits. Showing the last known values.`,
-                )}
-              </Text>
-            ) : null}
-          </View>
-        </View>
-      ) : null}
+        ) : null}
+      </View>
+      {single?.email ? <AccountChip email={single.email} /> : null}
+      {single ? <CreditCount account={single} /> : null}
     </View>
   );
+  const rows = displayLimitWindows(pool).map((window) => ({
+    window,
+    details: pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined,
+  }));
+  const inlineHeading = rows.length === 1 && rows[0]?.details?.label === null;
+  return (
+    <View layout={CARD_SLOT_LAYOUT}>
+      <View
+        layout={{ gap: 16, padding: 16 }}
+        style={{ background: theme.groupedCard, cornerRadius: 24, cornerCurve: "continuous" }}
+      >
+        {inlineHeading ? null : <View layout={{ flexDirection: "row" }}>{heading}</View>}
+        {rows.map(({ window, details }) => (
+          <PoolWindowRow
+            key={`${window.kind}:${window.id}`}
+            pool={window}
+            color={colors[usageProviderKind(pool.driver) ?? "codex"]}
+            now={now}
+            environmentIds={environmentIds}
+            heading={inlineHeading ? heading : null}
+            label={details?.label}
+            description={details?.description}
+          />
+        ))}
+      </View>
+    </View>
+  );
+});
+
+const QuotaSourceCard = memo(function QuotaSourceCard(props: {
+  readonly source: ReturnType<typeof collectHttpQuotaSources>[number];
+  readonly now: number;
+}) {
+  const { source, now } = props;
+  const showUsed = useAtomValue(preferencesAtom, (preferences) => preferences.usageLimitsShowUsed);
+  const theme = useTheme();
+  const m = useMessages();
+  return (
+    <View layout={CARD_SLOT_LAYOUT}>
+      <View
+        layout={{ gap: 12, padding: 16 }}
+        style={{ background: theme.groupedCard, cornerRadius: 24 }}
+      >
+        <Text fontSize={16} fontWeight="medium" color={theme.foreground}>
+          {source.label}
+        </Text>
+        {source.quotaAccounts?.map((account) => (
+          <View key={account.id} layout={{ gap: 4 }}>
+            <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
+              {account.label}
+            </Text>
+            {account.windows.map((window) => {
+              const remaining = remainingPercent(window);
+              const reset = resetLabels(window, now, m);
+              return (
+                <View
+                  key={window.id}
+                  layout={{ flexDirection: "row", justifyContent: "space-between", gap: 12 }}
+                >
+                  <Text fontSize={14} color={theme.secondary} layout={{ flexShrink: 1 }}>
+                    {window.label}
+                  </Text>
+                  <Text fontSize={14} color={theme.secondary}>
+                    {`${
+                      showUsed
+                        ? m(msg`${{ used: usageLimitDisplayPercent(remaining, true) }}% used`)
+                        : m(msg`${{ remaining }}% left`)
+                    }${reset ? ` · ${reset.compact}` : ""}`}
+                  </Text>
+                </View>
+              );
+            })}
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+});
+
+const ExternalUsageLinkCard = memo(function ExternalUsageLinkCard(props: {
+  readonly link: ReturnType<typeof collectExternalUsageLinks>[number];
+}) {
+  const { link } = props;
+  const theme = useTheme();
+  return (
+    <View layout={CARD_SLOT_LAYOUT}>
+      <View
+        layout={{ gap: 8, padding: 16, borderWidth: 1 }}
+        style={{ borderColor: theme.border, cornerRadius: 12 }}
+      >
+        <Text fontSize={16} fontWeight="medium" color={theme.foreground}>
+          {link.label}
+        </Text>
+        <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
+          {link.accounts.join(", ")}
+        </Text>
+        {link.message ? (
+          <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
+            {link.message}
+          </Text>
+        ) : null}
+        <ManageUsage url={link.url} />
+      </View>
+    </View>
+  );
+});
+
+const LimitNoticesCard = memo(function LimitNoticesCard(props: {
+  readonly notices: readonly string[];
+  readonly failedLabels: readonly string[];
+}) {
+  const { notices, failedLabels } = props;
+  const theme = useTheme();
+  const m = useMessages();
+  return (
+    <View layout={CARD_SLOT_LAYOUT}>
+      <View
+        layout={{
+          flexDirection: "row",
+          alignItems: "flex-start",
+          gap: 8,
+          paddingLeft: 14,
+          paddingRight: 14,
+          paddingTop: 12,
+          paddingBottom: 12,
+          borderWidth: 1,
+        }}
+        style={{
+          background: theme.warningBackground,
+          borderColor: theme.warningBorder,
+          cornerRadius: 12,
+        }}
+      >
+        <Icon name="exclamationmark.triangle" size={16} color={theme.warningForeground} />
+        <View layout={{ flex: 1, gap: 2 }}>
+          {notices.map((notice) => (
+            <Text
+              key={notice}
+              fontSize={14}
+              fontWeight="medium"
+              color={theme.warningForeground}
+              numberOfLines={0}
+            >
+              {notice}
+            </Text>
+          ))}
+          {failedLabels.length > 0 ? (
+            <Text
+              fontSize={14}
+              fontWeight="medium"
+              color={theme.warningForeground}
+              numberOfLines={0}
+            >
+              {m(
+                msg`${{ labels: failedLabels.join(", ") }} could not refresh limits. Showing the last known values.`,
+              )}
+            </Text>
+          ) : null}
+        </View>
+      </View>
+    </View>
+  );
+});
+
+/**
+ * Subscription limits for the selected environments as individual list blocks so each provider
+ * card mounts lazily in UsageScreen's List rather than all providers inside a single cell.
+ */
+export function useUsageLimitBlocks(props: {
+  readonly enabled: boolean;
+  readonly now: number;
+  readonly failedLabels: readonly string[];
+  readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
+}): readonly { readonly key: string; readonly node: ReactNode; readonly signature: string }[] {
+  const { enabled, now, failedLabels, selectedEnvironmentIds } = props;
+  const theme = useTheme();
+  const m = useMessages();
+  const presentations = useAtomValue(
+    enabled ? environmentPresentations.presentationsWithProvidersAtom : EMPTY_PRESENTATIONS_ATOM,
+  );
+  const environmentIds = useMemo(
+    () => (selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds]),
+    [selectedEnvironmentIds],
+  );
+  return useMemo(() => {
+    if (!enabled) return [];
+    const selected = selectPresentations(presentations, selectedEnvironmentIds);
+    const pools = collectLimitPools(collectLimitAccounts(selected), now);
+    const quotaSources = collectHttpQuotaSources(selected);
+    const notices = collectLimitNotices(selected, m);
+    const externalLinks = collectExternalUsageLinks(selected, m);
+    const blocks: { readonly key: string; readonly node: ReactNode; readonly signature: string }[] =
+      [];
+    if (
+      pools.length === 0 &&
+      notices.length === 0 &&
+      failedLabels.length === 0 &&
+      externalLinks.length === 0 &&
+      quotaSources.length === 0
+    ) {
+      const emptyText =
+        selected.size === 0
+          ? m(msg("Select an environment to see limits."))
+          : m(msg("No provider on the selected environments reports subscription limits."));
+      blocks.push({
+        key: "limits:empty",
+        signature: `empty:${emptyText}`,
+        node: (
+          <View layout={CARD_SLOT_LAYOUT}>
+            <Text
+              fontSize={16}
+              color={theme.secondary}
+              textAlign="center"
+              numberOfLines={0}
+              layout={{ paddingTop: 48, paddingBottom: 48 }}
+            >
+              {emptyText}
+            </Text>
+          </View>
+        ),
+      });
+      return blocks;
+    }
+    for (const source of quotaSources) {
+      blocks.push({
+        key: `limits:quota:${source.key}`,
+        signature: JSON.stringify([source, now]),
+        node: <QuotaSourceCard source={source} now={now} />,
+      });
+    }
+    for (const pool of pools) {
+      blocks.push({
+        key: `limits:pool:${pool.driver}`,
+        signature: JSON.stringify([pool, now, environmentIds]),
+        node: <LimitPoolCard pool={pool} now={now} environmentIds={environmentIds} />,
+      });
+    }
+    for (const link of externalLinks) {
+      blocks.push({
+        key: `limits:link:${link.driver}:${link.url}`,
+        signature: JSON.stringify(link),
+        node: <ExternalUsageLinkCard link={link} />,
+      });
+    }
+    if (notices.length > 0 || failedLabels.length > 0) {
+      blocks.push({
+        key: "limits:notices",
+        signature: JSON.stringify([notices, failedLabels]),
+        node: <LimitNoticesCard notices={notices} failedLabels={failedLabels} />,
+      });
+    }
+    return blocks;
+  }, [
+    enabled,
+    presentations,
+    selectedEnvironmentIds,
+    now,
+    m,
+    failedLabels,
+    theme.secondary,
+    environmentIds,
+  ]);
 }
 
 export function ManageUsage(props: { readonly url: string }) {

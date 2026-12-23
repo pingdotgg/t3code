@@ -22,22 +22,38 @@ const LANGUAGE_FILLER_WORDS: Readonly<Record<string, readonly string[]>> = {
 
 const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+const WORD_CHARACTER = "[\\p{L}\\p{M}\\p{N}_]";
+const FILLER_REGEX_CACHE_MAX = 64;
+const fillerRegexCache = new Map<string, RegExp>();
+
+function getFillerPattern(baseLanguage: string | undefined, cuePattern: string | undefined) {
+  const key = `${baseLanguage ?? ""}\0${cuePattern ?? ""}`;
+  let pattern = fillerRegexCache.get(key);
+  if (!pattern) {
+    const words = [
+      ...UNIVERSAL_FILLER_WORDS,
+      ...(baseLanguage ? (LANGUAGE_FILLER_WORDS[baseLanguage] ?? []) : []),
+    ];
+    pattern = new RegExp(
+      `(?<!${WORD_CHARACTER})(?:(${cuePattern || "(?!)"})(?!${WORD_CHARACTER})|(?:${words.map(escapeRegex).join("|")})(?!${WORD_CHARACTER}),?)`,
+      "giu",
+    );
+    if (fillerRegexCache.size >= FILLER_REGEX_CACHE_MAX) fillerRegexCache.clear();
+    fillerRegexCache.set(key, pattern);
+  }
+  pattern.lastIndex = 0;
+  return pattern;
+}
+
 export function removeSpeechFillerWords(
   text: string,
   language?: string,
   correctionCue?: string,
 ): string {
   const baseLanguage = language?.split(/[-_]/, 1)[0]?.toLowerCase();
-  const words = [
-    ...UNIVERSAL_FILLER_WORDS,
-    ...(baseLanguage ? (LANGUAGE_FILLER_WORDS[baseLanguage] ?? []) : []),
-  ];
   const cuePattern = correctionCue?.trim().split(/\s+/).map(escapeRegex).join("\\s+");
-  const pattern = new RegExp(
-    `(?<![\\p{L}\\p{N}_])(?:(${cuePattern || "(?!)"})(?![\\p{L}\\p{N}_])|(?:${words.map(escapeRegex).join("|")})(?![\\p{L}\\p{N}_]),?)`,
-    "giu",
-  );
-  const ending = /[^\S\r\n]*(?:[.?!…;:](?![\p{L}\p{N}_])|$)/uy;
+  const pattern = getFillerPattern(baseLanguage, cuePattern);
+  const ending = /[^\S\r\n]*(?:[.?!…;:](?![\p{L}\p{M}\p{N}_])|$)/uy;
   let filtered = "";
   let before = "";
   let cursor = 0;

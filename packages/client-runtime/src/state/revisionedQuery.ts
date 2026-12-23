@@ -1,6 +1,8 @@
-import type { VcsStatusResult } from "@t3tools/contracts";
+import type { VcsStatusResult } from "@t3tools/contracts/git";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 // Outside the nodes: a node is dropped once unmounted, and the next read must
 // still compare against the revision the query was last read under.
@@ -119,6 +121,7 @@ export const workingTreeStatusRevision = (status: VcsStatusResult | null | undef
   status
     ? JSON.stringify([
         status.refName,
+        status.headSha,
         status.workingTree.insertions,
         status.workingTree.deletions,
         status.workingTree.filesOmitted === true
