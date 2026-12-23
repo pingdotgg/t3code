@@ -7,6 +7,7 @@ import {
   getSpeechModelDownloadOutcome,
   prewarmEnvironmentSpeech,
   selectEnvironmentSpeechModel,
+  speechModelDownloadErrorDetail,
   VoiceTranscriptionError,
   voiceInputBlocksSubmission,
 } from "@t3tools/client-runtime/voice-input";
@@ -14,19 +15,19 @@ import type {
   EnvironmentPresentation as BaseEnvironmentPresentation,
   PreparedConnection,
 } from "@t3tools/client-runtime/connection";
-import { AuthOrchestrationOperateScope, CLOUD_SPEECH_LABELS } from "@t3tools/contracts";
-import type {
-  EnvironmentId,
-  EnvironmentSpeechModel,
-  EnvironmentSpeechStatus,
-  ProjectId,
-  SpeechBenchmarkTier,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import {
+  CLOUD_SPEECH_LABELS,
+  type EnvironmentSpeechModel,
+  type EnvironmentSpeechStatus,
+  type SpeechBenchmarkTier,
+} from "@t3tools/contracts/speech";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { chooseSetupSpeechModel, encodeSpeechWav } from "@t3tools/shared/speech";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { translatableMessage } from "@t3tools/client-runtime/errors";
 import { useMessages, msg, useGT } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -524,16 +525,18 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         step: ready ? 1 : current.step,
         error: ready ? null : m(msg("The model is not ready. Try downloading it again.")),
       }));
-    } catch {
+    } catch (error) {
       if (request !== startRequestRef.current) return;
       setSetup((current) => ({
         ...current,
         open: true,
         inline: false,
         downloading: false,
-        error: m(
-          msg("Could not download the model. Check this environment's connection and try again."),
-        ),
+        error:
+          speechModelDownloadErrorDetail(error) ??
+          m(
+            msg("Could not download the model. Check this environment's connection and try again."),
+          ),
       }));
     }
   });

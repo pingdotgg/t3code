@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 import {
   classifyComposerAttachmentFile,
@@ -54,6 +54,14 @@ describe("composer attachment files", () => {
       expect(classifyComposerAttachmentFile({ name, type: "application/octet-stream" })).toBe(
         "image",
       );
+    }
+  });
+
+  it("sends images with any generic MIME type as images typed by their extension", () => {
+    for (const type of ["binary/octet-stream", "application/unknown"]) {
+      const file = new File(["png"], "screenshot.png", { type });
+      expect(classifyComposerAttachmentFile(file)).toBe("image");
+      expect(normalizeComposerImageFileMimeType(file).type).toBe("image/png");
     }
   });
 
@@ -117,6 +125,7 @@ describe("composer attachment files", () => {
         attachmentUploadsCapabilityKnown: true,
         supportsAttachmentUploads: true,
         maxFileAttachmentBytes: 50,
+        indirectRoute: null,
       });
 
     expect(reason(stored)).toBeNull();
