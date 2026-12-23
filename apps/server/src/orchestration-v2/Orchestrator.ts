@@ -1813,6 +1813,22 @@ function conversationProviderThread(
   );
 }
 
+/** The session that asked a question, when a fresh scheduled run started it: only it knows what the answer is about. */
+function askingScheduledSession(
+  projection: Pick<OrchestrationV2ThreadProjection, "providerThreads" | "runs" | "turnItems">,
+  askingProviderThreadId: ProviderThreadId | undefined,
+): OrchestrationV2ProviderThread | undefined {
+  if (askingProviderThreadId === undefined) return undefined;
+  const asking = projection.providerThreads.find(
+    (candidate) => candidate.id === askingProviderThreadId,
+  );
+  return asking !== undefined &&
+    startedByScheduledFreshRun(projection, asking) &&
+    !providerThreadPredatesBoundary(asking, contextBoundaryOrdinal(projection))
+    ? asking
+    : undefined;
+}
+
 /**
  * Wakes and fresh starts act on the active session; a message continues the conversation. A
  * delegated task's completion goes back to the session its dispatching run ran on.
@@ -1833,20 +1849,8 @@ function dispatchProviderThread(
       (candidate) => candidate.id === projection.thread.activeProviderThreadId,
     );
   }
-  // Only the scheduled session that asked a question knows what its answer is about.
-  const asking =
-    message.askingProviderThreadId === undefined
-      ? undefined
-      : projection.providerThreads.find(
-          (candidate) => candidate.id === message.askingProviderThreadId,
-        );
-  if (
-    asking !== undefined &&
-    startedByScheduledFreshRun(projection, asking) &&
-    !providerThreadPredatesBoundary(asking, contextBoundaryOrdinal(projection))
-  ) {
-    return asking;
-  }
+  const asking = askingScheduledSession(projection, message.askingProviderThreadId);
+  if (asking !== undefined) return asking;
   const parentRunId = message.delegatedCompletion?.parentRunId;
   const parentProviderThreadId =
     parentRunId === undefined
@@ -8706,13 +8710,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? undefined
         : projection.messages.find((message) => message.id === command.messageId)
             ?.askingProviderThreadId);
-    const askingProviderThreadId =
-      askedOn === undefined
-        ? undefined
-        : dispatchProviderThread(projection, { askingProviderThreadId: askedOn }, false)?.id ===
-            askedOn
-          ? askedOn
-          : undefined;
+    const askingSession = askingScheduledSession(projection, askedOn);
+    const askingProviderThreadId = askingSession?.id;
     const launchNotice = isLaunchCompletion(command);
     let stoppedFollowUp = false;
     if (command.steerFollowUpOfRunId !== undefined) {
@@ -8766,11 +8765,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (transfer.type === "fork" || transfer.type === "merge_back"),
       ) ||
         [
-          dispatchProviderThread(
-            projection,
-            { ...command, askingProviderThreadId },
-            command.freshContext === true,
-          ),
+          askingSession ??
+            dispatchProviderThread(projection, command, command.freshContext === true),
           projection.providerThreads.find(
             (candidate) => candidate.id === projection.thread.activeProviderThreadId,
           ),
@@ -9588,11 +9584,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return;
     }
 
-    const activeProviderThread = dispatchProviderThread(
-      projection,
-      { ...command, delegatedCompletion, askingProviderThreadId },
-      freshContext,
-    );
+    // The session was checked above; the projection may have been read again since.
+    const activeProviderThread =
+      askingProviderThreadId === undefined
+        ? dispatchProviderThread(projection, { ...command, delegatedCompletion }, freshContext)
+        : projection.providerThreads.find((candidate) => candidate.id === askingProviderThreadId);
     const activeRun = projection.runs.find(isActiveRun);
     // Messages after failed or stopped worktree setup must wait for a worktree,
     // rather than start in the project checkout.
