@@ -58,6 +58,7 @@ import {
   resolveExternalServerUrl,
 } from "~/browser/browserTargetResolver";
 import { environmentCatalog } from "~/connection/catalog";
+import { isElectron } from "~/env";
 import { useEnvironmentSupportsServerBrowser } from "~/state/entities";
 import {
   useEnvironmentHttpBaseUrl,
@@ -300,7 +301,9 @@ export function PreviewView({
   const activeProfileId = snapshot?.profileId ?? DEFAULT_BROWSER_PROFILE_ID;
   const activeProfileName = previewProfileName(browserDefaults.profiles, activeProfileId, messages);
   // Desktop and server browsers keep separate cookies under the same profile name.
+  // Only the desktop app can show both.
   const hasTabInOtherBrowser =
+    isElectron &&
     snapshot !== null &&
     Object.values(previewState.sessions).some(
       (session) =>
@@ -314,7 +317,11 @@ export function PreviewView({
     (threadRef.environmentId === primaryEnvironmentId ? null : environmentLabel) ??
     messages(msg("Server"));
   const profileLocation =
-    snapshot === null ? null : isServerTab ? serverBrowserName : messages(msg("Desktop app"));
+    !isElectron || snapshot === null
+      ? null
+      : isServerTab
+        ? serverBrowserName
+        : messages(msg("Desktop app"));
   const profileLabel = (
     <>
       <bdi>{activeProfileName}</bdi>
@@ -1088,9 +1095,10 @@ export function PreviewView({
               <span className="truncate" dir={textDirection(activeProfileName)}>
                 {activeProfileName}
               </span>
-              {isServerTab ? (
+              {isElectron && isServerTab ? (
                 <EnvironmentMachineIcon aria-hidden kind={environmentMachine} />
               ) : null}
+              {profileLocation === null ? null : <span className="sr-only">{profileLocation}</span>}
             </SharedTooltipTrigger>
           ) : null
         }

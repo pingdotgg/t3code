@@ -126,7 +126,6 @@ vi.mock(import("~/previewStateStore"), async (original) => ({
       },
     },
     recentlySeenUrls: [],
-    closingTabIds: new Set(),
     sessions: mocks.showEmptyState
       ? {}
       : mocks.idleServerTab || mocks.idleDesktopTab
