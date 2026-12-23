@@ -767,6 +767,8 @@ export const PullRequestChecks = Schema.Struct({
 export type PullRequestChecks = typeof PullRequestChecks.Type;
 
 export const PullRequestActivity = Schema.Struct({
+  /** Current approvers when the host confirms them independently of incomplete review history. */
+  currentApprovers: Schema.optional(Schema.Array(PullRequestActor)),
   author: Schema.optional(Schema.NullOr(PullRequestActor)),
   reviewers: Schema.optional(Schema.Array(PullRequestActor)),
   comments: Schema.Array(PullRequestComment),

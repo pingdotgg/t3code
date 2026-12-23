@@ -686,7 +686,7 @@ describe("optional activity reads", () => {
         reactionsByNoteId: new Map(),
         editedAtByNoteId: new Map(),
         botLogins: new Set<string>(),
-        approverLogins: new Set(["julius"]),
+        approvers: new Map([["julius", { login: "Julius", name: null, avatarUrl: null }]]),
         approvalHeadSha: currentRefs.headSha,
       }),
   };
@@ -733,6 +733,7 @@ describe("optional activity reads", () => {
   it.effect("keeps approval history when a push resets only some approvals", () =>
     Effect.gen(function* () {
       let commits = [commit];
+      let truncated = false;
       const approvals = ["Julius", "Sasha", "Julius"].map((login, index) => ({
         ...comment,
         id: String(index),
@@ -746,7 +747,7 @@ describe("optional activity reads", () => {
         Effect.provide(
           Layer.mock(GitLabPullRequestCli.GitLabPullRequestCli)({
             ...reads,
-            listNotes: () => Effect.succeed({ comments: approvals, truncated: false }),
+            listNotes: () => Effect.succeed({ comments: approvals, truncated }),
             listCommits: () => Effect.succeed(commits),
           }),
         ),
@@ -757,9 +758,17 @@ describe("optional activity reads", () => {
         { id: "1", reviewState: "APPROVED", approvalConfirmed: false },
         { id: "2", reviewState: "APPROVED", approvalConfirmed: true },
       ]);
+      truncated = true;
+      const partial = yield* provider.getChangeRequestActivity(reference);
+      expect(partial.currentApprovers?.map((actor) => actor.login)).toEqual(["Julius"]);
+      expect(partial.comments.some((entry) => entry.approvalConfirmed)).toBe(false);
       commits = [commit, { ...commit, oid: "head3" }];
       const moved = yield* provider.getChangeRequestActivity(reference);
-      expect(moved.comments[2]?.approvalConfirmed).toBe(false);
+      expect(moved.currentApprovers).toBeUndefined();
+      truncated = false;
+      expect(
+        (yield* provider.getChangeRequestActivity(reference)).comments[2]?.approvalConfirmed,
+      ).toBe(false);
     }),
   );
 

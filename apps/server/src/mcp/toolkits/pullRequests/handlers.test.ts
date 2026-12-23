@@ -948,6 +948,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
                   },
                 ],
                 commentCount: 2,
+                currentApprovers: [{ login: "julius", name: null, avatarUrl: null }],
                 reviewThreads: activity.reviewThreads.map((thread) => ({
                   ...thread,
                   comments: [edited],
@@ -996,6 +997,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         });
         const commentsOnly = yield* harness.call("pull_request_read", { include: ["comments"] });
         expect(commentsOnly.conversation?.truncated).toBe(false);
+        expect(commentsOnly.conversation?.currentApprovers).toEqual(["julius"]);
         const timestamps = { createdAt: edited.createdAt, editedAt: edited.editedAt };
         expect(commentsOnly.conversation?.comments?.[0]).toMatchObject(timestamps);
         expect(

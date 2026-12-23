@@ -11,7 +11,7 @@ import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
 import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
-import { pullRequestReviewFreshness } from "@t3tools/client-runtime/pull-request-reviewers";
+import { pullRequestReviewerEntries } from "@t3tools/client-runtime/pull-request-reviewers";
 import { matchesPullRequestCommentFilter } from "@t3tools/client-runtime/pull-request-activity-filter";
 import { orderByTime } from "@t3tools/client-runtime/time-order";
 import {
@@ -414,47 +414,29 @@ function instant(iso: string): number {
   return Date.parse(iso);
 }
 
-export function newestPullRequestCommitTime(commits: ReadonlyArray<PullRequestCommit>) {
-  let newest = Number.NEGATIVE_INFINITY;
-  for (const commit of commits) {
-    const at = instant(commit.committedDate);
-    if (at > newest) newest = at;
-  }
-  return newest;
-}
-
 interface PullRequestReviewOutcomeEntry {
   readonly key: string;
   readonly actor: PullRequestActor | null;
   readonly outcome: PullRequestReviewOutcome;
-  readonly at: string;
   readonly stale: boolean;
 }
 
 export function latestPullRequestReviewOutcomes(
-  comments: ReadonlyArray<PullRequestComment>,
-  commits: ReadonlyArray<PullRequestCommit> = [],
+  activity: Pick<PullRequestActivity, "comments" | "commits" | "currentApprovers">,
 ): ReadonlyArray<PullRequestReviewOutcomeEntry> {
-  const newestCommitTime = newestPullRequestCommitTime(commits);
-  const latest = new Map<string, PullRequestReviewOutcomeEntry>();
-  for (const comment of comments) {
-    const outcome = pullRequestReviewOutcome(comment.reviewState);
-    if (outcome === null) continue;
-    const freshness = pullRequestReviewFreshness(comment, newestCommitTime);
-    if (freshness === "historical") continue;
-    const login = comment.author?.login ?? `ghost:${comment.id}`;
-    const current = latest.get(login);
-    // Hosts can return reviews out of order.
-    if (current !== undefined && instant(current.at) > instant(comment.createdAt)) continue;
-    latest.set(login, {
-      key: login,
-      actor: comment.author,
-      outcome,
-      at: comment.createdAt,
-      stale: freshness === "outdated",
-    });
-  }
-  return [...latest.values()].filter((entry) => entry.outcome !== "dismissed");
+  return pullRequestReviewerEntries(activity).flatMap((review) => {
+    const outcome = pullRequestReviewOutcome(review.reviewState);
+    return outcome === null
+      ? []
+      : [
+          {
+            key: review.author?.login ?? `ghost:${review.id}`,
+            actor: review.author,
+            outcome,
+            stale: review.outdated,
+          },
+        ];
+  });
 }
 
 export function resolvePullRequestViewerReview(input: {

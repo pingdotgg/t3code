@@ -447,7 +447,7 @@ describe("decodeAwardEmojiJson", () => {
     expect([...result.reactionsByNoteId]).toEqual([
       ["42", [{ content: "heart", count: 1, actors: ["julius"], viewerHasReacted: false }]],
     ]);
-    expect([...result.approverLogins]).toEqual(["julius"]);
+    expect(result.approvers.get("julius")?.login).toBe("Julius");
     expect([...result.botLogins]).toEqual(["project_278964_bot_89f97e2c"]);
     expect(result.nextCursor).toBeNull();
   });

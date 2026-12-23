@@ -660,6 +660,10 @@ export const ReadPullRequestResult = Schema.Struct({
   ),
   conversation: Schema.optional(
     Schema.Struct({
+      currentApprovers: Schema.optional(Schema.Array(Schema.String)).annotate({
+        description:
+          "Current approver logins confirmed independently of incomplete comment history.",
+      }),
       reviewThreads: Schema.optional(
         Schema.Array(
           Schema.Struct({

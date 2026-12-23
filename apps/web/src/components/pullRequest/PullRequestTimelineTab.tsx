@@ -50,7 +50,6 @@ import {
   groupPullRequestTimelineConversations,
   pullRequestTimelineEventMatches,
   type PullRequestTimelineRow,
-  newestPullRequestCommitTime,
   pullRequestReviewOutcome,
   type PullRequestChatSubject,
   type PullRequestReviewOutcome,
@@ -62,7 +61,10 @@ import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { PullRequestMoreReplies } from "./PullRequestMoreReplies";
 import { PullRequestMarkdownEditor } from "./PullRequestMarkdownEditor";
 import { PullRequestReactionBar } from "./PullRequestReactions";
-import { pullRequestReviewFreshness } from "@t3tools/client-runtime/pull-request-reviewers";
+import {
+  newestPullRequestCommitTime,
+  pullRequestReviewFreshness,
+} from "@t3tools/client-runtime/pull-request-reviewers";
 import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
 import { PullRequestResolveThreadButton } from "./PullRequestResolveThreadButton";
 import {

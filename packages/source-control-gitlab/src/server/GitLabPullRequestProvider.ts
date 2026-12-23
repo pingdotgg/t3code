@@ -451,7 +451,7 @@ export const make = Effect.gen(function* () {
             reactionsByNoteId: new Map<string, ReadonlyArray<PullRequestReaction>>(),
             editedAtByNoteId: new Map<string, string>(),
             botLogins: new Set<string>(),
-            approverLogins: new Set<string>(),
+            approvers: new Map<string, PullRequestActor>(),
             approvalHeadSha: null,
           }),
           // Fresh, not the cached detail: refs from before a push would mark every thread outdated.
@@ -484,7 +484,7 @@ export const make = Effect.gen(function* () {
               for (const note of notes.comments) {
                 if (note.kind !== "review" || !note.author) continue;
                 const login = note.author.login.toLowerCase();
-                if (awards.approverLogins.has(login)) latestByApprover.set(login, note.id);
+                if (awards.approvers.has(login)) latestByApprover.set(login, note.id);
               }
             }
             const findingIds = new Set(discussions.overviewFindingIds);
@@ -506,6 +506,9 @@ export const make = Effect.gen(function* () {
             });
             return {
               reactions: awards.reactions,
+              ...(sameHead && notes.truncated && awards.approvers.size > 0
+                ? { currentApprovers: [...awards.approvers.values()] }
+                : {}),
               comments: notes.comments.map((comment) => ({
                 ...comment,
                 ...(comment.reviewState === "APPROVED"

@@ -1353,7 +1353,7 @@ export interface GitLabAwardEmojiPage {
   readonly reactionsByNoteId: ReadonlyMap<string, ReadonlyArray<PullRequestReaction>>;
   readonly editedAtByNoteId: ReadonlyMap<string, string>;
   readonly botLogins: ReadonlySet<string>;
-  readonly approverLogins: ReadonlySet<string>;
+  readonly approvers: ReadonlyMap<string, PullRequestActor>;
   readonly approvalHeadSha: string | null;
   readonly nextApproverCursor: string | null;
   readonly nextCursor: string | null;
@@ -1371,9 +1371,10 @@ export function decodeAwardEmojiJson(
   const mergeRequest = data.project?.mergeRequest;
   const reactionsByNoteId = new Map<string, ReadonlyArray<PullRequestReaction>>();
   const editedAtByNoteId = new Map<string, string>();
-  const approverLogins = new Set<string>();
+  const approvers = new Map<string, PullRequestActor>();
   for (const user of mergeRequest?.approvedBy?.nodes ?? []) {
-    if (user) approverLogins.add(user.username.toLowerCase());
+    const actor = toActor(user);
+    if (actor) approvers.set(actor.login.toLowerCase(), actor);
   }
   const botLogins = new Set<string>();
   for (const node of mergeRequest?.notes?.nodes ?? []) {
@@ -1391,7 +1392,7 @@ export function decodeAwardEmojiJson(
     reactionsByNoteId,
     editedAtByNoteId,
     botLogins,
-    approverLogins,
+    approvers,
     approvalHeadSha: trimmed(mergeRequest?.diffHeadSha),
     nextApproverCursor: nextActivityCursor(mergeRequest?.approvedBy?.pageInfo),
     nextCursor: nextActivityCursor(mergeRequest?.notes?.pageInfo),

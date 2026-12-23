@@ -173,8 +173,8 @@ layer("GitLabPullRequestCli.layer", (it) => {
       });
       const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
       const result = yield* cli.listReactions({ cwd: "/w", repository: "acme/web", number: 7 });
-      expect(result.approverLogins.size).toBe(101);
-      expect(result.approverLogins.has("last")).toBe(true);
+      expect(result.approvers.size).toBe(101);
+      expect(result.approvers.has("last")).toBe(true);
       expect(result.approvalHeadSha).toBe("head");
     }),
   );

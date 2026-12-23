@@ -2468,7 +2468,7 @@ export const make = Effect.gen(function* () {
       const reactionsByNoteId = new Map<string, ReadonlyArray<PullRequestReaction>>();
       const editedAtByNoteId = new Map<string, string>();
       const botLogins = new Set<string>();
-      const approverLogins = new Set<string>();
+      const approvers = new Map<string, PullRequestActor>();
       let reactions: ReadonlyArray<PullRequestReaction> = [];
       let approvalHeadSha: string | null = null;
       let cursor: string | null = null;
@@ -2499,7 +2499,7 @@ export const make = Effect.gen(function* () {
         for (const [id, values] of data.reactionsByNoteId) reactionsByNoteId.set(id, values);
         for (const [id, editedAt] of data.editedAtByNoteId) editedAtByNoteId.set(id, editedAt);
         for (const login of data.botLogins) botLogins.add(login);
-        for (const login of data.approverLogins) approverLogins.add(login);
+        for (const [login, actor] of data.approvers) approvers.set(login, actor);
         cursor = page < CONVERSATION_PAGES ? data.nextCursor : null;
         approverCursor = data.nextApproverCursor;
         if (approverCursor !== null) {
@@ -2517,7 +2517,7 @@ export const make = Effect.gen(function* () {
         reactionsByNoteId,
         editedAtByNoteId,
         botLogins,
-        approverLogins,
+        approvers,
         approvalHeadSha,
       };
     }),
