@@ -2,7 +2,9 @@ import { settleFormSave, startFormSave } from "@t3tools/client-runtime/environme
 import {
   addProviderTo,
   type NewProviderForm,
+  type newProviderCloseQuestion,
   newProviderForm,
+  newProviderLateFailure,
   type NewProviderView,
   sameSentProvider,
 } from "@t3tools/client-runtime/new-provider";
@@ -10,7 +12,6 @@ import type { ProvidersEnvironment } from "@t3tools/client-runtime/providers-mat
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { msg } from "gt-i18n";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import * as Atom from "effect/reactivity/Atom";
 
@@ -31,8 +32,8 @@ interface AddProviderEditor {
   readonly id: number;
   readonly form: NewProviderForm;
   readonly onAdded: OnAdded;
-  /** Presents the sheet again, on the pages it had. */
-  readonly reopen: (pages: ReadonlyArray<AddProviderPage>) => void;
+  /** Pushes pages of the sheet, the first of which presents it. */
+  readonly open: (pages: ReadonlyArray<AddProviderPage>) => void;
 }
 
 /** A route of the sheet with its params, as `push` takes them. */
@@ -50,13 +51,13 @@ let editors = 0;
 export function startAddProvider(
   environments: ReadonlyArray<ProvidersEnvironment>,
   onAdded: OnAdded,
-  reopen: AddProviderEditor["reopen"],
+  open: AddProviderEditor["open"],
 ): void {
   appAtomRegistry.set(addProviderEditorAtom, {
     id: ++editors,
     form: newProviderForm(environments),
     onAdded,
-    reopen,
+    open,
   });
 }
 
@@ -82,31 +83,39 @@ export function closeAddProvider(id: number): void {
 
 /**
  * Asks before a closed sheet's form is dropped. The system reports a swipe and Back only once the
- * sheet is gone, so Keep editing presents it again.
+ * sheet is gone, so staying presents it again.
  */
-export async function askToDiscardAddProvider(
+export async function askToCloseAddProvider(
   id: number,
   pages: ReadonlyArray<AddProviderPage>,
+  question: NonNullable<ReturnType<typeof newProviderCloseQuestion>>,
   m: MessageResolver,
 ): Promise<void> {
-  const choice = await showAlert(
-    m(msg("Discard changes?")),
-    m(msg("Your unsaved changes will be lost.")),
-    [
-      { title: m(msg("Keep editing")), style: "cancel" },
-      { title: m(msg("Discard changes")), style: "destructive" },
-    ],
-  );
+  const choice = await showAlert(m(question.title), m(question.message), [
+    { title: m(question.stay), style: "cancel" },
+    { title: m(question.leave), style: "destructive" },
+  ]);
   if (choice === 1) closeAddProvider(id);
-  else read(id)?.reopen(pages);
+  else read(id)?.open(pages);
+}
+
+/** Moves on to sign-in, also when the user went back a page while the provider was saved. */
+export function showAddProviderSignIn(id: number, pages: ReadonlyArray<string>): void {
+  // Both a reply and the environment's own report can say it was added.
+  if (!pages.includes("AddProvider") || pages.includes("AddProviderSignIn")) return;
+  read(id)?.open([
+    ...(pages.includes("AddProviderDetails") ? [] : [["AddProviderDetails"] as AddProviderPage]),
+    ["AddProviderSignIn"],
+  ]);
 }
 
 /** Adds the provider where it is still missing. True once every chosen environment has it. */
 export async function saveAddProvider(
   id: number,
-  sent: NonNullable<NewProviderView["sent"]>,
-  { chosen, reached, waiting }: NewProviderView["targets"],
+  { sent, targets: { chosen, reached, waiting }, title }: NewProviderView,
+  m: MessageResolver,
 ): Promise<boolean> {
+  if (sent === null) return false;
   updateAddProvider(id, (form) => ({
     ...form,
     attempted: true,
@@ -126,6 +135,12 @@ export async function saveAddProvider(
         { reportFailure: false, reportDefect: false },
       ),
   );
+  if (read(id) === null) {
+    // The sheet that would say so was closed meanwhile.
+    const failure = newProviderLateFailure(outcome, title, m);
+    if (failure !== null) void showAlert(failure.title, failure.message);
+    return false;
+  }
   updateAddProvider(id, (form) => ({
     ...form,
     choice: settleFormSave(form.choice, sent, reached, outcome, sameSentProvider),

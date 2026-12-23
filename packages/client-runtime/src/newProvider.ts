@@ -594,6 +594,46 @@ export const hasNewProviderInput = (
       Object.values(secrets).some((secret) => !isBlankSecretDraft(secret)),
   );
 
+/** What to ask before the sheet closes, or null when closing it loses nothing. */
+export function newProviderCloseQuestion(
+  form: NewProviderForm,
+  view: NewProviderView | null,
+  environments: ReadonlyArray<ProvidersEnvironment>,
+) {
+  if (view?.targets.complete === true) return null;
+  if (form.choice.saving.size > 0) {
+    return {
+      title: msg("Close while it's being added?"),
+      message: msg("It's still added once that finishes."),
+      stay: msg("Keep open"),
+      leave: msg("Close"),
+    };
+  }
+  return hasNewProviderInput(form, environments)
+    ? {
+        title: msg("Discard changes?"),
+        message: msg("Your unsaved changes will be lost."),
+        stay: msg("Keep editing"),
+        leave: msg("Discard changes"),
+      }
+    : null;
+}
+
+/** What to say when a save fails after its sheet was closed, or null when all of it worked. */
+export const newProviderLateFailure = (
+  outcome: EnvironmentWriteOutcome<ProvidersEnvironment>,
+  title: string,
+  resolve: M,
+): { readonly title: string; readonly message: string } | null =>
+  outcome.failed.length === 0
+    ? null
+    : {
+        title: resolve(msg`Could not add ${{ provider: title }}`),
+        message: outcome.failed
+          .map(({ environment, reason }) => `${environment.label}: ${reason(resolve)}`)
+          .join("\n"),
+      };
+
 export type NewProviderProblem = "name" | "id" | ProviderTextId;
 
 /**
@@ -623,10 +663,10 @@ function applySecrets(
   picked: ReadonlyArray<ProvidersEnvironment>,
   resolve: M,
 ) {
-  let { config } = draft;
+  let { config, environment } = draft;
   const secretProblems: ProviderTextId[] = [];
   for (const [id, typed] of Object.entries(secrets)) {
-    const description = describe({ ...draft, config });
+    const description = describe({ ...draft, config, environment });
     const setting = description && providerSecretSettings(description).find((s) => s.id === id);
     if (setting === undefined) continue;
     const settled = settleProviderSecret(
@@ -638,9 +678,10 @@ function applySecrets(
     if ("problem" in settled) secretProblems.push(id as ProviderTextId);
     else if (settled.next !== null) {
       config = settled.next.config as NewProviderDraft["config"];
+      environment = settled.next.environment;
     }
   }
-  return { withSecrets: { ...draft, config }, secretProblems };
+  return { withSecrets: { ...draft, config, environment }, secretProblems };
 }
 
 /** One of the new provider's secrets, for its own page: as typed, and what is wrong with it. */
@@ -679,10 +720,10 @@ export function newProviderView(
   const { texts, secrets } = shown;
   const taken = takenProviderInstanceIds(...ready.map(({ config }) => config.settings));
   // Only the provider's first account goes by the provider's own name.
-  const suggestedName = taken.has(defaultInstanceIdForDriver(driver)) ? "" : entry.draft.label;
+  const needsName = taken.has(defaultInstanceIdForDriver(driver));
   const draft: NewProviderDraft = {
     ...shown.draft,
-    label: shown.named ? shown.draft.label : suggestedName,
+    label: shown.named || !needsName ? shown.draft.label : "",
   };
   const describe = (edited: NewProviderDraft) =>
     // An environment that is away doesn't take the details with it.
@@ -720,9 +761,10 @@ export function newProviderView(
         });
   return {
     definition: providerClients.get(draft.driver)!,
+    title: providerClients.get(draft.driver)?.label ?? String(draft.driver),
     draft,
-    /** Changes when the name does without being typed. */
-    suggestedName,
+    /** Whether the provider has an account there, so that a name of its own is needed. */
+    needsName,
     nameProblem,
     texts,
     secrets,

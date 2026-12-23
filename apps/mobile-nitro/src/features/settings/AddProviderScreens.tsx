@@ -6,7 +6,7 @@ import {
 import {
   applyNewProviderInstance,
   chooseNewProvider,
-  hasNewProviderInput,
+  newProviderCloseQuestion,
   hasSignedInAccount,
   MULTIPLE_ACCOUNTS_FAQ_URL,
   type NewProviderDefinition,
@@ -40,9 +40,10 @@ import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import {
   addProviderEditorAtom,
   type AddProviderPage,
-  askToDiscardAddProvider,
+  askToCloseAddProvider,
   closeAddProvider,
   saveAddProvider,
+  showAddProviderSignIn,
   updateAddProvider,
 } from "./addProviderEditor.ts";
 import { ActionRow, ChoiceRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
@@ -112,7 +113,8 @@ function ProviderChoices({ id, form, view, environments, saving, change }: Edito
   const m = useMessages();
   const navigation = useSettingsNavigation();
   const leave = useEffectEvent(() => {
-    if (view?.targets.complete === true || !hasNewProviderInput(form, environments)) {
+    const question = newProviderCloseQuestion(form, view, environments);
+    if (question === null) {
       closeAddProvider(id);
       return;
     }
@@ -120,7 +122,7 @@ function ProviderChoices({ id, form, view, environments, saving, change }: Edito
     const pages = routes
       .slice(routes.findIndex(({ name }) => name === "AddProvider"))
       .map(({ name, params }) => [name, params] as AddProviderPage);
-    void askToDiscardAddProvider(id, pages, m);
+    void askToCloseAddProvider(id, pages, question, m);
   });
   useEffect(() => navigation.addListener("beforeRemove", () => leave()), [navigation]);
   const { featured, more } = newProviderOptions(environments);
@@ -246,11 +248,14 @@ function ProviderDetails(
   const problems = new Set<NewProviderProblem>(form.attempted ? view.problems : []);
   const environmentProblem = environmentFormProblem(targets, form.attempted && !saving, m);
 
-  const signIn = () => {
-    // Both a reply and the environment's own report can say it was added.
-    if (navigation.isFocused()) navigation.push("AddProviderSignIn");
-  };
-  const showLanded = useEffectEvent(signIn);
+  const signIn = () =>
+    showAddProviderSignIn(
+      id,
+      navigation.getState().routes.map(({ name }) => name),
+    );
+  const showLanded = useEffectEvent(() => {
+    if (navigation.isFocused()) signIn();
+  });
   const landed = targets.complete && targets.landed;
   // A save whose reply was lost completes when its environment reconnects and reports the provider.
   useEffect(() => {
@@ -276,7 +281,7 @@ function ProviderDetails(
       });
       return;
     }
-    if (await saveAddProvider(id, sent, targets)) signIn();
+    if (await saveAddProvider(id, view, m)) signIn();
     else setScrollTo({ key: several ? "environments" : "accentColor" });
   };
 
@@ -304,7 +309,7 @@ function ProviderDetails(
       )}
     >
       <FieldRow
-        key={`name:${view.suggestedName}:${sentName}`}
+        key={`name:${view.needsName}:${sentName}`}
         label={m(msg("Name"))}
         placeholder={m(msg("Name, e.g. Work"))}
         defaultValue={draft.label}

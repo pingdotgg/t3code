@@ -8,7 +8,7 @@ import {
   addProviderTo,
   applyNewProviderInstance,
   chooseNewProvider,
-  hasNewProviderInput,
+  newProviderCloseQuestion,
   hasSignedInAccount,
   MULTIPLE_ACCOUNTS_FAQ_URL,
   type NewProviderDefinition,
@@ -118,7 +118,15 @@ export function AddProviderSheet(props: {
   const back = (step: Step) => () => setSteps((current) => current.slice(0, current.indexOf(step)));
   // Both a reply and the environment's own report can say it was added.
   const showSignIn = () =>
-    setSteps((open) => (open.at(-1) === "details" ? [...open, "sign-in"] : open));
+    setSteps((open) => {
+      if (open.at(-1) === "sign-in") return open;
+      // Also when the user went back a page while it was saved.
+      return [
+        ...(environments.length > 1 ? (["environments"] as const) : []),
+        "details",
+        "sign-in",
+      ];
+    });
   const save = async (current: NewProviderView) => {
     Keyboard.dismiss();
     if (saving) return;
@@ -250,12 +258,15 @@ export function AddProviderSheet(props: {
             </SheetFormScrollView>
           ),
         };
-  const askToDiscard = () =>
-    Dialog.alert(gt`Discard changes?`, gt`Your unsaved changes will be lost.`, [
-      { text: gt`Keep editing`, style: "cancel" },
-      { text: gt`Discard changes`, style: "destructive", onPress: () => setDiscarded(true) },
-    ]);
-  const unsaved = view?.targets.complete !== true && hasNewProviderInput(form, environments);
+  const question = newProviderCloseQuestion(form, view, environments);
+  const askToClose =
+    question === null
+      ? undefined
+      : () =>
+          Dialog.alert(m(question.title), m(question.message), [
+            { text: m(question.stay), style: "cancel" },
+            { text: m(question.leave), style: "destructive", onPress: () => setDiscarded(true) },
+          ]);
   const { featured, more } = newProviderOptions(environments);
 
   return (
@@ -263,7 +274,7 @@ export function AddProviderSheet(props: {
       title={gt({ context: "verb, adds a provider" })`Add provider`}
       fullHeight
       open={!finished && !discarded}
-      onCloseRequest={unsaved ? askToDiscard : undefined}
+      onCloseRequest={askToClose}
       dismissDisabled={saving}
       pages={[
         ...(environmentsPage === null ? [] : [environmentsPage]),
