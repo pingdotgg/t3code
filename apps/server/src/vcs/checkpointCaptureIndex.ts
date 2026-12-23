@@ -6,6 +6,8 @@ import * as Option from "effect/Option";
 import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { VcsCheckpointStorageError } from "@t3tools/contracts";
+
 import { IN_PROCESS_INDEX_DIFF_MAX_BYTES, indexHasAdditionalEntries } from "./gitIndexStat.ts";
 import type * as VcsDriver from "./VcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
@@ -20,7 +22,7 @@ const DIRECTORY = "t3-checkpoint-indexes";
 const IDLE_MS = 14 * 24 * 60 * 60 * 1000;
 const MAX_INDEXES = 32;
 const LIST_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
-// A listing grows with the workspace, not the change, so it is checked in parts of this size.
+// A listing grows with the workspace, not the change, so Git is asked about parts of this size.
 const LISTING_PART_BYTES = 4 * 1024 * 1024;
 
 const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
@@ -405,13 +407,13 @@ export const make = (
       const staged = stagedPaths(input);
       if (staged === undefined) return undefined;
 
-      const listing = `${input.indexFile}.diff`;
+      // Read from stdout: Git exits 0 when `--output` runs out of disk and leaves a cut file.
+      const chunks: Uint8Array[] = [];
       yield* execute({
         operation,
         cwd: input.topLevel,
         args: [
           "diff-tree",
-          `--output=${listing}`,
           "-r",
           "-z",
           "--raw",
@@ -420,14 +422,16 @@ export const make = (
           meta.tree,
           input.head,
         ],
+        maxOutputBytes: 4_096,
+        outputMode: "truncate",
+        onStdoutChunk: (chunk) => chunks.push(chunk),
       });
-      const file = yield* fileSystem.open(listing, { flag: "r" });
+      const listing = Buffer.concat(chunks);
       const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
       let pending = "";
-      while (true) {
-        const part = yield* file.readAlloc(LISTING_PART_BYTES);
-        if (Option.isNone(part)) break;
-        const fields = (pending + decoder.decode(part.value, { stream: true })).split("\0");
+      for (let start = 0; start < listing.length; start += LISTING_PART_BYTES) {
+        const part = listing.subarray(start, start + LISTING_PART_BYTES);
+        const fields = (pending + decoder.decode(part, { stream: true })).split("\0");
         const complete = fields.length - 1 - ((fields.length - 1) % 2);
         pending = fields.slice(complete).join("\0");
         // Records are ":<old mode> <new mode> <old oid> <new oid> <status> NUL <path> NUL".
@@ -509,15 +513,29 @@ export const make = (
           yield* fileSystem.utimes(input.indexFile, indexTime, indexTime);
         }
       }
+      // A record without its end is a cut listing; the paths after it were never checked.
+      if (pending + decoder.decode() !== "") return undefined;
       return { tree: meta.tree, checksum: meta.checksum };
     },
     (effect, input) =>
       effect.pipe(
-        Effect.scoped,
-        Effect.ensuring(
-          fileSystem.remove(`${input.indexFile}.diff`, { force: true }).pipe(Effect.ignore),
-        ),
         Effect.orElseSucceed(() => undefined),
+        // Left behind, the link would let the rebuild write through to the saved index.
+        Effect.tap((claimed) =>
+          claimed === undefined
+            ? fileSystem.remove(input.indexFile, { force: true }).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new VcsCheckpointStorageError({
+                      operation,
+                      cwd: input.location.cwd,
+                      stage: "isolate",
+                      cause,
+                    }),
+                ),
+              )
+            : Effect.void,
+        ),
       ),
   );
 
