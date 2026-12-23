@@ -44,11 +44,14 @@ export const sweepStaleAtomicWriteDirectories = Effect.fn(
     yield* Effect.gen(function* () {
       if (!(yield* isStale(tempDirectory, "Directory"))) return;
       // Anything besides our own payload means the folder belongs to someone else.
-      for (const entry of yield* fs.readDirectory(tempDirectory)) {
+      const entries = yield* fs.readDirectory(tempDirectory);
+      for (const entry of entries) {
         if (entry !== ATOMIC_WRITE_TEMP_FILE) return;
         if (!(yield* isStale(path.join(tempDirectory, entry), "File"))) return;
       }
-      yield* fs.remove(tempDirectory, { recursive: true });
+      // Not recursive, so a file that arrived since the check keeps its folder.
+      for (const entry of entries) yield* fs.remove(path.join(tempDirectory, entry));
+      yield* fs.remove(tempDirectory);
       deleted += 1;
     }).pipe(Effect.ignore);
   }
