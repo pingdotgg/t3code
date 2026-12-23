@@ -18,6 +18,7 @@ import {
 import {
   emptySelection,
   isSelected,
+  onlySelection,
   changeBatches,
   selectionChanges,
   toggleOnlySelection,
@@ -161,12 +162,18 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
   // Loaded rows first: they carry the request state mutations update.
   const latest = [...(result.data?.candidates ?? []), ...(searchResult.data?.candidates ?? [])];
   const single = result.data?.multiple === false;
+  const listed = latest.map((entry) => ({
+    key: `${entry.kind}:${entry.id}`,
+    item: entry,
+    hostSelected: entry.isRequested,
+  }));
+  const picks = single ? onlySelection(draft, listed) : draft;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- picks are sent when the sheet leaves the navigation stack, however it is dismissed
   useEffect(
     () =>
       navigation.addListener("beforeRemove", () => {
         const { add, remove } = selectionChanges(
-          draft,
+          picks,
           (key, person) =>
             latest.find((entry) => `${entry.kind}:${entry.id}` === key)?.isRequested ??
             person.isRequested,
@@ -209,7 +216,7 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
           .then(() => send(add, true))
           .then(() => refreshSearch?.());
       }),
-    [navigation, draft, latest, request, target, hostQuery, searchResult.refresh, gt, m],
+    [navigation, picks, latest, request, target, hostQuery, searchResult.refresh, gt, m],
   );
   const reviewerSearch: AppBarSearch | undefined = listCandidates
     ? {
@@ -236,7 +243,7 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
             ref={listRef}
             data={candidates}
             keyExtractor={(candidate) => `${candidate.kind}:${candidate.id}`}
-            extraData={{ allowed, draft, single }}
+            extraData={{ allowed, picks, single }}
             estimatedItemSize={64}
             recycleItems
             renderScrollComponent={NativeScrollView}
@@ -269,7 +276,7 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
             }
             renderItem={({ item }) => {
               const id = `${item.kind}:${item.id}`;
-              const requested = isSelected(draft, id, item.isRequested);
+              const requested = isSelected(picks, id, item.isRequested);
               return (
                 <Pressable
                   accessibilityRole="button"
@@ -287,17 +294,7 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
                   onPress={() =>
                     setDraft((current) =>
                       single
-                        ? toggleOnlySelection(
-                            current,
-                            id,
-                            item,
-                            item.isRequested,
-                            latest.map((entry) => ({
-                              key: `${entry.kind}:${entry.id}`,
-                              item: entry,
-                              hostSelected: entry.isRequested,
-                            })),
-                          )
+                        ? toggleOnlySelection(current, id, item, item.isRequested, listed)
                         : toggleSelection(current, id, item, item.isRequested),
                     )
                   }

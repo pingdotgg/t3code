@@ -4,6 +4,7 @@ import {
   emptySelection,
   isSelected,
   matchingPullRequestLabels,
+  onlySelection,
   selectionChanges,
   toggleOnlySelection,
   toggleSelection,
@@ -68,6 +69,16 @@ describe("pull request selection draft", () => {
     let draft = only(emptySelection(), "search-hit");
     draft = only(draft, "docs");
     expect(selectionChanges(draft, hostSelected)).toEqual({ add: ["docs"], remove: ["bug"] });
+
+    // The host's reviewer changed from bug to chore after the pick.
+    const refreshed = listed.map((entry) => ({ ...entry, hostSelected: entry.key === "chore" }));
+    expect(selectionChanges(onlySelection(draft, refreshed), (key) => key === "chore")).toEqual({
+      add: ["docs"],
+      remove: ["chore"],
+    });
+    // Tapping chore, now shown as taken off, keeps it and drops the pick.
+    const kept = toggleOnlySelection(draft, "chore", "chore", true, refreshed);
+    expect(selectionChanges(kept, (key) => key === "chore")).toEqual({ add: [], remove: [] });
 
     draft = only(draft, "docs");
     expect(selectionChanges(draft, hostSelected)).toEqual({ add: [], remove: ["bug"] });
