@@ -1544,7 +1544,8 @@ export const layer: Layer.Layer<
               ],
             });
           }).pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(scope));
-          return row;
+          // Leave the row to the late write: a retried failure must not put it back to running.
+          return null;
         });
         const providerThreadOwnerLost = yield* Ref.make(false);
         const pendingBackgroundProviderTurns = new Set<ProviderTurnId>();
@@ -2840,19 +2841,6 @@ export const layer: Layer.Layer<
                             ),
                     ),
                   );
-        const turnWatch = yield* (
-          input.session.subscribeEvents?.((event) => {
-            if (
-              event.type === "provider_turn.updated" &&
-              event.providerTurn.runAttemptId === input.attempt.id &&
-              event.providerTurn.providerThreadId === input.providerThread.id
-            ) {
-              announcedTurn = event.providerTurn;
-              Deferred.doneUnsafe(turnAnnounced, Exit.void);
-            }
-            return false;
-          }) ?? Effect.succeed({ events: Stream.empty, close: Effect.void })
-        );
         // By its id alone, so background work and a later run's turn are never touched.
         const stopAnnouncedTurn = Effect.map(Ref.get(latestRootProviderTurn), (stored) => ({
           stored,
@@ -2865,7 +2853,7 @@ export const layer: Layer.Layer<
           ),
         );
         let failedStartTurn: OrchestrationV2ProviderTurn | null = null;
-        yield* Effect.andThen(shouldStart, startTurn).pipe(
+        const start = Effect.andThen(shouldStart, startTurn).pipe(
           Effect.tap(() => launches.accepted(input.attempt.id)),
           // Wait for acceptance so abandoned startup cannot leave a refresher
           // on the already-detached ingestion fiber.
@@ -2934,7 +2922,21 @@ export const layer: Layer.Layer<
               ),
             ),
           ),
-          Effect.ensuring(
+        );
+        yield* Effect.acquireUseRelease(
+          input.session.subscribeEvents?.((event) => {
+            if (
+              event.type === "provider_turn.updated" &&
+              event.providerTurn.runAttemptId === input.attempt.id &&
+              event.providerTurn.providerThreadId === input.providerThread.id
+            ) {
+              announcedTurn = event.providerTurn;
+              Deferred.doneUnsafe(turnAnnounced, Exit.void);
+            }
+            return false;
+          }) ?? Effect.succeed({ events: Stream.empty, close: Effect.void }),
+          () => start,
+          (turnWatch) =>
             Effect.suspend(() =>
               // The session can publish the turn after the start returned, or after its run failed
               // and nothing reads its events. The watch ends early with the session, which takes
@@ -2951,7 +2953,6 @@ export const layer: Layer.Layer<
                   )
                 : turnWatch.close,
             ),
-          ),
         );
       }),
     } satisfies RunExecutionServiceV2Shape);
