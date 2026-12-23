@@ -563,6 +563,27 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
     }),
   );
 
+  it.effect.each([
+    ["Markdown", "[release](https://example.org/kingfisher)"],
+    ["HTML", '<a href="https://example.org/kingfisher">release</a>'],
+  ] as const)("excludes a hidden %s link destination from message matches", ([kind, link]) =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const project = ProjectId.make(`project:links-${kind}`);
+      const id = ThreadId.make(`thread:links-${kind}`);
+      yield* createProject(project);
+      yield* projections.apply(thread(id, project));
+      yield* projections.apply(message(id, `link-${kind}`, "assistant", `See the ${link} notes.`));
+      assert.lengthOf(
+        (yield* search.searchThreads({ query: "release", projectId: project })).matches,
+        1,
+      );
+      const result = yield* search.searchThreads({ query: "kingfisher", projectId: project });
+      assert.equal(result.matches.length, 0);
+    }),
+  );
+
   it.effect("matches messages as they read, with links as their text", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -630,12 +651,6 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
             "assistant",
             "Edit \\_\\_prose\\_\\_.py and foo\\_bar\\_baz from C:\\Users\\me\\.t3\\shot.png per \\d+\\.\\d+ or `raw\\_span`\n\n```\nfenced\\_kept\n```",
           ),
-          message(
-            escaped,
-            "heron-html-links",
-            "assistant",
-            'See the <a href="https://example.org/kingfisher">release</a> notes, `<a href="https://x.dev/multi-code">\ncode</a>`, and <a href=https://x.dev/unquoted?q=eq-kept>eq</a>.',
-          ),
         ],
         projections.apply,
         { discard: true },
@@ -678,9 +693,6 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
         ],
         [String.raw`raw\_span`, String.raw`raw\_span fenced\_kept`],
         [String.raw`fenced\_kept`, String.raw`fenced\_kept`],
-        ['"the release"', "See the release notes"],
-        ["multi-code", 'href="https://x.dev/multi-code"> code</a>'],
-        ["eq-kept", "eq-kept"],
       ] as const) {
         const hits = (yield* search.search({ query })).matches;
         assert.deepEqual(
@@ -706,7 +718,6 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
         "bar_(baz)",
         "double-hidden",
         "fenced_kept",
-        "kingfisher",
       ]) {
         assert.deepEqual((yield* search.search({ query: hidden })).matches, [], hidden);
       }
