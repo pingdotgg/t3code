@@ -1,4 +1,5 @@
 import type { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import { officePreviewKind } from "@t3tools/shared/filePreview";
 import type { Directory } from "expo-file-system";
 import type { SharingOptions } from "expo-sharing";
 import { type M, getMessages, msg } from "gt-react-native";
@@ -200,6 +201,12 @@ export async function openAttachmentInViewer(input: {
   const { File } = await import("expo-file-system");
   const { requireNativeModule } = await import("expo");
   if (input.signal.aborted) return;
+  const mimeType = input.attachment.mimeType.split(";", 1)[0]?.trim() || "application/octet-stream";
+  // Windows browsers label .rtf files as Word documents, and Android offers only apps for that type.
+  const viewerMimeType =
+    mimeType === "application/msword" && officePreviewKind(input.attachment) === "rtf"
+      ? "application/rtf"
+      : mimeType;
   const cached = await createCachedAttachmentFile(input.attachment);
   try {
     if (/^(file|content):/.test(input.uri)) {
@@ -212,10 +219,7 @@ export async function openAttachmentInViewer(input: {
     try {
       await requireNativeModule<{ openFile(uri: string, mimeType: string): Promise<void> }>(
         "T3NativeControls",
-      ).openFile(
-        cached.file.uri,
-        input.attachment.mimeType.split(";", 1)[0]?.trim() || "application/octet-stream",
-      );
+      ).openFile(cached.file.uri, viewerMimeType);
       cached.retainAfterHandoff();
     } finally {
       endHandoff();
