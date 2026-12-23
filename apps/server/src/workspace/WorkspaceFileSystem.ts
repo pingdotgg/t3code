@@ -179,8 +179,8 @@ export class WorkspaceFileSystem extends Context.Service<
 
 const UTF8_BOM = "\uFEFF";
 
-const hasUtf8BomBytes = (bytes: Uint8Array) =>
-  bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+const hasUtf8Bom = (bytes: Uint8Array) =>
+  bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
 
 async function startsWithUtf8Bom(filePath: string): Promise<boolean> {
   const handle = await NodeFSP.open(
@@ -193,24 +193,13 @@ async function startsWithUtf8Bom(filePath: string): Promise<boolean> {
   if (!handle) return false;
   try {
     const { bytesRead, buffer } = await handle.read(Buffer.alloc(3), 0, 3, 0);
-    return hasUtf8BomBytes(buffer.subarray(0, bytesRead));
+    return hasUtf8Bom(buffer.subarray(0, bytesRead));
   } catch {
     return false;
   } finally {
     await handle.close();
   }
 }
-
-const lstatTarget = (filePath: string) =>
-  NodeFSP.lstat(filePath, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
-    throw error;
-  });
-
-const isSameRegularFile = (
-  a: NodeFS.BigIntStats,
-  b: NodeFS.BigIntStats | null,
-): b is NodeFS.BigIntStats => b !== null && b.isFile() && a.dev === b.dev && a.ino === b.ino;
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -686,7 +675,9 @@ export const make = Effect.gen(function* () {
     return { relativePath: target.relativePath, realTargetPath };
   });
 
-  const writeConditionalTarget = Effect.fn("WorkspaceFileSystem.writeConditionalTarget")(function* (
+  // Compares and writes through one handle, so a file renamed into place in between is never written.
+  // An edit in place after the last check cannot be detected; no file API compares and writes atomically.
+  const writeIfUnchanged = Effect.fn("WorkspaceFileSystem.writeIfUnchanged")(function* (
     input: ProjectWriteFileInput,
     target: { readonly relativePath: string; readonly realTargetPath: string },
     ifRevisions: ReadonlyArray<string>,
@@ -698,176 +689,119 @@ export const make = Effect.gen(function* () {
         relativePath: input.relativePath,
       });
     }
-    const replacesFile = yield* fileSystem
-      .exists(realTargetPath)
-      .pipe(Effect.orElseSucceed(() => false));
-    if (replacesFile) {
-      yield* fileSystem.makeDirectory(path.dirname(realTargetPath), { recursive: true }).pipe(
-        Effect.mapError(
-          (cause) =>
-            new WorkspaceFileSystemOperationError({
-              workspaceRoot: input.cwd,
-              relativePath: input.relativePath,
-              resolvedPath: realTargetPath,
-              operationPath: path.dirname(realTargetPath),
-              operation: "make-directory",
-              cause,
-            }),
+    const fileContext = {
+      workspaceRoot: input.cwd,
+      relativePath: input.relativePath,
+      resolvedPath: realTargetPath,
+    };
+    const attempt = <A>(
+      operation: WorkspaceFileSystemOperationError["operation"],
+      run: () => Promise<A>,
+    ) =>
+      Effect.tryPromise({
+        try: run,
+        catch: (cause) =>
+          new WorkspaceFileSystemOperationError({
+            ...fileContext,
+            operationPath: realTargetPath,
+            operation,
+            cause,
+          }),
+      });
+    const statTarget = attempt("stat", () =>
+      NodeFSP.lstat(realTargetPath, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
+        throw error;
+      }),
+    );
+
+    let handle: NodeFSP.FileHandle | undefined;
+    let finished = false;
+    // Node closes a handle once its pending calls return, so a read that hangs is not waited for.
+    const release = Effect.sync(() => {
+      finished = true;
+      void handle?.close().catch(() => undefined);
+    });
+
+    const compare = Effect.gen(function* () {
+      const opened = yield* attempt("open", async () => {
+        handle = await NodeFSP.open(
+          realTargetPath,
+          // No O_TRUNC: the text on disk has to survive until it is compared.
+          NodeFS.constants.O_RDWR |
+            (NodeFS.constants.O_NOFOLLOW ?? 0) |
+            (NodeFS.constants.O_NONBLOCK ?? 0),
+        );
+        // The save timed out while the open hung, so its release found no handle to close.
+        if (finished) await handle.close();
+        return handle;
+      }).pipe(
+        Effect.catchIf(
+          ({ cause }) => {
+            const code = (cause as NodeJS.ErrnoException).code;
+            return code === "ENOENT" || code === "ENOTDIR";
+          },
+          () => Effect.fail(new WorkspaceFileChangedError(fileContext)),
         ),
       );
-    }
-    const changedError = () =>
-      new WorkspaceFileChangedError({
-        workspaceRoot: input.cwd,
-        relativePath: input.relativePath,
-        resolvedPath: realTargetPath,
+      const stat = yield* attempt("stat", () => opened.stat({ bigint: true }));
+      if (!stat.isFile()) return yield* new WorkspacePathNotFileError(fileContext);
+      if (stat.size > SAVE_COMPARE_MAX_BYTES) {
+        return yield* new WorkspaceFileChangedError(fileContext);
+      }
+      const buffer = Buffer.alloc(Number(stat.size));
+      let offset = 0;
+      while (offset < buffer.length) {
+        const { bytesRead } = yield* attempt("read", () =>
+          opened.read(buffer, offset, buffer.length - offset, offset),
+        );
+        if (bytesRead <= 0) break;
+        offset += bytesRead;
+      }
+      const bytes = buffer.subarray(0, offset);
+      const disk = yield* Effect.try({
+        try: () => new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+        catch: () => new WorkspaceFileChangedError(fileContext),
       });
-    const operationError = (
-      operation: "open" | "stat" | "read" | "write-file" | "close",
-      cause: unknown,
-    ) =>
-      new WorkspaceFileSystemOperationError({
-        workspaceRoot: input.cwd,
-        relativePath: input.relativePath,
-        resolvedPath: realTargetPath,
-        operationPath: realTargetPath,
-        operation,
-        cause,
-      });
+      // The text to write is fine too: another client, or a save whose answer got lost, wrote it.
+      const accepted = [...ifRevisions, fileContentRevision(input.contents)];
+      if (bytes.includes(0) || !accepted.includes(fileContentRevision(disk))) {
+        return yield* new WorkspaceFileChangedError(fileContext);
+      }
+      return { opened, stat, hasBom: hasUtf8Bom(bytes) };
+    });
 
-    let readActive = false;
-    let releaseRequested = false;
-    yield* Effect.acquireUseRelease(
-      Effect.tryPromise({
-        // Open without O_TRUNC so a renamed replacement is never truncated before the check.
-        try: () =>
-          NodeFSP.open(
-            realTargetPath,
-            NodeFS.constants.O_RDWR |
-              (NodeFS.constants.O_NOFOLLOW ?? 0) |
-              (NodeFS.constants.O_NONBLOCK ?? 0),
-          ),
-        catch: (cause) => {
-          const code = (cause as NodeJS.ErrnoException | undefined)?.code;
-          if (code === "ENOENT" || code === "ENOTDIR") return changedError();
-          if (code === "EISDIR") {
-            return new WorkspacePathNotFileError({
-              workspaceRoot: input.cwd,
-              relativePath: input.relativePath,
-              resolvedPath: realTargetPath,
-            });
-          }
-          return operationError("open", cause);
-        },
-      }),
-      (handle) =>
-        Effect.gen(function* () {
-          const readHandle = Effect.suspend(() => {
-            if (releaseRequested) return Effect.fail(changedError());
-            readActive = true;
-            return Effect.gen(function* () {
-              const openedStat = yield* Effect.tryPromise({
-                try: () => handle.stat({ bigint: true }),
-                catch: (cause) => operationError("stat", cause),
-              });
-              if (!openedStat.isFile()) {
-                return yield* new WorkspacePathNotFileError({
-                  workspaceRoot: input.cwd,
-                  relativePath: input.relativePath,
-                  resolvedPath: realTargetPath,
-                });
-              }
-              if (openedStat.size > BigInt(SAVE_COMPARE_MAX_BYTES)) {
-                return yield* changedError();
-              }
-              const bytesToRead = Number(openedStat.size);
-              const buffer = Buffer.alloc(bytesToRead);
-              let offset = 0;
-              while (offset < bytesToRead) {
-                const { bytesRead } = yield* Effect.tryPromise({
-                  try: () => handle.read(buffer, offset, bytesToRead - offset, offset),
-                  catch: (cause) => operationError("read", cause),
-                });
-                if (bytesRead <= 0) break;
-                offset += bytesRead;
-              }
-              const fileBytes = buffer.subarray(0, offset);
-              if (fileBytes.includes(0)) return yield* changedError();
-              const diskContents = yield* Effect.try({
-                try: () => new TextDecoder("utf-8", { fatal: true }).decode(fileBytes),
-                catch: changedError,
-              });
-              // The text to write is fine too: another client, or a save whose answer got lost, wrote it.
-              const accepted = [...ifRevisions, fileContentRevision(input.contents)];
-              if (!accepted.includes(fileContentRevision(diskContents))) {
-                return yield* changedError();
-              }
-              return { openedStat, hasBom: hasUtf8BomBytes(fileBytes) };
-            });
-          }).pipe(
-            Effect.ensuring(
-              Effect.suspend(() => {
-                if (!readActive) return Effect.void;
-                readActive = false;
-                return releaseRequested
-                  ? Effect.promise(() => handle.close().catch(() => undefined))
-                  : Effect.void;
-              }),
-            ),
-          );
-
-          const { openedStat, hasBom } = yield* inReadLane(readHandle).pipe(
-            Effect.catchTags({
-              TimeoutError: (cause) => Effect.fail(operationError("read", cause)),
-            }),
-          );
-
-          const beforeWrite = yield* Effect.tryPromise({
-            try: () => lstatTarget(realTargetPath),
-            catch: (cause) => operationError("stat", cause),
-          });
-          if (
-            !isSameRegularFile(openedStat, beforeWrite) ||
-            beforeWrite.size !== openedStat.size ||
-            beforeWrite.mtimeNs !== openedStat.mtimeNs
-          ) {
-            return yield* changedError();
-          }
-
-          // readFile decodes the BOM away, so an editor save would otherwise drop it from the file.
-          const contents =
-            hasBom && !input.contents.startsWith(UTF8_BOM)
-              ? UTF8_BOM + input.contents
-              : input.contents;
-
-          yield* Effect.tryPromise({
-            try: async () => {
-              await NodeFSP.writeFile(handle, contents);
-              await handle.truncate(Buffer.byteLength(contents));
-            },
-            catch: (cause) => operationError("write-file", cause),
-            // An interrupted write goes on in the OS, so the lock is kept until it is done.
-          }).pipe(Effect.uninterruptible);
-
-          const afterWrite = yield* Effect.tryPromise({
-            try: () => lstatTarget(realTargetPath),
-            catch: (cause) => operationError("stat", cause),
-          });
-          if (!isSameRegularFile(openedStat, afterWrite)) {
-            return yield* changedError();
-          }
+    yield* Effect.gen(function* () {
+      const { opened, stat, hasBom } = yield* inReadLane(compare).pipe(
+        Effect.catchTags({
+          TimeoutError: (cause) => attempt("read", () => Promise.reject(cause)),
         }),
-      (handle) =>
-        Effect.suspend(() => {
-          releaseRequested = true;
-          return readActive
-            ? Effect.void
-            : Effect.tryPromise({
-                try: () => handle.close(),
-                catch: (cause) => operationError("close", cause),
-              });
-        }),
-    );
+      );
+      const before = yield* statTarget;
+      if (
+        before === null ||
+        before.dev !== stat.dev ||
+        before.ino !== stat.ino ||
+        before.size !== stat.size ||
+        before.mtimeNs !== stat.mtimeNs
+      ) {
+        return yield* new WorkspaceFileChangedError(fileContext);
+      }
+      // readFile decodes the BOM away, so an editor save would otherwise drop it from the file.
+      const contents =
+        hasBom && !input.contents.startsWith(UTF8_BOM) ? UTF8_BOM + input.contents : input.contents;
+      yield* attempt("write-file", async () => {
+        await NodeFSP.writeFile(opened, contents);
+        await opened.truncate(Buffer.byteLength(contents));
+        // An interrupted write goes on in the OS, so the lock is kept until it is done.
+      }).pipe(Effect.uninterruptible);
+      const after = yield* statTarget;
+      if (after === null || after.dev !== stat.dev || after.ino !== stat.ino) {
+        return yield* new WorkspaceFileChangedError(fileContext);
+      }
+      // Network drives can report a failed write only here.
+      yield* attempt("close", () => opened.close());
+    }).pipe(Effect.ensuring(release));
     return { relativePath: target.relativePath };
   });
 
@@ -876,7 +810,7 @@ export const make = Effect.gen(function* () {
     target: { readonly relativePath: string; readonly realTargetPath: string },
   ) {
     if (input.ifRevisions !== undefined) {
-      return yield* writeConditionalTarget(input, target, input.ifRevisions);
+      return yield* writeIfUnchanged(input, target, input.ifRevisions);
     }
 
     const realTargetPath = target.realTargetPath;
