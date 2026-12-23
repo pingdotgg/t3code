@@ -3719,11 +3719,27 @@ export const make = Effect.gen(function* () {
     const fail = (reason: GitManagerFailureReason, detail: string) =>
       new GitManagerError({ operation: "createPullRequest", cwd, reason, detail });
     const refName = `refs/heads/${branch}`;
-    const listed = yield* gitCore.execute({
-      operation: "GitManager.worktreeOfBranch",
-      cwd,
-      args: ["for-each-ref", "--format=%(refname)%00%(worktreepath)%00", refName],
-    });
+    const listed = yield* gitCore
+      .execute({
+        operation: "GitManager.worktreeOfBranch",
+        cwd,
+        args: ["for-each-ref", "--format=%(refname)%00%(worktreepath)%00", refName],
+      })
+      .pipe(
+        // An agent in a scratch folder names its branch here, and Git's failure alone hides why.
+        Effect.catchIf(
+          (error) => error.reason === "not_a_repository",
+          (error) =>
+            Effect.fail(
+              new GitManagerError({
+                operation: "createPullRequest",
+                cwd,
+                detail: `${cwd} is not in a Git repository, so it has no branch ${branch}. Nothing was pushed. Open the PR from a thread in that branch's repository.`,
+                cause: error,
+              }),
+            ),
+        ),
+      );
     // The pattern also matches refs under `<branch>/`, and a path may hold a newline.
     const fields = listed.stdout.split("\0").map((field) => field.replace(/^\n/, ""));
     const index = fields.findIndex((field, at) => at % 2 === 0 && field === refName);
