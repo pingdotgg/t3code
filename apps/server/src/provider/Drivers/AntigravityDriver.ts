@@ -778,12 +778,18 @@ export const AntigravityDriver: ProviderDriver<
      * every skill it loads.
      */
     const makeSkillSwitchesRoot = Effect.fn("AntigravityDriver.makeSkillSwitchesRoot")(
-      function* (cwd: string, disabledSkills: ReadonlyArray<string>, version: string | null) {
+      function* (
+        cwd: string,
+        extraRoots: ReadonlyArray<string>,
+        disabledSkills: ReadonlyArray<string>,
+      ) {
         const exclude = yield* antigravityDisabledSkillExcludes({
           cwd,
+          extraRoots,
           userHome,
           profileDirectory,
-          expandsHome: antigravityExpandsSkillsConfigHome(version),
+          // As for the skill list: the version the last health check read from this executable.
+          expandsHome: antigravityExpandsSkillsConfigHome(activeObservation?.executable.version),
           disabledSkills,
         }).pipe(Effect.provideService(Path.Path, path));
         if (exclude.length === 0) return undefined;
@@ -821,18 +827,19 @@ export const AntigravityDriver: ProviderDriver<
         disabledSkills = [],
         ...runtimeInput
       } = input;
-      const { executable, spawn, profileMcpNames } = yield* prepareSpawn(
-        runtimeInput.cwd,
-        threadEnvironment === undefined
-          ? processEnvironment
-          : { ...processEnvironment, ...threadEnvironment },
-        profileMcpLogFile,
-      );
-      const skillSwitchesRoot = yield* makeSkillSwitchesRoot(
-        runtimeInput.cwd,
-        disabledSkills,
-        // A launcher on PATH reports no version; the last health check read it from the same binary.
-        executable.version ?? activeObservation?.executable.version ?? null,
+      // The skill scan reads files, so it runs while the spawn is prepared instead of after it.
+      const [{ executable, spawn, profileMcpNames }, skillSwitchesRoot] = yield* Effect.all(
+        [
+          prepareSpawn(
+            runtimeInput.cwd,
+            threadEnvironment === undefined
+              ? processEnvironment
+              : { ...processEnvironment, ...threadEnvironment },
+            profileMcpLogFile,
+          ),
+          makeSkillSwitchesRoot(runtimeInput.cwd, runtimeInput.extraRoots ?? [], disabledSkills),
+        ],
+        { concurrency: 2 },
       );
       const { makeAntigravityAcpRuntime } = yield* loadAcpSupport;
       const runtime = yield* makeAntigravityAcpRuntime({

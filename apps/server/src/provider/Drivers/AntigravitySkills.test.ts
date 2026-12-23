@@ -615,6 +615,42 @@ it.layer(NodeServices.layer)("antigravityDisabledSkillExcludes", (it) => {
     }),
   );
 
+  it.effect.skipIf(!symlinksSupported)(
+    "lists a skill of a symlinked or added workspace folder under each path agy loads it from",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const input = yield* makeWorkspace();
+        const realParent = yield* fileSystem.realPath(path.dirname(input.cwd));
+        const realCwd = path.join(realParent, "real-workspace");
+        const added = path.join(realParent, "added");
+        const inCwd = path.join(".agents", "skills", "deploy");
+        yield* writeSkill(path.join(realCwd, inCwd), skill("deploy"));
+        yield* writeSkill(path.join(added, inCwd), skill("deploy"));
+        yield* writeSkill(path.join(added, ".agents", "skills", "review"), skill("review"));
+        yield* fileSystem.symlink(realCwd, input.cwd);
+
+        assert.deepEqual(
+          yield* antigravityDisabledSkillExcludes({
+            ...input,
+            extraRoots: [added],
+            disabledSkills: ["deploy"],
+          }),
+          [
+            folder(path, path.join(added, inCwd, "SKILL.md")),
+            folder(path, path.join(input.cwd, inCwd, "SKILL.md")),
+            folder(path, path.join(realCwd, inCwd, "SKILL.md")),
+          ].toSorted(),
+        );
+        // The added folder's skills stay out of the workspace's own skill list.
+        assert.deepEqual(
+          (yield* discoverAntigravitySkills(input)).map(({ name }) => name),
+          ["deploy"],
+        );
+      }),
+  );
+
   it.effect("leaves an enabled skill alone when its folder has a disabled skill's name", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;

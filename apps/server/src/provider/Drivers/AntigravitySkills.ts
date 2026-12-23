@@ -295,14 +295,16 @@ interface AntigravitySkillScanInput {
   readonly expandsHome: boolean;
 }
 
-/** `files` also holds the skills a same-named earlier one shadows: agy loads those once the first is excluded. */
+/**
+ * `onSkillFile` also sees the skills a same-named earlier one shadows, which agy loads once the
+ * first is excluded. `extraRoots` are the session's other workspace folders: agy loads their
+ * project skills too.
+ */
 const scanAntigravitySkills = Effect.fn("scanAntigravitySkills")(function* (
-  input: AntigravitySkillScanInput,
+  input: AntigravitySkillScanInput & { readonly extraRoots?: ReadonlyArray<string> },
+  onSkillFile?: (name: string, skillPath: string) => void,
 ): Effect.fn.Return<
-  {
-    readonly skills: ReadonlyArray<ServerProviderSkill>;
-    readonly files: ReadonlyArray<{ readonly name: string; readonly path: string }>;
-  },
+  ReadonlyArray<ServerProviderSkill>,
   AntigravitySkillsProbeError,
   FileSystem.FileSystem | Path.Path
 > {
@@ -338,13 +340,17 @@ const scanAntigravitySkills = Effect.fn("scanAntigravitySkills")(function* (
     ...(yield* userSkillRoots(profileCliSkills, cliSkills)),
     { directory: path.resolve(input.cwd, ".agents", "skills"), scope: "project", agentRoot: true },
     { directory: path.resolve(input.cwd, ".agent", "skills"), scope: "project", agentRoot: true },
+    ...(input.extraRoots ?? []).flatMap((root) => [
+      { directory: path.resolve(root, ".gemini", "skills"), scope: "project", agentRoot: false },
+      { directory: path.resolve(root, ".agents", "skills"), scope: "project", agentRoot: true },
+      { directory: path.resolve(root, ".agent", "skills"), scope: "project", agentRoot: true },
+    ]),
   ];
   const budget: ScanBudget = {
     remainingBytes: MAX_SCAN_BYTES,
     remainingEntries: MAX_SCAN_ENTRIES,
   };
   const skillsByName = new Map<string, ServerProviderSkill>();
-  const files: Array<{ readonly name: string; readonly path: string }> = [];
   // The profile's skills.json references the global roots again; names are first-wins, so rescanning
   // a directory already scanned unfiltered adds nothing and only spends the budget.
   const scannedDirectories = new Set<string>();
@@ -361,7 +367,7 @@ const scanAntigravitySkills = Effect.fn("scanAntigravitySkills")(function* (
     const { parse: parseYamlDocument } = yield* Effect.promise(() => import("yaml"));
     const skill = parseSkillFrontmatter(contents, fileName, parseYamlDocument);
     if (!skill) return;
-    files.push({ name: skill.name, path: skillPath });
+    onSkillFile?.(skill.name, skillPath);
     if (skillsByName.has(skill.name)) return;
     skillsByName.set(skill.name, {
       ...skill,
@@ -502,18 +508,20 @@ const scanAntigravitySkills = Effect.fn("scanAntigravitySkills")(function* (
   }
 
   for (const config of [
-    {
-      configPath: path.resolve(input.cwd, ".agents", "skills.json"),
-      baseDir: input.cwd,
-      home: undefined,
-      scope: "project",
-    },
-    {
-      configPath: path.resolve(input.cwd, ".agent", "skills.json"),
-      baseDir: input.cwd,
-      home: undefined,
-      scope: "project",
-    },
+    ...[input.cwd, ...(input.extraRoots ?? [])].flatMap((root) => [
+      {
+        configPath: path.resolve(root, ".agents", "skills.json"),
+        baseDir: root,
+        home: undefined,
+        scope: "project",
+      },
+      {
+        configPath: path.resolve(root, ".agent", "skills.json"),
+        baseDir: root,
+        home: undefined,
+        scope: "project",
+      },
+    ]),
     // agy loads this one (GEMINI_HOME); at launch it references ~/.gemini's skill roots and skills.json.
     {
       configPath: path.join(input.profileDirectory, "config", "skills.json"),
@@ -624,17 +632,14 @@ const scanAntigravitySkills = Effect.fn("scanAntigravitySkills")(function* (
     ANTIGRAVITY_BUILTIN_SKILL_SCOPE,
     "directory",
   ).pipe(Effect.catchTags({ AntigravitySkillsProbeError: () => Effect.void }));
-  return {
-    skills: [...skillsByName.values()].sort((left, right) => left.name.localeCompare(right.name)),
-    files,
-  };
+  return [...skillsByName.values()].sort((left, right) => left.name.localeCompare(right.name));
 });
 
 /** Keep read errors typed so workspace snapshots cannot cache partial results. */
 export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(function* (
   input: AntigravitySkillScanInput,
 ) {
-  return (yield* scanAntigravitySkills(input)).skills;
+  return yield* scanAntigravitySkills(input);
 });
 
 /**
@@ -645,15 +650,30 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
  */
 export const antigravityDisabledSkillExcludes = Effect.fn("antigravityDisabledSkillExcludes")(
   function* (
-    input: AntigravitySkillScanInput & { readonly disabledSkills: ReadonlyArray<string> },
+    input: AntigravitySkillScanInput & {
+      readonly extraRoots?: ReadonlyArray<string>;
+      readonly disabledSkills: ReadonlyArray<string>;
+    },
   ) {
     if (input.disabledSkills.length === 0) return [];
+    const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const { files } = yield* scanAntigravitySkills(input);
-    const folders = files
-      .filter(({ name }) => isSkillDisabled(input.disabledSkills, name))
-      .map((file) => path.dirname(file.path))
-      .map((folder) => (path.sep === "\\" ? folder.replaceAll("\\", "/") : folder));
-    return [...new Set(folders)].toSorted();
+    const folders = new Set<string>();
+    yield* scanAntigravitySkills(input, (name, skillPath) => {
+      if (isSkillDisabled(input.disabledSkills, name)) folders.add(path.dirname(skillPath));
+    });
+    if (folders.size === 0) return [];
+    // agy also loads a workspace folder reached through a symlink under its real path.
+    for (const root of [input.cwd, ...(input.extraRoots ?? [])]) {
+      const linked = path.resolve(root);
+      const real = yield* fileSystem.realPath(linked).pipe(Effect.orElseSucceed(() => linked));
+      if (real === linked) continue;
+      for (const folder of folders) {
+        if (folder.startsWith(linked + path.sep)) folders.add(real + folder.slice(linked.length));
+      }
+    }
+    return [...folders]
+      .map((folder) => (path.sep === "\\" ? folder.replaceAll("\\", "/") : folder))
+      .toSorted();
   },
 );
