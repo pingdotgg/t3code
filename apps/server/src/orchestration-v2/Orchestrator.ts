@@ -552,14 +552,15 @@ export interface OrchestratorV2Shape {
     readonly threadId: ThreadId;
     readonly limitRecovery: OrchestrationV2LimitRecoveryUpdate;
   }) => Effect.Effect<void, OrchestratorV2Error>;
-  /** Recheck explicit unsettle and new PR watches under the thread lock before settling. */
-  readonly settleThreadIfUnchanged: (input: {
+  /** Recheck explicit unsettle and new PR watches under the thread lock before settling or archiving. */
+  readonly closeThreadIfUnchanged: (input: {
+    readonly action: "settle" | "archive";
     readonly commandId: CommandId;
     readonly threadId: ThreadId;
     readonly expectedLatestRunId: RunId;
     readonly requestedAt: DateTime.Utc;
     readonly requestedSequence: number;
-  }) => Effect.Effect<"settled" | "superseded", OrchestratorV2Error>;
+  }) => Effect.Effect<"applied" | "superseded", OrchestratorV2Error>;
   readonly searchThreadStream: (
     input: OrchestrationV2SearchThreadInput,
   ) => Stream.Stream<OrchestrationV2SearchThreadResult, OrchestratorV2Error>;
@@ -20961,7 +20962,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
       );
     }),
-    settleThreadIfUnchanged: Effect.fn("OrchestratorV2.settleThreadIfUnchanged")(function (input) {
+    closeThreadIfUnchanged: Effect.fn("OrchestratorV2.closeThreadIfUnchanged")(function (input) {
       return threadDispatch.withLock(
         input.threadId,
         Effect.gen(function* () {
@@ -21005,13 +21006,41 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ) {
             return "superseded" as const;
           }
+          if (input.action === "settle") {
+            yield* dispatchWithReceiptEffect({
+              type: "thread.settle",
+              commandId: input.commandId,
+              threadId: input.threadId,
+              expectedLatestRunId: input.expectedLatestRunId,
+            });
+            return "applied" as const;
+          }
+          if (thread.archivedAt !== null) return "superseded" as const;
+          // Unlike settle, thread.archive accepts a busy thread and cancels its work.
+          const { runs } = yield* projectionStore
+            .getThreadRecords(input.threadId, ["runs"])
+            .pipe(
+              Effect.mapError(
+                (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
+              ),
+            );
+          const expected = runs.find((run) => run.id === input.expectedLatestRunId);
+          if (
+            expected === undefined ||
+            runs.some((run) => isActiveRun(run) || run.ordinal > expected.ordinal)
+          ) {
+            return yield* new OrchestratorDispatchError({
+              commandId: input.commandId,
+              commandType: "thread.archive",
+              cause: "The thread received more work before archival.",
+            });
+          }
           yield* dispatchWithReceiptEffect({
-            type: "thread.settle",
+            type: "thread.archive",
             commandId: input.commandId,
             threadId: input.threadId,
-            expectedLatestRunId: input.expectedLatestRunId,
           });
-          return "settled" as const;
+          return "applied" as const;
         }),
       );
     }),
