@@ -10,10 +10,14 @@ import {
   presentConnectionDiagnosis,
 } from "@t3tools/client-runtime/connection";
 import type { SupervisorConnectionState } from "@t3tools/client-runtime/connection";
+import { Discovery } from "@t3tools/client-runtime/relay";
+import type { EnvironmentId } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";
+import { relayEnvironmentDiscovery } from "../../state/cloud.ts";
 
 import type { Theme } from "../../ui/theme.ts";
 
@@ -53,10 +57,18 @@ export function connectionState(
   return AsyncResult.getOrElse(result, () => AVAILABLE_CONNECTION_STATE);
 }
 
+/** Whether the T3 Connect account still lists the environment, for `connectionDiagnosis`. */
+export function useRelayRegistration(environmentId: EnvironmentId) {
+  return useAtomValue(relayEnvironmentDiscovery.stateValueAtom, (discovery) =>
+    Discovery.relayEnvironmentRegistration(discovery, environmentId),
+  );
+}
+
 /** apps/mobile's useConnectionDiagnosis: null while connected, off, or not failed. */
 export function connectionDiagnosis(
   presentation: EnvironmentPresentation | null,
   state: SupervisorConnectionState,
+  relayRegistration: Discovery.RelayEnvironmentRegistration,
   resolve: MessageResolver,
 ): ConnectionDiagnosis | null {
   if (presentation === null || !presentation.entry.enabled) return null;
@@ -69,6 +81,7 @@ export function connectionDiagnosis(
       hostLabel: presentation.entry.target.label,
       state,
       via: relayOnly ? "relay" : "direct",
+      relayRegistration,
       clientVersion: t3Platform().appVersion(),
       serverVersion: presentation.serverConfig?.environment.serverVersion,
     },

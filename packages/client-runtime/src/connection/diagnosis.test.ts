@@ -1,5 +1,6 @@
 import { EnvironmentAuthInvalidError, EnvironmentScopeRequiredError } from "@t3tools/contracts";
 import {
+  RelayEnvironmentConnectNotAuthorizedError,
   RelayEnvironmentEndpointUnavailableError,
   type RelayProtectedError,
 } from "@t3tools/contracts/relay";
@@ -65,6 +66,30 @@ describe("presentConnectionDiagnosis", () => {
       "tunnel:ok",
       "server:failed",
     ]);
+  });
+
+  it("offers local removal once the T3 Connect account no longer lists the host", () => {
+    const state = backoff(
+      fromRelay(
+        new RelayEnvironmentConnectNotAuthorizedError({
+          code: "environment_connect_not_authorized",
+          reason: "environment_link_not_found",
+          traceId: "trace-1",
+        }),
+      ),
+    );
+    const present = (relayRegistration: "registered" | "unregistered" | "unknown") =>
+      presentConnectionDiagnosis({ hostLabel: "Mac mini", state, via: "relay", relayRegistration });
+
+    expect(present("unregistered")?.headline).toBe(
+      "Mac mini was removed from your T3 Connect account",
+    );
+    expect(present("unregistered")?.steps).toEqual([
+      "If you no longer use Mac mini, remove it from this device.",
+      "To use it again, on Mac mini, open Settings > Sharing & access and turn T3 Connect on.",
+    ]);
+    // A listing that has not answered proves nothing about the link.
+    expect(present("unknown")?.headline).toBe("Mac mini is not linked to your T3 Connect account");
   });
 
   it("stops at T3 Connect when this device cannot reach the relay", () => {

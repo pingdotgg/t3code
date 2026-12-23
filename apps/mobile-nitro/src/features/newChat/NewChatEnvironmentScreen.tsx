@@ -29,6 +29,7 @@ import {
   connectionState,
   environmentStatusText,
   phaseColor,
+  useRelayRegistration,
 } from "../settings/environmentStatus.ts";
 import { useNewChatContext } from "./newChatContext.ts";
 
@@ -44,7 +45,8 @@ function EnvironmentRow(props: {
   const [expanded, setExpanded] = useState(false);
   const presentation = useAtomValue(environmentPresentations.presentationAtom(props.environmentId));
   const state = connectionState(useAtomValue(environmentCatalog.stateAtom(props.environmentId)));
-  const diagnosis = connectionDiagnosis(presentation, state, m);
+  const relayRegistration = useRelayRegistration(props.environmentId);
+  const diagnosis = connectionDiagnosis(presentation, state, relayRegistration, m);
   const connection = presentation?.connection;
   const status =
     diagnosis?.headline ??

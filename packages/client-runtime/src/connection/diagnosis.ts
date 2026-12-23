@@ -12,6 +12,7 @@ import type {
   SupervisorConnectionState,
 } from "./model.ts";
 import { presentConnectionState } from "./presentation.ts";
+import type { RelayEnvironmentRegistration } from "../relay/discovery.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -44,6 +45,8 @@ export interface ConnectionDiagnosisInput {
     RelayEnvironmentStatusResponse,
     "status" | "endpointFailure" | "endpointStatus" | "offlineReason"
   > | null;
+  /** Whether the T3 Connect account still lists this environment. */
+  readonly relayRegistration?: RelayEnvironmentRegistration | undefined;
   readonly clientVersion?: string | undefined;
   readonly serverVersion?: string | null | undefined;
 }
@@ -53,6 +56,7 @@ interface Located {
   readonly cause:
     | ConnectionFailureCause
     | "offline"
+    | "deregistered"
     | "outdated"
     | "released"
     | "session_pending"
@@ -78,7 +82,12 @@ function locate(input: ConnectionDiagnosisInput): Located | null {
     return { hop: "device", cause: "session_pending" };
   }
   if (failure?.hop !== undefined) {
-    return { hop: failure.hop, cause: failure.failureCause ?? null };
+    const deregistered =
+      failure.failureCause === "not_linked" && input.relayRegistration === "unregistered";
+    return {
+      hop: failure.hop,
+      cause: deregistered ? "deregistered" : (failure.failureCause ?? null),
+    };
   }
   if (failure !== null) {
     const unreachable =
@@ -130,6 +139,8 @@ function headline(
         : resolve(msg`T3 Code on ${{ host }} rejected this device's sign-in proof`);
     case "not_linked":
       return resolve(msg`${{ host }} is not linked to your T3 Connect account`);
+    case "deregistered":
+      return resolve(msg`${{ host }} was removed from your T3 Connect account`);
     case "relay_error":
       return resolve(msg("T3 Connect returned an error"));
     case "tunnel_pending":
@@ -269,6 +280,13 @@ function steps(
         ),
         resolve(msg`On ${{ host }}, open Settings > Sharing & access and turn T3 Connect on.`),
       ];
+    case "deregistered":
+      return [
+        resolve(msg`If you no longer use ${{ host }}, remove it from this device.`),
+        resolve(
+          msg`To use it again, on ${{ host }}, open Settings > Sharing & access and turn T3 Connect on.`,
+        ),
+      ];
     case "tunnel_pending":
       return [resolve(msg("Wait a minute. T3 Code retries on its own.")), checkHost];
     case "relay_error":
@@ -372,6 +390,7 @@ function helpSection(
     case "missing_credential":
     case "dpop_proof_rejected":
     case "not_linked":
+    case "deregistered":
     case "tunnel_not_enabled":
       return "sign-in-account-or-link-problems";
     case "relay_error":
