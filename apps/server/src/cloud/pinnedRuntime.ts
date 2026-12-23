@@ -1039,7 +1039,7 @@ const shellLauncherTargets = Effect.fn("cloud.pinned_runtime.shell_launcher_targ
  * shows up as `t3 serve`, possibly from another T3 home that runs this home's runtimes. Windows
  * has no symlink launcher, and its `t3.cmd` shim runs the absolute path, so command lines do there.
  */
-const runningExecutables = Effect.fn("cloud.pinned_runtime.running_executables")(function* () {
+export const runningExecutables = Effect.fn("cloud.pinned_runtime.executables")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const runner = yield* ProcessRunner.ProcessRunner;
   const platform = yield* HostProcess.Platform;

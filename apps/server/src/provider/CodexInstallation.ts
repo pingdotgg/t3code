@@ -30,12 +30,13 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeCrypto from "node:crypto";
 import * as ServerConfig from "../config.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import {
   isLauncherExecutable,
   localBinaryFingerprint,
   makeLocalBinaryProbeCache,
 } from "./localBinaryProbe.ts";
-import { selectManagedRelease } from "./managedRelease.ts";
+import { makeUnusedReleases, selectManagedRelease } from "./managedRelease.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 
 const DRIVER = ProviderDriverKind.make("codex");
@@ -175,12 +176,17 @@ export class CodexInstallation extends Context.Service<
     CodexInstallation,
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
-      return yield* makeCodexInstallation({ baseDir: config.baseDir });
+      return yield* makeCodexInstallation({
+        baseDir: config.baseDir,
+        unusedReleases: yield* makeUnusedReleases,
+      });
     }),
-  );
+  ).pipe(Layer.provide(ProcessRunner.layer));
 }
 export interface CodexInstallationOptions {
   readonly baseDir: string;
+  /** Which superseded releases nothing uses; all of them when absent. */
+  readonly unusedReleases?: Effect.Success<typeof makeUnusedReleases>;
   readonly releaseAsset?: CodexReleaseAsset | null;
   readonly validate?: (
     executable: CodexExecutable,
@@ -588,6 +594,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
   // resolving, so the next start or update finishes the cleanup.
   const pruneInactiveReleases = Effect.gen(function* () {
     const active = yield* readRecord(activePath, ActiveRelease);
+    const superseded: Array<string> = [];
     for (const entry of yield* fs.readDirectory(managedDirectory)) {
       if (
         entry === active.version ||
@@ -595,7 +602,11 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
       )
         continue;
       const directory = path.join(managedDirectory, entry);
-      if (leases.has(directory)) continue;
+      if (!leases.has(directory)) superseded.push(directory);
+    }
+    for (const directory of yield* (
+      options.unusedReleases?.(superseded) ?? Effect.succeed(superseded)
+    )) {
       yield* fs.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore);
     }
   }).pipe(

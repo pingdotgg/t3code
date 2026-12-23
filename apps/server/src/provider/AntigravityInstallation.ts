@@ -43,7 +43,9 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import { lock } from "proper-lockfile";
 
 import * as ServerConfig from "../config.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { makeUnusedReleases } from "./managedRelease.ts";
 import {
   ANTIGRAVITY_CLI_MANIFEST_BASE,
   antigravityCliTarget,
@@ -160,17 +162,20 @@ export class AntigravityInstallation extends Context.Service<
       const settings = yield* ServerSettings.ServerSettingsService;
       return yield* makeAntigravityInstallation({
         baseDir: config.baseDir,
+        unusedReleases: yield* makeUnusedReleases,
         updateChecksEnabled: settings.getSettings.pipe(
           Effect.map((value) => value.enableProviderUpdateChecks),
           Effect.orElseSucceed(() => false),
         ),
       });
     }),
-  );
+  ).pipe(Layer.provide(ProcessRunner.layer));
 }
 
 export interface AntigravityInstallationOptions {
   readonly baseDir: string;
+  /** Which superseded releases nothing uses; all of them when absent. */
+  readonly unusedReleases?: Effect.Success<typeof makeUnusedReleases>;
   readonly releaseAsset?: AntigravityCliReleaseAsset | null;
   readonly updateChecksEnabled?: Effect.Effect<boolean>;
   readonly validate?: (
@@ -1221,10 +1226,13 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     function* (ensureLockHeld: LockGuard) {
       if ((yield* isSymlink(managedDirectory)) || (yield* isSymlink(versionsDirectory))) return;
       const active = yield* readRecord(activePath, ActiveRelease);
-      for (const entry of yield* fs.readDirectory(versionsDirectory)) {
-        if (entry === active.releaseId || !/^[a-f0-9]{64}$/u.test(entry)) continue;
-        const directory = path.join(versionsDirectory, entry);
-        if (leases.has(directory)) continue;
+      const superseded = (yield* fs.readDirectory(versionsDirectory))
+        .filter((entry) => entry !== active.releaseId && /^[a-f0-9]{64}$/u.test(entry))
+        .map((entry) => path.join(versionsDirectory, entry))
+        .filter((directory) => !leases.has(directory));
+      for (const directory of yield* (
+        options.unusedReleases?.(superseded) ?? Effect.succeed(superseded)
+      )) {
         yield* ensureLockHeld;
         yield* removeReleaseDirectory(directory, ensureLockHeld).pipe(Effect.ignore);
       }
