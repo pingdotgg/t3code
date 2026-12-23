@@ -4,7 +4,10 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { discoverAntigravitySkills } from "./AntigravitySkills.ts";
+import {
+  antigravityDisabledSkillExcludes,
+  discoverAntigravitySkills,
+} from "./AntigravitySkills.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
@@ -587,5 +590,49 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
         assert.equal(dirReads.get(path.resolve(cliSkills)), 1);
         assert.equal(dirReads.get(path.resolve(extraSkills)), 1);
       }),
+  );
+});
+
+it.layer(NodeServices.layer)("antigravityDisabledSkillExcludes", (it) => {
+  const skill = (name: string) => `---\nname: ${name}\ndescription: About ${name}.\n---\n`;
+  const folder = (path: Path.Path, skillPath: string) =>
+    path.dirname(skillPath).replaceAll(path.sep, "/");
+
+  it.effect("lists every folder of a disabled name, also one a same-named skill shadows", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      const projectSkills = path.join(input.cwd, ".agents", "skills");
+      const userSkills = path.join(input.userHome, ".gemini", "config", "skills");
+      const shadowing = yield* writeSkill(path.join(userSkills, "stripes"), skill("Zebra"));
+      const shadowed = yield* writeSkill(path.join(projectSkills, "zebra-fact"), skill("Zebra"));
+      yield* writeSkill(path.join(projectSkills, "horse-fact"), skill("horse"));
+
+      assert.deepEqual(
+        yield* antigravityDisabledSkillExcludes({ ...input, disabledSkills: ["zebra"] }),
+        [folder(path, shadowing), folder(path, shadowed)].toSorted(),
+      );
+    }),
+  );
+
+  it.effect("leaves an enabled skill alone when its folder has a disabled skill's name", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      const projectSkills = path.join(input.cwd, ".agents", "skills");
+      yield* writeSkill(path.join(projectSkills, "zebra"), skill("horse"));
+
+      // "zebra" is another provider's skill here: Antigravity has no skill of that name.
+      assert.deepEqual(
+        yield* antigravityDisabledSkillExcludes({ ...input, disabledSkills: ["zebra"] }),
+        [],
+      );
+
+      const disabled = yield* writeSkill(path.join(projectSkills, "stripes"), skill("zebra"));
+      assert.deepEqual(
+        yield* antigravityDisabledSkillExcludes({ ...input, disabledSkills: ["zebra"] }),
+        [folder(path, disabled)],
+      );
+    }),
   );
 });

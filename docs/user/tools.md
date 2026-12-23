@@ -111,8 +111,8 @@ supported yet.
 ## Skills
 
 `"disabledSkills": ["grill-me"]` hides those skills from agents on the environment. Use each skill's
-exact name. Only Claude, Codex and OpenCode apply it; other agents have no way to hide one skill, so they
-can still use it.
+exact name. Only Claude, Codex, OpenCode and Antigravity apply it; other agents have no way to hide one
+skill, so they can still use it. Antigravity applies a change the next time the thread's agent starts.
 
 ## Per project
 

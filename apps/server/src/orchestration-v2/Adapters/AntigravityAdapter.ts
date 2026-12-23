@@ -99,6 +99,7 @@ export type AntigravityAdapterRuntimeInput = Omit<
   "spawn" | "childProcessSpawner"
 > & {
   readonly processEnvironment?: NodeJS.ProcessEnv;
+  readonly disabledSkills?: ReadonlyArray<string>;
   readonly profileMcpLogFile?: string;
 };
 

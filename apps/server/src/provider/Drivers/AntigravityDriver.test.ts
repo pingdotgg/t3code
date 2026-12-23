@@ -648,6 +648,67 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
   );
 
   it.effect.skipIf(windowsHost)(
+    "hides the skills a thread switched off through a workspace folder of the session's own",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({
+          environment: [{ name: "T3_ACP_SESSION_LIFECYCLE", value: "1" }],
+        });
+        const threadId = ThreadId.make("thread-antigravity-skill-switches");
+        const workspace = yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-skills-" });
+        // The folder is not named after its skill, and agy matches `exclude` against folders.
+        const switchedOff = h.path.join(workspace, ".agents", "skills", "stripes");
+        const stillOn = h.path.join(workspace, ".agents", "skills", "zebra");
+        for (const [directory, name] of [
+          [switchedOff, "zebra"],
+          [stillOn, "horse"],
+        ] as const) {
+          yield* h.fs.makeDirectory(directory, { recursive: true });
+          yield* h.fs.writeFileString(
+            h.path.join(directory, "SKILL.md"),
+            `---\nname: ${name}\n---\n`,
+          );
+        }
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("environment-antigravity-skill-switches"),
+          threadId,
+          providerSessionId: "mcp-session-antigravity-skill-switches",
+          providerInstanceId: h.instance.instanceId,
+          endpoint: "http://127.0.0.1:43127/mcp",
+          authorizationHeader: "Bearer antigravity-thread-token",
+          browserToolsAvailable: false,
+          tools: { servers: [], disabledSkills: ["zebra"], fingerprint: "zebra-off" },
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd: workspace,
+        });
+        const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
+        const session = yield* h.instance.orchestrationAdapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-antigravity-skill-switches"),
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+
+        const roots = (yield* h.readRequests)
+          .filter((request) => request.method === "session/new")
+          .map((request) => request.params?.additionalDirectories);
+        expect(roots).toEqual([[expect.any(String)]]);
+        const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+        expect(
+          yield* decodeJson(
+            yield* h.fs.readFileString(
+              h.path.join(String(roots.flat()[0]), ".agents", "skills.json"),
+            ),
+          ),
+        ).toEqual({ exclude: [switchedOff] });
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
     "gives a thread session its own T3 thread and MCP fallback environment",
     () =>
       Effect.gen(function* () {

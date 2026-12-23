@@ -108,7 +108,11 @@ import {
 import { DeferringFailedCheck } from "@t3tools/provider-core/server/managedProvider";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
 import { readProviderStatusCache, resolveProviderStatusCachePath } from "../providerStatusCache.ts";
-import { discoverAntigravitySkills, resolveAntigravityUserHome } from "./AntigravitySkills.ts";
+import {
+  antigravityDisabledSkillExcludes,
+  discoverAntigravitySkills,
+  resolveAntigravityUserHome,
+} from "./AntigravitySkills.ts";
 
 const DRIVER = ProviderDriverKind.make("antigravity");
 const decodeSettings = Schema.decodeSync(AntigravitySettings);
@@ -122,6 +126,9 @@ const RememberedRuntimeModes = Schema.fromJsonString(
 );
 const decodeRememberedRuntimeModes = Schema.decodeUnknownOption(RememberedRuntimeModes);
 const encodeRememberedRuntimeModes = Schema.encodeSync(RememberedRuntimeModes);
+const encodeSkillSwitches = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Struct({ exclude: Schema.Array(Schema.String) })),
+);
 const REFRESH_FAILED =
   "Could not refresh Antigravity models. The previous model list is unchanged.";
 const PYTHON_SOCKS_REQUIRED = "python-socks is required to use a SOCKS proxy";
@@ -764,6 +771,41 @@ export const AntigravityDriver: ProviderDriver<
       | { readonly identity: ExternalExecutableIdentity; readonly version: string }
       | undefined;
 
+    /**
+     * agy has no per-session skill switch, and it re-reads the profile's skills.json during a turn,
+     * so that file cannot differ per thread. Each session gets a workspace folder of its own
+     * instead: agy applies the top-level `exclude` of a workspace folder's .agents/skills.json to
+     * every skill it loads.
+     */
+    const makeSkillSwitchesRoot = Effect.fn("AntigravityDriver.makeSkillSwitchesRoot")(
+      function* (cwd: string, disabledSkills: ReadonlyArray<string>, version: string | null) {
+        const exclude = yield* antigravityDisabledSkillExcludes({
+          cwd,
+          userHome,
+          profileDirectory,
+          expandsHome: antigravityExpandsSkillsConfigHome(version),
+          disabledSkills,
+        }).pipe(Effect.provideService(Path.Path, path));
+        if (exclude.length === 0) return undefined;
+        const root = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-antigravity-skills-",
+        });
+        yield* fileSystem.makeDirectory(path.join(root, ".agents"));
+        yield* fileSystem.writeFileString(
+          path.join(root, ".agents", "skills.json"),
+          `${encodeSkillSwitches({ exclude })}\n`,
+        );
+        return root;
+      },
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.catch((cause) =>
+        Effect.logWarning("Antigravity skills switched off in T3 Code could not be hidden.", {
+          instanceId,
+          cause,
+        }).pipe(Effect.as(undefined)),
+      ),
+    );
+
     const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
       input: AntigravityAdapterRuntimeInput,
     ): Effect.fn.Return<
@@ -773,7 +815,12 @@ export const AntigravityDriver: ProviderDriver<
     > {
       // `buildAntigravityAcpSpawnInput` sets `extendEnv: false`, so thread variables only reach the
       // agent's shell through `baseEnv`.
-      const { processEnvironment: threadEnvironment, profileMcpLogFile, ...runtimeInput } = input;
+      const {
+        processEnvironment: threadEnvironment,
+        profileMcpLogFile,
+        disabledSkills = [],
+        ...runtimeInput
+      } = input;
       const { executable, spawn, profileMcpNames } = yield* prepareSpawn(
         runtimeInput.cwd,
         threadEnvironment === undefined
@@ -781,9 +828,18 @@ export const AntigravityDriver: ProviderDriver<
           : { ...processEnvironment, ...threadEnvironment },
         profileMcpLogFile,
       );
+      const skillSwitchesRoot = yield* makeSkillSwitchesRoot(
+        runtimeInput.cwd,
+        disabledSkills,
+        // A launcher on PATH reports no version; the last health check read it from the same binary.
+        executable.version ?? activeObservation?.executable.version ?? null,
+      );
       const { makeAntigravityAcpRuntime } = yield* loadAcpSupport;
       const runtime = yield* makeAntigravityAcpRuntime({
         ...runtimeInput,
+        ...(skillSwitchesRoot === undefined
+          ? {}
+          : { extraRoots: [...(runtimeInput.extraRoots ?? []), skillSwitchesRoot] }),
         authMethod: auth.authMethod,
         childProcessSpawner: spawner,
         spawn,

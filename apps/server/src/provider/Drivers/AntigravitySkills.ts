@@ -1,4 +1,5 @@
 import type { ServerProviderSkill } from "@t3tools/contracts";
+import { isSkillDisabled } from "@t3tools/shared/agentTools";
 import { compareEntryNames, resolveEntryType } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -285,16 +286,23 @@ function resolveSkillsConfigPath(
   return path.isAbsolute(rawPath) ? path.resolve(rawPath) : path.resolve(baseDir, rawPath);
 }
 
-/** Keep read errors typed so workspace snapshots cannot cache partial results. */
-export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(function* (input: {
+interface AntigravitySkillScanInput {
   readonly cwd: string;
   readonly userHome: string;
   /** The instance's GEMINI_HOME, where agy loads plugins from. */
   readonly profileDirectory: string;
   /** Whether this agy expands a leading `~` in the user's skills.json (1.5.30+). */
   readonly expandsHome: boolean;
-}): Effect.fn.Return<
-  ReadonlyArray<ServerProviderSkill>,
+}
+
+/** `files` also holds the skills a same-named earlier one shadows: agy loads those once the first is excluded. */
+const scanAntigravitySkills = Effect.fn("scanAntigravitySkills")(function* (
+  input: AntigravitySkillScanInput,
+): Effect.fn.Return<
+  {
+    readonly skills: ReadonlyArray<ServerProviderSkill>;
+    readonly files: ReadonlyArray<{ readonly name: string; readonly path: string }>;
+  },
   AntigravitySkillsProbeError,
   FileSystem.FileSystem | Path.Path
 > {
@@ -336,6 +344,7 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     remainingEntries: MAX_SCAN_ENTRIES,
   };
   const skillsByName = new Map<string, ServerProviderSkill>();
+  const files: Array<{ readonly name: string; readonly path: string }> = [];
   // The profile's skills.json references the global roots again; names are first-wins, so rescanning
   // a directory already scanned unfiltered adds nothing and only spends the budget.
   const scannedDirectories = new Set<string>();
@@ -351,7 +360,9 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     if (contents === undefined || !contents.includes("---")) return;
     const { parse: parseYamlDocument } = yield* Effect.promise(() => import("yaml"));
     const skill = parseSkillFrontmatter(contents, fileName, parseYamlDocument);
-    if (!skill || skillsByName.has(skill.name)) return;
+    if (!skill) return;
+    files.push({ name: skill.name, path: skillPath });
+    if (skillsByName.has(skill.name)) return;
     skillsByName.set(skill.name, {
       ...skill,
       path: skillPath,
@@ -613,5 +624,36 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     ANTIGRAVITY_BUILTIN_SKILL_SCOPE,
     "directory",
   ).pipe(Effect.catchTags({ AntigravitySkillsProbeError: () => Effect.void }));
-  return [...skillsByName.values()].sort((left, right) => left.name.localeCompare(right.name));
+  return {
+    skills: [...skillsByName.values()].sort((left, right) => left.name.localeCompare(right.name)),
+    files,
+  };
 });
+
+/** Keep read errors typed so workspace snapshots cannot cache partial results. */
+export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(function* (
+  input: AntigravitySkillScanInput,
+) {
+  return (yield* scanAntigravitySkills(input)).skills;
+});
+
+/**
+ * The `exclude` values for a skills.json that hide every skill with a disabled name. agy matches
+ * `exclude` against skill folders, not skill names, and reads a value as a path only when it
+ * contains `/`, so each folder is listed by its full path: a bare name would also hide an enabled
+ * skill in a folder of that name.
+ */
+export const antigravityDisabledSkillExcludes = Effect.fn("antigravityDisabledSkillExcludes")(
+  function* (
+    input: AntigravitySkillScanInput & { readonly disabledSkills: ReadonlyArray<string> },
+  ) {
+    if (input.disabledSkills.length === 0) return [];
+    const path = yield* Path.Path;
+    const { files } = yield* scanAntigravitySkills(input);
+    const folders = files
+      .filter(({ name }) => isSkillDisabled(input.disabledSkills, name))
+      .map((file) => path.dirname(file.path))
+      .map((folder) => (path.sep === "\\" ? folder.replaceAll("\\", "/") : folder));
+    return [...new Set(folders)].toSorted();
+  },
+);
