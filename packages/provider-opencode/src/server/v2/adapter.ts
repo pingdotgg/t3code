@@ -2967,6 +2967,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       function* (state: ThreadState) {
         if (connection.external) return;
         const active = yield* client.session.active();
+        const answers: Array<Fiber.Fiber<void>> = [];
         const release = <E>(list: Effect.Effect<ReadonlyArray<AskedRequest>, E>) =>
           list.pipe(
             Effect.flatMap((requests) =>
@@ -2974,7 +2975,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 discard: true,
               }).pipe(Effect.forkIn(sessionScope)),
             ),
-            Effect.flatMap(Fiber.join),
+            Effect.map((answer) => answers.push(answer)),
             Effect.ignore({ log: true }),
           );
         yield* Effect.forEach(
@@ -2999,6 +3000,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           },
           { concurrency: 16, discard: true },
         );
+        yield* Fiber.joinAll(answers);
       },
       Effect.timeout(INVENTORY_TIMEOUT),
       Effect.ignore({ log: true }),
