@@ -42,3 +42,9 @@ export function useThreadRepositoryPins(
     ref === null ? NO_PINS : (state.pinsByThread[pinsKey(ref)] ?? NO_PINS),
   );
 }
+
+export function readThreadRepositoryPins(
+  ref: ScopedThreadRef,
+): ReadonlyArray<PinnedThreadRepository> {
+  return useThreadRepositoryPinsStore.getState().pinsByThread[pinsKey(ref)] ?? NO_PINS;
+}

@@ -14,6 +14,16 @@ import type { ServerSettings } from "@t3tools/contracts/settings";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { readThreadShell } from "../../state/entities";
+import {
+  threadChangedRepositories,
+  threadGitRepositories,
+} from "@t3tools/client-runtime/state/thread-repositories";
+import { filesystemEnvironment } from "../../state/filesystem";
+import { environmentThreadDetails } from "../../state/threads";
+import { vcsEnvironment } from "../../state/vcs";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { readThreadRepositoryPins } from "../../threadRepositoryPinsStore";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useEffect } from "react";
 import {
@@ -21,6 +31,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  checkoutPathForRepositoryChanges,
   selectThreadDisplayedGitRepositoryPath,
   selectThreadGitRepositoryPath,
   selectThreadLastDisplayedGitRepositoryPath,
@@ -78,6 +89,73 @@ interface RightPanelActionsInput {
   readonly gitCwd: string | null;
   readonly activeProjectCwd: string | null;
   readonly onDiffPanelOpen: (() => void) | undefined;
+}
+
+/** Checkout Diff would show when no repository path is saved. Undefined means the listing is still loading. */
+function readImplicitGitRepositoryPath(input: {
+  readonly ref: ScopedThreadRef;
+  readonly project: EnvironmentProject | null;
+  readonly gitCwd: string | null;
+  readonly isServerThread: boolean;
+}): string | null | undefined {
+  const shell = readThreadShell(input.ref);
+  const worktreePath = shell?.worktreePath ?? null;
+  const threadCwd = worktreePath ?? input.project?.workspaceRoot ?? input.gitCwd;
+  if (threadCwd !== null) {
+    const status = AsyncResult.getOrElse(
+      appAtomRegistry.get(
+        vcsEnvironment.status({
+          environmentId: input.ref.environmentId,
+          input: { cwd: threadCwd },
+        }),
+      ),
+      () => null,
+    );
+    if (status === null) return undefined;
+    if (status.isRepo) return null;
+  }
+
+  const tracksFolders = (input.project?.trackedFolders?.length ?? 0) > 0;
+  const taskFolderResult =
+    input.isServerThread && worktreePath !== null
+      ? appAtomRegistry.get(
+          filesystemEnvironment.taskFolder({
+            environmentId: input.ref.environmentId,
+            input: { worktreePath },
+          }),
+        )
+      : null;
+  const foldersResult =
+    tracksFolders && worktreePath === null && input.project !== null
+      ? appAtomRegistry.get(
+          filesystemEnvironment.listFolders({
+            environmentId: input.ref.environmentId,
+            input: { projectId: input.project.id },
+          }),
+        )
+      : null;
+  const taskFolder = taskFolderResult ? AsyncResult.getOrElse(taskFolderResult, () => null) : null;
+  const folders = foldersResult ? AsyncResult.getOrElse(foldersResult, () => null) : null;
+  if (
+    (taskFolderResult !== null && taskFolder === null) ||
+    (foldersResult !== null && folders === null)
+  ) {
+    return undefined;
+  }
+  const structure = input.isServerThread
+    ? appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(input.ref))
+    : null;
+  if (input.isServerThread && structure === null) return undefined;
+
+  return (
+    threadGitRepositories({
+      changed: structure === null ? [] : threadChangedRepositories(structure.projection),
+      taskFolder: taskFolder?.taskFolder ?? null,
+      folders: folders?.folders ?? null,
+      threadCwd,
+      pinned: readThreadRepositoryPins(input.ref),
+    })[0]?.repositoryPath ?? null
+  );
 }
 
 export function needsDeviceSetup(
@@ -187,16 +265,19 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     );
     const lastDisplayedPath = selectThreadLastDisplayedGitRepositoryPath(store, activeThreadRef);
     // Prefer the checkout on screen. A stale saved path can name a repository that left the list.
-    const currentPath =
-      displayedPath !== undefined
-        ? displayedPath
-        : lastDisplayedPath !== undefined
-          ? lastDisplayedPath
-          : savedPath;
-    const identityUnknown =
-      displayedPath === undefined && lastDisplayedPath === undefined && savedPath === null;
     // A plain folder can show its first repository without saving that path.
-    if (!identityUnknown && currentPath !== repositoryPath) {
+    const currentPath = checkoutPathForRepositoryChanges({
+      displayedPath,
+      lastDisplayedPath,
+      savedPath,
+      implicitPath: readImplicitGitRepositoryPath({
+        ref: activeThreadRef,
+        project: activeProject,
+        gitCwd,
+        isServerThread,
+      }),
+    });
+    if (currentPath !== repositoryPath) {
       store.selectBranchBaseRef(activeThreadRef, null);
     }
     store.selectGitRepository(activeThreadRef, repositoryPath);

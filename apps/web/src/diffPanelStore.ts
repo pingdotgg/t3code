@@ -389,6 +389,19 @@ export function selectThreadLastDisplayedGitRepositoryPath(
     : undefined;
 }
 
+/** Checkout a repository Changes click should treat as current. Undefined means it is not known yet. */
+export function checkoutPathForRepositoryChanges(input: {
+  readonly displayedPath: string | null | undefined;
+  readonly lastDisplayedPath: string | null | undefined;
+  readonly savedPath: string | null;
+  readonly implicitPath: string | null | undefined;
+}): string | null | undefined {
+  if (input.displayedPath !== undefined) return input.displayedPath;
+  if (input.lastDisplayedPath !== undefined) return input.lastDisplayedPath;
+  if (input.savedPath !== null) return input.savedPath;
+  return input.implicitPath;
+}
+
 export function resolveToolCallDiffTarget(
   target: ToolCallDiffTarget,
   items: ReadonlyArray<ThreadStructureVisibleTurnItem>,

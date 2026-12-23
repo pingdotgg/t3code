@@ -306,6 +306,15 @@ export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
   const gt = useGT();
 
   const { taskFolder } = props;
+  // Diff starts on the first tracked folder, so Changes can name that checkout before Diff opens.
+  useEnvironmentQuery(
+    taskFolder === null && props.reachesTracked
+      ? filesystemEnvironment.listFolders({
+          environmentId: props.environmentId,
+          input: { projectId: props.projectId },
+        })
+      : null,
+  );
   const sections = threadRepositorySections({
     changed: structure === null ? [] : threadChangedRepositories(structure.projection),
     pinned,
