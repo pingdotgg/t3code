@@ -33,6 +33,7 @@ import {
   workEntryRowLabel,
   threadFeedCompactionLabels,
   createThreadFeedCache,
+  feedReplyIsInProgress,
   deriveThreadFeedPresentation,
   messageFoldRunId,
   threadFeedEntryMatchesSource,
@@ -4083,4 +4084,14 @@ it("names the running command while a Read sent with it waits its turn", () => {
     live: true,
     summary: "Running vp",
   });
+});
+
+it("holds back a run-less reply's footer only while run-less work is active", () => {
+  const imported = { runId: null, streaming: false };
+  const idle = { unsettledRunId: null, runlessWorkActive: false };
+  expect(feedReplyIsInProgress(imported, idle)).toBe(false);
+  expect(feedReplyIsInProgress(imported, { ...idle, unsettledRunId: RunId.make("run") })).toBe(
+    false,
+  );
+  expect(feedReplyIsInProgress(imported, { ...idle, runlessWorkActive: true })).toBe(true);
 });

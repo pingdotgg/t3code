@@ -27,7 +27,7 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
-import { useTheme } from "../../ui/theme.ts";
+import { colorWithAlpha, useTheme } from "../../ui/theme.ts";
 import { alert, copyText } from "../../ui/uikit.ts";
 import {
   assistantCitationDraftWithinLimit,
@@ -196,7 +196,10 @@ export function FileQuoteCard({ record }: { readonly record: ReviewCommentContex
         presentCitationSheet({ kind: "file", session: ++sessions, record }, record.label)
       }
       layout={{ paddingLeft: 10, paddingRight: 10, paddingTop: 6, paddingBottom: 6, gap: 2 }}
-      style={{ background: `${theme.userBubbleForeground}20`, cornerRadius: 8 }}
+      style={{
+        background: colorWithAlpha(theme.userBubbleForeground, 0x20 / 255),
+        cornerRadius: 8,
+      }}
     >
       <Text fontSize={12} fontWeight="medium" color={theme.userBubbleForeground} numberOfLines={1}>
         {record.label}
