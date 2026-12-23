@@ -10,6 +10,7 @@ import { msg } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Query } from "effect/ui";
@@ -17,6 +18,7 @@ import { Query } from "effect/ui";
 import { environmentRouter } from "../../queries/environment.ts";
 import { FilesApi } from "../../services/FilesApi.ts";
 import { workspaceHostPath } from "./fileActions.ts";
+import { DOWNLOAD_RETRY_DELAY } from "./previewWorker.ts";
 
 export const PreviewText = Schema.Struct({ text: Schema.String, truncated: Schema.Boolean });
 export type PreviewText = typeof PreviewText.Type;
@@ -31,22 +33,36 @@ export const readPreviewText = Effect.fn("readPreviewText")(function* (
 ) {
   const client = yield* HttpClient.HttpClient;
   let length = 0;
-  const chunks = yield* client
-    .get(url, {
-      headers: sizeBytes > 0 ? { Range: `bytes=0-${FILE_TEXT_PREVIEW_MAX_BYTES}` } : {},
-    })
-    .pipe(
-      Effect.flatMap(HttpClientResponse.filterStatusOk),
-      Effect.flatMap((response) =>
-        response.stream.pipe(
-          Stream.takeUntil((chunk) => (length += chunk.length) > FILE_TEXT_PREVIEW_MAX_BYTES),
-          Stream.runCollect,
+  const download = Effect.suspend(() => {
+    length = 0;
+    return client
+      .get(url, {
+        headers: sizeBytes > 0 ? { Range: `bytes=0-${FILE_TEXT_PREVIEW_MAX_BYTES}` } : {},
+      })
+      .pipe(
+        Effect.flatMap(HttpClientResponse.filterStatusOk),
+        Effect.flatMap((response) =>
+          response.stream.pipe(
+            Stream.takeUntil((chunk) => (length += chunk.length) > FILE_TEXT_PREVIEW_MAX_BYTES),
+            Stream.runCollect,
+          ),
         ),
-      ),
-      Effect.mapError((): MarkedText => [
-        msg("The file could not be loaded. Reconnect and try again."),
-      ]),
-    );
+      );
+  });
+  const chunks = yield* download.pipe(
+    // apps/web's downloadWithRetry: once more after a dropped connection, not after a refusal.
+    Effect.retry({
+      times: 1,
+      schedule: Schedule.spaced(DOWNLOAD_RETRY_DELAY),
+      while: (error) => {
+        const status = error.response?.status ?? 0;
+        return !url.startsWith("blob:") && (status < 400 || status >= 500);
+      },
+    }),
+    Effect.mapError((): MarkedText => [
+      msg("The file could not be loaded. Reconnect and try again."),
+    ]),
+  );
   return yield* Effect.try({
     try: (): PreviewText => {
       const bytes = new Uint8Array(length);
