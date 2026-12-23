@@ -6634,7 +6634,13 @@
   "3d6039f3e56f6448": "等待托管平台状态",
   "e1a0ce2e00552177": "关注中",
   "ec8cd2e1f02440f1": [["host"], " 堆叠共 ", ["size"], " 层：合并某一层会同时合并其下方的层。"],
-  "82f90776dbf36695": [["size"], " 个 ", ["terms", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }], " 按基础分支串联。"],
+  "183ff20025514abd": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " 个 ", ["terms", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }], " 按基础分支串联。"], "other": [["count"], " 个 ", ["terms", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }], " 按基础分支串联。"] }
+    ]
+  ],
   "3050b8972fc460c8": ["#", ["number"], " 的操作"],
   "37cf0f199f9afac1": "停止关注",
   "7d81dfc4935197f7": "关注更改",
@@ -11764,6 +11770,12 @@
   "4b0d04596075e4c8": "所有仓库都使用默认账户。添加覆盖即可为某个所有者或仓库使用其他登录账户。",
   "1c62629150f90c20": "此所有者的所有仓库",
   "d474542c17ada902": "添加覆盖",
+  "76d971e4bb0bb02c": "T3 Connect 登录状态未能加载。",
+  "55253b2649fa3c7a": "此设备的 T3 Connect 登录状态未能加载",
+  "c2ab471c74abf17c": "请在此设备上重新加载或重启 T3 Code。",
+  "9e2a4250338e7b0b": "如果仍未加载，请在设置中重新登录 T3 Connect。",
+  "b32762d16cdfa7a3": "T3 Connect 登录状态未能加载",
+  "1ac67990326d3510": ["重新加载以重新连接 ", ["environment"], "。"],
   "8077d6efcae6cf94": "正在加载 issues",
   "cd87cdd348f8dc82": "无法加载 issues",
   "8d152cc8a5489b5d": "值",

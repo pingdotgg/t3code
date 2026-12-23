@@ -7335,7 +7335,13 @@
   "3d6039f3e56f6448": "Väntar på värdens status",
   "e1a0ce2e00552177": "Bevakar",
   "ec8cd2e1f02440f1": [["host"], "-stack med ", ["size"], ": om du mergar ett lager landar de under det."],
-  "82f90776dbf36695": [["size"], " ", ["terms", "select", { "cr": "ändringsbegäranden", "mr": "merge requests", "other": "pull requests" }], " kedjade efter basgren."],
+  "183ff20025514abd": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " ", ["terms", "select", { "cr": "ändringsbegäranden", "mr": "merge requests", "other": "pull requests" }], " kedjade efter basgren."], "other": [["count"], " ", ["terms", "select", { "cr": "ändringsbegäranden", "mr": "merge requests", "other": "pull requests" }], " kedjade efter basgren."] }
+    ]
+  ],
   "3050b8972fc460c8": ["Åtgärder för #", ["number"]],
   "37cf0f199f9afac1": "Sluta bevaka",
   "7d81dfc4935197f7": "Bevaka ändringar",
@@ -12477,6 +12483,12 @@
   "4b0d04596075e4c8": "Alla repon använder standardkontot. Lägg till en åsidosättning för att använda en annan inloggning för en ägare eller ett repo.",
   "1c62629150f90c20": "Alla repon som ägaren har",
   "d474542c17ada902": "Lägg till åsidosättning",
+  "76d971e4bb0bb02c": "T3 Connect-inloggningen lästes inte in.",
+  "55253b2649fa3c7a": "Den här enhetens T3 Connect-inloggning lästes inte in",
+  "c2ab471c74abf17c": "Läs in igen eller starta om T3 Code på den här enheten.",
+  "9e2a4250338e7b0b": "Om den fortfarande inte läses in loggar du in på T3 Connect igen under Inställningar.",
+  "b32762d16cdfa7a3": "T3 Connect-inloggningen lästes inte in",
+  "1ac67990326d3510": ["Läs in igen för att återansluta till ", ["environment"], "."],
   "8077d6efcae6cf94": "Läser in ärenden",
   "cd87cdd348f8dc82": "Kunde inte läsa in ärenden",
   "8d152cc8a5489b5d": "Värde",

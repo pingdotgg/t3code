@@ -8201,7 +8201,18 @@
   "3d6039f3e56f6448": "Oczekiwanie na stan hosta",
   "e1a0ce2e00552177": "Obserwowane",
   "ec8cd2e1f02440f1": ["Stack hosta ", ["host"], " o rozmiarze ", ["size"], ": scalenie warstwy wprowadza także warstwy poniżej."],
-  "82f90776dbf36695": [["size"], " ", ["terms", "select", { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }], " połączonych w łańcuch według gałęzi bazowej."],
+  "183ff20025514abd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ", ["terms", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }], " połączony w łańcuch według gałęzi bazowej."],
+        "few": [["count"], " ", ["terms", "select", { "cr": "change requesty", "mr": "merge requesty", "other": "pull requesty" }], " połączone w łańcuch według gałęzi bazowej."],
+        "many": [["count"], " ", ["terms", "select", { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }], " połączonych w łańcuch według gałęzi bazowej."],
+        "other": [["count"], " ", ["terms", "select", { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }], " połączonych w łańcuch według gałęzi bazowej."]
+      }
+    ]
+  ],
   "3050b8972fc460c8": ["Akcje dla #", ["number"]],
   "37cf0f199f9afac1": "Przestań obserwować",
   "7d81dfc4935197f7": "Obserwuj zmiany",
@@ -13515,6 +13526,12 @@
   "4b0d04596075e4c8": "Każde repozytorium używa konta domyślnego. Dodaj nadpisanie, aby użyć innego loginu dla właściciela lub repozytorium.",
   "1c62629150f90c20": "Wszystkie repozytoria tego właściciela",
   "d474542c17ada902": "Dodaj nadpisanie",
+  "76d971e4bb0bb02c": "Nie udało się załadować logowania T3 Connect.",
+  "55253b2649fa3c7a": "Nie udało się załadować logowania T3 Connect na tym urządzeniu",
+  "c2ab471c74abf17c": "Odśwież lub uruchom ponownie T3 Code na tym urządzeniu.",
+  "9e2a4250338e7b0b": "Jeśli nadal się nie ładuje, zaloguj się ponownie do T3 Connect w Ustawieniach.",
+  "b32762d16cdfa7a3": "Nie udało się załadować logowania T3 Connect",
+  "1ac67990326d3510": ["Odśwież, aby ponownie połączyć się z ", ["environment"], "."],
   "8077d6efcae6cf94": "Wczytywanie zgłoszeń",
   "cd87cdd348f8dc82": "Nie udało się wczytać zgłoszeń",
   "8d152cc8a5489b5d": "Wartość",
