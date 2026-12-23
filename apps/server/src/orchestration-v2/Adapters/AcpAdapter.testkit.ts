@@ -191,7 +191,6 @@ export function makeAcpReplayRuntime(input: {
   readonly scriptPath: string;
   readonly childProcessSpawner: ChildProcessSpawner.ChildProcessSpawner["Service"];
   readonly fileSystem: FileSystem.FileSystem;
-  readonly customModels?: AcpSessionRuntime.AcpSessionRuntimeOptions["customModels"];
   readonly cancelBehavior?: AcpSessionRuntime.AcpSessionRuntimeOptions["cancelBehavior"];
   readonly replayGate?: ProviderReplayGate;
 }): (
@@ -231,7 +230,6 @@ export function makeAcpReplayRuntime(input: {
             },
           },
           authMethodId: "replay",
-          ...(input.customModels === undefined ? {} : { customModels: input.customModels }),
           ...(input.cancelBehavior === undefined ? {} : { cancelBehavior: input.cancelBehavior }),
           ...(input.replayGate === undefined
             ? {}

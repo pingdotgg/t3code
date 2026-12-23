@@ -823,14 +823,16 @@ describe("AcpSessionRuntime", () => {
     ),
   );
 
-  it.effect("sends configured custom models the agent does not advertise", () => {
+  it.effect("sends an unlisted model only when the caller allows it", () => {
     const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "acp-runtime-"));
     const requestLogPath = NodePath.join(tempDir, "requests.ndjson");
     return Effect.gen(function* () {
       const runtime = yield* AcpSessionRuntime.AcpSessionRuntime;
       yield* runtime.start();
 
-      yield* runtime.setModel("cline-free/custom-model");
+      yield* runtime.setConfigOption("model", "cline-free/custom-model", {
+        allowUnlistedValue: true,
+      });
       const error = yield* runtime.setModel("unconfigured/model").pipe(Effect.flip);
       expect(error._tag).toBe("AcpRequestError");
 
@@ -851,7 +853,6 @@ describe("AcpSessionRuntime", () => {
             args: mockAgentArgs,
             env: { T3_ACP_REQUEST_LOG_PATH: requestLogPath },
           },
-          customModels: ["cline-free/custom-model"],
         }),
       ),
       Effect.scoped,
