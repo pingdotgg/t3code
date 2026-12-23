@@ -2573,28 +2573,53 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
-  it.effect("shows a nested background child's question after its launcher failed", () =>
-    Effect.gen(function* () {
-      const form = { ...colorForm, sessionID: DEEP };
-      const { harness, thread } = yield* openResumed([
-        ...launchedAndRunning,
-        ...subagentStart(CHILD, "call-deep", DEEP, "Deep"),
-        returnedRunning("call-deep", DEEP, CHILD),
-        execStart(DEEP),
-        execOk(),
-        execFail({ type: "provider", message: "failed" }, CHILD),
-        ev("form.created", { form }),
-      ]);
-      yield* thread.startTurn("hi");
-      assert.equal((yield* harness.awaitRequest()).nativeRequestRef?.nativeId, form.id);
-      assert.deepEqual(
-        harness.subagents().map((s) => [s.title, s.status]),
-        [
-          ["Sleep", "failed"],
-          ["Deep", "running"],
-        ],
-      );
-    }),
+  it.effect.each(["background", "foreground"] as const)(
+    "shows a nested background child's question after its %s launcher failed",
+    (launcher) =>
+      Effect.gen(function* () {
+        const form = { ...colorForm, sessionID: DEEP };
+        const { harness, thread } = yield* openResumed([
+          ...(launcher === "background"
+            ? launchedAndRunning
+            : [
+                ...promptSeq(),
+                execStart(),
+                ...subagentStart(SESSION, "call-background", CHILD, "Sleep", false),
+                execStart(CHILD),
+              ]),
+          ...subagentStart(CHILD, "call-deep", DEEP, "Deep"),
+          returnedRunning("call-deep", DEEP, CHILD),
+          execStart(DEEP),
+          execFail({ type: "provider", message: "failed" }, CHILD),
+          ...(launcher === "background"
+            ? []
+            : [
+                ev(
+                  "session.tool.failed",
+                  {
+                    ...toolOf(SESSION, "call-background"),
+                    error: { type: "unknown", message: "failed" },
+                    executed: false,
+                  },
+                  undefined,
+                  2,
+                ),
+              ]),
+          execOk(),
+          ev("form.created", { form }),
+        ]);
+        yield* thread.startTurn("hi");
+        const asked = yield* harness.awaitEventOf("runtime_request.updated");
+        assert.equal(asked.runtimeRequest.nativeRequestRef?.nativeId, form.id);
+        assert.equal(asked.threadId, threadId);
+        assert.deepEqual(
+          harness.subagents().map((s) => [s.title, s.status]),
+          [
+            ["Sleep", "failed"],
+            ["Deep", "running"],
+          ],
+        );
+      }),
   );
 
   it.effect.each(["completed-gap", "streaming-delta"] as const)(

@@ -1117,12 +1117,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const requestTurn = (sessionId: string) => {
       const state = ownerOf(sessionId);
       if (state === undefined) return undefined;
-      const background = callsAbove(sessionId).filter((call) => call.background);
-      const outermost = background.at(-1);
-      if (outermost !== undefined) {
-        // A nested background subagent outlives the one that launched it.
+      const calls = callsAbove(sessionId);
+      const background = calls.filter((call) => call.background);
+      if (background.length > 0) {
+        // A background subagent outlives the one that launched it, so the root's turn takes its requests.
         return background.some((call) => isOrchestrationV2WorkActive(call.status))
-          ? { state, turn: outermost.turn }
+          ? { state, turn: calls.at(-1)!.turn }
           : undefined;
       }
       return state.active === undefined ? undefined : { state, turn: state.active };
