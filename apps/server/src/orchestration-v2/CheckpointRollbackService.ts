@@ -39,6 +39,7 @@ import { ProjectionStoreV2 } from "./ProjectionStore.ts";
 import { GIT_INDEX_LOCKED_DETAIL } from "../vcs/VcsProcess.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { RuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -121,6 +122,7 @@ export const layer: Layer.Layer<
   | EventSinkV2
   | IdAllocator.IdAllocatorV2
   | ProjectionStoreV2
+  | ProviderAdapterRegistryV2
   | ProviderSessionManagerV2
   | RuntimePolicyV2
   | FileSystem.FileSystem
@@ -138,6 +140,7 @@ export const layer: Layer.Layer<
     const eventSink = yield* EventSinkV2;
     const ids = yield* IdAllocator.IdAllocatorV2;
     const projections = yield* ProjectionStoreV2;
+    const providerAdapters = yield* ProviderAdapterRegistryV2;
     const sessions = yield* ProviderSessionManagerV2;
     const runtimePolicy = yield* RuntimePolicyV2;
     const fileSystem = yield* FileSystem.FileSystem;
@@ -441,22 +444,32 @@ export const layer: Layer.Layer<
         modelSelection,
       });
       const existingSession = context.providerSession;
-      const session = yield* sessions.open({
-        threadId: input.threadId,
-        providerSessionId: providerThread.providerSessionId,
-        modelSelection,
-        runtimePolicy: resolvedRuntimePolicy,
-        expectedDriver,
-        ...(existingSession === undefined ? {} : { resumeFromSession: existingSession }),
-        ...(providerThread.nativeThreadRef?.nativeId == null
-          ? {}
-          : { initialNativeThreadId: providerThread.nativeThreadRef.nativeId }),
-        ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
-          ? {}
-          : {
-              initialProviderItemIdentityVersion: providerThread.nativeMetadata.itemIdentityVersion,
-            }),
-      });
+      // A provider that cannot truncate drops its session on rollback, so a released one stays closed.
+      // The stored session row can predate an update that changed what the provider supports.
+      const dropsReleasedSession =
+        !(yield* sessions.isLive(providerThread.providerSessionId)) &&
+        !(yield* (yield* providerAdapters.get(modelSelection.instanceId)).getCapabilities())
+          .checkpointing.providerCanRollbackConversation;
+      if (dropsReleasedSession) yield* ensureProviderCanOpen;
+      const session = dropsReleasedSession
+        ? undefined
+        : yield* sessions.open({
+            threadId: input.threadId,
+            providerSessionId: providerThread.providerSessionId,
+            modelSelection,
+            runtimePolicy: resolvedRuntimePolicy,
+            expectedDriver,
+            ...(existingSession === undefined ? {} : { resumeFromSession: existingSession }),
+            ...(providerThread.nativeThreadRef?.nativeId == null
+              ? {}
+              : { initialNativeThreadId: providerThread.nativeThreadRef.nativeId }),
+            ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
+              ? {}
+              : {
+                  initialProviderItemIdentityVersion:
+                    providerThread.nativeMetadata.itemIdentityVersion,
+                }),
+          });
       if (setAside !== undefined) {
         const { aside } = setAside;
         const recreated = setAside.worktreePath;
@@ -489,11 +502,20 @@ export const layer: Layer.Layer<
       const snapshot =
         runsToRollback.length === 0 || providerNeverStarted
           ? { providerThread }
-          : yield* session.rollbackThread({
-              providerThread,
-              target: rollbackTarget,
-              providerThreadTurns,
-            });
+          : session === undefined
+            ? {
+                providerThread: {
+                  ...providerThread,
+                  nativeThreadRef: null,
+                  nativeConversationHeadRef: null,
+                  status: "idle" as const,
+                },
+              }
+            : yield* session.rollbackThread({
+                providerThread,
+                target: rollbackTarget,
+                providerThreadTurns,
+              });
       if (restoreFiles) {
         yield* checkpoints.restore({ targets: restoreTargets, scopes: [scope, ...repositories] });
       }

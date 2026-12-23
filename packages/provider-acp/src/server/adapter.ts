@@ -3064,6 +3064,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }),
           );
         });
+        const clearAgentWork = () => {
+          agentWork = null;
+          agentBackgroundWork = null;
+          rootForegroundWork = undefined;
+          agentRequests.clear();
+          nativeChildren.clear();
+        };
         const setActiveSessionSetup = Effect.fnUntraced(function* (
           setup: AcpSessionRuntime.AcpSessionRuntimeStartResult,
         ) {
@@ -3078,11 +3085,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             flavor.deferFinalizeForBackgroundWork,
             setup.initializeResult,
           );
-          agentWork = null;
-          agentBackgroundWork = null;
-          rootForegroundWork = undefined;
-          agentRequests.clear();
-          nativeChildren.clear();
+          clearAgentWork();
           yield* Ref.set(activeSessionSetup, setup);
           yield* resetPublishedCatalogKey;
         });
@@ -9557,40 +9560,52 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             );
             yield* Ref.set(runtimeRestartRequired, false);
             yield* reportStartupPhase(undefined);
+            yield* forgetActiveSession;
             yield* Ref.set(activeSessionId, candidate.sessionId);
-            yield* Ref.set(resumedSessionAwaitingFirstPrompt, null);
             yield* setActiveSessionSetup(candidate);
-            yield* Ref.set(activeSelection, null);
-            yield* Ref.set(activeInteractionMode, null);
-            yield* Ref.set(promptInstructionStates, new Map());
-            yield* Ref.set(promptRuntimeInstructions, new Map());
-            yield* Ref.set(deliveredAppContext, new Map());
-            yield* Ref.set(compactionMarkers, new Map());
-            yield* Ref.set(completedCompactionIds, new Set());
-            yield* Ref.set(snapshot, emptySnapshotState());
-            yield* endReleasedTools("failed");
-            yield* continuationPermit.withPermit(
-              Effect.gen(function* () {
-                yield* Ref.update(continuationGeneration, (value) => value + 1);
-                yield* Ref.set(stoppedRunQuarantine, false);
-                yield* Ref.set(wakeBuffer, []);
-                yield* Ref.set(wakeReports, noWakeReports);
-                yield* Ref.set(continuationRequested, false);
-                yield* Ref.set(detachedUnawaitedTools, new Map());
-                const previousCarryover = yield* Ref.getAndSet(carryoverSubagents, null);
-                if (previousCarryover !== null) {
-                  yield* Effect.forEach(
-                    previousCarryover.subagents,
-                    stopSubagentTranscriptFollower,
-                    { discard: true },
-                  );
-                }
-                yield* stopIdleOutlivingSubagents();
-                yield* Ref.set(lastTurnRoute, null);
-              }),
-            );
           },
         );
+
+        const forgetActiveSession = Effect.gen(function* () {
+          clearAgentWork();
+          const forgottenSessionId = yield* Ref.getAndSet(activeSessionId, null);
+          if (forgottenSessionId !== null) {
+            yield* Ref.update(providerThreadByNativeSessionId, (current) => {
+              const next = new Map(current);
+              next.delete(forgottenSessionId);
+              return next;
+            });
+          }
+          yield* Ref.set(resumedSessionAwaitingFirstPrompt, null);
+          yield* Ref.set(activeSessionSetup, null);
+          yield* Ref.set(activeSelection, null);
+          yield* Ref.set(activeInteractionMode, null);
+          yield* Ref.set(promptInstructionStates, new Map());
+          yield* Ref.set(promptRuntimeInstructions, new Map());
+          yield* Ref.set(deliveredAppContext, new Map());
+          yield* Ref.set(compactionMarkers, new Map());
+          yield* Ref.set(completedCompactionIds, new Set());
+          yield* Ref.set(snapshot, emptySnapshotState());
+          yield* endReleasedTools("failed");
+          yield* continuationPermit.withPermit(
+            Effect.gen(function* () {
+              yield* Ref.update(continuationGeneration, (value) => value + 1);
+              yield* Ref.set(stoppedRunQuarantine, false);
+              yield* Ref.set(wakeBuffer, []);
+              yield* Ref.set(wakeReports, noWakeReports);
+              yield* Ref.set(continuationRequested, false);
+              yield* Ref.set(detachedUnawaitedTools, new Map());
+              const previousCarryover = yield* Ref.getAndSet(carryoverSubagents, null);
+              if (previousCarryover !== null) {
+                yield* Effect.forEach(previousCarryover.subagents, stopSubagentTranscriptFollower, {
+                  discard: true,
+                });
+              }
+              yield* stopIdleOutlivingSubagents();
+              yield* Ref.set(lastTurnRoute, null);
+            }),
+          );
+        });
 
         // A new process is only needed when this one is gone or belongs to another thread:
         // replacing it ends the agent's terminals, and with them any dev server it started.
@@ -12657,14 +12672,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       ),
                     );
                   }
-                  const now = yield* DateTime.now;
-                  const sessionId = yield* Ref.get(activeSessionId);
+                  let sessionId = yield* Ref.get(activeSessionId);
                   if (sessionId === null) {
-                    return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                      driver,
-                      detail: "ACP runtime did not produce a session id",
-                    });
+                    itemIdentityVersion = 2;
+                    prepareTerminalEnvironment(
+                      yield* readSessionTerminalEnvironment(threadInput.threadId),
+                    );
+                    sessionId = (yield* startFreshSession(threadInput.threadId)).sessionId;
                   }
+                  const now = yield* DateTime.now;
                   const created = makeProviderThread({
                     driver,
                     providerInstanceId: options.instanceId,
@@ -12677,10 +12693,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   });
                   const contextUsage =
                     (yield* Ref.get(contextUsageBySessionId)).get(sessionId) ?? null;
-                  const providerThread =
-                    threadInput.forceNewNativeThread && threadInput.existingProviderThread
-                      ? { ...created, id: threadInput.existingProviderThread.id }
-                      : { ...created, contextUsage };
+                  // Reports sent before the turn starts must update the stored row, not add another.
+                  const providerThread = {
+                    ...created,
+                    id: threadInput.existingProviderThread?.id ?? created.id,
+                    contextUsage: threadInput.forceNewNativeThread ? null : contextUsage,
+                  };
                   yield* Ref.update(providerThreadByNativeSessionId, (current) =>
                     new Map(current).set(sessionId, providerThread),
                   );
@@ -13331,22 +13349,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       detail: `Cannot roll back ACP provider thread ${rollbackInput.providerThread.id} while turn ${currentTurn.providerTurnId} is active`,
                     });
                   }
-                  itemIdentityVersion = 2;
-                  prepareTerminalEnvironment(
-                    yield* readSessionTerminalEnvironment(rollbackInput.providerThread.appThreadId),
-                  );
-                  const replacement = yield* startFreshSession(
-                    rollbackInput.providerThread.appThreadId,
-                  ).pipe(Effect.retry({ times: 1 }));
+                  // ACP cannot truncate a session. The next turn opens its replacement: session/new can
+                  // take many seconds, e.g. while the agent waits for an unresponsive MCP server.
+                  yield* cancelPendingRuntimeRequests();
+                  yield* forgetActiveSession;
                   const now = yield* DateTime.now;
                   return {
                     providerThread: {
                       ...rollbackInput.providerThread,
-                      nativeThreadRef: {
-                        driver,
-                        nativeId: replacement.sessionId,
-                        strength: "strong" as const,
-                      },
+                      nativeThreadRef: null,
                       nativeConversationHeadRef: null,
                       nativeMetadata: {
                         ...rollbackInput.providerThread.nativeMetadata,
