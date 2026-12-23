@@ -38,11 +38,13 @@ const URL_PATTERN = new RegExp(
 );
 const FILE_URL_PATTERN = /file:\/\/[^\s"'`<>()]+(?<![.,:;!?*])/giu;
 
-const FIRST_CHAR = String.raw`[${WORD}.~@$+\-]`;
+// A typographic apostrophe inside a name (`team’s`), not a quote around a path (`‘a.ts’`).
+const NAME_APOSTROPHE = String.raw`(?<=[${WORD}])’(?=[${WORD}])`;
+const FIRST_CHAR = String.raw`(?:[${WORD}.~@$+\-]|${NAME_APOSTROPHE})`;
 const TOKEN_START = String.raw`(?<![${WORD}.~@$+\-/\\])`;
 // Route folders such as `[id]` and `(home)` are part of a path; `a.ts[4]` and `a.ts(3,7)` are not.
 const ROUTE_PART = String.raw`(?:\[{1,2}[${WORD}.\-]+\]{1,2}(?=[${WORD}./\\\-])|\([${WORD}.\-]+\)(?=[/\\]))`;
-const PATH_CHAR = String.raw`(?:[${WORD}.~@$+\-#=%]|${ROUTE_PART})`;
+const PATH_CHAR = String.raw`(?:[${WORD}.~@$+\-#=%]|${NAME_APOSTROPHE}|${ROUTE_PART})`;
 const LINE_AND_COLUMN = String.raw`(?::\d+){0,2}`;
 // `dir/file`, `/dir`, `~/dir`, `../..` or `C:\dir`, or a lone `file.ext` that a position follows.
 const PATH_PATTERN = new RegExp(

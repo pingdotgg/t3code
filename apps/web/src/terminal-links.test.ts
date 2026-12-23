@@ -40,6 +40,9 @@ describe("extractTerminalLinks", () => {
     ["routes/$id.tsx", ["routes/$id.tsx"]],
     ["گزارش‌ها/界.md", ["گزارش‌ها/界.md"]],
     [String.raw`C:\repo\a.ts:3`, [String.raw`C:\repo\a.ts:3`]],
+    ["docs/team’s-notes.md", ["docs/team’s-notes.md"]],
+    ["/home/u/O’Brien/notes.md", ["/home/u/O’Brien/notes.md"]],
+    ["‘src/a.ts’", ["src/a.ts"]],
   ])("finds the paths in %j", (line, paths) => {
     expect(extractTerminalLinks(line).map((link) => link.text)).toEqual(paths);
   });
