@@ -81,6 +81,10 @@ active connections stay manageable without extending the credential's lifetime.
 - Commit cached state and replay cursor together only after an update completes. Cancellation must
   not advance the cursor past applied data, and an old scope must not overwrite a newer scope's
   cache.
+- A replay cursor is a sequence number plus the `eventLogId` it came with. A database restored from
+  a backup hands out the same numbers again, so a number alone can name a history the server no
+  longer has. Keep, save and send the two together; the server answers a pair it does not hold
+  with a snapshot.
 - Loading a thread nobody is reading must not subscribe to it. The server counts each thread
   subscriber as a viewer and keeps that thread's provider session loaded for it, so a background
   load fetches the bounded snapshot over HTTP

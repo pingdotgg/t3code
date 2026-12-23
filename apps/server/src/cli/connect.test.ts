@@ -18,11 +18,6 @@ import * as TestConsole from "effect/testing/TestConsole";
 import { runCliWith } from "../binCli.ts";
 import { CLOUD_CLI_DESIRED_LINK_SECRET } from "../cloud/CliState.ts";
 import {
-  CLOUD_ENDPOINT_RUNTIME_CONFIG,
-  CLOUD_LINKED_USER_ID,
-  RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
-} from "../cloud/config.ts";
-import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
 } from "../serverRuntimeState.ts";
@@ -68,16 +63,7 @@ it.effect("does not install the relay client when the user declines the managed 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))(
   "t3 connect unlink and status",
   (it) => {
-    const runConnect = (
-      recordedPid: number,
-      options?: {
-        readonly portFreed?: boolean;
-        readonly command?: "unlink" | "status";
-        readonly linkMode?: "managed" | "publish_only";
-        /** Linked from desktop, web, or mobile: no CLI-desired link is stored. */
-        readonly linkedByApp?: boolean;
-      },
-    ) =>
+    const runConnect = (recordedPid: number, command: "unlink" | "status" = "unlink") =>
       Effect.gen(function* () {
         const requests: Array<string> = [];
         const warnings: Array<string> = [];
@@ -96,11 +82,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         if (address === null || typeof address === "string") {
           return yield* Effect.die(new Error("Expected a TCP address"));
         }
-        if (options?.portFreed) {
-          yield* Effect.callback<void>((resume) => {
-            server.close(() => resume(Effect.void));
-          });
-        }
 
         const fs = yield* FileSystem.FileSystem;
         const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-connect-unlink-test-" });
@@ -112,31 +93,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
           path: `${baseDir}/userdata/server-runtime.json`,
           state: { ...state, pid: recordedPid },
         });
-        if (options?.command === "status") {
+        if (command === "status") {
           // Status asks the server for reachability only for a managed link.
           yield* fs.makeDirectory(`${baseDir}/userdata/secrets`, { recursive: true });
-          yield* options.linkedByApp
-            ? Effect.all([
-                fs.writeFileString(
-                  `${baseDir}/userdata/secrets/${CLOUD_LINKED_USER_ID}.bin`,
-                  "user_app_linked",
-                ),
-                fs.writeFileString(
-                  `${baseDir}/userdata/secrets/${CLOUD_ENDPOINT_RUNTIME_CONFIG}.bin`,
-                  "{}",
-                ),
-                fs.writeFileString(
-                  `${baseDir}/userdata/secrets/${RELAY_ENVIRONMENT_CREDENTIAL_SECRET}.bin`,
-                  "relay_credential",
-                ),
-              ])
-            : fs.writeFileString(
-                `${baseDir}/userdata/secrets/${CLOUD_CLI_DESIRED_LINK_SECRET}.bin`,
-                options.linkMode ?? "managed",
-              );
+          yield* fs.writeFileString(
+            `${baseDir}/userdata/secrets/${CLOUD_CLI_DESIRED_LINK_SECRET}.bin`,
+            "managed",
+          );
         }
 
-        yield* runCliWith(["connect", options?.command ?? "unlink", "--base-dir", baseDir], {
+        yield* runCliWith(["connect", command, "--base-dir", baseDir], {
           version: "0.0.0",
           cloudEnabled: true,
         }).pipe(
@@ -174,7 +140,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
 
     it.effect("status does not send a token to whatever took over a dead server's port", () =>
       Effect.gen(function* () {
-        const { requests } = yield* runConnect(deadPid, { command: "status" });
+        const { requests } = yield* runConnect(deadPid, "status");
 
         assert.deepEqual(requests, []);
       }),
@@ -182,7 +148,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
 
     it.effect("status asks a running server to check reachability", () =>
       Effect.gen(function* () {
-        const { requests } = yield* runConnect(process.pid, { command: "status" });
+        const { requests } = yield* runConnect(process.pid, "status");
 
         assert.deepEqual(requests, ["POST /api/connect/reachability"]);
       }),

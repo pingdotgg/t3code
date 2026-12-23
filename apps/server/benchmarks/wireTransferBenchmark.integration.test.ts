@@ -93,6 +93,7 @@ import * as CommandOutputHub from "../src/orchestration-v2/CommandOutputHub.ts";
 import * as EventSink from "../src/orchestration-v2/EventSink.ts";
 import * as OrchestrationHttp from "../src/orchestration-v2/http.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
+import * as OrchestrationEventStore from "../src/persistence/OrchestrationEventStore.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import * as ProcessRunner from "../src/processRunner.ts";
 import * as PullRequestHttp from "../src/pullRequest/http.ts";
@@ -158,7 +159,9 @@ const CLIENT_SHELL_OPT_INS = {
   omitIdleWorkflowSteps: "1",
   compactShell: "1",
   compactIds: "1",
-} satisfies Required<Omit<typeof EnvironmentOrchestrationShellSnapshotQuery.Type, "resumeFrom">>;
+} satisfies Required<
+  Omit<typeof EnvironmentOrchestrationShellSnapshotQuery.Type, "resumeFrom" | "eventLogId">
+>;
 const CLIENT_THREAD_SUBSCRIPTION = {
   requestCompletionMarker: true,
   acceptBoundedSnapshot: true,
@@ -171,7 +174,9 @@ const CLIENT_THREAD_SUBSCRIPTION = {
   acceptTextDeltas: true,
   acceptPrunedOffWindowMessages: true,
   acceptHistoryGap: true,
-} satisfies Required<Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence">>;
+} satisfies Required<
+  Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence" | "eventLogId">
+>;
 const CLIENT_SHELL_SUBSCRIPTION = {
   requestCompletionMarker: true,
   omitIdleSubagents: true,
@@ -183,7 +188,7 @@ const CLIENT_SHELL_SUBSCRIPTION = {
 } satisfies Required<
   Omit<
     OrchestrationV2SubscribeShellInput,
-    "afterSequence" | "httpSnapshotFallback" | "knownProjectIdentities"
+    "afterSequence" | "eventLogId" | "httpSnapshotFallback" | "knownProjectIdentities"
   >
 >;
 const CLIENT_SERVER_CONFIG_OPT_INS = {
@@ -2031,11 +2036,16 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       );
       yield* wsConfigReconnect.close;
 
+      const { eventLogId } = Context.get(
+        serviceContext,
+        OrchestrationEventStore.OrchestrationEventStore,
+      );
       const wsIdleResume = yield* openWs();
       const idleItems = yield* wsIdleResume.client[ORCHESTRATION_V2_WS_METHODS.subscribeThread]({
         ...CLIENT_THREAD_SUBSCRIPTION,
         threadId: FOLDED_THREAD_ID,
         afterSequence: foldedSnapshot.snapshotSequence,
+        eventLogId,
       }).pipe(
         Stream.takeUntil((item) => item.kind === "synchronized"),
         Stream.runCollect,
@@ -2077,6 +2087,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         ...CLIENT_THREAD_SUBSCRIPTION,
         threadId: STREAM_THREAD_ID,
         afterSequence: latestBeforeShortTurn,
+        eventLogId,
       }).pipe(
         Stream.takeUntil((item) => item.kind === "synchronized"),
         Stream.runCollect,

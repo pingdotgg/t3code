@@ -116,6 +116,7 @@ export const layer = HttpApiBuilder.group(
         const projects = yield* enrichProjectShells(snapshot.projects);
         return {
           ...snapshot,
+          eventLogId: applicationEvents.eventLogId,
           projects,
           projectIdentities: projectIdentitiesDigest(projects),
           ...(options.compactShell ? { compactShell: true as const } : {}),
@@ -130,6 +131,7 @@ export const layer = HttpApiBuilder.group(
       readonly omitOlderSettled?: string;
       readonly omitIdleWorkflowSteps?: string;
       readonly resumeFrom?: string;
+      readonly eventLogId?: string;
       readonly compactShell?: string;
       readonly compactIds?: string;
     }) => {
@@ -137,6 +139,7 @@ export const layer = HttpApiBuilder.group(
       return loadShellUnlessResumable({
         events: applicationEvents,
         resumeFrom: Number.isSafeInteger(resumeFrom) && resumeFrom >= 0 ? resumeFrom : undefined,
+        eventLogId: query.eventLogId,
         loadSnapshot: loadShellSnapshot({
           omitIdleSubagents: query.omitIdleSubagents === "1",
           omitOlderSettled: query.omitOlderSettled === "1",
@@ -327,7 +330,9 @@ export const layer = HttpApiBuilder.group(
               },
             });
           }
-          return HttpServerResponse.text(json, {
+          // Left out of the ETag, so a restarted server still answers 304 for an unchanged thread.
+          const body = `{"eventLogId":"${applicationEvents.eventLogId}",${json.slice(1)}`;
+          return HttpServerResponse.text(body, {
             contentType: "application/json",
             headers: {
               etag,
