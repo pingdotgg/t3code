@@ -8,8 +8,11 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 
-import { readCodexSetupMode } from "../components/settings/CodexSetupSection.logic";
-import { isBrokenVersion, turnedOnInstance, welcomeAgentState } from "./welcomePage.logic";
+import {
+  readCodexSetupMode,
+  withProviderEnabled,
+} from "@t3tools/client-runtime/provider-instance-settings";
+import { isBrokenVersion, welcomeAgentState } from "./welcomePage.logic";
 
 type ComputerSettings = Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">;
 
@@ -85,7 +88,7 @@ export function setUpInstance(
   instance: ProviderInstanceConfig,
   setupModeLocked: boolean,
 ): ProviderInstanceConfig {
-  const on = turnedOnInstance(instance);
+  const on = withProviderEnabled(instance, true);
   if (setupModeLocked || readCodexSetupMode(on.config) !== "managed") return on;
   const config = typeof on.config === "object" && on.config !== null ? on.config : {};
   return { ...on, config: { ...config, setupMode: "existing" } };
