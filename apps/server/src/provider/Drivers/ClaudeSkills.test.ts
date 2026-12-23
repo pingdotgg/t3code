@@ -557,6 +557,25 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         skills.map((skill) => skill.name),
         ["work:deploy"],
       );
+
+      // --settings outranks the project's local file and yields to managed policy.
+      const workspace = path.join(tempDir, "workspace");
+      yield* fs.makeDirectory(path.join(workspace, ".claude"), { recursive: true });
+      const disabled = '{"enabledPlugins":{"work@shop":false}}';
+      yield* fs.writeFileString(path.join(workspace, ".claude", "settings.local.json"), disabled);
+      const programFiles = path.join(tempDir, "ProgramFiles");
+      const config = { homePath: configDir, launchArgs: `--settings ${settingsPath}` };
+      const environment = { ProgramFiles: programFiles };
+      assert.deepEqual(
+        (yield* discoverClaudeSkills(config, workspace, environment)).map((skill) => skill.name),
+        ["work:deploy"],
+      );
+      yield* fs.makeDirectory(path.join(programFiles, "ClaudeCode"), { recursive: true });
+      yield* fs.writeFileString(
+        path.join(programFiles, "ClaudeCode", "managed-settings.json"),
+        disabled,
+      );
+      assert.deepEqual(yield* discoverClaudeSkills(config, workspace, environment), []);
     }),
   );
 
