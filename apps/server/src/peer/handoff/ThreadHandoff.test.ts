@@ -3289,8 +3289,8 @@ it.effect("Auto sends a review to the idle box in a copy of its parent's checkou
         expect(yield* fromHome(`Read ~/${name} first.`), name).toBeNull();
       }
       expect(yield* fromHome('Read "~/shots of/first.md".')).toBeNull();
-      yield* fileSystem.symlink(path.join(home, "shots"), path.join(home, "linked"));
-      const third = (yield* fromHome(`Follow ~/brief.md, then see ${home}/linked/first/a.log:1.`))!;
+      yield* fileSystem.symlink(path.join(home, "shots/first/a.log"), path.join(home, "a.log"));
+      const third = (yield* fromHome(`Follow ~/brief.md, then see ${home}/a.log:1.`))!;
       const { threadId: thirdThere, placement } = (yield* a.orchestrator.getThreadProjection(
         threadId,
       )).subagents.find(({ id }) => id === third.taskId)!.remoteChild!;
@@ -3306,6 +3306,7 @@ it.effect("Auto sends a review to the idle box in a copy of its parent's checkou
         "first/a.log",
       ]);
       expect(yield* fileSystem.readFileString(brief!)).toContain("Look at ~/shots/");
+      expect((yield* fileSystem.lstat(log!)).type).toBe("File");
       expect(yield* fileSystem.readFileString(log!)).toBe("shot\n");
     }),
   ).pipe(Effect.provide(layerTestHost)),
