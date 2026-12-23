@@ -540,13 +540,18 @@ describe("AgentAwarenessRelay", () => {
       });
       yield* relay.start();
       yield* Queue.take(pulls);
-      const visit = Queue.offer(events, {
+      const send = (event: OrchestrationV2DomainEvent) =>
+        Queue.offer(events, event).pipe(
+          Effect.andThen(Queue.take(pulls)),
+          Effect.andThen(relay.drain),
+        );
+      const visit = send({
         id: EventId.make("event:visit"),
         type: "thread.visit-recorded",
         threadId: THREAD_ID,
         occurredAt: now,
         payload: { lastVisitedAt: now },
-      }).pipe(Effect.andThen(Queue.take(pulls)), Effect.andThen(relay.drain));
+      });
       yield* visit;
       assert.lengthOf(shellReads, 0);
 
@@ -556,7 +561,32 @@ describe("AgentAwarenessRelay", () => {
         latestRunPermissionDenied: true,
       });
       yield* Ref.set(currentShell, denied);
-      yield* relay.publishThread(THREAD_ID);
+      const runId = RunId.make("run:denied");
+      yield* send({
+        id: EventId.make("event:denied"),
+        type: "run.updated",
+        threadId: THREAD_ID,
+        runId,
+        occurredAt: now,
+        payload: {
+          id: runId,
+          threadId: THREAD_ID,
+          ordinal: 1,
+          providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+          modelSelection: denied.modelSelection,
+          providerThreadId: null,
+          userMessageId: MessageId.make("message:denied"),
+          rootNodeId: null,
+          activeAttemptId: null,
+          status: "completed",
+          requestedAt: now,
+          startedAt: now,
+          completedAt: now,
+          checkpointId: null,
+          contextHandoffId: null,
+          permissionDenied: true,
+        },
+      });
       assert.equal(publications.at(-1)?.state?.phase, "waiting_for_input");
 
       yield* Ref.set(currentShell, { ...denied, lastVisitedAt: now });

@@ -302,7 +302,6 @@ export type ProjectionSettlementCandidate = Pick<
   | "latestRunStartedAt"
   | "latestRunCompletedAt"
   | "latestRunQuiet"
-  | "latestRunPermissionDenied"
   | "latestUserMessageAt"
   | "status"
   | "activityRunStartedAt"
@@ -314,6 +313,8 @@ export type ProjectionSettlementCandidate = Pick<
   Pick<OrchestrationV2AppThread, "lastSnoozeWakeAt"> & {
     /** Latest user or MCP agent message; automatic server and provider wakes are excluded. */
     readonly latestResumingMessageAt: DateTime.Utc | null;
+    /** The displayed run has blocked tool calls, and the thread was not opened since it ended. */
+    readonly hasUnseenPermissionDenial?: boolean;
   };
 
 const epochMillis = (value: DateTime.Utc | null | undefined) =>
@@ -1940,9 +1941,9 @@ type SettlementThreadRow = Pick<
   | "latest_run_started_at"
   | "latest_run_completed_at"
   | "latest_run_quiet_tools_json"
-  | "latest_run_permission_denied"
   | "latest_user_message_at"
 > & {
+  readonly unseen_permission_denial: number | null;
   readonly latest_resuming_message_at: string | null;
 };
 
@@ -13267,13 +13268,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return sql`CASE
         WHEN NOT (
           ${run}.status = 'completed'
-          AND json_extract(${run}.payload_json, '$.permissionDenied') IS NULL
           AND json_extract(${run}.payload_json, '$.output') IS NULL
           AND EXISTS (
             SELECT 1 FROM orchestration_v2_projection_messages prompt
             WHERE prompt.message_id = json_extract(${run}.payload_json, '$.userMessageId')
               AND json_extract(prompt.payload_json, '$.scheduledTaskId') IS NOT NULL
           )
+          AND json_extract(${run}.payload_json, '$.permissionDenied') IS NULL
         ) THEN NULL
         WHEN EXISTS (
           SELECT 1 FROM orchestration_v2_projection_messages said
@@ -13850,6 +13851,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         .map((key) => `'$.${key}'`)
         .join(", "),
     );
+    // Matches the client's hasUnseenPermissionDenial.
+    const unseenPermissionDenial = (alias: string) => sql`(
+      ${permissionDeniedShellRun(alias)}
+      AND COALESCE(
+        julianday(json_extract(t.payload_json, '$.lastVisitedAt'))
+          < julianday(${sql.literal(alias)}.completed_at),
+        1
+      )
+    )`;
     const getSettlementCandidates: ProjectionStoreV2Shape["getSettlementCandidates"] = (threadId) =>
       sql
         .withTransaction(
@@ -13864,17 +13874,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               r.completed_at AS latest_run_completed_at,
               ${quietShellRunTools("r")} AS latest_run_quiet_tools_json,
               (
-                ${permissionDeniedShellRun("r")}
+                ${unseenPermissionDenial("r")}
                 -- The sidebar shows the run before a held or never-started one. Only those look it up.
                 OR (
                   r.status IN ('queued', 'cancelled')
                   AND EXISTS (
                     SELECT 1 FROM orchestration_v2_projection_runs presented
                     WHERE presented.run_id = ${presentedShellRunId(sql.literal("t.thread_id"))}
-                      AND ${permissionDeniedShellRun("presented")}
+                      AND ${unseenPermissionDenial("presented")}
                   )
                 )
-              ) AS latest_run_permission_denied,
+              ) AS unseen_permission_denial,
               (
                 SELECT message.updated_at
                 FROM orchestration_v2_projection_messages message
@@ -14026,7 +14036,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       ? null
                       : DateTime.makeUnsafe(row.latest_run_completed_at),
                   latestRunQuiet: yield* quietRunFromToolsJson(row.latest_run_quiet_tools_json),
-                  latestRunPermissionDenied: row.latest_run_permission_denied === 1,
+                  hasUnseenPermissionDenial: row.unseen_permission_denial === 1,
                   latestUserMessageAt:
                     row.latest_user_message_at === null
                       ? null

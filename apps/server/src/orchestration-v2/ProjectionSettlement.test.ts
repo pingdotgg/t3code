@@ -375,7 +375,7 @@ it.effect(
 );
 
 // regression: #18386
-it.effect("sql: a run with blocked tool calls holds settlement behind a held queued run", () =>
+it.effect("sql: blocked tool calls hold settlement until the user opens the thread", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
     const denied = yield* createThread("denied");
@@ -383,6 +383,12 @@ it.effect("sql: a run with blocked tool calls holds settlement behind a held que
     const held = yield* createThread("denied-held-successor");
     const heldBehind = yield* createRun(held, "completed", 1, { permissionDenied: true });
     yield* createRun(held, "queued", 2, { queueHeld: true });
+    const opened = yield* createThread("denied-opened", { lastVisitedAt: old });
+    yield* createRun(opened, "completed", 1, { permissionDenied: true });
+    const reopened = yield* createThread("denied-visited-before", {
+      lastVisitedAt: DateTime.subtract(old, { minutes: 1 }),
+    });
+    yield* createRun(reopened, "completed", 1, { permissionDenied: true });
     const answered = yield* createThread("denied-answered");
     yield* createRun(answered, "completed", 1, { permissionDenied: true });
     const answer = yield* createRun(answered, "completed", 2);
@@ -396,7 +402,13 @@ it.effect("sql: a run with blocked tool calls holds settlement behind a held que
         autoSettleAfterDays: 7,
         autoSettleOnMerge: false,
       }) !== null;
-    assert.deepEqual([denied, held, answered].map(settles), [false, false, true]);
+    assert.deepEqual([denied, held, reopened, opened, answered].map(settles), [
+      false,
+      false,
+      false,
+      true,
+      true,
+    ]);
 
     const { threads } = yield* store.getShellSnapshot({ location: "active" });
     for (const [threadId, runId, permissionDenied] of [

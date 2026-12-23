@@ -481,6 +481,9 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     ThreadId,
     { readonly identity: string; readonly updatedAt: string }
   >();
+  // When each run with blocked tool calls ended, until the user opens its thread. Only that visit
+  // changes what these threads publish, so visits to other threads and the sweep read nothing.
+  const unseenDenials = new Map<ThreadId, DateTime.Utc>();
   // Android keys alerts by phase and time. Keep each child's first alert time
   // even when a sibling's newer request temporarily takes over the parent row.
   const subagentRequests = new Map<ThreadId, WaitingChild>();
@@ -1224,7 +1227,10 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
                 const threadIds = [...heartbeatDueByWorkingThread.keys()];
                 for (const threadId of threadIds) heartbeatDueByWorkingThread.set(threadId, true);
                 return Effect.forEach(
-                  [...threadIds, ...publishedWaitByThread.keys()],
+                  [
+                    ...threadIds,
+                    ...[...publishedWaitByThread.keys()].filter((id) => !unseenDenials.has(id)),
+                  ],
                   enqueueThreadPublish,
                   {
                     discard: true,
@@ -1244,13 +1250,28 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       yield* forkParked(
         Stream.runForEach(threads.streamReactorEvents("withTurnItems"), (event) => {
           const threadId = eventThreadId(event);
-          // Opening a thread ends the wait for a blocked tool call, so only a published wait asks.
-          const endsPublishedWait =
-            event.type === "thread.visit-recorded" && publishedWaitByThread.has(threadId);
           if (
-            !shouldPublishAgentAwarenessEvent(event, isForegroundItem(event)) &&
-            !endsPublishedWait
+            event.type === "run.updated" &&
+            event.payload.permissionDenied === true &&
+            event.payload.completedAt !== null
           ) {
+            unseenDenials.set(threadId, event.payload.completedAt);
+          } else if (
+            event.type === "thread.settled" ||
+            event.type === "thread.archived" ||
+            event.type === "thread.deleted"
+          ) {
+            unseenDenials.delete(threadId);
+          }
+          let seesDenial = false;
+          if (event.type === "thread.visit-recorded" && event.payload.lastVisitedAt !== null) {
+            const deniedAt = unseenDenials.get(threadId);
+            seesDenial =
+              deniedAt !== undefined &&
+              DateTime.isGreaterThanOrEqualTo(event.payload.lastVisitedAt, deniedAt);
+            if (seesDenial) unseenDenials.delete(threadId);
+          }
+          if (!shouldPublishAgentAwarenessEvent(event, isForegroundItem(event)) && !seesDenial) {
             return Effect.void;
           }
           return Effect.logDebug("agent activity publishing queued thread publish", {
