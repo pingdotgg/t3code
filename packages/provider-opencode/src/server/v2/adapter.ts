@@ -5076,6 +5076,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           mcpSession?.capabilities?.has("device") === true,
           mcpSession?.capabilities?.has("preview") === true,
         ),
+        // OpenCode's search matches a namespace exactly and answers any other with an empty list.
+        mcpAvailable
+          ? `T3 Code's tools are on the MCP server \`${name}\`. In Code Mode they are \`tools["${name}"].<tool>\`, and a \`search\` limited to them needs that full name as its \`namespace\`: \`t3-code\` alone returns an empty list, not an error.`
+          : undefined,
         mcpAvailable
           ? 'To wait for a background shell you started (tests, a build), call `t3_background_wait` with `taskIds: ["<shellId>"]` before you end your turn. If it ends only after the user acts, such as approving a sign-in link you sent, also pass `needsUserAction: true`. Do not mark work you leave running, or PRs.'
           : undefined,
