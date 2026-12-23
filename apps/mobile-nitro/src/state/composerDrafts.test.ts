@@ -350,28 +350,27 @@ it("moves the unsent review note with the draft to the other machine", async () 
   }
 });
 
-it("keeps the saved drafts when an answer is typed after the file could not be read", async () => {
+it("replaces a drafts file it could not read for a new draft, not for an answer alone", async () => {
   vi.resetModules();
-  failedReads.left = 2;
+  failedReads.left = 1;
+  const earlierClears = environmentClears.length;
   const relaunched = await import("./composerDrafts.ts");
-  const { appAtomRegistry } = await import("./registry.ts");
   await relaunched.waitForComposerDraftsLoaded();
   writeCacheFile.mockClear();
 
-  relaunched.setUserInputDrafts({
-    '["env","next","request"]': { plan: { customAnswer: "Later" } },
-  });
+  const questionAnswers = { '["next","thread","request"]': { plan: { customAnswer: "Now" } } };
+  relaunched.setUserInputDrafts(questionAnswers);
   await relaunched.flushComposerDrafts();
   expect(writeCacheFile).not.toHaveBeenCalled();
-  expect(appAtomRegistry.get(relaunched.composerDraftsReadyAtom)).toBe(false);
 
-  relaunched.setUserInputDrafts({ '["env","next","request"]': { plan: { customAnswer: "Now" } } });
+  for (const clear of environmentClears.slice(earlierClears)) await clear("env");
+  relaunched.setComposerDraftText("next:thread", "New draft");
   await relaunched.flushComposerDrafts();
-  expect(appAtomRegistry.get(relaunched.composerDraftsReadyAtom)).toBe(true);
   const saved = JSON.parse(writeCacheFile.mock.lastCall![1]);
-  expect(saved.drafts["env:typing"].text).toBe("Unsent draft");
-  expect(saved.questionAnswers).toEqual({
-    '["env","asked","request"]': { plan: { customAnswer: "Dual write" } },
-    '["env","next","request"]': { plan: { customAnswer: "Now" } },
-  });
+  expect(saved.drafts).toEqual({ "next:thread": { text: "New draft" } });
+  expect(saved.questionAnswers).toEqual(questionAnswers);
+
+  relaunched.setUserInputDrafts({});
+  await relaunched.flushComposerDrafts();
+  expect(JSON.parse(writeCacheFile.mock.lastCall![1]).questionAnswers).toBeUndefined();
 });
