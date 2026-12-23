@@ -450,13 +450,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const [previewTarget, setPreviewTarget] = useState<ThreadInspectorPreviewTarget | null>(
     params.inspector?.target ?? null,
   );
-  const sidePanel = useMemo(
-    () => ({
-      mode: chosenInspectorMode,
-      target: chosenInspectorMode === "preview" ? previewTarget : null,
-    }),
-    [chosenInspectorMode, previewTarget],
-  );
   const environmentLabel = useAtomValue(
     settingsTargetsAtom,
     (targets) => targets.find((entry) => entry.environmentId === environmentId)?.label,
@@ -571,6 +564,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     }
     return cwd === null ? "git" : "files";
   })();
+  const shownInspectorMode =
+    split?.isInspectorVisible === true ? (chosenInspectorMode ?? activeInspectorMode) : null;
+  const sidePanel = useMemo(
+    () => ({
+      mode: shownInspectorMode,
+      target: shownInspectorMode === "preview" ? previewTarget : null,
+    }),
+    [shownInspectorMode, previewTarget],
+  );
 
   const openInspectorMode = useCallback(
     (mode: ThreadInspectorMode) => {
@@ -855,6 +857,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     ? null
     : {
         active: activeInspectorMode,
+        // A new thread screen starts with the column hidden.
+        ...(params.inspector?.mode ? { revealKey: "moved" } : {}),
         revision: `${cwd ?? ""}|${inspectorTerminalId ?? ""}|${previewRevision}`,
         panes: [
           ...(cwd === null
