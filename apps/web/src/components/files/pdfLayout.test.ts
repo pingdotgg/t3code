@@ -142,7 +142,18 @@ describe("pdfFindMatchRuns", () => {
     ]);
   });
 
-  it("keeps a line-end hyphen beside a digit with the next line, as pdf.js does", () => {
+  it("keeps line-end hyphens in names like Wi-Fi and COVID-19", () => {
+    expect(pdfFindIncludes(foldPdfPageText("Wi-\nFi"), "wi-fi")).toBe(true);
+    expect(pdfFindMatchRuns(["Wi-", "\n", "Fi"], "Wi-Fi")).toEqual([true, false, true]);
+    for (const name of ["Café-\nNord", "Cafe\u0301-\nNord"]) {
+      expect(pdfFindIncludes(foldPdfPageText(name), "café-nord")).toBe(true);
+    }
+    expect(pdfFindMatchRuns(["Cafe", "\u0301-", "\n", "Nord"], "café-nord")).toEqual([
+      true,
+      true,
+      false,
+      true,
+    ]);
     const page = foldPdfPageText("cases of COVID-\n19 rose in 2020-\n2021");
     expect(pdfFindIncludes(page, "COVID-19")).toBe(true);
     expect(pdfFindIncludes(page, "2020-2021")).toBe(true);
