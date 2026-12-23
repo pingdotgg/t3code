@@ -20,8 +20,23 @@ import {
 } from "./threadList.ts";
 import { environmentProjects, environmentThreadShells } from "./threads.ts";
 
-/** Where a new thread opens when the user named `project` but not a machine. */
+/** The machine the Chats list is filtered to. As there, a removed or disabled one reads as all. */
+function readListEnvironmentId(): EnvironmentId | null {
+  const filterId = readPreferences().threadListFilters.environmentId;
+  return (
+    appAtomRegistry
+      .get(workspaceConnections.environmentsAtom)
+      .find((environment) => environment.environmentId === filterId && environment.isEnabled)
+      ?.environmentId ?? null
+  );
+}
+
+/**
+ * Where a new thread opens when the user named `project` but not a machine. A project on the
+ * machine the Chats list is filtered to stays there.
+ */
 export function readNewThreadProject(project: EnvironmentProject): EnvironmentProject {
+  if (project.environmentId === readListEnvironmentId()) return project;
   const configs = appAtomRegistry.get(environmentServerConfigsAtom);
   const connectedIds = appAtomRegistry.get(connectedEnvironmentIdsAtom);
   const operateScopes = appAtomRegistry.get(environmentOperateScopesAtom);
@@ -71,14 +86,11 @@ interface NewChatSeed {
  * machine when the project the draft would open on has no provider.
  */
 export function readNewChatSeed(seed: NewChatSeed): NewChatSeed {
-  const filterId = readPreferences().threadListFilters.environmentId;
-  // As the list reads it: a removed or disabled machine's filter reads as all.
-  const listEnvironment = appAtomRegistry
-    .get(workspaceConnections.environmentsAtom)
-    .find((environment) => environment.environmentId === filterId && environment.isEnabled);
-  if (listEnvironment !== undefined) {
-    const { environmentId } = listEnvironment;
-    return seed.environmentId === environmentId ? seed : { environmentId, projectId: null };
+  const listEnvironmentId = readListEnvironmentId();
+  if (listEnvironmentId !== null) {
+    return seed.environmentId === listEnvironmentId
+      ? seed
+      : { environmentId: listEnvironmentId, projectId: null };
   }
   const projects = appAtomRegistry.get(environmentProjects.projectsAtom);
   const connectedIds = appAtomRegistry.get(connectedEnvironmentIdsAtom);
