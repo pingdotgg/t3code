@@ -49,7 +49,10 @@ import {
   ThreadId,
   type TurnItemId,
 } from "@t3tools/contracts";
-import { delegatedTaskProgress } from "@t3tools/provider-core/server/subagentProjection";
+import {
+  delegatedTaskProgress,
+  delegatedTaskReportRuns,
+} from "@t3tools/provider-core/server/subagentProjection";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { latestUnheldRun, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
@@ -80,7 +83,7 @@ import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { DispatchModeLimit, exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
-import { projectTurnItemForDetail } from "./WireProjection.ts";
+import { isToolOutputExpired, projectTurnItemForDetail } from "./WireProjection.ts";
 import {
   cancelledBeforeStart,
   carriesAwaitedWorkOf,
@@ -1462,6 +1465,39 @@ const make = Effect.gen(function* () {
           pendingBackgroundTasks: thread.pendingBackgroundTasks?.filter((task) => kept(task.runId)),
         })),
       };
+      const isWake = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
+        // A named wait already read the messages of every run that can be a wake.
+        const own =
+          input.runId === undefined
+            ? (yield* getProjectThreadRecords(input, ["messages"], {
+                messageRoles: ["user"],
+                messageRunIds: [run.id],
+              })).messages
+            : (messagesByRun.get(run.id) ?? []);
+        // A message steered into the wake asks something of it.
+        return own.length > 0 && own.every((message) => message.notification !== undefined);
+      });
+      const hasReport = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
+        if (run.output !== undefined) return true;
+        const { turnItems } = yield* getProjectThreadRecords(input, ["turnItems"], {
+          turnItemTypes: ["assistant_message"],
+          turnItemRunIds: [run.id],
+        });
+        return turnItems.some(
+          (item) => item.type === "assistant_message" && item.text.trim().length > 0,
+        );
+      });
+      // Callers read only the named run, so a wake that ended without a reply names the run that
+      // reported before it. Looking back stops at a turn that was asked something and said nothing.
+      const reportingRun = Effect.fnUntraced(function* (last: OrchestrationV2Run) {
+        if (last.status !== "completed" || !(yield* isWake(last)) || (yield* hasReport(last)))
+          return last;
+        for (const earlier of delegatedTaskReportRuns(records, last)) {
+          if (yield* hasReport(earlier)) return earlier;
+          if (!(yield* isWake(earlier))) break;
+        }
+        return last;
+      });
       const progress = delegatedTaskProgress(records);
       // A thread rolled back past all its work, with nothing left running, has no answer to wait for.
       if (
@@ -1479,7 +1515,10 @@ const make = Effect.gen(function* () {
         const pending = yield* orchestrator
           .delegatedTaskResultPending(input.threadId, undefined, watchContinuation)
           .pipe(Effect.mapError(loadError));
-        return { resultRun: pending ? undefined : resultRun, runs: records.runs };
+        return {
+          resultRun: pending ? undefined : yield* reportingRun(resultRun),
+          runs: records.runs,
+        };
       }
       const pending = yield* Effect.findFirst(
         all.runs.filter((run) =>
@@ -1490,7 +1529,10 @@ const make = Effect.gen(function* () {
         orchestrator.restartContinuationPending,
       );
       if (Option.isSome(pending)) watchContinuation(pending.value);
-      return { resultRun: Option.isSome(pending) ? undefined : resultRun, runs: records.runs };
+      return {
+        resultRun: Option.isSome(pending) ? undefined : yield* reportingRun(resultRun),
+        runs: records.runs,
+      };
     });
     const blockingQuestions = Effect.fnUntraced(function* (
       runs: ReadonlyArray<OrchestrationV2Run>,
@@ -2456,7 +2498,8 @@ const make = Effect.gen(function* () {
           item === null ? Effect.succeed(null) : commandOutput.withLiveOutput(item),
         ),
         Effect.map((item) => {
-          const detail = item === null ? null : projectTurnItemForDetail(item);
+          const detail =
+            item === null || isToolOutputExpired(item) ? null : projectTurnItemForDetail(item);
           observe?.("detail", detail === null ? [] : [detail]);
           return { item: detail };
         }),
