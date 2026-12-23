@@ -724,10 +724,43 @@ const advertisedArgumentsOnly = (tool: Tool.Any) => {
   const { properties } = advertisedJsonSchema(tool);
   const accepted = new Set(Predicate.isObject(properties) ? Object.keys(properties) : []);
   const acceptedText = [...accepted].join(", ") || "none";
+  const targetSchema = Predicate.isObject(properties) ? properties.target : undefined;
+  const targetProperties =
+    Predicate.isObject(targetSchema) && Predicate.isObject(targetSchema.properties)
+      ? targetSchema.properties
+      : undefined;
+  const acceptedTarget = targetProperties
+    ? new Set(Object.keys(targetProperties))
+    : undefined;
+  const acceptedTargetText = acceptedTarget
+    ? [...acceptedTarget].join(", ") || "none"
+    : undefined;
   return Schema.Record(Schema.String, Schema.Unknown).check(
     Schema.makeFilter((input) => {
       const unknown = Object.keys(input).filter((key) => !accepted.has(key));
-      return unknown.length === 0 ? undefined : unknownArgumentsMessage(unknown, acceptedText);
+      if (unknown.length > 0) return unknownArgumentsMessage(unknown, acceptedText);
+      if (
+        acceptedTarget &&
+        acceptedTargetText &&
+        "target" in input &&
+        input.target !== undefined
+      ) {
+        let target: unknown = input.target;
+        if (typeof target === "string") {
+          try {
+            target = JSON.parse(target);
+          } catch {
+            return undefined;
+          }
+        }
+        if (Predicate.isObject(target) && !Array.isArray(target)) {
+          const unknownTarget = Object.keys(target).filter((key) => !acceptedTarget.has(key));
+          if (unknownTarget.length > 0) {
+            return unknownArgumentsMessage(unknownTarget, acceptedTargetText);
+          }
+        }
+      }
+      return undefined;
     }),
   );
 };

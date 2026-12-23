@@ -600,6 +600,37 @@ it.effect("decodes a JSON-stringified delegate target as the same object", () =>
   }).pipe(Effect.provide(layerRecordingTools(calls)));
 });
 
+it.effect.each([
+  {
+    name: "misspelled model",
+    target: { providerInstanceId: "antigravity", modelName: "claude-opus-5-5" },
+    unknownKey: "modelName",
+  },
+  {
+    name: "garbled model",
+    target: { providerInstanceId: "antigravity", "model усилия": "x" },
+    unknownKey: "model усилия",
+  },
+  {
+    name: "misspelled provider",
+    target: { providerInstance: "antigravity", model: "gemini-4-neon" },
+    unknownKey: "providerInstance",
+  },
+  {
+    name: "JSON text",
+    target: JSON.stringify({ providerInstanceId: "antigravity", modelName: "claude-opus-5-5" }),
+    unknownKey: "modelName",
+  },
+])("rejects unknown delegate target keys: $name", ({ target, unknownKey }) => {
+  const calls: Array<unknown> = [];
+  return Effect.gen(function* () {
+    const error = yield* Effect.flip(callTool("delegate_task", { task: "Inspect", target }));
+    expect(error).toBeInstanceOf(McpSchema.InvalidParams);
+    expect(error.message).toContain(`Unknown argument "${unknownKey}"`);
+    expect(calls).toEqual([]);
+  }).pipe(Effect.provide(layerRecordingTools(calls)));
+});
+
 it.effect("rejects arguments a tool does not declare instead of dropping them", () => {
   const calls: Array<unknown> = [];
   return Effect.gen(function* () {
