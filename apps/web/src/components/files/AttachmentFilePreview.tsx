@@ -43,6 +43,7 @@ import { toastManager } from "~/components/ui/toast";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useFileContextMenu } from "~/fileContextMenu";
+import { isPictureUndecodable } from "~/lib/undecodableVideo";
 import { cn } from "~/lib/utils";
 
 import type { AttachPreviewFile } from "../media/mediaContent";
@@ -478,6 +479,11 @@ export function AttachmentFilePreview(props: {
         src={url}
         aria-label={props.name}
         className="max-h-full max-w-full"
+        onPlaying={(event) => {
+          void isPictureUndecodable(event.currentTarget).then((undecodable) => {
+            if (undecodable) setError(gt`This video's codec can't be played here`);
+          });
+        }}
         onError={() => setError(gt`Unable to load video.`)}
       />
     </div>

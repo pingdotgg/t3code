@@ -84,6 +84,9 @@ describe("MediaVideoPlayer", () => {
     await using screen = await render(
       <MediaVideoPlayer src={undecodableVideoUrl} label="clip" preload="metadata" />,
     );
+    const video = screen.container.querySelector("video")!;
+    video.muted = true;
+    await video.play();
     await expect
       .element(screen.getByRole("alert"))
       .toMatchTextContent("Video unavailable · clip · This video's codec can't be played here");
