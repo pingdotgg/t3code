@@ -448,7 +448,9 @@ export const make = Effect.gen(function* () {
             initialPreferredRouteId,
             learnRoutes: (input) => learnRoutes({ environmentId, ...input }),
             followLabel: (label) => followServerLabel(environmentId, label),
-            rememberConnectedRoute: (routeId) => rememberConnectedRoute(environmentId, routeId),
+            // A route change closes this scope under the same lock, which drops a save still waiting.
+            rememberConnectedRoute: (routeId) =>
+              withLeaseLock(environmentId, rememberConnectedRoute(environmentId, routeId)),
           }).pipe(
             Effect.provideService(Connectivity.Connectivity, connectivity),
             Effect.provideService(ConnectionDriver.ConnectionDriver, driver),

@@ -96,6 +96,8 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
         const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
         yield* discovery.refresh;
       }
+      // An attempt started during the update can still hold the old version and re-block the host.
+      yield* registry.retryNow(environmentId);
       yield* registry.setCompatibility(environmentId, null);
     });
 
