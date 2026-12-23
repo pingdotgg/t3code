@@ -148,23 +148,47 @@ describe("GhosttyTerminalCore snapshots", () => {
     { code: "Backquote", key: "`", ctrlKey: true, expected: "\x00" },
     { mode: "\x1b[>1u", code: "Backquote", key: "`", ctrlKey: true, expected: "\x1b[96;5u" },
     { mode: "\x1b[>4;2m", code: "Backquote", key: "`", ctrlKey: true, expected: "\x1b[27;5;96~" },
+    { code: "KeyI", key: "i", ctrlKey: true, expected: "\t" },
+    { code: "BracketLeft", key: "[", ctrlKey: true, expected: "\x1b" },
+    { code: "Digit2", key: "@", ctrlKey: true, shiftKey: true, expected: "\x00" },
+    { code: "KeyM", key: "M", ctrlKey: true, capsLock: true, expected: "\r" },
+    {
+      code: "KeyM",
+      key: "m",
+      ctrlKey: true,
+      shiftKey: true,
+      capsLock: true,
+      expected: "\x1b[109;5u",
+    },
+    { code: "KeyM", key: "m", ctrlKey: true, metaKey: true, expected: "\x1b[109;5u" },
     { code: "KeyA", key: "𐐀", expected: "𐐀" },
     { code: "", key: "Unidentified", expected: "" },
   ])(
     "encodes key $key with physical code '$code'",
-    async ({ mode = "", code, key, ctrlKey = false, numLock = false, expected }) => {
+    async ({
+      mode = "",
+      code,
+      key,
+      ctrlKey = false,
+      shiftKey = false,
+      metaKey = false,
+      capsLock = false,
+      numLock = false,
+      expected,
+    }) => {
       const core = await createCore();
       core.write(mode);
       const event = {
         code,
         key,
         repeat: false,
-        shiftKey: false,
+        shiftKey,
         ctrlKey,
         altKey: false,
-        metaKey: false,
+        metaKey,
         isComposing: false,
-        getModifierState: (modifier: string) => modifier === "NumLock" && numLock,
+        getModifierState: (modifier: string) =>
+          (modifier === "NumLock" && numLock) || (modifier === "CapsLock" && capsLock),
       } as unknown as KeyboardEvent;
 
       expect(core.encodeKey(event)).toBe(expected);

@@ -3,16 +3,17 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   EventId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
-  ProviderSetupError,
   ProviderThreadId,
   ThreadId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2ProviderSession,
-  type ProviderAuthState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2ProviderSession,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSetupError, type ProviderAuthState } from "@t3tools/contracts/providerSetup";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -28,6 +29,7 @@ import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as ProviderAuthService from "./ProviderAuthService.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
+import { makeProviderSession, makeThread } from "../../testkit/PersistenceFixtures.ts";
 
 const instanceId = ProviderInstanceId.make("antigravity-personal");
 const otherInstanceId = ProviderInstanceId.make("antigravity-work");
@@ -54,18 +56,45 @@ const waitingAuthState: ProviderAuthState = {
   expiresAt: "2026-09-02T00:05:00.000Z",
 };
 
-function makeInstance(input: {
+function makeProvider(status: ServerProvider["auth"]["status"]): ServerProvider {
+  return {
+    instanceId,
+    driver: driverKind,
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status },
+    checkedAt: now,
+    models: [],
+    slashCommands: [],
+    skills: [],
+  };
+}
+
+function makeInstance({
+  provider,
+  ...input
+}: {
   instanceId: ProviderInstanceId;
   enabled: boolean;
   auth?: ProviderAuthService.ProviderAuthController;
+  provider?: SubscriptionRef.SubscriptionRef<ServerProvider>;
 }): ProviderInstance {
+  const notRefreshed = () => Effect.die("Auth routing must not refresh the provider snapshot.");
   return {
     ...input,
     driverKind,
     displayName: undefined,
     continuationIdentity: { driverKind, continuationKey: input.instanceId },
-    get snapshot(): never {
-      throw new Error("Auth routing must not refresh the provider snapshot.");
+    snapshot: {
+      resolveMaintenance: notRefreshed,
+      getSnapshot: provider
+        ? SubscriptionRef.get(provider)
+        : Effect.succeed(makeProvider("unauthenticated")),
+      refresh: notRefreshed(),
+      streamChanges: provider ? SubscriptionRef.changes(provider) : Stream.empty,
+      applyUsageLimits: notRefreshed,
     },
     get orchestrationAdapter(): never {
       throw new Error("Auth routing must not start an adapter session.");
@@ -84,64 +113,40 @@ const makeProjectionStoreLayer = () =>
     Layer.provide(NodeCrypto.layerDigest),
   );
 
-function makeThread(
+function makeAuthThread(
   thread: string,
   input: { readonly providerInstanceId?: ProviderInstanceId; readonly active?: boolean } = {},
-): OrchestrationV2AppThread {
-  const id = ThreadId.make(thread);
-  const threadInstanceId = input.providerInstanceId ?? instanceId;
-  return {
-    id,
+) {
+  const providerInstanceId = input.providerInstanceId ?? instanceId;
+  return makeThread(ThreadId.make(thread), nowUtc, {
     projectId: ProjectId.make("project-provider-auth-test"),
     title: thread,
-    providerInstanceId: threadInstanceId,
-    modelSelection: { instanceId: threadInstanceId, model: "gemini-2.5-pro" },
+    providerInstanceId,
+    modelSelection: { instanceId: providerInstanceId, model: "gemini-2.5-pro" },
     runtimeMode: "approval-required",
-    interactionMode: "default",
-    branch: null,
-    worktreePath: null,
     activeProviderThreadId:
       input.active === false ? null : ProviderThreadId.make(`${thread}:native`),
-    lineage: {
-      parentThreadId: null,
-      relationshipToParent: null,
-      rootThreadId: id,
-    },
-    forkedFrom: null,
-    createdBy: "user",
-    creationSource: "web",
-    createdAt: nowUtc,
-    updatedAt: nowUtc,
-    archivedAt: null,
-    settledOverride: null,
-    settledAt: null,
-    lastVisitedAt: null,
-    deletedAt: null,
-  };
+  });
 }
 
 function makeSession(
   session: string,
   status: OrchestrationV2ProviderSession["status"] = "ready",
   providerInstanceId = instanceId,
-): OrchestrationV2ProviderSession {
-  return {
-    id: ProviderSessionId.make(session),
+) {
+  return makeProviderSession(ProviderSessionId.make(session), nowUtc, {
     driver: driverKind,
     providerInstanceId,
     status,
     cwd: "/workspace",
     model: null,
     capabilities: AcpProviderCapabilities,
-    createdAt: nowUtc,
-    updatedAt: nowUtc,
-    lastError: null,
-  };
+  });
 }
 
 function sessionThreads(list: ReadonlyArray<OrchestrationV2ProviderSession>) {
   return {
-    threads: list.map((session) => makeThread(session.id)),
+    threads: list.map((session) => makeAuthThread(session.id)),
     sessions: new Map(list.map((session) => [ThreadId.make(session.id), [session]])),
   };
 }
@@ -503,14 +508,63 @@ describe("ProviderAuthService", () => {
     }),
   );
 
+  it.effect("drops a failed sign-in once the signed-out provider is verified as signed in", () =>
+    Effect.gen(function* () {
+      const provider = yield* SubscriptionRef.make(makeProvider("unauthenticated"));
+      const controller = yield* makeStreamingController(owner);
+      const attempt = (id: string) => ({ ...waitingAuthState, flowId: id });
+      let nextAttempt = attempt("signed-out-attempt");
+      const auth: ProviderAuthService.ProviderAuthController = {
+        ...controller.auth,
+        start: () => SubscriptionRef.setAndGet(controller.state, nextAttempt),
+      };
+      const { service } = yield* makeSubscriptionHarness(
+        makeInstance({ instanceId, enabled: true, auth, provider }),
+      );
+      const fail = SubscriptionRef.updateAndGet(controller.state, (state) => ({
+        ...state,
+        phase: "failed" as const,
+        message: "Sign-in expired. Start again.",
+      }));
+      const latest = service
+        .subscribe({ instanceId }, owner)
+        .pipe(Stream.take(1), Stream.runCollect);
+
+      yield* service.start({ instanceId }, owner);
+      const expired = yield* fail;
+      const client = yield* observeAuth(service.subscribe({ instanceId }, owner));
+      assert.deepStrictEqual(yield* Queue.take(client.states), expired);
+
+      yield* SubscriptionRef.set(provider, makeProvider("authenticated"));
+      const cleared = yield* Queue.take(client.states);
+      assert.strictEqual(cleared.phase, "idle");
+      assert.strictEqual(cleared.message, null);
+      assert.deepStrictEqual(yield* latest, [cleared]);
+
+      // The account is still signed in, so only this message says that changing it failed.
+      nextAttempt = attempt("change-account-attempt");
+      yield* service.start({ instanceId }, owner);
+      const changeFailed = yield* fail;
+      assert.deepStrictEqual(yield* latest, [changeFailed]);
+
+      // Before the first check, the attempt may be an account change too.
+      yield* SubscriptionRef.set(provider, makeProvider("unknown"));
+      nextAttempt = attempt("unchecked-attempt");
+      yield* service.start({ instanceId }, owner);
+      const uncheckedFailed = yield* fail;
+      yield* SubscriptionRef.set(provider, makeProvider("authenticated"));
+      assert.deepStrictEqual(yield* latest, [uncheckedFailed]);
+    }),
+  );
+
   it.effect("stops every live session on the instance before native logout", () =>
     Effect.gen(function* () {
       const { service, actions, released } = yield* makeHarness({
         threads: [
-          makeThread("running"),
-          makeThread("starting"),
-          makeThread("idle", { active: false }),
-          makeThread("other-instance", { providerInstanceId: otherInstanceId }),
+          makeAuthThread("running"),
+          makeAuthThread("starting"),
+          makeAuthThread("idle", { active: false }),
+          makeAuthThread("other-instance", { providerInstanceId: otherInstanceId }),
         ],
         sessions: new Map([
           [
@@ -556,8 +610,8 @@ describe("ProviderAuthService", () => {
         const shared = makeSession("shared-native-session");
         const { service, released } = yield* makeHarness({
           threads: [
-            makeThread("changed-selection", { providerInstanceId: otherInstanceId }),
-            makeThread("same-session"),
+            makeAuthThread("changed-selection", { providerInstanceId: otherInstanceId }),
+            makeAuthThread("same-session"),
           ],
           sessions: new Map([
             [ThreadId.make("changed-selection"), [shared]],
@@ -600,7 +654,7 @@ describe("ProviderAuthService", () => {
   it.effect("does not log out or consume the command when stopping a session fails", () =>
     Effect.gen(function* () {
       const { service, actions, released } = yield* makeHarness({
-        threads: [makeThread("active")],
+        threads: [makeAuthThread("active")],
         sessions: new Map([[ThreadId.make("active"), [makeSession("active-session")]]]),
         stopError: true,
       });

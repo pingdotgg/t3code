@@ -1,22 +1,20 @@
-import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { PROJECT_TRACKED_FOLDERS_MAX, type ProjectTrackedFolder } from "@t3tools/contracts/project";
+import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
 import {
-  PROJECT_TRACKED_FOLDERS_MAX,
-  type ProjectId,
-  type ProjectTrackedFolder,
   type TaskFolder,
   type WorkspaceFolder,
-  WorkspaceFoldersError,
   type WorkspaceListFoldersInput,
   type WorkspaceListFoldersResult,
   type WorkspaceScanFoldersInput,
   type WorkspaceScanFoldersResult,
-} from "@t3tools/contracts";
+  WorkspaceFoldersError,
+} from "@t3tools/contracts/workspaceFolders";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
-import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
@@ -93,21 +91,7 @@ const probePermits = Semaphore.makeUnsafe(2);
 const probe = probePermits.withPermits(1);
 // What `ProjectTrackedFolder.name` allows.
 const FOLDER_NAME_MAX = 128;
-const boundedName = (name: string) => {
-  const trimmed = name.trim();
-  if (trimmed.length <= FOLDER_NAME_MAX) return trimmed;
-  // Cut between grapheme clusters so a flag, joined emoji, or combining mark is never split.
-  let end = 0;
-  for (const { segment } of graphemeSegmenter().segment(trimmed)) {
-    if (end + segment.length > FOLDER_NAME_MAX) break;
-    end += segment.length;
-  }
-  if (end === 0) {
-    // A single cluster past the limit (possible on NTFS) still needs a non-empty bounded name.
-    end = splitsSurrogatePair(trimmed, FOLDER_NAME_MAX) ? FOLDER_NAME_MAX - 1 : FOLDER_NAME_MAX;
-  }
-  return trimmed.slice(0, end).trimEnd();
-};
+const boundedName = (name: string) => graphemePrefix(name.trim(), FOLDER_NAME_MAX).trimEnd();
 const CODE_WORKSPACE_EXTENSION = ".code-workspace";
 
 const decodeCodeWorkspace = Schema.decodeUnknownEffect(
