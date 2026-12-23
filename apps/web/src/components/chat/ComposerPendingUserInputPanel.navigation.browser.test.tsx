@@ -264,9 +264,12 @@ it("keeps keyboard focus on the options when an answer moves to the next questio
 });
 
 it("a held or quick second Enter does not confirm the next multi-select question", async () => {
-  const questions = prompt.questions.map((question, index) => ({
-    ...question,
-    multiSelect: true,
+  const questions = [0, 1, 2, 3].map((index) => ({
+    ...prompt.questions[0]!,
+    id: `question-${index}`,
+    header: `Question ${index + 1}`,
+    question: `Choose for question ${index + 1}`,
+    multiSelect: index !== 1,
     required: index === 0,
   }));
   await using screen = await render(
@@ -290,6 +293,12 @@ it("a held or quick second Enter does not confirm the next multi-select question
   await expect.element(option).toHaveAttribute("aria-pressed", "false");
 
   await act(() => vi.advanceTimersByTime(500));
+  await userEvent.keyboard("{Enter}");
+  await act(() => vi.advanceTimersByTime(200));
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByText("Choose for question 3")).toBeVisible();
+
+  await act(() => vi.advanceTimersByTime(500));
   await act(() =>
     option.element().dispatchEvent(
       new KeyboardEvent("keydown", {
@@ -300,9 +309,9 @@ it("a held or quick second Enter does not confirm the next multi-select question
       }),
     ),
   );
-  await expect.element(screen.getByText("Choose for question 2")).toBeVisible();
-  await userEvent.keyboard("{Enter}");
   await expect.element(screen.getByText("Choose for question 3")).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByText("Choose for question 4")).toBeVisible();
 });
 
 it("isolates drafts by environment, thread and request and discards only resolved requests", async () => {
