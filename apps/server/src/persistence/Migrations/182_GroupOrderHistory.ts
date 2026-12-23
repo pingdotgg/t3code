@@ -437,15 +437,15 @@ export default Effect.gen(function* () {
     UPDATE orchestration_v2_projection_runs SET request_out_of_order = 1
     WHERE run_id IN (
       SELECT run_id FROM (
-        SELECT run_id, created_sequence, julianday(requested_at) AS at,
-          MAX(created_sequence) OVER (PARTITION BY thread_id ORDER BY ordinal ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS previous_sequence,
+        SELECT run_id, COALESCE(created_sequence, observed_sequence) AS known_sequence, julianday(requested_at) AS at,
+          MAX(COALESCE(created_sequence, observed_sequence)) OVER (PARTITION BY thread_id ORDER BY ordinal ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS previous_sequence,
           LAG(julianday(requested_at)) OVER (PARTITION BY thread_id ORDER BY ordinal) AS previous
         FROM orchestration_v2_projection_runs
-      ) WHERE at < previous OR created_sequence < previous_sequence
+      ) WHERE at < previous OR known_sequence < previous_sequence
     )
   `;
   yield* sql`
-    CREATE INDEX orchestration_v2_projection_runs_created_sequence_idx
-    ON orchestration_v2_projection_runs(thread_id, created_sequence, ordinal) WHERE created_sequence IS NOT NULL
+    CREATE INDEX orchestration_v2_projection_runs_known_sequence_idx
+    ON orchestration_v2_projection_runs(thread_id, COALESCE(created_sequence, observed_sequence), ordinal)
   `;
 }).pipe(Effect.provide(NodeCrypto.layerDigest));

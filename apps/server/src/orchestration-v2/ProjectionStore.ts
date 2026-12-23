@@ -15462,7 +15462,10 @@ function makeShellRunQueries(
 
   const requestedByFormation = (alias: string) => {
     const run = sql.literal(alias);
+    // A retained update proves the run existed by then, but a later update
+    // cannot rule out a pruned creation before formation.
     return sql`COALESCE(${run}.created_sequence <= creation.sequence,
+      (${run}.observed_sequence <= creation.sequence) IS TRUE OR
       julianday(${run}.requested_at) <= julianday(origin.value))`;
   };
 
@@ -15604,8 +15607,8 @@ function makeShellRunQueries(
             ORDER BY julianday(cutoff.requested_at) DESC, cutoff.ordinal DESC LIMIT 1
           ), -1), COALESCE((
             SELECT cutoff.ordinal FROM orchestration_v2_projection_runs cutoff
-            WHERE cutoff.thread_id = ${threadId} AND cutoff.created_sequence <= creation.sequence
-            ORDER BY cutoff.created_sequence DESC, cutoff.ordinal DESC LIMIT 1
+            WHERE cutoff.thread_id = ${threadId} AND COALESCE(cutoff.created_sequence, cutoff.observed_sequence) <= creation.sequence
+            ORDER BY COALESCE(cutoff.created_sequence, cutoff.observed_sequence) DESC, cutoff.ordinal DESC LIMIT 1
           ), -1)) END
           AND ${availableAtFormation("candidate")}`
         }
