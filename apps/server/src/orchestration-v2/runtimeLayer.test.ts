@@ -3677,9 +3677,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         threadId: workerId,
         group: sleepers,
       });
-      assert.isNull(
-        (yield* orchestrator.getThreadProjection(workerId)).thread.snoozedUntil ?? null,
-      );
+      const workingJoiner = (yield* orchestrator.getThreadProjection(workerId)).thread;
+      assert.deepEqual(workingJoiner.group, sleepers);
+      assert.isNull(workingJoiner.snoozedUntil ?? null);
       yield* settings.updateSettings({ threadGroupsEnabled: false });
       assert.isNull(yield* createdGroup("lifecycle-ungrouped-create"));
       const workerWhileOff = yield* launchWorker("lifecycle-worker-while-off");
