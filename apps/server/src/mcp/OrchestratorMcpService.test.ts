@@ -6,17 +6,22 @@ import {
   ContextTransferId,
   EnvironmentId,
   EventId,
-  type ExecutionEnvironmentDescriptor,
-  GitCommandError,
-  isLiveSubagentShell,
   MessageId,
-  type ModelSelection,
   NodeId,
-  ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
-  type OrchestratorMcpCapabilitiesResult,
-  type OrchestratorMcpThreadListResult,
-  type Project,
-  OrchestratorMcpTarget,
+  ScheduledTaskId,
+  ProjectId,
+  ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
+import { GitCommandError } from "@t3tools/contracts/git";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  isLiveSubagentShell,
   type OrchestrationV2ContextTransfer,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
@@ -25,23 +30,20 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadShellSnapshot,
-  type ScheduledTask,
-  type ScheduledTaskUpsertInput,
-  ScheduledTaskId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderSessionId,
-  ProviderThreadId,
-  ProviderTurnId,
-  RunId,
-  RuntimeRequestId,
-  ThreadId,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
+  OrchestratorMcpTarget,
+  type OrchestratorMcpCapabilitiesResult,
+  type OrchestratorMcpThreadListResult,
+} from "@t3tools/contracts/orchestratorMcp";
+import type { Project } from "@t3tools/contracts/project";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ScheduledTask, ScheduledTaskUpsertInput } from "@t3tools/contracts/scheduledTask";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
@@ -3224,6 +3226,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           assert.equal(started.threads[0]?.threadId, child.threadId);
           const before = yield* orchestrator.getThreadProjection(child.threadId);
           assert.deepEqual(before.runs[0]?.modelSelection, selection);
+          assert.deepEqual(before.thread.launchedFrom, { threadId: scope.thread!.threadId });
           assert.equal(before.messages.length, 1);
           const empty = yield* service.createThreads(scope, {
             ...request,
@@ -4637,11 +4640,26 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
       archivedAt: DateTime.makeUnsafe("2026-01-03T00:00:00Z"),
     },
   ];
+  const activePage =
+    (
+      threads: ReadonlyArray<OrchestrationV2ThreadShell>,
+    ): ThreadManagementService.ThreadManagementService["Service"]["listActiveThreadPage"] =>
+    ({ projectId, cursor, limit }) => {
+      const active = threads.filter(
+        (thread) =>
+          thread.archivedAt === null && (projectId === null || thread.projectId === projectId),
+      );
+      return Effect.succeed({
+        total: active.length,
+        threads: active.slice(cursor, cursor + limit),
+      });
+    };
   const shellRequests: Array<ReadonlyArray<ThreadId>> = [];
   const service = layerOrchestratorMcp({
     wrapThreads: (real) =>
       ThreadManagementService.ThreadManagementService.of({
         ...real,
+        listActiveThreadPage: activePage(shells),
         listProjectThreads: (input) =>
           Effect.succeed(
             shells.filter(
@@ -4674,6 +4692,50 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
             : Effect.succeedNone,
       }),
   });
+
+  it.effect("keeps workflow steps out of filtered thread lists", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const title = "Workflow listing";
+      for (const step of [false, true]) {
+        const id = step ? "workflow-step" : "ordinary";
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`create:${id}`),
+          threadId: ThreadId.make(`thread:${id}`),
+          projectId: ProjectId.make("project:workflow"),
+          title,
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "system",
+          creationSource: "server",
+          ...(step
+            ? {
+                workflowRun: {
+                  environmentId: client.environmentId,
+                  runId: "run-1",
+                  workflow: "fix",
+                  step: "write",
+                },
+              }
+            : {}),
+        });
+      }
+      const listed = yield* mcp.listThreads(client, {
+        allProjects: true,
+        titleContains: title,
+      });
+      assert.deepStrictEqual(
+        listed.threads.map((row) => row.threadId),
+        ["thread:ordinary"],
+      );
+      assert.equal(listed.total, 1);
+    }).pipe(Effect.provide(layerOrchestratorMcp())),
+  );
 
   it.effect("lists snoozed threads across every project with allProjects", () =>
     Effect.gen(function* () {
@@ -4816,7 +4878,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
       wrapThreads: (real) =>
         ThreadManagementService.ThreadManagementService.of({
           ...real,
-          listProjectThreads: () => Effect.succeed(threads),
+          listActiveThreadPage: activePage(threads),
           getShellSnapshot: (options) => {
             const threadIds = options?.threadIds ?? [];
             return Effect.succeed(
@@ -4866,7 +4928,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
         wrapThreads: (real) =>
           ThreadManagementService.ThreadManagementService.of({
             ...real,
-            listProjectThreads: () => Effect.succeed(threads),
+            listActiveThreadPage: activePage(threads),
             getShellSnapshot: (options) => {
               const threadIds = options?.threadIds ?? [];
               return Effect.succeed(
@@ -5060,7 +5122,13 @@ describe("OrchestratorMcpService thread stop", () => {
           const childThreadId = (yield* orchestrator.getThreadProjection(threadId)).subagents[0]!
             .childThreadId!;
 
-          const stopped = yield* service.interruptThread(client, {
+          const stopper = {
+            environmentId: EnvironmentId.make("environment:laptop"),
+            threadId: ThreadId.make("thread:laptop-stopper"),
+            title: "Laptop stopper",
+          };
+          const stopping = { ...client, client: { ...client.client!, senderThread: stopper } };
+          const stopped = yield* service.interruptThread(stopping, {
             threadId,
             stop: true,
             clientRequestId: "stop",
@@ -5072,19 +5140,19 @@ describe("OrchestratorMcpService thread stop", () => {
             status: "interrupt_requested",
           });
           // An agent's Stop must not read as the user's, on its thread or a task it delegated.
-          const interruptMessages = (id: ThreadId) =>
+          const interrupts = (id: ThreadId) =>
             orchestrator
               .getThreadProjection(id)
               .pipe(
                 Effect.map(({ turnItems }) =>
                   turnItems.flatMap((item) =>
-                    item.type === "run_interrupt_request" ? [item.message] : [],
+                    item.type === "run_interrupt_request" ? [[item.message, item.stoppedBy]] : [],
                   ),
                 ),
               );
-          const expectedMessage = "Stopped by an agent: Make room";
-          assert.deepEqual(yield* interruptMessages(threadId), [expectedMessage]);
-          assert.deepEqual(yield* interruptMessages(childThreadId), [expectedMessage]);
+          const expected = ["Stopped by an agent: Make room", stopper];
+          assert.deepEqual(yield* interrupts(threadId), [expected]);
+          assert.deepEqual(yield* interrupts(childThreadId), [expected]);
         }).pipe(Effect.provide(layerTest));
       }),
   );

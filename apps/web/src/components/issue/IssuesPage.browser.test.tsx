@@ -1,14 +1,15 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   IssueTrackerKind,
-  ProjectId,
   type IssueDetail,
   type IssueListInput,
   type IssueListResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
 import type { WorkspaceEnvironment } from "@t3tools/client-runtime/state/workspace";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { Profiler } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -102,6 +103,7 @@ vi.mock(import("~/state/issues"), async (original) => {
       answers: useAtomValue(answers),
       readAnswers: () => state.registry.get(answers),
       isPending: false,
+      awaitingFirstAnswer: false,
       error: state.listError,
       refresh: () => {},
       reload: state.reload,
@@ -250,6 +252,29 @@ describe("IssuesPage selection", () => {
     await screen.rerender(ui());
     await expect.element(row).toHaveAttribute("aria-current", "true");
     expect(panelOpen()).toBe(true);
+  });
+
+  it("does not add a history entry for every character typed into the search", async () => {
+    using setupState = setup();
+    setupState.registry.set(answers, [[environmentId, issuePage("7", "Selected issue", "next")]]);
+    const ui = () => (
+      <RegistryContext value={setupState.registry}>
+        <IssuesPage />
+      </RegistryContext>
+    );
+    state.search = selectedIssue;
+    await using screen = await render(ui());
+    const input = screen.getByRole("searchbox", { name: "Search issues" });
+
+    for (const q of ["a", "ab", "abc"]) {
+      await input.fill(q);
+      state.search = { ...selectedIssue, q };
+      await screen.rerender(ui());
+    }
+
+    const edits = state.navigate.mock.calls.map(([options]) => options);
+    expect(edits.at(-1)?.search).toMatchObject({ q: "abc", key: "7" });
+    expect(edits.filter((options) => options.replace !== true).length).toBeLessThanOrEqual(1);
   });
 
   it("copies the open issue link on Cmd/Ctrl+Shift+C with feedback", async () => {
