@@ -6,6 +6,7 @@ import {
   EnvironmentId,
   EventId,
   NodeId,
+  isThreadMoveMessage,
   linkOriginIsFenced,
   MessageId,
   OrchestratorMcpFailure,
@@ -16,6 +17,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
+  threadMoveMessageId,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -648,6 +650,52 @@ it.live.each([
         expect(refused.message).toBe("This thread moved to Box. Continue it there.");
       }),
     ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a thread moved back keeps its earlier move as a move, not as a user message", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      // A thread that arrived on the laptop by an earlier move: its first turn is the move's prompt.
+      const arrived = ThreadId.make("thread:import:0123456789abcdef");
+      yield* createThread(a, laptopRepo, arrived);
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`command:thread-import:${arrived}:continue`),
+        threadId: arrived,
+        messageId: threadMoveMessageId(arrived),
+        linkedSender: {
+          environmentId: box.environmentId,
+          threadId: ThreadId.make("thread:box-original"),
+          title: "Flaky login test",
+        },
+        text: "This thread was just moved here from another machine, with its conversation and its uncommitted work. Continue where it left off.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      yield* idle(a.orchestrator, arrived);
+      const before = yield* a.orchestrator.getThreadProjection(arrived);
+      expect(before.messages.filter((message) => isThreadMoveMessage(message))).toHaveLength(1);
+
+      yield* a.handoff.start({ threadId: arrived, environmentId: box.environmentId });
+      const moved = (yield* a.orchestrator.getThreadProjection(arrived)).thread.handoff;
+      expect(moved?.state).toBe("departed");
+      if (moved?.state !== "departed") return;
+
+      const there = yield* idle(b.orchestrator, moved.threadId);
+      const users = there.messages.filter((message) => message.role === "user");
+      // The earlier move and this one both read as moves; neither is a message the user sent.
+      expect(users.filter((message) => !isThreadMoveMessage(message))).toEqual([]);
+      expect(there.messages.filter((message) => isThreadMoveMessage(message))).toHaveLength(2);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
 );
 
 it.live("a thread whose subagents were stopped moves with their task and their work", () =>
