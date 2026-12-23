@@ -835,12 +835,17 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   [data-citation-highlighted] ::highlight(t3-assistant-citation) {
     background-color: color-mix(
       in oklab,
-      var(--primary) calc(var(--assistant-citation-highlight-opacity) * 100%),
+      var(--assistant-citation-highlight-color)
+        calc(var(--assistant-citation-highlight-opacity) * var(--assistant-citation-highlight-peak)),
       transparent
     );
   }
   body[data-citation-comment-highlights] ::highlight(t3-assistant-citation-comment) {
-    background-color: color-mix(in oklab, var(--primary) 45%, transparent);
+    background-color: color-mix(
+      in oklab,
+      var(--assistant-citation-highlight-color) var(--assistant-citation-highlight-peak),
+      transparent
+    );
   }
   :root {
     /* Keep the original T3 Code artwork palettes as the defaults. Built-in
@@ -1341,6 +1346,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   /* Read aloud: a soft wash on the block being read and a strong one on the spoken word. */
   --read-aloud-block: color-mix(in srgb, var(--info) 9%, transparent);
   --read-aloud-word: color-mix(in srgb, var(--info) 32%, transparent);
+  --assistant-citation-highlight-color: var(--primary);
+  --assistant-citation-highlight-peak: 45%;
   /* Messages from a guest link, and the sidebar Request status. */
   --guest: var(--color-fuchsia-500);
   --guest-foreground: var(--color-fuchsia-600);
@@ -1400,6 +1407,10 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --info-foreground: var(--color-blue-400);
     --read-aloud-block: color-mix(in srgb, var(--info) 22%, transparent);
     --read-aloud-word: color-mix(in srgb, var(--info) 55%, transparent);
+    @supports (color: oklch(from white min(l, 0.62) c h)) {
+      --assistant-citation-highlight-color: oklch(from var(--primary) min(l, 0.62) c h);
+      --assistant-citation-highlight-peak: 80%;
+    }
     --guest-foreground: var(--color-fuchsia-300);
     --success-foreground: var(--color-emerald-400);
     --warning-foreground: var(--color-amber-400);
