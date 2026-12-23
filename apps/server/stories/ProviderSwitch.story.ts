@@ -128,6 +128,27 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     );
   });
 
+  it.effect(
+    "[#63693] a wake queued behind a scheduled run starts on the session that raised it",
+    () => {
+      const t = Thread.ref("scheduled-wake-queued");
+      return story(
+        Story.runningTurn(t, "deploy in the background"),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.send(t, "check the branches", daily)),
+        Story.turnStarts(t, /check the branches/),
+        Story.when(Thread.wake(t, "Deploy finished.", 0)),
+        Story.runs(t, ["completed", "running", "queued"]),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.turnStarts(t, /Deploy finished\./),
+        Story.projection(t, ({ runs }) => {
+          assert.notEqual(runs[1]?.providerThreadId, runs[0]?.providerThreadId);
+          assert.equal(runs[2]?.providerThreadId, runs[0]?.providerThreadId);
+        }),
+      );
+    },
+  );
+
   it.effect("keeps the scheduled question through a refused reply until acceptance", () => {
     const t = Thread.ref("scheduled-question");
     return story(

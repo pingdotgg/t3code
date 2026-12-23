@@ -1864,11 +1864,9 @@ function dispatchProviderThread(
   >,
   message: Pick<
     OrchestrationV2ConversationMessage,
-    "notification" | "delegatedCompletion" | "askingProviderThreadId"
+    "notification" | "delegatedCompletion" | "askingProviderThreadId" | "notifyingProviderThreadId"
   > &
-    Pick<OrchestrationV2Run, "manualContinuationOfRunId" | "usageLimitContinuationOfRunId"> & {
-      readonly notifyingProviderThreadId?: ProviderThreadId | undefined;
-    },
+    Pick<OrchestrationV2Run, "manualContinuationOfRunId" | "usageLimitContinuationOfRunId">,
   freshContext: boolean,
 ): OrchestrationV2ProviderThread | undefined {
   if (freshContext || message.notification !== undefined) {
@@ -10040,6 +10038,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         updatedAt: now,
         ...(delegatedCompletion === undefined ? {} : { delegatedCompletion }),
         ...(askingProviderThreadId === undefined ? {} : { askingProviderThreadId }),
+        ...(command.notifyingProviderThreadId === undefined
+          ? {}
+          : { notifyingProviderThreadId: command.notifyingProviderThreadId }),
         ...(notification === undefined ? {} : { notification }),
       };
       const emitEvent = emit(events, command);

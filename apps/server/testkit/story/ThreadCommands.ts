@@ -182,6 +182,36 @@ export const Thread = {
       }),
   }),
 
+  /** Reports background work that the run at `runIndex` left behind, as a provider session does. */
+  wake: (threadId: ThreadId, text: string, runIndex: number): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `wake ${quote(text)}`,
+    threadId,
+    build: (ctx, tid) =>
+      Effect.gen(function* () {
+        const { runs } = yield* projectionOf(ctx.orchestrator, tid);
+        const notifyingProviderThreadId = yield* orFail(
+          runs[runIndex]?.providerThreadId ?? undefined,
+          `wake: run ${runIndex} has no session`,
+        );
+        return {
+          ...dispatchMessage(
+            ctx,
+            tid,
+            "wake",
+            text,
+            { type: "queue_after_active" },
+            {
+              createdBy: "agent",
+              creationSource: "server",
+              notification: { source: { kind: "command" }, outcome: "completed", summary: text },
+            },
+          ),
+          notifyingProviderThreadId,
+        };
+      }),
+  }),
+
   send: (threadId: ThreadId, text: string, options: SendOptions = {}): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: `send ${quote(text)}`,
