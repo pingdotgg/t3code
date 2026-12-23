@@ -542,7 +542,7 @@ describe("local placement decisions", () => {
     const weeklyReset = t0 + 5 * 24 * 3_600_000;
     report(weeklyReset);
     expect(next()).toEqual(one);
-    recordPlacementRefill(book, david, [david], { at: t0, resets: [weeklyReset] });
+    recordPlacementRefill(book, david, [david], { at: t0, shownAt: t0, resets: [weeklyReset] });
     expect(next()).toEqual(david);
     report(t0 + 3_600_000);
     expect(next()).toEqual(one);
@@ -1670,6 +1670,43 @@ describe("local placement worker", () => {
       now += 40_000;
       hub.sources = readings(0, 0);
       yield* worker.sweep();
+      expect(dispatched.map((cmd) => [cmd.modelSelection, cmd.manualContinuationOfRunId])).toEqual([
+        [david, "run-active"],
+      ]);
+    }),
+  );
+
+  it.effect("keeps a run that was under way at a banked reset whose refill shows late", () =>
+    Effect.gen(function* () {
+      const start = Date.parse("2026-11-21T18:00:00.000Z");
+      let now = start;
+      const readings = (used: number, banked: number) =>
+        hubAt(
+          DateTime.formatIso(DateTime.makeUnsafe(now)),
+          [
+            [david.model, used],
+            [one.model, 10],
+          ],
+          banked,
+        );
+      const { worker, dispatched, redeemed, state } = yield* harness({
+        thread: profileThread({}),
+        settings: ruled({ useBankedResets: true }),
+        nowMs: () => now,
+        sources: readings(100, 1),
+        onRefresh: (hub) => {
+          hub.sources = readings(now - start > 90_000 ? 0 : 100, redeemed.length === 0 ? 1 : 0);
+        },
+      });
+      now += 1_000;
+      yield* worker.sweep();
+      expect(redeemed).toHaveLength(1);
+      now += 20_000;
+      state.thread = outOfUsage(now, { latestRunRequestedAt: DateTime.makeUnsafe(start) });
+      for (const later of [0, 30_000, 30_000, 30_000]) {
+        now += later;
+        yield* worker.sweep();
+      }
       expect(dispatched.map((cmd) => [cmd.modelSelection, cmd.manualContinuationOfRunId])).toEqual([
         [david, "run-active"],
       ]);
