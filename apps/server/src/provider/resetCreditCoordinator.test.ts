@@ -103,4 +103,41 @@ describe("ResetCreditCoordinator", () => {
       assert.deepStrictEqual(yield* run(Infinity), { confirmed: false, probes: 4 });
     }),
   );
+
+  it.effect(
+    "keeps re-probing after a reset while a successful read still shows the old windows",
+    () =>
+      Effect.gen(function* () {
+        const reading = (checkedAt: string, usedPercent: number, resetsAt: string) => ({
+          usageLimits: {
+            checkedAt,
+            windows: [
+              { id: "weekly", kind: "weekly" as const, label: "Weekly", usedPercent, resetsAt },
+            ],
+          },
+        });
+        const oldReset = "2026-01-04T00:00:00.000Z";
+        const run = (clearedFrom: number) =>
+          Effect.gen(function* () {
+            const probes = yield* Ref.make(0);
+            const refresh = Ref.updateAndGet(probes, (n) => n + 1).pipe(
+              Effect.map((n) =>
+                n >= clearedFrom
+                  ? reading(`2026-01-01T00:00:0${n}.000Z`, 0, "2026-01-08T00:00:00.000Z")
+                  : reading(`2026-01-01T00:00:0${n}.000Z`, 80, oldReset),
+              ),
+            );
+            const fiber = yield* ResetCreditCoordinator.refreshAfterRedemption({
+              outcome: "reset",
+              getSnapshot: Effect.succeed(reading("2026-01-01T00:00:00.000Z", 80, oldReset)),
+              refresh,
+            }).pipe(Effect.forkChild);
+            yield* TestClock.adjust("1 minute");
+            return { confirmed: yield* Fiber.join(fiber), probes: yield* Ref.get(probes) };
+          });
+
+        assert.deepStrictEqual(yield* run(3), { confirmed: true, probes: 3 });
+        assert.deepStrictEqual(yield* run(Infinity), { confirmed: false, probes: 4 });
+      }),
+  );
 });
