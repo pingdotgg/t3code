@@ -7,6 +7,7 @@ import {
 import { useGT } from "gt-react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
+import { useQuotaRefresh } from "../../hooks/useQuotaRefresh";
 import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { environmentPresentations } from "../../state/presentation";
@@ -21,6 +22,7 @@ export function ProviderUsagePanel() {
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const now = Date.parse(`${useNowMinute()}:00Z`);
+  useQuotaRefresh();
   const providers = collectLimitPools(collectLimitAccounts(presentations), now)
     .map((pool) => ({ driver: pool.driver, windows: providerUsageWindows(pool) }))
     .filter((provider) => provider.windows.length > 0);
