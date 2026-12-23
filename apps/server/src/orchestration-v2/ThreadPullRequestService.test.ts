@@ -7,6 +7,7 @@ import {
   NodeId,
   ProjectId,
   ProviderInstanceId,
+  SourceControlProviderError,
   SourceControlProviderKind,
   ThreadId,
   type OrchestrationProjectShell,
@@ -17,12 +18,14 @@ import {
 } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -868,6 +871,67 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             ]
           : [],
       );
+    }),
+  );
+
+  it.effect("does not warn when a sweep's branch lookup is refused by a known quota pause", () =>
+    Effect.gen(function* () {
+      const warnings: Array<unknown> = [];
+      const lookups = yield* Queue.unbounded<void>();
+      const activation = yield* Deferred.make<void>();
+      const provider = SourceControlProviderKind.make("github");
+      const thread = makeThread("paused-thread", { branch: "feature/paused" });
+      const dependencies = makeHarnessLayer({
+        projects: [defaultProject({ id: thread.projectId })],
+        threads: [thread],
+        gitManager: {
+          branchPullRequest: ({ cwd }) =>
+            Queue.offer(lookups, undefined).pipe(
+              Effect.andThen(
+                Effect.fail(
+                  new SourceControlProviderError({
+                    provider,
+                    operation: "listChangeRequests",
+                    cwd,
+                    reason: "rate-limited",
+                    detail: "GitHub API rate limit exceeded.",
+                    cause: new SourceControlRateLimit.SourceControlRateLimitPausedError({
+                      provider,
+                      host: "github.com",
+                      resource: "graphql",
+                      retryAt: 3_600_000,
+                    }),
+                  }),
+                ),
+              ),
+            ),
+        },
+        resolveRepositoryIdentity: () => Effect.succeed(acmeIdentity),
+        activation: Deferred.await(activation),
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadPullRequestService.make;
+        yield* service.start();
+        yield* Deferred.succeed(activation, undefined);
+        yield* Queue.take(lookups);
+        yield* service.drain;
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            dependencies,
+            Logger.layer(
+              [
+                Logger.make((entry) => {
+                  if (entry.logLevel === "Warn") warnings.push(entry.message);
+                }),
+              ],
+              { mergeWithExisting: false },
+            ),
+          ),
+        ),
+      );
+
+      expect(warnings).toEqual([]);
     }),
   );
 });
