@@ -1540,7 +1540,8 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         getRunCount: () => Effect.succeed(0),
         getTimelinePage: () =>
           Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
-        listProjectThreads: () => Effect.succeed([parent, child]),
+        listActiveThreadPage: ({ cursor, limit }) =>
+          Effect.succeed({ threads: [parent, child].slice(cursor, cursor + limit), total: 2 }),
         getShellSnapshot: () => Effect.succeed(makeShellSnapshot([parent, child])),
       });
       yield* Effect.gen(function* () {
@@ -1658,7 +1659,11 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
             hasEarlier: false,
           });
         },
-        listProjectThreads: () => Effect.succeed(threads),
+        listActiveThreadPage: ({ cursor, limit }) =>
+          Effect.succeed({
+            threads: threads.slice(cursor, cursor + limit),
+            total: threads.length,
+          }),
         getShellSnapshot: () => Effect.succeed(makeShellSnapshot(threads)),
       });
       yield* Effect.gen(function* () {
