@@ -1731,6 +1731,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         const previousTree = claimed?.tree;
         if (headExists && previousTree === undefined) {
           const reusedIndex = yield* Effect.gen(function* () {
+            // A rejected claim can leave a link to the saved index here; the copies below would
+            // write through it.
+            yield* fileSystem.remove(tempIndexPath, { force: true });
             const userIndexPath =
               indexPath ??
               (yield* execute({
