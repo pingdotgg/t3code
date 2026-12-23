@@ -819,6 +819,7 @@ describe("AcpAdapter", () => {
     "steered at the deadline",
     "stopped",
     "stopped during the check",
+    "agent exited",
   ] as const)(
     "waits as long as an outcome failure asks before resending its prompt ($0)",
     (ending) =>
@@ -877,6 +878,13 @@ describe("AcpAdapter", () => {
         }
         if (ending === "steered") yield* turn.steer("Use the blue one");
         if (ending === "stopped") yield* turn.interrupt({ requestRuntimeRestart: true });
+        if (ending === "agent exited") {
+          yield* acp.controller().terminate(acpTransportError("exited"));
+          assert.equal((yield* turn.awaitTerminal()).status, "failed");
+          yield* TestClock.adjust("1 minute");
+          assert.lengthOf(promptTexts, 1);
+          return;
+        }
         if (ending === "steered at the deadline") {
           const steer = yield* Effect.forkChild(turn.steer("Use the blue one"));
           yield* Deferred.await(steering);

@@ -3838,16 +3838,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             Effect.gen(function* () {
               yield* requireRuntimeRestart;
               if (!followsAgentWorkState) {
-                // An open prompt fails with its transport. A turn held open after the prompt
-                // settled (running tool, pending request, or open reply) has no prompt to fail it.
+                // An open prompt fails with its transport. A turn that waits to resend its prompt, or
+                // is held open after the prompt settled (running tool, pending request, or open
+                // reply), has no prompt to fail it.
                 const held = yield* Ref.get(activeTurn);
                 const failHeldTurn =
                   held !== null &&
-                  held.promptSettled &&
                   !held.finalized &&
-                  ((held.promptSettledStatus === "cancelled" && !held.interrupted) ||
-                    (flavor.toolOutlivesPrompt !== undefined &&
-                      (hasDeferredBackgroundWork(held) || held.replyOpen)));
+                  (held.awaitingResume ||
+                    (held.promptSettled &&
+                      ((held.promptSettledStatus === "cancelled" && !held.interrupted) ||
+                        (flavor.toolOutlivesPrompt !== undefined &&
+                          (hasDeferredBackgroundWork(held) || held.replyOpen)))));
                 if (failHeldTurn) {
                   // Releasing the request hold below would let a sleeping deferred finalize
                   // complete this turn before it is failed, so stale that timer first.
