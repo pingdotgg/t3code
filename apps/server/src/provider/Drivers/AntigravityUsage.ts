@@ -45,6 +45,7 @@ export class AntigravityUsage extends Context.Service<
       /** Configured instances that are off or not allowed; their T3-managed profiles stay unread. */
       readonly unreadInstanceIds: ReadonlyArray<ProviderInstanceId>;
       readonly windowStartMs: number;
+      readonly retentionCutoffMs: number;
       readonly fromMemory?: boolean;
       readonly maxStaleMs?: number;
     }) => Effect.Effect<ReadonlyArray<ProviderUsageScan>, UsageReadError>;
@@ -212,6 +213,7 @@ const make = Effect.gen(function* () {
     instances,
     unreadInstanceIds,
     windowStartMs,
+    retentionCutoffMs,
     fromMemory = false,
     maxStaleMs,
   }) {
@@ -290,7 +292,12 @@ const make = Effect.gen(function* () {
           ).pipe(Effect.provideService(Path.Path, path));
           return buildScanned(dirs, cachedResult, false);
         }
-        const result = yield* readAntigravityUsage(dirs, windowStartMs, cache).pipe(
+        const result = yield* readAntigravityUsage(
+          dirs,
+          windowStartMs,
+          cache,
+          retentionCutoffMs,
+        ).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
         );
@@ -312,7 +319,7 @@ export const antigravityUsageReader: ProviderUsageReader<AntigravitySettings, An
   provider: "antigravity",
   rateModel: antigravityRateModel,
   awaitPersisted: () => AntigravityUsage.pipe(Effect.flatMap((usage) => usage.awaitPersisted)),
-  scan: ({ instances, settings, windowStartMs, fromMemory, maxStaleMs }) => {
+  scan: ({ instances, settings, windowStartMs, retentionCutoffMs, fromMemory, maxStaleMs }) => {
     const read = new Set(instances.map(({ instanceId }) => instanceId));
     const unreadInstanceIds = Object.entries(settings.providerInstances)
       .filter(
@@ -326,6 +333,7 @@ export const antigravityUsageReader: ProviderUsageReader<AntigravitySettings, An
           instances,
           unreadInstanceIds,
           windowStartMs,
+          retentionCutoffMs,
           ...(fromMemory === undefined ? {} : { fromMemory }),
           ...(maxStaleMs === undefined ? {} : { maxStaleMs }),
         }),

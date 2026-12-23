@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { ancestorDirectories, buildFileTree, flattenFileTree } from "./fileTree.logic.ts";
+import {
+  ancestorDirectories,
+  buildFileTree,
+  flattenFileTree,
+  removedDirectoryBranches,
+} from "./fileTree.logic.ts";
 
 describe("fileTree.logic", () => {
   it("sorts directories before files using natural case-insensitive order", () => {
@@ -63,5 +68,28 @@ describe("fileTree.logic", () => {
     expect(ancestorDirectories("src/auth/login.ts")).toEqual(["src", "src/auth"]);
     expect(ancestorDirectories("README.md")).toEqual([]);
     expect(ancestorDirectories(null)).toEqual([]);
+  });
+
+  it("drops the whole branch of a folder a fresh listing no longer shows", () => {
+    const cached = ["old", "old/nested", "src", "src/lib", "src/gone", "src/gone/deep", "swap"];
+    const root = {
+      entries: [
+        { path: "src", kind: "directory" as const },
+        { path: "swap", kind: "file" as const },
+      ],
+      truncated: false,
+    };
+
+    expect([...removedDirectoryBranches(cached, "", root)]).toEqual(["old", "old/nested", "swap"]);
+    expect([
+      ...removedDirectoryBranches(cached, "src", {
+        entries: [{ path: "src/lib", kind: "directory" }],
+        truncated: false,
+      }),
+    ]).toEqual(["src/gone", "src/gone/deep"]);
+    // A truncated listing cannot prove a folder is gone.
+    expect(removedDirectoryBranches(cached, "", { ...root, truncated: true }).has("old")).toBe(
+      false,
+    );
   });
 });

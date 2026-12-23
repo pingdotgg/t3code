@@ -28,6 +28,7 @@ import { Text, View } from "nitro-ui-renderer";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { type NewChatDraft, newChatDraftAtom, updateNewChat } from "../../state/newChat.ts";
+import { readNewThreadProject } from "../../state/newThreadProject.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -139,15 +140,19 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
   const serverConfigs = useAtomValue(environmentServerConfigsAtom);
   const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
   const [query, setQuery] = useState("");
-  const openingScratch = useRef(false);
   // A scratch folder still being created must not land after another choice or after leaving.
-  const scratchRequest = useRef(0);
-  useEffect(
-    () => () => {
-      scratchRequest.current += 1;
-    },
-    [],
-  );
+  const pendingScratchRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const cancel = () => {
+      pendingScratchRef.current?.abort();
+      pendingScratchRef.current = null;
+    };
+    const offBlur = navigation.addListener("blur", cancel);
+    return () => {
+      offBlur();
+      cancel();
+    };
+  }, [navigation]);
 
   const scopes = useMemo(
     () =>
@@ -193,8 +198,10 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
     dismissKeyboard();
     navigation.push("AddProject", environmentId === null ? undefined : { environmentId });
   };
-  const choose = (project: EnvironmentProject) => {
-    scratchRequest.current += 1;
+  const choose = (picked: EnvironmentProject) => {
+    const project = readNewThreadProject(picked);
+    pendingScratchRef.current?.abort();
+    pendingScratchRef.current = null;
     dismissKeyboard();
     updateNewChat({
       environmentId: project.environmentId,
@@ -205,17 +212,26 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
     navigation.goBack();
   };
   const startScratch = async () => {
-    if (environmentId === null || !context.scratchReady || openingScratch.current) return;
-    openingScratch.current = true;
-    const request = (scratchRequest.current += 1);
+    if (
+      environmentId === null ||
+      !context.scratchReady ||
+      !navigation.isFocused() ||
+      pendingScratchRef.current !== null ||
+      appAtomRegistry.get(newChatDraftAtom) !== props.draft
+    ) {
+      return;
+    }
+    const request = new AbortController();
+    pendingScratchRef.current = request;
     const result = await runAtomCommand(
       appAtomRegistry,
       projectEnvironment.openScratch,
       { environmentId, input: {} },
-      { reportFailure: false },
+      { reportFailure: false, signal: request.signal },
     );
-    openingScratch.current = false;
-    if (scratchRequest.current !== request) return;
+    if (request.signal.aborted || pendingScratchRef.current !== request) return;
+    pendingScratchRef.current = null;
+    if (!navigation.isFocused() || appAtomRegistry.get(newChatDraftAtom) !== props.draft) return;
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         alert(

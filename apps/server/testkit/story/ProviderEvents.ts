@@ -18,6 +18,7 @@ import {
   type ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -185,6 +186,23 @@ export const ProviderEvents = {
       }),
     ),
 
+  /** Running snapshots of one turn whose usage climbs from `from`, against a known compaction point. */
+  usageTicks: (threadId: ThreadId, from: number, count: number, autoCompactThreshold: number) =>
+    builder(threadId, `${count} usage ticks from ${from}`, (turn) =>
+      Effect.succeed({
+        events: Array.from({ length: count }, (_, tick) => {
+          const event = providerTurn(turn, "running", null, from + tick);
+          return {
+            ...event,
+            providerTurn: {
+              ...event.providerTurn,
+              tokenUsage: { ...event.providerTurn.tokenUsage!, autoCompactThreshold },
+            },
+          };
+        }),
+      }),
+    ),
+
   assistantMessage: (threadId: ThreadId, text: string) =>
     builder(
       threadId,
@@ -304,7 +322,12 @@ export const ProviderEvents = {
 
   approvalRequest: (
     threadId: ThreadId,
-    input: { readonly id: string; readonly supportsFeedback?: boolean },
+    input: {
+      readonly id: string;
+      readonly supportsFeedback?: boolean;
+      /** Asked by background work, so it belongs to the session and not to the latest turn. */
+      readonly background?: true;
+    },
   ) =>
     builder(
       threadId,
@@ -318,9 +341,62 @@ export const ProviderEvents = {
             ? {}
             : { supportsFeedback: input.supportsFeedback }),
         };
+        const now = yield* DateTime.now;
+        const request = runtimeRequest(turn, requestId, "command", capability, now);
+        if (input.background !== true || request.type !== "runtime_request.updated") {
+          return { events: [request], ingested: runtimeRequestIs(turn, requestId) };
+        }
+        const nodeId = NodeId.make(`node:${input.id}`);
+        const itemId = TurnItemId.make(`item:${input.id}`);
+        const shared = {
+          threadId: turn.threadId,
+          runId: null,
+          providerThreadId: turn.providerThreadId,
+          providerTurnId: null,
+          nativeItemRef: null,
+          status: "waiting" as const,
+          startedAt: now,
+          completedAt: null,
+        };
         return {
-          events: [runtimeRequest(turn, requestId, "command", capability, yield* DateTime.now)],
-          ingested: runtimeRequestIs(turn, requestId),
+          events: [
+            {
+              type: "node.updated",
+              driver: turn.driver,
+              node: {
+                ...shared,
+                id: nodeId,
+                parentNodeId: turn.rootNodeId,
+                rootNodeId: turn.rootNodeId,
+                kind: "approval_request",
+                countsForRun: false,
+                runtimeRequestId: requestId,
+                checkpointScopeId: null,
+              },
+            },
+            {
+              ...request,
+              runtimeRequest: { ...request.runtimeRequest, nodeId, providerTurnId: null },
+            },
+            {
+              type: "turn_item.updated",
+              driver: turn.driver,
+              turnItem: {
+                ...shared,
+                id: itemId,
+                nodeId,
+                parentItemId: null,
+                ordinal: 1,
+                title: null,
+                updatedAt: now,
+                type: "approval_request",
+                requestId,
+                requestKind: "command",
+                prompt: "rm -rf build",
+              },
+            },
+          ],
+          ingested: turnItemIs(turn, itemId),
         };
       }),
     ),
@@ -510,6 +586,7 @@ export const ProviderEvents = {
       readonly code?: string;
       readonly resetInMs?: number;
       readonly childTurnsContinue?: boolean;
+      readonly promptDropped?: true;
       /** The provider's last retry before giving up, which started this long ago. */
       readonly retry?: OrchestrationV2ProviderRetry & { readonly startedMsAgo: number };
     },
@@ -542,6 +619,7 @@ export const ProviderEvents = {
                       ),
                     }),
               },
+              ...(input.promptDropped === true ? { promptDropped: true } : {}),
               ...(input.retry === undefined
                 ? {}
                 : {
@@ -974,22 +1052,33 @@ export const ProviderEvents = {
       }),
     ),
 
-  /** The provider reports the thread's latest steer as queued (`pending`) or read (`completed`). */
+  /** The provider reports the thread's latest steer as queued (`pending`), read (`completed`) or dropped (`cancelled`). */
   steerUpdated: (
     threadId: ThreadId,
-    input: { readonly status: "pending" | "completed"; readonly atPromptStart?: true },
+    input: {
+      readonly status: "pending" | "completed" | "cancelled";
+      readonly atPromptStart?: true;
+    },
   ) =>
     builder(
       threadId,
       `steer ${input.status}${input.atPromptStart === true ? " at prompt start" : ""}`,
       Effect.fn("Story.Provider.steerUpdated")(function* (turn, ctx) {
-        const { turnItems } = yield* projectionOf(ctx.orchestrator, turn.threadId);
+        const { turnItems, messages, runs } = yield* projectionOf(ctx.orchestrator, turn.threadId);
+        const run = runs.find((candidate) => candidate.id === turn.runId);
         const steer = turnItems.findLast(
           (item) =>
-            item.type === "user_message" &&
-            (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"),
+            (item.type === "user_message" &&
+              (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")) ||
+            (item.type === "notification" &&
+              item.runId === turn.runId &&
+              (run === undefined ||
+                item.id !== IdAllocator.derive.userTurnItem({ messageId: run.userMessageId }))),
         );
-        if (steer?.type !== "user_message" || steer.runId === null) {
+        const messageId = messages.find(
+          (message) => IdAllocator.derive.userTurnItem({ messageId: message.id }) === steer?.id,
+        )?.id;
+        if (steer?.runId == null || messageId === undefined) {
           return yield* new StepFailed({
             message: `Provider.steerUpdated: ${turn.threadId} has no steer`,
           });
@@ -1001,15 +1090,21 @@ export const ProviderEvents = {
               driver: turn.driver,
               threadId: turn.threadId,
               runId: steer.runId,
-              messageId: steer.messageId,
+              messageId,
               status: input.status,
               ...(input.atPromptStart === undefined ? {} : { atPromptStart: input.atPromptStart }),
             },
           ],
-          ingested: (event) =>
-            event.type === "turn-item.updated" &&
-            event.payload.id === steer.id &&
-            event.payload.status === input.status,
+          // A repeated status, or a launch notice dropped unread, changes nothing.
+          ...(steer.status === input.status ||
+          (steer.type === "notification" && input.status === "cancelled")
+            ? {}
+            : {
+                ingested: (event: OrchestrationV2DomainEvent) =>
+                  event.type === "turn-item.updated" &&
+                  event.payload.id === steer.id &&
+                  event.payload.status === input.status,
+              }),
         };
       }),
     ),
