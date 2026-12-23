@@ -191,6 +191,7 @@
   "b6bcd5a674924f68": "Pull requests",
   "b1b6544a2908aef6": "Issues",
   "883cb1fd1467ce6f": "Uso",
+  "a08fa7fae2c83e8c": "Codex com sua assinatura do ChatGPT",
   "a4656c0da1840e7b": ["Usar ", ["names"], " requer ", ["providerName"], " ", ["version"], " ou mais recente, mas o cask claude-code do Homebrew só tem ", ["latestVersion"], ". Mude para o cask claude-code@latest: ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -4182,6 +4183,7 @@
   "408c27891222a45e": [["organization"], " desativou os dados de uso do produto."],
   "004b2b37fbbf025e": ["Gerenciado por ", ["organization"], "."],
   "7e8b2685127adcda": [["provider"], " não está instalado. Você pode adicioná-lo agora, e ele funcionará quando estiver."],
+  "d413fdd7f41e0e04": [["provider"], " não está instalado em ", ["environments"], ". Você pode instalá-lo lá ao entrar."],
   "3be8ce79df0ae6b8": [["provider"], " não está instalado em ", ["environments"], ". Você pode adicioná-lo agora, e ele funcionará lá quando estiver."],
   "aa30d8b44a042e51": ["O T3 Code verifica se ", ["provider"], " está instalado quando você o adiciona."],
   "50a7509fbd1ffd51": "Fechar enquanto está sendo adicionado?",
@@ -7863,6 +7865,7 @@
   "26be4b5c77d7d068": "O ID da instância precisa começar com uma letra e usar só letras, dígitos, '-' ou '_'.",
   "1353c99d1abbf66b": ["Já existe uma instância chamada '", ["id"], "'."],
   "169e08ba80f5ac2b": "Esta sessão pode ver os provedores, mas não pode alterar as configurações deles.",
+  "f2d17df44c89ca5c": [["provider"], " não está instalado. Você pode instalá-lo ao entrar."],
   "6f09460a39aa7994": "Os detalhes usam um segredo de outro ambiente. Adicione o provedor aqui separadamente.",
   "b32fc56bbecf4451": ["Workspace do ", ["provider"]],
   "a9985abc10c7d5b5": "O executável é obrigatório.",
@@ -9624,6 +9627,8 @@
   "4a5322248e3eb6a1": "Atualização necessária",
   "fb86ececef091faa": ["Atualize este ambiente para gerenciar o ", ["name"], "."],
   "4737b0dad5c901c7": ["Verificando o ", ["name"], "."],
+  "7248ef5cf79edcd9": [["name"], " não está instalado em ", ["environment"], ". A instalação o baixa para essa máquina."],
+  "9c26d39bf4b19a1c": [["name"], " não está instalado em ", ["environment"], ". A instalação baixa ", ["size"], " MB para essa máquina."],
   "194825587b4774fd": ["Baixando ", ["downloaded"], " MB de ", ["total"], " MB."],
   "db6a463e0ab588d4": ["Extraindo o ", ["name"], "."],
   "0d638292306b307d": "Instalado.",

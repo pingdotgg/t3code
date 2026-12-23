@@ -191,6 +191,7 @@
   "b6bcd5a674924f68": "Pull requests",
   "b1b6544a2908aef6": "Tickets",
   "883cb1fd1467ce6f": "Utilisation",
+  "a08fa7fae2c83e8c": "Codex avec votre abonnement ChatGPT",
   "a4656c0da1840e7b": [["names"], " nécessite ", ["providerName"], " ", ["version"], " ou une version plus récente, mais le cask Homebrew claude-code ne propose que ", ["latestVersion"], ". Passe au cask claude-code@latest : ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -4249,6 +4250,7 @@
   "408c27891222a45e": [["organization"], " a désactivé les données d’utilisation du produit."],
   "004b2b37fbbf025e": ["Géré par ", ["organization"], "."],
   "7e8b2685127adcda": [["provider"], " n’est pas installé. Vous pouvez l’ajouter maintenant ; il fonctionnera une fois installé."],
+  "d413fdd7f41e0e04": [["provider"], " n’est pas installé sur ", ["environments"], ". Vous pourrez l’y installer en vous connectant."],
   "3be8ce79df0ae6b8": [["provider"], " n’est pas installé sur ", ["environments"], ". Vous pouvez l’ajouter maintenant ; il y fonctionnera une fois installé."],
   "aa30d8b44a042e51": ["T3 Code vérifie si ", ["provider"], " est installé une fois que vous l’avez ajouté."],
   "50a7509fbd1ffd51": "Fermer pendant l’ajout ?",
@@ -7954,6 +7956,7 @@
   "26be4b5c77d7d068": "L’ID d’instance doit commencer par une lettre et n’utiliser que des lettres, des chiffres, '-' ou '_'.",
   "1353c99d1abbf66b": ["Une instance nommée '", ["id"], "' existe déjà."],
   "169e08ba80f5ac2b": "Cette session peut afficher les fournisseurs, mais pas modifier leurs paramètres.",
+  "f2d17df44c89ca5c": [["provider"], " n’est pas installé. Vous pourrez l’installer en vous connectant."],
   "6f09460a39aa7994": "Les informations utilisent un secret d’un autre environnement. Ajoutez le fournisseur ici séparément.",
   "b32fc56bbecf4451": ["Espace de travail ", ["provider"]],
   "a9985abc10c7d5b5": "L’exécutable est obligatoire.",
@@ -9719,6 +9722,8 @@
   "4a5322248e3eb6a1": "Mise à jour requise",
   "fb86ececef091faa": ["Mettez à jour cet environnement pour gérer ", ["name"], "."],
   "4737b0dad5c901c7": ["Vérification de ", ["name"], "."],
+  "7248ef5cf79edcd9": [["name"], " n’est pas installé sur ", ["environment"], ". L’installation le télécharge sur cette machine."],
+  "9c26d39bf4b19a1c": [["name"], " n’est pas installé sur ", ["environment"], ". L’installation télécharge ", ["size"], " Mo sur cette machine."],
   "194825587b4774fd": ["Téléchargement de ", ["downloaded"], " Mo sur ", ["total"], " Mo."],
   "db6a463e0ab588d4": ["Extraction de ", ["name"], "."],
   "0d638292306b307d": "Installé.",

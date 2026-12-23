@@ -11,7 +11,7 @@ import {
   newProviderCloseQuestion,
   hasSignedInAccount,
   MULTIPLE_ACCOUNTS_FAQ_URL,
-  type NewProviderDefinition,
+  type NewProviderOption,
   type NewProviderForm,
   newProviderEnvironmentNote,
   newProviderForm,
@@ -51,6 +51,7 @@ import type { SheetPage } from "../../components/ui/Sheet.types";
 import { type SheetFormHandle, SheetFormScrollView } from "../../components/ui/SheetFormScrollView";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { uuidv4 } from "../../lib/uuid";
 import { serverEnvironment } from "../../state/server";
 import { MatrixListRow } from "./components/EnvironmentMatrix";
 import { ProviderConfigSections } from "./ProviderFields";
@@ -110,8 +111,8 @@ export function AddProviderSheet(props: {
     if (steps.at(-1) === "details") setSteps([...steps, "sign-in"]);
   }
 
-  const choose = (definition: NewProviderDefinition) => {
-    setForm((current) => chooseNewProvider(current, definition));
+  const choose = (option: NewProviderOption) => {
+    setForm((current) => chooseNewProvider(current, option, uuidv4, m));
     setLandedShown(false);
     setSteps([environments.length > 1 ? "environments" : "details"]);
   };
@@ -198,7 +199,7 @@ export function AddProviderSheet(props: {
       ? null
       : {
           key: "details",
-          title: view.definition.label,
+          title: view.option.label,
           onBack: back("details"),
           confirm: {
             label: view.targets.complete
@@ -290,11 +291,11 @@ export function AddProviderSheet(props: {
       }
     >
       <SheetFormScrollView>
-        <ProviderChoices definitions={featured} disabled={saving} onChoose={choose} />
+        <ProviderChoices options={featured} disabled={saving} onChoose={choose} />
         {more.length === 0 ? null : (
           <ProviderChoices
             title={gt`More providers`}
-            definitions={more}
+            options={more}
             disabled={saving}
             onChoose={choose}
           />
@@ -306,21 +307,23 @@ export function AddProviderSheet(props: {
 
 function ProviderChoices(props: {
   readonly title?: string;
-  readonly definitions: ReadonlyArray<NewProviderDefinition>;
+  readonly options: ReadonlyArray<NewProviderOption>;
   readonly disabled: boolean;
-  readonly onChoose: (definition: NewProviderDefinition) => void;
+  readonly onChoose: (option: NewProviderOption) => void;
 }) {
+  const m = useMessages();
   return (
     <ListSection separated title={props.title}>
-      {props.definitions.map((definition) => (
+      {props.options.map((option) => (
         <MatrixListRow
-          key={definition.driverKind}
-          leading={<ProviderIcon provider={definition.driverKind} size={22} />}
-          title={definition.label}
-          {...(definition.badgeLabel ? { value: definition.badgeLabel } : {})}
+          key={option.key}
+          leading={<ProviderIcon provider={option.driverKind} size={22} />}
+          title={option.label}
+          note={option.note === undefined ? null : { tone: "muted", text: m(option.note) }}
+          {...(option.badgeLabel ? { value: option.badgeLabel } : {})}
           chevron
           disabled={props.disabled}
-          onPress={() => props.onChoose(definition)}
+          onPress={() => props.onChoose(option)}
         />
       ))}
     </ListSection>
@@ -388,7 +391,7 @@ function ProviderDetails(props: {
   const gt = useGT();
   const m = useMessages();
   const { view, form, saving, onChange, scroller } = props;
-  const { definition, description, draft, targets, texts, several } = view;
+  const { chatGpt, provider, description, draft, targets, texts, several } = view;
   const { fixed } = targets;
   const problems = new Set<NewProviderProblem>(form.attempted ? view.problems : []);
   const environmentProblem = environmentFormProblem(targets, form.attempted && !saving, m);
@@ -409,6 +412,7 @@ function ProviderDetails(props: {
     draft.driver === "claudeAgent" && !fixed
       ? gt`To use an account that is already signed in, enter its config folder below.`
       : undefined,
+    chatGpt ? gt`T3 Code downloads and manages Codex for you.` : undefined,
   ].filter((note) => note !== undefined);
   return (
     <SheetFormScrollView ref={(next) => scroller.attach(next)}>
@@ -438,24 +442,30 @@ function ProviderDetails(props: {
             disabled={fixed}
             onChangeText={(label) => onChange((current) => updateNewProvider(current, { label }))}
           />
-          <AccentSwatches
-            value={color}
-            disabled={fixed}
-            onPick={(accentColor) =>
-              onChange((current) => updateNewProvider(current, { accentColor }))
-            }
-          />
-          <ListInputRow
-            label={gt`Hex color`}
-            accessibilityLabel={gt`Custom hex accent color`}
-            placeholder="#2563eb"
-            value={draft.accentColor}
-            keyboard="verbatim"
-            disabled={fixed}
-            onChangeText={(accentColor) =>
-              onChange((current) => updateNewProvider(current, { accentColor }))
-            }
-          />
+          {chatGpt
+            ? null
+            : [
+                <AccentSwatches
+                  key="swatches"
+                  value={color}
+                  disabled={fixed}
+                  onPick={(accentColor) =>
+                    onChange((current) => updateNewProvider(current, { accentColor }))
+                  }
+                />,
+                <ListInputRow
+                  key="color"
+                  label={gt`Hex color`}
+                  accessibilityLabel={gt`Custom hex accent color`}
+                  placeholder="#2563eb"
+                  value={draft.accentColor}
+                  keyboard="verbatim"
+                  disabled={fixed}
+                  onChangeText={(accentColor) =>
+                    onChange((current) => updateNewProvider(current, { accentColor }))
+                  }
+                />,
+              ]}
         </ListSection>
       </View>
       {hasSignedInAccount(view.picked, draft.driver) ? (
@@ -463,41 +473,45 @@ function ProviderDetails(props: {
           <ListActionRow
             icon="globe"
             label={gt`More info`}
-            description={gt`We do not recommend managing multiple ${{ provider: definition.label }} accounts in T3 Code.`}
+            description={gt`We do not recommend managing multiple ${{ provider }} accounts in T3 Code.`}
             onPress={() => void tryOpenExternalUrl(MULTIPLE_ACCOUNTS_FAQ_URL, "external-link")}
           />
         </ListSection>
       ) : null}
-      <View onLayout={({ nativeEvent }) => scroller.place("id", nativeEvent.layout.y)}>
-        <ListSection
-          problem={problems.has("id") ? (view.idProblem ?? undefined) : undefined}
-          footer={gt`Letters, digits, '-', or '_'.`}
-        >
-          <ListInputRow
-            label={gt`Instance ID`}
-            value={view.instanceId}
-            keyboard="verbatim"
+      {chatGpt ? null : (
+        <>
+          <View onLayout={({ nativeEvent }) => scroller.place("id", nativeEvent.layout.y)}>
+            <ListSection
+              problem={problems.has("id") ? (view.idProblem ?? undefined) : undefined}
+              footer={gt`Letters, digits, '-', or '_'.`}
+            >
+              <ListInputRow
+                label={gt`Instance ID`}
+                value={view.instanceId}
+                keyboard="verbatim"
+                disabled={fixed}
+                onChangeText={(instanceIdOverride) =>
+                  onChange((current) => updateNewProvider(current, { instanceIdOverride }))
+                }
+              />
+            </ListSection>
+          </View>
+          <ProviderConfigSections
+            description={description}
+            locked={fixed}
             disabled={fixed}
-            onChangeText={(instanceIdOverride) =>
-              onChange((current) => updateNewProvider(current, { instanceIdOverride }))
+            draft={texts}
+            problems={new Set([...problems].filter((id) => id !== "id" && id !== "name"))}
+            onPlaceSection={scroller.place}
+            onOpenSecret={props.onOpenSecret}
+            onChangeText={(id, text) =>
+              onChange((current) => updateNewProviderText(current, description.instance, id, text))
             }
+            onChangeArguments={() => {}}
+            onApply={(next) => onChange((current) => applyNewProviderInstance(current, next))}
           />
-        </ListSection>
-      </View>
-      <ProviderConfigSections
-        description={description}
-        locked={fixed}
-        disabled={fixed}
-        draft={texts}
-        problems={new Set([...problems].filter((id) => id !== "id" && id !== "name"))}
-        onPlaceSection={scroller.place}
-        onOpenSecret={props.onOpenSecret}
-        onChangeText={(id, text) =>
-          onChange((current) => updateNewProviderText(current, description.instance, id, text))
-        }
-        onChangeArguments={() => {}}
-        onApply={(next) => onChange((current) => applyNewProviderInstance(current, next))}
-      />
+        </>
+      )}
     </SheetFormScrollView>
   );
 }

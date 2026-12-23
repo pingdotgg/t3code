@@ -23,7 +23,12 @@ import {
 } from "./newProvider.ts";
 import type { ProvidersEnvironment } from "./providersMatrix.ts";
 
-const claude = { driverKind: ProviderDriverKind.make("claudeAgent"), label: "Claude" };
+const claude = {
+  key: "claudeAgent",
+  driverKind: ProviderDriverKind.make("claudeAgent"),
+  label: "Claude",
+};
+const uuid = () => "uuid";
 const environment = (
   id: string,
   providerInstances: Record<string, ProviderInstanceConfig> = {},
@@ -50,7 +55,7 @@ describe("new provider", () => {
     const work = { driver: claude.driverKind, displayName: "Work" };
     const mac = environment("mac");
     const mini = environment("mini", { claudeAgent_work: work });
-    let form = updateNewProvider(chooseNewProvider(newProviderForm([mac, mini]), claude), {
+    let form = updateNewProvider(chooseNewProvider(newProviderForm([mac, mini]), claude, uuid), {
       label: " Work ",
     });
     expect(view(form, mac, mini).targets.chosen).toEqual([]);
@@ -71,9 +76,13 @@ describe("new provider", () => {
 
   it("keeps a secret as typed, and drops a reference once the environments change", () => {
     const mac = environment("mac");
-    const openCode = { driverKind: ProviderDriverKind.make("opencode"), label: "OpenCode" };
+    const openCode = {
+      key: "opencode",
+      driverKind: ProviderDriverKind.make("opencode"),
+      label: "OpenCode",
+    };
     const id = "config.serverPassword";
-    let form = chooseNewProvider(newProviderForm([mac]), openCode);
+    let form = chooseNewProvider(newProviderForm([mac]), openCode, uuid);
     expect(hasNewProviderInput(form, [mac])).toBe(false);
     // Typing a name must not look like the environment asking for one, which mounts the field again.
     expect(view(updateNewProvider(form, { label: "O" }), mac).needsName).toBe(false);
@@ -114,7 +123,7 @@ describe("new provider", () => {
   it("retries only what is missing with the same ID, and counts a write whose reply was lost", () => {
     const mac = environment("mac");
     const mini = environment("mini");
-    let form = chooseNewProvider(newProviderForm([mac]), claude);
+    let form = chooseNewProvider(newProviderForm([mac]), claude, uuid);
     form = toggleNewProviderEnvironment(form, mini.environmentId);
     // Its own name would not tell this account from the one that is already there.
     expect(view(form, mac, mini)).toMatchObject({ draft: { label: "" }, problems: ["name"] });

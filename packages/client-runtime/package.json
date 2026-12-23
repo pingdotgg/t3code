@@ -57,6 +57,7 @@
     "./new-provider": "./src/newProvider.ts",
     "./prompt-links": "./src/promptLinks.ts",
     "./provider-environment-variables": "./src/providerEnvironmentVariables.ts",
+    "./provider-install": "./src/providerInstall.ts",
     "./provider-instance-draft": "./src/providerInstanceDraft.ts",
     "./provider-instance-saves": "./src/providerInstanceSaves.ts",
     "./provider-instance-settings": "./src/providerInstanceSettings.ts",
