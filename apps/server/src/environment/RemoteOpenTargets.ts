@@ -1,4 +1,4 @@
-import { type RemoteOpenTarget } from "@t3tools/contracts";
+import type { RemoteOpenTarget } from "@t3tools/contracts/editor";
 import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassification";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";

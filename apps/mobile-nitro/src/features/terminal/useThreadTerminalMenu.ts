@@ -9,10 +9,10 @@ import {
   AuthOrchestrationReadScope,
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
-  type DiscoveredLocalServer,
-  type ProjectScript,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { DiscoveredLocalServer } from "@t3tools/contracts/preview";
+import type { ProjectScript } from "@t3tools/contracts/project";
 import {
   projectScriptCwd,
   projectScriptRuntimeEnv,
@@ -20,7 +20,8 @@ import {
   resolveProjectScripts,
 } from "@t3tools/shared/projectScripts";
 import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { useState } from "react";
