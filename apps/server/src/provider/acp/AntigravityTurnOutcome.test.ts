@@ -166,6 +166,14 @@ const STREAM_UNEXPECTED_EOF_ERROR = Buffer.from(
 const STREAM_IDLE_TIMEOUT_ERROR = Buffer.from(
   "API error (attempt 1): request failed: stream idle timeout (5m0s): context deadline exceeded2(5a73b415-4a99-488e-8134-6f9bbc556d6f-213",
 );
+// Antigravity 1.5.12, when a reply broke off while a tool call was still streaming.
+const INCOMPLETE_TOOL_CALL_ERROR = Buffer.from(
+  "Agent execution terminated due to error.\u0012Yagent executor error: expected tool step at index 10257, got CORTEX_STEP_TYPE_UNSPECIFIED(\u0001",
+);
+// Antigravity 1.5.12, for a request that was in flight when the hourly access token ran out.
+const EXPIRED_TOKEN_ERROR = Buffer.from(
+  "Agent execution terminated due to error.\u0012\u0094\u0002agent executor error: generating and executing: UNAUTHENTICATED (code 401): Request had invalid authentication credentials.",
+);
 const UNKNOWN_INTERNAL_ERROR = errorPayload("unexpected planner state transition");
 // The model's reply quoting the agent's quota notice is an ordinary planner response.
 const QUOTED_NOTICE = Buffer.from(
@@ -446,6 +454,49 @@ describe("watchAntigravityPromptOutcome", () => {
           }),
           resumeWith: "continue",
         },
+      );
+      assert.deepEqual(
+        yield* turn([
+          [USER_INPUT, input],
+          [PLANNER_RESPONSE, reply],
+          [ERROR_MESSAGE, INCOMPLETE_TOOL_CALL_ERROR],
+        ]),
+        {
+          ...reusable({
+            class: "transport_error",
+            message: "Antigravity's reply broke off inside a tool call. Retry this turn.",
+            code: "INCOMPLETE_TOOL_CALL",
+            retryable: true,
+          }),
+          resumeWith: "continue",
+        },
+      );
+      // An access token that ran out mid-turn is renewed within a minute; before the model answered,
+      // the login itself is missing.
+      const expiredToken = {
+        class: "provider_error",
+        message: "Request had invalid authentication credentials.",
+        code: "UNAUTHENTICATED",
+      } as const;
+      assert.deepEqual(
+        yield* turn([
+          [USER_INPUT, input],
+          [PLANNER_RESPONSE, reply],
+          [TOOL, reply],
+          [ERROR_MESSAGE, EXPIRED_TOKEN_ERROR],
+        ]),
+        {
+          ...reusable({ ...expiredToken, retryable: true }),
+          resumeWith: "continue",
+          resumeAfter: "1 minute",
+        },
+      );
+      assert.deepEqual(
+        yield* turn([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, EXPIRED_TOKEN_ERROR],
+        ]),
+        reusable({ ...expiredToken, retryable: false }),
       );
       // Unrecognized non-HTTP errors still fall back to a generic non-auto-resuming provider error.
       assert.deepEqual(

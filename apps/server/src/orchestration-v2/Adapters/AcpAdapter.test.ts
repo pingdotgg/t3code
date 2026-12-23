@@ -813,6 +813,88 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect.each([
+    "waited",
+    "steered",
+    "steered at the deadline",
+    "stopped",
+    "stopped during the check",
+  ] as const)(
+    "waits as long as an outcome failure asks before resending its prompt ($0)",
+    (ending) =>
+      Effect.gen(function* () {
+        const expired = {
+          class: "provider_error",
+          message: "Request had invalid authentication credentials.",
+          code: "UNAUTHENTICATED",
+          retryable: true,
+        } as const;
+        const failed = yield* Deferred.make<void>();
+        const steering = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const finish = yield* Deferred.make<void>();
+        const promptTexts: Array<string> = [];
+        let checks = 0;
+        const acp = yield* openAcpHarness({
+          flavor: {
+            steersWithPrompt: () => true,
+            watchPromptOutcome: Effect.fn("resumeAfter.watch")(function* () {
+              if (++checks > 1) {
+                yield* Deferred.succeed(steering, undefined);
+                if (ending === "steered at the deadline") yield* Deferred.await(release);
+                return () => Effect.undefined;
+              }
+              return Effect.fn("resumeAfter.check")(function* () {
+                yield* Deferred.succeed(failed, undefined);
+                if (ending === "stopped during the check") yield* Deferred.await(release);
+                return {
+                  failure: expired,
+                  threadDisposition: "reusable" as const,
+                  resumeWith: "continue",
+                  resumeAfter: "1 minute" as const,
+                };
+              });
+            }),
+          },
+          runtime: {
+            onPrompt: Effect.fn("resumeAfter.onPrompt")(function* (payload) {
+              promptTexts.push(promptText(payload));
+              if (promptTexts.length > 1) yield* Deferred.await(finish);
+              return END_TURN;
+            }),
+          },
+        });
+        const turn = yield* acp.thread.startTurn("turn 1");
+        yield* Deferred.await(failed);
+        if (ending === "stopped during the check") {
+          const stop = yield* Effect.forkChild(turn.interrupt({ requestRuntimeRestart: true }));
+          yield* TestClock.adjust("1 second");
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(stop);
+        } else {
+          yield* TestClock.adjust("59 seconds");
+          assert.lengthOf(promptTexts, 1);
+        }
+        if (ending === "steered") yield* turn.steer("Use the blue one");
+        if (ending === "stopped") yield* turn.interrupt({ requestRuntimeRestart: true });
+        if (ending === "steered at the deadline") {
+          const steer = yield* Effect.forkChild(turn.steer("Use the blue one"));
+          yield* Deferred.await(steering);
+          yield* TestClock.adjust("1 second");
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(steer);
+        }
+        yield* TestClock.adjust("1 minute");
+        yield* Deferred.succeed(finish, undefined);
+        const stopped = ending.startsWith("stopped");
+        assert.equal((yield* turn.awaitTerminal()).status, stopped ? "interrupted" : "completed");
+        assert.deepEqual(
+          promptTexts.slice(1),
+          stopped ? [] : [ending === "waited" ? "continue" : "Use the blue one"],
+        );
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect(
     "fails the turn on an ACP v2 idle error with details, settles its open tool, and accepts the next prompt",
     () =>

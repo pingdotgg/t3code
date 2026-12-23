@@ -459,6 +459,8 @@ interface AcpPromptOutcomeFailure {
   readonly threadDisposition: "reusable" | "broken";
   /** The native session can carry on: the turn resends this prompt once before failing. */
   readonly resumeWith?: string;
+  /** How long the native session needs before it can take `resumeWith`. */
+  readonly resumeAfter?: Duration.Input;
 }
 
 type AcpPromptOutcomeCheck = (
@@ -2101,6 +2103,8 @@ interface ActiveAcpTurn {
   promptSequence: number;
   /** The turn already resent a prompt after a resumable outcome failure. */
   outcomeResumed: boolean;
+  /** No prompt runs until the resend, so a Stop has nothing to wait for. */
+  awaitingResume: boolean;
   /** Clock millis just before `session/prompt` was handed to the runtime. */
   promptSentAt: number | null;
   /** Completed when an update after dispatch matches `cancelAfterPromptStarts.isStart`. */
@@ -11470,14 +11474,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     hiddenFailure !== undefined &&
                     resumeWith !== undefined &&
                     steersWithPrompt &&
+                    !context.interrupted &&
                     !context.outcomeResumed
                   ) {
                     context.outcomeResumed = true;
+                    context.awaitingResume = true;
                     yield* reportProviderRetry({
                       sessionId: context.nativeThreadId,
                       failure: hiddenFailure.failure,
                     });
-                    yield* steerWithPrompt(
+                    const resume = steerWithPrompt(
                       {
                         threadId: context.input.threadId,
                         runId: context.input.runId,
@@ -11486,6 +11492,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         message: { ...context.input.message, text: resumeWith, attachments: [] },
                       },
                       false,
+                      superseded,
+                    );
+                    yield* (
+                      hiddenFailure.resumeAfter === undefined
+                        ? resume
+                        : Effect.sleep(hiddenFailure.resumeAfter).pipe(Effect.andThen(resume))
                     ).pipe(
                       Effect.catchCause(() =>
                         runRuntimeCallbackAtGeneration(
@@ -11889,6 +11901,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               foregroundIdle: yield* Deferred.make<void>(),
               promptSequence: 0,
               outcomeResumed: false,
+              awaitingResume: false,
               promptSentAt: null,
               promptStarted,
               promptUsage: undefined,
@@ -12181,6 +12194,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const steerWithPrompt = Effect.fn("AcpAdapter.steerWithPrompt")(function* (
           turnInput: ProviderAdapter.ProviderAdapterSteerInput,
           trackSteer = true,
+          superseded = () => false,
         ) {
           const isNativeSlashCommand = SLASH_COMMAND_PATTERN.test(
             turnInput.message.text.trimStart(),
@@ -12209,6 +12223,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   detail: `Provider turn ${turnInput.providerTurnId} is not active and cannot be steered.`,
                 });
               }
+              // Another message took this one's place while it waited for the permit.
+              if (superseded()) return "superseded" as const;
               const generation = yield* Ref.get(runtimeCallbackGeneration);
               const checkPromptOutcome =
                 flavor.watchPromptOutcome === undefined
@@ -12277,6 +12293,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   const wasPromptSettled = context.promptSettled;
                   context.promptSettled = false;
                   context.promptSettledStatus = null;
+                  context.awaitingResume = false;
                   context.backgroundFinalizeGeneration += 1;
                   yield* cancelUnsettledReplyVerification(context);
                   context.promptSentAt = yield* Clock.currentTimeMillis;
@@ -12482,6 +12499,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               );
             }),
           );
+          if (dispatch === "superseded") return;
           if (dispatch === undefined || !(yield* Fiber.join(dispatch))) {
             return yield* new ProviderAdapter.ProviderAdapterProtocolError({
               driver,
@@ -13107,7 +13125,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       // A settled soft interrupt keeps background subagents, and with them their MCP calls.
                       yield* cancelPendingRuntimeRequests({ stopMcpCalls: !settledSoftInterrupt });
                       // Finalize before cancelling so projection catches up and concurrent interrupts see activeTurn cleared.
-                      if ((context.promptSettled || settledSoftInterrupt) && !context.finalized) {
+                      if (
+                        (context.promptSettled || context.awaitingResume || settledSoftInterrupt) &&
+                        !context.finalized
+                      ) {
                         yield* finalizeTurn(context, "interrupted");
                       }
                       // Settled soft interrupts have no prompt to cancel; cancel could kill background subagents.
