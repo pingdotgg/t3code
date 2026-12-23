@@ -146,7 +146,8 @@ export function antigravityWholeFilePatch(
     undefined,
     {
       context: 3,
-      maxEditLength: isNewFile ? Number.POSITIVE_INFINITY : EDIT_DIFF_BUDGET,
+      // Match the ACP formatter for pure additions and deletions, even on existing files.
+      maxEditLength: oldText && newText ? EDIT_DIFF_BUDGET : Number.POSITIVE_INFINITY,
     },
   );
   if (patch === undefined || patch.hunks.length === 0) return undefined;

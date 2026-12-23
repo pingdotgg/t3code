@@ -946,6 +946,34 @@ describe("Antigravity tool results", () => {
     expect(combined(exact + 1)).toBeUndefined();
   });
 
+  it("charges short edits and section separators alongside a large existing-file edit", () => {
+    const large = { type: "diff" as const, path: "/big.ts", oldText: "a".repeat(16_000) + "\n" };
+    const small = {
+      type: "diff" as const,
+      path: "/small.ts",
+      oldText: "old\n",
+      newText: "я".repeat(600) + "\n",
+    };
+    const combined = (length: number, smallFirst: boolean) => {
+      const edit = { ...large, newText: "b".repeat(length) + "\n" };
+      return completedEditPatch(smallFirst ? [small, edit] : [edit, small]);
+    };
+    const sample = combined(14_000, false);
+    expect(sample?.match(/^--- /gm)).toHaveLength(2);
+    const exact = 14_000 + 32 * 1024 - Buffer.byteLength(sample ?? "");
+    for (const smallFirst of [true, false]) {
+      expect(Buffer.byteLength(combined(exact, smallFirst) ?? "")).toBe(32 * 1024);
+      expect(combined(exact + 1, smallFirst)).toBeUndefined();
+    }
+    // The ACP fallback would render all deleted lines, even past the usual edit-distance cap.
+    expect(
+      completedEditPatch([
+        { ...large, newText: "b".repeat(exact) + "\n" },
+        { ...small, oldText: "x\n".repeat(1100), newText: "" },
+      ]),
+    ).toBeUndefined();
+  });
+
   it("counts UTF-8 bytes including headers at the patch limit", () => {
     const create = (newText: string) =>
       completedEditPatch([{ type: "diff", path: "/workspace/unicode.ts", newText }]);

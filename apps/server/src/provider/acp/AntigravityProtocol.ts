@@ -863,25 +863,12 @@ function antigravityEditFileInput(
  * before bounding. Legacy snippet edits stay untouched because their texts are not whole files.
  */
 function wholeFilePatchBeforeCut(
-  update: { readonly status?: string | null; readonly rawInput?: unknown },
   entry: EffectAcpSchema.ToolCallContent,
   patchBudget: { remaining: number; gitHeaders: boolean },
 ): string | null | undefined {
-  if (
-    update.status !== "completed" ||
-    isAntigravityLegacySnippetEdit(update.rawInput) ||
-    entry.type !== "diff" ||
-    !("path" in entry) ||
-    typeof entry.newText !== "string"
-  )
+  if (entry.type !== "diff" || !("path" in entry) || typeof entry.newText !== "string")
     return undefined;
   const oldText = typeof entry.oldText === "string" ? entry.oldText : undefined;
-  if (
-    !patchBudget.gitHeaders &&
-    (oldText === undefined || oldText.length <= TOOL_TEXT_LIMIT) &&
-    entry.newText.length <= TOOL_TEXT_LIMIT
-  )
-    return undefined;
   const patch = antigravityWholeFilePatch(
     entry.path,
     oldText,
@@ -905,20 +892,24 @@ export function normalizeAntigravitySessionUpdate(
     return notification;
   }
   const contentBudget = { nodes: 512, text: 32_000, images: MAX_TOOL_OUTPUT_IMAGES };
-  // A creation switches the renderer to Git splitting. When restoring large diffs,
-  // format every section together so even small companions count toward the limit.
-  const gitHeaders =
+  // Once any file needs an early patch, account for every section in the update.
+  // Otherwise the ACP formatter would add short edits outside the shared byte limit.
+  const entries = update.content ?? [];
+  const needsPatches =
     update.status === "completed" &&
-    update.content?.some(
-      (entry) => entry.type === "diff" && "path" in entry && entry.oldText == null,
-    ) === true &&
-    update.content.some(
+    entries.some(
       (entry) =>
         entry.type === "diff" &&
         "path" in entry &&
         ((entry.oldText?.length ?? 0) > TOOL_TEXT_LIMIT || entry.newText.length > TOOL_TEXT_LIMIT),
-    );
-  const patchBudget = { remaining: TOOL_PATCH_LIMIT_BYTES, gitHeaders };
+    ) &&
+    !isAntigravityLegacySnippetEdit(update.rawInput);
+  const patchBudget = {
+    remaining: TOOL_PATCH_LIMIT_BYTES,
+    gitHeaders:
+      needsPatches &&
+      entries.some((entry) => entry.type === "diff" && "path" in entry && entry.oldText == null),
+  };
   // A single update can contain several diffs for the same path. Number only retained diffs.
   const wholeFilePatches: Record<number, string | null> = {};
   let diffIndex = 0;
@@ -928,8 +919,8 @@ export function normalizeAntigravitySessionUpdate(
     );
     // ACP v1 subagent `session` content has no compat shape; drop it as before v1.35.
     const kept = decoded === undefined || decoded.type === "session" ? [] : [decoded];
-    if (decoded?.type === "diff") {
-      const patch = wholeFilePatchBeforeCut(update, entry, patchBudget);
+    if (needsPatches && decoded?.type === "diff") {
+      const patch = wholeFilePatchBeforeCut(entry, patchBudget);
       if (patch !== undefined) wholeFilePatches[diffIndex] = patch;
       diffIndex++;
     }
