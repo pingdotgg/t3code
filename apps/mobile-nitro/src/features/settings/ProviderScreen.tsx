@@ -490,7 +490,7 @@ const SWATCH_ROWS = Array.from(
   (_, row) => ProjectIconColor.literals.slice(row * SWATCHES_PER_ROW, (row + 1) * SWATCHES_PER_ROW),
 );
 
-function AccentSwatches(props: {
+export function AccentSwatches(props: {
   readonly value: string | undefined;
   readonly disabled: boolean;
   readonly onPick: (color: string) => void;

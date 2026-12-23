@@ -105,8 +105,9 @@ export function GroupedSection(props: {
           ? rows.map((row, index) => (
               <Fragment key={isValidElement(row) ? row.key : index}>
                 {index > 0 ? (
+                  // iOS layout snaps to whole points, so a thinner line can round to nothing.
                   <View
-                    layout={{ height: 0.5, marginLeft: 18 }}
+                    layout={{ height: 1, marginLeft: 18 }}
                     style={{ background: theme.separator }}
                   />
                 ) : null}
