@@ -4,9 +4,9 @@ import {
   AuthMcpApprovalError,
   AuthMcpClientAccess,
   AuthMcpAuthorizationRequest,
-  isRuntimeModeAbove,
   parseMcpApprovalCode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { isRuntimeModeAbove } from "@t3tools/contracts/providerPolicy";
 import { managedRuntimeModeCeilingMessage } from "@t3tools/client-runtime/contract-labels";
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
 import { isLoopbackHost } from "@t3tools/shared/preview";
