@@ -1,16 +1,20 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { PendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
-import type { EnvironmentThreadStructure } from "@t3tools/client-runtime/state/models";
-import type { EnvironmentThread } from "@t3tools/client-runtime/state/shell";
 import type {
-  EnvironmentId,
-  OrchestrationV2ThreadProjection,
-  ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
+  EnvironmentThreadStructure,
+  ThreadStructureVisibleTurnItem,
+} from "@t3tools/client-runtime/state/models";
+import type { EnvironmentThread } from "@t3tools/client-runtime/state/shell";
+import {
+  EMPTY_ENVIRONMENT_THREAD_STATE,
+  type EnvironmentThreadState,
+  type ThreadSyncError,
+} from "@t3tools/client-runtime/state/threads";
+import type { OrchestrationV2ThreadProjection, ScopedThreadRef } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 
-import { environmentThreadDetails, useEnvironmentThread } from "./threads";
+import { environmentThreadDetails } from "./threads";
 import { useThreadSelection } from "./use-thread-selection";
 
 const EMPTY_THREAD_PROJECTION_ATOM = Atom.make<EnvironmentThread | null>(null).pipe(
@@ -22,28 +26,43 @@ const EMPTY_THREAD_STRUCTURE_ATOM = Atom.make<EnvironmentThreadStructure | null>
 const EMPTY_VISIBLE_TURN_ITEMS_ATOM = Atom.make<
   OrchestrationV2ThreadProjection["visibleTurnItems"]
 >(Object.freeze([])).pipe(Atom.withLabel("mobile-thread-visible-turn-items:empty"));
+const EMPTY_QUIET_VISIBLE_TURN_ITEMS_ATOM = Atom.make<
+  ReadonlyArray<ThreadStructureVisibleTurnItem>
+>(Object.freeze([])).pipe(Atom.withLabel("mobile-thread-quiet-visible-turn-items:empty"));
+const EMPTY_THREAD_STATUS_ATOM = Atom.make<EnvironmentThreadState["status"]>(
+  EMPTY_ENVIRONMENT_THREAD_STATE.status,
+).pipe(Atom.withLabel("mobile-thread-status:empty"));
+const EMPTY_THREAD_ERROR_ATOM = Atom.make<Option.Option<ThreadSyncError>>(Option.none()).pipe(
+  Atom.withLabel("mobile-thread-error:empty"),
+);
+const EMPTY_THREAD_HISTORY_ATOM = Atom.make<EnvironmentThreadState["history"]>(
+  EMPTY_ENVIRONMENT_THREAD_STATE.history,
+).pipe(Atom.withLabel("mobile-thread-history:empty"));
 
-export interface ThreadDetailTarget {
-  readonly environmentId: EnvironmentId | null;
-  readonly threadId: ThreadId | null;
-}
-
-export function useSelectedThreadDetailState() {
+export function useSelectedThreadDetailStatus(): EnvironmentThreadState["status"] {
   const { selectedThreadDetailRef } = useThreadSelection();
-  return useEnvironmentThread(
-    selectedThreadDetailRef?.environmentId ?? null,
-    selectedThreadDetailRef?.threadId ?? null,
+  return useAtomValue(
+    selectedThreadDetailRef === null
+      ? EMPTY_THREAD_STATUS_ATOM
+      : environmentThreadDetails.statusAtom(selectedThreadDetailRef),
   );
 }
 
-function useThreadProjection(target: ThreadDetailTarget): EnvironmentThread | null {
+export function useSelectedThreadDetailError(): Option.Option<ThreadSyncError> {
+  const { selectedThreadDetailRef } = useThreadSelection();
   return useAtomValue(
-    target.environmentId === null || target.threadId === null
-      ? EMPTY_THREAD_PROJECTION_ATOM
-      : environmentThreadDetails.threadAtom({
-          environmentId: target.environmentId,
-          threadId: target.threadId,
-        }),
+    selectedThreadDetailRef === null
+      ? EMPTY_THREAD_ERROR_ATOM
+      : environmentThreadDetails.errorOptionAtom(selectedThreadDetailRef),
+  );
+}
+
+export function useSelectedThreadDetailHistory(): EnvironmentThreadState["history"] {
+  const { selectedThreadDetailRef } = useThreadSelection();
+  return useAtomValue(
+    selectedThreadDetailRef === null
+      ? EMPTY_THREAD_HISTORY_ATOM
+      : environmentThreadDetails.historyAtom(selectedThreadDetailRef),
   );
 }
 
@@ -56,33 +75,48 @@ export function useQuietThreadStructure(
   );
 }
 
-export function useSelectedThreadProjection(): EnvironmentThread | null {
+export function useSelectedQuietThreadStructure(): EnvironmentThreadStructure | null {
   const { selectedThreadDetailRef } = useThreadSelection();
-  return useThreadProjection({
-    environmentId: selectedThreadDetailRef?.environmentId ?? null,
-    threadId: selectedThreadDetailRef?.threadId ?? null,
-  });
+  return useQuietThreadStructure(selectedThreadDetailRef);
 }
 
-function useThreadVisibleTurnItems(
-  target: ThreadDetailTarget,
-): OrchestrationV2ThreadProjection["visibleTurnItems"] {
+export function useSelectedThreadProjection(): EnvironmentThread | null {
+  const { selectedThreadDetailRef } = useThreadSelection();
   return useAtomValue(
-    target.environmentId === null || target.threadId === null
-      ? EMPTY_VISIBLE_TURN_ITEMS_ATOM
-      : environmentThreadDetails.visibleTurnItemsAtom({
-          environmentId: target.environmentId,
-          threadId: target.threadId,
-        }),
+    selectedThreadDetailRef === null
+      ? EMPTY_THREAD_PROJECTION_ATOM
+      : environmentThreadDetails.threadAtom(selectedThreadDetailRef),
   );
 }
 
-export function useSelectedThreadVisibleTurnItems(): OrchestrationV2ThreadProjection["visibleTurnItems"] {
+/** Keeps its value through streamed assistant text and reasoning deltas. */
+export function useQuietVisibleTurnItems(
+  ref: ScopedThreadRef | null,
+): ReadonlyArray<ThreadStructureVisibleTurnItem> {
+  return useAtomValue(
+    ref === null
+      ? EMPTY_QUIET_VISIBLE_TURN_ITEMS_ATOM
+      : environmentThreadDetails.quietVisibleTurnItemsAtom(ref),
+  );
+}
+
+export function useSelectedQuietVisibleTurnItems(): ReadonlyArray<ThreadStructureVisibleTurnItem> {
   const { selectedThreadDetailRef } = useThreadSelection();
-  return useThreadVisibleTurnItems({
-    environmentId: selectedThreadDetailRef?.environmentId ?? null,
-    threadId: selectedThreadDetailRef?.threadId ?? null,
-  });
+  return useQuietVisibleTurnItems(selectedThreadDetailRef);
+}
+
+/**
+ * Keeps its value through streamed assistant and reasoning text; each streaming row reads
+ * `assistantMessageTextAtom` or `reasoningTextAtom` directly.
+ */
+export function useTimelineVisibleTurnItems(
+  ref: ScopedThreadRef | null,
+): OrchestrationV2ThreadProjection["visibleTurnItems"] {
+  return useAtomValue(
+    ref === null
+      ? EMPTY_VISIBLE_TURN_ITEMS_ATOM
+      : environmentThreadDetails.isolatedTimelineVisibleTurnItemsAtom(ref),
+  );
 }
 
 const EMPTY_WORKTREE_PATH_ATOM = Atom.make<string | null>(null);

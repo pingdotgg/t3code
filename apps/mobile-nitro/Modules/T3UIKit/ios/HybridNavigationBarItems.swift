@@ -94,6 +94,18 @@ final class HybridNavigationBarItems: HybridNavigationBarItemsSpec {
     view.onSearchTextChanged = listener
   }
 
+  func setOnSearchActiveChanged(listener: (any Callback<(Bool), Void>)?) throws {
+    view.onSearchActiveChanged = listener
+  }
+
+  func setOnSearchSubmitted(listener: (any Callback<(String), Void>)?) throws {
+    view.onSearchSubmitted = listener
+  }
+
+  func setSearchText(text: String) throws {
+    view.setSearchText(text)
+  }
+
   func setOnActionSelected(listener: (any Callback<(String), Void>)?) throws {
     view.onActionSelected = listener
   }
@@ -104,11 +116,15 @@ final class HybridNavigationBarItems: HybridNavigationBarItemsSpec {
 }
 
 /// Zero-size; once in a window it configures the navigation item of the screen hosting it.
-final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
+final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchControllerDelegate,
+  UISearchBarDelegate
+{
   private var dirty = true
   var searchPlaceholder: String? { didSet { if searchPlaceholder != oldValue { dirty = true } } }
   var filters: [NavigationFilter] = [] { didSet { dirty = true } }
   var onSearchTextChanged: (any Callback<(String), Void>)?
+  var onSearchActiveChanged: (any Callback<(Bool), Void>)?
+  var onSearchSubmitted: (any Callback<(String), Void>)?
   var actions: [NavigationAction] = [] { didSet { dirty = true } }
   var menuItems: [NavigationMenuItem] = [] { didSet { dirty = true } }
   var menuTitle: String? { didSet { if menuTitle != oldValue { dirty = true } } }
@@ -913,6 +929,8 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     search.searchBar.autocapitalizationType = .none
     SearchFieldTint.track(search.searchBar)
     search.searchResultsUpdater = self
+    search.delegate = self
+    search.searchBar.delegate = self
     searchController = search
     return search
   }
@@ -999,6 +1017,25 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
 
   func updateSearchResults(for searchController: UISearchController) {
     onSearchTextChanged?.callAndForget(searchController.searchBar.text ?? "")
+  }
+
+  func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
+    searchBar.resignFirstResponder()
+    onSearchSubmitted?.callAndForget(searchBar.text ?? "")
+  }
+
+  func willPresentSearchController(_ searchController: UISearchController) {
+    onSearchActiveChanged?.callAndForget(true)
+  }
+
+  func willDismissSearchController(_ searchController: UISearchController) {
+    onSearchActiveChanged?.callAndForget(false)
+  }
+
+  func setSearchText(_ text: String) {
+    guard let searchController else { return }
+    searchController.searchBar.text = text
+    onSearchTextChanged?.callAndForget(text)
   }
 }
 

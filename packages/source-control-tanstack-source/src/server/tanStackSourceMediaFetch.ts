@@ -50,7 +50,7 @@ export const make = Effect.gen(function* () {
           Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
         );
       // The source may hold a newer token than the one that was refused.
-      if (response.status === 401 && host !== null) yield* credentials.invalidate(host);
+      if (response.status === 401 && credential !== null) yield* credentials.invalidate(credential);
       if (response.status === 304 || response.status < 300 || response.status >= 400) {
         return response;
       }

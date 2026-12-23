@@ -1,5 +1,6 @@
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
 import type { ChangeTypes, FileDiffMetadata } from "@pierre/diffs/types";
+import { createReviewMetadataCache } from "@t3tools/client-runtime/review-diff-reuse";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { turnChanges, turnHasChanges } from "@t3tools/client-runtime/state/thread-repositories";
 import type { ReviewDiffPreviewSource } from "@t3tools/contracts";
@@ -88,6 +89,7 @@ export interface ReviewRenderableFile {
   readonly additions: number;
   readonly deletions: number;
   readonly languageHint: string | null;
+  readonly hunks?: FileDiffMetadata["hunks"];
   readonly additionLines: ReadonlyArray<string>;
   readonly deletionLines: ReadonlyArray<string>;
   // Only populated after validating the entire raw file block against its original hunk count.
@@ -484,8 +486,15 @@ function completePatchSource(file: FileDiffMetadata, rawPatch: string | null | u
       return undefined;
     }
   }
-  if (lines[index++] !== `--- ${added ? "/dev/null" : a}`) return undefined;
-  if (lines[index++] !== `+++ ${added ? b : "/dev/null"}`) return undefined;
+  // Git ends the path header with a tab when the path contains a space.
+  const pathHeader = (line: string | undefined, expected: string) =>
+    line === expected || line === `${expected}\t`;
+  if (added ? lines[index++] !== "--- /dev/null" : !pathHeader(lines[index++], `--- ${a}`)) {
+    return undefined;
+  }
+  if (added ? !pathHeader(lines[index++], `+++ ${b}`) : lines[index++] !== "+++ /dev/null") {
+    return undefined;
+  }
   // Pierre repairs both underfull and overfull hunks. Its resulting counts cannot
   // prove that patch lines cover the whole file; read the original header instead.
   const header = lines[index++] ?? "";
@@ -546,6 +555,7 @@ function mapRenderableFile(
     additions,
     deletions,
     languageHint: file.lang ?? null,
+    hunks: file.hunks,
     additionLines: file.additionLines,
     deletionLines: file.deletionLines,
     completePatchSource: completePatchSource(file, rawPatch),
@@ -779,9 +789,16 @@ export function buildReviewParsedDiff(
   }
 }
 
+const reuseReviewDiffMetadata = createReviewMetadataCache<ReviewParsedDiff>();
+
+/** Returns the same object while the diff and its metadata are unchanged. */
 export function applyReviewDiffMetadata(
   previewDiff: ReviewParsedDiff,
-  selectedSection: Pick<ReviewSectionItem, "files" | "truncated"> | null,
+  selectedSection:
+    | (Pick<ReviewSectionItem, "files" | "truncated"> & {
+        readonly source?: Pick<ReviewGitSource, "diffHash">;
+      })
+    | null,
   resolve: MessageResolver = mSource,
 ): ReviewParsedDiff {
   if (previewDiff.kind === "empty") return previewDiff;
@@ -794,25 +811,37 @@ export function applyReviewDiffMetadata(
         )
       : resolve(msg("This preview exceeds the size limit. Changes shown are incomplete."))
     : previewDiff.notice;
-  if (previewDiff.kind !== "files" || !selectedSection?.files) return { ...previewDiff, notice };
-  const totals = selectedSection.files.reduce(
+  const files = selectedSection?.files;
+  const version = selectedSection?.source?.diffHash ?? files;
+  return reuseReviewDiffMetadata(previewDiff, version, notice, () =>
+    withReviewDiffMetadata(previewDiff, files, notice),
+  );
+}
+
+function withReviewDiffMetadata(
+  previewDiff: Exclude<ReviewParsedDiff, { readonly kind: "empty" }>,
+  files: ReviewSectionItem["files"],
+  notice: string | null,
+): ReviewParsedDiff {
+  if (previewDiff.kind !== "files" || !files) return { ...previewDiff, notice };
+  const totals = files.reduce(
     (total, file) => ({
       additions: total.additions + file.additions,
       deletions: total.deletions + file.deletions,
     }),
     { additions: 0, deletions: 0 },
   );
-  const stats = new Map(selectedSection.files.map((file) => [file.path, file]));
+  const stats = new Map(files.map((file) => [file.path, file]));
   const seenPaths = new Set<string>();
   for (const file of previewDiff.files) {
     if (seenPaths.has(file.path)) stats.delete(file.path);
     seenPaths.add(file.path);
   }
-  const files = previewDiff.files.map((file) => {
+  const shown = previewDiff.files.map((file) => {
     const stat = stats.get(file.path);
     return stat ? { ...file, additions: stat.additions, deletions: stat.deletions } : file;
   });
-  return { ...previewDiff, ...totals, files, fileCount: selectedSection.files.length, notice };
+  return { ...previewDiff, ...totals, files: shown, fileCount: files.length, notice };
 }
 
 /**
