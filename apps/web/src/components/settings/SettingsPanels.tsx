@@ -38,6 +38,7 @@ import {
 import {
   managedUpdatesDenial,
   managedUpdatesMessage,
+  promptSuggestionsDescription,
 } from "@t3tools/client-runtime/contract-labels";
 import { desktopDownloadPage, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
@@ -2027,12 +2028,13 @@ function PromptSuggestionsRow() {
   const updateSettings = useUpdateScopedSettings();
   const mixed = useScopedSettingsMixed(["promptSuggestionsEnabled"]);
   const gt = useGT();
+  const m = useMessages();
   return (
     <SettingsRow
       serverScoped
       {...setting("prompt-suggestions")}
       settingKeys={["promptSuggestionsEnabled"]}
-      description={gt`Show a predicted next message in the empty composer after a turn, for providers that support it. Tab uses it on web and desktop, Space on mobile. Each is an extra cached request on your plan. Open threads may need a restart to pick up a change.`}
+      description={m(promptSuggestionsDescription)}
       resetAction={
         mixed ||
         settings.promptSuggestionsEnabled !== DEFAULT_UNIFIED_SETTINGS.promptSuggestionsEnabled ? (

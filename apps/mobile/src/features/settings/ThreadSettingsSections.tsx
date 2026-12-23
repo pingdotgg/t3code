@@ -1,4 +1,7 @@
-import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
+import {
+  backgroundCompactionDescription,
+  mcpGatewayDescription,
+} from "@t3tools/client-runtime/contract-labels";
 import { T, useGT, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import { Notice } from "../../components/ui/Notice";
@@ -122,7 +125,7 @@ export function SettingsLabsRouteScreen() {
           title={gt`MCP gateway`}
           icon="server.rack"
           setting="mcpGatewayEnabled"
-          description={gt`T3 Code handles HTTP MCP sign-in. Sign in again here if you signed in elsewhere. Once T3 Code knows the tools, Claude starts command servers on first use. To start a server every session, use Settings → Tools. Changes apply when the agent restarts.`}
+          description={m(mcpGatewayDescription)}
         />
       </ScrollView>
     </SettingsScreen>

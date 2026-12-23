@@ -1,6 +1,7 @@
 import {
   backgroundCompactionDescription,
   managedCapabilityDenial,
+  mcpGatewayDescription,
 } from "@t3tools/client-runtime/contract-labels";
 import { useAuth } from "@clerk/react";
 import { Link } from "@tanstack/react-router";
@@ -405,12 +406,13 @@ function McpGatewayRow() {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const gt = useGT();
+  const m = useMessages();
   return (
     <SettingsRow
       serverScoped
       {...searchableSetting("mcp-gateway-beta")}
       settingKeys={["mcpGatewayEnabled"]}
-      description={gt`T3 Code handles HTTP MCP sign-in. Sign in again here if you signed in elsewhere. Once T3 Code knows the tools, Claude starts command servers on first use. To start a server every session, use Settings → Tools. Changes apply when the agent restarts.`}
+      description={m(mcpGatewayDescription)}
       control={
         <ScopedSwitch
           settingKeys={["mcpGatewayEnabled"]}
