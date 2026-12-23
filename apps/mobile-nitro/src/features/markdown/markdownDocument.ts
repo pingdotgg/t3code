@@ -1023,7 +1023,7 @@ export const markdownWithHtmlImages = cached((markdown: string): string =>
 const HTML_IMAGE = /<img\b/i;
 
 export function markdownWithoutFileLinks(text: string, nativeAutolinks: boolean) {
-  const markdown = markdownWithHtmlImages(text);
+  const markdown = markdownWithHtmlImages(withAngledPaths(text));
   return nativeAutolinks ? markdownWithNativeAutolinks(markdown) : markdown;
 }
 
@@ -1058,7 +1058,7 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
       (blocks.finished.opensTag && mayShareUnfinishedHtmlTag.later(blocks.tail))
     ) {
       return markdownWithMultilineFileLinks(
-        markdownWithoutFileLinks(withAngledPaths(text), nativeAutolinks),
+        markdownWithoutFileLinks(text, nativeAutolinks),
         windowsDrivePaths,
       );
     }
