@@ -1,25 +1,27 @@
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import type {
+  AuthBrowserSessionRequest,
+  AuthBrowserSessionResult,
+  AuthCreatePairingCredentialInput,
+  AuthEnvironmentScope,
+  AuthPairingCredentialResult,
+  AuthSessionState,
+} from "@t3tools/contracts/auth";
+import { AuthSessionId } from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import {
-  AuthSessionId,
   EnvironmentAuthenticatedAuth,
   EnvironmentAuthenticatedPrincipal,
   EnvironmentHttpApi,
   EnvironmentVoiceBodyLimit,
-  type AuthBrowserSessionRequest,
-  type AuthBrowserSessionResult,
-  type AuthCreatePairingCredentialInput,
-  type AuthEnvironmentScope,
-  type AuthPairingCredentialResult,
-  type AuthSessionState,
-  type ExecutionEnvironmentDescriptor,
   type EnvironmentAuthInvalidError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environmentHttp";
 import * as DateTime from "effect/DateTime";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
-import { HttpApiTest } from "effect/http-api";
+import * as HttpApiTest from "effect/http-api/HttpApiTest";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import { PrimaryEnvironmentHttpClient } from "../src/environments/primary/httpClient";
