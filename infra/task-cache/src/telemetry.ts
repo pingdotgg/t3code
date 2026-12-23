@@ -263,25 +263,31 @@ async function drainTelemetry(
     return false;
   }
   try {
-    const files = NodeFS.readdirSync(queue)
-      .filter((file) => file.endsWith(".json"))
-      .sort(
-        (a, b) =>
-          NodeFS.statSync(NodePath.join(queue, a)).mtimeMs -
-          NodeFS.statSync(NodePath.join(queue, b)).mtimeMs,
-      );
+    const files = NodeFS.readdirSync(queue).filter((file) => file.endsWith(".json"));
     // Bound disk use while offline. Unsent events retry on the next invocation.
-    for (const file of files.slice(0, Math.max(0, files.length - 2000)))
-      NodeFS.rmSync(NodePath.join(queue, file), { force: true });
+    if (files.length > 2000) {
+      const oldest = files
+        .map((file) => {
+          const path = NodePath.join(queue, file);
+          return { path, mtime: NodeFS.statSync(path).mtimeMs };
+        })
+        .sort((a, b) => a.mtime - b.mtime);
+      for (const { path } of oldest.slice(0, files.length - 2000))
+        NodeFS.rmSync(path, { force: true });
+    }
     const credentialsFile = NodePath.join(home, ".config/t3-task-cache/credentials.json");
     const credentials = NodeFS.existsSync(credentialsFile)
       ? JSON.parse(NodeFS.readFileSync(credentialsFile, "utf8"))
       : {};
-    // Re-scan between sends so a concurrent command's final summary joins this flush.
+    // Re-scan when the listing runs out so a concurrent command's final summary joins this flush.
+    let pending: string[] = [];
     for (let sent = 0; sent < 100 && Date.now() < deadline;) {
-      const file = NodeFS.readdirSync(queue)
-        .filter((entry) => entry.endsWith(".json") && !skipped.has(entry))
-        .sort()[0];
+      if (!pending.length)
+        pending = NodeFS.readdirSync(queue)
+          .filter((entry) => entry.endsWith(".json") && !skipped.has(entry))
+          .sort()
+          .reverse();
+      const file = pending.pop();
       if (!file) return true;
       const path = NodePath.join(queue, file);
       const { endpoint, event } = JSON.parse(NodeFS.readFileSync(path, "utf8"));

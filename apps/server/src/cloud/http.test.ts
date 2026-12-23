@@ -5,9 +5,9 @@ import {
   AuthAccessTokenType,
   AuthEnvironmentBootstrapTokenType,
   AuthTokenExchangeGrantType,
-  EnvironmentHttpApi,
-  EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import {
   RelayEnvironmentLinkProofPayload,
   type RelayLinkProofRequest,
@@ -17,7 +17,8 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { HttpClient, HttpServer } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpServer from "effect/http/HttpServer";
 import * as Etag from "effect/http/Etag";
 import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpRouter from "effect/http/HttpRouter";
@@ -34,7 +35,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerHttp from "../http.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as AgentAwarenessRelay from "../relay/AgentAwarenessRelay.ts";
+import * as ExternalLauncher from "../process/externalLauncher.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
 import * as CloudLink from "./CloudLink.ts";
 import * as ConnectHttp from "./http.ts";
@@ -81,18 +82,12 @@ const layerLinkProofRoutes = HttpApiBuilder.layer(LinkProofTestApi).pipe(
   Layer.provide([AuthHttp.layer, ConnectHttp.layer]),
   Layer.provide(AuthHttp.layerAuthenticatedAuth),
   Layer.provide(ServerHttp.layerApiBodyLimit),
-  Layer.provide(CloudLink.layer),
+  Layer.provide(CloudLink.layerWithAwarenessCatchUp()),
   Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
   Layer.provide(EnvironmentKeys.layer),
-  Layer.provide(
-    Layer.succeed(
-      ConnectReachability.ConnectReachability,
-      ConnectReachability.ConnectReachability.of({
-        check: Effect.die("unused"),
-        latest: () => Effect.succeedNone,
-      }),
-    ),
-  ),
+  Layer.provide(ConnectReachability.layer),
+  Layer.provide(CliTokenManager.layer),
+  Layer.provide(ExternalLauncher.layer),
   Layer.provide(EnvironmentAuth.layer),
   Layer.provide([
     ManagedPolicy.layerTest(),
@@ -121,26 +116,8 @@ const layerLinkProofRoutes = HttpApiBuilder.layer(LinkProofTestApi).pipe(
         requestRecovery: () => Effect.void,
         restartConnector: () => Effect.succeed(false),
         tunnelConnected: Stream.never,
+        tunnelWanted: Stream.empty,
         withLinkStateLock: (effect) => effect,
-      }),
-    ),
-    Layer.succeed(
-      CliTokenManager.CloudCliTokenManager,
-      CliTokenManager.CloudCliTokenManager.of({
-        get: Effect.die("unused"),
-        getExisting: Effect.succeedNone,
-        hasCredential: Effect.succeed(false),
-        store: () => Effect.void,
-        clear: Effect.void,
-      }),
-    ),
-    Layer.succeed(
-      AgentAwarenessRelay.AgentAwarenessRelay,
-      AgentAwarenessRelay.AgentAwarenessRelay.of({
-        publishThread: () => Effect.void,
-        drain: Effect.void,
-        requestCatchUp: () => Effect.void,
-        start: () => Effect.void,
       }),
     ),
     Layer.succeed(

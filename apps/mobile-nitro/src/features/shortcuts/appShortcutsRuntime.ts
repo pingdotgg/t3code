@@ -1,6 +1,6 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { parseAppLink } from "../../navigation/appLinks.ts";
 import { activeNavigationRouteAtom, openAppLink } from "../../navigation/rootNavigation.ts";

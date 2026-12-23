@@ -1,10 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, plural, part } from "gt-i18n";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import {
-  createListDataSource,
+  ListDataSource,
   List,
   type ListItem,
   type ListRenderers,
@@ -200,24 +200,25 @@ export function PullRequestFilesScreen(props?: { readonly inspector?: PullReques
   const onSelectPath = inspector?.onSelectPath;
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const parsed = withoutTestFiles(diff.parsed, hideTests);
-  const [rows] = useState(() =>
-    createListDataSource<Rows>({
-      isContentEqualByType: {
-        summary: (left, right) => left.data.text === right.data.text,
-        directory: (left, right) =>
-          left.data.directory === right.data.directory &&
-          left.data.collapsed === right.data.collapsed,
-        file: (left, right) =>
-          left.data.file === right.data.file &&
-          left.data.viewed === right.data.viewed &&
-          left.data.selected === right.data.selected,
-        more: (left, right) => left.data.busy === right.data.busy,
-        message: (left, right) =>
-          left.data.icon === right.data.icon &&
-          left.data.title === right.data.title &&
-          left.data.detail === right.data.detail,
-      },
-    }),
+  const [rows] = useState(
+    () =>
+      new ListDataSource<Rows>({
+        isContentEqualByType: {
+          summary: (left, right) => left.data.text === right.data.text,
+          directory: (left, right) =>
+            left.data.directory === right.data.directory &&
+            left.data.collapsed === right.data.collapsed,
+          file: (left, right) =>
+            left.data.file === right.data.file &&
+            left.data.viewed === right.data.viewed &&
+            left.data.selected === right.data.selected,
+          more: (left, right) => left.data.busy === right.data.busy,
+          message: (left, right) =>
+            left.data.icon === right.data.icon &&
+            left.data.title === right.data.title &&
+            left.data.detail === right.data.detail,
+        },
+      }),
   );
   const actions: Actions = useMemo(
     () => ({

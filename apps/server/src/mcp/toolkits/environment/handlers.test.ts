@@ -1,17 +1,16 @@
 import { expect, it } from "@effect/vitest";
 import {
-  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   EventId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   RunId,
   SecretRef,
   ThreadId,
-  type OrchestrationV2DomainEvent,
-  type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -23,6 +22,7 @@ import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as EventSink from "../../../orchestration-v2/EventSink.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
+import * as NativeTelemetryClient from "../../../resourceTelemetry/NativeTelemetryClient.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -156,13 +156,9 @@ const layerEnvironment = (
           capabilities: new Set(["orchestration" as const]),
           issuedAt: 0,
         }),
-        Layer.succeed(
-          HostResources.HostResources,
-          HostResources.HostResources.of({
-            read: Effect.die("unused"),
-            pressure: Stream.empty,
-            readPressure: Effect.die("unused"),
-          }),
+        HostResources.layer.pipe(
+          Layer.provide(NativeTelemetryClient.layerTest()),
+          Layer.provide(layerSignIn),
         ),
       ),
     ),

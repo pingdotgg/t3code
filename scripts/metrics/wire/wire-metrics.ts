@@ -11,8 +11,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { Argument, Command, Flag } from "effect/cli";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as Argument from "effect/cli/Argument";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { MetricsError } from "../core/run.ts";
 import {
@@ -29,7 +32,7 @@ import {
 
 const REPO_ROOT_URL = new URL("../../..", import.meta.url);
 const SERVER_BENCHMARK_TEST = "apps/server/benchmarks/wireTransferBenchmark.integration.test.ts";
-const CLIENT_BENCHMARK_TEST = "packages/client-runtime/src/state/wireEfficiency.test.ts";
+const CLIENT_BENCHMARK_TEST = "packages/client-runtime/benchmarks/wireEfficiency.test.ts";
 
 const decodeUnknownJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeServerJson = Schema.decodeUnknownEffect(

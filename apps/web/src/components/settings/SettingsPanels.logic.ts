@@ -1,15 +1,11 @@
-import type {
-  BackgroundActivityProfile,
-  BackgroundActivitySettings,
-  ProviderInstanceConfig,
-  PreviewViewportSetting,
-  ProviderInstanceId,
-  ServerSettings,
-  SidebarProjectGroupingMode,
-  ThreadTitleFallbackMode,
-  UnifiedSettings,
-} from "@t3tools/contracts";
+import type { PreviewViewportSetting } from "@t3tools/contracts/preview";
 import {
+  type BackgroundActivityProfile,
+  type BackgroundActivitySettings,
+  type ServerSettings,
+  type SidebarProjectGroupingMode,
+  type UnifiedSettings,
+  ThreadTitleFallbackMode,
   DEFAULT_UNIFIED_SETTINGS,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
@@ -226,25 +222,6 @@ export function backgroundActivitySharedPolicySettings(
   };
 }
 
-export function buildProviderInstanceUpdatePatch(input: {
-  readonly settings: Pick<ServerSettings, "providerInstances">;
-  readonly instanceId: ProviderInstanceId;
-  readonly instance: ProviderInstanceConfig;
-  readonly textGenerationModelSelection?:
-    | ServerSettings["textGenerationModelSelection"]
-    | undefined;
-}): Partial<UnifiedSettings> {
-  return {
-    providerInstances: {
-      ...input.settings.providerInstances,
-      [input.instanceId]: input.instance,
-    },
-    ...(input.textGenerationModelSelection !== undefined
-      ? { textGenerationModelSelection: input.textGenerationModelSelection }
-      : {}),
-  };
-}
-
 export const PROVIDER_HEALTH_INTERVAL_STEP_SECONDS = 30;
 
 type BackgroundActivityOverridePatch = Partial<{
@@ -295,10 +272,6 @@ export function backgroundActivityOverrideSettings(
   };
 }
 
-/**
- * Saving a shorter age settles threads at once, so typing stays in `draft` until the edit is
- * finished. `pending` is the submission in flight; `saved` is the only value a draft falls back to.
- */
 export interface AutoSettleDaysField {
   readonly saved: number;
   readonly draft: string;
@@ -315,7 +288,6 @@ export function syncAutoSettleDaysField(
   field: AutoSettleDaysField,
   saved: number,
 ): AutoSettleDaysField {
-  // An earlier save can be confirmed while a later one is still in flight.
   const pending = field.pending === saved ? null : field.pending;
   if (field.saved === saved && pending === field.pending) return field;
   return {
@@ -351,8 +323,6 @@ export function commitAutoSettleDaysField(field: AutoSettleDaysField): {
     return { field: { ...field, draft: String(current), dirty: false }, submit: null };
   }
   const settled = { ...field, draft: String(days), dirty: false };
-  // An edit ending on the saved value is sent again: a save can land on the shown environment
-  // and fail on another, and retyping the number is how it is retried.
   if (!field.dirty || days === field.pending) return { field: settled, submit: null };
   return { field: { ...settled, pending: days, revision: field.revision + 1 }, submit: days };
 }

@@ -1,8 +1,9 @@
 import { msg } from "gt-react";
 import type { AnyRouter } from "@tanstack/react-router";
-import type { PullRequestReviewGuideResult } from "@t3tools/contracts";
+import type { PullRequestReviewGuideResult } from "@t3tools/contracts/pullRequestReviewGuide";
 import { CircleAlertIcon, CircleCheckIcon } from "lucide-react";
-import { AsyncResult, type AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { getClientSettings } from "~/hooks/useSettings";
 import { observedPullRequestTitle, pullRequestEnvironment } from "~/state/pullRequests";
@@ -171,7 +172,11 @@ function watchGuideRun(
     { immediate: true },
   );
   subscribing = false;
-  const timer = setInterval(() => registry.refresh(atom), RUN_POLL_MS);
+  const timer = setInterval(() => {
+    // Refreshing interrupts an in-flight read, so a read slower than the interval would never land.
+    if (registry.get(atom).waiting) return;
+    registry.refresh(atom);
+  }, RUN_POLL_MS);
   return () => {
     clearInterval(timer);
     unsubscribe();

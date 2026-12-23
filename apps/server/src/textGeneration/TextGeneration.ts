@@ -1,17 +1,18 @@
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   isProviderAvailable,
   isProviderTextGenerationCapable,
-  type ModelSelection,
-  type ProjectId,
-  resolveProjectProviderInstanceEnabled,
   type ServerProvider,
-  TextGenerationError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
+import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
+import * as DateTime from "effect/DateTime";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import { fallbackTextGenerationModelSelection } from "@t3tools/shared/serverSettings";
@@ -20,6 +21,7 @@ import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textG
 
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as ThreadTitleLinks from "./ThreadTitleLinks.ts";
 import * as TextGenerators from "./TextGenerators.ts";
@@ -57,12 +59,32 @@ const canUseFallback = (provider: ServerProvider | undefined, model: string, now
   supportsTextGeneration(provider, model) &&
   !exhaustedUsageWindow(provider, now, model);
 
-type Invoke<A> = (
-  service: ProviderTextGeneration,
-  modelSelection: ModelSelection,
-) => Effect.Effect<A, TextGenerationError>;
+type TextGenerationOp =
+  | "generateCommitMessage"
+  | "generatePrContent"
+  | "generateBranchName"
+  | "generateThreadTitle"
+  | "generateReviewGuide"
+  | "generateTranscriptionPostProcessing";
 
-/** @public */
+const resolveInstance = (
+  registry: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
+  operation: TextGenerationOp,
+  instanceId: ProviderInstanceId,
+): Effect.Effect<ProviderInstance["textGeneration"], TextGenerationError> =>
+  registry.getInstance(instanceId).pipe(
+    Effect.flatMap((instance) =>
+      instance
+        ? Effect.succeed(instance.textGeneration)
+        : Effect.fail(
+            new TextGenerationError({
+              operation,
+              detail: `No provider instance registered for id '${instanceId}'.`,
+            }),
+          ),
+    ),
+  );
+
 export const make = Effect.gen(function* () {
   const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const sourceControl = yield* SourceControlProviderRegistry.SourceControlProviderRegistry;
@@ -70,29 +92,27 @@ export const make = Effect.gen(function* () {
   const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
   const textGenerators = yield* TextGenerators.TextGenerators;
   const runProvider = <A>(
-    operation: TextGenerationOperations.Operation,
+    operation: TextGenerationOp,
     selection: ModelSelection,
-    invoke: Invoke<A>,
+    invoke: (
+      service: ProviderTextGeneration,
+      modelSelection: ModelSelection,
+    ) => Effect.Effect<A, TextGenerationError>,
   ) =>
     installationGate.execute(
       selection.instanceId,
-      Effect.gen(function* () {
-        const instance = yield* registry.getInstance(selection.instanceId);
-        if (!instance) {
-          return yield* new TextGenerationError({
-            operation,
-            detail: `No provider instance registered for id '${selection.instanceId}'.`,
-          });
-        }
-        return yield* invoke(instance.textGeneration, selection);
-      }),
+      resolveInstance(registry, operation, selection.instanceId).pipe(
+        Effect.flatMap((service) => invoke(service, selection)),
+      ),
     );
-
   const generate = Effect.fn("TextGeneration.generate")(function* <A>(
-    operation: TextGenerationOperations.Operation,
+    operation: TextGenerationOp,
     selection: ModelSelection,
     projectId: ProjectId | null | undefined,
-    invoke: Invoke<A>,
+    invoke: (
+      service: ProviderTextGeneration,
+      modelSelection: ModelSelection,
+    ) => Effect.Effect<A, TextGenerationError>,
   ) {
     const textGenerator = yield* textGenerators.runner(selection.instanceId);
     const rejectedId = selection.instanceId;
@@ -102,25 +122,30 @@ export const make = Effect.gen(function* () {
         selection,
       );
     }
-    const instance = yield* registry.getInstance(selection.instanceId);
-    const selected = instance && (yield* instance.snapshot.getSnapshot);
-    const now = yield* Clock.currentTimeMillis;
+    const instances = yield* registry.listInstances;
+    const snapshots = yield* Effect.forEach(instances, (instance) => instance.snapshot.getSnapshot);
+    const investigates = (instanceId: string) =>
+      instances.some(
+        (instance) => instance.instanceId === instanceId && instance.investigatesCheckout === true,
+      );
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    const selected = snapshots.find((provider) => provider.instanceId === selection.instanceId);
     const exhausted = exhaustedUsageWindow(selected, now, selection.model);
     const selectedDisabled = selected?.enabled === false;
-    // A review guide reaches a text generator or non-investigating agent only through a fallback.
     const cannotInvestigate =
       operation === "generateReviewGuide" &&
-      (textGenerator !== undefined || (instance !== undefined && !instance.investigatesCheckout));
-    // Only a failed probe counts: a pending one is also not installed yet.
+      (textGenerator !== undefined ||
+        (selected !== undefined && !investigates(selected.instanceId)));
     const unusable =
       cannotInvestigate ||
       selectedDisabled ||
       (selected?.enabled === true &&
-        (!supportsTextGeneration(selected, selection.model) ||
+        (!isProviderTextGenerationCapable(selected) ||
+          selected.models.find((model) => model.slug === selection.model)
+            ?.supportsTextGeneration === false ||
           (selected.status === "error" &&
             (!selected.installed || selected.auth.status === "unauthenticated"))));
     if (unusable || exhausted) {
-      // Only generateThreadTitle may select another account for a title.
       if (operation === "generateThreadTitle") {
         return yield* new TextGenerationError({
           operation,
@@ -129,16 +154,6 @@ export const make = Effect.gen(function* () {
             : "The text generation model is unavailable.",
         });
       }
-      const instances = yield* registry.listInstances;
-      const snapshots = yield* Effect.forEach(
-        instances,
-        (instance) => instance.snapshot.getSnapshot,
-      );
-      const investigates = (instanceId: string) =>
-        instances.some(
-          (instance) =>
-            instance.instanceId === instanceId && instance.investigatesCheckout === true,
-        );
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(
           (cause) =>
@@ -164,7 +179,6 @@ export const make = Effect.gen(function* () {
           },
           { defaultModelSelection: settings.defaultModelSelection },
         );
-      // Another instance first; the rejected instance's other models only when none qualifies.
       selection = fallbackWhere(false) ?? fallbackWhere(true) ?? selection;
     }
     if (cannotInvestigate && selection.instanceId === rejectedId) {
@@ -258,7 +272,6 @@ export const make = Effect.gen(function* () {
       }
       const result = yield* Effect.result(primary);
       if (Result.isSuccess(result)) return result.success;
-
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(() => result.failure),
       );
@@ -271,10 +284,9 @@ export const make = Effect.gen(function* () {
       }
       const instance = yield* registry.getInstance(fallback.instanceId);
       const snapshot = instance && (yield* instance.snapshot.getSnapshot);
-      if (!canUseFallback(snapshot, fallback.model, yield* Clock.currentTimeMillis)) {
+      if (!canUseFallback(snapshot, fallback.model, DateTime.toEpochMillis(yield* DateTime.now))) {
         return yield* result.failure;
       }
-      // The title retry policy must see a quota or auth refusal from either account.
       return yield* runProvider(operation, fallback, invoke).pipe(
         Effect.mapError(
           (cause) =>
