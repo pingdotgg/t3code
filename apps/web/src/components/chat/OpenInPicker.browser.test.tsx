@@ -349,6 +349,7 @@ it("offers remote browser editors without changing the default or forgetting a s
   );
   await fixture.click(fixture.byLabel("Choose editor"));
   await expect.element(page.getByRole("menuitem", { name: /^Cursor/ })).toBeVisible();
+  await page.getByRole("menuitem", { name: "JetBrains", exact: true }).click();
   await expect.element(page.getByRole("menuitem", { name: "WebStorm", exact: true })).toBeVisible();
   await expect
     .element(page.getByRole("menuitem", { name: "File Manager", exact: true }))
