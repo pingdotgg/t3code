@@ -17,7 +17,13 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { PiSettings } from "../settings.ts";
 import { PI_ARGUMENTS_WITH_VALUES, resolvePiLaunchArgs } from "./mcpInjection.ts";
 
-const PiScanState = Schema.Struct({ sessionId: Schema.mutableKey(Schema.String) });
+/** pi-ai's scripted provider for tests and demos. Its usage is synthetic and never billed. */
+export const PI_FAUX_PROVIDER = "faux";
+
+const PiScanState = Schema.Struct({
+  sessionId: Schema.mutableKey(Schema.String),
+  faux: Schema.mutableKey(Schema.Boolean),
+});
 const Usage = Schema.Struct({
   input: Schema.optional(Schema.Unknown),
   output: Schema.optional(Schema.Unknown),
@@ -31,6 +37,7 @@ const Identity = { id: Schema.NonEmptyString, timestamp: Schema.String };
 const Model = { provider: Schema.NonEmptyString, model: Schema.NonEmptyString };
 const Entry = Schema.Union([
   Schema.Struct({ type: Schema.Literal("session"), id: Schema.NonEmptyString }),
+  Schema.Struct({ type: Schema.Literal("model_change"), provider: Schema.NonEmptyString }),
   Schema.Struct({
     ...Identity,
     type: Schema.Literal("message"),
@@ -59,11 +66,23 @@ function parseRecord(parsed: unknown, state: typeof PiScanState.Type): readonly 
   const entry = decoded.value;
   if (entry.type === "session") {
     state.sessionId = entry.id;
+    state.faux = false;
     return [];
   }
+  // Summaries use the selected model, even before its first assistant response.
+  if (entry.type === "model_change") {
+    state.faux = entry.provider === PI_FAUX_PROVIDER;
+    return [];
+  }
+  const source = entry.type === "message" ? entry.message : entry;
+  if ("role" in source && source.role === "assistant") {
+    state.faux = source.provider === PI_FAUX_PROVIDER;
+  }
+  if ("provider" in source && source.provider === PI_FAUX_PROVIDER) return [];
+  // Tool results still count: a tool can call a real model while the session is faux.
+  if ((entry.type === "compaction" || entry.type === "branch_summary") && state.faux) return [];
   const timestampMs = parseTimestampMs(entry.timestamp);
   if (timestampMs === null) return [];
-  const source = entry.type === "message" ? entry.message : entry;
   const usage = source.usage;
   // Auxiliary tool/summary records lack model attribution; match Pi's breakdown.
   const rateModel =
@@ -118,7 +137,7 @@ export const piUsageFormat: TranscriptUsageFormat<typeof PiScanState.Type> = {
     usage: true,
     message: { role: true, provider: true, model: true, responseModel: true, usage: true },
   },
-  usageMarkers: ['"usage"', '"session"'],
+  usageMarkers: ['"usage"', '"session"', '"model_change"'],
   parseLine: (line, state) => {
     let parsed: unknown;
     try {
@@ -129,7 +148,7 @@ export const piUsageFormat: TranscriptUsageFormat<typeof PiScanState.Type> = {
     return parseRecord(parsed, state);
   },
   parseProjected: parseRecord,
-  state: { initial: () => ({ sessionId: "" }), schema: PiScanState },
+  state: { initial: () => ({ sessionId: "", faux: false }), schema: PiScanState },
 };
 
 export type PiUsageReaderEnv = FileSystem.FileSystem | Path.Path;

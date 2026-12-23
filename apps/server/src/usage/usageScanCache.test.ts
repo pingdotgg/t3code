@@ -253,7 +253,7 @@ describe("scan cache round trip", () => {
         provider: "pi",
         records: [record({ provider: "pi", model: "anthropic/claude-fable-5" })],
         malformedRecords: [1, 2, 3],
-        position: position({ state: { sessionId: "session-a" } }),
+        position: position({ state: { sessionId: "session-a", faux: false } }),
       });
       const cleanCodex = {
         ...original.get("/gone-codex.jsonl")!,
