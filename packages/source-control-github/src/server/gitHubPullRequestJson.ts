@@ -152,6 +152,11 @@ interface LatestReviewFields {
   readonly isMinimized?: boolean | undefined;
 }
 
+interface VerdictReviewFields {
+  readonly latestReviews: Parameters<typeof nodesOf<LatestReviewFields>>[0];
+  readonly latestOpinionatedReviews: Parameters<typeof nodesOf<LatestReviewFields>>[0];
+}
+
 /** Run numbers count up per workflow file, whatever its name; database ids exceed int32. */
 interface WorkflowRunFields {
   readonly event: string;
@@ -607,9 +612,7 @@ export function toPullRequestActionSummary(
  * `latestOpinionatedReviews` leaves out reviewers without push access, so a verdict in either
  * counts.
  */
-function verdictReviewsOf(
-  pr: Pick<PullRequestSummaryFieldsBase, "latestReviews" | "latestOpinionatedReviews">,
-): ReadonlyArray<LatestReviewFields> {
+function verdictReviewsOf(pr: VerdictReviewFields): ReadonlyArray<LatestReviewFields> {
   return [...nodesOf(pr.latestReviews), ...nodesOf(pr.latestOpinionatedReviews)];
 }
 
@@ -1107,7 +1110,7 @@ export interface GitHubPullRequestSummary {
 }
 
 export function toPullRequestSummary(
-  pr: PullRequestSummaryFieldsBase & Parameters<typeof toStackMembership>[0],
+  pr: PullRequestSummaryFieldsBase & VerdictReviewFields & Parameters<typeof toStackMembership>[0],
 ): GitHubPullRequestSummary {
   return {
     number: pr.number,
