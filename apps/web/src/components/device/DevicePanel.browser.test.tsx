@@ -110,7 +110,6 @@ vi.mock("~/rightPanelStore", () => ({
 vi.mock("~/components/preview/agentOpenedPreviews", () => ({
   trackUserDeviceOpen: () => () => undefined,
 }));
-vi.mock("~/components/device/DeviceHostUpdates", () => ({ DeviceHostUpdates: () => null }));
 vi.mock("~/components/device/DeviceWorkspace", () => ({
   DeviceWorkspace: ({ onPowerOff }: { onPowerOff: () => void }) => (
     <button onClick={onPowerOff}>Power off</button>
@@ -136,7 +135,7 @@ const switches = [
 ] as const;
 const threadB = switches[0][1];
 const picker: Extract<RightPanelSurface, { kind: "device" }> = { id: "device", kind: "device" };
-const phoneTarget = { hostId: "local", deviceId: "phone", platform: "ios", name: "Phone" };
+const phoneTarget = { hostId: "local", deviceId: "phone", platform: "ios", name: "Phone" } as const;
 const opened = { _tag: "Success", value: { hostId: "local", deviceId: "phone" } } as const;
 const failed = { _tag: "Failure", cause: new Error("boom") } as const;
 
@@ -247,5 +246,41 @@ describe("DevicePanel stopping devices", () => {
     await vi.waitFor(() =>
       expect(mocks.shutdown.mock.calls).toEqual([shutdownOf(runningPhone), shutdownOf(tablet)]),
     );
+  });
+});
+
+describe("DevicePanel failed hosts", () => {
+  it("lets an offline host's error be dismissed while another host's device is open", async () => {
+    setup();
+    currentState = {
+      ...deviceState,
+      hosts: [
+        ...deviceState.hosts,
+        {
+          id: "remote",
+          kind: "ssh",
+          label: "Remote host",
+          platforms: [],
+          hubInstalled: false,
+          agentDeviceInstalled: false,
+        },
+      ],
+      hostStatuses: {
+        local: { status: "ready" },
+        remote: { status: "failed", detail: "ssh: Operation timed out" },
+      },
+      devices: [{ ...phone, booted: true }],
+      supportsHostRetry: true,
+    };
+    await using screen = await render(devicePanel(threadA, { ...picker, target: phoneTarget }), {
+      container,
+    });
+    await expect.element(screen.getByRole("button", { name: "Power off" })).toBeInTheDocument();
+    const hostError = screen.getByRole("alert").filter({ hasText: "ssh: Operation timed out" });
+    await expect.element(hostError).toBeInTheDocument();
+
+    await hostError.getByRole("button", { name: /dismiss/i }).click({ timeout: 2_000 });
+
+    await expect.element(hostError).not.toBeInTheDocument();
   });
 });
