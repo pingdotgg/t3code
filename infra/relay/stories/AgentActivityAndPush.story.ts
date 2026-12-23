@@ -233,26 +233,38 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
           ),
         ),
 
+        Story.expect("a job completed before the table switch is not sent again", ({ ctx }) =>
+          Effect.gen(function* () {
+            const createdAt = DateTime.formatIso(yield* DateTime.now);
+            yield* Effect.promise(() =>
+              ctx.db.insert(RelaySchema.relayDeliveryAttempts).values({
+                id: "legacy-attempt",
+                createdAt,
+                kind: "push_notification",
+                sourceJobId: "legacy-job",
+                apnsStatus: 200,
+              }),
+            );
+            const claim = yield* ctx.run(
+              Effect.flatMap(DeliveryAttempts.DeliveryAttempts, (a) =>
+                a.claimSourceJob("legacy-job"),
+              ),
+            );
+            expect(claim).toBe("completed");
+          }),
+        ),
+
         // DeliveryAttempts claim lease prevents duplicate claims while live and reclaims after 10m expiry.
         Story.expect("claim lease blocks while active", ({ ctx }) =>
           Effect.gen(function* () {
-            const claimInput = {
-              sourceJobId: "claim-reclaim-1",
-              kind: "push_notification",
-              userId: alice.userId,
-              deviceId: "ios-prod",
-              environmentId: box.id,
-              threadId: "thread-1",
-              token: "push-prod-1",
-            };
             const first = yield* ctx.run(
               Effect.flatMap(DeliveryAttempts.DeliveryAttempts, (a) =>
-                a.claimSourceJob(claimInput),
+                a.claimSourceJob("claim-reclaim-1"),
               ),
             );
             const second = yield* ctx.run(
               Effect.flatMap(DeliveryAttempts.DeliveryAttempts, (a) =>
-                a.claimSourceJob(claimInput),
+                a.claimSourceJob("claim-reclaim-1"),
               ),
             );
             expect(first).toBe("claimed");
@@ -264,15 +276,7 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
           ctx
             .run(
               Effect.flatMap(DeliveryAttempts.DeliveryAttempts, (a) =>
-                a.claimSourceJob({
-                  sourceJobId: "claim-reclaim-1",
-                  kind: "push_notification",
-                  userId: alice.userId,
-                  deviceId: "ios-prod",
-                  environmentId: box.id,
-                  threadId: "thread-1",
-                  token: "push-prod-1",
-                }),
+                a.claimSourceJob("claim-reclaim-1"),
               ),
             )
             .pipe(
@@ -325,12 +329,29 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
       Story.drainApns(),
       expectAlerts("the first delivery alerts", ["Side question"]),
 
+      Story.External.clearRecorded("apns"),
+      Story.do("the queue redelivers the alert", (state) => {
+        expect(state.lastApnsBatch?.length).toBe(1);
+        state.ctx.queues.apnsJobs.push(...(state.lastApnsBatch ?? []));
+      }),
+      Story.drainApns(),
+      Story.expect("the redelivery sends nothing", ({ ctx }) => {
+        expect(ctx.http.apnsRequests).toHaveLength(0);
+      }),
+
       // Registering again clears the baseline; repainting the finished card stays silent.
       Story.External.clearRecorded("apns"),
       Story.User.registerLiveActivity(alice, phone, "la-first-result"),
       Story.ok(),
       Story.drainApns(),
       expectAlerts("the registration replay is silent", []),
+      Story.expect("only the alerting delivery stored a claim", ({ ctx }) =>
+        Effect.promise(() => ctx.db.select().from(RelaySchema.relayDeliveryClaims)).pipe(
+          Effect.map((rows) => {
+            expect(rows).toHaveLength(1);
+          }),
+        ),
+      ),
     );
   });
 

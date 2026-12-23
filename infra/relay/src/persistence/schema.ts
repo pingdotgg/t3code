@@ -174,6 +174,16 @@ export const relayAgentActivityRows = pgTable(
   ],
 );
 
+// Which APNs jobs were already sent, so a queue redelivery cannot ring twice. Holds no user data.
+export const relayDeliveryClaims = pgTable("relay_delivery_claims", {
+  sourceJobId: varchar("source_job_id", { length: 64 }).primaryKey(),
+  // Unindexed: the table keeps two hours of claims, so pruning by scan is cheaper than an index.
+  claimedAt: varchar("claimed_at", { length: 64 }).notNull(),
+  completedAt: varchar("completed_at", { length: 64 }),
+});
+
+// Replaced by `relay_delivery_claims` and no longer written. Drop it once every job claimed
+// here has expired.
 export const relayDeliveryAttempts = pgTable(
   "relay_delivery_attempts",
   {
