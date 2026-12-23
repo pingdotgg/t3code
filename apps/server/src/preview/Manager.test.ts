@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import { type PreviewEvent, ThreadId } from "@t3tools/contracts";
+import { PREVIEW_URL_MAX_LENGTH, type PreviewEvent, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
@@ -56,6 +56,19 @@ it.layer(layer)("PreviewManager", (it) => {
       if (events[0]?.type === "opened") {
         expect(events[0].tabId).toBe(snapshot.tabId);
       }
+    }),
+  );
+
+  it.effect("refuses a URL that percent-encoding makes too long to report to clients", () =>
+    Effect.gen(function* () {
+      const threadId = freshThreadId();
+      const manager = yield* PreviewManager.PreviewManager;
+
+      const url = `https://example.com/?q=${"é".repeat(PREVIEW_URL_MAX_LENGTH / 5)}`;
+      const error = yield* manager.open({ threadId, url }).pipe(Effect.flip);
+
+      expect(error).toMatchObject({ _tag: "PreviewInvalidUrlError", reason: "too-long" });
+      expect((yield* manager.list({ threadId })).sessions).toEqual([]);
     }),
   );
 

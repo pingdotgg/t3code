@@ -12,9 +12,8 @@ import {
 import { ProviderInstanceId } from "./providerInstance.ts";
 import { BrowserProfileId } from "./browserProfile.ts";
 
-const BoundedUrl = Schema.String.check(Schema.isTrimmed())
-  .check(Schema.isNonEmpty())
-  .check(Schema.isMaxLength(2048));
+// The server checks PREVIEW_URL_MAX_LENGTH once the URL is percent-encoded.
+const Url = Schema.String.check(Schema.isTrimmed()).check(Schema.isNonEmpty());
 const URL_GUIDANCE = "Absolute http(s) URL, or a bare host (https; http for loopback).";
 const PROFILE_GUIDANCE =
   "Profile id or name from preview_status, for a new tab. Default: the user's. A tab keeps its profile.";
@@ -156,7 +155,7 @@ export type PreviewAutomationDialogInput = typeof PreviewAutomationDialogInput.T
 
 export const PreviewAutomationOpenInput = Schema.Struct({
   ...PreviewAutomationTabTargetFields,
-  url: Schema.optional(BoundedUrl).annotate({
+  url: Schema.optional(Url).annotate({
     description: `First page URL. ${URL_GUIDANCE} Omit to open a blank tab.`,
   }),
   open: Schema.optional(
@@ -189,7 +188,7 @@ export type PreviewAutomationOpenInput = typeof PreviewAutomationOpenInput.Type;
 export const BrowserNavigationTarget = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("url"),
-    url: BoundedUrl.annotate({
+    url: Url.annotate({
       description: `Website URL. ${URL_GUIDANCE}`,
     }),
   }),
@@ -214,7 +213,7 @@ export type BrowserNavigationTarget = typeof BrowserNavigationTarget.Type;
 
 export const PreviewAutomationNavigateInput = Schema.Struct({
   ...PreviewAutomationTabTargetFields,
-  url: Schema.optional(BoundedUrl).annotate({
+  url: Schema.optional(Url).annotate({
     description: `Website URL. ${URL_GUIDANCE} For public pages.`,
   }),
   target: Schema.optional(BrowserNavigationTarget),

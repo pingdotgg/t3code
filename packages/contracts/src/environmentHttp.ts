@@ -111,6 +111,7 @@ import {
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadTranscript,
 } from "./orchestrationV2.ts";
+import { PREVIEW_URL_MAX_LENGTH } from "./preview.ts";
 import { Project, ProjectMutation, ProjectSnapshot } from "./project.ts";
 import {
   PullRequestDiffInput,
@@ -825,7 +826,7 @@ class EnvironmentPullRequestsHttpApi extends HttpApiGroup.make("pullRequests").a
 
 /** A page the thread's browser can show: only http(s), never a scheme that launches an app. */
 export const EnvironmentPreviewOpenUrl = TrimmedNonEmptyString.check(
-  Schema.isMaxLength(2048),
+  Schema.isMaxLength(PREVIEW_URL_MAX_LENGTH),
   Schema.makeFilter((value) => {
     try {
       const { protocol } = new URL(value);

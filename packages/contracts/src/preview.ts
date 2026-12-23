@@ -2,7 +2,11 @@ import { Schema } from "effect";
 import { NonNegativeInt, PositiveInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { BROWSER_PROFILE_MAX_COUNT, BrowserProfile, BrowserProfileId } from "./browserProfile.ts";
 
-export const PREVIEW_URL_MAX_LENGTH = 2_048;
+/**
+ * Also bounds the percent-encoded URL a tab reports. Encoding can make a URL nine times longer,
+ * and every URL accepted under the old limit of 2,048 still fits.
+ */
+export const PREVIEW_URL_MAX_LENGTH = 20_480;
 export const CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS = 32;
 
 const Url = TrimmedNonEmptyString.check(Schema.isMaxLength(PREVIEW_URL_MAX_LENGTH));
@@ -397,16 +401,20 @@ export class PreviewSessionLookupError extends Schema.TaggedError<PreviewSession
   }
 }
 
+export const previewUrlTooLongMessage = (inputLength: number) =>
+  `Invalid preview URL (too-long; input length ${inputLength}). A URL can have at most ${PREVIEW_URL_MAX_LENGTH} characters once percent-encoded.`;
+
 export class PreviewInvalidUrlError extends Schema.TaggedError<PreviewInvalidUrlError>()(
   "PreviewInvalidUrlError",
   {
     inputLength: Schema.Number,
-    reason: Schema.Literals(["empty", "parse", "unsupported-protocol", "unexpected"]),
+    reason: Schema.Literals(["empty", "parse", "unsupported-protocol", "too-long", "unexpected"]),
     protocol: Schema.optional(Schema.String),
     cause: Schema.Defect(),
   },
 ) {
   override get message() {
+    if (this.reason === "too-long") return previewUrlTooLongMessage(this.inputLength);
     const protocol = this.protocol === undefined ? "" : `: ${this.protocol}`;
     return `Invalid preview URL (${this.reason}${protocol}; input length ${this.inputLength}). Use an http(s) URL or a schemeless host such as localhost:5173. With preview_open, omit url when creating a new tab to open a blank tab.`;
   }
