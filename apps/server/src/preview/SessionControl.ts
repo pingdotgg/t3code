@@ -53,6 +53,10 @@ export class SessionControl {
     return this.owner;
   }
 
+  get isOpen() {
+    return !this.closed;
+  }
+
   get generation() {
     return this.epoch;
   }
@@ -80,7 +84,7 @@ export class SessionControl {
     this.handoff.add(settled);
   }
 
-  private assertOpen() {
+  assertOpen() {
     if (this.closed)
       throw new BrowserControlInterrupted({
         message: "This browser tab is closed.",

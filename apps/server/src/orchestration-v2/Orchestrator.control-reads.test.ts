@@ -72,6 +72,7 @@ const makeTestLayer = (
     store: ProjectionStore.ProjectionStoreV2Shape,
   ) => ProjectionStore.ProjectionStoreV2Shape,
   testAdapter = adapter,
+  ...otherAdapters: ReadonlyArray<typeof adapter>
 ) =>
   Layer.mergeAll(
     layerDatabase,
@@ -79,7 +80,7 @@ const makeTestLayer = (
     EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
     ProviderReplayHarness.layerWithRegistry(
       { name: "control-reads" },
-      ProviderAdapterRegistry.layerFromAdapters([testAdapter]),
+      ProviderAdapterRegistry.layerFromAdapters([testAdapter, ...otherAdapters]),
       {
         databaseLayer: layerDatabase,
         runEffectWorker: false,
@@ -2766,6 +2767,123 @@ it.effect("explicit settle clears snooze atomically and stays idempotent after r
   }).pipe(Effect.provide(layerTest)),
 );
 
+const finishedThreadToSettle = Effect.fn(function* (threadId: ThreadId, queueWake: boolean) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const sql = yield* SqlClient.SqlClient;
+  yield* orchestrator.dispatch({
+    type: "thread.create",
+    commandId: CommandId.make(`create:${threadId}`),
+    threadId,
+    projectId: ProjectId.make("project:settle-long-history"),
+    title: "Long history",
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    createdBy: "user",
+    creationSource: "web",
+  });
+  const send = (name: string, createdBy: "user" | "agent") =>
+    orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`send:${name}:${threadId}`),
+      threadId,
+      messageId: MessageId.make(`message:${name}:${threadId}`),
+      text: name,
+      attachments: [],
+      dispatchMode: { type: createdBy === "user" ? "start_immediately" : "queue_after_active" },
+      createdBy,
+      creationSource: "server",
+    });
+  yield* send("work", "user");
+  if (queueWake) yield* send("wake", "agent");
+  const run = (yield* projections.getThreadRecords(threadId, ["runs"])).runs[0]!;
+  const completedAt = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+  yield* projections.apply({
+    id: EventId.make(`event:finish:${threadId}`),
+    type: "run.updated",
+    threadId,
+    runId: run.id,
+    occurredAt: completedAt,
+    payload: { ...run, status: "completed", startedAt: completedAt, completedAt },
+  });
+  // Older than the run above; reading either row fails.
+  yield* sql`INSERT INTO orchestration_v2_projection_runs
+    (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
+    VALUES ('obsolete-run', ${threadId}, 0, 'codex', 'completed', '2025-01-01T00:00:00.000Z',
+      '2025-01-01T00:00:00.000Z', '{"obsolete":true}')`;
+  yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests
+    (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
+    VALUES ('obsolete-request', ${threadId}, 'old-node', 'command', 'resolved',
+      '2025-01-01T00:00:00.000Z', '{"obsolete":true}')`;
+  return run;
+});
+
+it.effect.each(["thread.settle", "thread.auto-settle"] as const)(
+  "%s does not read finished runs or answered requests",
+  (type) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:settle-long-history");
+      yield* finishedThreadToSettle(threadId, false);
+      const base = { commandId: CommandId.make("settle-long-history"), threadId };
+      yield* orchestrator.dispatch(
+        type === "thread.settle"
+          ? { type, ...base }
+          : { type, ...base, snapshotAt: (yield* projections.getThread(threadId)).updatedAt },
+      );
+      assert.equal((yield* projections.getThread(threadId)).settledOverride, "settled");
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("background work blocks settling when an automatic message is queued after it", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:settle-under-queue");
+    const run = yield* finishedThreadToSettle(threadId, true);
+    const now = yield* DateTime.now;
+    yield* projections.apply({
+      id: EventId.make("event:settle-under-queue"),
+      type: "turn-item.updated",
+      threadId,
+      runId: run.id,
+      occurredAt: now,
+      payload: {
+        id: TurnItemId.make("item:settle-under-queue"),
+        threadId,
+        runId: run.id,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1000,
+        status: "running",
+        title: "Background task",
+        startedAt: now,
+        completedAt: null,
+        updatedAt: now,
+        type: "dynamic_tool",
+        toolName: "task",
+        input: {},
+      },
+    });
+    const blocked = yield* orchestrator
+      .dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make("settle-under-queue"),
+        threadId,
+      })
+      .pipe(Effect.flip);
+    assert.include(String(blocked.cause), "still running background agents or commands");
+    assert.isNull((yield* projections.getThread(threadId)).settledOverride);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 const checkQueueAndStopReads = (type: "thread.stop" | "run.interrupt") =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -3807,6 +3925,130 @@ it.effect("snoozes a thread without reading its finished runs or answered reques
     });
     assert.isNotNull((yield* projections.getThread(threadId)).snoozedUntil);
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("control and workspace commands do not read finished runs or answered requests", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const nowIso = DateTime.formatIso(now);
+    const sourceProjectId = ProjectId.make("project:control-guards-source");
+    const targetProjectId = ProjectId.make("project:control-guards-target");
+    const otherInstanceId = ProviderInstanceId.make("codex-other");
+    const threadId = ThreadId.make("thread:control-guards-history");
+    const workspaceRoot = process.cwd();
+
+    for (const projectId of [sourceProjectId, targetProjectId]) {
+      yield* sql`INSERT INTO projection_projects (
+          project_id, title, has_custom_title, workspace_root, default_model_selection_json,
+          default_thread_env_mode, auto_pull, favicon_path, project_icon_json, scripts_json,
+          tracked_folders_json, pinned_at, archived_at, created_at, updated_at, deleted_at
+        ) VALUES (
+          ${projectId}, ${projectId}, 0, ${workspaceRoot}, NULL,
+          'local', 0, NULL, NULL, '[]',
+          '[]', NULL, NULL, ${nowIso}, ${nowIso}, NULL
+        )`;
+    }
+
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-control-guards-history"),
+      threadId,
+      projectId: sourceProjectId,
+      title: "Control guards",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* projections.apply({
+      id: EventId.make("control-guards-session"),
+      type: "provider-session.attached",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: ProviderSessionId.make("session:control-guards"),
+        driver: adapter.driver,
+        providerInstanceId: instanceId,
+        status: "ready",
+        cwd: workspaceRoot,
+        model: modelSelection.model,
+        capabilities: {
+          ...CodexProviderCapabilities,
+          sessions: {
+            ...CodexProviderCapabilities.sessions,
+            supportsRuntimeModeSwitchInSession: false,
+          },
+        },
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      },
+    });
+    // Unfiltered reads decode these rows and fail.
+    yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
+        VALUES ('obsolete-run', ${threadId}, 0, 'codex', 'completed', '2026-01-01T00:00:00.000Z',
+          '2026-01-01T00:00:00.000Z', '{"obsolete":true}')`;
+    yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests
+        (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
+        VALUES ('obsolete-request', ${threadId}, 'old-node', 'command', 'resolved',
+          '2026-01-01T00:00:00.000Z', '{"obsolete":true}')`;
+
+    yield* orchestrator.dispatch({
+      type: "thread.runtime-mode.set",
+      commandId: CommandId.make("runtime-mode-control-guards"),
+      threadId,
+      runtimeMode: "approval-required",
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.tool-overrides.set",
+      commandId: CommandId.make("tool-overrides-control-guards"),
+      threadId,
+      toolOverrides: { mcpServers: { github: true } },
+    });
+    assert.deepEqual((yield* projections.getThread(threadId)).toolOverrides, {
+      mcpServers: { github: true },
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.model-selection.set",
+      commandId: CommandId.make("model-switch-control-guards"),
+      threadId,
+      modelSelection: { instanceId: otherInstanceId, model: modelSelection.model },
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.workspace.move",
+      commandId: CommandId.make("workspace-move-control-guards"),
+      threadId,
+      projectId: targetProjectId,
+      worktreePath: null,
+      expectedProjectId: sourceProjectId,
+      expectedWorktreePath: null,
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.project.adopt-folder",
+      commandId: CommandId.make("adopt-folder-control-guards"),
+      threadId,
+      projectId: sourceProjectId,
+    });
+
+    const updated = yield* projections.getThread(threadId);
+    assert.equal(updated.runtimeMode, "approval-required");
+    assert.equal(updated.providerInstanceId, otherInstanceId);
+    assert.equal(updated.projectId, sourceProjectId);
+  }).pipe(
+    Effect.provide(
+      makeTestLayer(undefined, adapter, {
+        ...adapter,
+        instanceId: ProviderInstanceId.make("codex-other"),
+      }),
+    ),
+  ),
 );
 
 it.effect("a send to a thread with an unused fork does not read its finished runs' history", () =>

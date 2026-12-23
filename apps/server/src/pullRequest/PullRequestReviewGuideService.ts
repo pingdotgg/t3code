@@ -416,11 +416,13 @@ const make = Effect.gen(function* () {
         .execute({
           operation: "PullRequestReviewGuideService.readChange",
           cwd,
-          // Override user diff prefixes so the parser can find headers.
+          // Override user diff settings that hide submodule updates or change the headers the parser reads.
           args: [
             "-c",
             "core.quotePath=false",
             "diff",
+            "--ignore-submodules=none",
+            "--submodule=short",
             ...PATCH_RENDER_PREFIX_ARGS,
             ...args,
             `${baseCommit}...HEAD`,
@@ -432,7 +434,13 @@ const make = Effect.gen(function* () {
     const [nameOnly, patch] = yield* Effect.all(
       [
         diff(["--name-only", "-z"]),
-        diff(["--unified=0", "--no-color", "--no-ext-diff", "--no-textconv"]),
+        diff([
+          "--unified=0",
+          "--inter-hunk-context=0",
+          "--no-color",
+          "--no-ext-diff",
+          "--no-textconv",
+        ]),
       ],
       { concurrency: "unbounded" },
     );
