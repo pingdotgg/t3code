@@ -16,7 +16,7 @@ import {
 import {
   isPreviewUrlNormalizationError,
   newPreviewTabId,
-  normalizePreviewUrl,
+  normalizeBoundedPreviewUrl,
 } from "@t3tools/shared/preview";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -99,7 +99,7 @@ const sessionsForThread = (
 
 const normalizeUrl = (rawUrl: string): Effect.Effect<string, PreviewInvalidUrlError> =>
   Effect.try({
-    try: () => normalizePreviewUrl(rawUrl),
+    try: () => normalizeBoundedPreviewUrl(rawUrl),
     catch: (cause) => {
       if (isPreviewUrlNormalizationError(cause)) {
         return new PreviewInvalidUrlError({

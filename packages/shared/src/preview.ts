@@ -1,4 +1,8 @@
-import type { BrowserSearchEngine } from "@t3tools/contracts";
+import {
+  type BrowserSearchEngine,
+  PREVIEW_URL_MAX_LENGTH,
+  previewUrlTooLongMessage,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { isLocalLoopbackHost, isWildcardHost, normalizeHostname } from "./hostClassification.ts";
@@ -61,12 +65,13 @@ export class PreviewUrlNormalizationError extends Schema.TaggedError<PreviewUrlN
   "PreviewUrlNormalizationError",
   {
     inputLength: Schema.Number,
-    reason: Schema.Literals(["empty", "parse", "unsupported-protocol"]),
+    reason: Schema.Literals(["empty", "parse", "unsupported-protocol", "too-long"]),
     protocol: Schema.optional(Schema.String),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
   override get message(): string {
+    if (this.reason === "too-long") return previewUrlTooLongMessage(this.inputLength);
     const protocol = this.protocol === undefined ? "" : `: ${this.protocol}`;
     return `Invalid preview URL (${this.reason}${protocol}; input length ${this.inputLength}). Use an http(s) URL or a schemeless host such as localhost:5173. With preview_open, omit url when creating a new tab to open a blank tab.`;
   }
@@ -265,4 +270,13 @@ export function normalizePreviewUrl(rawUrl: string): string {
     return new URL(`http://${trimmed}`).href;
   }
   return parsed.href;
+}
+
+/** For a URL a tab must report in full: percent-encoding can push an accepted one past the limit. */
+export function normalizeBoundedPreviewUrl(rawUrl: string): string {
+  const url = normalizePreviewUrl(rawUrl);
+  if (url.length > PREVIEW_URL_MAX_LENGTH) {
+    throw new PreviewUrlNormalizationError({ inputLength: rawUrl.length, reason: "too-long" });
+  }
+  return url;
 }

@@ -49,13 +49,14 @@ import {
   SERVER_BROWSER_AUTOMATION_CLIENT_ID,
   type PreviewAppearancePreference,
   PREVIEW_TITLE_MAX_LENGTH,
+  PREVIEW_URL_MAX_LENGTH,
   truncatePreviewTitle,
 } from "@t3tools/contracts";
 import { AgentScope, agentScopeLauncherScript } from "@t3tools/shared/AgentScope";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { appLinkUrl } from "@t3tools/shared/appLinks";
-import { normalizePreviewUrl } from "@t3tools/shared/preview";
+import { normalizeBoundedPreviewUrl, normalizePreviewUrl } from "@t3tools/shared/preview";
 import { resolvePreviewViewport } from "@t3tools/shared/previewViewport";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -679,7 +680,7 @@ const make = Effect.gen(function* () {
     const key = tabKey(tab.threadId, tab.tabId);
     if (tabs.get(key) !== tab) return;
     const crash = {
-      url: ServerBrowserPage.withoutDataPayload(tab.page.url()).slice(0, 2048),
+      url: ServerBrowserPage.withoutDataPayload(tab.page.url()).slice(0, PREVIEW_URL_MAX_LENGTH),
       code: -2,
       description: "Page crashed",
     };
@@ -887,7 +888,7 @@ const make = Effect.gen(function* () {
       return;
     report(tab, {
       _tag: "Success",
-      url: ServerBrowserPage.withoutDataPayload(url).slice(0, 2048),
+      url: ServerBrowserPage.withoutDataPayload(url).slice(0, PREVIEW_URL_MAX_LENGTH),
       title,
     });
     void watchTitle(tab, title);
@@ -1457,7 +1458,7 @@ const make = Effect.gen(function* () {
       }
       report(tab, {
         _tag: "Loading",
-        url: ServerBrowserPage.withoutDataPayload(request.url()).slice(0, 2048),
+        url: ServerBrowserPage.withoutDataPayload(request.url()).slice(0, PREVIEW_URL_MAX_LENGTH),
         title: "",
       });
     });
@@ -1519,7 +1520,10 @@ const make = Effect.gen(function* () {
       }
       tab.loading = false;
       const { code, description } = ServerBrowserPage.parseNetError(errorText);
-      const url = ServerBrowserPage.withoutDataPayload(request.url()).slice(0, 2048);
+      const url = ServerBrowserPage.withoutDataPayload(request.url()).slice(
+        0,
+        PREVIEW_URL_MAX_LENGTH,
+      );
       tab.loadError = { url, code, description };
       report(tab, { _tag: "LoadFailed", url, title: "", code, description });
     });
@@ -1655,7 +1659,7 @@ const make = Effect.gen(function* () {
     }
     report(tab, {
       _tag: "LoadFailed",
-      url: ServerBrowserPage.withoutDataPayload(url).slice(0, 2048),
+      url: ServerBrowserPage.withoutDataPayload(url).slice(0, PREVIEW_URL_MAX_LENGTH),
       title: "",
       code: -3,
       description: "ERR_ABORTED",
@@ -1693,7 +1697,7 @@ const make = Effect.gen(function* () {
         fileName: download.suggestedFilename().slice(0, 255) || "download",
         path,
         sizeBytes: size,
-        url: ServerBrowserPage.withoutDataPayload(download.url()).slice(0, 2048),
+        url: ServerBrowserPage.withoutDataPayload(download.url()).slice(0, PREVIEW_URL_MAX_LENGTH),
         completedAt: new Date().toISOString(),
       };
       tab.downloads.push(saved);
@@ -1923,7 +1927,8 @@ const make = Effect.gen(function* () {
     await runPromise(
       openTab({
         threadId: opener.threadId,
-        ...(/^https?:/i.test(url) ? { url } : {}),
+        // A refused URL would close a page that already works; reportLoaded reports it shortened.
+        ...(/^https?:/i.test(url) && url.length <= PREVIEW_URL_MAX_LENGTH ? { url } : {}),
         runtime: "server",
         ...(opener.profileId === undefined ? {} : { profileId: opener.profileId }),
         colorScheme: opener.colorScheme,
@@ -2430,9 +2435,9 @@ const make = Effect.gen(function* () {
   };
 
   const resolveNavigationUrl = (input: PreviewAutomationNavigateInput) => {
-    if (input.url !== undefined) return normalizePreviewUrl(input.url);
+    if (input.url !== undefined) return normalizeBoundedPreviewUrl(input.url);
     const target = input.target!;
-    if (target.kind === "url") return normalizePreviewUrl(target.url);
+    if (target.kind === "url") return normalizeBoundedPreviewUrl(target.url);
 
     const path = target.path ?? "";
     return `${target.protocol ?? "http"}://localhost:${target.port}${path.startsWith("/") || path === "" ? path : `/${path}`}`;
@@ -2968,7 +2973,7 @@ const make = Effect.gen(function* () {
             message: "The agent session is missing. Reconnect the provider.",
           });
         const open = input as PreviewAutomationOpenInput;
-        const url = open.url === undefined ? undefined : normalizePreviewUrl(open.url);
+        const url = open.url === undefined ? undefined : normalizeBoundedPreviewUrl(open.url);
         const reuse = open.reuseExistingTab ?? true;
         if (
           reuse &&
