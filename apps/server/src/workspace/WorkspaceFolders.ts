@@ -86,9 +86,46 @@ export class WorkspaceFolders extends Context.Service<
 
 const DETECTION_CONCURRENCY = 8;
 // Every scan in the process shares Node's 4 libuv workers. A folder macOS privacy protection
-// guards holds one for about 5 s per call, so at most 2 probes run at once, leaving the rest free.
-const probePermits = Semaphore.makeUnsafe(2);
-const probe = probePermits.withPermits(1);
+// guards holds one for about 5 s per call, and one on a dead mount holds it forever. So one worker
+// always stays free of probes, and one project never takes every permit the others need.
+const PROJECT_PROBES_MAX = 2;
+const probePermits = Semaphore.makeUnsafe(PROJECT_PROBES_MAX + 1);
+const ProjectProbePermits = Context.Reference<Semaphore.Semaphore>(
+  "t3/workspace/WorkspaceFolders/ProjectProbePermits",
+  { defaultValue: () => Semaphore.makeUnsafe(PROJECT_PROBES_MAX) },
+);
+const probe = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.flatMap(ProjectProbePermits, (projectPermits) =>
+    projectPermits.withPermit(probePermits.withPermit(effect)),
+  );
+
+const resolveRoot = Effect.fnUntraced(function* (workspaceRoot: string) {
+  const path = yield* Path.Path;
+  return path.resolve(expandHomePath(workspaceRoot.trim(), yield* HostProcess.HomeDirectory));
+});
+
+const projectProbes = new Map<string, { readonly permits: Semaphore.Semaphore; users: number }>();
+/** Runs `effect` with the probe permits every operation on the project at `workspaceRoot` shares. */
+const withProjectProbes = <A, E, R>(effect: Effect.Effect<A, E, R>, workspaceRoot: string) =>
+  Effect.flatMap(resolveRoot(workspaceRoot), (root) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const entry = projectProbes.get(root) ?? {
+          permits: Semaphore.makeUnsafe(PROJECT_PROBES_MAX),
+          users: 0,
+        };
+        entry.users += 1;
+        projectProbes.set(root, entry);
+        return entry;
+      }),
+      ({ permits }) => Effect.provideService(effect, ProjectProbePermits, permits),
+      (entry) =>
+        Effect.sync(() => {
+          entry.users -= 1;
+          if (entry.users === 0) projectProbes.delete(root);
+        }),
+    ),
+  );
 // What `ProjectTrackedFolder.name` allows.
 const FOLDER_NAME_MAX = 128;
 const boundedName = (name: string) => graphemePrefix(name.trim(), FOLDER_NAME_MAX).trimEnd();
@@ -326,9 +363,7 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
   const { exists, realPath, classify, stat, gitEntry, ownsHistory, readEntries, declared } =
     yield* folderProbes(discovery?.declaredSubmodules);
   const ignored = discovery?.ignored ?? [];
-  const root = path.resolve(
-    expandHomePath(input.workspaceRoot.trim(), yield* HostProcess.HomeDirectory),
-  );
+  const root = yield* resolveRoot(input.workspaceRoot);
   const entries = yield* readEntries(root).pipe(
     Effect.mapError(
       // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error with no cause field; clients show only this detail
@@ -490,7 +525,7 @@ export const discoverFolders = Effect.fn("WorkspaceFolders.discover")(function* 
   });
   const declaredSubmodules: DeclaredSubmodules = (filePath) => Cache.get(declarations, filePath);
   const { realPath, ownsHistory } = yield* folderProbes(declaredSubmodules);
-  const root = path.resolve(expandHomePath(workspaceRoot.trim(), yield* HostProcess.HomeDirectory));
+  const root = yield* resolveRoot(workspaceRoot);
   const ignored = (
     parseT3ProjectFile(
       yield* readRegularFile(path.join(root, T3_PROJECT_FILE_NAME)).pipe(
@@ -524,7 +559,7 @@ export const discoverFolders = Effect.fn("WorkspaceFolders.discover")(function* 
     { concurrency: DETECTION_CONCURRENCY },
   );
   return inside.map((folder) => ({ path: folder.path, name: folder.name, discovered: true }));
-});
+}, withProjectProbes);
 
 /**
  * The found repositories, then the folders someone added. Someone chose the added ones, so the
@@ -596,6 +631,8 @@ const make = Effect.gen(function* () {
     return row.value;
   });
 
+  const inProject = <A, E>(workspaceRoot: string, effect: Effect.Effect<A, E>) =>
+    withProjectProbes(effect, workspaceRoot).pipe(Effect.provideService(Path.Path, path));
   const classifyAll = (folders: ReadonlyArray<ProjectTrackedFolder>) =>
     Effect.forEach(folders, classify, { concurrency: DETECTION_CONCURRENCY });
   const foldersOf = (project: {
@@ -716,22 +753,7 @@ const make = Effect.gen(function* () {
     return { folders, extraRoots: [...new Set(outside.flat())] };
   });
 
-  const forThread: WorkspaceFolders["Service"]["forThread"] = Effect.fn(
-    "WorkspaceFolders.forThread",
-  )(function* (input) {
-    if (input.worktreePath !== null) {
-      const taskFolder = yield* taskFolders
-        .findContaining(input.worktreePath)
-        .pipe(
-          Effect.mapError(
-            (cause) => new WorkspaceFoldersError({ operation: "list", detail: cause.detail }),
-          ),
-        );
-      return taskFolder === null
-        ? EMPTY_WORKSPACE
-        : yield* forTaskFolder(input.worktreePath, taskFolder);
-    }
-    const project = yield* readProject(input.projectId);
+  const forProject = Effect.fnUntraced(function* (project: ProjectStore.ProjectRow) {
     const tracked = yield* foldersOf(project);
     if (tracked.length === 0) return EMPTY_WORKSPACE;
     const folders = (yield* classifyAll(tracked)).flatMap((folder) =>
@@ -752,6 +774,25 @@ const make = Effect.gen(function* () {
     return { folders, extraRoots: [...new Set(outside.flat())] };
   });
 
+  const forThread: WorkspaceFolders["Service"]["forThread"] = Effect.fn(
+    "WorkspaceFolders.forThread",
+  )(function* (input) {
+    if (input.worktreePath !== null) {
+      const taskFolder = yield* taskFolders
+        .findContaining(input.worktreePath)
+        .pipe(
+          Effect.mapError(
+            (cause) => new WorkspaceFoldersError({ operation: "list", detail: cause.detail }),
+          ),
+        );
+      return taskFolder === null
+        ? EMPTY_WORKSPACE
+        : yield* inProject(taskFolder.projectRoot, forTaskFolder(input.worktreePath, taskFolder));
+    }
+    const project = yield* readProject(input.projectId);
+    return yield* inProject(project.workspaceRoot, forProject(project));
+  });
+
   const submodules: WorkspaceFolders["Service"]["submodules"] = Effect.fn(
     "WorkspaceFolders.submodules",
   )(function* (input) {
@@ -764,20 +805,26 @@ const make = Effect.gen(function* () {
     const root = own ?? Option.getOrNull(projectRoot);
     if (root === null) return [];
     const identity = Option.getOrElse(projectRoot, () => root);
-    return yield* submodulesOf([
-      { path: root, identity },
-      ...input.folders.flatMap((folder) =>
-        folder.isGitRepository
-          ? [{ path: folder.path, identity: folder.repositoryPath ?? folder.path }]
-          : [],
-      ),
-    ]);
+    return yield* inProject(
+      identity,
+      submodulesOf([
+        { path: root, identity },
+        ...input.folders.flatMap((folder) =>
+          folder.isGitRepository
+            ? [{ path: folder.path, identity: folder.repositoryPath ?? folder.path }]
+            : [],
+        ),
+      ]),
+    );
   });
 
   const list: WorkspaceFolders["Service"]["list"] = Effect.fn("WorkspaceFolders.list")(
     function* (input) {
       const project = yield* readProject(input.projectId);
-      const folders = yield* classifyAll(yield* foldersOf(project));
+      const folders = yield* inProject(
+        project.workspaceRoot,
+        Effect.flatMap(foldersOf(project), classifyAll),
+      );
       return {
         folders: yield* Effect.forEach(
           folders,
@@ -806,7 +853,7 @@ const make = Effect.gen(function* () {
   );
 
   const scan: WorkspaceFolders["Service"]["scan"] = (input) =>
-    scanFolders(input).pipe(
+    withProjectProbes(scanFolders(input), input.workspaceRoot).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );
