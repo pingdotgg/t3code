@@ -18,6 +18,7 @@ import {
   type ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -136,6 +137,8 @@ const SUBAGENTS_STILL_WORK =
 
 const CALLED_OFF_BY_MESSAGE =
   "A message arrived after the move was accepted, so it was called off.";
+const CALLED_OFF_BY_STALLED_QUEUE =
+  "Messages queued before the move was accepted could not run, so it was called off.";
 
 const MAX_SUBAGENTS_CARRIED = 500;
 const MAX_SUBAGENT_REPORT_CHARS = 8_000;
@@ -1500,16 +1503,21 @@ const make = Effect.gen(function* () {
         const since = (at: DateTime.Utc) =>
           asked !== undefined && DateTime.isGreaterThan(at, asked);
         const queued = records.runs.filter((run) => run.status === "queued");
-        if (
+        const writtenSince =
           records.messages.some((message) => since(message.createdAt)) ||
-          queued.some((run) => since(run.requestedAt))
-        ) {
+          queued.some((run) => since(run.requestedAt));
+        // Stop holds the queue, and a failed turn can leave it waiting, so no later turn would end.
+        const stalled =
+          queued.length > 0 &&
+          (queued.every((run) => run.queueHeld === true) ||
+            latestExecutedRun(records.runs)?.status === "failed");
+        if (writtenSince || stalled) {
           // Fail first so the card and the agent that asked learn why, then clear it as before.
           const { acceptedAt: _a, projectId: _p, continuationPrompt: _c, ...failed } = handoff;
           yield* failMove(threadId, "pending", {
             ...failed,
             state: "failed",
-            lastError: CALLED_OFF_BY_MESSAGE,
+            lastError: writtenSince ? CALLED_OFF_BY_MESSAGE : CALLED_OFF_BY_STALLED_QUEUE,
           });
           yield* setHandoff(threadId, "failed", null, "cancel-by-user", handoff.handoffId);
           return;
@@ -1559,6 +1567,10 @@ const make = Effect.gen(function* () {
                 ["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(
                   event.payload.status,
                 )) ||
+              // The queue can be held after its last turn ended.
+              (event.type === "run.updated" &&
+                event.payload.status === "queued" &&
+                event.payload.queueHeld === true) ||
               // The sweep above skips archived threads, so their moves resume once unarchived.
               event.type === "thread.unarchived",
           ),

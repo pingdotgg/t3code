@@ -1,6 +1,7 @@
 import {
   MessageId,
   type ModelSelection,
+  type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderSession,
   type OrchestrationV2ProviderThread,
   ProviderDriverKind,
@@ -42,8 +43,8 @@ export const makeCapturingCodexAdapter = (
   options: {
     readonly response: string;
     readonly modelSelection: ModelSelection;
-    /** Holds each turn open until this completes, so a test can act mid-turn. */
-    readonly holdTurn?: Effect.Effect<void>;
+    /** Holds each turn open until this completes, so a test can act mid-turn. Failing fails the turn. */
+    readonly holdTurn?: Effect.Effect<void, OrchestrationV2ProviderFailure>;
   },
 ) =>
   ({
@@ -202,6 +203,20 @@ export const makeCapturingCodexAdapter = (
                 const fiber = yield* Effect.forkDetach(
                   options.holdTurn.pipe(
                     Effect.andThen(finishTurn(turnInput)),
+                    Effect.catch((failure) =>
+                      PubSub.publish(events, {
+                        type: "turn.terminal",
+                        driver,
+                        providerThreadId: turnInput.providerThread.id,
+                        providerTurnId,
+                        runOrdinal: turnInput.runOrdinal,
+                        status: "failed",
+                        failure,
+                        failureItemOrdinal: turnInput.runOrdinal * 100 + 1,
+                        threadDisposition: "reusable",
+                      }),
+                    ),
+                    Effect.asVoid,
                     Effect.ensuring(Effect.sync(() => heldTurns.delete(providerTurnId))),
                   ),
                 );

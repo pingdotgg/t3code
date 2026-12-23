@@ -10,6 +10,7 @@ import {
   MessageId,
   OrchestratorMcpFailure,
   OrchestrationV2TurnItem,
+  type OrchestrationV2ProviderFailure,
   type OrchestrationV2ThreadProjection,
   type Project,
   type TaskFolder,
@@ -184,7 +185,7 @@ const layerOrchestration = (
   name: string,
   workspace: string,
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
-  holdTurn?: Effect.Effect<void>,
+  holdTurn?: Effect.Effect<void, OrchestrationV2ProviderFailure>,
 ) => {
   const layerDatabase = SqlitePersistence.layerMemory;
   const layerStores = Layer.mergeAll(
@@ -295,7 +296,7 @@ const serveBox = (
 const makeLaptop = (
   laptopRepo: string,
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
-  holdTurn?: Effect.Effect<void>,
+  holdTurn?: Effect.Effect<void, OrchestrationV2ProviderFailure>,
   lostImportReplies?: Ref.Ref<number>,
   pauseFirstPack?: Effect.Effect<void>,
   laptopProjects: ReadonlyArray<Project> = [projectAt("project:laptop", laptopRepo)],
@@ -1816,6 +1817,55 @@ it.live.each(["before-accept", "same-instant"] as const)(
         expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff?.state).toBe(
           "departed",
         );
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live.each(["stopped", "failed"] as const)(
+  "a move accepted behind a queued message is called off when the turn is %s",
+  (ending) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const { root, laptopRepo, boxRepo } = yield* makeRepos;
+        const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+        const release = yield* Deferred.make<void>();
+        const a = yield* makeLaptop(
+          laptopRepo,
+          turns,
+          Deferred.await(release).pipe(
+            Effect.andThen(
+              Effect.fail({
+                class: "provider_error" as const,
+                message: "Provider crashed.",
+                code: null,
+                retryable: null,
+              }),
+            ),
+          ),
+        );
+        const cardId = yield* acceptWhileTurnRuns(a, b, laptopRepo, "before-accept");
+        if (ending === "failed") {
+          yield* Deferred.succeed(release, undefined);
+        } else {
+          const { runs } = yield* until(a.orchestrator, threadId, (p) =>
+            p.providerTurns.some((turn) => turn.status === "running"),
+          ).pipe(Effect.andThen(a.orchestrator.getThreadProjection(threadId)));
+          yield* a.orchestrator.dispatch({
+            type: "run.interrupt",
+            commandId: CommandId.make("command:stop"),
+            threadId,
+            runId: runs.find((run) => run.status === "running")!.id,
+            holdQueue: true,
+          });
+        }
+        yield* until(a.orchestrator, threadId, (p) => p.thread.handoff === undefined);
+        const { runs, turnItems } = yield* a.orchestrator.getThreadProjection(threadId);
+        expect(runs[0]?.status).toBe(ending === "failed" ? "failed" : "interrupted");
+        expect(turnItems.find((item) => item.id === cardId)).toMatchObject({
+          failure: expect.stringContaining("could not run"),
+        });
       }),
     ).pipe(Effect.provide(layerTestHost)),
 );

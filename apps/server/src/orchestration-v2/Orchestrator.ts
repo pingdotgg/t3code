@@ -2945,9 +2945,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? Option.getOrUndefined(DateTime.make(move.acceptedAt))
           : undefined;
       const next =
-        options?.queuedRunId === undefined
-          ? nextQueuedRun(projection)
-          : projection.runs.find((run) => run.id === options.queuedRunId);
+        acceptedAt === undefined
+          ? undefined
+          : options?.queuedRunId === undefined
+            ? nextQueuedRun(projection)
+            : projection.runs.find((run) => run.id === options.queuedRunId);
       if (
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
