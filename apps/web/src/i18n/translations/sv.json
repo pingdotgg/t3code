@@ -41,7 +41,7 @@
   "dd51c3de69b95eeb": ["Policyn för ", ["organization"], " tillåter inte projekts layoutkommandon för worktrees."],
   "349677ab1a84b268": "Sammanfattar konversationen i bakgrunden innan kontexten blir full, så att agenten inte stannar för att komprimera. Använder extra tokens. Fungerar med Codex (CLI 0.163+), Claude, Pi och OpenCode.",
   "958f7618037c2ca4": "Tar permanent bort verktygsanrop och resonemang när en subagent har varit inaktiv i 2 dagar eller en annan tråd i 30 dagar, och lång verktygsindata och utdata från före en komprimering efter 2 dagar. Meddelanden och svar finns kvar. Körs bara när databasen är större än 1 GiB.",
-  "8f7eeeed478d8284": "Logga in på MCP-servrar en gång i T3 Code, så kan alla agenter använda dem utan att spara din token. Claude startar också kommandoservrar först när den behöver dem.",
+  "01a520f3464cbdf6": "Logga in på MCP-servrar en gång i T3 Code, så kan alla agenter använda dem utan att spara din token. När T3 Code känner till en kommandoservers verktyg kan Claude vänta med att starta den till första användningen.",
   "20db14e92485f8e3": "Föreslå ett nästa meddelande i det tomma inmatningsfältet efter en omgång, om leverantören stöder det. Tab godkänner det på webben och datorn, mellanslag i mobilen. Varje förslag är en extra cachad begäran i ditt abonnemang.",
   "5d32a2f2dc3fa825": "Använd standard",
   "9166fb07e13f1ba7": "När du kommer tillbaka",

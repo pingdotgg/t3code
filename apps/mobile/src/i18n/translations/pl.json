@@ -2972,7 +2972,7 @@
   "dd51c3de69b95eeb": ["Polityka organizacji ", ["organization"], " nie pozwala na polecenia układu worktree projektów."],
   "349677ab1a84b268": "Streszcza rozmowę w tle, zanim kontekst się zapełni, żeby agent nie zatrzymywał się na kompakcję. Zużywa dodatkowe tokeny. Działa z Codex (CLI 0.163+), Claude, Pi i OpenCode.",
   "958f7618037c2ca4": "Trwale usuwa wywołania narzędzi i rozumowanie, gdy subagent jest nieaktywny przez 2 dni, a inny wątek przez 30 dni, oraz długie dane wejściowe i wyjściowe narzędzi sprzed kompaktowania po 2 dniach. Wiadomości i odpowiedzi pozostają. Działa tylko wtedy, gdy baza danych przekracza 1 GiB.",
-  "8f7eeeed478d8284": "Zaloguj się do serwerów MCP raz w T3 Code, a każdy agent będzie mógł z nich korzystać bez przechowywania Twojego tokenu. Claude uruchamia też serwery poleceń dopiero, gdy ich potrzebuje.",
+  "01a520f3464cbdf6": "Zaloguj się do serwerów MCP raz w T3 Code, a każdy agent będzie mógł z nich korzystać bez przechowywania Twojego tokenu. Gdy T3 Code zna już narzędzia serwera poleceń, Claude może uruchomić go dopiero przy pierwszym użyciu.",
   "20db14e92485f8e3": "Proponuj następną wiadomość w pustym composerze po turze, jeśli dostawca to obsługuje. Tab ją przyjmuje w przeglądarce i na komputerze, spacja na telefonie. Każda to dodatkowe zapisane żądanie w ramach Twojego planu.",
   "5d32a2f2dc3fa825": "Użyj domyślnych",
   "9166fb07e13f1ba7": "Gdy wrócisz",

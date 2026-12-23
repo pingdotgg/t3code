@@ -203,7 +203,7 @@ export const deleteOldToolCallsDescription = msg(
 );
 
 export const mcpGatewayDescription = msg(
-  "Sign in to MCP servers once in T3 Code, and every agent can use them without keeping your token. Claude also starts command servers only when it first needs them.",
+  "Sign in to MCP servers once in T3 Code, and every agent can use them without keeping your token. Once T3 Code knows a command server’s tools, Claude can wait until first use to start it.",
 );
 
 export const promptSuggestionsDescription = msg(

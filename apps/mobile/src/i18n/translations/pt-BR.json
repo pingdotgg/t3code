@@ -2959,7 +2959,7 @@
   "dd51c3de69b95eeb": ["A política de ", ["organization"], " não permite comandos de layout de worktree de projetos."],
   "349677ab1a84b268": "Resume a conversa em segundo plano antes que o contexto encha, para que o agente não pare para compactar. Usa tokens extras. Funciona com Codex (CLI 0.163+), Claude, Pi e OpenCode.",
   "958f7618037c2ca4": "Exclui permanentemente chamadas de ferramenta e raciocínio quando um subagente fica 2 dias inativo ou outra thread fica 30 dias, e as entradas e saídas longas de ferramentas anteriores a uma compactação após 2 dias. Mensagens e respostas permanecem. Só é executado quando o banco de dados passa de 1 GiB.",
-  "8f7eeeed478d8284": "Entre nos servidores MCP uma vez no T3 Code e qualquer agente poderá usá-los sem guardar seu token. O Claude também só inicia servidores de comandos quando precisa deles.",
+  "01a520f3464cbdf6": "Entre nos servidores MCP uma vez no T3 Code e qualquer agente poderá usá-los sem guardar seu token. Depois que o T3 Code conhece as ferramentas de um servidor de comandos, o Claude pode esperar o primeiro uso para iniciá-lo.",
   "20db14e92485f8e3": "Sugere uma próxima mensagem no editor vazio após um turno, se o provedor oferecer suporte. Tab a aceita na web e no desktop, Espaço no celular. Cada uma é uma requisição extra em cache no seu plano.",
   "5d32a2f2dc3fa825": "Usar padrão",
   "9166fb07e13f1ba7": "Quando você voltar",
