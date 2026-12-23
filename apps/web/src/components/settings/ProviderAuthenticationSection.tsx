@@ -75,7 +75,7 @@ export function ProviderAuthenticationSection({
   const [methodId, setMethodId] = useState("");
   const [draft, setDraft] = useState({ id: "", values: {} as Record<string, string> });
   const [error, setError] = useState<SignInError | null>(null);
-  const [pending, setPending] = useState(false);
+  const [pending, setPending] = useState<"signOut" | "other" | null>(null);
   const [session, setSession] = useState<SignInDialogSession | null>(null);
   const pendingRef = useRef(false);
   const terminalQueue = useRef<ProviderAuthRespondInput[]>([]);
@@ -95,11 +95,14 @@ export function ProviderAuthenticationSection({
     !signedIn &&
     !query.error &&
     auth?.methods === undefined;
+  // A local ACP agent reports canAuthenticate false while it is checked again.
+  const canAuthenticate =
+    provider.setup?.canAuthenticate !== false ||
+    (provider.driver === "acpRegistry" && (auth?.methods?.length ?? 0) > 0);
   const needsExternalSetup =
     !active &&
     !signedIn &&
-    (provider.setup?.canAuthenticate === false ||
-      (provider.driver === "acpRegistry" && auth?.methods?.length === 0));
+    (!canAuthenticate || (provider.driver === "acpRegistry" && auth?.methods?.length === 0));
   const usesCredentials =
     provider.driver === "antigravity" &&
     (provider.auth.type === "gemini-api-key" || provider.auth.type === "agent-platform");
@@ -127,13 +130,13 @@ export function ProviderAuthenticationSection({
             ? gt`Connect on ${{ environment: environmentLabel }} to load models.`
             : gt`Sign in on ${{ environment: environmentLabel }}.`;
   const statusMessage = auth?.phase === "failed" ? auth.message : null;
-  const disabled = readOnly || pending || query.error !== null || isDiscovering;
+  const disabled = readOnly || pending !== null || query.error !== null || isDiscovering;
   const hasMethodChoice = (auth?.methods?.length ?? 0) > 1;
   const selectedMethodId = auth?.methods?.some((method) => method.id === methodId) ? methodId : "";
   const canStart =
     !active &&
     !needsExternalSetup &&
-    provider.setup?.canAuthenticate !== false &&
+    canAuthenticate &&
     provider.enabled &&
     provider.installed &&
     Boolean(auth);
@@ -181,10 +184,13 @@ export function ProviderAuthenticationSection({
     setSession(null);
   }
 
-  async function run(command: () => Promise<AtomCommandResult<unknown, unknown>>) {
+  async function run(
+    command: () => Promise<AtomCommandResult<unknown, unknown>>,
+    action: NonNullable<typeof pending> = "other",
+  ) {
     if (pendingRef.current) return false;
     pendingRef.current = true;
-    setPending(true);
+    setPending(action);
     setError(null);
     let succeeded = false;
     try {
@@ -204,7 +210,7 @@ export function ProviderAuthenticationSection({
       setError({ ...attempt, message: gt`Provider sign-in failed. Try again.` });
     }
     pendingRef.current = false;
-    setPending(false);
+    setPending(null);
     return succeeded;
   }
 
@@ -277,7 +283,7 @@ export function ProviderAuthenticationSection({
         gt`Sign out of ${{ provider: providerName }} on ${{ environment: environmentLabel }}? This stops running threads that share this sign-in. Thread history is kept.`,
       )
       .then((confirmed) => {
-        if (confirmed) void run(() => logout(target));
+        if (confirmed) void run(() => logout(target), "signOut");
       });
   }
 
@@ -537,18 +543,18 @@ export function ProviderAuthenticationSection({
               >
                 <T>Open docs</T>
               </Button>
-            ) : (
-                active
-                  ? auth?.flowId
-                  : !needsExternalSetup && provider.setup?.canAuthenticate !== false
-              ) ? (
+            ) : (active ? auth?.flowId : !needsExternalSetup && canAuthenticate) ? (
               <>
-                {/* One button, enabled during requests, so a closing dialog can return focus to it. */}
+                {/* One button, off only while signing out, so a closing dialog can return focus to it. */}
                 <Button
                   size="sm"
                   variant="outline"
                   disabled={
-                    readOnly || query.error !== null || isDiscovering || !(active || canStart)
+                    readOnly ||
+                    pending === "signOut" ||
+                    query.error !== null ||
+                    isDiscovering ||
+                    !(active || canStart)
                   }
                   onClick={openDialog}
                 >
