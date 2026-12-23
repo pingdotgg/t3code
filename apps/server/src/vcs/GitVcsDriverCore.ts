@@ -10570,6 +10570,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         yield* progress.onSubmodulesStarted();
       }
       const onSubmoduleLine = progress?.onSubmoduleLine;
+      const nonInteractiveEnv = yield* upstreamRefreshEnvironment;
       const updateSubmodules = (paths: readonly string[], cwd = worktreePath) =>
         runGit(
           "GitVcsDriver.createWorktree.updateSubmodules",
@@ -10591,9 +10592,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           {
             // Cloning scales with remote size; let it finish or be cancelled, like worktree add.
             timeoutMs: null,
+            env: { ...nonInteractiveEnv, ...(onSubmoduleLine ? { LANGUAGE: "C" } : {}) },
             ...(onSubmoduleLine
               ? {
-                  env: { LANGUAGE: "C" },
                   progress: { onStdoutLine: onSubmoduleLine, onStderrLine: onSubmoduleLine },
                   // Progress for many submodules can pass the output cap; truncate instead of failing.
                   appendTruncationMarker: true,
