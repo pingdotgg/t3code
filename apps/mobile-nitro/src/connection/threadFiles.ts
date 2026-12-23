@@ -36,7 +36,8 @@ export function createThreadFiles(files: ThreadFilesBackend) {
     threadId: string,
     contents: string,
     savedAt: number,
-  ) => {
+    wanted: () => boolean,
+  ): Promise<boolean> => {
     let saved = Option.getOrUndefined(
       decodeLedger(await files.readFile(ledgerPath(environmentId)).catch(() => undefined)),
     );
@@ -47,6 +48,8 @@ export function createThreadFiles(files: ThreadFilesBackend) {
       }
       saved = [];
     }
+    // Checked at the write: a reader can open the thread while the ledger loads.
+    if (!wanted()) return false;
     const path = threadFilePath(environmentId, threadId);
     await files.writeCompressedFile(path, contents);
     const { ledger, evicted } = recordThreadCacheSave(saved, {
@@ -58,6 +61,7 @@ export function createThreadFiles(files: ThreadFilesBackend) {
       await files.removeFiles(threadFilePath(environmentId, evictedId));
     }
     await files.writeFile(ledgerPath(environmentId), encodeLedger(ledger));
+    return true;
   };
 
   return {
@@ -69,11 +73,7 @@ export function createThreadFiles(files: ThreadFilesBackend) {
       savedAt: number,
       wanted: () => boolean,
     ): Promise<boolean> => {
-      const run = queue.then(async () => {
-        if (!wanted()) return false;
-        await save(environmentId, threadId, contents, savedAt);
-        return true;
-      });
+      const run = queue.then(() => save(environmentId, threadId, contents, savedAt, wanted));
       queue = run.catch(() => undefined);
       return run;
     },
