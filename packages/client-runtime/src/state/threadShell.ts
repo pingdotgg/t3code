@@ -23,12 +23,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { sameData, sameDataIgnoring } from "./sameData.ts";
 import { getShellArrayReplacementIndex } from "./shellReducer.ts";
 
-import type {
-  EnvironmentThreadShell,
-  EnvironmentThreadStructure,
-  PendingSubagentRequest,
-  ThreadStructure,
-} from "./models.ts";
+import type { EnvironmentThreadShell, PendingSubagentRequest, ThreadStructure } from "./models.ts";
 import {
   delegatedChildIsWorking,
   presentThreadShell,
@@ -38,7 +33,7 @@ import {
 } from "./models.ts";
 import { threadFamilyRead } from "./threadFamilies.ts";
 import { createListedThreadGroupsCache } from "./threadGroups.ts";
-import { hiddenThreadKeys, NO_HIDDEN_THREADS, visibilityParentKey } from "./threadTagFilter.ts";
+import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import type { EnvironmentShellState } from "./shell.ts";
@@ -1250,32 +1245,6 @@ export function createEnvironmentThreadShellAtoms(input: {
     ),
   ).pipe(Atom.withLabel("environment-any-hiding-thread-tags"));
 
-  // A partial shell can lose a row while the open route still has its detail.
-  const hiddenThreadDetailAtom = Atom.family(
-    (detail: Atom.Atom<EnvironmentThreadStructure | null>) =>
-      Atom.make((get) => {
-        if (!get(anyEnvironmentHidingAtom)) return false;
-        const value = get(detail);
-        if (value === null) return false;
-        const {
-          environmentId,
-          projection: { thread },
-        } = value;
-        const parent = visibilityParentKey(environmentId, thread);
-        if (parent !== null) {
-          return (
-            get(hiddenThreadKeysAtom).has(parent) ||
-            get(quietThreadShellAtomFamily(parent)) === null
-          );
-        }
-        return (
-          get(input.hiddenThreadTagsAtom(environmentId))?.some((tag) =>
-            thread.tags?.includes(tag),
-          ) ?? false
-        );
-      }),
-  );
-
   /**
    * threadShellsAtom without the threads the tag filter hides or moved copies whose continuation
    * was archived or deleted, for pickers and palettes.
@@ -1474,7 +1443,6 @@ export function createEnvironmentThreadShellAtoms(input: {
     threadShellsAtom,
     visibleThreadShellsAtom,
     hiddenThreadKeysAtom,
-    hiddenThreadDetailAtom,
     anyEnvironmentHidingAtom,
     quietThreadShellsAtom,
     liveNavigationThreadShellsAtom,

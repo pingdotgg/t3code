@@ -1,7 +1,6 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { LegendList } from "@legendapp/list/react-native";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   deriveThreadSubagentsOverview,
@@ -234,7 +233,7 @@ const NO_FAMILY_MOUNT_ATOM = Atom.make(null).pipe(
   Atom.withLabel("mobile-thread-family-mount:empty"),
 );
 
-export function useMountThreadFamily(target: AgentsTarget | null, scope: "badge" | "sheet"): void {
+function useMountThreadFamily(target: AgentsTarget | null, scope: "badge" | "sheet"): void {
   useAtomMount(
     target === null
       ? NO_FAMILY_MOUNT_ATOM
@@ -332,13 +331,10 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     shellsById.set(shell.id, shell);
   }
 
-  const hidden = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom, (keys) =>
-    keys.has(threadKey(target)),
-  );
   const overview = deriveThreadSubagentsOverview({
     currentThreadId: target.threadId,
-    projection: hidden ? null : subagentsSource,
-    shells: hidden ? [] : descendantShells,
+    projection: subagentsSource,
+    shells: descendantShells,
     excludedChildIds,
     resolve: messages,
   });
