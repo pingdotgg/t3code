@@ -1104,7 +1104,16 @@ const harness = Effect.fnUntraced(function* (
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-workflows-" });
-  const database = NodeSqliteClient.layer({ filename: path.join(directory, "state.sqlite") });
+  // The server's journal and sync settings; SQLite's defaults sync the disk on every write.
+  const database = Layer.effectDiscard(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`PRAGMA journal_mode = WAL;`;
+      yield* sql`PRAGMA synchronous = NORMAL;`;
+    }),
+  ).pipe(
+    Layer.provideMerge(NodeSqliteClient.layer({ filename: path.join(directory, "state.sqlite") })),
+  );
   yield* Effect.provide(
     Effect.andThen(WorkflowsMigration, WorkflowSkippedRunsMigration).pipe(
       Effect.andThen(WorkflowRunTagsMigration),
@@ -3767,6 +3776,26 @@ it.effect("a workflow can take an agent's failure as an answer and go on", () =>
             ["first", "failed"],
             ["second", "completed"],
           ],
+        );
+
+        // A usage limit ends a second try the same way: the step fails with it at once.
+        const limited = yield* workflows.start(
+          "fallback",
+          { project: "p1" },
+          { idempotencyKey: "limit" },
+        );
+        yield* agents.started(limited.runId, "first/0");
+        yield* agents.end(limited.runId, "first/0", {
+          ending: "failed",
+          detail: "failed: You've hit your usage limit.",
+          usageLimited: true,
+        });
+        yield* agents.started(limited.runId, "second/0");
+        yield* agents.end(limited.runId, "second/0", { output: { head: "xyz" } });
+        const waited = yield* workflows.waitFor(limited.runId, status("completed", "paused"));
+        assert.equal(
+          waited.result,
+          "xyz after: the agent's turn was cut short: failed: You've hit your usage limit.",
         );
 
         // An agent that cannot be started at all is an answer too.

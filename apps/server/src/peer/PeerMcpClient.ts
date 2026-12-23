@@ -1,6 +1,7 @@
 import {
   type EnvironmentId,
   OrchestratorMcpFailure,
+  PEER_LINK_CLIENT_NAME_PREFIX,
   PeerLink,
   type PeerLinkError,
   type ProviderInteractionMode,
@@ -280,7 +281,7 @@ const make = Effect.gen(function* () {
       // The peer keeps the name this environment paired with; this one follows a rename.
       const labelHeader = {
         [McpInvocationContext.LINK_LABEL_HEADER]: encodeURIComponent(
-          `${PeerLinks.LINK_CLIENT_NAME_PREFIX}${(yield* environment.getDescriptor).label}`.toWellFormed(),
+          `${PEER_LINK_CLIENT_NAME_PREFIX}${(yield* environment.getDescriptor).label}`.toWellFormed(),
         ),
       };
       const sessionKey = `${input.environmentId} ${resolved.url}`;
@@ -392,10 +393,9 @@ const make = Effect.gen(function* () {
           error._tag === "PeerGatewayError" ||
           (error._tag === "PeerLinkError" && error.reason === "unreachable")
             ? Effect.void
-            : links.recordOutcome(input.environmentId, {
-                error: error.message,
-                ...(error._tag === "PeerLinkRefused" ? { refusedLink: error.link } : {}),
-              }),
+            : error._tag === "PeerLinkRefused"
+              ? links.recordRefusal(error.link)
+              : links.recordOutcome(input.environmentId, { error: error.message }),
         ),
         // A refusal is still an answer: the link works, so only this call fails.
         Effect.tap(() => links.recordOutcome(input.environmentId, { error: null })),

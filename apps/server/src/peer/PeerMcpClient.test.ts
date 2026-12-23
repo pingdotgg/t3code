@@ -76,6 +76,7 @@ const layerFixedPeerLink = (
           capabilities: box.capabilities,
         }),
       recordOutcome: () => Effect.void,
+      recordRefusal: () => Effect.void,
       recordExpiry: () => Effect.void,
       ...overrides,
     }),

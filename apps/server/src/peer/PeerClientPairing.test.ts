@@ -118,6 +118,10 @@ it.effect(
         ];
         const phone = yield* a.client(held);
 
+        // The box refused once while it could not check the token; pairing still asks it.
+        const { link } = yield* a.links.resolve(box.environmentId);
+        yield* a.links.recordRefusal(link);
+        expect((yield* a.links.list).map((listed) => listed.status)).toEqual(["expired"]);
         const result = yield* a.pairing.request({ environmentId: box.environmentId }, phone);
         if (result.type !== "credential") return yield* Effect.die(result);
         expect(result).toMatchObject({
@@ -125,6 +129,7 @@ it.effect(
           label: "Box",
           urls: [b.url],
         });
+        expect((yield* a.links.list).map((listed) => listed.status)).toEqual(["reachable"]);
         // The box's Connections says where the pairing came from, and can revoke it.
         expect(yield* b.auth.listPairingLinks()).toMatchObject([{ label: "Phone · via Laptop" }]);
 

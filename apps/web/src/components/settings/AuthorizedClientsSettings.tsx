@@ -14,6 +14,7 @@ import {
   AuthStandardClientScopes,
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
+  isPeerLinkSession,
   type AuthClientMetadata,
   type AuthEnvironmentScope,
   type AuthGrantScope,
@@ -591,7 +592,7 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
                 <T>This device</T>
               </span>
             ) : null}
-            {clientSession.peerLink ? (
+            {isPeerLinkSession(clientSession) ? (
               <span className="shrink-0 text-3xs text-muted-foreground/80 rounded-md border border-border/50 bg-muted/50 px-1 py-0.5">
                 <T>Linked environment</T>
               </span>

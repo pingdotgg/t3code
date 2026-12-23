@@ -399,8 +399,6 @@ export const AuthClientSession = Schema.Struct({
   lastConnectedAt: Schema.NullOr(Schema.DateTimeUtc),
   connected: Schema.Boolean,
   current: Schema.Boolean,
-  /** Another environment's link to this one. Older servers omit it. */
-  peerLink: Schema.optionalKey(Schema.Boolean),
 });
 export type AuthClientSession = typeof AuthClientSession.Type;
 
@@ -580,6 +578,23 @@ export type AuthMcpAuthorizationServerMetadata = typeof AuthMcpAuthorizationServ
  * within that link. Claiming it only ever adds limits.
  */
 export const MCP_PEER_LINK_SOFTWARE_ID = "t3code-peer-link";
+
+/** The subject of every session signed in on `/mcp`. */
+export const MCP_CLIENT_SESSION_SUBJECT = "mcp-client";
+
+/** What a peer link's session is called where it signed in, before the linking environment's label. */
+export const PEER_LINK_CLIENT_NAME_PREFIX = "T3 Code · ";
+
+/**
+ * Whether a listed session is another environment's link. Another MCP client can take the same
+ * name, so this only decides what a person is told; the signed token decides what a link may do.
+ */
+export const isPeerLinkSession = (session: {
+  readonly subject: string;
+  readonly client: { readonly label?: string | undefined };
+}): boolean =>
+  session.subject === MCP_CLIENT_SESSION_SUBJECT &&
+  session.client.label?.startsWith(PEER_LINK_CLIENT_NAME_PREFIX) === true;
 
 export const AuthMcpClientRegistration = Schema.Struct({
   client_name: Schema.optionalKey(Schema.String),

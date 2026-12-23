@@ -1,5 +1,9 @@
 import { NodeHttpServer } from "@effect/platform-node";
-import { type ExecutionEnvironmentDescriptor, OrchestratorMcpFailure } from "@t3tools/contracts";
+import {
+  type ExecutionEnvironmentDescriptor,
+  isPeerLinkSession,
+  OrchestratorMcpFailure,
+} from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -497,6 +501,8 @@ it.effect("tells the agent to link again once the peer revokes the link or it ex
       yield* probe(a);
 
       const [session] = yield* linkedSessions(b);
+      // Sharing & access there warns before revoking it.
+      expect(isPeerLinkSession(session!)).toBe(true);
       yield* b.auth.revokeSession(session!.sessionId);
       const revoked = yield* probe(a).pipe(Effect.flip);
       expect(revoked.code).toBe("capability_denied");
@@ -511,13 +517,10 @@ it.effect("tells the agent to link again once the peer revokes the link or it ex
         access: "auto",
       });
       // A refusal of the replaced token can arrive after linking again.
-      yield* a.links.recordOutcome(box.environmentId, { error: revoked.message, refusedLink });
+      yield* a.links.recordRefusal(refusedLink);
       expect((yield* a.links.list).map((link) => link.status)).toEqual(["reachable"]);
       // A peer also refuses while it cannot check a token, so a call it accepts restores the link.
-      yield* a.links.recordOutcome(box.environmentId, {
-        error: revoked.message,
-        refusedLink: Option.getOrThrow(yield* a.links.get(box.environmentId)),
-      });
+      yield* a.links.recordRefusal(Option.getOrThrow(yield* a.links.get(box.environmentId)));
       expect((yield* a.links.list).map((link) => link.status)).toEqual(["expired"]);
       yield* probe(a);
       expect((yield* a.links.list).map((link) => link.status)).toEqual(["reachable"]);

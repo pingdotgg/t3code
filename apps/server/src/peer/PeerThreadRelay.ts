@@ -198,10 +198,11 @@ const make = Effect.gen(function* () {
       );
       const failure = fromStatus(response.status, Option.getOrUndefined(refusal)?.error, label);
       // A refusal is still an answer: the link reached the peer, except where it was turned away.
-      yield* links.recordOutcome(input.environmentId, {
-        error: failure.reason === "thread_not_found" ? null : failure.message,
-        ...(response.status === 401 ? { refusedLink: resolved.link } : {}),
-      });
+      yield* response.status === 401
+        ? links.recordRefusal(resolved.link)
+        : links.recordOutcome(input.environmentId, {
+            error: failure.reason === "thread_not_found" ? null : failure.message,
+          });
       return yield* failure;
     }
     yield* links.recordOutcome(input.environmentId, { error: null });

@@ -325,6 +325,9 @@ function sliceWithoutMarks(text: string, start: number, end: number): string {
         // A fence may run to the end of a block; an unmatched inline mark is literal text.
         hidden.add(index);
       }
+    } else if (context[at - 1] === "/" && context[at + 2] === "/") {
+      // A globstar in a path like src/**/a.ts is literal.
+      continue;
     } else if (opener !== undefined && /\S/.test(context[at - 1] ?? " ")) {
       hidden.add(opener).add(index);
       opener = undefined;

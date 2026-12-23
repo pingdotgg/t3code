@@ -144,7 +144,13 @@ export const make = Effect.gen(function* () {
   const mergeRequestDetails = yield* Cache.makeWith(
     (key: string) => {
       const [cwd, repository, number, host] = JSON.parse(key) as [string, string, number, string];
-      return cli.getMergeRequestDetail({ cwd, repository, number, host });
+      return cli.getMergeRequestDetail({
+        cwd,
+        repository,
+        number,
+        host,
+        settleMergeability: true,
+      });
     },
     {
       capacity: READ_CACHE_CAPACITY,

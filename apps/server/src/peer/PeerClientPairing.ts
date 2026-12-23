@@ -10,6 +10,7 @@ import {
   type PeerLinkClientPairingResult,
   PeerLinkError,
   type PeerLinkLinkPairingInput,
+  PEER_LINK_CLIENT_NAME_PREFIX,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -112,8 +113,8 @@ const makeIssuer = Effect.gen(function* () {
         message: "Only a full-access link may pair a client here.",
       });
     }
-    const via = caller.label.startsWith(PeerLinks.LINK_CLIENT_NAME_PREFIX)
-      ? caller.label.slice(PeerLinks.LINK_CLIENT_NAME_PREFIX.length)
+    const via = caller.label.startsWith(PEER_LINK_CLIENT_NAME_PREFIX)
+      ? caller.label.slice(PEER_LINK_CLIENT_NAME_PREFIX.length)
       : caller.label;
     const refusedByPolicy = (error: { readonly message: string }) =>
       Effect.fail(new PeerClientPairingRefused({ reason: "policy", message: error.message }));
@@ -236,12 +237,10 @@ const make = Effect.gen(function* () {
         })),
         Effect.tapError((error) =>
           error._tag === "EnvironmentHttpUnauthorizedError"
-            ? links.recordOutcome(environmentId, {
-                error: PeerLinks.LINK_REFUSED,
-                refusedLink: peer.link,
-              })
+            ? links.recordRefusal(peer.link)
             : Effect.void,
         ),
+        Effect.tap(() => links.recordOutcome(environmentId, { error: null })),
         // No cause is logged or returned: a response this version cannot read may hold the credential.
         Effect.catchTags({
           HttpClientError: () => Effect.succeed(unsupported("unreachable", peer.link.label)),
