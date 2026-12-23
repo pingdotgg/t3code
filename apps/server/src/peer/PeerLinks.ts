@@ -88,6 +88,10 @@ export interface ResolvedPeerLink {
   readonly capabilities: ExecutionEnvironmentCapabilities;
 }
 
+/** The peer turned the link's token away: revoked there, most likely. */
+export const LINK_REFUSED =
+  "The linked environment no longer accepts this link. It may have been revoked there; link it again.";
+
 /** What a link's session is called in the peer's Connections, before this environment's label. */
 export const LINK_CLIENT_NAME_PREFIX = "T3 Code · ";
 
@@ -125,10 +129,14 @@ export class PeerLinks extends Context.Service<
     readonly resolve: (
       environmentId: EnvironmentId,
     ) => Effect.Effect<ResolvedPeerLink, PeerLinkError>;
-    /** Records the outcome of a call, so listing shows whether the peer answered last time. */
+    /**
+     * Records the outcome of a call, so listing shows whether the peer answered last time.
+     * `refusedLink` is the link whose token the peer turned away. It lists as expired until it is
+     * linked again or a call gets through: a peer also refuses while it cannot check the token.
+     */
     readonly recordOutcome: (
       environmentId: EnvironmentId,
-      outcome: { readonly error: string | null },
+      outcome: { readonly error: string | null; readonly refusedLink?: PeerLink },
     ) => Effect.Effect<void>;
     /** Records a later end the peer gives the link's session: using a link renews it there. */
     readonly recordExpiry: (
@@ -149,6 +157,7 @@ interface PeerLinkRow {
   readonly last_reached_at: string | null;
   readonly last_error: string | null;
   readonly fenced: number;
+  readonly refused: number;
 }
 
 const decodeUrls = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
@@ -327,8 +336,10 @@ const make = Effect.gen(function* () {
       access: yield* decodeAccess(row.access),
       linkedAt: DateTime.makeUnsafe(row.linked_at),
       // Its token predates link fencing, so the peer would not fence its work:
-      // like an expired link, only a new pairing code brings it back.
-      expiresAt: DateTime.makeUnsafe(row.fenced === 1 ? row.expires_at : row.linked_at),
+      // like an expired link, only a new pairing code brings it back. So does one the peer refused.
+      expiresAt: DateTime.makeUnsafe(
+        row.fenced === 1 && row.refused === 0 ? row.expires_at : row.linked_at,
+      ),
       lastReachedAt: row.last_reached_at === null ? null : DateTime.makeUnsafe(row.last_reached_at),
       lastError: row.last_error,
     } satisfies PeerLink;
@@ -617,7 +628,8 @@ const make = Effect.gen(function* () {
           linked_at = excluded.linked_at,
           expires_at = excluded.expires_at,
           last_reached_at = excluded.last_reached_at,
-          last_error = NULL
+          last_error = NULL,
+          refused = 0
       `.pipe(Effect.catch(failStorage));
       return previous;
     }).pipe(Effect.onError(() => secrets.remove(secretName).pipe(Effect.ignore)));
@@ -775,7 +787,8 @@ const make = Effect.gen(function* () {
       });
       let row = yield* readRow(environmentId);
       if (Option.isNone(row)) return yield* notLinked;
-      let link = yield* toLink(row.value);
+      // A refused link is still tried, so one the peer accepts after all works again.
+      let link = yield* toLink({ ...row.value, refused: 0 });
       let stored: Option.Option<Uint8Array> = Option.none();
       for (let attempt = 0; attempt < 2; attempt += 1) {
         if (DateTime.isLessThanOrEqualTo(link.expiresAt, yield* DateTime.now)) {
@@ -792,7 +805,7 @@ const make = Effect.gen(function* () {
         // A concurrent link renewal rotates the secret_name and removes the previous secret.
         if (latest.value.secret_name !== row.value.secret_name) {
           row = latest;
-          link = yield* toLink(row.value);
+          link = yield* toLink({ ...row.value, refused: 0 });
           continue;
         }
         return yield* new PeerLinkError({
@@ -850,13 +863,20 @@ const make = Effect.gen(function* () {
         outcome.error === null
           ? sql`
               UPDATE peer_environment_links
-              SET last_reached_at = ${DateTime.formatIso(now)}, last_error = NULL
+              SET last_reached_at = ${DateTime.formatIso(now)}, last_error = NULL, refused = 0
               WHERE environment_id = ${environmentId}
             `
-          : sql`
-              UPDATE peer_environment_links SET last_error = ${outcome.error}
-              WHERE environment_id = ${environmentId}
-            `,
+          : outcome.refusedLink !== undefined
+            ? // A late refusal of a token that linking again replaced says nothing about the new one.
+              sql`
+                UPDATE peer_environment_links SET last_error = ${outcome.error}, refused = 1
+                WHERE environment_id = ${environmentId}
+                  AND linked_at = ${DateTime.formatIso(outcome.refusedLink.linkedAt)}
+              `
+            : sql`
+                UPDATE peer_environment_links SET last_error = ${outcome.error}
+                WHERE environment_id = ${environmentId}
+              `,
       ),
       Effect.asVoid,
       Effect.ignoreCause({ log: true }),

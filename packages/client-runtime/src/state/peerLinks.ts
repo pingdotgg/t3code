@@ -362,8 +362,8 @@ export type PeerLinkHealth =
 
 /**
  * Listing only checks that the peer answers, so a link whose last call failed
- * (the peer revoked it, say) is `failing` with the recorded reason; the next
- * successful call clears it.
+ * is `failing` with the recorded reason; the next successful call clears it.
+ * One the peer no longer accepts lists as expired.
  */
 export function peerLinkHealth(link: PeerLinkSummary, now: DateTime.Utc): PeerLinkHealth {
   if (link.status === "expired" || DateTime.isLessThanOrEqualTo(link.expiresAt, now)) {

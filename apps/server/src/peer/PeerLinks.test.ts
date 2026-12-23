@@ -502,12 +502,25 @@ it.effect("tells the agent to link again once the peer revokes the link or it ex
       expect(revoked.code).toBe("capability_denied");
       expect(revoked.message).toContain("revoked there");
       expect((yield* a.links.list).map((link) => link.status)).not.toContain("reachable");
+      const refusedLink = Option.getOrThrow(yield* a.links.get(box.environmentId));
 
-      yield* a.links.link({
+      yield* TestClock.adjust("1 second");
+      yield* a.links.linkUnlessLinked({
         url: b.url,
         pairingCode: (yield* b.auth.issuePairingCredential()).credential,
         access: "auto",
       });
+      // A refusal of the replaced token can arrive after linking again.
+      yield* a.links.recordOutcome(box.environmentId, { error: revoked.message, refusedLink });
+      expect((yield* a.links.list).map((link) => link.status)).toEqual(["reachable"]);
+      // A peer also refuses while it cannot check a token, so a call it accepts restores the link.
+      yield* a.links.recordOutcome(box.environmentId, {
+        error: revoked.message,
+        refusedLink: Option.getOrThrow(yield* a.links.get(box.environmentId)),
+      });
+      expect((yield* a.links.list).map((link) => link.status)).toEqual(["expired"]);
+      yield* probe(a);
+      expect((yield* a.links.list).map((link) => link.status)).toEqual(["reachable"]);
       // A link made with a peer that later answers without the fence, as
       // one made before the fence or a peer moved back to such a version.
       yield* Ref.set(b.descriptor, descriptorOf("environment-box", "Box", { linkFence: false }));

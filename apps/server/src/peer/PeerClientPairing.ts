@@ -234,6 +234,14 @@ const make = Effect.gen(function* () {
           credential: issued.credential,
           expiresAt: issued.expiresAt,
         })),
+        Effect.tapError((error) =>
+          error._tag === "EnvironmentHttpUnauthorizedError"
+            ? links.recordOutcome(environmentId, {
+                error: PeerLinks.LINK_REFUSED,
+                refusedLink: peer.link,
+              })
+            : Effect.void,
+        ),
         // No cause is logged or returned: a response this version cannot read may hold the credential.
         Effect.catchTags({
           HttpClientError: () => Effect.succeed(unsupported("unreachable", peer.link.label)),

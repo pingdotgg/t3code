@@ -836,8 +836,16 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
         { onSaved: () => resolve(true), onFailed: () => resolve(false) },
       ),
     );
-  const requestRevokeClientSession = (sessionId: ServerClientSessionRecord["sessionId"]) => {
+  const requestRevokeClientSession = async (sessionId: ServerClientSessionRecord["sessionId"]) => {
     const session = desktopClientSessions.find((candidate) => candidate.sessionId === sessionId);
+    if (
+      session?.peerLink &&
+      !(await requestConfirmDialog(
+        gt`Revoke ${{ name: connectDeviceName(session, m) }}? This breaks that machine's link: its agents stop working here until it is linked again.`,
+        { variant: "destructive" },
+      ))
+    )
+      return;
     if (session?.subject === CLOUD_CONNECT_SESSION_SUBJECT) {
       requestConnectRevoke(gt`Revoke ${{ name: connectDeviceName(session, m) }}?`, () =>
         handleRevokeDesktopClientSession(sessionId),
@@ -846,7 +854,15 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       void handleRevokeDesktopClientSession(sessionId);
     }
   };
-  const requestRevokeOtherClients = () => {
+  const requestRevokeOtherClients = async () => {
+    if (
+      desktopClientSessions.some((session) => session.peerLink) &&
+      !(await requestConfirmDialog(
+        gt`Revoke all other clients? This also breaks the links from other machines: their agents stop working here until they are linked again.`,
+        { variant: "destructive" },
+      ))
+    )
+      return;
     const revokesConnectDevices =
       (connectDevices?.length ?? 0) > 0 ||
       desktopClientSessions.some(

@@ -517,6 +517,7 @@ const migrationEntries = [
     "ScopedMessageSearchThreadTriggers",
     () => import("./Migrations/180_ScopedMessageSearchThreadTriggers.ts"),
   ],
+  [181, "PeerLinkRevocation", () => import("./Migrations/181_PeerLinkRevocation.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

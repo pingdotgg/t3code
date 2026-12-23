@@ -200,6 +200,7 @@ const make = Effect.gen(function* () {
       // A refusal is still an answer: the link reached the peer, except where it was turned away.
       yield* links.recordOutcome(input.environmentId, {
         error: failure.reason === "thread_not_found" ? null : failure.message,
+        ...(response.status === 401 ? { refusedLink: resolved.link } : {}),
       });
       return yield* failure;
     }

@@ -454,6 +454,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         const idle = yield* issue(true);
         const revoked = yield* issue(true);
         const outside = yield* issue(false);
+        // Sharing & access marks links by this, so revoking one can warn first.
+        const listed = new Map(
+          (yield* serverAuth.listSessions()).map((session) => [
+            session.sessionId,
+            session.peerLink,
+          ]),
+        );
+        expect(listed.get(used.sessionId)).toBe(true);
+        expect(listed.get(outside.sessionId)).toBe(false);
 
         // Within a day of its full lifetime, a call leaves the session row alone.
         yield* TestClock.adjust("12 hours");

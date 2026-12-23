@@ -149,6 +149,7 @@ export interface ServerClientSessionRecord {
   readonly lastConnectedAt: string | null;
   readonly connected: boolean;
   readonly current: boolean;
+  readonly peerLink?: boolean;
 }
 
 type ServerAuthGateState =
