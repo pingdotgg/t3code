@@ -1441,6 +1441,7 @@ describe("VcsStatusBroadcaster", () => {
       const started = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
       const completed = yield* Deferred.make<void>();
+      state.beforeLocalStatus = Deferred.await(started);
       state.beforeRemoteStatus = Deferred.succeed(started, undefined).pipe(
         Effect.andThen(Deferred.await(release)),
       );
@@ -1454,6 +1455,7 @@ describe("VcsStatusBroadcaster", () => {
           Effect.forkScoped,
         );
       yield* Deferred.await(started);
+      yield* Deferred.await(published);
       assert.isFalse(yield* Deferred.isDone(completed));
       const pending = Option.getOrThrow(
         yield* Stream.runHead(broadcaster.streamStatus({ cwd: "/repo", includeRemote: false })),
@@ -1468,6 +1470,27 @@ describe("VcsStatusBroadcaster", () => {
       assert.isTrue(cached.hasWorkingTreeChanges);
       assert.deepStrictEqual(cached.pr, remoteStatusWithPr.pr);
       assert.deepStrictEqual(yield* Deferred.await(published), state.currentLocalStatus);
+
+      const branchError = new GitCommandError({
+        operation: "currentBranch",
+        command: "git symbolic-ref",
+        cwd: "/repo",
+        detail: "Branch read failed.",
+      });
+      const branchStarted = yield* Deferred.make<void>();
+      const finishLocal = yield* Deferred.make<void>();
+      state.currentLocalStatus = baseLocalStatus;
+      state.beforeLocalStatus = Deferred.await(finishLocal);
+      state.branchRead = () =>
+        Deferred.succeed(branchStarted, undefined).pipe(Effect.andThen(Effect.fail(branchError)));
+      const retry = yield* broadcaster.refreshStatus("/repo").pipe(Effect.flip, Effect.forkScoped);
+      yield* Deferred.await(branchStarted);
+      yield* TestClock.adjust(0);
+      assert.isUndefined(retry.pollUnsafe());
+      yield* Deferred.succeed(finishLocal, undefined);
+      assert.strictEqual(yield* Fiber.join(retry), branchError);
+      delete state.branchRead;
+      assert.isFalse((yield* broadcaster.getStatus({ cwd: "/repo" })).hasWorkingTreeChanges);
     }).pipe(Effect.provide(layerTestFor(state)));
   });
 

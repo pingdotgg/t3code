@@ -2066,9 +2066,21 @@ describe("CursorAdapter", () => {
           yield* fileSystem.writeFileString(path.join(dir, "SKILL.md"), body);
         }
 
+        const plugin = path.join(workspace, ".cursor", "plugins", "local", "acme", "skills");
+        for (const [name, metadata] of [
+          ["deploy", "name: acme-deploy"],
+          ["private", "user-invocable: false"],
+        ] as const) {
+          yield* fileSystem.makeDirectory(path.join(plugin, name), { recursive: true });
+          yield* fileSystem.writeFileString(
+            path.join(plugin, name, "SKILL.md"),
+            `---\n${metadata}\n---\n`,
+          );
+        }
+
         const turn = yield* thread.startTurn("Review the code.");
-        yield* turn.steer("$review Look at the tests instead.");
-        assert.deepEqual(steered, ["/review Look at the tests instead."]);
+        yield* turn.steer("$review $acme-deploy $private Look at the tests instead.");
+        assert.deepEqual(steered, ["/review /acme-deploy $private Look at the tests instead."]);
         assert.equal(cancelled, 0);
 
         yield* turn.steer("$grill-me My plan.");

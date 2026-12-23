@@ -29,7 +29,7 @@ import { scrubModelId } from "@t3tools/shared/telemetryScrub";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
 import type { ToolCountField } from "./eventProjection.ts";
-import { modelLabel } from "./ProviderDimensions.ts";
+import { modelLabel, providerAuthKind } from "./ProviderDimensions.ts";
 
 // Bump when a field changes meaning, so reports can split old and new rows.
 const REPORT_VERSION = 2;
@@ -445,7 +445,7 @@ export const layer = Layer.effect(
         (candidate) => candidate.instanceId === context.modelSelection.instanceId,
       );
       return defined({
-        providerAuthKind: provider?.auth.type,
+        providerAuthKind: provider && providerAuthKind(provider),
         providerCliVersion: provider?.version ?? undefined,
       });
     });
