@@ -12,7 +12,7 @@ export const conventionalCommitsTextGenerationPolicy: TextGenerationPolicy = {
 export const repositoryConventionsTextGenerationPolicy: TextGenerationPolicy = {
   kind: "repo_conventions",
   commitInstructions:
-    "Follow the repository's established commit message style when examples are available.",
+    "Follow any commit message rules written in the repository files below. Where they are silent, follow the style of its recent commit subjects.",
   changeRequestInstructions:
     "Follow the repository's established change request title and body style when examples are available.",
   inferRepositoryConventions: true,

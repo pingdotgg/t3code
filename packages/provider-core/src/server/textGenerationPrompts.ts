@@ -12,9 +12,10 @@ const EARLIER_CONTENT_TRUNCATION_MARKER = "[Earlier content truncated]\n\n";
 function policyInstruction(
   instruction: string | undefined,
   heading = "Additional instructions:",
+  maxChars = 20_000,
 ): ReadonlyArray<string> {
   const trimmed = instruction?.trim();
-  return trimmed ? ["", heading, limitSection(trimmed, 20_000)] : [];
+  return trimmed ? ["", heading, limitSection(trimmed, maxChars)] : [];
 }
 
 export interface CommitMessagePromptInput {
@@ -27,20 +28,33 @@ export interface CommitMessagePromptInput {
 
 export function buildCommitMessagePrompt(input: CommitMessagePromptInput) {
   const wantsBranch = input.includeBranch === true;
+  const followsRepository = input.policy?.inferRepositoryConventions === true;
 
   const prompt = [
-    "You write concise git commit messages.",
+    followsRepository ? "You write git commit messages." : "You write concise git commit messages.",
     wantsBranch
       ? "Return a JSON object with keys: subject, body, branch."
       : "Return a JSON object with keys: subject, body.",
     "Rules:",
-    "- subject must be imperative, <= 72 chars, and no trailing period",
-    "- body can be empty string or short bullet points",
+    ...(followsRepository
+      ? [
+          "- follow every commit message rule in the additional instructions below, including any on length, tense, and punctuation",
+          "- only where they give no rule: subject is concise, imperative, <= 72 chars, and has no trailing period; body is an empty string or short bullet points",
+        ]
+      : [
+          "- subject must be imperative, <= 72 chars, and no trailing period",
+          "- body can be empty string or short bullet points",
+        ]),
     ...(wantsBranch
       ? ["- branch must be a short semantic git branch fragment for this change"]
       : []),
     "- capture the primary user-visible or developer-visible change",
-    ...policyInstruction(input.policy?.commitInstructions),
+    // Room for each instruction file at its own size limit, so one cannot push out another's rules.
+    ...policyInstruction(
+      input.policy?.commitInstructions,
+      undefined,
+      followsRepository ? 70_000 : undefined,
+    ),
     "",
     `Branch: ${input.branch ?? "(detached)"}`,
     "",

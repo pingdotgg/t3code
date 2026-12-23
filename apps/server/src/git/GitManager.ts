@@ -84,6 +84,8 @@ import {
   selectHistory,
 } from "@t3tools/provider-core/server/handoffBudget";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import type { TextGenerationPolicy } from "@t3tools/provider-core/server/textGenerationPolicy";
+import { sanitizeCommitSubject } from "@t3tools/provider-core/server/textGenerationUtils";
 import {
   conventionalCommitsTextGenerationPolicy,
   customTextGenerationPolicy,
@@ -734,27 +736,21 @@ function sanitizeCommitMessage(
     body: string;
     branch?: string | undefined;
   },
-  conventionalCommits: boolean,
+  policy: TextGenerationPolicy,
 ): {
   subject: string;
   body: string;
   branch?: string | undefined;
 } {
-  const rawSubject = generated.subject.trim().split(/\r?\n/g)[0]?.trim() ?? "";
-  const trimmedSubject = rawSubject.replace(/[.]+$/g, "").trim();
-  const subject = conventionalCommits
-    ? trimmedSubject.replace(
-        CONVENTIONAL_CAPITALIZED_DESCRIPTION,
-        (_, prefix: string, word: string) => prefix + word.toLowerCase(),
-      )
-    : trimmedSubject;
-  const safeSubject =
-    subject
-      .slice(0, 72)
-      .replace(/[\uD800-\uDBFF]$/u, "")
-      .trimEnd() || "Update project files";
+  const subject = sanitizeCommitSubject(generated.subject, policy);
   return {
-    subject: safeSubject,
+    subject:
+      policy.kind === "conventional_commits"
+        ? subject.replace(
+            CONVENTIONAL_CAPITALIZED_DESCRIPTION,
+            (_, prefix: string, word: string) => prefix + word.toLowerCase(),
+          )
+        : subject,
     body: generated.body.trim(),
     ...(generated.branch !== undefined ? { branch: generated.branch } : {}),
   };
@@ -1259,23 +1255,33 @@ export const make = Effect.gen(function* () {
         const claudeInstructions = isClaudeWriter
           ? yield* readRepositoryInstructions(cwd, "CLAUDE.md")
           : "";
-        const examples = [
-          ...(subjects.length > 0
+        const readme = yield* readRepositoryInstructions(cwd, "README.md");
+        const history =
+          subjects.length > 0
             ? [["Recent commit subjects from this repository:", ...subjects].join("\n")]
-            : []),
+            : [];
+        const instructions = [
           ...(agentInstructions ? [`Local AGENTS.md:\n${agentInstructions}`] : []),
           // CLAUDE.md is often a symlink or copy of AGENTS.md; skip the duplicate.
           ...(claudeInstructions && claudeInstructions !== agentInstructions
             ? [`Local CLAUDE.md:\n${claudeInstructions}`]
             : []),
-        ].join("\n\n");
-        if (!examples) {
-          return repositoryConventionsTextGenerationPolicy;
-        }
+        ];
+        const preset = repositoryConventionsTextGenerationPolicy;
         return {
-          ...repositoryConventionsTextGenerationPolicy,
-          commitInstructions: `${repositoryConventionsTextGenerationPolicy.commitInstructions}\n\n${examples}`,
-          changeRequestInstructions: `${repositoryConventionsTextGenerationPolicy.changeRequestInstructions}\n\n${examples}`,
+          ...preset,
+          commitInstructions: [
+            preset.commitInstructions,
+            ...instructions,
+            // Most READMEs say nothing about commits; leave those out of the prompt.
+            ...(/\bcommit/i.test(readme) ? [`Local README.md:\n${readme}`] : []),
+            ...history,
+          ].join("\n\n"),
+          changeRequestInstructions: [
+            preset.changeRequestInstructions,
+            ...history,
+            ...instructions,
+          ].join("\n\n"),
         };
       }
     }
@@ -2978,11 +2984,7 @@ export const make = Effect.gen(function* () {
           modelSelection: input.settings.modelSelection,
           projectId: input.settings.projectId,
         })
-        .pipe(
-          Effect.map((result) =>
-            sanitizeCommitMessage(result, policy?.kind === "conventional_commits"),
-          ),
-        );
+        .pipe(Effect.map((result) => sanitizeCommitMessage(result, policy)));
 
       return {
         subject: generated.subject,

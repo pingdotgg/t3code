@@ -54,6 +54,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import { buildCommitMessagePrompt } from "@t3tools/provider-core/server/textGenerationPrompts";
 import {
   fromRunner,
   decodeJsonReply,
@@ -2472,6 +2473,38 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
       const { stdout } = yield* runGit(repoDir, ["log", "-1", "--pretty=%s"]);
       expect(stdout.trim()).toBe(subject);
+    }),
+  );
+
+  it.effect("repository conventions send README commit rules ahead of recent subjects", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const rules = "## Commit conventions\n\nWrite subjects in the past tense.";
+      // Large enough that the README would be cut off if the files shared one file's limit.
+      const agents = `Follow the README.\n${"x".repeat(19_000)}`;
+      NodeFS.writeFileSync(NodePath.join(repoDir, "AGENTS.md"), agents);
+      NodeFS.writeFileSync(
+        NodePath.join(repoDir, "README.md"),
+        `${"Greets people.\n".repeat(100)}${rules}\n`,
+      );
+      const prompts: string[] = [];
+      const { manager } = yield* makeManager({
+        serverSettings: { sourceControlWritingStyle: { mode: "repo_conventions" as const } },
+        textGeneration: {
+          generateCommitMessage: (input) => {
+            prompts.push(buildCommitMessagePrompt(input).prompt);
+            return Effect.succeed({ subject: "Added a greeting", body: "" });
+          },
+        },
+      });
+
+      yield* runStackedAction(manager, { cwd: repoDir, action: "commit" });
+
+      const prompt = prompts[0] ?? "";
+      expect(prompt).toContain(agents);
+      expect(prompt).toContain(rules);
+      expect(prompt.indexOf(rules)).toBeLessThan(prompt.indexOf("Recent commit subjects"));
     }),
   );
 
