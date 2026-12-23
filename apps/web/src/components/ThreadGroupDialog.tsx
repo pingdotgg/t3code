@@ -176,8 +176,12 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
   // The heading may miss the icon when a filter hides the member that holds it.
   const [icon, setIcon] = useState<ThreadGroupIconSpec | null | undefined>(() =>
     request.kind === "rename"
-      ? (threadGroupIconOf(request.group) ??
-        threadGroupIcons(readThreadShells()).get(request.group.id))
+      ? (() => {
+          const aggregate = threadGroupIcons(readThreadShells()).get(request.group.id);
+          return aggregate?.kind === "project"
+            ? aggregate
+            : (threadGroupIconOf(request.group) ?? aggregate);
+        })()
       : undefined,
   );
   const canUseProjectIcons =
@@ -223,7 +227,7 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
     // A rename or ungroup covers every member, including threads a filter or the archive hides.
     const targets =
       request.kind === "add"
-        ? pendingThreads
+        ? pendingThreads.filter((thread) => thread.group?.id !== target?.id)
         : readThreadShells().filter((thread) => thread.group?.id === request.group.id);
     const changes = targets.flatMap((thread) => {
       if (

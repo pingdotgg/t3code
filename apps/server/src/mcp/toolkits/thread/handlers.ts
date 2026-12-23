@@ -572,10 +572,18 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             projectId: input.group.iconProject.projectId,
           }
         : input.group?.icon;
+      const preservedIcon =
+        current?.id === input.group?.id ? threadGroupIconOf(current) : undefined;
+      const unchangedProjectIcon =
+        requestedIcon?.kind === "project" &&
+        preservedIcon?.kind === "project" &&
+        requestedIcon.environmentId === preservedIcon.environmentId &&
+        requestedIcon.projectId === preservedIcon.projectId;
       if (
         input.action === "group" &&
         requestedIcon?.kind === "project" &&
-        requestedIcon.environmentId === scope.environmentId
+        requestedIcon.environmentId === scope.environmentId &&
+        !unchangedProjectIcon
       ) {
         const projects = yield* Project.ProjectService;
         const found = yield* projects
@@ -588,8 +596,6 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           });
         }
       }
-      const preservedIcon =
-        current?.id === input.group?.id ? threadGroupIconOf(current) : undefined;
       const result = yield* threads
         .dispatch(
           input.action === "group" && input.group

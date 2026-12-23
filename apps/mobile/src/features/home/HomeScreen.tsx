@@ -412,6 +412,15 @@ export function HomeScreen(props: HomeScreenProps) {
     () => homeProjectIconFallbacksByKey(projectScopes),
     [projectScopes],
   );
+  const groupIconFallbacksByKey = useMemo(
+    () =>
+      selectedEnvironmentId === null
+        ? projectIconFallbacksByKey
+        : homeProjectIconFallbacksByKey(
+            buildHomeProjectScopes({ projects, environmentId: null, projectGroupingMode }, m),
+          ),
+    [selectedEnvironmentId, projectIconFallbacksByKey, projects, projectGroupingMode, m],
+  );
   const projectByKey = useMemo(() => {
     const map = new Map<string, EnvironmentProject>();
     for (const project of projects) {
@@ -737,7 +746,7 @@ export function HomeScreen(props: HomeScreenProps) {
           heading={item.heading}
           iconProjectFallbacks={
             item.heading.iconProject
-              ? projectIconFallbacksByKey.get(
+              ? groupIconFallbacksByKey.get(
                   scopedProjectKey(
                     item.heading.iconProject.environmentId,
                     item.heading.iconProject.id,

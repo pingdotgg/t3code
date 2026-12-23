@@ -264,6 +264,28 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     () => homeProjectIconFallbacksByKey(projectScopes),
     [projectScopes],
   );
+  const groupIconFallbacksByKey = useMemo(
+    () =>
+      options.selectedEnvironmentId === null
+        ? projectIconFallbacksByKey
+        : homeProjectIconFallbacksByKey(
+            buildHomeProjectScopes(
+              {
+                projects,
+                environmentId: null,
+                projectGroupingMode: options.projectGroupingMode,
+              },
+              messages,
+            ),
+          ),
+    [
+      options.selectedEnvironmentId,
+      options.projectGroupingMode,
+      projectIconFallbacksByKey,
+      projects,
+      messages,
+    ],
+  );
   const projectTitleByProjectKey = useMemo(
     () =>
       new Map(
@@ -708,7 +730,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             heading={item.heading}
             iconProjectFallbacks={
               item.heading.iconProject
-                ? projectIconFallbacksByKey.get(
+                ? groupIconFallbacksByKey.get(
                     scopedProjectKey(
                       item.heading.iconProject.environmentId,
                       item.heading.iconProject.id,

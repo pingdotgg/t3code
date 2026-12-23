@@ -1208,6 +1208,15 @@ function ChatsContent() {
     () => homeProjectIconFallbacksByKey(projectScopes),
     [projectScopes],
   );
+  const groupIconFallbacksByKey = useMemo(
+    () =>
+      environmentFilter === "all"
+        ? projectIconFallbacksByKey
+        : homeProjectIconFallbacksByKey(
+            buildHomeProjectScopes({ projects, environmentId: null, projectGroupingMode }, m),
+          ),
+    [environmentFilter, projectIconFallbacksByKey, projects, projectGroupingMode, m],
+  );
   const rowSearchQuery = threadSearch.query;
   const providersByEnvironmentId = listEnvironments.providersByEnvironmentId;
   // One resolver per provider list, so rows keep equal contexts until the providers change.
@@ -1484,7 +1493,7 @@ function ChatsContent() {
           data: {
             heading: entry.heading,
             iconProjectFallbacks: entry.heading.iconProject
-              ? projectIconFallbacksByKey.get(
+              ? groupIconFallbacksByKey.get(
                   `${entry.heading.iconProject.environmentId}:${entry.heading.iconProject.id}`,
                 )
               : undefined,
@@ -1638,6 +1647,7 @@ function ChatsContent() {
     labelByEnvironmentId,
     machineByEnvironmentId,
     projectIconFallbacksByKey,
+    groupIconFallbacksByKey,
     operateScopes,
     listEnvironments,
     settlementEnvironmentIds,
