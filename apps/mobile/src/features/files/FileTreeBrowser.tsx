@@ -12,6 +12,7 @@ import { RefreshControl } from "../../components/ui/RefreshControl";
 import { AppText as Text } from "../../components/ui/AppText";
 import { PierreEntryIcon } from "../../components/PierreEntryIcon";
 import { cn } from "../../lib/cn";
+import { normalizeFileSearchQuery } from "@t3tools/shared/searchRanking";
 import { useContentBottomInset, useContentTopInset } from "../../components/ui/useBarInset";
 import {
   buildFileTree,
@@ -290,7 +291,7 @@ export function FileTreeBrowser(props: {
                 <T>No files found</T>
               </Text>
               <Text className="mt-1 text-xs leading-normal text-foreground-muted">
-                {props.searchQuery.trim().length > 0
+                {normalizeFileSearchQuery(props.searchQuery).length > 0
                   ? gt`Try a different search.`
                   : gt`The workspace is empty.`}
               </Text>

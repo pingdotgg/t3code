@@ -194,13 +194,13 @@ import { useFileTreeEntries } from "./useFileTreeEntries";
 type Hook = typeof useFileTreeEntries;
 type Input = Parameters<Hook>[0];
 
-function setup(withBrowser = false) {
+function setup(withBrowser = false, initialEntries: ProjectEntry[] = rootEntries) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const state = mocks.createState();
   mocks.state = state;
   const rootQuery: QueryState = {
     success: null,
-    data: { entries: rootEntries, truncated: false },
+    data: { entries: initialEntries, truncated: false },
     error: null,
     failure: null,
     isPending: false,
@@ -226,7 +226,7 @@ function setup(withBrowser = false) {
         key={JSON.stringify([input.environmentId, input.cwd])}
         {...result}
         selectedPath={controlledSelection ?? result.selectedPath}
-        searchQuery=""
+        searchQuery={input.searchQuery}
         onLoadDirectory={result.loadDirectory}
         onRefresh={result.refresh}
         onSelectFile={result.selectPath}
@@ -315,6 +315,17 @@ describe("file tree workspace state", () => {
     screen.render({ searchQuery });
     expect(screen.searchQueries.at(-1)?.input.query).toBe(expected);
   });
+
+  it.each(["/", "./"])(
+    "shows the empty-workspace message for a prefix-only search: %j",
+    (searchQuery) => {
+      using screen = setup(true, []);
+      screen.render({ searchQuery });
+      expect(screen.rows).toEqual([]);
+      expect(document.body.textContent).toContain("The workspace is empty.");
+      expect(document.body.textContent).not.toContain("Try a different search.");
+    },
+  );
 
   it("publishes immutable loading and loaded snapshots", async () => {
     using screen = setup();
