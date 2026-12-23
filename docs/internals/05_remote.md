@@ -45,6 +45,22 @@ side lists and revokes it in Sharing & access like any other session, and owns i
   [`PeerThreadRelay`](../../apps/server/src/peer/PeerThreadRelay.ts) proxies the same stream format
   read-only so there is no second transcript schema to maintain.
 
+## Held sockets
+
+A client pays for a new connection to every environment each time it wakes. A server can
+[hold its sockets](../../apps/server/src/peer/HeldSockets.ts) to the environments that server is
+linked to, and hand over what arrived in the meantime.
+
+- **Linked addresses only.** Any other target is refused, or a client could use the server to reach
+  the rest of its network.
+- **The client signs in to each environment itself.** The holding server never uses its own link
+  token for a held socket, but it can read what it forwards. That fits one person's machines, not
+  guests.
+- **The hold ends with the client's sign-in**, also while it is away, so a lost device is cut off
+  as before.
+- **Direct routes stay the fallback.** A client must connect directly when the holding server does
+  not answer.
+
 ## Hosted web is a client
 
 The hosted web app stores its connection catalog in the browser and connects directly to each

@@ -54,6 +54,7 @@
     "./DrainableWorker": "./src/DrainableWorker.ts",
     "./KeyedCoalescingWorker": "./src/KeyedCoalescingWorker.ts",
     "./KeyedLock": "./src/KeyedLock.ts",
+    "./heldSockets": "./src/heldSockets.ts",
     "./Quiescence": "./src/Quiescence.ts",
     "./schemaJson": "./src/schemaJson.ts",
     "./clientSettingsFile": "./src/clientSettingsFile.ts",

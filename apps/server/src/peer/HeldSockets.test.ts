@@ -1,0 +1,178 @@
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import * as NodeWS from "@effect/platform-node/NodeWS";
+import { expect, it } from "@effect/vitest";
+import { AuthOrchestrationOperateScope, EnvironmentId } from "@t3tools/contracts";
+import {
+  decodeHeldFrame,
+  type HeldFrame,
+  HeldFrameKind,
+  HeldOutbox,
+} from "@t3tools/shared/heldSockets";
+import type * as NodeNet from "node:net";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
+import { HttpRouter, HttpServer } from "effect/http";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as HeldSockets from "./HeldSockets.ts";
+import {
+  descriptorOf,
+  layerEnvironmentAuth,
+  layerLinkingEnvironment,
+} from "./PeerLinks.testkit.ts";
+
+const environmentId = EnvironmentId.make("linked");
+const text = (frame: HeldFrame | undefined) => new TextDecoder().decode(frame?.payload);
+
+/** A linked environment: a WebSocket server that keeps the sockets it accepted. */
+const servePeer = Effect.acquireRelease(
+  Effect.promise(async () => {
+    const accepted: Array<NodeWS.WebSocket> = [];
+    const server = new NodeWS.WebSocketServer({ port: 0, host: "127.0.0.1" });
+    const first = Promise.withResolvers<NodeWS.WebSocket>();
+    server.on("connection", (socket) => {
+      accepted.push(socket);
+      first.resolve(socket);
+    });
+    await new Promise<void>((resolve) => server.on("listening", resolve));
+    const { port } = server.address() as NodeNet.AddressInfo;
+    return { accepted, first: first.promise, server, origin: `http://127.0.0.1:${port}` };
+  }),
+  ({ accepted, server }) =>
+    Effect.sync(() => {
+      for (const socket of accepted) socket.terminate();
+      server.close();
+    }),
+);
+
+const serve = (linkedOrigin: string) =>
+  Effect.gen(function* () {
+    const linking = yield* Layer.build(layerLinkingEnvironment(descriptorOf("here", "Here")));
+    const sql = Context.get(linking, SqlClient.SqlClient);
+    yield* sql`
+      INSERT INTO peer_environment_links
+        (environment_id, secret_name, label, urls_json, access, linked_at, expires_at, fenced)
+      VALUES (
+        ${environmentId}, 'unused', 'Linked', ${`["${linkedOrigin}"]`}, 'auto',
+        '2026-01-01T00:00:00.000Z', '2126-01-01T00:00:00.000Z', 1
+      )
+    `;
+    const services = yield* Layer.build(
+      HttpRouter.serve(HeldSockets.routeLayer, { disableListenLog: true }).pipe(
+        Layer.provideMerge(NodeHttpServer.layerTest),
+        Layer.provideMerge(HeldSockets.layer.pipe(Layer.provide(Layer.succeedContext(linking)))),
+        Layer.provideMerge(layerEnvironmentAuth("t3-held-sockets-")),
+      ),
+    );
+    const auth = Context.get(services, EnvironmentAuth.EnvironmentAuth);
+    const { host } = new URL(
+      HttpServer.formatAddress(Context.get(services, HttpServer.HttpServer).address),
+    );
+    const session = yield* auth.issueSession({ scopes: [AuthOrchestrationOperateScope] });
+    const connect = Effect.fnUntraced(function* (received: number) {
+      const { ticket } = yield* auth.issueWebSocketTicket(session, { use: "media" });
+      const query = `held=phone-0123456789abcdef&received=${received}`;
+      const socket = yield* Effect.acquireRelease(
+        Effect.sync(
+          () =>
+            new NodeWS.WebSocket(
+              `ws://${host}/api/held-sockets?${query}&wsTicket=${Redacted.value(ticket)}`,
+            ),
+        ),
+        (opened) => Effect.sync(() => opened.terminate()),
+      );
+      const messages: Array<HeldFrame | string> = [];
+      const waiting: Array<() => void> = [];
+      socket.on("message", (data: Buffer, binary: boolean) => {
+        const frame = binary ? decodeHeldFrame(data) : data.toString();
+        if (frame === undefined || (typeof frame !== "string" && frame.kind === HeldFrameKind.Ack))
+          return;
+        messages.push(frame);
+        waiting.shift()?.();
+      });
+      const next = Effect.promise(async () => {
+        if (messages.length === 0) await new Promise<void>((resolve) => waiting.push(resolve));
+        return messages.shift()!;
+      });
+      const nextFrame = Effect.map(next, (message) =>
+        typeof message === "string" ? undefined : message,
+      );
+      return { socket, next, nextFrame };
+    });
+    return { auth, connect, session };
+  });
+
+const openFrame = (outbox: HeldOutbox, url: string) =>
+  outbox.add(
+    { kind: HeldFrameKind.Open, socket: 1, ack: 0 },
+    JSON.stringify({ environmentId, url }),
+  );
+
+it.live(
+  "a returning client gets its socket back with everything it missed, once and in order",
+  () =>
+    Effect.gen(function* () {
+      const peer = yield* servePeer;
+      const { connect } = yield* serve(peer.origin);
+      const outbox = new HeldOutbox();
+      const before = yield* connect(0);
+      expect(yield* before.next).toBe('{"resumed":false,"received":0}');
+      before.socket.send(openFrame(outbox, `${peer.origin.replace("http", "ws")}/ws`));
+      const upstream = yield* Effect.promise(() => peer.first);
+      upstream.send("seen");
+      expect(text(yield* before.nextFrame)).toBe("seen");
+      upstream.send("sent, but the client never confirms it");
+      yield* before.nextFrame;
+
+      before.socket.terminate();
+      upstream.send("while away");
+      const after = yield* connect(1);
+      expect(yield* after.next).toBe('{"resumed":true,"received":1}');
+      expect(text(yield* after.nextFrame)).toBe("sent, but the client never confirms it");
+      expect(text(yield* after.nextFrame)).toBe("while away");
+
+      const echoed = Effect.promise(
+        () =>
+          new Promise<string>((resolve) =>
+            upstream.once("message", (data: Buffer) => resolve(data.toString())),
+          ),
+      );
+      const reply = outbox.add({ kind: HeldFrameKind.Text, socket: 1, ack: 3 }, "still here");
+      after.socket.send(reply);
+      expect(yield* echoed).toBe("still here");
+      expect(peer.accepted).toHaveLength(1);
+    }).pipe(Effect.scoped),
+);
+
+it.live("refuses an address that is not a linked environment's", () =>
+  Effect.gen(function* () {
+    const peer = yield* servePeer;
+    const { connect } = yield* serve("http://127.0.0.1:1");
+    const client = yield* connect(0);
+    yield* client.next;
+    client.socket.send(openFrame(new HeldOutbox(), `${peer.origin.replace("http", "ws")}/ws`));
+    const answer = yield* client.nextFrame;
+    expect(answer?.kind).toBe(HeldFrameKind.Close);
+    expect(text(answer)).toBe('{"code":1008,"reason":"not linked"}');
+    expect(peer.accepted).toHaveLength(0);
+  }).pipe(Effect.scoped),
+);
+
+it.live("signing a device out ends what is held for it while it is away", () =>
+  Effect.gen(function* () {
+    const peer = yield* servePeer;
+    const { auth, connect, session } = yield* serve(peer.origin);
+    const client = yield* connect(0);
+    yield* client.next;
+    client.socket.send(openFrame(new HeldOutbox(), `${peer.origin.replace("http", "ws")}/ws`));
+    const upstream = yield* Effect.promise(() => peer.first);
+    const closed = new Promise<void>((resolve) => upstream.on("close", () => resolve()));
+    client.socket.terminate();
+    expect(upstream.readyState).toBe(NodeWS.WebSocket.OPEN);
+    yield* auth.revokeSession(session.sessionId);
+    yield* Effect.promise(() => closed);
+  }).pipe(Effect.scoped),
+);
