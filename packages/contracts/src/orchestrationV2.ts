@@ -3830,7 +3830,11 @@ export const OrchestrationV2Command = Schema.Union([
     /** Queue the next run in the same commit as the workspace change. */
     continuation: Schema.optional(
       Schema.Union([
-        Schema.Struct({ messageId: MessageId, text: Schema.String }),
+        Schema.Struct({
+          messageId: MessageId,
+          text: Schema.String,
+          resumeRunId: Schema.optionalKey(RunId),
+        }),
         Schema.Struct({ messageId: MessageId, resumeRunId: RunId }),
       ]),
     ),

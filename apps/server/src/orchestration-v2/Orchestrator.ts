@@ -19319,7 +19319,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "thread.metadata.update": {
         let continuation = metadataUpdateContinuation(command);
-        if (command.continuation !== undefined && "resumeRunId" in command.continuation) {
+        if (command.continuation?.resumeRunId !== undefined) {
           const { runs } = yield* loadProjectionForCommand(command, ["runs"], {
             runStatuses: ["preparing", "starting", "running", "waiting"],
           });
@@ -19332,13 +19332,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               cause: "Another run took over the thread during the worktree handoff.",
             });
           }
+          const automatic = !("text" in command.continuation);
           if (
-            run?.status !== "running" ||
-            run.providerThreadId === null ||
+            run === undefined ||
+            (automatic && (run.status !== "running" || run.providerThreadId === null)) ||
             (yield* stopReachedRun(command, command.threadId, run.id))
           ) {
             continuation = undefined;
-          } else if (continuation !== undefined) {
+          } else if (automatic && continuation !== undefined) {
             continuation = {
               ...continuation,
               modelSelection: run.modelSelection,
