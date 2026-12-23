@@ -291,6 +291,7 @@ describe("CursorAgentSdkProcessRunner", () => {
               hold: () => Effect.void,
               kill: () => Effect.succeed(false),
               hasDetachedJob: () => Effect.succeed(false),
+              watchJobs: () => () => {},
               share: () => () => {},
               controlGroups: Effect.undefined,
               clear: () => Effect.void,

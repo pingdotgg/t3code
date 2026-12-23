@@ -8,6 +8,7 @@ import {
   agentScopeCommand,
   type AgentScopeShape,
   type AgentSystemdScope,
+  makeJobProbes,
 } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
@@ -22,7 +23,9 @@ import * as Semaphore from "effect/Semaphore";
 import * as ServerConfig from "../config.ts";
 import { AGENT_THREAD_ENV } from "../preview/PortScanner.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { makeDetachedJobs, pidsOutsideTree } from "./detachedJobs.ts";
 import * as ProviderProcesses from "./providerProcesses.ts";
+import * as WindowsProcessEnvironment from "./windowsProcessEnvironment.ts";
 import { type WindowsKillJob, windowsKillJob } from "./windowsJob.ts";
 
 const AGENT_SLICE = "app-t3code-agents.slice";
@@ -125,27 +128,74 @@ const unitName = (name: string, suffix: string) =>
 
 // A job is created only once the agent runs, so a unit that is never held costs nothing.
 function makeWindows(): AgentScopeShape {
-  const jobs = new Map<string, WindowsKillJob>();
+  /** `roots` are the agent, held first, and the MCP servers T3 started beside it. */
+  const jobs = new Map<string, { readonly job: WindowsKillJob; readonly roots: Set<number> }>();
+  const unitByThread = new Map<string, string>();
+  const readProcesses = (pids: ReadonlyArray<number>) =>
+    Effect.map(WindowsProcessEnvironment.NativeBinding, (binding) =>
+      binding === null || pids.length === 0
+        ? null
+        : WindowsProcessEnvironment.readNativeWindowsProcessEnvironments(
+            binding,
+            pids,
+            AGENT_THREAD_ENV,
+          ),
+    );
+  const detachedJobs = makeDetachedJobs({
+    ownUnit: (threadId) => {
+      const unit = unitByThread.get(threadId);
+      const pid = unit === undefined ? undefined : jobs.get(unit)?.roots.values().next().value;
+      return unit === undefined || pid === undefined ? undefined : { unit, pid };
+    },
+    detachedPids: Effect.fn("AgentScope.detachedPids")(function* ({ unit }) {
+      const held = jobs.get(unit);
+      if (held === undefined) return undefined;
+      const pids = held.job.pids();
+      if (pids.every((pid) => held.roots.has(pid))) return [];
+      // Windows keeps the pid of a parent that has exited, so a chain ends at a process not listed.
+      const processes = (yield* readProcesses(pids)) ?? new Map();
+      return pidsOutsideTree(
+        new Map([...processes].map(([pid, { parentPid }]) => [pid, parentPid])),
+        (pid) => held.roots.has(pid),
+      );
+    }),
+    readThread: (pid) =>
+      Effect.map(readProcesses([pid]), (processes) => processes?.get(pid)?.value ?? undefined),
+  });
   return {
     ...AgentScope.defaultValue(),
-    wrap: ({ command, args, name }) =>
-      Effect.sync(() => ({ command, args, unit: unitName(name, "job") })),
+    wrap: ({ command, args, name, threadId, shared }) =>
+      Effect.sync(() => {
+        const unit = unitName(name, "job");
+        if (threadId !== undefined && shared !== true) unitByThread.set(threadId, unit);
+        return { command, args, unit };
+      }),
+    clear: (threadId) => Effect.sync(() => void unitByThread.delete(threadId)),
+    hasDetachedJob: detachedJobs.hasDetachedJob,
+    share: detachedJobs.share,
     hold: (unit, pid) =>
       Effect.sync(() => {
         const existing = jobs.get(unit);
         if (existing) {
-          existing.add(pid);
+          existing.job.add(pid);
+          existing.roots.add(pid);
           return;
         }
         const job = windowsKillJob(pid);
-        if (job !== undefined) jobs.set(unit, job);
+        if (job === undefined) return;
+        jobs.set(unit, { job, roots: new Set([pid]) });
+        if (![...unitByThread.values()].includes(unit)) detachedJobs.holdShared({ unit, pid });
       }),
-    windowsJobPids: (unit) => jobs.get(unit)?.pids() ?? [],
+    windowsJobPids: (unit) => jobs.get(unit)?.job.pids() ?? [],
     stop: (unit, options) => {
       const stopJob = Effect.sync(() => {
-        const job = jobs.get(unit);
+        const held = jobs.get(unit);
         jobs.delete(unit);
-        job?.stop();
+        detachedJobs.forget(unit);
+        for (const [threadId, own] of unitByThread) {
+          if (own === unit) unitByThread.delete(threadId);
+        }
+        held?.job.stop();
       });
       return options?.stopDelay === undefined ? stopJob : Effect.delay(stopJob, options.stopDelay);
     },
@@ -377,11 +427,6 @@ export const make = Effect.gen(function* () {
     diagnosed: boolean;
   }
   const scopeByThread = new Map<string, TrackedScope>();
-  /** Running agents no single thread owns. `users` are the threads whose jobs carry no thread id. */
-  const sharedScopes = new Map<
-    string,
-    { readonly pid: number; readonly users: Set<{ readonly threadId: string }> }
-  >();
   const findByUnit = (unit: string) =>
     [...scopeByThread].find(([, tracked]) => tracked.unit === unit);
 
@@ -585,7 +630,7 @@ export const make = Effect.gen(function* () {
   });
 
   const stop: AgentScopeShape["stop"] = Effect.fn("AgentScope.stop")(function* (unit, options) {
-    sharedScopes.delete(unit);
+    detachedJobs.forget(unit);
     if (!unit.startsWith("t3code-") || !unit.endsWith(".scope")) return;
     const scope = yield* systemd;
     if (scope === undefined) return;
@@ -650,10 +695,13 @@ export const make = Effect.gen(function* () {
     );
 
   /** Live processes outside the agent's tree, or undefined once the agent has left the scope. */
-  const detachedPids = Effect.fn("AgentScope.detachedPids")(function* (
-    unit: string,
-    agentPid: number,
-  ) {
+  const detachedPids = Effect.fn("AgentScope.detachedPids")(function* ({
+    unit,
+    pid: agentPid,
+  }: {
+    readonly unit: string;
+    readonly pid: number;
+  }) {
     const cgroup = yield* fileSystem
       .readFileString(`/proc/${agentPid}/cgroup`)
       .pipe(Effect.orElseSucceed(() => ""));
@@ -678,24 +726,13 @@ export const make = Effect.gen(function* () {
     if (agent === undefined) return undefined;
     // A job whose shell exited is reparented outside the scope. MCP servers T3 starts
     // join it as the agent's siblings, so a chain reaching the agent's parent is not one.
-    const inTree = new Map([[agentPid, true]]);
-    for (const start of stats.keys()) {
-      const chain: Array<number> = [];
-      let current = start;
-      while (!inTree.has(current)) {
-        const stat = stats.get(current);
-        const sibling = stat !== undefined && agent.ppid > 1 && stat.ppid === agent.ppid;
-        inTree.set(current, sibling);
-        if (stat === undefined || sibling) break;
-        chain.push(current);
-        current = stat.ppid;
-      }
-      const reaches = inTree.get(current) === true;
-      for (const pid of chain) inTree.set(pid, reaches);
-    }
-    return [...stats].flatMap(([pid, { state }]) =>
-      state === "Z" || state === "X" || inTree.get(pid) === true ? [] : [pid],
-    );
+    return pidsOutsideTree(
+      new Map([...stats].map(([pid, { ppid }]) => [pid, ppid])),
+      (pid, ppid) => pid === agentPid || (agent.ppid > 1 && ppid === agent.ppid),
+    ).filter((pid) => {
+      const state = stats.get(pid)?.state;
+      return state !== "Z" && state !== "X";
+    });
   });
 
   const readThreadEnv = (pid: number) =>
@@ -709,32 +746,17 @@ export const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => undefined),
     );
 
-  const hasDetachedJob: AgentScopeShape["hasDetachedJob"] = Effect.fn("AgentScope.hasDetachedJob")(
-    function* (threadIds) {
-      const sharing = new Set<string>();
-      for (const threadId of threadIds) {
-        const tracked = scopeByThread.get(threadId);
-        const detached =
-          tracked === undefined || tracked.shared || tracked.pid === undefined
-            ? undefined
-            : yield* detachedPids(tracked.unit, tracked.pid);
-        if (detached === undefined) sharing.add(threadId);
-        else if (detached.length > 0) return true;
-      }
-      if (sharing.size === 0) return false;
-      for (const [unit, { pid, users }] of sharedScopes) {
-        const usedByThread = [...users].some(({ threadId }) => sharing.has(threadId));
-        if (users.size > 0 && !usedByThread) continue;
-        const detached = (yield* detachedPids(unit, pid)) ?? [];
-        if (usedByThread && detached.length > 0) return true;
-        for (const job of detached) {
-          const threadId = yield* readThreadEnv(job);
-          if (threadId !== undefined && sharing.has(threadId)) return true;
-        }
-      }
-      return false;
+  const jobProbes = makeJobProbes();
+  const detachedJobs = makeDetachedJobs({
+    ownUnit: (threadId) => {
+      const tracked = scopeByThread.get(threadId);
+      return tracked === undefined || tracked.shared || tracked.pid === undefined
+        ? undefined
+        : { unit: tracked.unit, pid: tracked.pid };
     },
-  );
+    detachedPids,
+    readThread: readThreadEnv,
+  });
 
   let sliceControlGroup: string | undefined;
   const controlGroups: AgentScopeShape["controlGroups"] = Effect.gen(function* () {
@@ -834,19 +856,12 @@ export const make = Effect.gen(function* () {
       Effect.sync(() => {
         const owner = findByUnit(unit);
         if (owner !== undefined) owner[1].pid = pid;
-        if (owner === undefined || owner[1].shared)
-          sharedScopes.set(unit, { pid, users: new Set() });
+        if (owner === undefined || owner[1].shared) detachedJobs.holdShared({ unit, pid });
       }),
-    share: (unit, threadId) => {
-      const user = { threadId };
-      const users = sharedScopes.get(unit)?.users;
-      users?.add(user);
-      return () => {
-        users?.delete(user);
-      };
-    },
+    share: detachedJobs.share,
     kill,
-    hasDetachedJob,
+    watchJobs: jobProbes.watchJobs,
+    hasDetachedJob: jobProbes.withProbes(detachedJobs.hasDetachedJob),
     controlGroups,
     clear,
   } satisfies AgentScopeShape;

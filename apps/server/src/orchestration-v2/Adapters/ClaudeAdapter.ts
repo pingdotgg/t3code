@@ -841,6 +841,20 @@ export function makeClaudeDescendantPoll(
          * what else started since the CLI did, which a job that left its tree may be among.
          */
         retire,
+        /** What `leftovers` would list if the CLI exited now, less what its exit alone would end. */
+        detached: read((rows) => {
+          tracker.record(rows, !exited);
+          const roots = [cliPid, ...tracker.commands];
+          const attached = new Set([
+            ...roots,
+            ...claudeDescendants(rows, roots).map(({ pid }) => pid),
+          ]);
+          const left = (row: ClaudeProcessRow) => !attached.has(row.pid);
+          return {
+            tracked: [...tracker.tracked.values()].filter(left),
+            startedSince: tracker.startedSince(rows).filter(left),
+          };
+        }),
         leftovers: Effect.sync(retire).pipe(
           Effect.andThen(
             read((rows) => {
@@ -1763,6 +1777,16 @@ export const makeClaudeQueryRunner = (
           Effect.orElseSucceed(() => []),
         );
     };
+    // A container without an init never reaps a finished job, whose command line then reads empty.
+    const withoutZombies = (rows: ReadonlyArray<ClaudeProcessRow>) =>
+      platform === "linux"
+        ? Effect.filter(rows, ({ pid }) =>
+            fileSystem.readFileString(`/proc/${pid}/cmdline`).pipe(
+              Effect.map((command) => command.length > 0),
+              Effect.orElseSucceed(() => false),
+            ),
+          )
+        : Effect.succeed(rows);
     const trackDescendants = (cliPid: number, marker: string) => {
       const tracker = descendantPoll.track(cliPid);
       const work = () => {
@@ -1781,7 +1805,19 @@ export const makeClaudeQueryRunner = (
           for (const row of rows) killClaudeDescendant(row);
         }),
       );
+      const hasDetachedJob = tracker.detached.pipe(
+        Effect.flatMap(({ tracked, startedSince }) =>
+          withoutZombies(tracked).pipe(
+            Effect.flatMap((running) =>
+              running.length > 0
+                ? Effect.succeed(true)
+                : Effect.map(withMarker(startedSince, marker), (rows) => rows.length > 0),
+            ),
+          ),
+        ),
+      );
       return {
+        hasDetachedJob,
         refresh: tracker.refresh,
         work,
         settle: tracker.settle,
@@ -1946,6 +1982,9 @@ export const makeClaudeQueryRunner = (
                 if (unregister) child.once("exit", unregister);
                 const tracker = trackDescendants(pid, `${CLAUDE_CLI_MARKER_ENV}=${cliId}`);
                 descendants = tracker;
+                if (!input.untracked) {
+                  child.once("exit", agentScope.watchJobs(input.threadId, tracker.hasDetachedJob));
+                }
               };
               if (child.pid !== undefined) track(child.pid);
               else child.once("spawn", () => child.pid !== undefined && track(child.pid));
@@ -2390,6 +2429,7 @@ export const makeClaudeQueryRunner = (
           ),
         hasAgentJob: Effect.gen(function* () {
           if (yield* portDiscovery.hasAgentServerForThreads(new Set([input.threadId]))) return true;
+          if (descendants !== undefined && (yield* descendants.hasDetachedJob)) return true;
           // The thread's scope belongs to its tracked CLI; closing an untracked one leaves it running.
           return (
             unit !== undefined &&
