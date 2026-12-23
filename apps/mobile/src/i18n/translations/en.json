@@ -1074,7 +1074,9 @@
   "81e88eb7eb09297d": [["repository"], " · Offline"],
   "5cd79b8d0ea64179": [["term", "select", { "cr": "Change request", "mr": "Merge request", "other": "Pull request" }], " actions"],
   "f5241e2cbb0a4c18": "Edit",
+  "208d81634c27618c": "previously approved",
   "6e3e39ec5d8319cb": "approved",
+  "bfaa7f90c32d95c8": "withdrew approval",
   "19457e00ddb1a4bb": "requested changes",
   "c6ddd60e25c3224f": "commented",
   "4d4125862abfa642": "started a discussion",
@@ -2564,6 +2566,8 @@
   "98766e54ad2d4470": "No output.",
   "e49f3905197ce71b": "Couldn't load output.",
   "cebc83d08a9ca1ac": "Output is no longer available.",
+  "40adb5cd08074f76": "Output truncated",
+  "08f051faff6541de": "Copy log path",
   "2a114c4f5385d50d": "Loading output…",
   "6c7a46304d5a10a9": ["Usage limit reached. Retry after ", ["resetTime"], "."],
   "1879b8ed43369156": "Usage limit reached.",
@@ -4142,6 +4146,7 @@
   "1d14864a4e15c953": "Could not finish voice recording.",
   "30ddc1e7b6b674a5": "The draft changed while voice input was running. The transcript was not added.",
   "b41988d3bac56d0c": "No speech was detected.",
+  "4250f1bc9600c13a": "No file at that path matches a supported model variant that is not installed yet.",
   "7f312331e19e4fea": "Live transcription stopped responding.",
   "2dbbedc82a1e6f3b": "Voice transcription was cancelled.",
   "3fe7f357b504912f": "Voice consent was revoked.",
@@ -5730,9 +5735,17 @@
   "9a6397f82ad26163": ["Open resolved discussion in ", ["path"]],
   "2ea75752b27ee653": ["Open unresolved discussion in ", ["path"]],
   "61f42539358d6835": ["View commit ", ["sha"], ", ", ["headline"]],
+  "51086378047a279e": [
+    { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
+    { "t": "Text", "i": 3, "c": " previously approved" }
+  ],
   "928d3424675dfce4": [
     { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
     { "t": "Text", "i": 3, "c": " approved" }
+  ],
+  "c74217b40d06cd8f": [
+    { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
+    { "t": "Text", "i": 3, "c": " withdrew approval" }
   ],
   "e22ef57cbb035e7f": [
     { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },

@@ -1830,6 +1830,7 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
     | "activeRunId"
     | "latestRunId"
     | "hasActionableProposedPlan"
+    | "runningSubagentCount"
   >;
 
 type ShellThreadRow = {
@@ -6766,12 +6767,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE thread_id = ${threadId} ORDER BY rowid ASC
               `
               : sql<PayloadRow>`
-                -- Megabytes on a long thread, and projectContextHandoffForWire drops them.
-                SELECT json_replace(
+                -- The bodies are megabytes on a long thread, and projectContextHandoffForWire drops
+                -- them. The index stores this exact expression, so the rows are never read.
+                SELECT CASE WHEN json_valid(payload_json) THEN json_replace(
                   json_remove(payload_json, '$.history', '$.delivery.omittedItemIds', '$.delivery.runId'),
-                  '$.delivery.itemIds', json('[]')
-                ) AS payload_json
+                  '$.summaryText', '', '$.delivery.itemIds', json('[]')
+                ) END AS payload_json
                 FROM orchestration_v2_projection_context_handoffs AS handoff
+                  INDEXED BY orchestration_v2_projection_context_handoffs_window_idx
                 WHERE handoff.thread_id = ${threadId}
                   AND (
                     handoff.status IN ('pending', 'ready')
@@ -14210,6 +14213,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               latestRunQuiet: state.latestRunQuiet,
               pendingRuntimeRequest: state.pendingRuntimeRequest,
               pendingBackgroundTasks: state.pendingBackgroundTasks,
+              runningSubagentCount: state.runningSubagentCount,
             })),
           ),
         );
