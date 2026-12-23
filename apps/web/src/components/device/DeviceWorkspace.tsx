@@ -1,3 +1,4 @@
+import { ownDeviceCandidate } from "@t3tools/client-runtime/device/own-device";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import * as Schema from "effect/Schema";
@@ -96,6 +97,7 @@ export function DeviceWorkspace(props: {
             hostId={props.device.hostId}
             visible={props.visible}
             serveSimOnly={props.hostKind === "simlock"}
+            ownDeviceCandidate={ownDeviceCandidate(props.device)}
             axOverlay={axOverlay}
             allowPhoneView
             renderControls={(view) => (

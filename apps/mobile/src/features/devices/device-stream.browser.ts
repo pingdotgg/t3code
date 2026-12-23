@@ -1,3 +1,4 @@
+import { androidModelFromUserAgent, isOwnDevice } from "@t3tools/client-runtime/device/own-device";
 import {
   createDeviceStreamClient,
   type DeviceScreenSize,
@@ -32,6 +33,13 @@ export function start(configuration: DeviceStreamConfiguration) {
   stop();
   // oxlint-disable-next-line unicorn/require-post-message-target-origin -- The native WebView bridge takes one string.
   const post = (message: object) => window.ReactNativeWebView.postMessage(JSON.stringify(message));
+  // Mirroring the phone this page runs on feeds its picture and every injected touch back in.
+  if (
+    isOwnDevice(configuration.ownDeviceCandidate, androidModelFromUserAgent(navigator.userAgent))
+  ) {
+    post({ type: "ownDevice" });
+    return;
+  }
   const { colors, platform } = configuration;
   Object.assign(document.documentElement.style, { height: "100%", overflow: "hidden" });
   Object.assign(document.body.style, {

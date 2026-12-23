@@ -9,6 +9,8 @@ export interface DeviceStreamConfiguration {
   readonly deviceId: string;
   /** See `DeviceStreamTarget.serveSimOnly`. */
   readonly serveSimOnly?: boolean;
+  /** See `ownDeviceCandidate`; left out once the user chose to mirror their own device. */
+  readonly ownDeviceCandidate?: string;
   readonly colors: {
     readonly background: string;
     readonly foreground: string;
@@ -53,7 +55,11 @@ export function deviceStreamMessage(data: string) {
   try {
     const message: unknown = JSON.parse(data);
     if (typeof message !== "object" || message === null || !("type" in message)) return null;
-    if (message.type === "unauthorized" || message.type === "retry") {
+    if (
+      message.type === "unauthorized" ||
+      message.type === "retry" ||
+      message.type === "ownDevice"
+    ) {
       return { type: message.type } as const;
     }
     if (

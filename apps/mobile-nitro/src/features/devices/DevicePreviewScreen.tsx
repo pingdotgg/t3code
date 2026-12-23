@@ -1,5 +1,9 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
+  listedOwnDeviceCandidate,
+  type ListedOwnDeviceCandidate,
+} from "@t3tools/client-runtime/device/own-device";
+import {
   deviceToolUpdateOwnership,
   deviceToolUpdatePolicy,
   deviceToolVersionLabels,
@@ -66,6 +70,9 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
   const [streamAttempt, setStreamAttempt] = useState(0);
   const [shuttingDown, setShuttingDown] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
+  // Kept as state: returning to the app remounts the stream, which must not restart the mirror.
+  const [ownDeviceKey, setOwnDeviceKey] = useState<string | null>(null);
+  const [mirroredOwnKey, setMirroredOwnKey] = useState<string | null>(null);
   const streamRef = useRef<DeviceStreamRef>(null);
 
   const stateAtom = deviceEnvironment.state({ environmentId, input: {} });
@@ -78,6 +85,17 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
   const previews = threadDevicePreviews(stateData, threadId);
   const preview = selectedThreadDevicePreview(previews, selectedKey);
 
+  // The last listed name is kept: a listing can omit a device for one refresh while its session
+  // and stream live on, and dropping the name would reload the stream page.
+  const [listedOwnCandidate, setListedOwnCandidate] = useState<ListedOwnDeviceCandidate | null>(
+    null,
+  );
+  const nextOwnCandidate = listedOwnDeviceCandidate(
+    listedOwnCandidate,
+    preview?.key,
+    preview?.ownDeviceCandidate,
+  );
+  if (nextOwnCandidate !== listedOwnCandidate) setListedOwnCandidate(nextOwnCandidate);
   const onInputConnected = (connected: boolean) => {
     setInputConnected(connected);
     if (!connected) setControlsVisible(true);
@@ -276,13 +294,46 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.sheet }}>
-      {preview && focused && foreground ? (
+      {preview && focused && foreground && ownDeviceKey === preview.key ? (
+        <View
+          layout={{
+            flex: 1,
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 16,
+            paddingLeft: 24,
+            paddingRight: 24,
+          }}
+        >
+          <Text fontSize={14} color={theme.muted} textAlign="center" numberOfLines={0}>
+            {m(
+              msg(
+                "This looks like the device you're using. Mirroring it here sends its screen and your touches back into this app, which can freeze it.",
+              ),
+            )}
+          </Text>
+          <Button
+            label={m(msg("Mirror anyway"))}
+            tone="secondary"
+            onPress={() => {
+              setMirroredOwnKey(preview.key);
+              setOwnDeviceKey(null);
+            }}
+          />
+        </View>
+      ) : preview && focused && foreground ? (
         <OpenDevicePreview
           key={`${preview.key}:${streamAttempt}`}
           environmentId={environmentId}
           preview={preview}
           streamRef={streamRef}
           onInputConnected={onInputConnected}
+          ownDeviceCandidate={
+            mirroredOwnKey !== preview.key && listedOwnCandidate?.key === preview.key
+              ? listedOwnCandidate.name
+              : undefined
+          }
+          onOwnDevice={() => setOwnDeviceKey(preview.key)}
         />
       ) : (
         <View
@@ -402,11 +453,15 @@ function OpenDevicePreview({
   preview,
   streamRef,
   onInputConnected,
+  ownDeviceCandidate,
+  onOwnDevice,
 }: {
   readonly environmentId: EnvironmentId;
   readonly preview: ThreadDevicePreview;
   readonly streamRef: RefObject<DeviceStreamRef | null>;
   readonly onInputConnected: (connected: boolean) => void;
+  readonly ownDeviceCandidate: string | undefined;
+  readonly onOwnDevice: () => void;
 }) {
   const { session, serveSimOnly } = preview;
   const theme = useTheme();
@@ -420,6 +475,7 @@ function OpenDevicePreview({
       platform={session.platform}
       deviceId={session.deviceId}
       serveSimOnly={serveSimOnly}
+      ownDeviceCandidate={ownDeviceCandidate}
       colors={{
         background: theme.sheet,
         foreground: theme.foreground,
@@ -430,6 +486,7 @@ function OpenDevicePreview({
       }}
       onUnauthorized={refresh}
       onInputConnected={onInputConnected}
+      onOwnDevice={onOwnDevice}
     />
   ) : (
     <View

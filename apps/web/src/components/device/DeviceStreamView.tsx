@@ -8,6 +8,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { cn } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
 import { renewDeviceHubAccess, useDeviceHubAccess } from "~/state/device";
+import { isOwnDevice, viewerAndroidModel } from "@t3tools/client-runtime/device/own-device";
 import { resolveDeviceShape } from "@t3tools/client-runtime/device/shape-profile";
 import { deviceKeyboard, deviceModel } from "./deviceModels";
 import { fitDeviceFrame } from "./deviceFrameLayout";
@@ -36,6 +37,9 @@ const NO_AX_ATOM = Atom.make(AsyncResult.initial<ReadonlyArray<DeviceAxElement>,
   Atom.withLabel("device-ax-elements:none"),
 );
 const CONTROLS_RAIL_WIDTH = 56;
+// The browser's own model cannot change, so it is asked for once per page.
+let viewerModel: Promise<string | null> | undefined;
+const readViewerModel = () => (viewerModel ??= viewerAndroidModel(navigator));
 
 function screenAspect(platform: DevicePlatform, screen: DeviceScreenSize | null): number {
   if (!screen) return platform === "ios" ? 9 / 19.5 : 9 / 20;
@@ -98,6 +102,8 @@ export function DeviceStreamView(props: {
   readonly viewId?: string;
   /** The host serves only serve-sim's stream and input socket (Simlock). */
   readonly serveSimOnly?: boolean;
+  /** See `ownDeviceCandidate`: the listed name of a device this browser could be running on. */
+  readonly ownDeviceCandidate?: string | undefined;
 }) {
   const model = deviceModel(props.platform, props.deviceName ?? "");
   const isDuo = model?.id === "iphone-duo";
@@ -115,11 +121,29 @@ export function DeviceStreamView(props: {
     cancelPhoneInputRef.current = cancel;
   };
   const access = useDeviceHubAccess(props.environmentId, props.hostId);
+  const deviceKey = deviceScreenKey(props.environmentId, props.hostId, props.deviceId);
+  // Kept as state, not derived: a listing can omit a device for one refresh, which must not
+  // restart a mirror of this device.
+  const [ownDeviceKey, setOwnDeviceKey] = useState<string | null>(null);
+  const [mirroredOwnKey, setMirroredOwnKey] = useState<string | null>(null);
+  const ownCandidate = mirroredOwnKey === deviceKey ? undefined : props.ownDeviceCandidate;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads this browser's model, which Android Chrome gives only asynchronously, to notice a device that is the one running it
+  useEffect(() => {
+    if (!ownCandidate) return;
+    let current = true;
+    void readViewerModel().then((model) => {
+      if (current && isOwnDevice(ownCandidate, model)) setOwnDeviceKey(deviceKey);
+    });
+    return () => {
+      current = false;
+    };
+  }, [ownCandidate, deviceKey]);
+  const ownDevice = ownDeviceKey === deviceKey;
   const resolve = useStableCallback(useMessages());
   const ownViewId = useId();
   const viewId = props.viewId ?? ownViewId;
   const session = useAtomValue(
-    access && props.visible
+    access && props.visible && !ownDevice
       ? deviceStreamSessionAtom({
           resolve,
           environmentId: props.environmentId,
@@ -503,10 +527,27 @@ export function DeviceStreamView(props: {
               name={props.deviceName ?? gt`Device`}
               description={props.deviceDescription ?? ""}
               stage="stream"
-              message={status === "error" ? (detail ?? gt`Stream failed.`) : gt`Connecting video…`}
-              error={status === "error"}
+              message={
+                ownDevice
+                  ? gt`This looks like the device you're using. Mirroring it here sends its screen and your touches back into this app, which can freeze it.`
+                  : status === "error"
+                    ? (detail ?? gt`Stream failed.`)
+                    : gt`Connecting video…`
+              }
+              error={ownDevice || status === "error"}
             >
-              {status === "error" ? (
+              {ownDevice ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setMirroredOwnKey(deviceKey);
+                    setOwnDeviceKey(null);
+                  }}
+                >
+                  <T>Mirror anyway</T>
+                </Button>
+              ) : status === "error" ? (
                 <Button
                   size="sm"
                   variant="outline"
