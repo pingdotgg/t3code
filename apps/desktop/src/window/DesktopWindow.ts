@@ -1488,7 +1488,7 @@ export const make = Effect.gen(function* () {
           Effect.flatMap(
             Option.match({
               onNone: () => Effect.void,
-              onSome: (window) => recoverStalledRendering(window, electronApp.getAppMetrics),
+              onSome: recoverStalledRendering,
             }),
           ),
           Effect.ignoreCause({ log: true }),
