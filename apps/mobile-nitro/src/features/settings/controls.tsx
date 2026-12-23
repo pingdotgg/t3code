@@ -293,6 +293,10 @@ export function ActionRow(props: {
   readonly title: string;
   readonly busyTitle?: string;
   readonly busy?: boolean;
+  /** Smaller text under the title. */
+  readonly detail?: string | undefined;
+  /** Why the row's last action failed, in the failure color. */
+  readonly problem?: string | undefined;
   readonly disabled?: boolean;
   readonly destructive?: boolean;
   readonly onPress: () => void;
@@ -300,6 +304,20 @@ export function ActionRow(props: {
   const theme = useTheme();
   const danger = props.destructive === true ? theme.danger : undefined;
   const inert = props.disabled === true || props.busy === true;
+  const below = [
+    { key: "detail", text: props.detail, color: theme.secondary },
+    { key: "problem", text: props.problem, color: theme.danger },
+  ].filter(({ text }) => text !== undefined);
+  const title = (
+    <Text
+      fontSize={17}
+      color={inert ? theme.tertiary : (danger ?? theme.foreground)}
+      numberOfLines={0}
+      {...(below.length === 0 ? { layout: { flex: 1 } } : {})}
+    >
+      {props.busy === true ? (props.busyTitle ?? `${props.title}…`) : props.title}
+    </Text>
+  );
   const content = (
     <View
       layout={{
@@ -312,14 +330,18 @@ export function ActionRow(props: {
       }}
     >
       <Icon name={props.icon} size={22} color={inert ? theme.tertiary : (danger ?? theme.icon)} />
-      <Text
-        fontSize={17}
-        color={inert ? theme.tertiary : (danger ?? theme.foreground)}
-        numberOfLines={0}
-        layout={{ flex: 1 }}
-      >
-        {props.busy === true ? (props.busyTitle ?? `${props.title}…`) : props.title}
-      </Text>
+      {below.length === 0 ? (
+        title
+      ) : (
+        <View layout={{ flex: 1, gap: 4, paddingTop: 12, paddingBottom: 12 }}>
+          {title}
+          {below.map(({ key, text, color }) => (
+            <Text key={key} fontSize={14} color={color} numberOfLines={0} lineHeight={19}>
+              {text}
+            </Text>
+          ))}
+        </View>
+      )}
     </View>
   );
   return inert ? content : <Pressable onPress={props.onPress}>{content}</Pressable>;

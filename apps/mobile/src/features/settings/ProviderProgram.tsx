@@ -1,6 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { hasManagedProgram, providerProgram } from "@t3tools/client-runtime/provider-install";
-import { getProviderVersionLabel } from "@t3tools/client-runtime/provider-status";
 import { providerVersionState } from "@t3tools/client-runtime/provider-update";
 import {
   type AtomCommandResult,
@@ -48,7 +47,7 @@ function useCommandRunner(fallback: string) {
       failure instanceof Error ? (errorDisplayMessage(failure, m) ?? failure.message) : fallback,
     );
   };
-  return { pending, error, setError, run };
+  return { pending, error, run };
 }
 
 /** Says when a provider's version is behind or unsupported, and updates it. */
@@ -66,18 +65,19 @@ export function ProviderVersionSection({
   const gt = useGT();
   const m = useMessages();
   const update = useAtomCommand(serverEnvironment.updateProvider, COMMAND_OPTIONS);
-  const { pending, error, setError, run } = useCommandRunner(
+  const { pending, error, run } = useCommandRunner(
     gt`The provider update command could not be started.`,
   );
   const [copied, setCopied] = useState<string | null>(null);
+  const [copyFailed, setCopyFailed] = useState(false);
   const version = providerVersionState(provider, { enabled, dispatching: pending }, m);
-  const { advisory, available, isUpdating } = version;
+  const { advisory, available, installed, isUpdating } = version;
+  const problem = isUpdating ? undefined : (error ?? version.problem ?? undefined);
   if (advisory === null && !isUpdating && error === null) return null;
   const command = advisory?.updateCommand ?? null;
-  const installed = getProviderVersionLabel(provider.version);
   const byHand = command !== null && version.run === null && provider.enabled;
   const footer = [
-    advisory?.detail,
+    version.note,
     byHand ? gt`Update this provider on the environment's machine.` : undefined,
   ]
     .filter(Boolean)
@@ -85,9 +85,11 @@ export function ProviderVersionSection({
   const showsUpdate = isUpdating || (version.run !== null && !locked);
   return (
     <SettingsSection
-      title={advisory?.title ?? gt`Updating`}
+      title={advisory?.title ?? (isUpdating ? gt`Updating` : gt`Update failed`)}
       separated
-      problem={error ?? version.problem ?? undefined}
+      problem={
+        copyFailed ? gt`Could not copy the update command.` : showsUpdate ? undefined : problem
+      }
       footer={footer === "" ? undefined : footer}
     >
       {installed === null ? null : (
@@ -103,7 +105,8 @@ export function ProviderVersionSection({
         <ListActionRow
           icon="arrow.up.circle"
           label={isUpdating ? gt`Updating` : version.run!.label}
-          {...(version.progress === null ? {} : { description: version.progress })}
+          {...(version.step === null ? {} : { description: version.step })}
+          problem={problem}
           loading={isUpdating}
           onPress={() => {
             const targetVersion = version.run?.targetVersion;
@@ -132,8 +135,8 @@ export function ProviderVersionSection({
           label={copied === command ? gt`Copied` : gt`Copy update command`}
           onPress={() => {
             void tryCopyTextWithHaptic(command, { target: "update command" }).then((done) => {
+              setCopyFailed(!done);
               if (done) setCopied(command);
-              else setError(gt`Could not copy the update command.`);
             });
           }}
         />

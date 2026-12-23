@@ -11,6 +11,8 @@ export interface ListRowContentProps {
   readonly leading?: ReactNode;
   readonly label: string;
   readonly description?: string;
+  /** Why the row's last action failed, in the failure color. */
+  readonly problem?: string | undefined;
   readonly detail?: string;
   /** Rich secondary content under the description, such as scores with emphasized values. */
   readonly meta?: ReactNode;
@@ -22,6 +24,7 @@ export function ListRowLayout({
   leading,
   label,
   description,
+  problem,
   detail,
   meta,
   disabled,
@@ -34,7 +37,7 @@ export function ListRowLayout({
     <View
       className={cn(
         "min-h-14 flex-row items-center gap-3 px-4 py-3",
-        description && "min-h-18",
+        (description || problem) && "min-h-18",
         disabled && "opacity-45",
       )}
     >
@@ -61,6 +64,11 @@ export function ListRowLayout({
         {description ? (
           <AppText textRole="footnote" className="text-foreground-muted">
             {description}
+          </AppText>
+        ) : null}
+        {problem ? (
+          <AppText textRole="footnote" className="text-danger-foreground">
+            {problem}
           </AppText>
         ) : null}
         {meta}

@@ -2,7 +2,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { expect, it } from "vite-plus/test";
 
-import { getProviderVersionAdvisoryPresentation } from "./providerUpdate.ts";
+import { getProviderVersionAdvisoryPresentation, providerVersionState } from "./providerUpdate.ts";
 
 const provider: ServerProvider = {
   instanceId: ProviderInstanceId.make("codex"),
@@ -85,5 +85,35 @@ it("shows compatibility in the version popover even when the installed version i
     updateCommand: null,
     emphasis: "normal",
     targetVersion: null,
+  });
+});
+
+it("leaves out of a page's note and step what its own rows already say", () => {
+  const behind = {
+    ...provider,
+    versionAdvisory: {
+      status: "behind_latest" as const,
+      currentVersion: "1.0.0",
+      latestVersion: "2.0.0",
+      updateCommand: "npm install -g fixture@latest",
+      canUpdate: true,
+      checkedAt: provider.checkedAt,
+      message: "Install the update now or review provider settings.",
+    },
+    updateState: {
+      status: "running" as const,
+      startedAt: provider.checkedAt,
+      finishedAt: null,
+      message: "Running npm install -g fixture@latest",
+      output: null,
+    },
+  };
+  const state = (value: ServerProvider) =>
+    providerVersionState(value, { enabled: true, dispatching: false });
+  expect(state(behind)).toMatchObject({ note: null, step: null });
+  const byHand = { ...behind.versionAdvisory, canUpdate: false, message: "Update it with brew." };
+  expect(state({ ...behind, versionAdvisory: byHand })).toMatchObject({
+    note: "Update it with brew.",
+    run: null,
   });
 });

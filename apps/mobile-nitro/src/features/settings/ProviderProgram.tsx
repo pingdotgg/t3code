@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { hasManagedProgram, providerProgram } from "@t3tools/client-runtime/provider-install";
-import { getProviderVersionLabel } from "@t3tools/client-runtime/provider-status";
 import { providerVersionState } from "@t3tools/client-runtime/provider-update";
 import {
   type AtomCommandResult,
@@ -76,24 +75,23 @@ export function ProviderVersionSection({
   );
   const [copied, setCopied] = useState<string | null>(null);
   const version = providerVersionState(provider, { enabled, dispatching: pending }, m);
-  const { advisory, available, isUpdating } = version;
+  const { advisory, available, installed, isUpdating } = version;
+  const problem = isUpdating ? undefined : (error ?? version.problem ?? undefined);
   if (advisory === null && !isUpdating && error === null) return null;
   const command = advisory?.updateCommand ?? null;
-  const installed = getProviderVersionLabel(provider.version);
   const byHand = command !== null && version.run === null && provider.enabled;
   const showsUpdate = isUpdating || (version.run !== null && !locked);
   const footer = [
-    version.progress,
-    advisory?.detail,
+    version.note,
     byHand ? m(msg("Update this provider on the environment's machine.")) : undefined,
   ]
     .filter(Boolean)
     .join("\n");
   return (
     <GroupedSection
-      title={advisory?.title ?? m(msg("Updating"))}
+      title={advisory?.title ?? (isUpdating ? m(msg("Updating")) : m(msg("Update failed")))}
       separated
-      problem={error ?? version.problem ?? undefined}
+      problem={showsUpdate ? undefined : problem}
       {...(footer === "" ? {} : { footer })}
     >
       {installed === null ? null : (
@@ -115,6 +113,8 @@ export function ProviderVersionSection({
           title={version.run?.label ?? m(msg("Updating"))}
           busyTitle={m(msg("Updating"))}
           busy={isUpdating}
+          detail={version.step ?? undefined}
+          problem={problem}
           onPress={() => {
             const targetVersion = version.run?.targetVersion;
             void run(() =>
