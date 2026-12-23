@@ -13,6 +13,7 @@ import {
   deriveThreadRuntime,
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
+import { runStopRequested } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   type ChatAttachment,
   type ComposerContextRecord,
@@ -115,9 +116,12 @@ export function useThreadRunControls(ref: ThreadRef): ThreadRunControls {
 
 /** `useThreadRunControls().canSteer` outside React, for sends that bypass the composer. */
 export function readThreadCanSteer(ref: ThreadRef): boolean {
-  const controls = appAtomRegistry.get(environmentThreadDetails.controlsAtom(ref));
+  const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(ref));
+  if (thread === null) return false;
+  const runtime = deriveThreadRuntime(thread.projection);
+  const activeRunId = threadRuntimeIsActive(runtime) ? (runtime?.activeRunId ?? null) : null;
   const workflow = appAtomRegistry.get(environmentThreadDetails.queueWorkflowAtom(ref));
-  return controls !== null && workflow?.canPromoteToSteer === true && !controls.stopRequested;
+  return workflow?.canPromoteToSteer === true && !runStopRequested(thread.projection, activeRunId);
 }
 
 /** Arms the iOS Live Activity for work just started on `ref`, titled from its shell and project. */

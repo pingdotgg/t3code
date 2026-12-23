@@ -8,7 +8,7 @@ import type { EnvironmentThread } from "@t3tools/client-runtime/state/shell";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   type EnvironmentThreadState,
-  type ThreadControls,
+  type ThreadComposerControls,
   type ThreadSyncError,
 } from "@t3tools/client-runtime/state/threads";
 import type { OrchestrationV2ThreadProjection, ScopedThreadRef } from "@t3tools/contracts";
@@ -24,7 +24,7 @@ const EMPTY_THREAD_PROJECTION_ATOM = Atom.make<EnvironmentThread | null>(null).p
 const EMPTY_THREAD_STRUCTURE_ATOM = Atom.make<EnvironmentThreadStructure | null>(null).pipe(
   Atom.withLabel("mobile-thread-structure:empty"),
 );
-const EMPTY_THREAD_CONTROLS_ATOM = Atom.make<ThreadControls | null>(null).pipe(
+const EMPTY_THREAD_CONTROLS_ATOM = Atom.make<ThreadComposerControls | null>(null).pipe(
   Atom.withLabel("mobile-thread-controls:empty"),
 );
 const FALSE_ATOM = Atom.make(false).pipe(Atom.withLabel("mobile-thread-detail:false"));
@@ -81,12 +81,12 @@ export function useQuietThreadStructure(
 }
 
 /** What the header and composer read. It holds through a running turn's tool calls. */
-export function useSelectedThreadControls(): ThreadControls | null {
+export function useSelectedThreadControls(): ThreadComposerControls | null {
   const { selectedThreadDetailRef } = useThreadSelection();
   return useAtomValue(
     selectedThreadDetailRef === null
       ? EMPTY_THREAD_CONTROLS_ATOM
-      : environmentThreadDetails.controlsAtom(selectedThreadDetailRef),
+      : environmentThreadDetails.composerControlsAtom(selectedThreadDetailRef),
   );
 }
 

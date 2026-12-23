@@ -588,29 +588,43 @@ export function makeQueueWorkflowSelector() {
 }
 
 function deriveThreadControls(projection: ThreadStructure) {
-  const { thread, runs, messages, runtimeRequests, turnItems, visibleTurnItems } = projection;
+  const { thread, runs, runtimeRequests } = projection;
   const runtime = deriveThreadStructureRuntime(projection);
   const activeRunId = threadRuntimeIsActive(runtime) ? (runtime?.activeRunId ?? null) : null;
   return {
     thread,
     runs,
-    messages,
     runtimeRequests,
     runtime,
     activeRunId,
-    latestRun: deriveLatestThreadRun(projection),
     /** Resolve with `presentThreadActivityRun`, which names a starting provider. */
     activity: deriveThreadActivity(projection),
     resumableRunId: deriveResumableRunId(projection, runtime),
     providerSubagentStatus: deriveProviderSubagentStatus(projection),
     runlessWorkStartedAt: deriveRunlessWorkStartedAt(projection),
+    stopRequested: runStopRequested(projection, activeRunId),
+  };
+}
+
+/**
+ * What a thread's header and composer read. It holds through a running turn's tool calls, so it
+ * leaves out the rows. Every open thread derives it on each structure change: a value that only
+ * one client reads belongs in an atom of its own.
+ */
+export type ThreadControls = ReturnType<typeof deriveThreadControls>;
+
+function deriveThreadComposerControls(controls: ThreadControls, projection: ThreadStructure) {
+  const { runs, messages, turnItems, visibleTurnItems } = projection;
+  return {
+    ...controls,
+    messages,
+    latestRun: deriveLatestThreadRun(projection),
     extensionStatuses: deriveProviderExtensionStatuses(projection),
     supportsProviderHandoff: threadSupportsProviderHandoff(projection),
     /** Resolve against the composer's model with `resolveHandoffFrom`. */
     handoffSource: resolveHandoffSource(projection),
-    compaction: deriveRunCompaction(visibleTurnItems, activeRunId),
+    compaction: deriveRunCompaction(visibleTurnItems, controls.activeRunId),
     steersDuringCompaction: threadSteersDuringCompaction(projection),
-    stopRequested: runStopRequested(projection, activeRunId),
     canRetryWorkspacePreparation: workspacePreparationRetryRunIds(runs, turnItems).size > 0,
     hasDeferredTurnWork: visibleTurnItems.some(
       ({ item }) => item.deferredWork?.deferredTurn === true,
@@ -618,38 +632,36 @@ function deriveThreadControls(projection: ThreadStructure) {
   };
 }
 
-/**
- * What a thread's header and composer read. It holds through a running turn's tool calls, so it
- * leaves out the rows. As in the quiet thread, a streaming reply's message can hold older text.
- */
-export type ThreadControls = ReturnType<typeof deriveThreadControls>;
+/** As in the quiet thread, a streaming reply's message can hold older text. */
+export type ThreadComposerControls = ReturnType<typeof deriveThreadComposerControls>;
+
+/** Keeps `previous` while every field is equal. Arrays that grow with the thread compare by identity. */
+function holdControls<A extends ThreadControls>(previous: A | null, next: A): A {
+  if (previous === null) return next;
+  const held = { ...next };
+  let changed = false;
+  for (const key in next) {
+    if (previous[key] === next[key]) continue;
+    if (key !== "runs" && key !== "runtimeRequests" && key !== "messages") {
+      if (sameData(previous[key], next[key])) {
+        held[key] = previous[key];
+        continue;
+      }
+    }
+    changed = true;
+  }
+  return changed ? held : previous;
+}
 
 function makeThreadControlsSelector() {
   let previousProjection: ThreadStructure | null = null;
   let previous: ThreadControls | null = null;
   return (projection: ThreadStructure | null): ThreadControls | null => {
-    if (projection === previousProjection) return previous;
-    previousProjection = projection;
-    if (projection === null) {
-      previous = null;
-      return previous;
+    if (projection !== previousProjection) {
+      previousProjection = projection;
+      previous =
+        projection === null ? null : holdControls(previous, deriveThreadControls(projection));
     }
-    const next = deriveThreadControls(projection);
-    if (previous === null) {
-      previous = next;
-      return previous;
-    }
-    const held = {
-      ...next,
-      thread: sameData(previous.thread, next.thread) ? previous.thread : next.thread,
-      messages: sameProjectionArray(previous.messages, next.messages, sameMessageStructure)
-        ? previous.messages
-        : next.messages,
-      runtime: sameData(previous.runtime, next.runtime) ? previous.runtime : next.runtime,
-      latestRun: sameData(previous.latestRun, next.latestRun) ? previous.latestRun : next.latestRun,
-      activity: sameData(previous.activity, next.activity) ? previous.activity : next.activity,
-    };
-    if (!sameData(previous, held)) previous = held;
     return previous;
   };
 }
@@ -1082,6 +1094,22 @@ export function createEnvironmentThreadDetailAtoms<E>(
     "environment-thread-controls",
     makeThreadControlsSelector,
   );
+  const composerControlsAtomFamily = Atom.family((key: string) => {
+    let previous: ThreadComposerControls | null = null;
+    return Atom.make((get) => {
+      const controls = get(controlsAtomFamily(key));
+      const projection = get(quietThreadAtomFamily(key))?.projection ?? null;
+      if (controls === null || projection === null) return (previous = null);
+      const next = deriveThreadComposerControls(controls, projection);
+      return (previous = holdControls(
+        previous,
+        previous !== null &&
+          sameProjectionArray(previous.messages, next.messages, sameMessageStructure)
+          ? { ...next, messages: previous.messages }
+          : next,
+      ));
+    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-composer-controls:${key}`));
+  });
   const detailShellAtomFamily = Atom.family((key: string) => {
     let previous: EnvironmentThreadShell | null = null;
     return Atom.make((get) => {
@@ -1211,6 +1239,8 @@ export function createEnvironmentThreadDetailAtoms<E>(
     queueWorkflowAtom: (ref: ScopedThreadRef) => queueWorkflowAtomFamily(threadKey(ref)),
     queuedCountAtom: (ref: ScopedThreadRef) => queuedCountAtomFamily(threadKey(ref)),
     controlsAtom: (ref: ScopedThreadRef) => controlsAtomFamily(threadKey(ref)),
+    /** `controlsAtom` and what only `apps/mobile`'s composer and thread route read. */
+    composerControlsAtom: (ref: ScopedThreadRef) => composerControlsAtomFamily(threadKey(ref)),
     /** The row to show while the shell snapshot lacks the thread; quiet like quietThreadShellAtom. */
     detailShellAtom: (ref: ScopedThreadRef) => detailShellAtomFamily(threadKey(ref)),
     hasCompactableUserMessageAtom: (ref: ScopedThreadRef) =>

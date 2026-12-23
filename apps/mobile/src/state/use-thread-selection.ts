@@ -86,7 +86,7 @@ function useResolvedThreadSelection(params: ThreadSelectionRouteParams | undefin
   );
   const creationDetail = useAtomValue(
     (pendingCreation !== null || previousCreation !== null) && selectedThreadDetailRef !== null
-      ? environmentThreadDetails.controlsAtom(selectedThreadDetailRef)
+      ? environmentThreadDetails.composerControlsAtom(selectedThreadDetailRef)
       : NO_DETAIL_ATOM,
   );
   const selectedThread =

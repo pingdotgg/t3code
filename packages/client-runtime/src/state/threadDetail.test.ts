@@ -1094,7 +1094,8 @@ it("holds thread controls through tool calls and matches fresh ones at every tra
     details: ReturnType<typeof createEnvironmentThreadDetailAtoms>,
     r: AtomRegistry.AtomRegistry,
   ) => ({
-    controls: r.get(details.controlsAtom(ref)),
+    base: r.get(details.controlsAtom(ref)),
+    controls: r.get(details.composerControlsAtom(ref)),
     compactable: r.get(details.hasCompactableUserMessageAtom(ref)),
     loaded: r.get(details.messageLoadedAtom(ref, "Fix it")),
   });
@@ -1134,7 +1135,7 @@ it("holds thread controls through tool calls and matches fresh ones at every tra
   const stateAtom = Atom.make(state(initial));
   const details = createEnvironmentThreadDetailAtoms(() => stateAtom);
   const registry = AtomRegistry.make();
-  registry.mount(details.controlsAtom(ref));
+  registry.mount(details.composerControlsAtom(ref));
   registry.mount(details.hasCompactableUserMessageAtom(ref));
   registry.mount(details.messageLoadedAtom(ref, "Fix it"));
   registry.mount(details.detailShellAtom(ref));
@@ -1166,11 +1167,13 @@ it("holds thread controls through tool calls and matches fresh ones at every tra
   });
   const working = update(tool("a", "running"));
   expect(working?.activity?.starting).toBeNull();
+  const workingBase = registry.get(details.controlsAtom(ref));
   const workingShell = shell();
   expect(workingShell?.runtime?.status).toBe("running");
   expect(update(tool("a", "completed"))).toBe(working);
   expect(update(tool("b", "running"))).toBe(working);
   expect(update(tool("b", "completed"))).toBe(working);
+  expect(registry.get(details.controlsAtom(ref))).toBe(workingBase);
   expect(shell()).toBe(workingShell);
 
   expect(
