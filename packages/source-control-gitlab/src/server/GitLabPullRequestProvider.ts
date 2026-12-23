@@ -451,6 +451,7 @@ export const make = Effect.gen(function* () {
             reactionsByNoteId: new Map<string, ReadonlyArray<PullRequestReaction>>(),
             editedAtByNoteId: new Map<string, string>(),
             botLogins: new Set<string>(),
+            approverLogins: new Set<string>(),
           }),
           // Fresh, not the cached detail: refs from before a push would mark every thread outdated.
           recoverRead(
@@ -490,6 +491,14 @@ export const make = Effect.gen(function* () {
               reactions: awards.reactions,
               comments: notes.comments.map((comment) => ({
                 ...comment,
+                // Pushes can reset approvals without a withdrawal, even for an older commit.
+                ...(comment.reviewState === "APPROVED"
+                  ? {
+                      approvalConfirmed:
+                        comment.author !== null &&
+                        awards.approverLogins.has(comment.author.login.toLowerCase()),
+                    }
+                  : {}),
                 ...(findingIds.has(comment.id) ? { kind: "review-comment" as const } : {}),
                 ...edited(comment.id),
                 author: withBotFlag(comment.author),

@@ -410,6 +410,7 @@ describe("decodeAwardEmojiJson", () => {
             currentUser: { username: "bilal" },
             project: {
               mergeRequest: {
+                approvedBy: { nodes: [{ username: "Julius" }] },
                 awardEmoji: {
                   nodes: [
                     { name: "thumbsup", user: { username: "bilal" } },
@@ -446,6 +447,7 @@ describe("decodeAwardEmojiJson", () => {
     expect([...result.reactionsByNoteId]).toEqual([
       ["42", [{ content: "heart", count: 1, actors: ["julius"], viewerHasReacted: false }]],
     ]);
+    expect([...result.approverLogins]).toEqual(["julius"]);
     expect([...result.botLogins]).toEqual(["project_278964_bot_89f97e2c"]);
     expect(result.nextCursor).toBeNull();
   });

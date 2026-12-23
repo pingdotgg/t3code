@@ -1,8 +1,17 @@
 import type {
+  PullRequestComment,
   PullRequestReviewerCandidate,
   PullRequestReviewerCandidateList,
 } from "@t3tools/contracts";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
+
+/** A host's current approver list takes precedence over commit dates in reviewer summaries. */
+export function pullRequestReviewFreshness(review: PullRequestComment, newestCommitTime: number) {
+  if (review.approvalConfirmed !== undefined) {
+    return review.approvalConfirmed ? "current" : "historical";
+  }
+  return Date.parse(review.createdAt) < newestCommitTime ? "outdated" : "current";
+}
 
 // Loaded rows retain the request state updated by mutations.
 export function mergeReviewerCandidates(

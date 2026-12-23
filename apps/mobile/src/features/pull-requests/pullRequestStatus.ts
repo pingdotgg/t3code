@@ -1,3 +1,4 @@
+import { pullRequestReviewFreshness } from "@t3tools/client-runtime/pull-request-reviewers";
 import type {
   PullRequestActivity,
   PullRequestCheck,
@@ -260,10 +261,11 @@ export function pullRequestReviewSummary(
   const reviews = [
     ...[...latest.values()].filter((review) => review.reviewState !== "DISMISSED"),
     ...[...comments.entries()].filter(([key]) => !latest.has(key)).map(([, review]) => review),
-  ].map((review) => ({
-    ...review,
-    outdated: review.reviewState === "APPROVED" && Date.parse(review.createdAt) < newestCommit,
-  }));
+  ].flatMap((review) => {
+    const freshness = pullRequestReviewFreshness(review, newestCommit);
+    if (freshness === "historical") return [];
+    return [{ ...review, outdated: review.reviewState === "APPROVED" && freshness === "outdated" }];
+  });
   const requested = reviews.filter((review) => review.reviewState === "CHANGES_REQUESTED");
   const approved = reviews.filter(
     (review) => review.reviewState === "APPROVED" && !review.outdated,

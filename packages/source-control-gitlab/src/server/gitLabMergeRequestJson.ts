@@ -969,8 +969,7 @@ export function decodeRevertTargetJson(
   });
 }
 
-// GitLab records an approval only as a system note. Other system notes (labels, assignments,
-// pushes) stay out: they are not remarks, and each would wake an agent watching the MR.
+// Other system notes (labels, assignments, pushes) would wake agents watching for remarks.
 const APPROVAL_NOTE_REVIEW_STATES: ReadonlyMap<string, string> = new Map([
   ["approved this merge request", "APPROVED"],
   ["unapproved this merge request", "DISMISSED"],
@@ -1182,10 +1181,11 @@ export function gitLabAwardName(content: PullRequestReactionContent): string {
   return GITLAB_AWARD_BY_CONTENT[content];
 }
 
-export const AWARD_EMOJI_GRAPHQL_QUERY = `query($fullPath: ID!, $iid: String!, $cursor: String) {
+export const AWARD_EMOJI_GRAPHQL_QUERY = `query($fullPath: ID!, $iid: String!, $cursor: String, $firstPage: Boolean!) {
   currentUser { username }
   project(fullPath: $fullPath) {
     mergeRequest(iid: $iid) {
+      approvedBy(first: 100) @include(if: $firstPage) { nodes { username } }
       awardEmoji { nodes { name user { username } } }
       notes(first: 100, after: $cursor) {
         pageInfo { hasNextPage endCursor }
@@ -1227,6 +1227,13 @@ const RawAwardEmojiPageSchema = Schema.Struct({
       Schema.Struct({
         mergeRequest: Schema.NullOr(
           Schema.Struct({
+            approvedBy: Schema.optional(
+              Schema.NullOr(
+                Schema.Struct({
+                  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(RawUserSchema))),
+                }),
+              ),
+            ),
             awardEmoji: RawAwardEmojiNodesSchema,
             notes: Schema.optional(
               Schema.NullOr(
@@ -1334,6 +1341,7 @@ export interface GitLabAwardEmojiPage {
   readonly reactionsByNoteId: ReadonlyMap<string, ReadonlyArray<PullRequestReaction>>;
   readonly editedAtByNoteId: ReadonlyMap<string, string>;
   readonly botLogins: ReadonlySet<string>;
+  readonly approverLogins: ReadonlySet<string>;
   readonly nextCursor: string | null;
 }
 
@@ -1349,6 +1357,10 @@ export function decodeAwardEmojiJson(
   const mergeRequest = data.project?.mergeRequest;
   const reactionsByNoteId = new Map<string, ReadonlyArray<PullRequestReaction>>();
   const editedAtByNoteId = new Map<string, string>();
+  const approverLogins = new Set<string>();
+  for (const user of mergeRequest?.approvedBy?.nodes ?? []) {
+    if (user) approverLogins.add(user.username.toLowerCase());
+  }
   const botLogins = new Set<string>();
   for (const node of mergeRequest?.notes?.nodes ?? []) {
     const author = trimmed(node?.author?.username);
@@ -1366,6 +1378,7 @@ export function decodeAwardEmojiJson(
     reactionsByNoteId,
     editedAtByNoteId,
     botLogins,
+    approverLogins,
     nextCursor: pageInfo?.hasNextPage === true ? (trimmed(pageInfo.endCursor) ?? null) : null,
   });
 }

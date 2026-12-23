@@ -11,6 +11,7 @@ import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
 import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
+import { pullRequestReviewFreshness } from "@t3tools/client-runtime/pull-request-reviewers";
 import { matchesPullRequestCommentFilter } from "@t3tools/client-runtime/pull-request-activity-filter";
 import { orderByTime } from "@t3tools/client-runtime/time-order";
 import {
@@ -447,10 +448,13 @@ export function latestPullRequestReviewOutcomes(
   commits: ReadonlyArray<PullRequestCommit> = [],
 ): ReadonlyArray<PullRequestReviewOutcomeEntry> {
   const newestCommitAt = newestPullRequestCommitAt(commits);
+  const newestCommitTime = newestCommitAt === null ? -Infinity : instant(newestCommitAt);
   const latest = new Map<string, PullRequestReviewOutcomeEntry>();
   for (const comment of comments) {
     const outcome = pullRequestReviewOutcome(comment.reviewState);
     if (outcome === null) continue;
+    const freshness = pullRequestReviewFreshness(comment, newestCommitTime);
+    if (freshness === "historical") continue;
     const login = comment.author?.login ?? `ghost:${comment.id}`;
     const current = latest.get(login);
     // Hosts can return reviews out of order.
@@ -460,7 +464,7 @@ export function latestPullRequestReviewOutcomes(
       actor: comment.author,
       outcome,
       at: comment.createdAt,
-      stale: isPullRequestVerdictStale(comment.createdAt, newestCommitAt),
+      stale: freshness === "outdated",
     });
   }
   return [...latest.values()].filter((entry) => entry.outcome !== "dismissed");

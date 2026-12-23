@@ -686,6 +686,7 @@ describe("optional activity reads", () => {
         reactionsByNoteId: new Map(),
         editedAtByNoteId: new Map(),
         botLogins: new Set<string>(),
+        approverLogins: new Set(["julius"]),
       }),
   };
   const context = {
@@ -726,6 +727,33 @@ describe("optional activity reads", () => {
           },
         });
       }),
+  );
+
+  it.effect("keeps approval history when a push resets only some approvals", () =>
+    Effect.gen(function* () {
+      const approvals = ["Sasha", "Julius"].map((login) => ({
+        ...comment,
+        id: login,
+        kind: "review" as const,
+        author: { login, name: null, avatarUrl: null },
+        body: "",
+        reviewState: "APPROVED",
+        createdAt: "2026-07-02T00:00:00Z",
+      }));
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(GitLabPullRequestCli.GitLabPullRequestCli)({
+            ...reads,
+            listNotes: () => Effect.succeed({ comments: approvals, truncated: false }),
+          }),
+        ),
+      );
+      const { comments } = yield* provider.getChangeRequestActivity(reference);
+      expect(comments).toMatchObject([
+        { id: "Sasha", reviewState: "APPROVED", approvalConfirmed: false },
+        { id: "Julius", reviewState: "APPROVED", approvalConfirmed: true },
+      ]);
+    }),
   );
 
   it.effect(

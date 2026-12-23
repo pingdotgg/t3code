@@ -89,6 +89,7 @@ import {
   SERVER_VERSION_GRAPHQL_QUERY,
   SOURCE_BRANCH_GRAPHQL_QUERY,
   type GitLabDiffRefs,
+  type GitLabAwardEmojiPage,
   type GitLabMergeRequestDetail,
   type GitLabMergeRequestListItem,
   type GitLabMergeRequestListState,
@@ -691,15 +692,7 @@ export class GitLabPullRequestCli extends Context.Service<
       readonly host?: string | undefined;
       readonly repository: string;
       readonly number: number;
-    }) => Effect.Effect<
-      {
-        readonly reactions: ReadonlyArray<PullRequestReaction>;
-        readonly reactionsByNoteId: ReadonlyMap<string, ReadonlyArray<PullRequestReaction>>;
-        readonly editedAtByNoteId: ReadonlyMap<string, string>;
-        readonly botLogins: ReadonlySet<string>;
-      },
-      GitLabPullRequestCliError
-    >;
+    }) => Effect.Effect<Omit<GitLabAwardEmojiPage, "nextCursor">, GitLabPullRequestCliError>;
 
     readonly setReaction: (input: {
       readonly cwd: string;
@@ -1779,16 +1772,9 @@ export const make = Effect.gen(function* () {
       readonly reactionsByNoteId: Map<string, ReadonlyArray<PullRequestReaction>>;
       readonly editedAtByNoteId: Map<string, string>;
       readonly botLogins: Set<string>;
+      readonly approverLogins: ReadonlySet<string>;
     } | null;
-  }): Effect.Effect<
-    {
-      readonly reactions: ReadonlyArray<PullRequestReaction>;
-      readonly reactionsByNoteId: ReadonlyMap<string, ReadonlyArray<PullRequestReaction>>;
-      readonly editedAtByNoteId: ReadonlyMap<string, string>;
-      readonly botLogins: ReadonlySet<string>;
-    },
-    GitLabPullRequestCliError
-  > =>
+  }): Effect.Effect<Omit<GitLabAwardEmojiPage, "nextCursor">, GitLabPullRequestCliError> =>
     api({
       cwd: input.cwd,
       host: input.host,
@@ -1799,6 +1785,7 @@ export const make = Effect.gen(function* () {
         variables: {
           fullPath: input.repository,
           iid: String(input.number),
+          firstPage: input.page === 1,
           cursor: input.cursor,
         },
       }),
@@ -1820,6 +1807,7 @@ export const make = Effect.gen(function* () {
           reactionsByNoteId: new Map<string, ReadonlyArray<PullRequestReaction>>(),
           editedAtByNoteId: new Map<string, string>(),
           botLogins: new Set<string>(),
+          approverLogins: decoded.success.approverLogins,
         };
         for (const [id, reactions] of decoded.success.reactionsByNoteId)
           collected.reactionsByNoteId.set(id, reactions);
