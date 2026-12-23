@@ -38,8 +38,9 @@ const URL_PATTERN = new RegExp(
 );
 const FILE_URL_PATTERN = /file:\/\/[^\s"'`<>()]+(?<![.,:;!?*])/giu;
 
-// A typographic apostrophe inside a name (`team’s`), not a quote around a path (`‘a.ts’`).
-const NAME_APOSTROPHE = String.raw`(?<=[${WORD}])’(?=[${WORD}])`;
+// A typographic apostrophe inside a name (`team’s-notes`), not a quote around a path (`‘a.ts’`
+// or `‘a.ts’s`). A `’s` that ends the name is treated as a closing quote.
+const NAME_APOSTROPHE = String.raw`(?<=[${WORD}])’(?=[${WORD}])(?!s(?![${WORD}.\-/\\]))`;
 const FIRST_CHAR = String.raw`(?:[${WORD}.~@$+\-]|${NAME_APOSTROPHE})`;
 const TOKEN_START = String.raw`(?<![${WORD}.~@$+\-/\\])`;
 // Route folders such as `[id]` and `(home)` are part of a path; `a.ts[4]` and `a.ts(3,7)` are not.
