@@ -383,8 +383,10 @@ export const waitForReachability = Effect.fn("cloud.cli.wait_for_reachability")(
   while (true) {
     last = (yield* checkLiveReachability()) ?? last;
     if (last?.status === "reachable") {
-      if (formatClockProblem(last) !== null) break;
       yield* Console.log("✓ T3 Connect is reachable.");
+      // Only a warning: the measured offset can also belong to a clock T3 Connect still accepts.
+      const clockProblem = formatClockProblem(last);
+      if (clockProblem !== null) yield* Console.error(formatAlertBox(clockProblem));
       return;
     }
     if ((yield* Clock.currentTimeMillis) >= deadline) break;
@@ -394,9 +396,7 @@ export const waitForReachability = Effect.fn("cloud.cli.wait_for_reachability")(
     formatAlertBox(
       last === null
         ? "✕ Could not check T3 Connect\n  The T3 server on this machine did not answer.\n  Fix: run `t3 service status`, then `t3 connect status`."
-        : last.status === "reachable"
-          ? (formatClockProblem(last) ?? "")
-          : formatReachabilityFailure(last),
+        : formatReachabilityFailure(last),
     ),
   );
   yield* Effect.sync(() => {

@@ -12,6 +12,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Option from "effect/Option";
 import * as TestConsole from "effect/testing/TestConsole";
 
@@ -21,7 +23,9 @@ import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
 } from "../serverRuntimeState.ts";
-import { acquireRelayClientForLink } from "./connect.ts";
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as ServerConfig from "../config.ts";
+import { acquireRelayClientForLink, waitForReachability } from "./connect.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
 
 const managedExecutable = {
@@ -58,6 +62,62 @@ it.effect("does not install the relay client when the user declines the managed 
     assert.isTrue(Option.isNone(result));
     assert.equal(installCalls, 0);
   }),
+);
+
+it.effect("setup warns about the clock without failing while the tunnel answers", () =>
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const state = yield* makePersistedServerRuntimeState({
+      config: { host: "127.0.0.1", devUrl: undefined },
+      port: 3773,
+    });
+    yield* persistServerRuntimeState({ path: config.serverRuntimeStatePath, state });
+    const exitCode = yield* Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const before = process.exitCode;
+        process.exitCode = undefined;
+        return before;
+      }),
+      () => waitForReachability().pipe(Effect.andThen(Effect.sync(() => process.exitCode))),
+      (before) =>
+        Effect.sync(() => {
+          process.exitCode = before;
+        }),
+    );
+
+    assert.isUndefined(exitCode);
+    assert.include((yield* TestConsole.logLines).join("\n"), "✓ T3 Connect is reachable.");
+    assert.include((yield* TestConsole.errorLines).join("\n"), "clock is about 59 seconds fast");
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        EnvironmentAuth.layerRuntime,
+        Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  status: "reachable",
+                  checkedAt: "2026-10-19T00:00:00.000Z",
+                  readyConnections: 4,
+                  protocol: "quic",
+                  clockOffsetSeconds: 59,
+                }),
+              ),
+            ),
+          ),
+        ),
+        Layer.fresh(TestConsole.layer),
+      ).pipe(
+        Layer.provideMerge(
+          ServerConfig.layerTest(process.cwd(), { prefix: "t3-connect-setup-clock-" }),
+        ),
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  ),
 );
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))(

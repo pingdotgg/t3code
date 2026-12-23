@@ -1339,8 +1339,15 @@ function PhoneConnectLink({ environmentId }: { readonly environmentId: Environme
       </>
     );
   }
-  if (isSignedIn && reachability?.status === "reachable" && !connectClockProblem(reachability)) {
-    return (
+  if (isSignedIn && reachability?.status === "reachable") {
+    return connectClockProblem(reachability) ? (
+      <>
+        <p className="text-sm text-foreground">
+          {gt`T3 Connect is on, but new connections from other devices can fail.`}
+        </p>
+        {settingsLink(gt`Check T3 Connect`)}
+      </>
+    ) : (
       <p className="flex gap-1.5 text-sm text-foreground">
         <CheckIcon className="mt-0.5 size-4 shrink-0 text-success-foreground" />
         <T>Your phone can reach this computer. Sign in to the app with the same account.</T>
