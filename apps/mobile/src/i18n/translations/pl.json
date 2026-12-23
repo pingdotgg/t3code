@@ -3169,7 +3169,7 @@
   "304d81d7536cfb68": "Różnie",
   "1e827ff95187f71f": "Gotowy",
   "8eacea665a81477b": "Nieskonfigurowany",
-  "8f4575b4e6baa835": ["Wymaga uwagi w ", ["count"], " środowiskach"],
+  "c48010c7d9c100a0": [["count", "plural", { "few": [["count"], " wymagają logowania"], "many": [["count"], " wymaga logowania"], "one": [["count"], " wymaga logowania"], "other": [["count"], " wymaga logowania"] }]],
   "fe670bac1732e300": ["Ta sesja może wyświetlać dostawców, ale nie może zmieniać ich ustawień w: ", ["environments"]],
   "59f4536684883ae6": ["Żaden projekt w tym środowisku nie może odczytać ", ["host"], "/", ["repository"], "."],
   "932382623564401f": "Wklej pełny URL pull requesta; ten wątek nie ma repozytorium, względem którego rozwiązać numer.",

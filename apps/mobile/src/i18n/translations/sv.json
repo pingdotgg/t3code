@@ -3160,7 +3160,7 @@
   "304d81d7536cfb68": "Blandat",
   "1e827ff95187f71f": "Redo",
   "8eacea665a81477b": "Inte konfigurerad",
-  "8f4575b4e6baa835": ["Kräver åtgärd på ", ["count"], " miljöer"],
+  "c48010c7d9c100a0": [["count", "plural", { "one": [["count"], " kräver inloggning"], "other": [["count"], " kräver inloggning"] }]],
   "fe670bac1732e300": ["Den här sessionen kan visa leverantörer men inte ändra deras inställningar på: ", ["environments"]],
   "59f4536684883ae6": ["Inget projekt i den här miljön kan läsa ", ["host"], "/", ["repository"], "."],
   "932382623564401f": "Klistra in hela pull request-URL:en; den här tråden har inget repo att slå upp numret i.",

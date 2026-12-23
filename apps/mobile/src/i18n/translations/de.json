@@ -3194,7 +3194,7 @@
   "304d81d7536cfb68": "Gemischt",
   "1e827ff95187f71f": "Bereit",
   "8eacea665a81477b": "Nicht eingerichtet",
-  "8f4575b4e6baa835": ["Handlungsbedarf auf ", ["count"], " Umgebungen"],
+  "c48010c7d9c100a0": [["count", "plural", { "one": [["count"], " erfordert eine Anmeldung"], "other": [["count"], " erfordern eine Anmeldung"] }]],
   "fe670bac1732e300": ["Diese Sitzung kann Anbieter anzeigen, aber ihre Einstellungen hier nicht ändern: ", ["environments"]],
   "59f4536684883ae6": ["Kein Projekt in dieser Umgebung kann ", ["host"], "/", ["repository"], " lesen."],
   "932382623564401f": "Füge die vollständige Pull-Request-URL ein. Dieser Thread hat kein Repository, in dem die Nummer aufgelöst werden kann.",

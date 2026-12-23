@@ -3166,7 +3166,7 @@
   "304d81d7536cfb68": "Mixto",
   "1e827ff95187f71f": "Listo",
   "8eacea665a81477b": "Sin configurar",
-  "8f4575b4e6baa835": ["Requiere atención en ", ["count"], " entornos"],
+  "c48010c7d9c100a0": [["count", "plural", { "one": [["count"], " requiere inicio de sesión"], "other": [["count"], " requieren inicio de sesión"] }]],
   "fe670bac1732e300": ["Esta sesión puede ver los proveedores, pero no cambiar sus ajustes en: ", ["environments"]],
   "59f4536684883ae6": ["Ningún proyecto de este entorno puede leer ", ["host"], "/", ["repository"], "."],
   "932382623564401f": "Pega la URL completa de la pull request; este hilo no tiene ningún repositorio con el que resolver el número.",
