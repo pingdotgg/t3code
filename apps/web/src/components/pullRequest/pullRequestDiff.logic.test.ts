@@ -1,7 +1,11 @@
 import type { FileDiffMetadata } from "@pierre/diffs";
 import { describe, expect, it } from "vite-plus/test";
 
-import { getFileViewedRange, isLineInFileDiff } from "./pullRequestDiff.logic";
+import {
+  getFileViewedRange,
+  isLineInFileDiff,
+  resolveFileViewedStep,
+} from "./pullRequestDiff.logic";
 
 function fileWithHunks(
   hunks: ReadonlyArray<{
@@ -37,5 +41,35 @@ describe("getFileViewedRange", () => {
     expect(getFileViewedRange(files, "b.ts", "c.ts")).toEqual(files.slice(0, 3));
     expect(getFileViewedRange(files, "c.ts", "b.ts")).toEqual(files.slice(0, 3));
     expect(getFileViewedRange(files, "a.ts", "a.ts")).toEqual([files[1]]);
+  });
+});
+
+describe("resolveFileViewedStep", () => {
+  const tops: Record<string, number> = { a: 0, b: 32, c: 400, d: 1200 };
+  const step = (viewed: string, collapsed: string, top: number) =>
+    resolveFileViewedStep(
+      Object.keys(tops).map((id) => ({
+        id,
+        viewed: viewed.includes(id),
+        collapsed: collapsed.includes(id),
+      })),
+      (id) => tops[id],
+      { top, height: 500 },
+    );
+
+  it("marks the first file on screen still to review and moves to the next unviewed one", () => {
+    expect(step("a", "a", 0)).toEqual({ mark: "b", next: "c" });
+    expect(step("ac", "ac", 0)).toEqual({ mark: "b", next: "d" });
+    // Only the last pixels of b are left above c.
+    expect(step("a", "a", 390)).toEqual({ mark: "c", next: "d" });
+  });
+
+  it("folds an open viewed file instead of marking the one below it", () => {
+    expect(step("ab", "a", 32)).toEqual({ mark: "b", next: "c" });
+  });
+
+  it("shows an unviewed file below the screen without marking it", () => {
+    expect(step("abc", "abc", 0)).toEqual({ mark: null, next: "d" });
+    expect(step("abcd", "abcd", 0)).toEqual({ mark: null, next: null });
   });
 });

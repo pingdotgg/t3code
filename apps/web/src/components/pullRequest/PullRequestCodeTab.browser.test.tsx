@@ -409,6 +409,47 @@ it("leaves another file's conversation alone during a review and still marks Shi
   await expect.element(checkboxes.nth(0)).not.toBeChecked();
 });
 
+it("marks files viewed in order from the keyboard, undoes the last, and ignores typing", async () => {
+  const { tab } = setup({ paged: true });
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, diffFilesCollapsed: false });
+  using _preferences = {
+    [Symbol.dispose]() {
+      __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    },
+  };
+  mocks.viewedPaths = new Set(["early-1.test.ts"]);
+  const container = pagedContainer();
+  await using screen = await render(
+    <>
+      <input aria-label="Composer" />
+      {tab(0)}
+    </>,
+    { container },
+  );
+  await expect.element(screen.getByText("early-0.ts", { exact: true }).first()).toBeVisible();
+
+  await userEvent.type(screen.getByRole("textbox", { name: "Composer" }), "v");
+  expect([...mocks.viewedPaths!]).toEqual(["early-1.test.ts"]);
+  screen.getByRole("textbox", { name: "Composer" }).element().blur();
+
+  const expectAtTop = (path: string) =>
+    vi.waitFor(() => {
+      const top = container.querySelector(".diff-render-surface")!.getBoundingClientRect().top;
+      const header = screen.getByText(path, { exact: true }).first().element();
+      expect(Math.abs(header.getBoundingClientRect().top - top)).toBeLessThan(32);
+    });
+  await userEvent.keyboard("v");
+  await expectAtTop("early-10.ts");
+  expect([...mocks.viewedPaths!]).toEqual(["early-1.test.ts", "early-0.ts"]);
+  await userEvent.keyboard("v");
+  await expectAtTop("early-11.ts");
+  expect([...mocks.viewedPaths!]).toEqual(["early-1.test.ts", "early-0.ts", "early-10.ts"]);
+
+  await userEvent.keyboard("{Shift>}V{/Shift}");
+  await expectAtTop("early-10.ts");
+  expect([...mocks.viewedPaths!]).toEqual(["early-1.test.ts", "early-0.ts"]);
+});
+
 function pagedContainer() {
   const container = document.createElement("div");
   container.className = "flex h-[500px] w-[900px]";
