@@ -7,7 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
+import { GlobalFlag, Prompt } from "effect/cli";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
@@ -16,9 +16,17 @@ import * as ServiceProtection from "../cloud/serviceProtection.ts";
 import { compareExactServiceVersions, SERVICE_ENV_FILE } from "../cloud/serviceProtocol.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
-import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
+import { resolveCliAuthConfig } from "./config.ts";
 import { resolveEntryPath, resolveHostCliHint } from "./invocation.ts";
 import { createUpdateProgress } from "./updateProgress.ts";
+import type {
+  InstallServiceFlags,
+  ProtectServiceFlags,
+  RestartServiceFlags,
+  ShowServiceStatusFlags,
+  UninstallServiceFlags,
+  UpdateServiceFlags,
+} from "./serviceCommand.ts";
 
 export const layer = (config: ServerConfig.ServerConfig["Service"]) =>
   Layer.unwrap(
@@ -248,149 +256,116 @@ const runServiceCommand = Effect.fn("cli.service.run")(function* <A, E, R>(
   return yield* run.pipe(Effect.provide(Layer.merge(layer(config), ServerConfig.layer(config))));
 });
 
-const serviceReconcileFlags = {
-  ...projectLocationFlags,
-  allowDowngrade: Flag.Boolean("allow-downgrade").pipe(
-    Flag.withDescription("Allow replacing a newer installed service with this older CLI version."),
-    Flag.withDefault(false),
-  ),
-};
-
-const serviceInstallCommand = Command.make("install", serviceReconcileFlags).pipe(
-  Command.withDescription(
-    "Install T3 Code as a background service for this user. `t3 up` also chooses how your other devices reach it.",
-  ),
-  Command.withHandler((flags) =>
-    runServiceCommand(
-      flags,
-      Effect.gen(function* () {
-        const progress = createUpdateProgress();
-        const result = yield* reconcileService({
-          allowDowngrade: flags.allowDowngrade,
-          onProgress: progress.report,
-        }).pipe(Effect.ensuring(Effect.sync(progress.finish)));
-        if (!result.changed) {
-          yield* Console.log(
-            `T3 Code service is already installed with t3@${packageJson.version} (${yield* resolveEntryPath}).`,
-          );
-          return;
-        }
-        yield* Console.log(formatServiceChange(result));
-        if (!result.previouslyInstalled) {
-          const upCommand = yield* resolveHostCliHint("up", flags.baseDir);
-          yield* Console.log(`Run \`${upCommand}\` to choose how your other devices reach it.`);
-        }
-      }),
-    ),
-  ),
-);
-
-const serviceUpdateCommand = Command.make("update", serviceReconcileFlags).pipe(
-  Command.withDescription("Deprecated. Run `t3 update` to move to a newer release."),
-  Command.unlisted,
-  Command.withHandler((flags) =>
-    runServiceCommand(
-      flags,
-      Effect.gen(function* () {
+export const installService = (flags: InstallServiceFlags) =>
+  runServiceCommand(
+    flags,
+    Effect.gen(function* () {
+      const progress = createUpdateProgress();
+      const result = yield* reconcileService({
+        allowDowngrade: flags.allowDowngrade,
+        onProgress: progress.report,
+      }).pipe(Effect.ensuring(Effect.sync(progress.finish)));
+      if (!result.changed) {
         yield* Console.log(
-          "`t3 service update` is deprecated: run `t3 update` to move to a newer release, or `t3 service install` to repair the service. Repairing now.",
+          `T3 Code service is already installed with t3@${packageJson.version} (${yield* resolveEntryPath}).`,
         );
-        const result = yield* reconcileService({ allowDowngrade: flags.allowDowngrade });
-        if (!result.changed) {
-          yield* Console.log(
-            `T3 Code service is already using t3@${packageJson.version} (${yield* resolveEntryPath}).`,
-          );
-          return;
-        }
-        yield* Console.log(formatServiceChange(result));
-      }),
-    ),
-  ),
-);
+        return;
+      }
+      yield* Console.log(formatServiceChange(result));
+      if (!result.previouslyInstalled) {
+        const upCommand = yield* resolveHostCliHint("up", flags.baseDir);
+        yield* Console.log(`Run \`${upCommand}\` to choose how your other devices reach it.`);
+      }
+    }),
+  );
 
-const serviceRestartCommand = Command.make("restart", projectLocationFlags).pipe(
-  Command.withDescription(
-    "Restart the background service. Picks up a version installed by `t3 update` that was not restarted at the time.",
-  ),
-  Command.withHandler((flags) =>
-    runServiceCommand(
-      flags,
-      Effect.gen(function* () {
-        const service = yield* BootService.BootService;
-        const status = yield* service.status;
-        const outcome = yield* service.restart;
-        const onVersion =
-          status.installedVersion === undefined ? "" : ` on t3@${status.installedVersion}`;
+export const updateService = (flags: UpdateServiceFlags) =>
+  runServiceCommand(
+    flags,
+    Effect.gen(function* () {
+      yield* Console.log(
+        "`t3 service update` is deprecated: run `t3 update` to move to a newer release, or `t3 service install` to repair the service. Repairing now.",
+      );
+      const result = yield* reconcileService({ allowDowngrade: flags.allowDowngrade });
+      if (!result.changed) {
         yield* Console.log(
-          outcome === "restarted"
-            ? `Restarted the T3 Code service${onVersion}.`
-            : outcome === "queued"
-              ? `Queued a restart of the T3 Code service${onVersion}. This session runs inside the service and disconnects when it goes down.\nLogs: ${status.logPath}`
-              : status.otherBaseDir !== undefined
-                ? `The T3 Code service serves ${status.otherBaseDir}, so it was not restarted. Pass \`${BootService.formatBootServiceBaseDirOption(status.otherBaseDir)}\` to restart it.`
-                : status.installed
-                  ? `A T3 Code service definition was found, but its T3 home could not be determined, so it was not restarted. Check ${status.unitPath}.`
-                  : "T3 Code service is not installed.",
+          `T3 Code service is already using t3@${packageJson.version} (${yield* resolveEntryPath}).`,
         );
-      }),
-    ),
-  ),
-);
+        return;
+      }
+      yield* Console.log(formatServiceChange(result));
+    }),
+  );
 
-const serviceUninstallCommand = Command.make("uninstall", projectLocationFlags).pipe(
-  Command.withDescription("Stop and remove the T3 Code background service."),
-  Command.withHandler((flags) =>
-    runServiceCommand(
-      flags,
-      Effect.gen(function* () {
-        const service = yield* BootService.BootService;
-        // An unreadable unit stays removable; only a unit known to serve another home is kept.
-        const otherBaseDir = yield* service.status.pipe(
-          Effect.map((status) => status.otherBaseDir),
-          Effect.orElseSucceed(() => undefined),
-        );
-        if (otherBaseDir !== undefined) {
-          yield* Console.log(
-            `The T3 Code service serves ${otherBaseDir}, so it was not removed. Pass \`${BootService.formatBootServiceBaseDirOption(otherBaseDir)}\` to remove it.`,
-          );
-          return;
-        }
-        const removed = yield* service.uninstall;
+export const restartService = (flags: RestartServiceFlags) =>
+  runServiceCommand(
+    flags,
+    Effect.gen(function* () {
+      const service = yield* BootService.BootService;
+      const status = yield* service.status;
+      const outcome = yield* service.restart;
+      const onVersion =
+        status.installedVersion === undefined ? "" : ` on t3@${status.installedVersion}`;
+      yield* Console.log(
+        outcome === "restarted"
+          ? `Restarted the T3 Code service${onVersion}.`
+          : outcome === "queued"
+            ? `Queued a restart of the T3 Code service${onVersion}. This session runs inside the service and disconnects when it goes down.\nLogs: ${status.logPath}`
+            : status.otherBaseDir !== undefined
+              ? `The T3 Code service serves ${status.otherBaseDir}, so it was not restarted. Pass \`${BootService.formatBootServiceBaseDirOption(status.otherBaseDir)}\` to restart it.`
+              : status.installed
+                ? `A T3 Code service definition was found, but its T3 home could not be determined, so it was not restarted. Check ${status.unitPath}.`
+                : "T3 Code service is not installed.",
+      );
+    }),
+  );
+
+export const uninstallService = (flags: UninstallServiceFlags) =>
+  runServiceCommand(
+    flags,
+    Effect.gen(function* () {
+      const service = yield* BootService.BootService;
+      // An unreadable unit stays removable; only a unit known to serve another home is kept.
+      const otherBaseDir = yield* service.status.pipe(
+        Effect.map((status) => status.otherBaseDir),
+        Effect.orElseSucceed(() => undefined),
+      );
+      if (otherBaseDir !== undefined) {
         yield* Console.log(
-          removed ? "Removed the T3 Code service." : "T3 Code service is not installed.",
+          `The T3 Code service serves ${otherBaseDir}, so it was not removed. Pass \`${BootService.formatBootServiceBaseDirOption(otherBaseDir)}\` to remove it.`,
         );
-      }),
-    ),
-  ),
-);
+        return;
+      }
+      const removed = yield* service.uninstall;
+      yield* Console.log(
+        removed ? "Removed the T3 Code service." : "T3 Code service is not installed.",
+      );
+    }),
+  );
 
-const serviceStatusCommand = Command.make("status", projectLocationFlags).pipe(
-  Command.withDescription("Show whether the T3 Code background service is installed."),
-  Command.withHandler((flags) =>
-    runServiceCommand(
-      flags,
-      Effect.gen(function* () {
-        const service = yield* BootService.BootService;
-        const path = yield* Path.Path;
-        const status = yield* service.status;
-        const protection =
-          status.installed && (yield* HostProcess.Platform) === "linux"
-            ? yield* ServiceProtection.readProtection(path.dirname(status.unitPath)).pipe(
-                Effect.provide(ProcessRunner.layer),
-              )
-            : undefined;
-        const commands = {
-          install: yield* resolveHostCliHint("service install", flags.baseDir),
-          restart: yield* resolveHostCliHint("service restart", flags.baseDir),
-          update: yield* resolveHostCliHint("update", flags.baseDir, [
-            status.installedVersion ?? packageJson.version,
-          ]),
-        };
-        yield* Console.log(formatServiceStatus(status, packageJson.version, commands, protection));
-      }),
-    ),
-  ),
-);
+export const showServiceStatus = (flags: ShowServiceStatusFlags) =>
+  runServiceCommand(
+    flags,
+    Effect.gen(function* () {
+      const service = yield* BootService.BootService;
+      const path = yield* Path.Path;
+      const status = yield* service.status;
+      const protection =
+        status.installed && (yield* HostProcess.Platform) === "linux"
+          ? yield* ServiceProtection.readProtection(path.dirname(status.unitPath)).pipe(
+              Effect.provide(ProcessRunner.layer),
+            )
+          : undefined;
+      const commands = {
+        install: yield* resolveHostCliHint("service install", flags.baseDir),
+        restart: yield* resolveHostCliHint("service restart", flags.baseDir),
+        update: yield* resolveHostCliHint("update", flags.baseDir, [
+          status.installedVersion ?? packageJson.version,
+        ]),
+      };
+      yield* Console.log(formatServiceStatus(status, packageJson.version, commands, protection));
+    }),
+  );
 
 const formatDropIns = (dropIns: ReadonlyArray<ServiceProtection.DropIn>) =>
   dropIns.map(
@@ -400,122 +375,95 @@ const formatDropIns = (dropIns: ReadonlyArray<ServiceProtection.DropIn>) =>
 const confirm = (yes: boolean, message: string) =>
   yes ? Effect.succeed(true) : Prompt.run(Prompt.Confirm({ message, initial: false }));
 
-const serviceProtectCommand = Command.make("protect", {
-  ...projectLocationFlags,
-  undo: Flag.Boolean("undo").pipe(
-    Flag.withDescription("Remove the protection this command set up."),
-    Flag.withDefault(false),
-  ),
-  yes: Flag.Boolean("yes").pipe(
-    Flag.withDescription("Answer yes to every question, including SSH and Tailscale."),
-    Flag.withDefault(false),
-  ),
-}).pipe(
-  Command.withDescription(
-    "Protect the T3 Code server from agents under memory pressure (Linux with systemd). Asks for sudo.",
-  ),
-  Command.withHandler((flags) =>
+export const protectService = Effect.fn("cli.service.protectService")(function* (
+  flags: ProtectServiceFlags,
+) {
+  const unsupported = "Service protection needs Linux with systemd.";
+  if ((yield* HostProcess.Platform) !== "linux") return yield* Console.log(unsupported);
+  // Before resolving config, which creates T3 directories that root would then own.
+  if ((yield* HostProcess.UserId) === 0) {
+    return yield* Console.log(
+      "Run `t3 service protect` as the user that runs T3 Code, without sudo. It asks for sudo when it needs root.",
+    );
+  }
+  return yield* runServiceCommand(
+    flags,
     Effect.gen(function* () {
-      const unsupported = "Service protection needs Linux with systemd.";
-      if ((yield* HostProcess.Platform) !== "linux") return yield* Console.log(unsupported);
-      // Before resolving config, which creates T3 directories that root would then own.
-      if ((yield* HostProcess.UserId) === 0) {
-        return yield* Console.log(
-          "Run `t3 service protect` as the user that runs T3 Code, without sudo. It asks for sudo when it needs root.",
-        );
+      const uid = yield* HostProcess.UserId;
+      const remote = yield* ServiceProtection.detectRemoteAccessUnits;
+      const { unitPath } = yield* (yield* BootService.BootService).status;
+      if (uid === undefined || remote === undefined || unitPath === "") {
+        return yield* Console.log(unsupported);
       }
-      return yield* runServiceCommand(
-        flags,
-        Effect.gen(function* () {
-          const uid = yield* HostProcess.UserId;
-          const remote = yield* ServiceProtection.detectRemoteAccessUnits;
-          const { unitPath } = yield* (yield* BootService.BootService).status;
-          if (uid === undefined || remote === undefined || unitPath === "") {
-            return yield* Console.log(unsupported);
-          }
-          const userUnitDir = (yield* Path.Path).dirname(unitPath);
-          const restart = yield* resolveHostCliHint("service restart", flags.baseDir);
+      const userUnitDir = (yield* Path.Path).dirname(unitPath);
+      const restart = yield* resolveHostCliHint("service restart", flags.baseDir);
 
-          if (flags.undo) {
-            const installed = yield* ServiceProtection.installedProtection(
-              ServiceProtection.protectionPlan({
-                uid,
-                userUnitDir,
-                remoteAccessUnits: ServiceProtection.REMOTE_ACCESS_UNITS,
-              }),
-            );
-            if (installed === undefined) {
-              return yield* Console.log("T3 Code service protection is not set up.");
-            }
-            yield* Console.log(
-              [
-                "Removes:",
-                ...[...installed.system, ...installed.user, installed.managerDefaults].map(
-                  ({ path, shared }) =>
-                    `  ${path}${shared === true ? " (kept while another user is protected)" : ""}`,
-                ),
-              ].join("\n"),
-            );
-            if (!(yield* confirm(flags.yes, "Remove T3 Code service protection?"))) return;
-            yield* ServiceProtection.removeProtection(installed);
-            return yield* Console.log(
-              `Removed T3 Code service protection. The server's OOM score returns to normal after \`${restart}\`.`,
-            );
-          }
-
-          yield* Console.log(
-            [
-              "Keeps T3 Code running when agents fill this machine's memory:",
-              "  - reserves memory for the T3 Code server, so the kernel takes memory from agents first",
-              "  - makes the out-of-memory killer pick agents before the server",
-              "It adds systemd drop-in files and changes nothing else. Undo with `t3 service protect --undo`.",
-            ].join("\n"),
-          );
-          const names = remote.map((unit) => unit.replace(/\.service$/, "")).join(" and ");
-          const protectRemote =
-            remote.length > 0 &&
-            (yield* confirm(
-              flags.yes,
-              `Also protect ${names} so you can still reach this machine under memory pressure?`,
-            ));
-          const plan = ServiceProtection.protectionPlan({
+      if (flags.undo) {
+        const installed = yield* ServiceProtection.installedProtection(
+          ServiceProtection.protectionPlan({
             uid,
             userUnitDir,
-            remoteAccessUnits: protectRemote ? remote : [],
-          });
-          yield* Console.log(
-            [
-              "Drop-ins it writes, as root through sudo:",
-              ...formatDropIns(plan.system),
-              "As you:",
-              ...formatDropIns([plan.managerDefaults, ...plan.user]),
-            ].join("\n"),
-          );
-          const memoryController = yield* ServiceProtection.memoryControllerAvailable;
-          if (!memoryController) {
-            yield* Console.log(`Only the OOM scores can apply: ${MEMORY_CONTROLLER_DISABLED}`);
-          }
-          if (!(yield* confirm(flags.yes, "Apply these settings?"))) return;
-          yield* ServiceProtection.applyProtection(plan);
-          yield* Console.log(
-            memoryController
-              ? `Protected T3 Code. Memory protection applies now; the server takes its OOM score after \`${restart}\`. Undo with \`t3 service protect --undo\`.`
-              : `Protected T3 Code's OOM score; the server takes it after \`${restart}\`. Memory protection applies once the kernel's memory controller is enabled. Undo with \`t3 service protect --undo\`.`,
-          );
-        }).pipe(Effect.provide(ProcessRunner.layer)),
-      );
-    }),
-  ),
-);
+            remoteAccessUnits: ServiceProtection.REMOTE_ACCESS_UNITS,
+          }),
+        );
+        if (installed === undefined) {
+          return yield* Console.log("T3 Code service protection is not set up.");
+        }
+        yield* Console.log(
+          [
+            "Removes:",
+            ...[...installed.system, ...installed.user, installed.managerDefaults].map(
+              ({ path, shared }) =>
+                `  ${path}${shared === true ? " (kept while another user is protected)" : ""}`,
+            ),
+          ].join("\n"),
+        );
+        if (!(yield* confirm(flags.yes, "Remove T3 Code service protection?"))) return;
+        yield* ServiceProtection.removeProtection(installed);
+        return yield* Console.log(
+          `Removed T3 Code service protection. The server's OOM score returns to normal after \`${restart}\`.`,
+        );
+      }
 
-export const serviceCommand = Command.make("service").pipe(
-  Command.withDescription("Manage the T3 Code background service."),
-  Command.withSubcommands([
-    serviceInstallCommand,
-    serviceRestartCommand,
-    serviceUninstallCommand,
-    serviceStatusCommand,
-    serviceProtectCommand,
-    serviceUpdateCommand,
-  ]),
-);
+      yield* Console.log(
+        [
+          "Keeps T3 Code running when agents fill this machine's memory:",
+          "  - reserves memory for the T3 Code server, so the kernel takes memory from agents first",
+          "  - makes the out-of-memory killer pick agents before the server",
+          "It adds systemd drop-in files and changes nothing else. Undo with `t3 service protect --undo`.",
+        ].join("\n"),
+      );
+      const names = remote.map((unit) => unit.replace(/\.service$/, "")).join(" and ");
+      const protectRemote =
+        remote.length > 0 &&
+        (yield* confirm(
+          flags.yes,
+          `Also protect ${names} so you can still reach this machine under memory pressure?`,
+        ));
+      const plan = ServiceProtection.protectionPlan({
+        uid,
+        userUnitDir,
+        remoteAccessUnits: protectRemote ? remote : [],
+      });
+      yield* Console.log(
+        [
+          "Drop-ins it writes, as root through sudo:",
+          ...formatDropIns(plan.system),
+          "As you:",
+          ...formatDropIns([plan.managerDefaults, ...plan.user]),
+        ].join("\n"),
+      );
+      const memoryController = yield* ServiceProtection.memoryControllerAvailable;
+      if (!memoryController) {
+        yield* Console.log(`Only the OOM scores can apply: ${MEMORY_CONTROLLER_DISABLED}`);
+      }
+      if (!(yield* confirm(flags.yes, "Apply these settings?"))) return;
+      yield* ServiceProtection.applyProtection(plan);
+      yield* Console.log(
+        memoryController
+          ? `Protected T3 Code. Memory protection applies now; the server takes its OOM score after \`${restart}\`. Undo with \`t3 service protect --undo\`.`
+          : `Protected T3 Code's OOM score; the server takes it after \`${restart}\`. Memory protection applies once the kernel's memory controller is enabled. Undo with \`t3 service protect --undo\`.`,
+      );
+    }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+});

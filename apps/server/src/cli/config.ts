@@ -31,7 +31,7 @@ import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntim
 import { isServerOwnershipHeld } from "../serverOwnership.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
 import { baseDirFlag, devUrlFlag } from "./serverFlags.ts";
-export { baseDirFlag, sharedServerCommandFlags } from "./serverFlags.ts";
+export { baseDirFlag, projectLocationFlags } from "./serverFlags.ts";
 
 export const traceFileConfig = Config.String("T3CODE_TRACE_FILE").pipe(
   Config.option,
@@ -185,10 +185,6 @@ export interface CliAuthLocationFlags {
 export const authLocationFlags = {
   baseDir: baseDirFlag,
   devUrl: devUrlFlag,
-} as const;
-
-export const projectLocationFlags = {
-  baseDir: baseDirFlag,
 } as const;
 
 const resolveOptionPrecedence = <Value>(

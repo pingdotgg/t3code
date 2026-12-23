@@ -29,11 +29,11 @@ import {
   launchModelSelection,
   readLatestMessages,
   resolveProject,
-  threadCommand,
   ThreadToolSessionConnector,
   type ThreadTools,
   waitForRun,
 } from "./thread.ts";
+import { threadCommand } from "./threadCommand.ts";
 
 const provideToolSession = (call: McpToolSession["call"]) =>
   Effect.provideService(ThreadToolSessionConnector, () => Effect.succeed({ call }));

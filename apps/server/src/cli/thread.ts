@@ -35,7 +35,7 @@ import * as Schema from "effect/Schema";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
 import * as Struct from "effect/Struct";
-import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
+import { GlobalFlag } from "effect/cli";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
@@ -45,7 +45,14 @@ import { expandHomePath } from "../os-jank.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
 import { unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
-import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
+import { resolveCliAuthConfig } from "./config.ts";
+import type {
+  ConfigureThreadFlags,
+  ListThreadsFlags,
+  SendToThreadFlags,
+  ShowThreadFlags,
+  StartThreadFlags,
+} from "./threadCommand.ts";
 
 /**
  * Short enough that a run which stops to ask the user something is noticed
@@ -1006,22 +1013,6 @@ export const launchModelSelection = Effect.fn("cli.thread.launchModelSelection")
   };
 });
 
-export const jsonFlag = Flag.Boolean("json").pipe(
-  Flag.withDescription("Print JSON instead of text."),
-  Flag.withDefault(false),
-);
-const waitFlag = Flag.Boolean("wait").pipe(
-  Flag.withDescription(
-    "Wait for the agent to finish and print its reply. Exits 1 if the run fails and 2 if it waits for an answer.",
-  ),
-  Flag.withDefault(false),
-);
-const outputSchemaFlag = Flag.String("output-schema").pipe(
-  Flag.withDescription(
-    "File holding a JSON Schema. The agent must return data matching it; --wait --json prints it as `output`.",
-  ),
-  Flag.optional,
-);
 const decodeOutputSchema = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json)),
 );
@@ -1037,22 +1028,6 @@ const readOutputSchema = Effect.fn("cli.thread.readOutputSchema")(function* (
     .pipe(Effect.mapError(usage));
   return { outputSchema: yield* decodeOutputSchema(text).pipe(Effect.mapError(usage)) };
 });
-const messageArgument = Argument.String("message").pipe(
-  Argument.withDescription("Message for the agent, or - to read it from stdin."),
-);
-const threadArgument = Argument.String("thread").pipe(Argument.withDescription("Thread id."));
-
-const providerFlag = Flag.String("provider").pipe(
-  Flag.withDescription("Provider instance id. Pass with --model."),
-  Flag.optional,
-);
-const modelOptionFlag = Flag.String("option").pipe(
-  Flag.withDescription(
-    "Model option as id=value (Codex: reasoningEffort=high; Claude: effort=high). Ids depend on the model. Repeat for more. Needs --provider and --model.",
-  ),
-  Flag.atLeast(0),
-);
-
 const decodeThreadIdValue = Schema.decodeUnknownEffect(ThreadId);
 const decodeTitle = Schema.decodeUnknownEffect(TrimmedNonEmptyString);
 const decodeThreadId = (value: string) =>
@@ -1062,126 +1037,75 @@ const decodeThreadId = (value: string) =>
     ),
   );
 
-const threadListCommand = Command.make("list", {
-  ...projectLocationFlags,
-  project: Flag.String("project").pipe(
-    Flag.withDescription("Project id or a path inside the project. Defaults to this directory."),
-    Flag.withDefault("."),
-  ),
-  json: jsonFlag,
-}).pipe(
-  Command.withDescription("List a project's threads, newest first."),
-  Command.withHandler((flags) =>
-    withThreadTools(
-      flags,
-      Effect.fn("cli.thread.list")(function* (tools) {
-        const project = yield* resolveProject(tools, flags.project);
-        const threads: Array<OrchestratorMcpThreadListItem> = [];
-        let cursor: number | null = 0;
-        while (cursor !== null) {
-          const page: OrchestratorMcpThreadListResult = yield* tools.call(
-            "t3_thread_list",
-            { projectId: project.id, includeSubagents: true, limit: 100, cursor },
-            OrchestratorMcpThreadListResult,
-          );
-          threads.push(
-            ...page.threads.filter((thread) => thread.relationshipToParent !== "subagent"),
-          );
-          cursor = page.nextCursor;
-        }
-        if (flags.json) {
-          return yield* printJson(
-            yield* Effect.forEach(threads, (thread) => withAllPullRequests(tools, thread)),
-          );
-        }
-        for (const thread of threads) {
-          const status = thread.waitingForInput === true ? "needs input" : thread.status;
-          yield* Console.log(`${thread.threadId}  ${status.padEnd(11)}  ${thread.title}`);
-        }
-      }),
-    ).pipe(reportThreadErrors),
-  ),
-);
+export const listThreads = (flags: ListThreadsFlags) =>
+  withThreadTools(
+    flags,
+    Effect.fn("cli.thread.list")(function* (tools) {
+      const project = yield* resolveProject(tools, flags.project);
+      const threads: Array<OrchestratorMcpThreadListItem> = [];
+      let cursor: number | null = 0;
+      while (cursor !== null) {
+        const page: OrchestratorMcpThreadListResult = yield* tools.call(
+          "t3_thread_list",
+          { projectId: project.id, includeSubagents: true, limit: 100, cursor },
+          OrchestratorMcpThreadListResult,
+        );
+        threads.push(
+          ...page.threads.filter((thread) => thread.relationshipToParent !== "subagent"),
+        );
+        cursor = page.nextCursor;
+      }
+      if (flags.json) {
+        return yield* printJson(
+          yield* Effect.forEach(threads, (thread) => withAllPullRequests(tools, thread)),
+        );
+      }
+      for (const thread of threads) {
+        const status = thread.waitingForInput === true ? "needs input" : thread.status;
+        yield* Console.log(`${thread.threadId}  ${status.padEnd(11)}  ${thread.title}`);
+      }
+    }),
+  ).pipe(reportThreadErrors);
 
-const threadStartCommand = Command.make("start", {
-  ...projectLocationFlags,
-  project: Argument.String("project").pipe(
-    Argument.withDescription("Project id or a path inside the project, such as ."),
-  ),
-  message: messageArgument,
-  title: Flag.String("title").pipe(
-    Flag.withDescription("Thread title. Defaults to the message's first line."),
-    Flag.optional,
-  ),
-  generateTitle: Flag.Boolean("generate-title").pipe(
-    Flag.withDescription(
-      "Generate the thread's title from the message. Until it's ready, the thread shows --title or the first line.",
-    ),
-    Flag.withDefault(false),
-  ),
-  provider: providerFlag,
-  model: Flag.String("model").pipe(
-    Flag.withDescription("Model slug. Defaults to the project's default model."),
-    Flag.optional,
-  ),
-  option: modelOptionFlag,
-  worktree: Flag.String("worktree").pipe(
-    Flag.withDescription(
-      "Run in a new git worktree based on this branch, tag, or commit, instead of the project folder.",
-    ),
-    Flag.optional,
-  ),
-  branch: Flag.String("branch").pipe(
-    Flag.withDescription("Branch name for the new worktree."),
-    Flag.optional,
-  ),
-  outputSchema: outputSchemaFlag,
-  wait: waitFlag,
-  json: jsonFlag,
-}).pipe(
-  Command.withDescription("Start a thread in a project and print its id."),
-  Command.withHandler((flags) =>
-    Effect.gen(function* () {
-      const message = yield* readMessageArgument(flags.message);
-      const output = yield* readOutputSchema(flags.outputSchema);
-      const workspaceStrategy = yield* launchWorkspaceStrategy(flags);
-      const modelSelection = yield* launchModelSelection(flags);
-      const launch = launchTitle(flags.title, message);
-      const title = yield* decodeTitle(launch.title).pipe(
-        Effect.mapError((cause) => new ThreadUsageError({ detail: "The title is empty.", cause })),
+export const startThread = Effect.fn("cli.thread.startThread")(function* (flags: StartThreadFlags) {
+  const message = yield* readMessageArgument(flags.message);
+  const output = yield* readOutputSchema(flags.outputSchema);
+  const workspaceStrategy = yield* launchWorkspaceStrategy(flags);
+  const modelSelection = yield* launchModelSelection(flags);
+  const launch = launchTitle(flags.title, message);
+  const title = yield* decodeTitle(launch.title).pipe(
+    Effect.mapError((cause) => new ThreadUsageError({ detail: "The title is empty.", cause })),
+  );
+  yield* withThreadTools(
+    flags,
+    Effect.fn("cli.thread.start")(function* (tools) {
+      const project = yield* resolveProject(tools, flags.project);
+      const launched = yield* tools.call(
+        "t3_thread_launch",
+        {
+          projectId: project.id,
+          title,
+          ...(flags.generateTitle || launch.generateTitle ? { generateTitle: true } : {}),
+          message,
+          ...output,
+          ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
+          ...(modelSelection === undefined ? {} : { modelSelection }),
+        },
+        ThreadLaunchResult,
       );
-      yield* withThreadTools(
-        flags,
-        Effect.fn("cli.thread.start")(function* (tools) {
-          const project = yield* resolveProject(tools, flags.project);
-          const launched = yield* tools.call(
-            "t3_thread_launch",
-            {
-              projectId: project.id,
-              title,
-              ...(flags.generateTitle || launch.generateTitle ? { generateTitle: true } : {}),
-              message,
-              ...output,
-              ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
-              ...(modelSelection === undefined ? {} : { modelSelection }),
-            },
-            ThreadLaunchResult,
-          );
-          if (flags.wait && launched.runId !== null) {
-            if (!flags.json) yield* Console.error(`Thread ${launched.threadId}`);
-            return yield* finishRun(tools, {
-              threadId: launched.threadId,
-              runId: launched.runId,
-              json: flags.json,
-              followWakes: true,
-            });
-          }
-          yield* flags.json ? printJson(launched) : Console.log(launched.threadId);
-        }),
-      );
-    }).pipe(reportThreadErrors),
-  ),
-);
+      if (flags.wait && launched.runId !== null) {
+        if (!flags.json) yield* Console.error(`Thread ${launched.threadId}`);
+        return yield* finishRun(tools, {
+          threadId: launched.threadId,
+          runId: launched.runId,
+          json: flags.json,
+          followWakes: true,
+        });
+      }
+      yield* flags.json ? printJson(launched) : Console.log(launched.threadId);
+    }),
+  );
+}, reportThreadErrors);
 
 const PendingRequestList = Schema.Struct({ requestIds: Schema.Array(RuntimeRequestId) });
 const PendingQuestions = Schema.Struct({
@@ -1280,205 +1204,140 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
   return requestId;
 });
 
-const threadSendCommand = Command.make("send", {
-  ...projectLocationFlags,
-  thread: threadArgument,
-  message: messageArgument,
-  fresh: Flag.Boolean("fresh").pipe(
-    Flag.withDescription(
-      "Start a new provider session without the thread's earlier context, like /clear in the composer.",
-    ),
-    Flag.withDefault(false),
-  ),
-  outputSchema: outputSchemaFlag,
-  wait: waitFlag,
-  json: jsonFlag,
-}).pipe(
-  Command.withDescription(
-    "Send a message to a thread. A busy thread gets it as its next turn; nothing is interrupted. A thread waiting on a question gets it as the answer.",
-  ),
-  Command.withHandler((flags) =>
-    Effect.gen(function* () {
-      const threadId = yield* decodeThreadId(flags.thread);
-      const message = yield* readMessageArgument(flags.message);
-      const output = yield* readOutputSchema(flags.outputSchema);
-      yield* withThreadTools(
-        flags,
-        Effect.fn("cli.thread.send")(function* (tools) {
-          // Work already running when this is sent is not this message's to wait for.
-          const followWakes = flags.wait ? yield* threadIsIdle(tools, threadId) : false;
-          const requestId = yield* answerPendingQuestion(tools, threadId, message, flags.fresh);
-          if (requestId !== null) {
-            if (flags.wait) {
-              const { thread } = yield* tools.call(
-                "t3_thread_read",
-                { threadId, limit: 1, runLimit: 1 },
-                OrchestratorMcpThreadReadResult,
-              );
-              const runId = thread.activeRunId ?? thread.latestRunId;
-              if (runId !== null) {
-                return yield* finishRun(tools, { threadId, runId, json: flags.json, followWakes });
-              }
-            }
-            return yield* flags.json
-              ? printJson({ threadId, requestId, delivery: "answered" })
-              : Console.log("Answered.");
-          }
-          const sent = yield* tools.call(
-            "t3_thread_send",
-            {
-              threadId,
-              message,
-              mode: "queue",
-              ...(flags.fresh ? { freshContext: true } : {}),
-              ...output,
-            },
-            OrchestratorMcpThreadSendResult,
+export const sendToThread = Effect.fn("cli.thread.sendToThread")(function* (
+  flags: SendToThreadFlags,
+) {
+  const threadId = yield* decodeThreadId(flags.thread);
+  const message = yield* readMessageArgument(flags.message);
+  const output = yield* readOutputSchema(flags.outputSchema);
+  yield* withThreadTools(
+    flags,
+    Effect.fn("cli.thread.send")(function* (tools) {
+      // Work already running when this is sent is not this message's to wait for.
+      const followWakes = flags.wait ? yield* threadIsIdle(tools, threadId) : false;
+      const requestId = yield* answerPendingQuestion(tools, threadId, message, flags.fresh);
+      if (requestId !== null) {
+        if (flags.wait) {
+          const { thread } = yield* tools.call(
+            "t3_thread_read",
+            { threadId, limit: 1, runLimit: 1 },
+            OrchestratorMcpThreadReadResult,
           );
-          if (flags.wait) {
-            return yield* finishRun(tools, {
-              threadId,
-              runId: sent.runId,
-              json: flags.json,
-              followWakes,
-            });
+          const runId = thread.activeRunId ?? thread.latestRunId;
+          if (runId !== null) {
+            return yield* finishRun(tools, { threadId, runId, json: flags.json, followWakes });
           }
-          yield* flags.json
-            ? printJson(sent)
-            : Console.log(sent.delivery === "queued" ? "Queued." : "Sent.");
-        }),
+        }
+        return yield* flags.json
+          ? printJson({ threadId, requestId, delivery: "answered" })
+          : Console.log("Answered.");
+      }
+      const sent = yield* tools.call(
+        "t3_thread_send",
+        {
+          threadId,
+          message,
+          mode: "queue",
+          ...(flags.fresh ? { freshContext: true } : {}),
+          ...output,
+        },
+        OrchestratorMcpThreadSendResult,
       );
-    }).pipe(reportThreadErrors),
-  ),
-);
+      if (flags.wait) {
+        return yield* finishRun(tools, {
+          threadId,
+          runId: sent.runId,
+          json: flags.json,
+          followWakes,
+        });
+      }
+      yield* flags.json
+        ? printJson(sent)
+        : Console.log(sent.delivery === "queued" ? "Queued." : "Sent.");
+    }),
+  );
+}, reportThreadErrors);
 
-const threadShowCommand = Command.make("show", {
-  ...projectLocationFlags,
-  thread: threadArgument,
-  messages: Flag.Int("messages").pipe(
-    Flag.withSchema(NonNegativeInt),
-    Flag.withDescription("How many of the latest messages to print."),
-    Flag.withDefault(10),
-  ),
-  json: jsonFlag,
-}).pipe(
-  Command.withDescription("Show a thread's state and its latest messages."),
-  Command.withHandler((flags) =>
-    Effect.gen(function* () {
-      const threadId = yield* decodeThreadId(flags.thread);
-      yield* withThreadTools(
-        flags,
-        Effect.fn("cli.thread.show")(function* (tools) {
-          const { thread, messages: latest } = yield* readLatestMessages(
-            tools,
-            threadId,
-            flags.messages,
-          );
-          const messages = yield* Effect.forEach(latest, (item) =>
-            readFullText(tools, threadId, item).pipe(
-              Effect.map((text) => ({
-                role:
-                  item.type === "assistant_message"
-                    ? "assistant"
-                    : item.createdBy === "system"
-                      ? "system"
-                      : "user",
-                runId: item.runId,
-                text,
-              })),
-            ),
-          );
-          const error = yield* latestRunError(tools, thread);
-          if (flags.json) {
-            return yield* printJson({
-              thread: yield* withAllPullRequests(tools, thread),
-              messages,
-              error,
-            });
-          }
-          yield* Console.log(thread.title);
-          yield* Console.log(
-            [thread.threadId, thread.status, `${thread.providerInstanceId}/${thread.model}`].join(
-              "  ",
-            ),
-          );
-          if (thread.worktreePath !== null) {
-            yield* Console.log(`${thread.branch ?? "(no branch)"}  ${thread.worktreePath}`);
-          }
-          if (thread.pendingRequestCount > 0) {
-            yield* Console.log(`Waiting for ${thread.pendingRequestCount} answer(s).`);
-          }
-          if (error !== null) {
-            yield* Console.log(`Error: ${error}`);
-          }
-          for (const entry of messages) {
-            yield* Console.log(`\n[${entry.role}]\n${entry.text}`);
-          }
-        }),
+export const showThread = Effect.fn("cli.thread.showThread")(function* (flags: ShowThreadFlags) {
+  const threadId = yield* decodeThreadId(flags.thread);
+  yield* withThreadTools(
+    flags,
+    Effect.fn("cli.thread.show")(function* (tools) {
+      const { thread, messages: latest } = yield* readLatestMessages(
+        tools,
+        threadId,
+        flags.messages,
       );
-    }).pipe(reportThreadErrors),
-  ),
-);
+      const messages = yield* Effect.forEach(latest, (item) =>
+        readFullText(tools, threadId, item).pipe(
+          Effect.map((text) => ({
+            role:
+              item.type === "assistant_message"
+                ? "assistant"
+                : item.createdBy === "system"
+                  ? "system"
+                  : "user",
+            runId: item.runId,
+            text,
+          })),
+        ),
+      );
+      const error = yield* latestRunError(tools, thread);
+      if (flags.json) {
+        return yield* printJson({
+          thread: yield* withAllPullRequests(tools, thread),
+          messages,
+          error,
+        });
+      }
+      yield* Console.log(thread.title);
+      yield* Console.log(
+        [thread.threadId, thread.status, `${thread.providerInstanceId}/${thread.model}`].join("  "),
+      );
+      if (thread.worktreePath !== null) {
+        yield* Console.log(`${thread.branch ?? "(no branch)"}  ${thread.worktreePath}`);
+      }
+      if (thread.pendingRequestCount > 0) {
+        yield* Console.log(`Waiting for ${thread.pendingRequestCount} answer(s).`);
+      }
+      if (error !== null) {
+        yield* Console.log(`Error: ${error}`);
+      }
+      for (const entry of messages) {
+        yield* Console.log(`\n[${entry.role}]\n${entry.text}`);
+      }
+    }),
+  );
+}, reportThreadErrors);
 
 const ThreadConfiguration = Schema.Struct({ threadId: ThreadId, modelSelection: ModelSelection });
 const ThreadConfigured = Schema.Struct({ sequence: NonNegativeInt });
 
-const threadConfigureCommand = Command.make("configure", {
-  ...projectLocationFlags,
-  thread: threadArgument,
-  provider: providerFlag,
-  model: Flag.String("model").pipe(
-    Flag.withDescription("Model slug. Pass with --provider."),
-    Flag.optional,
-  ),
-  option: modelOptionFlag,
-  json: jsonFlag,
-}).pipe(
-  Command.withDescription(
-    "Show a thread's provider, model, and options, or change them with --provider and --model.",
-  ),
-  Command.withHandler((flags) =>
-    Effect.gen(function* () {
-      const threadId = yield* decodeThreadId(flags.thread);
-      const modelSelection = yield* launchModelSelection(flags);
-      yield* withThreadTools(
-        flags,
-        Effect.fn("cli.thread.configure")(function* (tools) {
-          if (modelSelection !== undefined) {
-            yield* tools.call(
-              "t3_thread_configure",
-              { threadId, modelSelection },
-              ThreadConfigured,
-            );
-          }
-          const configuration = yield* tools.call(
-            "t3_thread_configure",
-            { threadId },
-            ThreadConfiguration,
-          );
-          if (flags.json) {
-            return yield* printJson(configuration.modelSelection);
-          }
-          const { instanceId, model, options = [] } = configuration.modelSelection;
-          yield* Console.log(
-            [
-              `${instanceId}/${model}`,
-              ...options.map((option) => `${option.id}=${option.value}`),
-            ].join("  "),
-          );
-        }),
+export const configureThread = Effect.fn("cli.thread.configureThread")(function* (
+  flags: ConfigureThreadFlags,
+) {
+  const threadId = yield* decodeThreadId(flags.thread);
+  const modelSelection = yield* launchModelSelection(flags);
+  yield* withThreadTools(
+    flags,
+    Effect.fn("cli.thread.configure")(function* (tools) {
+      if (modelSelection !== undefined) {
+        yield* tools.call("t3_thread_configure", { threadId, modelSelection }, ThreadConfigured);
+      }
+      const configuration = yield* tools.call(
+        "t3_thread_configure",
+        { threadId },
+        ThreadConfiguration,
       );
-    }).pipe(reportThreadErrors),
-  ),
-);
-
-export const threadCommand = Command.make("thread").pipe(
-  Command.withDescription("Start, message, and read threads on the running server."),
-  Command.withSubcommands([
-    threadListCommand,
-    threadStartCommand,
-    threadSendCommand,
-    threadShowCommand,
-    threadConfigureCommand,
-  ]),
-);
+      if (flags.json) {
+        return yield* printJson(configuration.modelSelection);
+      }
+      const { instanceId, model, options = [] } = configuration.modelSelection;
+      yield* Console.log(
+        [`${instanceId}/${model}`, ...options.map((option) => `${option.id}=${option.value}`)].join(
+          "  ",
+        ),
+      );
+    }),
+  );
+}, reportThreadErrors);

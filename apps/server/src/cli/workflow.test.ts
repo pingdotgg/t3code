@@ -18,7 +18,7 @@ import {
   persistServerRuntimeState,
 } from "../serverRuntimeState.ts";
 import { ThreadToolSessionConnector } from "./thread.ts";
-import { workflowCommand } from "./workflow.ts";
+import { workflowCommand } from "./workflowCommand.ts";
 
 const makeRun = (status: WorkflowRun["status"]): WorkflowRun => ({
   runId: "run-1",

@@ -5,7 +5,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
-import { Command, GlobalFlag } from "effect/cli";
+import { GlobalFlag } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 
 import { awaitServiceLauncherStop } from "../cloud/serviceLauncherClient.ts";
@@ -14,12 +14,7 @@ import { stopOnLauncherLoss } from "../launcherWatch.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { runServer } from "../serverStartup.ts";
 import * as AutomaticPort from "./automaticPort.ts";
-import {
-  type CliServerFlags,
-  normalizeServerCwdArgument,
-  resolveServerConfig,
-  sharedServerCommandFlags,
-} from "./config.ts";
+import { type CliServerFlags, normalizeServerCwdArgument, resolveServerConfig } from "./config.ts";
 import { markServerRunning } from "./serverStop.ts";
 
 const encodeCommand = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
@@ -35,7 +30,7 @@ class IncompatibleDatabaseError extends Schema.TaggedError<IncompatibleDatabaseE
 }
 
 // Untraced: a span that lasts the whole process would parent everything the server does.
-const runServerCommand = Effect.fnUntraced(function* (
+export const runServerCommand = Effect.fnUntraced(function* (
   flags: CliServerFlags,
   options?: {
     readonly startupPresentation?: ServerConfig.StartupPresentation;
@@ -101,28 +96,3 @@ export const runDefaultServerCommand = Effect.fnUntraced(function* (flags: CliSe
   }
   return yield* runServerCommand(flags, { rejectRunningServer: true });
 });
-
-export const startCommand = Command.make("start", { ...sharedServerCommandFlags }).pipe(
-  Command.withDescription("Same as `t3`."),
-  Command.unlisted,
-  Command.withHandler((flags) => runServerCommand(flags, { rejectRunningServer: true })),
-);
-
-// Serve never bootstraps a project, so it does not offer the flag that asks for one.
-const { autoBootstrapProjectFromCwd: _, ...serveCommandFlags } = sharedServerCommandFlags;
-
-export const serveCommand = Command.make("serve", serveCommandFlags).pipe(
-  Command.withShortDescription("Run T3 Code in this terminal, with no browser."),
-  Command.withDescription(
-    "Run T3 Code in this terminal without opening a browser, and print pairing details. The background service runs this too, without printing them: pair with `t3 pair`. To set up access from your other devices, run `t3 up`.",
-  ),
-  Command.withHandler((flags) =>
-    runServerCommand(
-      { ...flags, autoBootstrapProjectFromCwd: Option.none() },
-      {
-        startupPresentation: "headless",
-        forceAutoBootstrapProjectFromCwd: false,
-      },
-    ),
-  ),
-);

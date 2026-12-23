@@ -20,7 +20,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { Argument, Command, Flag } from "effect/cli";
 import { lock } from "proper-lockfile";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
@@ -37,8 +36,8 @@ import {
 } from "../environmentTheme.ts";
 import { expandHomePath, resolveBaseDir } from "../os-jank.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
-import { baseDirFlag } from "./config.ts";
 import { resolveHostCliHint } from "./invocation.ts";
+import type { ClearThemeFlags, SetThemeFlags, ShowThemeFlags } from "./themeCommand.ts";
 
 const SparseSettings = Schema.Record(Schema.String, Schema.Unknown);
 const decodeSettingsJson = Schema.decodeUnknownEffect(fromLenientJson(SparseSettings));
@@ -540,132 +539,99 @@ const resolvableThemeIds = Effect.fn(function* (themesDir: string) {
   return [...BUILT_IN_THEME_IDS, ...published.map((theme) => theme.id)].toSorted();
 });
 
-const themeSetCommand = Command.make("set", {
-  baseDir: baseDirFlag,
-  id: Flag.String("id").pipe(
-    Flag.withDescription("Theme id to publish a file under, instead of its filename."),
-    Flag.optional,
-  ),
-  theme: Argument.String("theme").pipe(
-    Argument.withDescription(
-      'A theme id (a built-in, or one this machine publishes, where themes/nightfall.json is "nightfall"), or a path to a theme JSON file to publish and set in one step.',
-    ),
-  ),
-}).pipe(
-  Command.withDescription(
-    "Set the environment's theme. The web app this server serves and the desktop app on this machine switch to it; a desktop app connected from another machine does not.",
-  ),
-  Command.withHandler((flags) =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      let target = yield* expandHomePath(flags.theme.trim());
-      if (target.length === 0) {
-        return yield* new ThemeTargetMissingError({
-          clearCommand: yield* resolveHostCliHint("theme clear", flags.baseDir),
-        });
-      }
-      const paths = yield* resolveSettingsPaths(flags.baseDir);
+export const setTheme = Effect.fn("cli.theme.setTheme")(function* (flags: SetThemeFlags) {
+  const fs = yield* FileSystem.FileSystem;
+  let target = yield* expandHomePath(flags.theme.trim());
+  if (target.length === 0) {
+    return yield* new ThemeTargetMissingError({
+      clearCommand: yield* resolveHostCliHint("theme clear", flags.baseDir),
+    });
+  }
+  const paths = yield* resolveSettingsPaths(flags.baseDir);
 
-      // A bare theme id must not publish a same-named file that happens to exist in cwd.
-      const looksLikePath =
-        THEME_JSON_SUFFIX.test(target) ||
-        target.includes("/") ||
-        target.includes("\\") ||
-        target.startsWith("~");
-      if (looksLikePath) {
-        // Spaces stay part of the path when the argument names a file as typed. Win32 drops
-        // trailing spaces from ordinary paths, so only leading ones can name another file there.
-        const expanded = yield* expandHomePath(flags.theme);
-        const asTyped =
-          (yield* HostProcess.Platform) === "win32" && !expanded.startsWith("\\\\?\\")
-            ? expanded.replace(/ +$/, "")
-            : expanded;
-        const info = yield* fs.stat(asTyped).pipe(Effect.option);
-        if (Option.isSome(info) && info.value.type === "File") target = asTyped;
-      }
-      const targetIsFile =
-        looksLikePath && (yield* fs.exists(target).pipe(Effect.orElseSucceed(() => false)));
-      let themeId: string;
-      let revertPublish: Effect.Effect<void> = Effect.void;
-      let cleanupPublish: Effect.Effect<void> = Effect.void;
-      if (targetIsFile) {
-        yield* readSettingsObject(paths.settingsPath);
-        const published = yield* publishThemeFile({
-          themesDir: paths.themesDir,
-          filePath: target,
-          explicitId: flags.id,
-        });
-        themeId = published.themeId;
-        revertPublish = published.revert;
-        cleanupPublish = published.cleanup;
-      } else if (looksLikePath) {
-        return yield* new ThemeFileUnreadableError({ filePath: target });
-      } else if (Option.isSome(flags.id)) {
-        return yield* new ThemeIdFlagUnusedError({ themeId: target });
-      } else if (isEnvironmentThemeId(target)) {
-        const known = yield* resolvableThemeIds(paths.themesDir);
-        if (!known.includes(target)) {
-          return yield* new ThemeIdUnknownError({ themeId: target, known });
-        }
-        themeId = target;
-      } else {
-        return yield* new ThemeIdInvalidError({ themeId: target });
-      }
+  // A bare theme id must not publish a same-named file that happens to exist in cwd.
+  const looksLikePath =
+    THEME_JSON_SUFFIX.test(target) ||
+    target.includes("/") ||
+    target.includes("\\") ||
+    target.startsWith("~");
+  if (looksLikePath) {
+    // Spaces stay part of the path when the argument names a file as typed. Win32 drops
+    // trailing spaces from ordinary paths, so only leading ones can name another file there.
+    const expanded = yield* expandHomePath(flags.theme);
+    const asTyped =
+      (yield* HostProcess.Platform) === "win32" && !expanded.startsWith("\\\\?\\")
+        ? expanded.replace(/ +$/, "")
+        : expanded;
+    const info = yield* fs.stat(asTyped).pipe(Effect.option);
+    if (Option.isSome(info) && info.value.type === "File") target = asTyped;
+  }
+  const targetIsFile =
+    looksLikePath && (yield* fs.exists(target).pipe(Effect.orElseSucceed(() => false)));
+  let themeId: string;
+  let revertPublish: Effect.Effect<void> = Effect.void;
+  let cleanupPublish: Effect.Effect<void> = Effect.void;
+  if (targetIsFile) {
+    yield* readSettingsObject(paths.settingsPath);
+    const published = yield* publishThemeFile({
+      themesDir: paths.themesDir,
+      filePath: target,
+      explicitId: flags.id,
+    });
+    themeId = published.themeId;
+    revertPublish = published.revert;
+    cleanupPublish = published.cleanup;
+  } else if (looksLikePath) {
+    return yield* new ThemeFileUnreadableError({ filePath: target });
+  } else if (Option.isSome(flags.id)) {
+    return yield* new ThemeIdFlagUnusedError({ themeId: target });
+  } else if (isEnvironmentThemeId(target)) {
+    const known = yield* resolvableThemeIds(paths.themesDir);
+    if (!known.includes(target)) {
+      return yield* new ThemeIdUnknownError({ themeId: target, known });
+    }
+    themeId = target;
+  } else {
+    return yield* new ThemeIdInvalidError({ themeId: target });
+  }
 
-      yield* writeDefaultTheme({ settingsPath: paths.settingsPath, themeId }).pipe(
-        Effect.onError(() => revertPublish),
-      );
-      yield* cleanupPublish;
-      yield* Console.log(
-        targetIsFile
-          ? `Published ${target} as "${themeId}" and set it as the environment theme.\n`
-          : `Environment theme set to "${themeId}" in ${paths.settingsPath}.\n`,
-      );
-    }).pipe(Effect.scoped),
-  ),
-);
+  yield* writeDefaultTheme({ settingsPath: paths.settingsPath, themeId }).pipe(
+    Effect.onError(() => revertPublish),
+  );
+  yield* cleanupPublish;
+  yield* Console.log(
+    targetIsFile
+      ? `Published ${target} as "${themeId}" and set it as the environment theme.\n`
+      : `Environment theme set to "${themeId}" in ${paths.settingsPath}.\n`,
+  );
+}, Effect.scoped);
 
-const themeClearCommand = Command.make("clear", { baseDir: baseDirFlag }).pipe(
-  Command.withDescription("Remove the environment's theme; clients keep what they have."),
-  Command.withHandler((flags) =>
-    Effect.gen(function* () {
-      const paths = yield* resolveSettingsPaths(flags.baseDir);
-      yield* writeDefaultTheme({ settingsPath: paths.settingsPath, themeId: "" });
-      yield* Console.log(`Environment theme cleared in ${paths.settingsPath}.\n`);
-    }),
-  ),
-);
+export const clearTheme = Effect.fn("cli.theme.clearTheme")(function* (flags: ClearThemeFlags) {
+  const paths = yield* resolveSettingsPaths(flags.baseDir);
+  yield* writeDefaultTheme({ settingsPath: paths.settingsPath, themeId: "" });
+  yield* Console.log(`Environment theme cleared in ${paths.settingsPath}.\n`);
+});
 
-const themeShowCommand = Command.make("show", { baseDir: baseDirFlag }).pipe(
-  Command.withDescription("Show the environment's theme and its published themes."),
-  Command.withHandler((flags) =>
-    Effect.gen(function* () {
-      const paths = yield* resolveSettingsPaths(flags.baseDir);
-      const { settings } = yield* readSettingsObject(paths.settingsPath);
-      const defaultTheme =
-        typeof settings.defaultTheme === "string" && settings.defaultTheme.length > 0
-          ? settings.defaultTheme
-          : null;
+export const showTheme = Effect.fn("cli.theme.showTheme")(function* (flags: ShowThemeFlags) {
+  const paths = yield* resolveSettingsPaths(flags.baseDir);
+  const { settings } = yield* readSettingsObject(paths.settingsPath);
+  const defaultTheme =
+    typeof settings.defaultTheme === "string" && settings.defaultTheme.length > 0
+      ? settings.defaultTheme
+      : null;
 
-      const published = (yield* readPublishedThemes(paths.themesDir))
-        .map((theme) => theme.id)
-        .toSorted();
+  const published = (yield* readPublishedThemes(paths.themesDir))
+    .map((theme) => theme.id)
+    .toSorted();
 
-      yield* Console.log(
-        defaultTheme === null
-          ? "Environment theme: not set.\n"
-          : `Environment theme: "${defaultTheme}".\n`,
-      );
-      yield* Console.log(
-        published.length === 0
-          ? `Published themes: none (publish into ${paths.themesDir}).\n`
-          : `Published themes: ${published.join(", ")}.\n`,
-      );
-    }),
-  ),
-);
-
-export const themeCommand = Command.make("theme").pipe(
-  Command.withDescription("Inspect and set environment-wide theme defaults."),
-  Command.withSubcommands([themeSetCommand, themeClearCommand, themeShowCommand]),
-);
+  yield* Console.log(
+    defaultTheme === null
+      ? "Environment theme: not set.\n"
+      : `Environment theme: "${defaultTheme}".\n`,
+  );
+  yield* Console.log(
+    published.length === 0
+      ? `Published themes: none (publish into ${paths.themesDir}).\n`
+      : `Published themes: ${published.join(", ")}.\n`,
+  );
+});

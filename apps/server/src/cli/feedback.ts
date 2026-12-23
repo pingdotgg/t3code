@@ -26,13 +26,8 @@ import {
   projectLocationFlags,
   resolveCliAuthConfig,
 } from "./config.ts";
-import {
-  jsonFlag,
-  printJson,
-  reportThreadErrors,
-  ThreadToolFailedError,
-  withThreadTools,
-} from "./thread.ts";
+import { jsonFlag } from "./serverFlags.ts";
+import { printJson, reportThreadErrors, ThreadToolFailedError, withThreadTools } from "./thread.ts";
 
 /** The server hides the feedback tools from every session while the setting is off. */
 const feedbackOff = ({ tool }: { readonly tool: string }) =>

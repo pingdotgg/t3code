@@ -16,6 +16,7 @@ const deferred = new Set([
   NodeUrl.pathToFileURL("src/persistence/DatabaseMaintenance.ts").href,
   NodeUrl.pathToFileURL("src/orchestration-v2/runtimeLayer.ts").href,
   NodeUrl.pathToFileURL("src/claudeHistoryWorker.ts").href,
+  NodeUrl.pathToFileURL("../../packages/contracts/src/index.ts").href,
 ]);
 
 let binCliLoaded = false;
@@ -50,6 +51,9 @@ for (const args of [
   ["--version"],
   ["--help"],
   ["project", "--help"],
+  ["service", "--help"],
+  ["theme", "--help"],
+  ["workflow", "--help"],
   ["thread", "--help"],
   ["thread", "start", "--help"],
 ]) {

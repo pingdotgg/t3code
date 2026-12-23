@@ -26,22 +26,22 @@ import type { feedbackCommand } from "./cli/feedback.ts";
 import type { installCommand } from "./cli/install.ts";
 import type { pairCommand } from "./cli/pair.ts";
 import type { policyCommand } from "./cli/policy.ts";
-import type { projectCommand } from "./cli/project.ts";
-import type { serveCommand, startCommand } from "./cli/serverCommand.ts";
+import type { projectCommand } from "./cli/projectCommand.ts";
+import type { serveCommand, startCommand } from "./cli/serveCommand.ts";
 import { sharedServerCommandFlags } from "./cli/serverFlags.ts";
-import type { serviceCommand } from "./cli/service.ts";
+import type { serviceCommand } from "./cli/serviceCommand.ts";
 import type { servicePreflightCommand } from "./cli/servicePreflight.ts";
 import type { speechWorkerCommand } from "./cli/speechWorker.ts";
 import type { sshHelperCommand } from "./cli/sshHelper.ts";
-import type { themeCommand } from "./cli/theme.ts";
-import type { threadCommand } from "./cli/thread.ts";
+import type { themeCommand } from "./cli/themeCommand.ts";
+import type { threadCommand } from "./cli/threadCommand.ts";
 import type { traceCommand } from "./cli/trace.ts";
 import type { triageCommand } from "./cli/triage.ts";
 import type { uninstallCommand } from "./cli/uninstall.ts";
 import type { connectCommand, statusCommand, upCommand } from "./cli/up.ts";
 import type { updateCommand } from "./cli/update.ts";
 import type { usageCommand } from "./cli/usage.ts";
-import type { workflowCommand } from "./cli/workflow.ts";
+import type { workflowCommand } from "./cli/workflowCommand.ts";
 import { isServerRunning } from "./cli/serverStop.ts";
 import { hasCloudPublicConfig } from "./cloud/hasCloudPublicConfig.ts";
 import {
@@ -184,14 +184,14 @@ function makeSubcommandEntries(
       name: "start",
       description: "Same as `t3`.",
       unlisted: true,
-      load: () => import("./cli/serverCommand.ts").then((m) => m.startCommand),
+      load: () => import("./cli/serveCommand.ts").then((m) => m.startCommand),
     },
     {
       name: "serve",
       shortDescription: "Run T3 Code in this terminal, with no browser.",
       description:
         "Run T3 Code in this terminal without opening a browser, and print pairing details. The background service runs this too, without printing them: pair with `t3 pair`. To set up access from your other devices, run `t3 up`.",
-      load: () => import("./cli/serverCommand.ts").then((m) => m.serveCommand),
+      load: () => import("./cli/serveCommand.ts").then((m) => m.serveCommand),
     },
     {
       name: "app",
@@ -227,12 +227,12 @@ function makeSubcommandEntries(
     {
       name: "project",
       description: "Manage projects.",
-      load: () => import("./cli/project.ts").then((m) => m.projectCommand),
+      load: () => import("./cli/projectCommand.ts").then((m) => m.projectCommand),
     },
     {
       name: "thread",
       description: "Start, message, and read threads on the running server.",
-      load: () => import("./cli/thread.ts").then((m) => m.threadCommand),
+      load: () => import("./cli/threadCommand.ts").then((m) => m.threadCommand),
     },
     {
       name: "usage",
@@ -248,7 +248,7 @@ function makeSubcommandEntries(
     {
       name: "workflow",
       description: "Start, inspect and steer durable workflow runs on the running server.",
-      load: () => import("./cli/workflow.ts").then((m) => m.workflowCommand),
+      load: () => import("./cli/workflowCommand.ts").then((m) => m.workflowCommand),
     },
     {
       name: "up",
@@ -265,7 +265,7 @@ function makeSubcommandEntries(
     {
       name: "service",
       description: "Manage the T3 Code background service.",
-      load: () => import("./cli/service.ts").then((m) => m.serviceCommand),
+      load: () => import("./cli/serviceCommand.ts").then((m) => m.serviceCommand),
     },
     {
       name: "update",
@@ -308,7 +308,7 @@ function makeSubcommandEntries(
     {
       name: "theme",
       description: "Inspect and set environment-wide theme defaults.",
-      load: () => import("./cli/theme.ts").then((m) => m.themeCommand),
+      load: () => import("./cli/themeCommand.ts").then((m) => m.themeCommand),
     },
     {
       name: "trace",

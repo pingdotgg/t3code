@@ -13,7 +13,7 @@ import { Command } from "effect/cli";
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
-import { serviceCommand } from "./service.ts";
+import { serviceCommand } from "./serviceCommand.ts";
 
 const status = {
   supported: true,
