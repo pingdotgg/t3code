@@ -57,6 +57,8 @@ export const WrappedHistory = Schema.Struct({
       to: Schema.optionalKey(WrappedIndex),
     }),
   ),
+  /** Set by a client that read an older server's threads. The server's own answer replaces it. */
+  fromThreads: Schema.optionalKey(Schema.Literal(1)),
 });
 export type WrappedHistory = typeof WrappedHistory.Type;
 

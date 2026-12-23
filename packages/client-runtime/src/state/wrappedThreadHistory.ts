@@ -4,7 +4,6 @@ import {
   type ServerConfig,
   type WrappedHistory,
   type WrappedModel,
-  WrappedReadError,
 } from "@t3tools/contracts";
 import {
   COMPARED_FROM,
@@ -63,11 +62,15 @@ const readShells = Effect.fnUntraced(function* () {
   return shells;
 });
 
+/** Null for a thread the server cannot load, such as one deleted since it was listed. */
 const readThread = (threadId: OrchestrationV2ThreadShell["id"]) =>
   request(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, {
     threadId,
     fields: ["runs", "subagents"],
-  });
+  }).pipe(
+    Effect.retry({ times: 1 }),
+    Effect.catchTags({ OrchestrationV2GetThreadProjectionError: () => Effect.succeed(null) }),
+  );
 
 function makeModels(providers: ServerConfig["providers"]) {
   const drivers = new Map<string, string>(
@@ -100,7 +103,8 @@ function makeModels(providers: ServerConfig["providers"]) {
 /**
  * The year of a machine from before `server.getWrappedHistory`, from its threads. It misses what
  * thread lists leave out: prompts that steered a running agent, which computer or phone sent one,
- * and all but the last turn of threads the user never wrote in.
+ * and all but the last turn of threads the user never wrote in. Null when the server is too old to
+ * send parts of a thread.
  */
 export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(function* () {
   const [{ providers }, shells] = yield* Effect.all([getInitialServerConfig(), readShells()], {
@@ -137,10 +141,9 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
 
   const read = Effect.fnUntraced(function* (id: OrchestrationV2ThreadShell["id"]) {
     const projection = yield* readThread(id);
+    if (projection === null) return true;
     // A server that does not know `fields` sends the thread itself, which is far too much to read.
-    if (projection.turnItems.length > 0 || projection.visibleTurnItems.length > 0) {
-      return yield* new WrappedReadError({ cause: "This T3 Code sends whole threads." });
-    }
+    if (projection.turnItems.length > 0 || projection.visibleTurnItems.length > 0) return false;
     const runs = new Map(projection.runs.map((run) => [run.id, run]));
     for (const run of projection.runs) {
       addTurn(id, run.startedAt, run.completedAt);
@@ -168,9 +171,10 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
         ...(to === undefined ? {} : { to }),
       });
     }
+    return true;
   });
   const [first, ...rest] = own;
-  if (first !== undefined) yield* read(first);
+  if (first !== undefined && !(yield* read(first))) return null;
   yield* Effect.forEach(rest, read, { concurrency: THREADS_AT_ONCE, discard: true });
 
   return {
@@ -180,5 +184,6 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
     settled,
     turns,
     tasks,
+    fromThreads: 1,
   } satisfies WrappedHistory;
 });

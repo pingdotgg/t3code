@@ -1,17 +1,12 @@
-import {
-  AuthDiagnosticsReadScope,
-  AuthOrchestrationReadScope,
-  sessionGrantsScope,
-  type EnvironmentId,
-  type WrappedHistory,
-} from "@t3tools/contracts";
+import type { EnvironmentId, WrappedHistory } from "@t3tools/contracts";
 import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
 import { buildWrappedReport, type WrappedReport } from "@t3tools/shared/wrappedReport";
+import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
-import { isUnknownRequestTag, type createServerEnvironmentAtoms } from "./server.ts";
-import type { createEnvironmentSessionAtoms } from "./session.ts";
+import { isUnknownRequestTag } from "./server.ts";
+import { canReadWrapped, type WrappedAtomOptions } from "./wrappedPreload.ts";
 
 /**
  * What a machine can add to Wrapped. `outdated` runs a T3 Code from before Wrapped, and `denied`
@@ -133,41 +128,39 @@ export function wrappedWebDocument(input: {
 export interface WrappedView {
   readonly environments: readonly EnvironmentWrappedStatus[];
   readonly isPending: boolean;
-  /** Everything the ready machines know, as one year. Null until none of them is loading. */
+  /** Everything the ready machines know, as one year. Null while `isPending`. */
   readonly report: WrappedReport | null;
 }
 
-export function createWrappedViewAtom(options: {
-  readonly presentationsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, EnvironmentPresentation>>;
-  readonly sessionStateAtom: ReturnType<typeof createEnvironmentSessionAtoms>["sessionStateAtom"];
-  readonly server: Pick<ReturnType<typeof createServerEnvironmentAtoms>, "wrappedHistory">;
-}) {
-  return Atom.family((timeZone: string) =>
-    Atom.make((get): WrappedView => {
+/** How long the start page waits for every machine before it offers to start without the rest. */
+const PATIENCE = "4 seconds";
+
+export function createWrappedViewAtom(options: WrappedAtomOptions) {
+  return Atom.family((timeZone: string) => {
+    const patienceAtom = Atom.make(Effect.sleep(PATIENCE));
+    return Atom.make((get): WrappedView => {
       const histories: WrappedHistory[] = [];
       const read = (
         environmentId: EnvironmentId,
         { connection, serverConfig }: EnvironmentPresentation,
       ): WrappedMachineStatus => {
-        // A manual retry starts at "connecting". Background backoff can last indefinitely.
-        if (connection.phase === "connecting" && serverConfig?.environment.alwaysOn !== false) {
-          return "loading";
-        }
-        if (connection.phase !== "connected") return "offline";
-        const session = get(options.sessionStateAtom(environmentId));
-        if (session._tag === "Initial") return "loading";
-        if (session._tag !== "Success") return "failed";
-        if (
-          !sessionGrantsScope(session.value, AuthDiagnosticsReadScope) ||
-          !sessionGrantsScope(session.value, AuthOrchestrationReadScope)
-        ) {
-          return "denied";
-        }
+        const isConnected = connection.phase === "connected";
+        const session = isConnected ? get(options.sessionStateAtom(environmentId)) : null;
+        if (session?._tag === "Success" && !canReadWrapped(session)) return "denied";
+        // A saved year answers at once, also for a machine that is offline now.
         const result = get(options.server.wrappedHistory({ environmentId, input: {} }));
         if (result._tag === "Success") {
           histories.push(result.value);
           return "ready";
         }
+        if (session === null) {
+          // A manual retry starts at "connecting". Background backoff can last indefinitely.
+          return connection.phase === "connecting" && serverConfig?.environment.alwaysOn !== false
+            ? "loading"
+            : "offline";
+        }
+        if (session._tag === "Initial") return "loading";
+        if (session._tag !== "Success") return "failed";
         if (result._tag === "Initial" || result.waiting) return "loading";
         return isUnknownRequestTag(result.cause) ? "outdated" : "failed";
       };
@@ -179,13 +172,15 @@ export function createWrappedViewAtom(options: {
           status: read(environmentId, presentation),
         }),
       );
-      const isPending = environments.some(({ status }) => status === "loading");
+      const isPending =
+        environments.some(({ status }) => status === "loading") &&
+        (histories.length === 0 || get(patienceAtom)._tag !== "Success");
       return {
         environments,
         isPending,
         report:
           isPending || histories.length === 0 ? null : buildWrappedReport(histories, timeZone),
       };
-    }).pipe(Atom.withLabel(`wrapped:${timeZone}`)),
-  );
+    }).pipe(Atom.withLabel(`wrapped:${timeZone}`));
+  });
 }

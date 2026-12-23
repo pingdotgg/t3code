@@ -1,14 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { createWrappedViewAtom } from "@t3tools/client-runtime/state/wrapped";
 
-import { environmentPresentations } from "./environments.ts";
-import { environmentSession, serverEnvironment } from "./server.ts";
+import { wrappedSources } from "./wrappedPreload.ts";
 
-const wrappedViewAtom = createWrappedViewAtom({
-  presentationsAtom: environmentPresentations.presentationsAtom,
-  sessionStateAtom: environmentSession.sessionStateAtom,
-  server: serverEnvironment,
-});
+const wrappedViewAtom = createWrappedViewAtom(wrappedSources);
 
 const TIME_ZONE = new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 
