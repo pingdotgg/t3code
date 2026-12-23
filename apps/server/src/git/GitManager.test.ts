@@ -5636,10 +5636,14 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         if (localBranch === "wrong-ref") {
           yield* runGit(repoDir, ["push", "origin", "main:refs/pull/88/head"]);
         }
+        const worktreesDir = yield* makeTempDir("t3code-git-manager-");
+        const unmountedPath = NodePath.join(worktreesDir, "unmounted");
         if (localBranch === "deleted-worktree") {
-          const deletedPath = NodePath.join(yield* makeTempDir("t3code-git-manager-"), "deleted");
+          const deletedPath = NodePath.join(worktreesDir, "deleted");
           yield* runGit(repoDir, ["worktree", "add", deletedPath, "feature/pr-existing"]);
           NodeFS.rmSync(deletedPath, { recursive: true });
+          yield* runGit(repoDir, ["worktree", "add", "-b", "unmounted", unmountedPath]);
+          NodeFS.renameSync(unmountedPath, `${unmountedPath}-away`);
         }
         const gate = {
           matches: (args: ReadonlyArray<string>) =>
@@ -5698,6 +5702,12 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           (yield* runGit(result.worktreePath as string, ["rev-parse", "HEAD"])).stdout.trim(),
         ).toBe(head);
         expect(result).toMatchObject({ branch: "feature/pr-existing", isOnPullRequestHead });
+        if (localBranch === "deleted-worktree") {
+          NodeFS.renameSync(`${unmountedPath}-away`, unmountedPath);
+          expect((yield* runGit(unmountedPath, ["branch", "--show-current"])).stdout.trim()).toBe(
+            "unmounted",
+          );
+        }
       }),
   );
 
