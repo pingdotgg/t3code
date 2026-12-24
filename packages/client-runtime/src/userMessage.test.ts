@@ -3,7 +3,11 @@ import { describe, expect, it } from "vite-plus/test";
 import { GuestMessageId } from "@t3tools/contracts/baseSchemas";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 
-import { resolveUserMessageFileCards, resolveUserMessagePresentation } from "./userMessage.ts";
+import {
+  resolveUserMessageFileCards,
+  resolveUserMessagePresentation,
+  wrapsToLines,
+} from "./userMessage.ts";
 
 describe("resolveUserMessageFileCards", () => {
   const file = {
@@ -90,5 +94,15 @@ describe("resolveUserMessagePresentation", () => {
         },
       }),
     ).toEqual({ text: "Why?", attribution: "guest", scheduledTaskId: undefined, guestName: "Sam" });
+  });
+});
+
+describe("wrapsToLines", () => {
+  it("counts wrapped and wide text, not only line breaks", () => {
+    expect(wrapsToLines("one\ntwo\n\nfour", 40, 4)).toBe(true);
+    expect(wrapsToLines("one\ntwo\n\nfour", 40, 5)).toBe(false);
+    expect(wrapsToLines("x".repeat(121), 40, 4)).toBe(true);
+    expect(wrapsToLines("x".repeat(120), 40, 4)).toBe(false);
+    expect(wrapsToLines("字".repeat(61), 40, 4)).toBe(true);
   });
 });

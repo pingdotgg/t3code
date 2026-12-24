@@ -180,6 +180,8 @@
     "./state/thread-activity-announcement": "./src/state/threadActivityAnnouncement.ts",
     "./state/subagent-display": "./src/state/subagentDisplay.ts",
     "./state/subagentRuntime": "./src/state/subagentRuntime.ts",
+    "./state/thread-notices": "./src/state/threadNotices.ts",
+    "./state/thread-title": "./src/state/threadTitle.ts",
     "./state/thread-sort": "./src/state/threadSort.ts",
     "./state/thread-inbox": "./src/state/threadInbox.ts",
     "./state/workspace": "./src/state/workspace.ts",

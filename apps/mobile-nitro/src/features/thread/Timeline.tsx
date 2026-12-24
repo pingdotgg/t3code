@@ -24,6 +24,7 @@ import {
   foldedUserMessageSummary,
   IDLE_COMPACTING_LABELS,
   resolveUserMessageFileCards,
+  wrapsToLines,
   resolveUserMessageDelivery,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
@@ -84,6 +85,7 @@ import { replaceComposerContextReferences } from "@t3tools/shared/composerContex
 import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
+import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { hostedThreadLink } from "@t3tools/shared/threadLinks";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -103,7 +105,7 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 import type { View as NativeView } from "nitro-ui-renderer/hybrids";
 
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
 import { openScheduledTask } from "../../navigation/rootNavigation.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -122,6 +124,7 @@ import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { Shimmer } from "../../ui/Shimmer.tsx";
 import { colorWithAlpha, type Theme, useTheme } from "../../ui/theme.ts";
 import { alert, prompt } from "../../ui/uikit.ts";
@@ -186,6 +189,7 @@ export interface TimelineActions {
   readonly openAgents: () => void;
   readonly toggleFold: (runId: RunId, deferredWorkItemIds?: ReadonlyArray<string>) => void;
   readonly loadEarlier: () => void;
+  readonly loadSkipped: (gapSeamItemId: string) => void;
 }
 
 export const TimelineContext = createContext<TimelineActions | null>(null);
@@ -561,6 +565,8 @@ function UserMessageBubbleContent(props: {
   readonly markdown: string | null;
   readonly text: string;
   readonly shown: string;
+  /** Set where long text folds; what comes with the text stays in view. */
+  readonly fold?: { readonly expanded: boolean; readonly onToggle: () => void } | undefined;
   readonly quotes: ReadonlyArray<{
     readonly record: ReviewCommentContextRecord;
     readonly start: number;
@@ -571,6 +577,20 @@ function UserMessageBubbleContent(props: {
   const { workspaceRoot } = useActions();
   const theme = useTheme();
   const bubbleImages = props.bubbleAttachments.filter(isImageAttachment);
+  const text =
+    props.markdown !== null ? (
+      <MessageMarkdown
+        threadRef={props.threadRef}
+        workspaceRoot={workspaceRoot}
+        text={props.markdown}
+        variant="userBubble"
+        reply={props.reply}
+      />
+    ) : props.text.length > 0 ? (
+      <Text fontSize={16} lineHeight={22} color={theme.userBubbleForeground}>
+        {props.shown}
+      </Text>
+    ) : null;
   return (
     <>
       {props.citations.length > 0 ? (
@@ -635,23 +655,82 @@ function UserMessageBubbleContent(props: {
           />
         ),
       )}
-      {props.markdown !== null ? (
-        <MessageMarkdown
-          threadRef={props.threadRef}
-          workspaceRoot={workspaceRoot}
-          text={props.markdown}
-          variant="userBubble"
-          reply={props.reply}
-        />
-      ) : props.text.length > 0 ? (
-        <Text fontSize={16} lineHeight={22} color={theme.userBubbleForeground}>
-          {props.shown}
-        </Text>
-      ) : null}
+      {props.fold === undefined ? (
+        text
+      ) : (
+        <FoldableUserText {...props.fold} text={props.text} width={props.mediaWidth - 28}>
+          {text}
+        </FoldableUserText>
+      )}
       {props.quotes.map(({ record, start }) => (
         <FileQuoteCard key={start} record={record} />
       ))}
     </>
+  );
+}
+
+// apps/mobile's CollapsibleUserMessageBody: a fold is offered only where it at least halves the text.
+const FOLDED_TEXT_HEIGHT = 176;
+
+/** The user's own text, folded behind Show full message when it is long. */
+function FoldableUserText(props: {
+  readonly text: string;
+  readonly width: number;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+  readonly children: ReactNode;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const { expanded, text, width } = props;
+  const { baseFontSize } = useAppearanceTypography().appearance;
+  // Text has no height before layout. The estimate can be off by half and the fold still hides text.
+  const folds = useMemo(
+    () =>
+      width > 0 &&
+      wrapsToLines(
+        text,
+        Math.floor(width / (baseFontSize * 0.5)),
+        Math.ceil((FOLDED_TEXT_HEIGHT * 2) / (baseFontSize * 1.4)),
+      ),
+    [text, width, baseFontSize],
+  );
+  if (!folds) return props.children;
+  return (
+    <View>
+      <View
+        layout={
+          expanded
+            ? { maxHeight: undefined, overflow: "visible" }
+            : { maxHeight: FOLDED_TEXT_HEIGHT, overflow: "hidden" }
+        }
+      >
+        {props.children}
+        {expanded ? null : (
+          <View
+            isUserInteractionEnabled={false}
+            layout={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 28 }}
+            style={{
+              background: {
+                type: "linear-gradient",
+                colors: [themeColorWithAlpha(theme.userBubble, 0), theme.userBubble],
+                locations: [0, 1],
+                start: { x: 0.5, y: 0 },
+                end: { x: 0.5, y: 1 },
+              },
+            }}
+          />
+        )}
+      </View>
+      <Pressable
+        onPress={props.onToggle}
+        layout={{ minHeight: 44, alignItems: "flex-end", justifyContent: "center" }}
+      >
+        <Text fontSize={12} fontWeight="medium" color={theme.userBubbleForegroundMuted}>
+          {expanded ? m(msg("Show less")) : m(msg("Show full message"))}
+        </Text>
+      </Pressable>
+    </View>
   );
 }
 
@@ -908,12 +987,13 @@ const AgentMessage = memo(function AgentMessage(props: {
 
 const UserMessage = memo(function UserMessage(props: {
   readonly entry: Extract<TimelineRow["entry"], { type: "message" }>;
+  readonly expanded: boolean;
   readonly continuesSteer: boolean;
 }) {
   const theme = useTheme();
   const styles = getTimelineThemeStyles(theme);
   const m = useMessages();
-  const { threadRef } = useActions();
+  const { threadRef, toggleRow } = useActions();
   const { message } = props.entry;
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   // The column right of USER_OUTER_LAYOUT's 56 pt inset.
@@ -1065,6 +1145,10 @@ const UserMessage = memo(function UserMessage(props: {
               markdown={markdown}
               text={text}
               shown={shown}
+              fold={{
+                expanded: props.expanded,
+                onToggle: () => toggleRow(foldedMessageRowId(message.id)),
+              }}
               quotes={body.quotes}
               reply={message.projectedItem}
             />
@@ -1503,6 +1587,40 @@ function FetchedWorkRowDetail(props: { readonly row: ThreadFeedActivity }) {
   return <WorkRowDetail row={props.row} fetched={fetched} />;
 }
 
+/** What the user attached to an answer; each opens in the viewer. */
+function AnswerAttachments(props: { readonly attachments: ReadonlyArray<ChatAttachment> }) {
+  const theme = useTheme();
+  const { threadRef } = useActions();
+  const width = Math.max(0, useTimelineEmbedWidth() - 48);
+  const views = useState(() => new Map<string, NativeView>())[0];
+  const images = props.attachments.filter(isImageAttachment);
+  return (
+    <View layout={{ gap: 6, marginLeft: 12, alignItems: "flex-start" }}>
+      {props.attachments.map((attachment) =>
+        isImageAttachment(attachment) ? (
+          <AttachmentImage
+            key={attachment.id}
+            threadRef={threadRef}
+            attachment={attachment}
+            gallery={images}
+            views={views}
+            size={{ width: 160, height: 96 }}
+            cornerRadius={8}
+            background={theme.subtle}
+          />
+        ) : (
+          <AttachmentFileCard
+            key={attachment.id}
+            threadRef={threadRef}
+            attachment={attachment}
+            maxWidth={width}
+          />
+        ),
+      )}
+    </View>
+  );
+}
+
 /** A work row's expanded body: the call, then its full detail or fetched output (apps/mobile's). */
 function WorkRowDetail(props: {
   readonly row: ThreadFeedActivity;
@@ -1531,11 +1649,7 @@ function WorkRowDetail(props: {
                 {text}
               </Text>
             ) : null}
-            {attachments.map((attachment) => (
-              <Text key={attachment.id} fontSize={14} color={theme.foreground}>
-                {attachment.name}
-              </Text>
-            ))}
+            {attachments.length === 0 ? null : <AnswerAttachments attachments={attachments} />}
           </View>
         ))}
       </View>
@@ -2251,6 +2365,7 @@ const ActivityGroup = memo(function ActivityGroup(props: {
 }) {
   const { entry } = props;
   const m = useMessages();
+  const locale = useLocale();
   const { threadRef } = useActions();
   const first = entry.activities[0];
   if (first === undefined) return null;
@@ -2287,7 +2402,13 @@ const ActivityGroup = memo(function ActivityGroup(props: {
             ? `${first.summary} · ${failure}`
             : props.row.compactionActive
               ? (props.row.compactionLabels?.compacting ?? m(msg("Compacting context")))
-              : idleCompactionLabel(first.summary, props.row.compactionLabels?.title, item, m)
+              : idleCompactionLabel(
+                  first.summary,
+                  props.row.compactionLabels?.title,
+                  item,
+                  m,
+                  locale,
+                )
         }
         failed={item.status === "failed"}
         active={props.row.compactionActive}
@@ -2401,7 +2522,7 @@ function UserMessageEntry(props: { readonly row: TimelineRow; readonly entry: Me
     case "compaction":
       return <CompactionCommand message={entry.message} active={row.compactionActive} />;
     case "user":
-      return <UserMessage entry={entry} continuesSteer={continuesSteer} />;
+      return <UserMessage entry={entry} expanded={expanded} continuesSteer={continuesSteer} />;
   }
 }
 
@@ -2553,6 +2674,25 @@ export function LoadEarlier(props: {
           {props.error}
         </Text>
       )}
+    </View>
+  );
+}
+
+/** apps/mobile's ThreadFeedGapControl. */
+export function SkippedActivity(props: { readonly seamItemId: string; readonly loading: boolean }) {
+  const m = useMessages();
+  const { loadSkipped } = useActions();
+  return (
+    <View layout={{ alignItems: "center", paddingTop: 4, paddingBottom: 12 }}>
+      <Button
+        label={
+          props.loading ? m(msg("Loading skipped activity…")) : m(msg("Load skipped activity"))
+        }
+        tone="secondary"
+        icon="ellipsis"
+        disabled={props.loading}
+        onPress={() => loadSkipped(props.seamItemId)}
+      />
     </View>
   );
 }

@@ -7154,16 +7154,16 @@
   "63163a401eaea6cc": "Twój prompt został zachowany w szkicu projektu.",
   "ad38faa02e661207": "Wymiana zatrzymana; agent jeszcze się wyłącza",
   "2340ea100bf80a50": "Wymiana zatrzymana; proces agenta nadal działa",
-  "411fb2e2b165a38c": [
+  "6a1e2301a4037f65": [
     [
-      "count",
+      "others",
       "plural",
       {
         "=0": "Jest współdzielony z innymi działającymi wątkami. Zatrzymaj je, aby go zwolnić.",
-        "few": ["Jest współdzielony z ", ["count"], " działającymi wątkami. Zatrzymaj je, aby go zwolnić."],
-        "many": ["Jest współdzielony z ", ["count"], " działającymi wątkami. Zatrzymaj je, aby go zwolnić."],
-        "one": ["Jest współdzielony z ", ["count"], " działającym wątkiem. Zatrzymaj ten wątek, aby go zwolnić."],
-        "other": ["Jest współdzielony z ", ["count"], " działającymi wątkami. Zatrzymaj je, aby go zwolnić."]
+        "few": ["Jest współdzielony z ", ["others"], " działającymi wątkami. Zatrzymaj je, aby go zwolnić."],
+        "many": ["Jest współdzielony z ", ["others"], " działającymi wątkami. Zatrzymaj je, aby go zwolnić."],
+        "one": ["Jest współdzielony z ", ["others"], " działającym wątkiem. Zatrzymaj ten wątek, aby go zwolnić."],
+        "other": ["Jest współdzielony z ", ["others"], " działającymi wątkami. Zatrzymaj je, aby go zwolnić."]
       }
     ]
   ],
@@ -7196,6 +7196,7 @@
   "c2cd1abeed1da46d": "Kompaktowanie kontekstu",
   "c37f986818531665": "Edytuj oczekującą wiadomość",
   "de5331276861cb54": "Kopiuj wiadomość",
+  "beec6937fad7528a": "Pokaż pełną wiadomość",
   "afe99176d9110617": "Forkuj z tej odpowiedzi",
   "5280dada1f877583": "Udostępnij odpowiedź",
   "da64789fe051c23a": "Plik",

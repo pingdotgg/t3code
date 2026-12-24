@@ -85,11 +85,19 @@ import { LiquidGlassView } from "nitro-ui-glass";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View, type ViewRef } from "nitro-ui-renderer";
 
+import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
+import { clampManagedRuntimeMode } from "@t3tools/contracts/managedPolicy";
+import { Button } from "../../ui/Button.tsx";
 import { useIsSplitExpanded } from "../../navigation/splitView.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
 
-import { openModelPicker, useModelSummary, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
+import {
+  openModelPicker,
+  RUNTIME_MODE_CHOICES,
+  useModelSummary,
+  useThreadPicks,
+} from "../modelPicker/ModelPicker.tsx";
 import {
   buildModelOptions,
   findModelOption,
@@ -154,7 +162,7 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
-import { sendMessage } from "../../state/threads.ts";
+import { sendMessage, setComposerRuntimeMode } from "../../state/threads.ts";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -915,6 +923,24 @@ export const Composer = memo(function Composer(props: {
   const operateDenied = connected && !canOperate;
   const modelUnavailable =
     connected && isModelSelectionUnavailable(picks.config, picks.selection, picks.projectId);
+  // The server refuses every turn while the thread's mode is above its managed ceiling.
+  const modeDenial =
+    props.run !== undefined && canOperate && queuedEdit === null
+      ? managedRuntimeModeDenial(picks.config?.managedPolicy, picks.runtimeMode, m)
+      : undefined;
+  const supportedModes = picks.current?.supportedRuntimeModes;
+  const modeChoices = RUNTIME_MODE_CHOICES.filter(
+    ({ mode }) => !supportedModes?.length || supportedModes.includes(mode),
+  );
+  const allowedModeId =
+    modeDenial === undefined
+      ? undefined
+      : clampManagedRuntimeMode(
+          picks.config?.managedPolicy,
+          picks.runtimeMode,
+          modeChoices.map(({ mode }) => mode),
+        );
+  const allowedMode = modeChoices.find(({ mode }) => mode === allowedModeId);
   const attachments = useDraftAttachments(draftKey);
   const [loadingPaste, setLoadingPaste] = useState(false);
   const loadingPasteRef = useRef(false);
@@ -2055,6 +2081,24 @@ export const Composer = memo(function Composer(props: {
           onDismiss={() => setFreshSessionPending(composerKey, false)}
         />
       ) : null}
+      {modeDenial === undefined ? null : (
+        <View layout={{ gap: 6 }}>
+          <ComposerNotice
+            icon="lock"
+            text={m(msg`${{ denial: modeDenial }} Switch this thread's mode to continue.`)}
+          />
+          {allowedMode === undefined ? null : (
+            <View layout={{ flexDirection: "row", paddingLeft: 16 }}>
+              <Button
+                label={m(msg`Switch to ${{ mode: m(allowedMode.label) }}`)}
+                tone="secondary"
+                compact
+                onPress={() => setComposerRuntimeMode(props.threadRef, allowedMode.mode)}
+              />
+            </View>
+          )}
+        </View>
+      )}
       {usageOpenedAt === null ? null : (
         <ComposerUsageLimits
           threadRef={props.threadRef}

@@ -6669,8 +6669,8 @@
   "63163a401eaea6cc": "Seu prompt foi mantido no rascunho do projeto.",
   "ad38faa02e661207": "Turno parado; o agente ainda está encerrando",
   "2340ea100bf80a50": "Turno parado; o processo do agente continuou em execução",
-  "411fb2e2b165a38c": [
-    ["count", "plural", { "=0": "Ele é compartilhado com outras threads em andamento. Pare-as para liberá-lo.", "one": ["Ele é compartilhado com ", ["count"], " thread em andamento. Pare-a para liberá-lo."], "other": ["Ele é compartilhado com ", ["count"], " threads em andamento. Pare-as para liberá-lo."] }]
+  "6a1e2301a4037f65": [
+    ["others", "plural", { "=0": "Ele é compartilhado com outras threads em andamento. Pare-as para liberá-lo.", "one": ["Ele é compartilhado com ", ["others"], " thread em andamento. Pare-a para liberá-lo."], "other": ["Ele é compartilhado com ", ["others"], " threads em andamento. Pare-as para liberá-lo."] }]
   ],
   "4ae5ac137a95b084": "Não foi possível atualizar a meta",
   "8464aaadfb90bbfd": "Parar trabalho em segundo plano",
@@ -6701,6 +6701,7 @@
   "c2cd1abeed1da46d": "Compactação do contexto",
   "c37f986818531665": "Editar mensagem pendente",
   "de5331276861cb54": "Copiar mensagem",
+  "beec6937fad7528a": "Mostrar mensagem completa",
   "afe99176d9110617": "Criar fork a partir desta resposta",
   "5280dada1f877583": "Compartilhar resposta",
   "da64789fe051c23a": "Arquivo",

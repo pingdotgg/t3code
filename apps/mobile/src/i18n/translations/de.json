@@ -6857,11 +6857,11 @@
   "63163a401eaea6cc": "Dein Prompt wurde im Projektentwurf behalten.",
   "ad38faa02e661207": "Runde gestoppt; der Agent wird noch beendet",
   "2340ea100bf80a50": "Runde gestoppt; der Agentenprozess läuft weiter",
-  "411fb2e2b165a38c": [
+  "6a1e2301a4037f65": [
     [
-      "count",
+      "others",
       "plural",
-      { "=0": "Er wird mit anderen arbeitenden Threads geteilt. Stoppe diese, um ihn freizugeben.", "one": ["Er wird mit ", ["count"], " arbeitenden Thread geteilt. Stoppe diesen, um ihn freizugeben."], "other": ["Er wird mit ", ["count"], " arbeitenden Threads geteilt. Stoppe diese, um ihn freizugeben."] }
+      { "=0": "Er wird mit anderen arbeitenden Threads geteilt. Stoppe diese, um ihn freizugeben.", "one": ["Er wird mit ", ["others"], " arbeitenden Thread geteilt. Stoppe diesen, um ihn freizugeben."], "other": ["Er wird mit ", ["others"], " arbeitenden Threads geteilt. Stoppe diese, um ihn freizugeben."] }
     ]
   ],
   "4ae5ac137a95b084": "Ziel konnte nicht aktualisiert werden",
@@ -6893,6 +6893,7 @@
   "c2cd1abeed1da46d": "Kontextkomprimierung",
   "c37f986818531665": "Ausstehende Nachricht bearbeiten",
   "de5331276861cb54": "Nachricht kopieren",
+  "beec6937fad7528a": "Vollständige Nachricht anzeigen",
   "afe99176d9110617": "Ab dieser Antwort forken",
   "5280dada1f877583": "Antwort teilen",
   "da64789fe051c23a": "Datei",

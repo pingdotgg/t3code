@@ -1,5 +1,5 @@
-import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import { mSource, msg } from "gt-react-native";
+import { connectionUnavailableLabel } from "@t3tools/client-runtime/state/thread-notices";
+import { mSource } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
 
@@ -40,60 +40,11 @@ export type FloatingWorkingStatus =
       readonly onPress: () => void;
     };
 
-/** A connection still retrying on its own; short enough for the thread header subtitle. */
-export function connectionRetryLabel(
-  input: {
-    readonly connectionError: string | null;
-    readonly connectionState: EnvironmentConnectionPhase;
-    readonly connectionAwaitingApproval?: boolean;
-  },
-  resolve: MessageResolver = mSource,
-): string | null {
-  if (input.connectionState === "reconnecting" && input.connectionAwaitingApproval) {
-    return resolve(msg("Awaiting device approval"));
-  }
-  if (input.connectionState !== "connecting" && input.connectionState !== "reconnecting") {
-    return null;
-  }
-  return input.connectionError === null
-    ? resolve(msg("Reconnecting…"))
-    : resolve(msg("Retrying connection…"));
-}
-
+/** The pill for an environment that stays out of reach until it is reconnected. */
 export function connectionFloatingStatus(
-  input: {
-    readonly connectionError: string | null;
-    readonly connectionState: EnvironmentConnectionPhase;
-    readonly environmentLabel: string | null;
-    readonly onReconnect: () => void;
-  },
+  input: Parameters<typeof connectionUnavailableLabel>[0] & { readonly onReconnect: () => void },
   resolve: MessageResolver = mSource,
 ): FloatingWorkingStatus | null {
-  const environmentLabel = input.environmentLabel ?? resolve(msg("Environment"));
-  const unavailable = (label: string): FloatingWorkingStatus => ({
-    kind: "connection",
-    label,
-    onPress: input.onReconnect,
-  });
-
-  switch (input.connectionState) {
-    case "offline":
-      return unavailable(resolve(msg("You are offline")));
-    case "unsupported":
-      return unavailable(resolve(msg("Client not supported")));
-    case "error":
-      return unavailable(
-        input.connectionError
-          ? resolve(
-              msg`Failed to connect to ${{ environmentLabel }}: ${{ connectionError: input.connectionError }}`,
-            )
-          : resolve(msg`Failed to connect to ${{ environmentLabel }}`),
-      );
-    case "available":
-      return unavailable(resolve(msg`${{ environmentLabel }} is not connected`));
-    case "connecting":
-    case "reconnecting":
-    case "connected":
-      return null;
-  }
+  const label = connectionUnavailableLabel(input, resolve);
+  return label === null ? null : { kind: "connection", label, onPress: input.onReconnect };
 }
