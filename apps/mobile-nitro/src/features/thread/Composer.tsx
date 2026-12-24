@@ -2082,7 +2082,9 @@ export const Composer = memo(function Composer(props: {
                     const end = offeredPromptSuggestion.length;
                     replaceDraft(offeredPromptSuggestion);
                     // UIKit places its caret after the typed space once this edit returns.
-                    requestAnimationFrame(() => editor.current?.setSelection(end, end));
+                    if (Platform.OS === "ios") {
+                      requestAnimationFrame(() => editor.current?.setSelection(end, end));
+                    }
                     return;
                   }
                   const previous = draftRef.current;
