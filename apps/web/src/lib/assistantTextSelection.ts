@@ -1,4 +1,7 @@
-import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import {
+  ASSISTANT_CITATION_CONTEXT_LENGTH,
+  type AssistantCitation,
+} from "@t3tools/contracts/assistantCitations";
 
 import { MARKDOWN_CHROME_SELECTOR, mathWrapperOf } from "@t3tools/shared/markdownClipboard";
 
@@ -9,6 +12,7 @@ export {
 import {
   createAssistantTextSelector,
   findAssistantCitationText,
+  normalizeWhitespace,
   splitsSurrogatePair,
   type AssistantTextSelector,
 } from "@t3tools/shared/assistantCitations";
@@ -40,8 +44,14 @@ export function findAssistantCitationSourceAnchor(
   return range ? { source, range, viewport } : null;
 }
 
-const CONTROL_SELECTOR = "button, input, textarea, select, [role=button], [contenteditable]";
-const EXCLUDED_SELECTOR = `${CONTROL_SELECTOR}, ${MARKDOWN_CHROME_SELECTOR}, [hidden], [aria-hidden=true], script, style, template, noscript, svg`;
+const CHIP_LABEL = "[data-slot=context-chip-label]";
+/** Of a chip, only the name is response text: not its icon, or an audio clip's running clock. */
+const UNQUOTED_SELECTOR = `${MARKDOWN_CHROME_SELECTOR}, :has(+ ${CHIP_LABEL}), ${CHIP_LABEL} + *`;
+const NON_TEXT_SELECTOR = `input, textarea, select, [role=button], [contenteditable], ${MARKDOWN_CHROME_SELECTOR}, [hidden], [aria-hidden=true], script, style, template, noscript, svg`;
+/** A button is a control unless it wraps a chip's name or sits inside it. */
+const EXCLUDED_SELECTOR = `button:not(:has(> ${CHIP_LABEL})):not(${CHIP_LABEL} *), ${UNQUOTED_SELECTOR}, ${NON_TEXT_SELECTOR}`;
+/** Quotes saved before chip names were kept left out every button and kept the audio clock. */
+const LEGACY_EXCLUDED_SELECTOR = `button, ${NON_TEXT_SELECTOR}`;
 const BLOCK_SELECTOR =
   "address, article, aside, blockquote, dd, div, dl, dt, figcaption, figure, footer, h1, h2, h3, h4, h5, h6, header, hr, li, main, nav, ol, p, pre, section, table, td, th, tr, ul";
 
@@ -50,7 +60,7 @@ type TextChunk = { node: Text | Element; start: number; end: number };
 
 const isText = (node: Node): node is Text => node.nodeType === 3;
 
-function readAssistantText(root: HTMLElement) {
+function readAssistantText(root: HTMLElement, excluded = EXCLUDED_SELECTOR) {
   const parts: string[] = [];
   const chunks: TextChunk[] = [];
   let length = 0;
@@ -75,7 +85,7 @@ function readAssistantText(root: HTMLElement) {
     }
     if (node.nodeType !== 1) return;
     const element = node as Element;
-    if (element.matches(EXCLUDED_SELECTOR)) return;
+    if (element.matches(excluded)) return;
     const block = element.matches(BLOCK_SELECTOR);
     if (block || element.tagName === "BR") separator = true;
     if (element.matches("[data-markdown-math]")) {
@@ -110,7 +120,7 @@ function isUsableRange(root: HTMLElement, range: Range): boolean {
 
 function isUnselectable(text: Text): boolean {
   const element = mathWrapperOf(text.parentElement) ?? text.parentElement;
-  if (element?.closest(MARKDOWN_CHROME_SELECTOR)) return true;
+  if (element?.closest(UNQUOTED_SELECTOR)) return true;
   const view = element?.ownerDocument?.defaultView;
   return !!element && !!view && view.getComputedStyle(element).userSelect === "none";
 }
@@ -212,7 +222,22 @@ export function resolveAssistantCitationRange(
   selector: AssistantTextSelector,
 ): Range | null {
   if (excludedAncestor(root) !== null) return null;
-  const stream = readAssistantText(root);
+  let stream = readAssistantText(root);
+  const passage = normalizeWhitespace(selector.prefix + selector.text + selector.suffix);
+  const savedStart = selector.start - selector.prefix.length;
+  const savedEnd = selector.end + ASSISTANT_CITATION_CONTEXT_LENGTH;
+  // Both readings can hold the quote. The one it was saved from has it in place, with its surroundings.
+  const fit = (candidate: string) => {
+    const text = normalizeWhitespace(candidate);
+    if (text.slice(savedStart, savedEnd) === passage) return 3;
+    if (text.includes(passage)) return 2;
+    return text.includes(normalizeWhitespace(selector.text)) ? 1 : 0;
+  };
+  const currentFit = fit(stream.text);
+  if (currentFit < 3) {
+    const legacy = readAssistantText(root, LEGACY_EXCLUDED_SELECTOR);
+    if (fit(legacy.text) > currentFit) stream = legacy;
+  }
   const match = findAssistantCitationText(stream.text, selector);
   if (match === null) return null;
 
@@ -228,5 +253,5 @@ export function resolveAssistantCitationRange(
   else range.setStartBefore(first.node);
   if (isText(last.node)) range.setEnd(last.node, Math.min(last.node.length, end - last.start));
   else range.setEndAfter(last.node);
-  return isUsableRange(root, range) ? range : null;
+  return range.collapsed ? null : range;
 }

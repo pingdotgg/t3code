@@ -87,7 +87,7 @@ class SelectionNode {
   matches(selector: string) {
     return selector.split(", ").some((part) => {
       if (part.startsWith(".")) return this.attributes.class?.split(" ").includes(part.slice(1));
-      if (!part.startsWith("[")) return part === this.tagName.toLowerCase();
+      if (!part.startsWith("[")) return part.split(":")[0] === this.tagName.toLowerCase();
       const [attribute, value] = part.slice(1, -1).split("=");
       return (
         Object.hasOwn(this.attributes, attribute!) &&
