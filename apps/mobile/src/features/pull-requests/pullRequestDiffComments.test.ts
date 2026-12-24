@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { PullRequestReviewThread } from "@t3tools/contracts";
+import type { PullRequestReviewThread } from "@t3tools/contracts/pullRequest";
 import type { NativeReviewDiffData } from "../review/nativeReviewDiffAdapter";
 import { annotatePullRequestDiff } from "./pullRequestDiffComments";
 const data: NativeReviewDiffData = {
@@ -83,6 +83,9 @@ describe("PR comments in continuous native diffs", () => {
       "new",
       "draft:draft",
     ]);
+    expect(
+      annotated.rows.filter((row) => row.kind === "comment").map((row) => row.filePath),
+    ).toEqual(["a.ts", "a.ts"]);
     expect(annotated.commentTargetsByRowId).toBe(data.commentTargetsByRowId);
   });
 });

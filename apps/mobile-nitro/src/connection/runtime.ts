@@ -8,7 +8,7 @@ import {
   ThreadHistoryController,
 } from "@t3tools/client-runtime/state/threads";
 import * as Layer from "effect/Layer";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { Platform } from "nitro-ui-core";
 
 import { RELAY_URL } from "../cloud/config.ts";
@@ -152,6 +152,7 @@ export const serverConfigOptions = {
   omitKeybindings: true,
   sparseSettings: true,
   usageLimitSources: true,
+  hostPressure: true,
   usageLimitsCommand: true,
   providerCatalogsOnDemand: true,
   providerCatalogDigests: true,
