@@ -1,10 +1,7 @@
-// @effect-diagnostics nodeBuiltinImport:off - Tests a temporary profile and filesystem revocation with Playwright.
-import {
-  EnvironmentId,
-  type PreviewAutomationRequest,
-  PreviewTabId,
-  ThreadId,
-} from "@t3tools/contracts";
+// oxlint-disable effecttsgo/node-builtin-import -- Tests a temporary profile and filesystem revocation with Playwright.
+import type { PreviewAutomationRequest } from "@t3tools/contracts/previewAutomation";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PreviewTabId } from "@t3tools/contracts/preview";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -43,7 +40,8 @@ const setup = async (
   const grants = new WebsiteGrants({ directory, thread: caller, launch });
   onTestFinished(async () => {
     await grants.close();
-    await NodeFSP.rm(directory, { force: true, recursive: true });
+    // Chromium can still be writing its profile when a cancelled capture returns.
+    await NodeFSP.rm(directory, { force: true, recursive: true, maxRetries: 10 });
   });
   await NodeFSP.mkdir(profile, { recursive: true });
   await NodeFSP.writeFile(file, JSON.stringify(config));

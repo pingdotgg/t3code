@@ -1,4 +1,4 @@
-import type { CompanyChannelKind } from "@t3tools/contracts";
+import type { CompanyChannelKind } from "@t3tools/contracts/companyChannels";
 import { useMessages } from "gt-react";
 import { AtSignIcon, MailIcon } from "lucide-react";
 

@@ -1,4 +1,4 @@
-import type { ConnectorId, ConnectorTool } from "@t3tools/contracts";
+import type { ConnectorId, ConnectorTool } from "@t3tools/contracts/connectors";
 
 export interface SearchableConnector {
   readonly id: ConnectorId;

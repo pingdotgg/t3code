@@ -1,12 +1,12 @@
-import {
-  type CompanyBrainCollectionId,
-  type CompanyBrainRecordId,
-  type EnvironmentId,
-  type ProjectId,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import type {
+  CompanyBrainCollectionId,
+  CompanyBrainRecordId,
+} from "@t3tools/contracts/companyBrain";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
-import { Atom, type AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily } from "./runtime.ts";

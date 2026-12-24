@@ -4,7 +4,7 @@
  *
  * @module provider-agent-bridge/settings
  */
-import { makeProviderSettingsSchema } from "@t3tools/contracts";
+import { makeProviderSettingsSchema } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

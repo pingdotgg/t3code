@@ -2,10 +2,8 @@ import {
   CompanyBrainCollectionId,
   CompanyBrainRecordId,
   type CompanyBrainRecordSummary,
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/companyBrain";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "@effect/vitest";
 
 import { type ActivityRow, type Roster, starterOf } from "./handlers.ts";

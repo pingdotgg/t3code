@@ -1,22 +1,25 @@
 import { imageMimeType } from "@t3tools/shared/image";
 import type {
+  MessageId,
+  PlanId,
+  RunId,
+  ScheduledTaskId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type {
   ChatFileAttachment as ContractChatFileAttachment,
   ChatImageAttachment as ContractChatImageAttachment,
   ChatUnknownAttachment as ContractChatUnknownAttachment,
-  MessageId,
+} from "@t3tools/contracts/chatAttachment";
+import type {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
-  OrchestrationV2LinkedSender,
   OrchestrationV2PlanArtifact,
   OrchestrationV2UserMessageInputIntent,
-  PlanId,
-  ProjectScript as ContractProjectScript,
-  ProviderInteractionMode,
-  RunId,
-  RuntimeMode,
-  ScheduledTaskId,
-  ThreadId,
-} from "@t3tools/contracts";
+  OrchestrationV2LinkedSender,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProjectScript as ContractProjectScript } from "@t3tools/contracts/project";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -73,11 +76,16 @@ export function isVideoAttachment(attachment: ChatFileAttachment): boolean {
 }
 
 export interface ChatMessage {
-  readonly context?: import("@t3tools/contracts").OrchestrationMessageContext | undefined;
+  readonly context?:
+    | import("@t3tools/contracts/composerContext").OrchestrationMessageContext
+    | undefined;
   readonly id: MessageId;
   readonly role: "user" | "assistant" | "system";
   readonly text: string;
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
+  readonly mediaSizes?:
+    | import("@t3tools/contracts/orchestrationV2").OrchestrationV2MessageMediaSizes
+    | undefined;
   readonly runId: RunId | null;
   readonly streaming: boolean;
   readonly createdBy?: OrchestrationV2Actor;
@@ -86,8 +94,8 @@ export interface ChatMessage {
   readonly senderThreadId?: ThreadId;
   /** The thread in a linked environment whose agent sent this message. */
   readonly linkedSender?: OrchestrationV2LinkedSender;
-  readonly author?: import("@t3tools/contracts").OrchestrationV2MessageAuthor;
-  readonly idleCompaction?: import("@t3tools/contracts").OrchestrationV2IdleCompaction;
+  readonly author?: import("@t3tools/contracts/orchestrationV2").OrchestrationV2MessageAuthor;
+  readonly idleCompaction?: import("@t3tools/contracts/orchestrationV2").OrchestrationV2IdleCompaction;
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly inputIntent?: OrchestrationV2UserMessageInputIntent | undefined;

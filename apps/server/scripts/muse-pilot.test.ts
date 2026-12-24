@@ -1,16 +1,21 @@
 import { assert, it } from "@effect/vitest";
 import { ErrorCode } from "@modelcontextprotocol/sdk/types.js";
-import { MessageId, ProviderTurnId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import {
+  MessageId,
+  ProviderTurnId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import * as Hub from "@t3tools/provider-agent-bridge/server/AgentBridgeHub";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Redacted from "effect/Redacted";
-import { HttpClient } from "effect/http";
-import { TestClock } from "effect/testing";
+import * as HttpClient from "effect/http/HttpClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as MusePilot from "../src/muse/MusePilot.ts";
-import { threadId, instanceId } from "../src/orchestration-v2/testkit/AgentBridgeHarness.ts";
+import { threadId, instanceId } from "../testkit/AgentBridgeHarness.ts";
 import { registeredHost } from "./muse-pilot-tunnel.ts";
 import { connect, pilotLayer, runPilot } from "./muse-pilot.ts";
 

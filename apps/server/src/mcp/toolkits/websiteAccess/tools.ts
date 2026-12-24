@@ -1,6 +1,6 @@
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
-  OrchestratorMcpFailure,
-  TrimmedNonEmptyString,
   WebsiteAction,
   WebsiteActionApproval,
   WebsiteActionResult,
@@ -11,9 +11,10 @@ import {
   WebsiteRecipeId,
   WebsiteRecipeRunResult,
   WebsiteRecipeStep,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/websiteAccess";
 import * as Schema from "effect/Schema";
-import { Tool, Toolkit } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as WebsiteAccessService from "../../../t4/websiteAccess/WebsiteAccessService.ts";

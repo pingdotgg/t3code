@@ -1,5 +1,7 @@
 import * as Layer from "effect/Layer";
-import type { McpServer, Tool, Toolkit } from "effect/ai";
+import type * as McpServer from "effect/ai/McpServer";
+import type * as Tool from "effect/ai/Tool";
+import type * as Toolkit from "effect/ai/Toolkit";
 
 import * as AgentBridgeService from "../agentBridge/AgentBridgeService.ts";
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";

@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Verify detached Ed25519 signatures over the exact release bytes and stream large file hashes.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Verify detached Ed25519 signatures over the exact release bytes and stream large file hashes.
 import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

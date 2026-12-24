@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
-import { MessageId, ProviderInstanceId, ProviderTurnId, ThreadId } from "@t3tools/contracts";
+import { MessageId, ProviderTurnId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { AGENT_BRIDGE_DRIVER_KIND } from "@t3tools/provider-agent-bridge/server";
 import * as Hub from "@t3tools/provider-agent-bridge/server/AgentBridgeHub";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";

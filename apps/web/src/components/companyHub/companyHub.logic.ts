@@ -1,8 +1,9 @@
 import { resolvePromptLinkModelSelection } from "@t3tools/client-runtime/prompt-links";
-import { type ModelSelection, ProviderInstanceId } from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { msg } from "gt-react";
 
-import { m } from "~/i18n/messages";
+import { m } from "~/t4/messages";
 
 /** Lives in the project root so every agent, coding or not, can read it like any other file. */
 export const COMPANY_DIR = "company";

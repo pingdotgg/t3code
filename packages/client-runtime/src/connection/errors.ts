@@ -1,4 +1,5 @@
-import type { ClientConnectionMethod, EnvironmentId } from "@t3tools/contracts";
+import type { ClientConnectionMethod, EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentAuthInvalidError } from "@t3tools/contracts/environmentHttp";
 import type { RelayProtectedError } from "@t3tools/contracts/relay";
 import type { ManagedRelayClientError } from "../relay/managedRelay.ts";
 import { msg } from "gt-i18n";
@@ -68,7 +69,11 @@ function relayProtectedError(error: RelayProtectedError): ConnectionAttemptError
         i18nMessage,
         traceId,
         hop: "relay",
-        ...(error.dpopFailureReason === "time_window" ? { failureCause: "clock_skew" } : {}),
+        ...(error.dpopFailureReason === "time_window"
+          ? { failureCause: "clock_skew" }
+          : error.dpopFailureReason !== undefined
+            ? { failureCause: "dpop_proof_rejected" }
+            : {}),
       });
     case "RelayEnvironmentLinkProofExpiredError":
     case "RelayAgentActivityPublishProofExpiredError":
@@ -113,12 +118,25 @@ function relayProtectedError(error: RelayProtectedError): ConnectionAttemptError
       });
     case "RelayEnvironmentLinkProofInvalidError":
     case "RelayEnvironmentLinkLimitExceededError":
+    case "RelayHostRequestInvalidError":
+    case "RelayHostRequestNotFoundError":
+    case "RelayHostRequestConflictError":
+    case "RelayHostRequestRateLimitedError":
       return new ConnectionBlockedError({
         reason: "permission",
         detail,
         i18nMessage,
         traceId,
         hop: "relay",
+      });
+    case "RelayAgentActivityPublishRateLimitedError":
+      return new ConnectionTransientError({
+        reason: "relay-unavailable",
+        detail,
+        i18nMessage,
+        traceId,
+        hop: "relay",
+        httpStatus: 429,
       });
     case "RelayEnvironmentEndpointTimedOutError":
       return new ConnectionTransientError({
@@ -214,6 +232,61 @@ export function mapManagedRelayError(error: ManagedRelayClientError): Connection
   }
 }
 
+function mapEnvironmentAuthInvalidError(
+  error: EnvironmentAuthInvalidError,
+  via: "relay" | "direct",
+  dpop: boolean,
+): ConnectionBlockedError {
+  if (error.reason === "missing_credential") {
+    return new ConnectionBlockedError({
+      reason: "authentication",
+      ...translatableDetail(msg("The environment did not receive credentials for this request.")),
+      traceId: error.traceId,
+      hop: "server",
+      via,
+      failureCause: "missing_credential",
+    });
+  }
+  if (error.credentialFailureReason === "session_expired") {
+    return new ConnectionBlockedError({
+      reason: "authentication",
+      ...translatableDetail(msg("The environment session has expired.")),
+      traceId: error.traceId,
+      hop: "server",
+      via,
+      failureCause: "session_expired",
+    });
+  }
+  if (error.credentialFailureReason === "session_revoked") {
+    return new ConnectionBlockedError({
+      reason: "authentication",
+      ...translatableDetail(msg("The environment session was revoked.")),
+      traceId: error.traceId,
+      hop: "server",
+      via,
+      failureCause: "session_revoked",
+    });
+  }
+  const failureCause =
+    error.dpopFailureReason === "time_window"
+      ? ("clock_skew" as const)
+      : error.dpopFailureReason !== undefined
+        ? ("dpop_proof_rejected" as const)
+        : undefined;
+  return new ConnectionBlockedError({
+    reason: "authentication",
+    ...translatableDetail(
+      ...(dpop || error.dpopFailureReason !== undefined
+        ? dpopFailureText(msg("The environment credential is invalid."), error.dpopFailureReason)
+        : [msg("The environment credential is invalid.")]),
+    ),
+    traceId: error.traceId,
+    hop: "server",
+    via,
+    ...(failureCause === undefined ? {} : { failureCause }),
+  });
+}
+
 export function mapRemoteEnvironmentError(
   error: RemoteEnvironmentAuthError,
   connectionMethod: ClientConnectionMethod = "direct",
@@ -231,13 +304,7 @@ export function mapRemoteEnvironmentError(
   const via = connectionMethod === "relay" ? "relay" : "direct";
   switch (error._tag) {
     case "EnvironmentAuthInvalidError":
-      return new ConnectionBlockedError({
-        reason: "authentication",
-        ...translatableDetail(msg("The environment credential is invalid.")),
-        traceId: error.traceId,
-        hop: "server",
-        via,
-      });
+      return mapEnvironmentAuthInvalidError(error, via, false);
     case "EnvironmentScopeRequiredError":
     case "EnvironmentOperationForbiddenError":
       return new ConnectionBlockedError({
@@ -295,6 +362,8 @@ export function mapRemoteEnvironmentError(
         traceId: error.traceId,
         hop: "server",
         via,
+        failureCause: "server_error",
+        httpStatus: 500,
       });
     case "RemoteEnvironmentAuthInvalidJsonError":
     case "RemoteEnvironmentAuthUndeclaredStatusError":
@@ -316,17 +385,8 @@ export function mapRemoteDpopEnvironmentError(
   error: RemoteEnvironmentAuthError,
   connectionMethod: "relay" | "direct" = "relay",
 ): ConnectionAttemptError {
-  if (error._tag === "EnvironmentAuthInvalidError" && error.reason === "invalid_credential") {
-    return new ConnectionBlockedError({
-      reason: "authentication",
-      ...translatableDetail(
-        ...dpopFailureText(msg("The environment credential is invalid."), error.dpopFailureReason),
-      ),
-      traceId: error.traceId,
-      hop: "server",
-      via: connectionMethod,
-      ...(error.dpopFailureReason === "time_window" ? { failureCause: "clock_skew" } : {}),
-    });
+  if (error._tag === "EnvironmentAuthInvalidError") {
+    return mapEnvironmentAuthInvalidError(error, connectionMethod, true);
   }
   return mapRemoteEnvironmentError(error, connectionMethod);
 }

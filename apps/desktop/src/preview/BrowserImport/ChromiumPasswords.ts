@@ -29,6 +29,7 @@ export const readChromiumLoginDatabase = Effect.fn("ChromiumPasswords.readChromi
         yield* sql`select origin_url, coalesce(username_value, '') as username_value, password_value
           from logins
           where blacklisted_by_user = 0 and length(password_value) > 0`,
+        // oxlint-disable-next-line t3code/require-error-cause -- A decode failure quotes the row, and the row holds a password.
       ).pipe(Effect.mapError(() => new BrowserPasswordReadError({ reason: "readFailed" })));
     }).pipe(
       Effect.provide(NodeSqliteClient.layer({ filename: snapshotPath, readonly: true })),

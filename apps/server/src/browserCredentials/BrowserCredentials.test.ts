@@ -3,8 +3,8 @@ import { assert, describe, it } from "@effect/vitest";
 import type {
   BrowserCredentialError,
   BrowserCredentialId,
-  ServerSettings as ServerSettingsShape,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/browserCredential";
+import type { ServerSettings as ServerSettingsShape } from "@t3tools/contracts/settings";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -13,7 +13,7 @@ import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerSettings from "../serverSettings.ts";

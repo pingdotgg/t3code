@@ -1,25 +1,25 @@
+import { RelativeTime } from "~/components/RelativeTime";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   type CompanyBrainCollection,
   CompanyBrainCollectionId,
   type CompanyBrainRecord,
   type CompanyBrainRecordId,
   type CompanyBrainRecordSummary,
-  type EnvironmentId,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/companyBrain";
 import { useAtomValue } from "@effect/atom-react";
 import * as DateTime from "effect/DateTime";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { PlusIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 
-import { m } from "~/i18n/messages";
+import { m } from "~/t4/messages";
 
 import { ensureLocalApi } from "~/localApi";
 import { companyBrainEnvironment } from "~/state/companyBrain";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import {
@@ -373,9 +373,9 @@ function RecordTable(props: {
               ))}
               <TableCell className="text-right">
                 <span className="tabular-nums text-muted-foreground">
-                  {record.updatedAt
-                    ? formatRelativeTimeLabel(DateTime.formatIso(record.updatedAt))
-                    : ""}
+                  {record.updatedAt ? (
+                    <RelativeTime timestamp={DateTime.formatIso(record.updatedAt)} />
+                  ) : null}
                 </span>
               </TableCell>
             </TableRow>
@@ -531,7 +531,7 @@ function RecordEditor(
             {props.record === null
               ? gt`Saved as a file in ${{ path: `${COMPANY_DIR}/${props.collection.id}/` }}.`
               : props.record.updatedAt
-                ? gt`${{ path: props.record.path }} · changed ${{ time: formatRelativeTimeLabel(DateTime.formatIso(props.record.updatedAt)) }}`
+                ? gt`${{ path: props.record.path }} · changed ${{ time: formatRelativeTimeLabel(DateTime.formatIso(props.record.updatedAt), m) }}`
                 : props.record.path}
           </DialogDescription>
         </DialogHeader>

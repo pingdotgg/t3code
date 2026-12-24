@@ -5,18 +5,18 @@ import { PREVIEW_STREAM_BASE_PATH } from "@t3tools/client-runtime/preview/server
 import { createPreviewEnvironmentAtoms } from "@t3tools/client-runtime/state/preview";
 import { createPreviewTunnelUrlReader } from "@t3tools/client-runtime/state/previewTunnel";
 import { resolveDeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
-import {
-  allowsPreviewTunnel,
-  type EnvironmentId,
-  type PreviewEvent,
-  type PreviewListResult,
-  type PreviewSessionSnapshot,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { allowsPreviewTunnel } from "@t3tools/contracts/managedPolicy";
+import type {
+  PreviewEvent,
+  PreviewListResult,
+  PreviewSessionSnapshot,
+} from "@t3tools/contracts/preview";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { useMessages } from "../i18n/messages.ts";
@@ -63,6 +63,8 @@ function applyEvent(current: ThreadPreviewTabs, event: PreviewEvent): ThreadPrev
           code: event.code,
           description: event.description,
         },
+        canGoBack: event.canGoBack ?? existing.canGoBack,
+        canGoForward: event.canGoForward ?? existing.canGoForward,
         updatedAt: event.createdAt,
       };
     }
@@ -71,6 +73,8 @@ function applyEvent(current: ThreadPreviewTabs, event: PreviewEvent): ThreadPrev
   }
   return { ...current, serverEpoch: event.serverEpoch, revision: event.revision, sessions };
 }
+
+const PREVIEW_TABS_IDLE_TTL_MS = 5 * 60_000;
 
 const threadPreviewTabsAtom = Atom.family((threadKey: string) => {
   const ref = parseScopedThreadKey(threadKey);
@@ -82,6 +86,7 @@ const threadPreviewTabsAtom = Atom.family((threadKey: string) => {
   const eventsAtom = previewEnvironment.events({ environmentId: ref.environmentId, input: {} });
   return Atom.make((get) => {
     let disposed = false;
+    let sawLiveList = false;
     let state = EMPTY_TABS;
     // Lists can land after events they predate; replay newer events on each list.
     let list: PreviewListResult | null = null;
@@ -104,6 +109,7 @@ const threadPreviewTabsAtom = Atom.family((threadKey: string) => {
     });
     get.subscribe(listAtom, (result) => {
       if (!AsyncResult.isSuccess(result)) return;
+      sawLiveList = true;
       const next = applyList(result.value);
       if (next) publish(next);
     });
@@ -123,11 +129,18 @@ const threadPreviewTabsAtom = Atom.family((threadKey: string) => {
     get.mount(eventsAtom);
     const cached = get.once(listAtom);
     if (AsyncResult.isSuccess(cached)) state = applyList(cached.value) ?? state;
-    queueMicrotask(() => {
-      if (!disposed) get.refresh(listAtom);
-    });
+    if (!sawLiveList && !AsyncResult.isInitial(cached) && !cached.waiting) {
+      queueMicrotask(() => {
+        if (disposed || sawLiveList) return;
+        const current = get.once(listAtom);
+        if (!AsyncResult.isInitial(current) && !current.waiting) get.refresh(listAtom);
+      });
+    }
     return state;
-  }).pipe(Atom.setIdleTTL(1_000), Atom.withLabel(`nitro-preview-tabs:${threadKey}`));
+  }).pipe(
+    Atom.setIdleTTL(PREVIEW_TABS_IDLE_TTL_MS),
+    Atom.withLabel(`nitro-preview-tabs:${threadKey}`),
+  );
 });
 
 interface ServerBrowserTabs {

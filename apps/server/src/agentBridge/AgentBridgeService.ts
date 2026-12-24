@@ -1,12 +1,12 @@
 import {
   CommandId,
-  DEFAULT_PROVIDER_INTERACTION_MODE,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   type RuntimeRequestId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t3tools/contracts/providerPolicy";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { AGENT_BRIDGE_DRIVER_KIND } from "@t3tools/provider-agent-bridge/server";
 import * as AgentBridgeHub from "@t3tools/provider-agent-bridge/server/AgentBridgeHub";
 import * as Context from "effect/Context";

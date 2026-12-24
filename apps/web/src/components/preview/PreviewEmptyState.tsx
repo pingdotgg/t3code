@@ -1,6 +1,6 @@
 import { T } from "gt-react";
-import { AppLinks } from "./PinnedApps";
-import type { BrowserPinnedApp, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { parseUrl } from "@t3tools/shared/url";
 import { Globe, History, LayoutGrid, RadioTower } from "lucide-react";
 
@@ -11,6 +11,8 @@ import { DiscoveryList } from "../ui/discovery-list";
 import { PreviewLocalServerCard } from "./PreviewLocalServerCard";
 import { PreviewRecentUrlCard } from "./PreviewRecentUrlCard";
 import { useDiscoveredLocalServers } from "./useDiscoveredLocalServers";
+import { AppLinks } from "./PinnedApps";
+import type { BrowserPinnedApp } from "@t3tools/contracts/settings";
 
 interface Props {
   apps: readonly BrowserPinnedApp[];
@@ -37,7 +39,11 @@ export function PreviewEmptyState({
     environmentId,
     configuredUrls,
   });
-  const recents = recentEntries.filter((entry) => parseUrl(entry.url) !== null).slice(0, 8);
+  const recents: BrowserHistoryEntry[] = [];
+  for (const entry of recentEntries) {
+    if (parseUrl(entry.url) !== null) recents.push(entry);
+    if (recents.length === 8) break;
+  }
 
   if (!apps.length && servers.length === 0 && recents.length === 0) {
     return (

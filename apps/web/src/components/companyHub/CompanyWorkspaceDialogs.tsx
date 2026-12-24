@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { BuildingIcon, Code2Icon, FolderPlusIcon, Link2Icon } from "lucide-react";
 import { T, useGT, Var } from "gt-react";
 import { useId, useState } from "react";

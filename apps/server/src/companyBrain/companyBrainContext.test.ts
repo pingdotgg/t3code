@@ -1,13 +1,9 @@
 import { assert, it } from "@effect/vitest";
-import {
-  CompanyBrainCollectionId,
-  CompanyBrainRecordId,
-  ProjectId,
-  type OrchestrationProjectShell,
-} from "@t3tools/contracts";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import { CompanyBrainCollectionId, CompanyBrainRecordId } from "@t3tools/contracts/companyBrain";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 
 import * as ProjectService from "../project/ProjectService.ts";
 import * as CompanyBrain from "./CompanyBrain.ts";
@@ -24,7 +20,8 @@ function makeShell(
     workspaceRoot: `/tmp/${id}`,
     defaultModelSelection: null,
     scripts: [],
-    archived: false,
+    createdAt: "2026-12-01T00:00:00.000Z",
+    updatedAt: "2026-12-01T00:00:00.000Z",
     ...extra,
   };
 }
@@ -34,7 +31,7 @@ it.effect("returns null for standalone projects that do not belong to a company"
     const standalone = makeShell("proj-standalone", "Standalone App");
     const layer = Layer.mergeAll(
       Layer.mock(ProjectService.ProjectService)({
-        getShell: () => Effect.succeed(Option.some(standalone)),
+        getShell: () => Effect.succeedSome(standalone),
       }),
       Layer.mock(CompanyBrain.CompanyBrain)({}),
     );
@@ -58,9 +55,9 @@ it.effect("injects shared company brain summary for a company's codebase and chi
     const layer = Layer.mergeAll(
       Layer.mock(ProjectService.ProjectService)({
         getShell: (id) => {
-          if (id === company.id) return Effect.succeed(Option.some(company));
-          if (id === codebase.id) return Effect.succeed(Option.some(codebase));
-          return Effect.succeed(Option.none());
+          if (id === company.id) return Effect.succeedSome(company);
+          if (id === codebase.id) return Effect.succeedSome(codebase);
+          return Effect.succeedNone;
         },
       }),
       Layer.mock(CompanyBrain.CompanyBrain)({

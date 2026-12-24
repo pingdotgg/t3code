@@ -3,16 +3,13 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthFilesystemReadScope,
-  AuthOrchestrationOperateScope,
-  type CompanyDraft,
-  type ModelSelection,
-  type ProjectId,
-} from "@t3tools/contracts";
+import type { CompanyDraft } from "@t3tools/contracts/companyChannels";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { AuthFilesystemReadScope, AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { pickModelSelection } from "@t3tools/shared/model";
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import {

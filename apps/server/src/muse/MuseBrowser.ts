@@ -1,10 +1,10 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Browser automation stores per-thread bindings outside the server database.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Browser automation stores per-thread bindings outside the server database.
 import * as NodeFSP from "node:fs/promises";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Map opaque thread ids to safe filenames.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Map opaque thread ids to safe filenames.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolve file-backed playwright-core inside Node SEA executables.
 import * as NodeModule from "node:module";
-import type { ChatAttachment, ThreadId } from "@t3tools/contracts";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { DirectTask } from "@t3tools/provider-agent-bridge/server/AgentBridgeHub";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";

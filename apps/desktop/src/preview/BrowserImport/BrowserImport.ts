@@ -1,16 +1,15 @@
-import type {
-  BrowserCredentialImportEntry,
-  BrowserImportInput,
-  BrowserImportResult,
-  BrowserImportSource,
-  BrowserImportSourceId,
-  BrowserImportUnavailableReason,
-} from "@t3tools/contracts";
 import {
   BrowserImportFailureReason,
+  type BrowserImportInput,
+  type BrowserImportResult,
+  type BrowserImportSource,
+  type BrowserImportSourceId,
+  type BrowserImportUnavailableReason,
+} from "@t3tools/contracts/browserImport";
+import {
   type ManagedPolicyDocument,
   managedPolicyDeniedMessage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/managedPolicy";
 import * as Context from "effect/Context";
 import type { Session } from "electron";
 import * as Effect from "effect/Effect";
@@ -19,7 +18,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { ManagedPolicyFileError } from "@t3tools/shared/managedPolicyFile";
@@ -28,21 +27,22 @@ import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
 import * as BrowserSession from "../BrowserSession.ts";
 import { ChromiumCookieReadError, readChromiumCookies } from "./ChromiumCookies.ts";
 import type { CookieReadResult } from "./CookieDatabase.ts";
-import { readChromiumPasswords } from "./ChromiumPasswords.ts";
 import { FirefoxCookieReadError, readFirefoxCookies } from "./FirefoxCookies.ts";
-import { readFirefoxPasswords } from "./FirefoxPasswords.ts";
 import { readSafariCookies, safariAccessDenied, SafariCookieReadError } from "./SafariCookies.ts";
 import {
   BROWSER_IMPORT_SOURCES,
-  resolveCookieDatabase,
+  type BrowserImportPathContext,
+  type BrowserImportSourceDefinition,
   isSourceInstalled,
   isSourceRunning,
   listSourceProfiles,
+  resolveCookieDatabase,
   resolveProfilePath,
   sourcePathContext,
-  type BrowserImportPathContext,
-  type BrowserImportSourceDefinition,
 } from "./Sources.ts";
+import type { BrowserCredentialImportEntry } from "@t3tools/contracts/browserCredential";
+import { readChromiumPasswords } from "./ChromiumPasswords.ts";
+import { readFirefoxPasswords } from "./FirefoxPasswords.ts";
 
 export class BrowserImportFailedError extends Schema.TaggedError<BrowserImportFailedError>()(
   "BrowserImportFailedError",
@@ -166,7 +166,7 @@ const cookieHost = (url: string): string => {
   }
 };
 
-export const writeCookies = Effect.fn("BrowserImport.writeCookies")(function* (
+const writeCookies = Effect.fn("BrowserImport.writeCookies")(function* (
   session: { readonly cookies: Pick<Session["cookies"], "set" | "flushStore"> },
   read: CookieReadResult,
 ) {

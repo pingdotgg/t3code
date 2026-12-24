@@ -1,18 +1,17 @@
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   type CompanyBrainCollection,
   CompanyBrainCollectionId,
   type CompanyBrainRecordSummary,
-  type EnvironmentId,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/companyBrain";
 import { useAtomValue } from "@effect/atom-react";
 import { EMPLOYEE_PROVIDER_LABELS, TEAM_COLLECTION } from "@t3tools/shared/companyTeam";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, T, useGT, Var } from "gt-react";
 import { ArrowRightIcon, PlusIcon, UsersIcon } from "lucide-react";
 import { useState } from "react";
 
-import { m } from "~/i18n/messages";
+import { m } from "~/t4/messages";
 
 import { companyBrainEnvironment } from "~/state/companyBrain";
 import { useAtomCommand } from "~/state/use-atom-command";

@@ -1,10 +1,11 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
-import { ProjectId, ThreadId, type MuseCompanyGrant } from "@t3tools/contracts";
+import type { MuseCompanyGrant } from "@t3tools/contracts/muse";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 import { makeCompanies } from "./MuseCompanies.ts";
 import { createAttachmentId } from "../attachmentStore.ts";
 

@@ -1,11 +1,13 @@
+import type {
+  PreviewAutomationError,
+  PreviewAutomationSelectResult,
+  PreviewAutomationSnapshotMetadata,
+  PreviewAutomationStatus,
+} from "@t3tools/contracts/previewAutomation";
+import type { PreviewTabId } from "@t3tools/contracts/preview";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  ProviderInstanceId,
-  ThreadId,
-  type PreviewAutomationError,
-  type PreviewAutomationSelectResult,
-  type PreviewAutomationSnapshotMetadata,
-  type PreviewAutomationStatus,
-  type PreviewTabId,
   type WebsiteAction,
   WebsiteActionKind,
   type WebsiteCallerContext,
@@ -13,7 +15,7 @@ import {
   type WebsiteHumanTakeoverKind,
   type WebsiteOrigin,
   type WebsiteUrl,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/websiteAccess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

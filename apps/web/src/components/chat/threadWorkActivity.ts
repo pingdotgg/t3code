@@ -1,6 +1,6 @@
 import type { ThreadStructureTurnItem } from "@t3tools/client-runtime/state/models";
 import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-log/tool-presentation";
-import type { ToolActivityIcon } from "@t3tools/contracts";
+import type { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
 import { collectToolFilePaths } from "@t3tools/shared/toolActivity";
 import { msg, type Msg } from "gt-react";
 

@@ -10,7 +10,8 @@ import {
   McpError,
   ErrorCode,
 } from "@modelcontextprotocol/sdk/types.js";
-import { ProviderInstanceId, type ThreadId, type MessageId } from "@t3tools/contracts";
+import type { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as AgentBridgeHub from "@t3tools/provider-agent-bridge/server/AgentBridgeHub";
 import * as ByteSize from "effect/ByteSize";
 import * as Clock from "effect/Clock";
@@ -22,8 +23,11 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Hex from "effect/encoding/Hex";
-import { Tool } from "effect/ai";
-import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as Tool from "effect/ai/Tool";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import { advertisedJsonSchema } from "../mcp/advertisedJsonSchema.ts";
 import { AgentBridgeToolkit } from "../mcp/toolkits/agentBridge/tools.ts";

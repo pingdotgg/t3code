@@ -1,10 +1,9 @@
+import type { BrowserPinnedApp, ClientSettings } from "@t3tools/contracts/settings";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  type BrowserPinnedApp,
-  type EnvironmentId,
-  type ClientSettings,
   INCOGNITO_BROWSER_PROFILE_ID,
   resolveBrowserProfiles,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/browserProfile";
 
 export function pinAddress(raw: string) {
   const value = raw.trim();

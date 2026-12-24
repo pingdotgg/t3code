@@ -1,5 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - Runs the Claude Code CLI as a reviewer.
-
 import * as NodeProcess from "node:process";
 
 import { run } from "./device.ts";

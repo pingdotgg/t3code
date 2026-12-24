@@ -1,25 +1,25 @@
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
-  ProjectId,
   MessageId,
+  ProjectId,
   ProviderTurnId,
   RuntimeRequestId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
 import * as AgentBridgeHub from "@t3tools/provider-agent-bridge/server/AgentBridgeHub";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 
 import { createAttachmentId } from "../../attachmentStore.ts";
 import * as EffectWorker from "../EffectWorker.ts";
 import * as Orchestrator from "../Orchestrator.ts";
 
-import { harness, instanceId, threadId, watch } from "../testkit/AgentBridgeHarness.ts";
+import { harness, instanceId, threadId, watch } from "../../../testkit/AgentBridgeHarness.ts";
 
 it.effect("delivers user messages to the bridge once and completes on a finishing reply", () =>
   Effect.scoped(

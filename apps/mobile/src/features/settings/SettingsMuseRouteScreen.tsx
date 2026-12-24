@@ -6,13 +6,8 @@ import {
   groupMuseMessages,
   hasPendingMuseMessages,
 } from "@t3tools/client-runtime/state/muse";
-import {
-  EnvironmentId,
-  type MuseMessage,
-  type MuseMessageContext,
-  type MuseSendInput,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { MuseMessage, MuseMessageContext, MuseSendInput } from "@t3tools/contracts/muse";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Linking, TextInput, View } from "react-native";

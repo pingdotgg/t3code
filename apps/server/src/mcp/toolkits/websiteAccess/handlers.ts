@@ -1,9 +1,9 @@
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import {
-  OrchestratorMcpFailure,
   type WebsiteActionApproval,
   type WebsiteCallerContext,
   WebsiteCompanyId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/websiteAccess";
 import * as Effect from "effect/Effect";
 
 import * as WebsiteAccessService from "../../../t4/websiteAccess/WebsiteAccessService.ts";

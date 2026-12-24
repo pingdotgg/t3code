@@ -1,12 +1,12 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Read and validate a bounded snapshot through one non-following file handle.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Read and validate a bounded snapshot through one non-following file handle.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeBuffer from "node:buffer";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   type ChatAttachment,
   ChatAttachmentId,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
 import { imageMimeType, imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import * as Schema from "effect/Schema";
 

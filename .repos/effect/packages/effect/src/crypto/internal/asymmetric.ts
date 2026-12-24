@@ -18,12 +18,16 @@ export interface Spec {
   readonly privateUsages: ReadonlyArray<KeyUsage>
   readonly publicUsages: ReadonlyArray<KeyUsage>
   /**
-   * The fixed PKCS#8 prefix of an Ed25519 or X25519 key, whose private keys
-   * hold the bare 32-byte seed. Other private keys hold PKCS#8.
+   * The fixed PKCS#8 prefix of an Ed25519, X25519 or ML-DSA key, whose private
+   * keys hold the bare 32-byte seed. Other private keys hold PKCS#8.
    */
   readonly seedPrefix: Uint8Array | undefined
-  /** `raw` for Ed25519, X25519 and EC points, `spki` for RSA. */
+  /** `raw` for Ed25519, X25519 and EC points, `spki` for RSA and ML-DSA. */
   readonly publicFormat: "raw" | "spki"
+  /** The fixed SPKI prefix of an ML-DSA key, whose public keys hold the raw key. */
+  readonly publicPrefix?: Uint8Array | undefined
+  /** The raw key length after `publicPrefix`. */
+  readonly publicLength?: number | undefined
   /** Checks the curve or hash of a `CryptoKey`'s algorithm. */
   readonly check?: ((algorithm: KeyAlgorithm) => string | undefined) | undefined
 }
@@ -66,6 +70,10 @@ export type Curve = "P-256" | "P-384" | "P-521"
  * @internal
  */
 export const coordinateSizes: Record<Curve, number> = { "P-256": 32, "P-384": 48, "P-521": 66 }
+
+/** @internal */
+export const checkLength = (length: number, what: string) => (bytes: Uint8Array): string | undefined =>
+  bytes.length === length ? undefined : `Expected a ${length}-byte ${what}, not ${bytes.length} bytes`
 
 /**
  * Checks raw Ed25519 or X25519 key length, with guidance for 64-byte seeds.
@@ -141,7 +149,9 @@ export const fromCryptoKey = <K>(
   )
 }
 
-const concat = (prefix: Uint8Array, bytes: Uint8Array): Uint8Array => {
+/** @internal */
+export const concat = (prefix: Uint8Array | undefined, bytes: Uint8Array): Uint8Array => {
+  if (prefix === undefined) return bytes.slice()
   const out = new Uint8Array(prefix.length + bytes.length)
   out.set(prefix)
   out.set(bytes, prefix.length)
@@ -167,31 +177,49 @@ export const importPrivate = (
 export const importPublic = (subtle: SubtleCrypto, bytes: Uint8Array, spec: Spec): Promise<CryptoKey> =>
   subtle.importKey(
     spec.publicFormat,
-    bytes as BufferSource,
+    (spec.publicPrefix === undefined ? bytes : concat(spec.publicPrefix, bytes)) as BufferSource,
     spec.importParams,
     true,
     spec.publicUsages as Array<KeyUsage>
   )
 
 /**
- * Exports a private `CryptoKey` to its stored form: the seed for Ed25519 and
- * X25519, PKCS#8 otherwise. A seed export in another PKCS#8 form is one the
- * layer cannot read, so it fails with `Unsupported`.
+ * Strips the fixed prefix from an export of a `length`-byte key. An export in
+ * another form is one the layer cannot read, so it fails with `Unsupported`.
  */
-const exportPrivate = async (subtle: SubtleCrypto, cryptoKey: CryptoKey, spec: Spec): Promise<Uint8Array> => {
-  const pkcs8 = new Uint8Array(await subtle.exportKey("pkcs8", cryptoKey))
-  const prefix = spec.seedPrefix
-  if (prefix === undefined) return pkcs8
-  if (pkcs8.length !== prefix.length + seedLength || !prefix.every((byte, i) => pkcs8[i] === byte)) {
-    throw new internal.Failure(
-      new CryptoError.Unsupported({ description: `${spec.name} private key was exported in an unexpected PKCS#8 form` })
-    )
+const stripPrefix = (
+  exported: ArrayBuffer,
+  prefix: Uint8Array | undefined,
+  length: number | undefined,
+  description: string
+): Uint8Array => {
+  const bytes = new Uint8Array(exported)
+  if (prefix === undefined) return bytes
+  if (bytes.length !== prefix.length + length! || !prefix.every((byte, i) => bytes[i] === byte)) {
+    throw new internal.Failure(new CryptoError.Unsupported({ description }))
   }
-  return pkcs8.slice(prefix.length)
+  return bytes.subarray(prefix.length)
 }
 
+/**
+ * Exports a private `CryptoKey` to its stored form: the seed for Ed25519,
+ * X25519 and ML-DSA, PKCS#8 otherwise.
+ */
+const exportPrivate = async (subtle: SubtleCrypto, cryptoKey: CryptoKey, spec: Spec): Promise<Uint8Array> =>
+  stripPrefix(
+    await subtle.exportKey("pkcs8", cryptoKey),
+    spec.seedPrefix,
+    seedLength,
+    `${spec.name} private key was exported in an unexpected PKCS#8 form`
+  )
+
 const exportPublic = async (subtle: SubtleCrypto, cryptoKey: CryptoKey, spec: Spec): Promise<Uint8Array> =>
-  new Uint8Array(await subtle.exportKey(spec.publicFormat, cryptoKey))
+  stripPrefix(
+    await subtle.exportKey(spec.publicFormat, cryptoKey),
+    spec.publicPrefix,
+    spec.publicLength,
+    `${spec.name} public key was exported in an unexpected SPKI form`
+  )
 
 /** @internal */
 export const exportKey = (subtle: SubtleCrypto, cryptoKey: CryptoKey, spec: Spec, role: Role): Promise<Uint8Array> =>
@@ -233,8 +261,17 @@ export const makeCaches = (family: Family) => ({
  * export carries the public members, which import as a public key.
  */
 const publicOf = async (subtle: SubtleCrypto, privateKey: CryptoKey, spec: Spec): Promise<Uint8Array> => {
-  const { d, p, q, dp, dq, qi, oth, key_ops, ext, alg, ...jwk } = await subtle.exportKey("jwk", privateKey)
-  const publicKey = await subtle.importKey("jwk", jwk, spec.importParams, true, spec.publicUsages as Array<KeyUsage>)
+  const { d, p, q, dp, dq, qi, oth, key_ops, ext, alg, priv, ...jwk } = await subtle.exportKey("jwk", privateKey) as
+    & JsonWebKey
+    & { readonly priv?: string }
+  // An ML-DSA (`AKP`) JWK cannot be imported without `alg`.
+  const publicKey = await subtle.importKey(
+    "jwk",
+    (jwk.kty === "AKP" ? { ...jwk, alg } : jwk) as JsonWebKey,
+    spec.importParams,
+    true,
+    spec.publicUsages as Array<KeyUsage>
+  )
   return exportPublic(subtle, publicKey, spec)
 }
 

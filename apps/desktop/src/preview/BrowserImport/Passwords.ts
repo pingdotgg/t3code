@@ -1,4 +1,4 @@
-import { BrowserCredentialImportEntry } from "@t3tools/contracts";
+import { BrowserCredentialImportEntry } from "@t3tools/contracts/browserCredential";
 import * as Schema from "effect/Schema";
 
 import { ChromiumKeyFailure } from "./ChromiumKeys.ts";

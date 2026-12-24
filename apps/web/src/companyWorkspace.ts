@@ -2,7 +2,7 @@ import { create } from "zustand";
 import * as Schema from "effect/Schema";
 
 import { readLocalStorageValue, writeLocalStorageValue } from "~/hooks/useLocalStorage";
-import type { SidebarProjectSnapshot } from "./sidebarProjectGrouping";
+import { resolveSidebarProjectScope, type SidebarProjectSnapshot } from "./sidebarProjectGrouping";
 import { rememberLastCompany } from "./components/companyHub/lastCompany";
 
 const ACTIVE_COMPANY_KEY = "t3code:company-workspace:active";
@@ -193,6 +193,30 @@ const useCompanyWorkspaceStore = create<CompanyWorkspaceStoreState>((set) => ({
     set({ activeCompanyKey: key });
   },
 }));
+
+/** With a company open, the sidebar lists all of its projects until some of them are picked. */
+export function resolveCompanyProjectScope(
+  companyGroups: ReadonlyArray<SidebarProjectSnapshot> | null,
+  input: Parameters<typeof resolveSidebarProjectScope>[0],
+): ReturnType<typeof resolveSidebarProjectScope> {
+  const scope = resolveSidebarProjectScope(input);
+  if (companyGroups === null) return scope;
+  const companyKeys = new Set(companyGroups.map((group) => group.projectKey));
+  const picked = scope.projectGroups.filter((group) => companyKeys.has(group.projectKey));
+  const projectGroups = picked.length > 0 ? picked : [...companyGroups];
+  return {
+    projectScopeKeys: scope.projectScopeKeys,
+    projectGroups,
+    scopedProjectKeys:
+      projectGroups.length === 0
+        ? null
+        : new Set(
+            projectGroups.flatMap((group) =>
+              group.memberProjectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`),
+            ),
+          ),
+  };
+}
 
 export function useActiveCompanyKey(): string | null {
   return useCompanyWorkspaceStore((state) => state.activeCompanyKey);

@@ -2,14 +2,14 @@ import {
   CompanyBrainCollectionId,
   type CompanyBrainError,
   type CompanyBrainRecordSummary,
-  EnvironmentId,
+} from "@t3tools/contracts/companyBrain";
+import { EnvironmentId, type ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import {
   isDelegatedAppThread,
   isListedThreadLineage,
   type OrchestrationV2ThreadShell,
-  OrchestratorMcpFailure,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

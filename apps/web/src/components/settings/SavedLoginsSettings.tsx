@@ -5,22 +5,24 @@ import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  type BrowserCredential,
-  type BrowserCredentialImportEntry,
-  type BrowserCredentialImportResult,
-  type BrowserCredentialManagerStatus,
-  type BrowserImportSource,
-  type BrowserImportSourceProfile,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import type {
+  BrowserCredential,
+  BrowserCredentialImportEntry,
+  BrowserCredentialImportResult,
+  BrowserCredentialManagerStatus,
+} from "@t3tools/contracts/browserCredential";
+import type {
+  BrowserImportSource,
+  BrowserImportSourceProfile,
+} from "@t3tools/contracts/browserImport";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg, part, plural, T, useGT, Var } from "gt-react";
 import { Trash2Icon } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { previewBridge } from "~/components/preview/previewBridge";
 import { isElectron } from "~/env";
-import { m } from "~/i18n/messages";
+import { m } from "~/t4/messages";
 import { browserCredentialEnvironment } from "~/state/browserCredentials";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -64,7 +66,7 @@ type Notice = { readonly tone: "error" | "info"; readonly text: string } | null;
 
 function failureNotice(result: AtomCommandResult<unknown, unknown>): Notice {
   if (result._tag === "Success" || isAtomCommandInterrupted(result)) return null;
-  return { tone: "error", text: formatEnvironmentQueryError(result.cause) };
+  return { tone: "error", text: formatEnvironmentQueryError(result.cause, m) };
 }
 
 function countNotice(action: "imported" | "synced", result: BrowserCredentialImportResult): Notice {

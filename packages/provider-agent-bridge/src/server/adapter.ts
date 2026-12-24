@@ -1,17 +1,15 @@
-import {
-  MessageId,
-  ProviderDriverKind,
-  type OrchestrationV2ExecutionNode,
-  type OrchestrationV2ProviderCapabilities,
-  type OrchestrationV2ProviderSession,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2ProviderTurn,
-  type OrchestrationV2RuntimeRequest,
-  type OrchestrationV2TurnItem,
-  type ProviderApprovalDecision,
-  type ProviderInstanceId,
-  type RuntimeRequestId,
-} from "@t3tools/contracts";
+import type {
+  OrchestrationV2ExecutionNode,
+  OrchestrationV2ProviderCapabilities,
+  OrchestrationV2ProviderSession,
+  OrchestrationV2ProviderThread,
+  OrchestrationV2ProviderTurn,
+  OrchestrationV2RuntimeRequest,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
+import { MessageId, type RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -147,13 +145,13 @@ function approvalDecisionText(
 }
 
 interface ActiveTurn {
-  readonly input: ProviderAdapter.ProviderAdapterV2TurnInput;
+  readonly input: ProviderAdapter.ProviderAdapterTurnInput;
   providerTurn: OrchestrationV2ProviderTurn;
   nextOrdinal: number;
 }
 
 const bridgeMessage = Effect.fnUntraced(function* (
-  message: ProviderAdapter.ProviderAdapterV2TurnMessage,
+  message: ProviderAdapter.ProviderAdapterTurnMessage,
 ) {
   return {
     messageId: message.messageId,
@@ -187,7 +185,7 @@ export const makeAgentBridgeAdapterV2 = Effect.fn("makeAgentBridgeAdapterV2")(fu
       ...(reason === undefined ? {} : { reason }),
     });
 
-  return ProviderAdapter.ProviderAdapterV2.of({
+  return ProviderAdapter.ProviderAdapter.of({
     instanceId: options.instanceId,
     driver,
     getCapabilities: Effect.fn("AgentBridgeAdapter.getCapabilities")(function () {
@@ -197,7 +195,7 @@ export const makeAgentBridgeAdapterV2 = Effect.fn("makeAgentBridgeAdapterV2")(fu
       return Effect.succeed(turnScopedSelectionTransition());
     }),
     openSession: Effect.fn("AgentBridgeAdapter.openSession")(function* (
-      input: ProviderAdapter.ProviderAdapterV2OpenSessionInput,
+      input: ProviderAdapter.ProviderAdapterOpenSessionInput,
     ) {
       const now = yield* DateTime.now;
       const scope = yield* Effect.scope;
@@ -214,10 +212,10 @@ export const makeAgentBridgeAdapterV2 = Effect.fn("makeAgentBridgeAdapterV2")(fu
         updatedAt: now,
         lastError: null,
       };
-      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
       let thread: OrchestrationV2ProviderThread | undefined;
       let active: ActiveTurn | undefined;
-      const emit = (event: ProviderAdapter.ProviderAdapterV2Event) =>
+      const emit = (event: ProviderAdapter.ProviderAdapterEvent) =>
         Queue.offer(events, event).pipe(Effect.asVoid);
 
       // Per-event helpers share the calling operation's span.
@@ -473,7 +471,7 @@ export const makeAgentBridgeAdapterV2 = Effect.fn("makeAgentBridgeAdapterV2")(fu
       });
 
       const start = Effect.fnUntraced(function* (
-        turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
+        turnInput: ProviderAdapter.ProviderAdapterTurnInput,
       ) {
         if (!ownsThread(turnInput.providerThread))
           return yield* protocolError("This thread is not attached to the agent bridge session");
@@ -659,7 +657,7 @@ export const makeAgentBridgeAdapterV2 = Effect.fn("makeAgentBridgeAdapterV2")(fu
         });
       });
 
-      const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
+      const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
         instanceId: options.instanceId,
         driver,
         providerSessionId: input.providerSessionId,

@@ -1,11 +1,10 @@
 import { describe, it, expect } from "vite-plus/test";
+import { ClientSettingsSchema, DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import {
-  EnvironmentId,
-  DEFAULT_CLIENT_SETTINGS,
-  ClientSettingsSchema,
   DEFAULT_BROWSER_PROFILE_ID,
   INCOGNITO_BROWSER_PROFILE_ID,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/browserProfile";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import { changePin, pinAddress, visiblePins } from "./pinnedApps";
 const decode = Schema.decodeUnknownSync(ClientSettingsSchema);

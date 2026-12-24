@@ -1,8 +1,7 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- NodeHttpServer needs a Node server factory for Unix sockets.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- NodeHttpServer needs a Node server factory for Unix sockets.
 import * as NodeHttp from "node:http";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Probe whether an existing Unix socket still has a listener.
 import * as NodeNet from "node:net";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Compare fixed-length digests in constant time.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Compare fixed-length digests in constant time.
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -13,7 +12,9 @@ import {
   ListToolsRequestSchema,
   McpError,
 } from "@modelcontextprotocol/sdk/types.js";
-import { ProviderInstanceId, type ThreadId, type ChatAttachment } from "@t3tools/contracts";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ByteSize from "effect/ByteSize";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -22,8 +23,10 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
-import { Tool } from "effect/ai";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as Tool from "effect/ai/Tool";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { advertisedJsonSchema } from "../mcp/advertisedJsonSchema.ts";
 import { AgentBridgeToolkit } from "../mcp/toolkits/agentBridge/tools.ts";
 import * as HostedSite from "./HostedSite.ts";
@@ -73,12 +76,13 @@ const prepareSocket = Effect.fn("MusePersonal.prepareSocket")(function* (socketP
   const existing = yield* fs.lstat(socketPath).pipe(
     Effect.catchTags({
       PlatformError: (error) =>
-        error.reason._tag === "NotFound" ? Effect.succeed(undefined) : Effect.fail(error),
+        error.reason._tag === "NotFound" ? Effect.undefined : Effect.fail(error),
     }),
   );
   if (existing === undefined) return;
   if (existing.type !== "Socket")
     return yield* Effect.fail(
+      // oxlint-disable-next-line effecttsgo/global-error-in-effect-failure -- Startup stops on this with the message; nothing recovers it.
       new Error(`Refusing to replace ${socketPath}: it exists and is not a Unix socket.`),
     );
   if ((yield* probeUnixSocket(socketPath)) === "live") return;

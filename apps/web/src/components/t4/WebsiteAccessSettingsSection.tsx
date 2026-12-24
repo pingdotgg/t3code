@@ -1,16 +1,16 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
   WebsiteCompanyId,
   type WebsiteGrant,
   type WebsiteOwnerScope,
   type WebsitePermission,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/websiteAccess";
 import { useAtomValue } from "@effect/atom-react";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import { EyeOffIcon, GlobeIcon, PauseIcon, PlayIcon, PlusIcon, ShieldOffIcon } from "lucide-react";
 import { useState } from "react";
 
-import { m } from "~/i18n/messages";
+import { m } from "~/t4/messages";
 import { ensureLocalApi } from "~/localApi";
 import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";

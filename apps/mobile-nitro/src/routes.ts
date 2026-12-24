@@ -1,17 +1,23 @@
+import type { ScheduledTaskTemplate } from "@t3tools/client-runtime/scheduled-task-templates";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
 import type { DefaultBranchConfirmableAction } from "@t3tools/client-runtime/state/vcs";
+import type { AssetResource } from "@t3tools/contracts/assets";
 import type {
-  AssetResource,
   EnvironmentId,
+  MessageId,
   ProjectId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
   PullRequestActor,
   PullRequestListEntry,
   PullRequestReviewPosition,
   PullRequestSummary,
-  SourceControlProviderKind,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 
 /** The root stack: just the tabs. `Tabs` params open a screen in a tab's stack. */
 export type RootRoutes = {
@@ -46,6 +52,8 @@ export type AddProjectRoutes = {
     };
     /** Prompt from a prompt-prefill link, carried into the new chat once the clone starts. */
     readonly prompt?: string;
+    /** Folder below the repository root the cloned project opens at. */
+    readonly subdirectory?: string;
   };
   AddProjectLocal: { readonly environmentId: EnvironmentId };
   AddProjectNew: { readonly environmentId?: EnvironmentId } | undefined;
@@ -55,9 +63,11 @@ export type AddProjectRoutes = {
 export type DetailRoutes = AddProjectRoutes & {
   /** A new-thread draft (`state/newChat.ts`); its first message creates the thread. */
   NewChat: undefined;
-  /** The draft's branch picker and its worktree's repository checklist. */
+  /** The draft's pickers: branch, the worktree's repository checklist, project and environment. */
   NewChatBranch: undefined;
   NewChatRepositories: undefined;
+  NewChatProject: undefined;
+  NewChatEnvironment: undefined;
   Thread: {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
@@ -67,6 +77,7 @@ export type DetailRoutes = AddProjectRoutes & {
   PullRequest: {
     readonly environmentId: EnvironmentId;
     readonly projectId: ProjectId;
+    readonly fromLinkedList?: true;
     readonly host?: string;
     readonly repository: string;
     readonly number: number;
@@ -143,6 +154,9 @@ export type DetailRoutes = AddProjectRoutes & {
   ThreadReview: {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
+    /** A turn's diff to open on, at its changed file `path`, from a chat file link's Open diff. */
+    readonly turnCount?: number;
+    readonly path?: string;
   };
   /** An agent's HTML render full screen. */
   HtmlRender: {
@@ -196,12 +210,15 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
     readonly attachment: {
-      readonly id: string;
       readonly name: string;
       readonly mimeType: string;
       readonly sizeBytes: number;
-    };
+    } & (
+      | { readonly id: string }
+      | { readonly messageId: MessageId; readonly recordingIndex: number }
+    );
   };
+  VideoPreview: { readonly url: string; readonly name: string; readonly mimeType: string };
   /** One image or a multi-image swipe gallery full screen, like apps/mobile's image preview. */
   ImagePreview: {
     readonly environmentId: EnvironmentId;
@@ -248,6 +265,7 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly mode: "directory" | "project-directory";
   };
   NativeChildWork: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  ThreadGroupEdit: ThreadGroup;
   ThreadArrangement: undefined;
   /** apps/mobile's composer `/usage`: the limits behind the thread's current provider. */
   /** A linked environment's thread, read-only through `viaEnvironmentId`'s link. */
@@ -266,6 +284,8 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly scope: string;
     readonly issueKey: string;
     readonly title: string;
+    /** The issue on its host, for Open and Share when the detail fails to load. */
+    readonly url?: string;
   };
   IssueEdit: Omit<DetailRoutes["Issue"], "title"> & { readonly field: "title" | "body" };
   IssueLabels: Omit<DetailRoutes["Issue"], "title">;
@@ -307,8 +327,14 @@ export type SettingsRoutes = {
   Settings: undefined;
   Environments: undefined;
   Environment: { readonly environmentId: EnvironmentId };
+  /** `side` is the list it shows; the page opens without one, on Environments. */
+  Access: { readonly side?: "environments" | "clients" } | undefined;
+  AccessEnvironment: { readonly environmentId: EnvironmentId };
+  /** One client, by its row's key. */
+  AccessClient: { readonly clientKey: string };
+  PairingLink: { readonly environmentId: EnvironmentId };
   /** `pairingUrl` (from a pairing link) fills in the address and code. */
-  AddEnvironment: { readonly pairingUrl?: string } | undefined;
+  AddEnvironment: { readonly pairingUrl?: string; readonly mode?: "direct" } | undefined;
   Notifications: undefined;
   General: undefined;
   Language: undefined;
@@ -318,9 +344,33 @@ export type SettingsRoutes = {
   Chat: undefined;
   Keyboard: undefined;
   Voice: undefined;
+  VoiceAdvanced: undefined;
   VoiceModels: { readonly environmentId: EnvironmentId };
   CloudVoice: { readonly environmentId: EnvironmentId };
   Providers: undefined;
+  /** One provider account on several environments, by the keys of its row. */
+  ProviderEnvironments: { readonly accountKeys: ReadonlyArray<string> };
+  Provider: { readonly environmentId: EnvironmentId; readonly instanceId: ProviderInstanceId };
+  /** Forms over the Provider page, which holds the instance they save to. */
+  ProviderSecret: {
+    readonly environmentId: EnvironmentId;
+    readonly instanceId: ProviderInstanceId;
+    readonly settingId: string;
+  };
+  ProviderVariable: {
+    readonly environmentId: EnvironmentId;
+    readonly instanceId: ProviderInstanceId;
+    /** Null adds one. */
+    readonly name: string | null;
+  };
+  /** The Add provider sheet and its pages, on the form `startAddProvider` made. */
+  AddProvider: undefined;
+  AddProviderEnvironments: undefined;
+  AddProviderAgent: undefined;
+  AddProviderDetails: undefined;
+  AddProviderSecret: { readonly settingId: string };
+  AddProviderVariable: { readonly variableId: number };
+  AddProviderSignIn: undefined;
   ServerSettings: { readonly page: ServerSettingsPage };
   SourceControlProvider: {
     readonly environmentId: EnvironmentId;
@@ -332,7 +382,19 @@ export type SettingsRoutes = {
     readonly accountId?: string;
   };
   ScheduledTasks: undefined;
-  ScheduledTask: { readonly environmentId: EnvironmentId; readonly taskId: string | null };
+  Tools: undefined;
+  /** One MCP server, by its row's key; `everywhere` shows it past the Settings filter. */
+  ToolsServer: { readonly serverKey: string; readonly everywhere?: boolean };
+  /** The MCP server form, on the draft `startMcpServerEditor` made. */
+  McpServer: undefined;
+  McpServerVariable: { readonly variableId: number };
+  HomeWidgets: undefined;
+  ScheduledTask: {
+    readonly environmentId: EnvironmentId;
+    readonly taskId: string | null;
+    /** A new task prefilled from this example. */
+    readonly templateId?: ScheduledTaskTemplate["id"];
+  };
   ScheduledTaskBranch: undefined;
   ScheduledTaskThread: undefined;
   Projects: undefined;

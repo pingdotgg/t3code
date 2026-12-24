@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AuthEnvironmentMaintainScope, sessionGrantsScope } from "@t3tools/contracts";
+import { AuthEnvironmentMaintainScope, sessionGrantsScope } from "@t3tools/contracts/auth";
 import { sessionPermissionsUnavailableMessage } from "@t3tools/shared/authScopeOptions";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
@@ -12,11 +12,11 @@ import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { environmentSession } from "../../state/server.ts";
-import { GroupedSection } from "../../ui/Grouped.tsx";
+import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { Note, SettingsPage } from "./controls.tsx";
+import { Note, SettingsPage, ToggleRow } from "./controls.tsx";
 import { ProvidersSection, RoutesSection, ServerUpdateSection } from "./EnvironmentSections.tsx";
-import { ConnectionEnvironmentRow } from "./EnvironmentRows.tsx";
+import { ConnectionEnvironmentRow, setEnvironmentPinned } from "./EnvironmentRows.tsx";
 
 /** apps/mobile's environment detail page: connection, routes, T3 Code updates and providers. */
 export function EnvironmentScreen() {
@@ -73,8 +73,23 @@ export function EnvironmentScreen() {
           onToggle={() => setExpanded((value) => !value)}
           onRemoved={() => navigation.goBack()}
         />
+        <ToggleRow
+          title={m(msg({ context: "verb, keep the environment at the top" })`Pin`)}
+          description={m(msg("Pinned environments come first in environment pickers."))}
+          value={entry.pinned === true}
+          onChange={(pinned) => setEnvironmentPinned(environmentId, pinned)}
+        />
       </GroupedSection>
       <RoutesSection environmentId={environmentId} />
+      <GroupedSection>
+        <GroupedRow
+          icon="person.2"
+          title={m(msg("Sharing & access"))}
+          subtitle={m(msg("Pairing links and the clients that can connect."))}
+          chevron
+          onPress={() => navigation.push("AccessEnvironment", { environmentId })}
+        />
+      </GroupedSection>
       {outdated ? (
         <ServerUpdateSection environmentId={environmentId} connected={connected} outdated />
       ) : null}

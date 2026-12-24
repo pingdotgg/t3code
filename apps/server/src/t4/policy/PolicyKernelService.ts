@@ -16,7 +16,7 @@ import {
   type DecisionViewerRole,
   type PolicyEvaluateInput,
   type PolicyEvaluateResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/decisionQueue";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

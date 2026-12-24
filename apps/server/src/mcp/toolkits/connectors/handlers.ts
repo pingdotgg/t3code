@@ -1,4 +1,5 @@
-import { type ConnectorError, OrchestratorMcpFailure } from "@t3tools/contracts";
+import type { ConnectorError } from "@t3tools/contracts/connectors";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 
 import { searchConnectorTools } from "../../../connectors/connectorSearch.ts";

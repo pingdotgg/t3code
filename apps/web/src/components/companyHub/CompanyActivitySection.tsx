@@ -1,6 +1,7 @@
+import { RelativeTime } from "~/components/RelativeTime";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
@@ -8,7 +9,6 @@ import { useState } from "react";
 import { cn } from "~/lib/utils";
 import { useProjects, useQuietThreadShells } from "~/state/entities";
 import { buildThreadRouteParams } from "~/threadRoutes";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import {
@@ -310,7 +310,7 @@ function ThreadList(props: {
                 </span>
               ) : null}
               <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                {formatRelativeTimeLabel(thread.updatedAt)}
+                <RelativeTime timestamp={thread.updatedAt} />
               </span>
             </button>
           </li>

@@ -7,10 +7,11 @@ import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { and, desc, eq, isNull, lt, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, lt, or, sql } from "drizzle-orm";
 
 import * as RelayDb from "../db.ts";
 import { relayAgentActivityRows, relayEnvironmentLinks } from "../persistence/schema.ts";
+import { MAX_AGENT_ACTIVITY_ROW_TTL_MS } from "./agentActivityPayloads.ts";
 
 export class AgentActivityRowUpsertPersistenceError extends Schema.TaggedError<AgentActivityRowUpsertPersistenceError>()(
   "AgentActivityRowUpsertPersistenceError",
@@ -25,30 +26,22 @@ export class AgentActivityRowUpsertPersistenceError extends Schema.TaggedError<A
   }
 }
 
-export class AgentActivityRowDeletePersistenceError extends Schema.TaggedError<AgentActivityRowDeletePersistenceError>()(
-  "AgentActivityRowDeletePersistenceError",
+export class AgentActivityRowPrunePersistenceError extends Schema.TaggedError<AgentActivityRowPrunePersistenceError>()(
+  "AgentActivityRowPrunePersistenceError",
   {
-    environmentId: Schema.String,
-    threadId: Schema.String,
     cause: Schema.Defect(),
   },
 ) {
   override get message(): string {
-    return `Failed to delete agent activity state for environment ${this.environmentId}, thread ${this.threadId}.`;
+    return "Failed to prune finished and expired agent activity rows.";
   }
 }
 
-export class AgentActivityRowPruneTerminalPersistenceError extends Schema.TaggedError<AgentActivityRowPruneTerminalPersistenceError>()(
-  "AgentActivityRowPruneTerminalPersistenceError",
-  {
-    updatedBefore: Schema.String,
-    cause: Schema.Defect(),
-  },
-) {
-  override get message(): string {
-    return `Failed to prune terminal agent activity rows updated before ${this.updatedBefore}.`;
-  }
-}
+const TERMINAL_AGENT_ACTIVITY_ROW_RETENTION_MINUTES = 30;
+
+// A row remembers a proof for one to two windows. A window must outlast a proof, which the relay
+// accepts for up to seven minutes: five plus a minute of clock tolerance each way.
+const PROOF_WINDOW_SECONDS = 10 * 60;
 
 export class AgentActivityRowListPersistenceError extends Schema.TaggedError<AgentActivityRowListPersistenceError>()(
   "AgentActivityRowListPersistenceError",
@@ -65,18 +58,19 @@ export class AgentActivityRowListPersistenceError extends Schema.TaggedError<Age
 export class AgentActivityRows extends Context.Service<
   AgentActivityRows,
   {
-    readonly upsert: (input: {
-      readonly environmentPublicKey: string;
-      readonly state: RelayAgentActivityState;
-    }) => Effect.Effect<void, AgentActivityRowUpsertPersistenceError>;
-    readonly pruneTerminal: (input: {
-      readonly updatedBefore: string;
-    }) => Effect.Effect<void, AgentActivityRowPruneTerminalPersistenceError>;
-    readonly remove: (input: {
+    /**
+     * Stores a published state, or a tombstone for `null`. False when the proof was already
+     * applied to the thread, in which case nothing is written.
+     */
+    readonly write: (input: {
       readonly environmentId: string;
       readonly environmentPublicKey: string;
       readonly threadId: string;
-    }) => Effect.Effect<void, AgentActivityRowDeletePersistenceError>;
+      readonly state: RelayAgentActivityState | null;
+      readonly proofJti: string;
+    }) => Effect.Effect<boolean, AgentActivityRowUpsertPersistenceError>;
+    /** Deletes finished rows after a short grace and any row the read side already treats as expired. */
+    readonly prune: Effect.Effect<void, AgentActivityRowPrunePersistenceError>;
     readonly listForUser: (input: {
       readonly userId: string;
     }) => Effect.Effect<
@@ -103,105 +97,97 @@ const make = Effect.gen(function* () {
   const db = yield* RelayDb.RelayDb;
 
   return AgentActivityRows.of({
-    upsert: Effect.fn("relay.agent_activity_rows.upsert")(function* (input) {
-      yield* Effect.annotateCurrentSpan({
-        "relay.environment_id": input.state.environmentId,
-        "relay.thread_id": input.state.threadId,
-      });
-      const now = yield* DateTime.now;
-      const stateJson = yield* encodeRelayAgentActivityStateJson(input.state).pipe(
-        Effect.flatMap(decodeJsonString),
-        Effect.map(Function.cast<unknown, RelayAgentActivityState>),
-        Effect.mapError(
-          (cause) =>
-            new AgentActivityRowUpsertPersistenceError({
-              environmentId: input.state.environmentId,
-              threadId: input.state.threadId,
-              cause,
-            }),
-        ),
-      );
-      yield* db
-        .insert(relayAgentActivityRows)
-        .values({
-          environmentId: input.state.environmentId,
-          environmentPublicKey: input.environmentPublicKey,
-          threadId: input.state.threadId,
-          stateJson,
-          updatedAt: input.state.updatedAt,
-          createdAt: DateTime.formatIso(now),
-        })
-        .onConflictDoUpdate({
-          target: [
-            relayAgentActivityRows.environmentId,
-            relayAgentActivityRows.environmentPublicKey,
-            relayAgentActivityRows.threadId,
-          ],
-          set: {
-            stateJson,
-            updatedAt: input.state.updatedAt,
-          },
-        })
-        .pipe(
-          Effect.mapError(
-            (cause) =>
-              new AgentActivityRowUpsertPersistenceError({
-                environmentId: input.state.environmentId,
-                threadId: input.state.threadId,
-                cause,
-              }),
-          ),
-        );
-    }),
-
-    remove: Effect.fn("relay.agent_activity_rows.remove")(function* (input) {
+    write: Effect.fn("relay.agent_activity_rows.write")(function* (input) {
       yield* Effect.annotateCurrentSpan({
         "relay.environment_id": input.environmentId,
         "relay.thread_id": input.threadId,
       });
-      yield* db
-        .delete(relayAgentActivityRows)
-        .where(
-          and(
-            eq(relayAgentActivityRows.environmentId, input.environmentId),
-            eq(relayAgentActivityRows.environmentPublicKey, input.environmentPublicKey),
-            eq(relayAgentActivityRows.threadId, input.threadId),
-          ),
-        )
-        .pipe(
-          Effect.mapError(
-            (cause) =>
-              new AgentActivityRowDeletePersistenceError({
-                environmentId: input.environmentId,
-                threadId: input.threadId,
-                cause,
-              }),
-          ),
-        );
+      const persistenceError = (cause: unknown) =>
+        new AgentActivityRowUpsertPersistenceError({
+          environmentId: input.environmentId,
+          threadId: input.threadId,
+          cause,
+        });
+      const now = yield* DateTime.now;
+      const stateJson =
+        input.state === null
+          ? sql`'null'::jsonb`
+          : yield* encodeRelayAgentActivityStateJson(input.state).pipe(
+              Effect.flatMap(decodeJsonString),
+              Effect.map(Function.cast<unknown, RelayAgentActivityState>),
+              Effect.mapError(persistenceError),
+            );
+      const row = relayAgentActivityRows;
+      const inWindow = sql`${row.proofWindowStart} > excluded.proof_window_start - ${sql.raw(String(PROOF_WINDOW_SECONDS))}`;
+      const written = yield* (
+        db
+          .insert(row)
+          .values({
+            environmentId: input.environmentId,
+            environmentPublicKey: input.environmentPublicKey,
+            threadId: input.threadId,
+            stateJson,
+            updatedAt: input.state?.updatedAt ?? DateTime.formatIso(now),
+            createdAt: DateTime.formatIso(now),
+            proofWindowStart: Math.floor(now.epochMilliseconds / 1_000),
+            proofJtis: [input.proofJti],
+          })
+          // The publish replay guard: `setWhere` skips a proof the row already applied. Order does not
+          // matter, because a host whose clock stepped back still signs valid proofs.
+          .onConflictDoUpdate({
+            target: [row.environmentId, row.environmentPublicKey, row.threadId],
+            set: {
+              stateJson: sql`excluded.state_json`,
+              updatedAt: sql`excluded.updated_at`,
+              proofWindowStart: sql`case when ${inWindow} then ${row.proofWindowStart} else excluded.proof_window_start end`,
+              proofJtis: sql`case when ${inWindow} then ${row.proofJtis} || excluded.proof_jtis else excluded.proof_jtis end`,
+              previousProofJtis: sql`case when ${inWindow} then ${row.previousProofJtis} else ${row.proofJtis} end`,
+            },
+            setWhere: sql`not coalesce(${row.proofJtis} @> excluded.proof_jtis, false) and not coalesce(${row.previousProofJtis} @> excluded.proof_jtis, false)`,
+          })
+          .returning({ threadId: row.threadId })
+          .pipe(Effect.mapError(persistenceError))
+      );
+      return written.length > 0;
     }),
 
-    pruneTerminal: Effect.fn("relay.agent_activity_rows.prune_terminal")(function* (input) {
-      yield* Effect.annotateCurrentSpan({
-        "relay.agent_activity_prune.before": input.updatedBefore,
+    prune: Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const terminalCutoff = DateTime.subtract(now, {
+        minutes: TERMINAL_AGENT_ACTIVITY_ROW_RETENTION_MINUTES,
       });
-      yield* db
-        .delete(relayAgentActivityRows)
-        .where(
-          and(
-            sql`${relayAgentActivityRows.stateJson} ->> 'phase' IN ('completed', 'failed')`,
-            lt(relayAgentActivityRows.updatedAt, input.updatedBefore),
+      const terminalBefore = DateTime.formatIso(terminalCutoff);
+      const expiredBefore = DateTime.formatIso(
+        DateTime.subtract(now, { milliseconds: MAX_AGENT_ACTIVITY_ROW_TTL_MS }),
+      );
+      yield* Effect.annotateCurrentSpan({
+        "relay.agent_activity_prune.terminal_before": terminalBefore,
+        "relay.agent_activity_prune.expired_before": expiredBefore,
+      });
+      yield* db.delete(relayAgentActivityRows).where(
+        and(
+          or(
+            and(
+              sql`(${relayAgentActivityRows.stateJson} ->> 'phase' IN ('completed', 'failed') or jsonb_typeof(${relayAgentActivityRows.stateJson}) = 'null')`,
+              lt(relayAgentActivityRows.updatedAt, terminalBefore),
+            ),
+            lt(relayAgentActivityRows.updatedAt, expiredBefore),
           ),
-        )
-        .pipe(
-          Effect.mapError(
-            (cause) =>
-              new AgentActivityRowPruneTerminalPersistenceError({
-                updatedBefore: input.updatedBefore,
-                cause,
-              }),
+          // `updatedAt` is the state's own time, so a just-published row can already look old.
+          // Keep it until every proof in its window has expired, or one could be replayed.
+          or(
+            isNull(relayAgentActivityRows.proofWindowStart),
+            lt(
+              relayAgentActivityRows.proofWindowStart,
+              Math.floor(terminalCutoff.epochMilliseconds / 1_000),
+            ),
           ),
-        );
-    }),
+        ),
+      );
+    }).pipe(
+      Effect.mapError((cause) => new AgentActivityRowPrunePersistenceError({ cause })),
+      Effect.withSpan("relay.agent_activity_rows.prune"),
+    ),
 
     listForUser: Effect.fn("relay.agent_activity_rows.list_for_user")(function* (input) {
       return yield* db

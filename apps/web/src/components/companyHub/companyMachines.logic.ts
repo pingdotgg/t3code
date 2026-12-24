@@ -1,12 +1,14 @@
-import { companyMemberIdFromSubject } from "@t3tools/contracts";
 import type {
-  AuthAccessSnapshot,
-  AuthAccessStreamEvent,
   CompanyBrainFields,
   CompanyBrainRecordId,
   CompanyBrainRecordSummary,
-  EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/companyBrain";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
+  type AuthAccessSnapshot,
+  type AuthAccessStreamEvent,
+  companyMemberIdFromSubject,
+} from "@t3tools/contracts/auth";
 
 import { textField } from "./companyTeam.logic";
 

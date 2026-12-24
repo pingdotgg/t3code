@@ -154,8 +154,11 @@ command above. Update the instance's environment file when stable advances.
 3. Run `vp run check:changed` and the focused migration tests from the sync
    worktree. Confirm the client/server protocol version still matches across web,
    desktop, and mobile.
-4. Commit the merge into the T4 branch. Tag the commit and build every machine
-   from that tag with `scripts/migrate-to-t4.sh`.
+4. Open a pull request and wait for **T4 CI**. `ci.yml` needs runners this
+   repository does not have, so its jobs never start.
+5. Land it with a merge commit, never a squash. The next sync needs the upstream
+   parent, and without it every conflict comes back. Merging to `main` publishes
+   a release. Machines built from source use `scripts/migrate-to-t4.sh`.
 
 ## Conflict rules
 
@@ -183,7 +186,7 @@ sync then touches a handful of files instead of hundreds.
 
 ## Install scripts
 
-`scripts/migrate-to-t4.sh` and `.ps1` currently accept upstream history through 130. The old T4 build used 130 for Muse. On upgrade, T4 records Muse in its own
+`scripts/migrate-to-t4.sh` and `.ps1` accept upstream history through the newest migration in the checkout. The old T4 build used 130 for Muse. On upgrade, T4 records Muse in its own
 table and applies upstream search maintenance in the same transaction. A T3
 database with search maintenance already recorded skips that rebuild. A newer
 upstream head requires a compatible T4 build before import.

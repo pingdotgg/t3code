@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { ConnectorId } from "@t3tools/contracts";
+import { ConnectorId } from "@t3tools/contracts/connectors";
 
 import { searchConnectorTools } from "./connectorSearch.ts";
 

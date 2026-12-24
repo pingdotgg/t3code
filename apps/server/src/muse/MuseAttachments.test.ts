@@ -1,9 +1,10 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Exercise real attachment files and symlinks in a disposable directory.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercise real attachment files and symlinks in a disposable directory.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { type ChatAttachment, ThreadId } from "@t3tools/contracts";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import { afterEach, beforeEach, vi } from "vite-plus/test";
 import { expect, it } from "@effect/vitest";

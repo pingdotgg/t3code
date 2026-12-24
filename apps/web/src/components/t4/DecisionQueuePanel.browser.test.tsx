@@ -1,4 +1,4 @@
-import { DecisionItemId, type DecisionItem } from "@t3tools/contracts";
+import { type DecisionItem, DecisionItemId } from "@t3tools/contracts/decisionQueue";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

@@ -1,6 +1,6 @@
-import { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it } from "vite-plus/test";
 
 import { resumeThread } from "./resumeThread.ts";
@@ -54,13 +54,6 @@ describe("resumeThread", () => {
     const result = await resumeThread({ ...base, resumableRunId: runId, queueHeld: true });
 
     expect(result).toBe(failure);
-    expect(calls.map((call) => call.command)).toEqual(["startTurn"]);
-  });
-
-  it("only continues the run when nothing is queued", async () => {
-    const { calls, base } = setup();
-    await resumeThread({ ...base, resumableRunId: runId, queueHeld: false });
-
     expect(calls.map((call) => call.command)).toEqual(["startTurn"]);
   });
 

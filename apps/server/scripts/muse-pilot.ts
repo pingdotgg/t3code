@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- NodeHttpServer.layer takes a Node server factory for Unix sockets.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- NodeHttpServer.layer takes a Node server factory for Unix sockets.
 import * as NodeHttp from "node:http";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -11,7 +11,8 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { McpError, ResourceUpdatedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import * as AgentBridgeHub from "@t3tools/provider-agent-bridge/server/AgentBridgeHub";
 import { buildTailscaleHttpsBaseUrl, readTailscaleStatus } from "@t3tools/tailscale";
-import { Command, Flag } from "effect/cli";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -37,7 +38,7 @@ import {
   instanceId,
   threadId,
   watch,
-} from "../src/orchestration-v2/testkit/AgentBridgeHarness.ts";
+} from "../testkit/AgentBridgeHarness.ts";
 
 type Connection = { readonly url: URL; readonly token: Redacted.Redacted<string> };
 

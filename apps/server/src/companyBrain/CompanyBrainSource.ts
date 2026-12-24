@@ -1,12 +1,12 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import {
   type CompanyBrainConnectInput,
   type CompanyBrainConnectResult,
   CompanyBrainError,
   type CompanyBrainFailure,
   type CompanyBrainSource as CompanyBrainSourceState,
-  type ProjectId,
-  SourceControlProviderKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/companyBrain";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";

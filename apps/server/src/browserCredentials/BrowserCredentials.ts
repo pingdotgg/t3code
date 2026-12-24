@@ -11,7 +11,7 @@ import {
   type BrowserCredentialRemoveInput,
   type BrowserCredentialSyncInput,
   type BrowserCredentialUnlockInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/browserCredential";
 import { OnePasswordSecretProviderConfig } from "@t3tools/secret-provider-onepassword/shared/definition";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -22,7 +22,7 @@ import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerSettings from "../serverSettings.ts";

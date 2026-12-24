@@ -1,4 +1,5 @@
-import { type BrowserPinnedApp, type ScopedThreadRef } from "@t3tools/contracts";
+import type { BrowserPinnedApp } from "@t3tools/contracts/settings";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T, useGT } from "gt-react";
 import { LayoutGrid, PinOff, Plus } from "lucide-react";
 import { useState } from "react";

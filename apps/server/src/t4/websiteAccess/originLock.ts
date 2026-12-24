@@ -1,11 +1,11 @@
-// @effect-diagnostics nodeBuiltinImport:off - Effect has no synchronous SHA-256 digest.
+// oxlint-disable effecttsgo/node-builtin-import -- Effect has no synchronous SHA-256 digest.
 import {
   type WebsiteAction,
   type WebsiteActionKind,
   type WebsiteGrantId,
   WebsiteOrigin,
   WebsiteUrl,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/websiteAccess";
 import * as NodeCrypto from "node:crypto";
 
 const MUTATING_ACTIONS: ReadonlySet<WebsiteActionKind> = new Set([

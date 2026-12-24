@@ -9,7 +9,7 @@ import {
   type ConnectorSignIn,
   ConnectorSource,
   ConnectorTool,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/connectors";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";

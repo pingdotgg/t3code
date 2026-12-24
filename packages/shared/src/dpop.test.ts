@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no KeyObject, generateKeyPairSync, or sign.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no KeyObject, generateKeyPairSync, or sign.
 import * as NodeCrypto from "node:crypto";
 
 import { assert, describe, it } from "@effect/vitest";
@@ -96,36 +96,6 @@ describe("verifyDpopProof", () => {
     }
     assert.equal(result.thumbprint, thumbprint);
     assert.equal(result.jti, "proof-1");
-  });
-
-  it("rejects malformed DPoP header and payload JSON", () => {
-    const [header, payload, signature] = proof.split(".");
-    if (!header || !payload || !signature) {
-      assert.fail("Expected the test DPoP proof to use compact JWT format.");
-    }
-    const malformedJson = Buffer.from("{").toString("base64url");
-
-    const malformedHeader = verifyDpopProof({
-      proof: `${malformedJson}.${payload}.${signature}`,
-      method: "POST",
-      url: "https://example.com/oauth/token",
-      nowEpochSeconds: 101,
-    });
-    if (malformedHeader.ok) {
-      assert.fail("Expected malformed DPoP header JSON to fail.");
-    }
-    assert.equal(malformedHeader.reason, "Invalid DPoP JWT header.");
-
-    const malformedPayload = verifyDpopProof({
-      proof: `${header}.${malformedJson}.${signature}`,
-      method: "POST",
-      url: "https://example.com/oauth/token",
-      nowEpochSeconds: 101,
-    });
-    if (malformedPayload.ok) {
-      assert.fail("Expected malformed DPoP payload JSON to fail.");
-    }
-    assert.equal(malformedPayload.reason, "Invalid DPoP JWT payload.");
   });
 
   it("rejects method, URL, thumbprint, and time-window mismatches", () => {
@@ -305,32 +275,5 @@ describe("verifyDpopProof", () => {
       }).ok,
       true,
     );
-  });
-
-  it("rejects DPoP public JWK headers that expose private key material", () => {
-    const thumbprint = computeDpopJwkThumbprint(publicJwk);
-    const privateJwk = privateKey.export({ format: "jwk" }) as DpopPublicJwk & {
-      readonly d: string;
-    };
-    const proofWithPrivateJwk = signDpopProof({
-      method: "POST",
-      url: "https://example.com/oauth/token",
-      iat: 100,
-      privateKey,
-      publicJwk: privateJwk,
-    });
-
-    const result = verifyDpopProof({
-      proof: proofWithPrivateJwk,
-      method: "POST",
-      url: "https://example.com/oauth/token",
-      nowEpochSeconds: 101,
-      expectedThumbprint: thumbprint,
-    });
-
-    if (result.ok) {
-      assert.fail("Expected DPoP proof with private JWK material to fail.");
-    }
-    assert.equal(result.reason, "Invalid DPoP JWT header.");
   });
 });

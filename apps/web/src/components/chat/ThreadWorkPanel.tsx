@@ -1,14 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type {
-  CompanyDraft,
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  ToolActivityIcon,
-} from "@t3tools/contracts";
+import type { CompanyDraft } from "@t3tools/contracts/companyChannels";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
 import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
   AppWindowIcon,
   FileTextIcon,
@@ -21,7 +17,7 @@ import { msg, useGT, useMessages } from "gt-react";
 import { useState, type MouseEvent, type ReactNode } from "react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
-import { m } from "~/i18n/messages";
+import { m } from "~/t4/messages";
 import { useTheme } from "~/hooks/useTheme";
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";

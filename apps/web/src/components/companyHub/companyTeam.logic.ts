@@ -2,7 +2,7 @@ import type {
   CompanyBrainFields,
   CompanyBrainRecordId,
   CompanyBrainRecordSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/companyBrain";
 
 import {
   EMPLOYEE_PROVIDER_LABELS,

@@ -1,10 +1,7 @@
-// @effect-diagnostics nodeBuiltinImport:off - A loopback TLS server and persistent Chromium profile exercise real cookie reuse.
-import {
-  type PreviewAutomationRequest,
-  PreviewTabId,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+// oxlint-disable effecttsgo/node-builtin-import -- A loopback TLS server and persistent Chromium profile exercise real cookie reuse.
+import type { PreviewAutomationRequest } from "@t3tools/contracts/previewAutomation";
+import { PreviewTabId } from "@t3tools/contracts/preview";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttps from "node:https";

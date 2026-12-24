@@ -1,4 +1,5 @@
-import { OrchestratorMcpFailure, type BoundaryPolicyScope } from "@t3tools/contracts";
+import type { BoundaryPolicyScope } from "@t3tools/contracts/decisionQueue";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 

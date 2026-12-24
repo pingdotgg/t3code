@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - `node:crypto` implements the
+// oxlint-disable effecttsgo/node-builtin-import -- `node:crypto` implements the
 // NSS PBE and login ciphers Firefox uses; Effect has no equivalent.
 import * as NodeCrypto from "node:crypto";
 

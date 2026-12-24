@@ -1,6 +1,7 @@
-import { CompanyBrainCollectionId, type EnvironmentId, type ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { CompanyBrainCollectionId } from "@t3tools/contracts/companyBrain";
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { companyBrainEnvironment } from "~/state/companyBrain";
 import { useEnvironment } from "~/state/environments";

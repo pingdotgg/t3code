@@ -1,4 +1,4 @@
-import type { OrchestrationV2MessageAuthor } from "@t3tools/contracts";
+import type { OrchestrationV2MessageAuthor } from "@t3tools/contracts/orchestrationV2";
 
 /**
  * What the agent reads for a user message. A teammate's words say who wrote them, so in a thread

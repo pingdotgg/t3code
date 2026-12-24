@@ -1,4 +1,4 @@
-import type { Connector } from "@t3tools/contracts";
+import type { Connector } from "@t3tools/contracts/connectors";
 import { msg, type Msg } from "gt-react";
 
 export type McpConnectorPresetId =

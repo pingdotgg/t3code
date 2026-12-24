@@ -3,7 +3,7 @@ import {
   type WebsiteGrantId,
   WebsiteRecipe,
   type WebsiteRecipeId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/websiteAccess";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";

@@ -1,12 +1,12 @@
-import {
-  AuthSettingsWriteScope,
-  type DecisionItem,
-  type DecisionItemId,
-  type DecisionResolution,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import type {
+  DecisionItem,
+  DecisionItemId,
+  DecisionResolution,
+} from "@t3tools/contracts/decisionQueue";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";

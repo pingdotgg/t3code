@@ -4,7 +4,7 @@ import type {
   DecisionKind,
   DecisionResolution,
   DecisionStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/decisionQueue";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import { CheckIcon, InboxIcon, LockIcon, ShieldAlertIcon, XIcon } from "lucide-react";
 import { useState } from "react";

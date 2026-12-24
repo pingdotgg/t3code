@@ -1,11 +1,11 @@
-import { AuthFilesystemWriteScope } from "@t3tools/contracts";
+import { AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, T, useGT, Var } from "gt-react";
 import { DownloadIcon } from "lucide-react";
 import { useId, useState } from "react";
 
-import { m } from "~/i18n/messages";
+import { m } from "~/t4/messages";
 import { cn } from "~/lib/utils";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { companyChannelEnvironment } from "~/state/companyChannels";

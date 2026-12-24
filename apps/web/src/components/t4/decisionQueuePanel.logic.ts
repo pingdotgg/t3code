@@ -1,7 +1,8 @@
-import type { DecisionItem, DecisionKind, DecisionStatus } from "@t3tools/contracts";
+import type { DecisionItem, DecisionKind, DecisionStatus } from "@t3tools/contracts/decisionQueue";
 import { msg, type Msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
+import { m } from "~/t4/messages";
 
 export type DecisionGroupBy = "company" | "kind" | "agent";
 

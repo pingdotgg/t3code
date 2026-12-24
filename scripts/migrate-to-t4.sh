@@ -15,7 +15,6 @@ USERDATA="$T3_HOME/userdata"
 DB="$USERDATA/statev2.sqlite"
 BIN_DIR="${T3CODE_INSTALL_BIN_DIR:-$HOME/.local/bin}"
 BACKUP_ROOT="${T4_BACKUP_DIR:-$HOME/.t4-backups}"
-T4_MIGRATION_HEAD=130
 DRY_RUN=false
 [ "${1:-}" = "--dry-run" ] && DRY_RUN=true
 
@@ -43,6 +42,10 @@ die() { printf 'migrate-to-t4: %s\n' "$*" >&2; exit 1; }
 [ -x "$T4_SOURCE/apps/server/dist/bin.mjs" ] || [ -f "$T4_SOURCE/apps/server/dist/bin.mjs" ] \
   || die "T4 is not built at $T4_SOURCE (run: vp i && vp run build:desktop)"
 [ -f "$DB" ] || die "no database at $DB"
+
+# The newest migration in the checkout, so an upstream sync cannot leave this behind.
+T4_MIGRATION_HEAD="$(node -p 'Math.max(...fs.readdirSync(process.argv[1]).map((name) => Number.parseInt(name, 10) || 0))' \
+  "$T4_SOURCE/apps/server/src/persistence/Migrations")"
 
 HEAD="$(sql_value 'SELECT MAX(migration_id) AS head FROM effect_sql_migrations' || true)"
 [ -n "$HEAD" ] || die "cannot read migration history from $DB"

@@ -1,4 +1,4 @@
-import { CompanyDraft, CompanyDraftId } from "@t3tools/contracts";
+import { CompanyDraft, CompanyDraftId } from "@t3tools/contracts/companyChannels";
 import * as DateTime from "effect/DateTime";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";

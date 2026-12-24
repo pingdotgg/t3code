@@ -1,5 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
-import { CompanyChannelAccountId, type CompanyDraft, CompanyDraftId } from "@t3tools/contracts";
+import {
+  CompanyChannelAccountId,
+  type CompanyDraft,
+  CompanyDraftId,
+} from "@t3tools/contracts/companyChannels";
 import * as DateTime from "effect/DateTime";
 
 import { draftIdFromFileName, newDraftId, parseDraft, serializeDraft } from "./outboxFile.ts";

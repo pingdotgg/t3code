@@ -1,24 +1,24 @@
+import { RelativeTime } from "~/components/RelativeTime";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import type {
   CompanyChannelAccount,
   CompanyDraft,
   CompanyOutbox,
-  EnvironmentId,
-  ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/companyChannels";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
 import * as DateTime from "effect/DateTime";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import { ExternalLinkIcon, PlusIcon, TriangleAlertIcon } from "lucide-react";
 import { useState } from "react";
 
-import { m } from "~/i18n/messages";
+import { m } from "~/t4/messages";
 
 import { ensureLocalApi } from "~/localApi";
 import { cn } from "~/lib/utils";
 import { companyChannelEnvironment } from "~/state/companyChannels";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -157,7 +157,7 @@ export function CompanyOutboxSection(
                   <Badge variant={status.variant}>{messages(status.label)}</Badge>
                   <span className="col-start-2 col-end-4 truncate text-xs text-muted-foreground">
                     {accountOf(draft)?.label ?? draft.account} · {draft.createdBy} ·{" "}
-                    {formatRelativeTimeLabel(DateTime.formatIso(draft.sentAt ?? draft.createdAt))}
+                    <RelativeTime timestamp={DateTime.formatIso(draft.sentAt ?? draft.createdAt)} />
                     {draft.status === "failed" && draft.error ? ` · ${draft.error}` : ""}
                   </span>
                 </button>
@@ -285,7 +285,7 @@ function DraftDialog(
     ? `${props.account.label} (${props.account.address})`
     : draft.account;
   const sentAtLabel = draft.sentAt
-    ? formatRelativeTimeLabel(DateTime.formatIso(draft.sentAt))
+    ? formatRelativeTimeLabel(DateTime.formatIso(draft.sentAt), m)
     : null;
 
   const persist = async () => {

@@ -1,11 +1,10 @@
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   MuseBridgeError,
-  MuseCompanyGrant,
   type MuseCompanyAccess,
   type MuseCompanyAction,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+  MuseCompanyGrant,
+} from "@t3tools/contracts/muse";
 import type { DirectTask } from "@t3tools/provider-agent-bridge/server/AgentBridgeHub";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";

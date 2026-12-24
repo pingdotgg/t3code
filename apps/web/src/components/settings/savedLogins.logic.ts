@@ -5,7 +5,7 @@ import {
   BrowserCredentialImportEntry,
   type BrowserCredentialManager,
   type BrowserCredentialManagerStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/browserCredential";
 import * as Schema from "effect/Schema";
 
 /** Decrypted browser passwords may only reach the desktop's own backend, never a remote one. */

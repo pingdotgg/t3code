@@ -39,6 +39,12 @@ if git -C "$SYNC_WORKTREE" merge --no-commit --no-ff "$T4_BRANCH"; then
   exit 0
 fi
 
+if [ -z "$(git -C "$SYNC_WORKTREE" ls-files --unmerged)" ]; then
+  printf 'sync-upstream: git did not start the merge; see its message above\n' >&2
+  printf '  a missing git user.name or user.email is the usual cause\n' >&2
+  exit 1
+fi
+
 printf '\nConflicts (%s files):\n' "$(git -C "$SYNC_WORKTREE" diff --name-only --diff-filter=U | wc -l)"
 git -C "$SYNC_WORKTREE" diff --name-only --diff-filter=U |
   awk -F/ '{print $1"/"$2}' | sort | uniq -c | sort -rn

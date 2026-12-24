@@ -3,10 +3,11 @@ import type {
   PreviewAutomationRequest,
   PreviewAutomationSelectInput,
   PreviewAutomationTypeInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type { Page } from "playwright-core";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 

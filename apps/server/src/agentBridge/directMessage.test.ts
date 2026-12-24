@@ -1,4 +1,5 @@
-import { ComposerContextId, ThreadId, type FileContextRecord } from "@t3tools/contracts";
+import { ComposerContextId, type FileContextRecord } from "@t3tools/contracts/composerContext";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { assert, it } from "@effect/vitest";
 import { createAttachmentId } from "../attachmentStore.ts";
 import { directMessage, selectMuseAttachments } from "./directMessage.ts";

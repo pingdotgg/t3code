@@ -72,7 +72,7 @@ describe("McpToolExposure", () => {
           }),
       );
 
-      const brain = yield* exposure.search("session-1", "brain");
+      const { tools: brain } = yield* exposure.search("session-1", "brain");
       expect(brain.map((tool) => tool.name)).toEqual(
         expect.arrayContaining([
           "t3_brain_find",
@@ -88,7 +88,7 @@ describe("McpToolExposure", () => {
       expect(exposure.isListed("session-1", "t3_company_inbox", "deferred")).toBe(false);
 
       // Browser domain has 14 tools; a single domain query activates all of them past MAX_RESULTS=10.
-      const browser = yield* exposure.search("session-1", "browser");
+      const { tools: browser } = yield* exposure.search("session-1", "browser");
       expect(browser).toHaveLength(14);
       expect(browser.map((tool) => tool.name)).toEqual(
         expect.arrayContaining(["preview_open", "preview_snapshot", "t3_preview_close"]),
@@ -105,14 +105,17 @@ describe("McpToolExposure", () => {
       );
 
       // Explicit domain: filter excludes tools outside the domain even when remaining terms match them.
-      const brainSave = yield* exposure.search("session-2", "domain:brain save");
+      const { tools: brainSave } = yield* exposure.search("session-2", "domain:brain save");
       expect(brainSave.map((tool) => tool.name)[0]).toBe("t3_brain_save");
       expect(
         brainSave.every((tool) => McpToolExposure.resolveToolDomains(tool.name).includes("brain")),
       ).toBe(true);
 
       // Multi-domain explicit filter activates both domains together.
-      const multi = yield* exposure.search("session-2", "domain:mobile domain:connectors");
+      const { tools: multi } = yield* exposure.search(
+        "session-2",
+        "domain:mobile domain:connectors",
+      );
       expect(multi.map((tool) => tool.name)).toEqual(
         expect.arrayContaining([
           "device_list",
@@ -126,34 +129,34 @@ describe("McpToolExposure", () => {
       );
 
       // Alias queries resolve to every T4/core domain while skipping disabled tools.
-      const channels = yield* exposure.search("session-2", "email");
+      const { tools: channels } = yield* exposure.search("session-2", "email");
       expect(channels.map((tool) => tool.name)).toEqual(
         expect.arrayContaining(["t3_company_inbox", "t3_company_message", "t3_company_draft"]),
       );
       expect(channels.map((tool) => tool.name)).not.toContain("t3_bridge_inbox");
 
-      const mobile = yield* exposure.search("session-2", "ios simulator");
+      const { tools: mobile } = yield* exposure.search("session-2", "ios simulator");
       expect(mobile.map((tool) => tool.name)).toEqual(
         expect.arrayContaining(["device_list", "device_open", "device_screenshot", "device_close"]),
       );
 
-      const workflows = yield* exposure.search("session-2", "remind me tomorrow");
+      const { tools: workflows } = yield* exposure.search("session-2", "remind me tomorrow");
       expect(workflows[0]?.name).toBe("schedule_task");
       expect(workflows.map((tool) => tool.name)).toEqual(
         expect.arrayContaining(["schedule_task", "list_scheduled_tasks", "t3_workflow"]),
       );
 
-      const machines = yield* exposure.search("session-2", "vps");
+      const { tools: machines } = yield* exposure.search("session-2", "vps");
       expect(machines.map((tool) => tool.name)).toEqual(
         expect.arrayContaining(["t3_environment_links", "t3_environment_link", "t3_team_activity"]),
       );
 
-      const code = yield* exposure.search("session-2", "code");
+      const { tools: code } = yield* exposure.search("session-2", "code");
       expect(code.map((tool) => tool.name)).toEqual(
         expect.arrayContaining(["t3_worktree_list", "pull_request_read", "ci_logs", "list_issues"]),
       );
 
-      const policy = yield* exposure.search("session-2", "policy");
+      const { tools: policy } = yield* exposure.search("session-2", "policy");
       expect(policy.map((tool) => tool.name)).toEqual(
         expect.arrayContaining(["request_secret", "t3_pending_request"]),
       );
@@ -183,7 +186,7 @@ describe("McpToolExposure", () => {
           }),
       );
 
-      const results = yield* exposure.search("proxy-session", "browser", {
+      const { tools: results } = yield* exposure.search("proxy-session", "browser", {
         mode: "deferred-proxy",
       });
       const bytes = Buffer.byteLength(JSON.stringify({ tools: results }), "utf8");
@@ -230,10 +233,10 @@ describe("McpToolExposure", () => {
         },
       );
 
-      const recipes = yield* exposure.search("session-3", "saved_login");
+      const { tools: recipes } = yield* exposure.search("session-3", "saved_login");
       expect(recipes.map((tool) => tool.name)).toEqual(["t4_website_run_recipe"]);
 
-      const decisions = yield* exposure.search("session-3", "decision_queue");
+      const { tools: decisions } = yield* exposure.search("session-3", "decision_queue");
       expect(decisions.map((tool) => tool.name)).toEqual([
         "t4_policy_enqueue_decision",
         "t4_policy_check",
@@ -254,10 +257,10 @@ describe("McpToolExposure", () => {
           () => Effect.void,
         );
 
-        const keywordResults = yield* exposure.search("session-4", "widget");
+        const { tools: keywordResults } = yield* exposure.search("session-4", "widget");
         expect(keywordResults).toHaveLength(10);
 
-        const exactResults = yield* exposure.search("session-4", "custom_widget_12");
+        const { tools: exactResults } = yield* exposure.search("session-4", "custom_widget_12");
         expect(exactResults[0]?.name).toBe("custom_widget_12");
       }),
   );

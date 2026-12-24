@@ -1,11 +1,11 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { EllipsisIcon, GitBranchIcon, RefreshCwIcon } from "lucide-react";
 import { useState } from "react";
 
-import { m } from "~/i18n/messages";
+import { m } from "~/t4/messages";
 import { ensureLocalApi } from "~/localApi";
 import { companyBrainEnvironment } from "~/state/companyBrain";
 import { useAtomCommand } from "~/state/use-atom-command";

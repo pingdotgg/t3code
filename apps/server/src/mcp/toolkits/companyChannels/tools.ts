@@ -6,12 +6,12 @@ import {
   CompanyDraftStatus,
   CompanyInboxMessage,
   CompanyInboxMessageSummary,
-  OrchestratorMcpFailure,
-  ProjectId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/companyChannels";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
-import { Tool, Toolkit } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 
 import * as CompanyChannels from "../../../companyChannels/CompanyChannels.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";

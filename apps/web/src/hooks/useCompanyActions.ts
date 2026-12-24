@@ -7,14 +7,14 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { useNavigate } from "@tanstack/react-router";
 import { msg } from "gt-react";
 
 import { setActiveCompanyKey, useActiveCompanyKey } from "~/companyWorkspace";
 import { useWriteCompanyBrain } from "~/components/companyHub/useWriteCompanyBrain";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
+import { m } from "~/t4/messages";
 import type { SidebarProjectSnapshot } from "~/sidebarProjectGrouping";
 import { waitForProject } from "~/state/entities";
 import { projectEnvironment } from "~/state/projects";

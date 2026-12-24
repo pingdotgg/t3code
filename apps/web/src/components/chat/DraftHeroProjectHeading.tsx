@@ -1,4 +1,4 @@
-import type { ThreadWorkKind } from "@t3tools/contracts";
+import type { ThreadWorkKind } from "@t3tools/contracts/threadWorkKind";
 import { useGT } from "gt-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 

@@ -1,6 +1,6 @@
 // The MCP SDK runs the OAuth handshake: discovery, client registration, PKCE, and token refresh.
 // This file gives it somewhere to keep what it learns.
-// @effect-diagnostics globalFetch:off
+// oxlint-disable effecttsgo/global-fetch -- The MCP SDK's OAuth helpers take a fetch function.
 import {
   auth,
   type OAuthClientProvider,

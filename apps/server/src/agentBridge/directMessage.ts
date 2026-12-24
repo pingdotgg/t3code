@@ -1,4 +1,4 @@
-import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts";
+import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts/orchestrationV2";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 
 export function directMessage(

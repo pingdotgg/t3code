@@ -1,7 +1,7 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export interface FloatingStatusAction {
   readonly label: string;
@@ -11,25 +11,8 @@ export interface FloatingStatusAction {
 }
 
 export type FloatingWorkingStatus =
-  | { readonly kind: "working"; readonly startedAt: string }
   /** A hosted agent answers only when it checks in; `label` is its name. */
   | { readonly kind: "hosted-agent"; readonly label: string; readonly lastSeenAt: string | null }
-  | { readonly kind: "syncing"; readonly label: string }
-  | { readonly kind: "compacting" }
-  | {
-      readonly kind: "background";
-      readonly label: string;
-      readonly accessibilityLabel: string;
-      readonly waiting: boolean;
-      readonly onPress: () => void;
-      readonly action: FloatingStatusAction;
-    }
-  | {
-      readonly kind: "lifecycle";
-      readonly state: "snoozed" | "settled" | "woke";
-      readonly label: string;
-      readonly action: FloatingStatusAction;
-    }
   | {
       readonly kind: "child-input";
       readonly label: string;
@@ -45,7 +28,10 @@ export type FloatingWorkingStatus =
   | {
       readonly kind: "goal";
       readonly label: string;
+      readonly usage: string | null;
+      readonly objective: string;
       readonly accessibilityLabel: string;
+      readonly onPress: () => void;
       readonly actions: ReadonlyArray<FloatingStatusAction>;
     }
   | { readonly kind: "extension"; readonly label: string; readonly onPress: () => void }
@@ -63,7 +49,7 @@ export function connectionRetryLabel(
     readonly connectionState: EnvironmentConnectionPhase;
     readonly connectionAwaitingApproval?: boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   if (input.connectionState === "reconnecting" && input.connectionAwaitingApproval) {
     return resolve(msg("Awaiting device approval"));
@@ -83,7 +69,7 @@ export function connectionFloatingStatus(
     readonly environmentLabel: string | null;
     readonly onReconnect: () => void;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): FloatingWorkingStatus | null {
   const environmentLabel = input.environmentLabel ?? resolve(msg("Environment"));
   const unavailable = (label: string): FloatingWorkingStatus => ({

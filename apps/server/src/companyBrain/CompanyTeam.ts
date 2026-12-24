@@ -1,11 +1,12 @@
 import {
   CompanyBrainCollectionId,
   type CompanyBrainRecordId,
+} from "@t3tools/contracts/companyBrain";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
   type OrchestratorMcpDelegateTaskInput,
   OrchestratorMcpFailure,
-  ProviderDriverKind,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestratorMcp";
 import {
   buildEmployeePrompt,
   type EmployeeProvider,

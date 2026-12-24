@@ -5,15 +5,15 @@ import {
   DecisionItemId,
   DecisionKind,
   DecisionStatus,
-  IsoDateTime,
-  OrchestratorMcpFailure,
   PolicyEvaluateResult,
   PolicyOperationKind,
   Sha256Hex,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/decisionQueue";
+import { IsoDateTime, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Schema from "effect/Schema";
-import { Tool, Toolkit } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderInstanceRegistry from "../../../provider/ProviderInstanceRegistry.ts";

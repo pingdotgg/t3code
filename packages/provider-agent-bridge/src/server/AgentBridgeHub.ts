@@ -5,19 +5,21 @@
  *
  * @module provider-agent-bridge/server/AgentBridgeHub
  */
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type {
+  MuseBridgeError,
+  MuseCompanyAccess,
+  MuseCompanyAction,
+} from "@t3tools/contracts/muse";
 import {
-  type ChatAttachment,
-  type ProjectId,
-  type MuseCompanyAction,
-  type MuseCompanyAccess,
-  type MuseBridgeError,
   IsoDateTime,
   MessageId,
-  ProviderInstanceId,
+  type ProjectId,
   type ProviderTurnId,
   type RuntimeRequestId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";

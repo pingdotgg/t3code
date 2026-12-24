@@ -137,11 +137,11 @@ export function reconcileMountedInspectorPanes(
 export const FILE_INSPECTOR_MIN_VIEWPORT_WIDTH = 820;
 
 export interface InspectorVisibilityState {
-  /** Root detail route key (`base[1]?.key ?? null`); changing it resets inspector visibility. */
+  /** Root detail route key (`base[1]?.key ?? null`) the inspector was opened under; a different one resets visibility. */
   readonly rootDetailKey: string | null;
   /** Whether the user (or an active pushed route's auto-reveal) wants the 3rd inspector column shown. */
   readonly showsColumn: boolean;
-  /** Route key for which the user opened the inspector bottom sheet on a narrow/compact viewport. */
+  /** Route key the user opened the inspector bottom sheet for; the sheet shows while the viewport is narrow. */
   readonly sheetRouteKey: string | null;
   /** Route key whose `revealKey` auto-opened `showsColumn`, so popping it does not open a parent's default pane. */
   readonly autoRevealedRouteKey: string | null;
@@ -156,7 +156,8 @@ export const EMPTY_INSPECTOR_VISIBILITY_STATE: InspectorVisibilityState = {
 
 /**
  * Reconciles inspector visibility across navigation and posture changes: root detail switches reset
- * visibility, in-detail pushes/pops preserve `showsColumn`, and expanding promotes sheets to column.
+ * visibility, in-detail pushes/pops preserve `showsColumn`, and a sheet shows in the column while
+ * the split is wide enough for one.
  */
 export function reconcileInspectorVisibility(
   current: InspectorVisibilityState,
@@ -167,6 +168,15 @@ export function reconcileInspectorVisibility(
   },
 ): InspectorVisibilityState {
   if (current.rootDetailKey !== input.rootDetailKey) {
+    // Nothing to reset. A navigator opened on a nested screen gets a new key for that route on
+    // every render until it commits, so following the key here would re-render without end.
+    if (
+      !current.showsColumn &&
+      current.sheetRouteKey === null &&
+      current.autoRevealedRouteKey === null
+    ) {
+      return current;
+    }
     return {
       rootDetailKey: input.rootDetailKey,
       showsColumn: false,
@@ -182,10 +192,10 @@ export function reconcileInspectorVisibility(
     showsColumn = false;
     autoRevealedRouteKey = null;
   }
-  if (
-    sheetRouteKey !== null &&
-    (input.inspectorColumnSupported || !input.baseRouteKeys.has(sheetRouteKey))
-  ) {
+  // The sheet's route stays through a wide posture, where the column shows it instead, so the
+  // sheet is back when the window narrows again. Android also reports a wide split for a moment
+  // while it rotates to portrait.
+  if (sheetRouteKey !== null && !input.baseRouteKeys.has(sheetRouteKey)) {
     sheetRouteKey = null;
   }
   if (
@@ -242,13 +252,14 @@ export function closeInspectorVisibility(
 /** Auto-reveals the inspector column for `routeKey` without clobbering an already-open user inspector. */
 export function autoRevealInspectorVisibility(
   current: InspectorVisibilityState,
-  routeKey: string,
+  input: { readonly rootDetailKey: string | null; readonly routeKey: string },
 ): InspectorVisibilityState {
   if (current.showsColumn) return current;
   return {
-    ...current,
+    rootDetailKey: input.rootDetailKey,
     showsColumn: true,
-    autoRevealedRouteKey: routeKey,
+    sheetRouteKey: current.sheetRouteKey,
+    autoRevealedRouteKey: input.routeKey,
   };
 }
 

@@ -3,11 +3,16 @@ import type {
   CompanyBrainFields,
   CompanyBrainRecordId,
   CompanyBrainRecordSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/companyBrain";
 
 import { msg, type Msg } from "gt-react";
 
-import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "../settings/pairingUrls";
+import {
+  resolveDirectPairingUrl,
+  resolveHostedPairingUrl,
+} from "@t3tools/client-runtime/environment-access";
+
+import { configuredHostedAppUrl } from "../../hostedPairing";
 import { type Employee, textField } from "./companyTeam.logic";
 
 /** Teammates are brain records too, so every machine that syncs the brain sees the same roster. */
@@ -52,9 +57,12 @@ export function memberInviteUrl(
   options?: { readonly isPublicTailscale?: boolean },
 ): string {
   if (options?.isPublicTailscale === true) {
-    return resolveDesktopPairingUrl(host, credential);
+    return resolveDirectPairingUrl(host, credential);
   }
-  return resolveHostedPairingUrl(host, credential) ?? resolveDesktopPairingUrl(host, credential);
+  return (
+    resolveHostedPairingUrl(host, credential, configuredHostedAppUrl()) ??
+    resolveDirectPairingUrl(host, credential)
+  );
 }
 
 export type ActivityView = "everyone" | "person" | "employee" | "project";

@@ -7,14 +7,15 @@ import type {
   CompanyEmailPreset,
   CompanyMailSecurity,
   CompanyMailServer,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/companyChannels";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import { msg, part, plural } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
+import { m } from "~/t4/messages";
 
 export const COMPANY_CHANNELS_DOCS_URL =
   "https://github.com/19wburnett/t4/blob/main/docs/user/company-channels.md";

@@ -2,16 +2,15 @@ import type {
   CompanyChannelAccount,
   CompanyMailSecurity,
   CompanyMicrosoftSignInPrompt,
-  EnvironmentId,
-  ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/companyChannels";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
 import * as DateTime from "effect/DateTime";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { CheckIcon, CopyIcon, ExternalLinkIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 
-import { m } from "~/i18n/messages";
+import { m } from "~/t4/messages";
 
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { ensureLocalApi } from "~/localApi";

@@ -1,4 +1,4 @@
-import { CompanyBrainRecordId, type CompanyBrainFields } from "@t3tools/contracts";
+import { type CompanyBrainFields, CompanyBrainRecordId } from "@t3tools/contracts/companyBrain";
 import * as Schema from "effect/Schema";
 import { isMap, parseDocument, type Document } from "yaml";
 

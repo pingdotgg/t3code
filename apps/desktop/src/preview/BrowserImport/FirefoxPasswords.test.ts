@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Encrypts fixtures with the
+// oxlint-disable effecttsgo/node-builtin-import -- Encrypts fixtures with the
 // NSS ciphers the module under test decrypts.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";

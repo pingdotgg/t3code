@@ -1,4 +1,4 @@
-import { ConnectorId, type Connector } from "@t3tools/contracts";
+import { type Connector, ConnectorId } from "@t3tools/contracts/connectors";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 

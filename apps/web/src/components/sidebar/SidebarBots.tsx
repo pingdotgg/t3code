@@ -1,10 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { AuthFilesystemReadScope, CompanyBrainCollectionId } from "@t3tools/contracts";
+import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import { CompanyBrainCollectionId } from "@t3tools/contracts/companyBrain";
 import { TEAM_COLLECTION } from "@t3tools/shared/companyTeam";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { BotIcon, PlusIcon } from "lucide-react";
 import { T, useGT, Var } from "gt-react";
 import { memo, useState } from "react";

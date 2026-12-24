@@ -1,5 +1,5 @@
 // Plain promises over fetch, called through the promise-based ConnectorClient like the MCP SDK.
-// @effect-diagnostics globalFetch:off globalDate:off
+// oxlint-disable effecttsgo/global-date -- Token expiry and calendar ranges use the wall clock outside Effect.
 import type { ConnectorClient, UpstreamTool } from "../connectorClient.ts";
 import { type GoogleBroker, refreshTokens } from "./googleOAuth.ts";
 

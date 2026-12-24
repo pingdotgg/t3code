@@ -3,17 +3,17 @@
  * there with the admin's own session, and removing a member revokes every session and unused
  * link that carries their subject. Both use the environment's existing auth endpoints.
  */
+import type { AuthSessionId } from "@t3tools/contracts/baseSchemas";
 import {
   type AuthAccessSnapshot,
   type AuthGrantScope,
-  type AuthSessionId,
   companyMemberSubject,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as HttpClient from "effect/http/HttpClient";
 import * as Option from "effect/Option";
-import type { Atom } from "effect/reactivity";
+import type * as Atom from "effect/reactivity/Atom";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";

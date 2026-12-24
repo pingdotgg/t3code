@@ -1,4 +1,5 @@
-import type { Connector, ConnectorAuthInput, ConnectorId, EnvironmentId } from "@t3tools/contracts";
+import type { Connector, ConnectorAuthInput, ConnectorId } from "@t3tools/contracts/connectors";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import * as Redacted from "effect/Redacted";
@@ -6,7 +7,7 @@ import { msg, part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { ChevronDownIcon, PlusIcon, RefreshCwIcon, Trash2Icon } from "lucide-react";
 import { useRef, useState } from "react";
 
-import { m } from "~/i18n/messages";
+import { m } from "~/t4/messages";
 import { cn } from "~/lib/utils";
 import { ensureLocalApi } from "~/localApi";
 import { connectorEnvironment } from "~/state/connectors";

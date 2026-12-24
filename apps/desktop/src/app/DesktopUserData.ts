@@ -1,12 +1,12 @@
-import {
-  DESKTOP_DEVELOPMENT_USER_DATA_DIR_NAME,
-  DESKTOP_USER_DATA_DIR_NAME,
-} from "@t3tools/shared/appIdentity";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
+import {
+  DESKTOP_DEVELOPMENT_USER_DATA_DIR_NAME,
+  DESKTOP_USER_DATA_DIR_NAME,
+} from "@t3tools/shared/appIdentity";
 
 export class DesktopUserDataInitializationError extends Schema.TaggedError<DesktopUserDataInitializationError>()(
   "DesktopUserDataInitializationError",
@@ -38,11 +38,15 @@ export class DesktopUserDataInitializationError extends Schema.TaggedError<Deskt
 export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPath")(
   function* (input: {
     readonly appDataDirectory: string;
+    readonly userDataDirectoryOverride?: string | undefined;
     readonly isDevelopment: boolean;
     readonly platform: NodeJS.Platform;
   }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    if (input.isDevelopment && input.userDataDirectoryOverride !== undefined) {
+      return path.resolve(input.userDataDirectoryOverride);
+    }
     // T3 Everything never shipped T3 Code's older profiles, so legacy names are the current
     // ones and migration is a no-op; adopting T3 Code's would share its profile and lock.
     const names = input.isDevelopment

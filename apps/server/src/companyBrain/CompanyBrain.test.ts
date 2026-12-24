@@ -1,12 +1,12 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import {
   CompanyBrainCollectionId,
   type CompanyBrainError,
   CompanyBrainRecordId,
-  type OrchestrationProjectShell,
-  ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/companyBrain";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";

@@ -1,11 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import type {
-  EnvironmentId,
-  MuseCompanyAction,
-  MuseCompanyGrant,
-  ProjectId,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { MuseCompanyAction, MuseCompanyGrant } from "@t3tools/contracts/muse";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
 import { appAtomRegistry } from "~/rpc/atomRegistry";

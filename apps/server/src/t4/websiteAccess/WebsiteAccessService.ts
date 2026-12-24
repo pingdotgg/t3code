@@ -1,6 +1,8 @@
 import {
-  DEFAULT_BROWSER_PROFILE_ID,
   type BrowserProfileId,
+  DEFAULT_BROWSER_PROFILE_ID,
+} from "@t3tools/contracts/browserProfile";
+import {
   type WebsiteAction,
   type WebsiteActionApproval,
   type WebsiteActionDeniedResult,
@@ -18,7 +20,7 @@ import {
   type WebsiteRecipeRunResult,
   type WebsiteRecipeStep,
   type WebsiteRecipeStepOutcome,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/websiteAccess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

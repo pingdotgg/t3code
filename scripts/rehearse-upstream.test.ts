@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Sign disposable release fixtures using the verifier’s Ed25519 format.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Sign disposable release fixtures using the verifier’s Ed25519 format.
 import * as NodeCrypto from "node:crypto";
 import { statement, translationCorrection } from "./upstream-release.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -9,7 +9,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { rehearse, resolvedPatch } from "./rehearse-upstream.ts";
 import { mergeCatalog, mergeManifest, mergeCode } from "./upstream-resolutions.ts";

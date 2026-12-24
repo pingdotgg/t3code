@@ -1,16 +1,12 @@
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type ProjectId,
-  type ScheduledTaskId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { PlayIcon, PlusIcon } from "lucide-react";
 import { useState } from "react";
 
-import { m } from "~/i18n/messages";
+import { m } from "~/t4/messages";
 
 import {
   isAtomCommandInterrupted,
@@ -18,7 +14,6 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 
 import { useEnvironmentSettings } from "~/hooks/useSettings";
-import { providerInstanceEntriesFor } from "~/providerInstances";
 import { useEnvironmentQuery } from "~/state/query";
 import { readEnvironmentScope } from "~/state/session";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "~/state/server";
@@ -27,7 +22,8 @@ import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
-import { scheduledTaskDefaultModel } from "../settings/scheduledTasksSettings.logic";
+import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
+import { useManagedPolicy } from "~/state/managedPolicy";
 import {
   COMPANY_ROUTINE_PRESETS,
   type CompanyRoutinePreset,
@@ -57,6 +53,7 @@ export function CompanyRoutinesSection(props: {
   const gt = useGT();
   const messages = useMessages();
   const settings = useEnvironmentSettings(props.environmentId);
+  const managedPolicy = useManagedPolicy(props.environmentId);
   const providers =
     useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ??
     EMPTY_SERVER_PROVIDERS;
@@ -72,9 +69,8 @@ export function CompanyRoutinesSection(props: {
       return;
     }
     const selection = scheduledTaskDefaultModel(
-      settings,
+      { settings, providers, managedPolicy },
       { id: props.projectId },
-      providerInstanceEntriesFor(providers, settings, props.projectId),
     );
     if (selection === null) {
       toastManager.add({

@@ -1,9 +1,9 @@
 import {
   CompanyBrainCollectionId,
-  CompanyBrainRecordId,
   type CompanyBrainFields,
+  CompanyBrainRecordId,
   type CompanyBrainRecordSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/companyBrain";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

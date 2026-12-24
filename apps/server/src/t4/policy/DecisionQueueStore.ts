@@ -9,18 +9,16 @@ import {
   DecisionKind,
   type DecisionResolution,
   DecisionStatus,
-  IsoDateTime,
   Sha256Hex,
-  ThreadId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/decisionQueue";
+import { IsoDateTime, ThreadId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import type { Fragment } from "effect/sql/Statement";
+import type * as Statement from "effect/sql/Statement";
 
 export class DecisionQueueStorageError extends Schema.TaggedError<DecisionQueueStorageError>()(
   "DecisionQueueStorageError",
@@ -358,7 +356,7 @@ const make = Effect.gen(function* () {
   const listPolicies: DecisionQueueStore["Service"]["listPolicies"] = Effect.fn(
     "DecisionQueueStore.listPolicies",
   )(function* (filter) {
-    const conditions: Array<Fragment> = [];
+    const conditions: Array<Statement.Fragment> = [];
     if (filter?.scope !== undefined) {
       conditions.push(sql`scope = ${filter.scope}`);
     }
@@ -588,7 +586,7 @@ const make = Effect.gen(function* () {
   const listDecisions: DecisionQueueStore["Service"]["listDecisions"] = Effect.fn(
     "DecisionQueueStore.listDecisions",
   )(function* (filter) {
-    const conditions: Array<Fragment> = [];
+    const conditions: Array<Statement.Fragment> = [];
     if (filter.companyId !== undefined) {
       conditions.push(
         filter.companyId === null ? sql`company_id IS NULL` : sql`company_id = ${filter.companyId}`,

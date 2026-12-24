@@ -1,9 +1,10 @@
 import { createDeviceEnvironmentAtoms } from "@t3tools/client-runtime/state/device";
 import { resolveDeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useAtomValue } from "@effect/atom-react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -24,9 +25,19 @@ const threadDevicePreviewCountAtom = Atom.family((key: string) => {
   });
 });
 
+const noDevicePreviewsAtom = Atom.make(0);
+
 /** How many device previews belong to the thread. */
-export function useThreadDevicePreviewCount(environmentId: EnvironmentId, threadId: ThreadId) {
-  return useAtomValue(threadDevicePreviewCountAtom(JSON.stringify([environmentId, threadId])));
+export function useThreadDevicePreviewCount(input: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly enabled: boolean;
+}) {
+  return useAtomValue(
+    input.enabled
+      ? threadDevicePreviewCountAtom(JSON.stringify([input.environmentId, input.threadId]))
+      : noDevicePreviewsAtom,
+  );
 }
 
 // Hub tickets are single use, so each viewer resolves its own access: a new

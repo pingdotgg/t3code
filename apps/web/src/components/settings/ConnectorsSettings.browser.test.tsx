@@ -1,7 +1,8 @@
-import { ConnectorId, EnvironmentId, type Connector } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type Connector, ConnectorId } from "@t3tools/contracts/connectors";
 import * as DateTime from "effect/DateTime";
 import * as Exit from "effect/Exit";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

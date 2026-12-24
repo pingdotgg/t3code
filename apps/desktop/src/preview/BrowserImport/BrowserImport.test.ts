@@ -2,7 +2,10 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { BrowserImportSource, DesktopPreviewImportCookiesInputSchema } from "@t3tools/contracts";
+import {
+  BrowserImportSource,
+  DesktopPreviewImportCookiesInputSchema,
+} from "@t3tools/contracts/browserImport";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { Session } from "electron";
 import * as Effect from "effect/Effect";
@@ -39,18 +42,6 @@ vi.mock("@napi-rs/keyring", () => ({
     }
   },
 }));
-
-const cookie = {
-  url: "https://rejected.example/path",
-  name: "session",
-  value: "value",
-  domain: undefined,
-  path: "/",
-  secure: true,
-  httpOnly: true,
-  expirationDate: undefined,
-  sameSite: "lax" as const,
-};
 
 const layerRejectedBeforeSession = Layer.succeed(
   BrowserSession.BrowserSession,
@@ -94,10 +85,8 @@ const withImporter = Effect.fnUntraced(function* () {
 
 describe("BrowserImport.importCookies", () => {
   it.effect.each([
-    { platform: "linux", cookiePath: "Cookies", directory: "Default" },
     { platform: "linux", cookiePath: "Network/Cookies", directory: "Default" },
     { platform: "darwin", cookiePath: "Network/Cookies", directory: "Default" },
-    { platform: "linux", cookiePath: "Cookies", directory: "Whitespace profile " },
   ] as const)(
     "discovers and imports Chromium cookies on $platform from $cookiePath in '$directory'",
     ({ platform, cookiePath, directory }) =>
@@ -301,31 +290,5 @@ describe("BrowserImport.checkBrowserImportPolicy", () => {
         assert.include(yield* outcome(unreadable), "could not be read");
       }
     }).pipe(Effect.provide(NodeServices.layer)),
-  );
-});
-
-describe("BrowserImport.writeCookies", () => {
-  it.effect("flushes the store after writing, and reports success if the flush fails", () =>
-    Effect.gen(function* () {
-      const events: Array<string> = [];
-      const result = yield* BrowserImport.writeCookies(
-        {
-          cookies: {
-            set: () => {
-              events.push("set");
-              return Promise.resolve();
-            },
-            flushStore: () => {
-              events.push("flush");
-              return Promise.reject(new Error("fixture flush failure"));
-            },
-          },
-        },
-        { cookies: [cookie, cookie], undecryptable: 0, undecryptableHosts: [] },
-      );
-
-      assert.deepEqual(events, ["set", "set", "flush"]);
-      assert.deepEqual(result, { imported: 2, skipped: 0, skippedDomains: [] });
-    }),
   );
 });

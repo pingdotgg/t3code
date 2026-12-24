@@ -3,20 +3,17 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthAccessWriteScope,
-  CompanyBrainCollectionId,
-  type EnvironmentId,
-  type ProjectId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { AuthAccessWriteScope } from "@t3tools/contracts/auth";
+import { CompanyBrainCollectionId } from "@t3tools/contracts/companyBrain";
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Result from "effect/Result";
 import { msg, T, useGT, Var } from "gt-react";
 import { EllipsisIcon, PlusIcon } from "lucide-react";
 import { useState } from "react";
 
-import { m } from "~/i18n/messages";
+import { m } from "~/t4/messages";
 
 import { authEnvironment } from "~/state/auth";
 import { companyBrainEnvironment } from "~/state/companyBrain";

@@ -1,14 +1,15 @@
 import type {
   CompanyBrainCollection,
-  CompanyBrainSource,
   CompanyBrainFailure,
   CompanyBrainFields,
   CompanyBrainRecordSummary,
-} from "@t3tools/contracts";
+  CompanyBrainSource,
+} from "@t3tools/contracts/companyBrain";
 import * as Cause from "effect/Cause";
 import { msg, part, plural } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
+import { m } from "~/t4/messages";
 
 /** What a founder tracks first. Each is a folder with a README the agents read. */
 export const STARTER_COLLECTIONS: ReadonlyArray<{

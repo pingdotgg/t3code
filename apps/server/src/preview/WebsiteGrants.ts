@@ -1,15 +1,15 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off - Playwright callbacks own the file watcher for the lifetime of a capture.
-import {
-  type OrchestrationV2ThreadShell,
-  type PreviewAutomationClickInput,
-  type PreviewAutomationNavigateInput,
-  type PreviewAutomationOpenInput,
-  type PreviewAutomationRequest,
-  type PreviewAutomationSnapshotInput,
-  type PreviewAutomationStatus,
-  PreviewTabId,
-  type ThreadId,
-} from "@t3tools/contracts";
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- Playwright callbacks own the file watcher for the lifetime of a capture.
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import type {
+  PreviewAutomationClickInput,
+  PreviewAutomationNavigateInput,
+  PreviewAutomationOpenInput,
+  PreviewAutomationRequest,
+  PreviewAutomationSnapshotInput,
+  PreviewAutomationStatus,
+} from "@t3tools/contracts/previewAutomation";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PreviewTabId } from "@t3tools/contracts/preview";
 import * as Schema from "effect/Schema";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

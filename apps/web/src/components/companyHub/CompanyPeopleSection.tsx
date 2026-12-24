@@ -3,21 +3,19 @@ import {
   memberAccess,
 } from "@t3tools/client-runtime/state/companyMembers";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { AuthAccessWriteScope, COMPANY_ADMIN_SCOPES } from "@t3tools/contracts/auth";
 import {
-  AuthAccessWriteScope,
-  COMPANY_ADMIN_SCOPES,
   type CompanyBrainCollection,
   CompanyBrainCollectionId,
-  type EnvironmentId,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/companyBrain";
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, T, useGT, Var } from "gt-react";
 import { CheckIcon, CopyIcon, EllipsisIcon, UserPlusIcon, UsersIcon } from "lucide-react";
 import { useState } from "react";
 
-import { m } from "~/i18n/messages";
+import { m } from "~/t4/messages";
 
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { authAccessListAtom } from "~/state/auth";

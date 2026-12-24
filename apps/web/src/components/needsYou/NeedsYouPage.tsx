@@ -1,17 +1,18 @@
+import { RelativeTime } from "~/components/RelativeTime";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { AuthFilesystemReadScope, type ProviderDriverKind } from "@t3tools/contracts";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, Var } from "gt-react";
 import { useNavigate } from "@tanstack/react-router";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { isElectron } from "~/env";
 import { useProviderEntryByEnvironmentAndInstanceId } from "~/hooks/useProviderEntryByEnvironmentAndInstanceId";
 import { companyChannelEnvironment } from "~/state/companyChannels";
-import { useThreadShells } from "~/state/entities";
+import { useVisibleThreadShells } from "~/state/entities";
 import { useEnvironmentScope } from "~/state/session";
 import { buildThreadRouteParams } from "~/threadRoutes";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { CHANNEL_NAMES, firstLine } from "../companyHub/companyChannels.logic";
@@ -28,7 +29,7 @@ import { groupNeedsYou } from "./needsYou.logic";
 
 export function NeedsYouPage() {
   const gt = useGT();
-  const threads = useThreadShells();
+  const threads = useVisibleThreadShells();
   const localLastVisitedAt = useUiStateStore((state) => state.threadLastVisitedAtById);
   const sections = groupNeedsYou(threads, (thread) =>
     resolveThreadLastVisitedAt(
@@ -125,7 +126,7 @@ export function NeedsYouPage() {
                           {status.label}
                         </span>
                         <span className="w-14 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
-                          {formatRelativeTimeLabel(thread.updatedAt)}
+                          <RelativeTime timestamp={thread.updatedAt} />
                         </span>
                       </button>
                     </li>
