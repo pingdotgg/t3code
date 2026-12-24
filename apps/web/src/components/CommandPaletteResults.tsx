@@ -8,7 +8,7 @@ import { type ComponentProps, Fragment, memo, type RefObject, useState } from "r
 import { T } from "gt-react";
 import { createStore, useStore } from "zustand";
 import { cn } from "~/lib/utils";
-import { textDirection } from "~/textDirection";
+import { leftToRightPath, textDirection } from "~/textDirection";
 import { shortcutLabelForCommand } from "../keybindings";
 import {
   type CommandPaletteActionItem,
@@ -291,7 +291,7 @@ function CommandPaletteResultContent({
                 item.pathText ? "ltr" : typeof title === "string" ? textDirection(title) : undefined
               }
             >
-              {title}
+              {item.pathText && typeof title === "string" ? leftToRightPath(title) : title}
             </span>
           )}
           {inlineDescription ? (
@@ -305,7 +305,9 @@ function CommandPaletteResultContent({
                     : undefined
               }
             >
-              {inlineDescription}
+              {item.pathText && typeof inlineDescription === "string"
+                ? leftToRightPath(inlineDescription)
+                : inlineDescription}
             </span>
           ) : null}
           {description ? <ThreadRowContext item={item} /> : null}

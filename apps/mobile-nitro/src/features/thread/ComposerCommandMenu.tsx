@@ -67,6 +67,7 @@ import {
   normalizeSearchQuery,
   scoreQueryMatch,
 } from "@t3tools/shared/searchRanking";
+import { leftToRightPath } from "@t3tools/shared/textDirection";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -690,6 +691,7 @@ function Row(props: {
 }) {
   const theme = useTheme();
   const { item } = props;
+  const shownText = item.type === "path" ? leftToRightPath : (text: string) => text;
   return (
     <Pressable
       onPress={props.onPress}
@@ -734,7 +736,7 @@ function Row(props: {
           iosRenderer="core-text"
           layout={{ flexShrink: item.type === "thread" ? 1 : 0 }}
         >
-          {item.label}
+          {shownText(item.label)}
         </Text>
       )}
       {item.description === "" ? null : (
@@ -746,7 +748,7 @@ function Row(props: {
           ellipsizeMode="tail"
           layout={{ flex: 1, minWidth: 0 }}
         >
-          {item.description}
+          {shownText(item.description)}
         </Text>
       )}
     </Pressable>

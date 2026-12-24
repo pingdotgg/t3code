@@ -2,6 +2,7 @@ import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { Button } from "../../components/ui/Button";
 import { LegendList } from "@legendapp/list/react-native";
 import type { ProjectEntry } from "@t3tools/contracts/project";
+import { leftToRightPath } from "@t3tools/shared/textDirection";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { T, useGT } from "gt-react-native";
@@ -90,7 +91,7 @@ const FileTreeRow = function FileTreeRow(props: {
         )}
         numberOfLines={1}
       >
-        {node.name}
+        {leftToRightPath(node.name)}
       </Text>
       {node.kind === "directory" && props.expanded && props.loading ? (
         <AppActivityIndicator

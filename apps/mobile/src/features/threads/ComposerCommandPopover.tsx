@@ -8,6 +8,7 @@ import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts
 import type { ServerProviderSkill, ServerProviderSlashCommand } from "@t3tools/contracts/server";
 import type { ComposerTriggerKind } from "@t3tools/shared/composerTrigger";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import { leftToRightPath } from "@t3tools/shared/textDirection";
 import { type M, msg, useMessages } from "gt-react-native";
 import { memo } from "react";
 import { Pressable, ScrollView, StyleSheet, View, type ViewStyle } from "react-native";
@@ -189,6 +190,7 @@ const CommandRow = memo(function CommandRow(props: {
 }) {
   const m = useMessages();
   const iconName = itemIcon(props.item, m);
+  const shownText = props.item.type === "path" ? leftToRightPath : (text: string) => text;
 
   return (
     <Pressable
@@ -230,12 +232,12 @@ const CommandRow = memo(function CommandRow(props: {
             {formatProviderSkillDisplayName(props.item.skill)}
           </>
         ) : (
-          props.item.label
+          shownText(props.item.label)
         )}
       </Text>
       {props.item.description ? (
         <Text className="min-w-0 flex-1 text-xs text-foreground-muted" numberOfLines={1}>
-          {props.item.description}
+          {shownText(props.item.description)}
         </Text>
       ) : null}
     </Pressable>
