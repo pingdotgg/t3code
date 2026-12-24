@@ -210,9 +210,12 @@ it.effect.each([
     }),
 );
 
-it.effect("splits CJK replies into a short first piece and at most 1,000 characters each", () =>
+it.effect.each([
+  ["a short first piece", "", 99],
+  ["a tiny opening joined to the long sentence after it", `要約。${"あ".repeat(150)}。`, 154],
+] as const)("splits CJK replies into %s and at most 1,000 characters each", ([, opening, first]) =>
   Effect.gen(function* () {
-    const text = "読み上げのテストです。".repeat(250);
+    const text = opening + "読み上げのテストです。".repeat(250);
     const upstream = vi.fn<typeof fetch>(
       async () =>
         new Response(Uint8Array.of(0xff, 0xfb), { headers: { "content-type": "audio/mpeg" } }),
@@ -236,8 +239,8 @@ it.effect("splits CJK replies into a short first piece and at most 1,000 charact
       ([, init]) => (JSON.parse(String(init?.body)) as { text: string }).text,
     );
     expect(inputs.join("")).toBe(text);
-    // Words are timed once their piece is whole, so a long first piece plays without a highlight.
-    expect(inputs[0]!.length).toBeLessThanOrEqual(100);
+    // Words are timed once their piece is whole, and must be before the piece ahead has played.
+    expect(inputs[0]!.length).toBe(first);
     expect(inputs.every((input) => input.length <= 1000)).toBe(true);
   }),
 );

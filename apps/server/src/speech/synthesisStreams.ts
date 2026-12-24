@@ -204,6 +204,7 @@ const make = Effect.gen(function* () {
             levels: [] as SpeechSynthesisLevel[],
             cut: -1,
             pcm: false,
+            released: yield* Deferred.make<void>(),
             // The whole synthesis, lead-in included, which its PCM and timings are measured on.
             total: mp3Duration(),
           }
@@ -241,6 +242,7 @@ const make = Effect.gen(function* () {
         return (audio.length ? publishChunk(audio) : Effect.void).pipe(
           Effect.andThen(publishWords(words)),
           Effect.andThen(publishLevels(levels)),
+          Effect.andThen(Deferred.succeed(lead.released, undefined)),
         );
       });
     const addWords = (words: ReadonlyArray<SpeechSynthesisWord>) => {
@@ -293,7 +295,9 @@ const make = Effect.gen(function* () {
       yield* release(true);
     }).pipe(
       Effect.ensuring(
-        SubscriptionRef.update(job.progress, (progress) => ({ ...progress, timed: true })),
+        SubscriptionRef.update(job.progress, (progress) => ({ ...progress, timed: true })).pipe(
+          Effect.andThen(lead ? Deferred.succeed(lead.released, undefined) : Effect.void),
+        ),
       ),
       Effect.forkIn(scope),
     );
@@ -309,13 +313,13 @@ const make = Effect.gen(function* () {
       Effect.onExit((exit) => {
         job.failed = Exit.isFailure(exit);
         Queue.endUnsafe(pcm);
-        const alignment = job.alignment;
         const failFirst = Exit.isFailure(exit)
           ? Deferred.failCause(first, exit.cause)
           : Effect.void;
-        // Held audio is released by the alignment once it has timed the last of it.
+        // Audio still held ends once released, not once every word is timed, which players that
+        // download it whole would wait for.
         return failFirst.pipe(
-          Effect.andThen(lead && lead.cut < 0 && alignment ? Fiber.await(alignment) : Effect.void),
+          Effect.andThen(lead && !job.failed ? Deferred.await(lead.released) : Effect.void),
           Effect.andThen(release(true)),
           Effect.andThen(
             SubscriptionRef.update(job.progress, (progress) => ({

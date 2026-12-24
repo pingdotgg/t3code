@@ -322,11 +322,9 @@ it.effect.each([
       startSeconds: 0,
       span: { start: 0, end: request.text.length },
     };
-    // The provider keeps generating after its first audio.
-    const source = Stream.concat(
-      Stream.fromIterable<CloudSpeech.SpeechSynthesisPart>(hasPcm ? [pcm, frame] : [frame]),
-      Stream.fromEffect(Deferred.succeed(produced, undefined).pipe(Effect.andThen(Effect.never))),
-    );
+    const source = Stream.fromIterable<CloudSpeech.SpeechSynthesisPart>(
+      hasPcm ? [pcm, frame] : [frame],
+    ).pipe(Stream.ensuring(Deferred.succeed(produced, undefined)));
     const session = () =>
       Effect.succeed({
         push: () =>
@@ -338,13 +336,17 @@ it.effect.each([
       });
     yield* Effect.gen(function* () {
       const streams = yield* SpeechSynthesisStreams.SpeechSynthesisStreams;
-      const started = yield* streams
-        .start("openrouter", request)
-        .pipe(Effect.andThen(Clock.currentTimeMillis), Effect.forkChild);
+      const played = yield* Effect.gen(function* () {
+        const token = yield* streams.start("openrouter", request);
+        const started = yield* Clock.currentTimeMillis;
+        expect(yield* audio(yield* streams.read(token))).toEqual([...frame]);
+        return { started, ended: yield* Clock.currentTimeMillis };
+      }).pipe(Effect.forkChild);
       yield* Deferred.await(produced);
       if (hasPcm) yield* Deferred.await(aligning);
-      yield* TestClock.adjust("5 seconds");
-      expect(yield* Fiber.join(started)).toBe(startsAt);
+      yield* TestClock.adjust("1 minute");
+      // Players that download the audio whole wait for its end, so it never waits for all timings.
+      expect(yield* Fiber.join(played)).toEqual({ started: startsAt, ended: startsAt });
     }).pipe(
       Effect.provide(
         withSource(source, { session }, Effect.succeed({ state: "installed", size: 1 })),

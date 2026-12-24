@@ -224,20 +224,24 @@ export type SpeechSynthesisPart =
 // and OpenRouter's Seed Audio accepts 3,000 characters. Pieces stream back to back, so small is cheap.
 const CLOUD_SYNTHESIS_TEXT_LIMIT = 1000;
 const FIRST_ALIGNED_PIECE_LIMIT = 100;
+const FIRST_ALIGNED_PIECE_MINIMUM = 50;
 const XAI_SPEECH_RATE = 24_000;
 const SYNTHESIS_STALL_TIMEOUT = "30 seconds";
 
 /**
  * Pieces for audio whose words are timed from its PCM, which happens only once a piece is whole.
  * The first is short so its words are timed soon after it starts playing. Each later one may be
- * twice as long, since it arrives while the ones before it play.
+ * twice as long, since it arrives while the ones before it play. An opening like "Done." ends
+ * before a long next sentence could arrive, so it is joined to it.
  */
 function alignedPieces(text: string) {
   const pieces: Array<{ readonly start: number; readonly text: string }> = [];
   let limit = FIRST_ALIGNED_PIECE_LIMIT;
   for (const sentence of speechSentenceSpans(text)) {
     const last = pieces.at(-1);
-    if (last && sentence.end - last.start <= limit) {
+    const opening = pieces.length === 1 && last && last.text.length < FIRST_ALIGNED_PIECE_MINIMUM;
+    const most = opening ? CLOUD_SYNTHESIS_TEXT_LIMIT : limit;
+    if (last && sentence.end - last.start <= most) {
       pieces[pieces.length - 1] = {
         start: last.start,
         text: text.slice(last.start, sentence.end),
