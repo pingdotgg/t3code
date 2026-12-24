@@ -512,24 +512,27 @@ describe("Regressions: Provider turn startup", () => {
     ["a custom command", "/release patch", /^\[T3 Code: [^\n]*\]\n\n\/release patch$/],
   ] as const;
 
-  it.effect.each(relayed)("[#24667] another thread's %s does not run as typed", ([, text, sent]) => {
-    const thread = Thread.ref("relayed-receiver");
-    return Story.make({
-      name: "relayed-receiver",
-      providers: { codex: { prefersMessageReferences: true } },
-    })(
-      Story.runningTurn(thread, "Baseline"),
-      Story.emit(Provider.turnCompleted(thread)),
-      Story.when(
-        Thread.send(thread, text, {
-          createdBy: "agent",
-          creationSource: "mcp",
-          senderThreadId: Thread.ref("relayed-sender"),
-        }),
-      ),
-      Story.turnStarts(thread, sent),
-    );
-  });
+  it.effect.each(relayed)(
+    "[#24667] another thread's %s does not run as typed",
+    ([, text, sent]) => {
+      const thread = Thread.ref("relayed-receiver");
+      return Story.make({
+        name: "relayed-receiver",
+        providers: { codex: { prefersMessageReferences: true } },
+      })(
+        Story.runningTurn(thread, "Baseline"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(
+          Thread.send(thread, text, {
+            createdBy: "agent",
+            creationSource: "mcp",
+            senderThreadId: Thread.ref("relayed-sender"),
+          }),
+        ),
+        Story.turnStarts(thread, sent),
+      );
+    },
+  );
 
   it.effect("[#24667] another thread can still compact this one", () => {
     const thread = Thread.ref("compacted-receiver");
@@ -544,6 +547,7 @@ describe("Regressions: Provider turn startup", () => {
         }),
       ),
       Story.call(Provider.compactThread, { threadId: thread, text: "/compact" }),
+      Story.succeed(Provider.compactThread),
     );
   });
 
