@@ -3393,6 +3393,8 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
           readonly config?: Record<string, unknown>;
         };
         assert.equal(olderStart.config?.["features.async_compaction"], true);
+        // Codex before 0.164.0 does not know this feature and can refuse the thread over it.
+        assert.notProperty(olderStart.config, "features.mcp_tool_list_changed");
 
         // A user's own compact limit can sit below 85%, where Codex would never start in the background.
         const limited = yield* openCodexHarness({
