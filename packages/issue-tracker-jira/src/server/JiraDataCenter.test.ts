@@ -521,7 +521,8 @@ describe("JiraIssueTracker on Data Center", () => {
         // Jira names a type even for the empty answer to a write.
         "PUT /issue/PROJ-9": () =>
           new Response(null, { status: 204, headers: { "content-type": "text/html" } }),
-        "POST /issue/PROJ-9/comment": () => ({ id: "c1" }),
+        // Cut off after Jira saved the comment.
+        "POST /issue/PROJ-9/comment": () => new Response('{"id":', { status: 201 }),
       });
       const api = yield* tracker;
       const created = yield* api.create({

@@ -583,11 +583,13 @@ export const make = Effect.gen(function* () {
       if (response.status < 200 || response.status >= 300) {
         return yield* refusal(operation, response, site.deployment);
       }
-      // A write answers 204 with no body, whatever type its headers name; `Schema.Void` reads nothing.
+      // A 204 has no body, whatever type its headers name.
       if (response.status === 204) return undefined as S["Type"];
       if (site.deployment === "datacenter" && isSignInPage(response, request.anonymous !== true)) {
         return yield* fail(operation, "unauthenticated", "Jira did not accept the access token.");
       }
+      // Jira has already saved the write, so a body cut off on the way back must not fail it.
+      if (Object.is(schema, Schema.Void)) return undefined as S["Type"];
       return yield* HttpClientResponse.schemaBodyJson(schema)(response).pipe(
         Effect.mapError((cause) =>
           fail(operation, "failed", "Jira returned an unexpected body.", { cause }),
@@ -924,7 +926,7 @@ export const make = Effect.gen(function* () {
         );
       }
       // A service desk comment is a reply the customer sees unless marked internal.
-      yield* send("addComment", Schema.Unknown, {
+      yield* send("addComment", Schema.Void, {
         method: "POST",
         path: `/issue/${encodeURIComponent(key)}/comment`,
         body: serviceDesk
