@@ -205,11 +205,13 @@ export const antigravitySignInUnverified = Effect.fn("antigravitySignInUnverifie
   function* (logFile: string) {
     const fs = yield* FileSystem.FileSystem;
     const log = yield* fs.readFileString(logFile);
+    // A process that failed to authenticate can be asked again, so only its last attempt counts.
+    const attempt = log.slice(Math.max(0, log.lastIndexOf("ACP Request received: authenticate")));
     // Without a loaded token, a timeout is a blocked keyring and not a failed refresh.
     return (
-      /^I.* keyring\.go:\d+\] +keyringAuth: loaded token\b/m.test(log) &&
+      /^I.* keyring\.go:\d+\] +keyringAuth: loaded token\b/m.test(attempt) &&
       /^W.* keyring\.go:\d+\] +keyringAuth: (?:token validation failed due to network error|timed out after )/m.test(
-        log,
+        attempt,
       )
     );
   },

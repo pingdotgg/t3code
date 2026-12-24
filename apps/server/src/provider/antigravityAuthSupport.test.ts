@@ -260,29 +260,33 @@ describe("Antigravity sign-in errors", () => {
 });
 
 describe("Antigravity sign-in log", () => {
+  const request = "I1224 17:27:34.576995      38 server.go:239] ACP Request received: authenticate";
   const loaded =
     "I1224 17:27:34.662989     287 keyring.go:60] keyringAuth: loaded token, expiry=2026-12-24 15:27:34.351 +0000 UTC expired=true";
   const timedOut =
     "W1224 17:27:49.663897      84 keyring.go:117] keyringAuth: timed out after 15s, skipping keyring auth";
+  const networkError =
+    'W1224 17:27:57.552648     317 keyring.go:71] keyringAuth: token validation failed due to network error (token may still be valid): Post "https://oauth2.googleapis.com/token": dial tcp: lookup oauth2.googleapis.com: no such host';
+  const rejected =
+    'I1224 17:27:26.791243     343 keyring.go:73] keyringAuth: saved token invalid: oauth2: "invalid_grant" "Bad Request"';
   const failed =
     "W1224 17:27:49.664208      84 auth_handlers.go:144] authenticate(\"oauth-personal\") failed: No browser is available here (this is a remote (SSH) session, so the browser's sign-in redirect can't reach this machine).";
 
   it.effect.each([
     {
       name: "a network error",
-      lines: [
-        loaded,
-        'W1224 17:27:57.552648     317 keyring.go:71] keyringAuth: token validation failed due to network error (token may still be valid): Post "https://oauth2.googleapis.com/token": dial tcp: lookup oauth2.googleapis.com: no such host',
-      ],
+      lines: [loaded, networkError],
       unverified: true,
     },
     { name: "a refresh that hangs", lines: [loaded, timedOut], unverified: true },
     {
       name: "a token Google rejects",
-      lines: [
-        loaded,
-        'I1224 17:27:26.791243     343 keyring.go:73] keyringAuth: saved token invalid: oauth2: "invalid_grant" "Bad Request"',
-      ],
+      lines: [loaded, rejected],
+      unverified: false,
+    },
+    {
+      name: "a token Google rejects after an earlier network error",
+      lines: [loaded, networkError, failed, request, loaded, rejected],
       unverified: false,
     },
     { name: "a keyring that hangs", lines: [timedOut], unverified: false },
@@ -293,7 +297,7 @@ describe("Antigravity sign-in log", () => {
     }).pipe(
       Effect.provide(
         FileSystem.layerNoop({
-          readFileString: () => Effect.succeed([...lines, failed, ""].join("\n")),
+          readFileString: () => Effect.succeed([request, ...lines, failed, ""].join("\n")),
         }),
       ),
     ),

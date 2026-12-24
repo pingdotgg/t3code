@@ -885,11 +885,10 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             return yield* session.readThreadSnapshot({ providerThread }).pipe(Effect.flip);
           }),
         );
-        expect(error.cause).toMatchObject({
-          _tag: "AcpRequestError",
-          method: "authenticate",
-          errorMessage: ANTIGRAVITY_SIGN_IN_UNVERIFIED_MESSAGE,
-        });
+        // A transport error anywhere in the chain would make orchestration replace the session.
+        expect(error.cause).toMatchObject({ _tag: "AcpRequestError", method: "authenticate" });
+        expect(error).not.toHaveProperty("cause.cause.cause");
+        expect(knownProviderFailureMessage(error)).toBe(ANTIGRAVITY_SIGN_IN_UNVERIFIED_MESSAGE);
         yield* h.assertClosed;
       }),
   );

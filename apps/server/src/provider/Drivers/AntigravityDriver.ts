@@ -773,12 +773,13 @@ export const AntigravityDriver: ProviderDriver<
           return yield* cause;
         }
         const detail = ANTIGRAVITY_SIGN_IN_UNVERIFIED_MESSAGE;
-        // Stays a request error: orchestration replaces the native session after a transport error.
+        // Orchestration replaces the native session when any cause is a transport error, which
+        // `cause` is if agy opened a browser. So this is a request error and leaves `cause` out.
         return yield* new AcpErrors.AcpRequestError({
           code: -32603,
           errorMessage: detail,
           method: "authenticate",
-          cause: new ProviderSetupError({ instanceId, operation: "runtime", detail, cause }),
+          cause: new ProviderSetupError({ instanceId, operation: "runtime", detail }),
         });
       },
       Effect.provideService(FileSystem.FileSystem, fileSystem),
