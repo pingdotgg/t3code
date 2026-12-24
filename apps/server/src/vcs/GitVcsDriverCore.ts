@@ -2835,24 +2835,36 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     (effect) => Effect.ignore(effect),
   );
 
+  const statusFetchHookDigest = yield* Effect.cached(
+    Effect.suspend(() => sha256Hex(STATUS_FETCH_HOOK)),
+  );
   // Every background fetch runs this one file. The directory is named after its contents, so another
   // T3 version on the same state directory keeps its own.
-  const statusFetchHooks = Effect.gen(function* () {
+  const statusFetchHook = Effect.gen(function* () {
     const parent = path.join(stateDir, "fetch-hooks");
-    const hooks = path.join(parent, (yield* sha256Hex(STATUS_FETCH_HOOK)).slice(0, 16));
+    const hooks = path.join(parent, (yield* statusFetchHookDigest).slice(0, 16));
     const hook = path.join(hooks, "reference-transaction");
     const userId = yield* HostProcess.UserId;
-    const intact = yield* Effect.all([fileSystem.readFileString(hook), fileSystem.stat(hook)]).pipe(
-      Effect.map(
-        ([contents, info]) =>
-          contents === STATUS_FETCH_HOOK &&
-          (hostPlatform === "win32" ||
-            ((info.mode & 0o777) === 0o755 && Option.getOrUndefined(info.uid) === userId)),
-      ),
-      Effect.orElseSucceed(() => false),
-    );
-    if (intact) return hooks;
-    yield* fileSystem.makeDirectory(hooks, { recursive: true, mode: 0o700 });
+    // Nobody else may choose what the server runs: a real entry of its own user, no link.
+    const isOurs = (entry: string, type: FileSystem.File.Type) =>
+      fileSystem.lstat(entry).pipe(
+        Effect.map(
+          (info) =>
+            info.type === type &&
+            (hostPlatform === "win32" ||
+              ((info.mode & 0o022) === 0 && Option.getOrUndefined(info.uid) === userId)),
+        ),
+        Effect.orElseSucceed(() => false),
+      );
+    for (const directory of [parent, hooks]) {
+      yield* fileSystem.makeDirectory(directory, { recursive: true, mode: 0o700 });
+      if (!(yield* isOurs(directory, "Directory"))) return null;
+    }
+    if (
+      (yield* isOurs(hook, "File")) &&
+      (yield* fileSystem.readFileString(hook)) === STATUS_FETCH_HOOK
+    )
+      return hook;
     // Renamed into place ready to run: Git skips a hook it may not execute and moves the refs all
     // the same, and another fetch may be about to start this one.
     const staging = yield* fileSystem.makeTempDirectoryScoped({ directory: parent });
@@ -2860,8 +2872,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     yield* fileSystem.writeFileString(staged, STATUS_FETCH_HOOK);
     yield* fileSystem.chmod(staged, 0o755);
     yield* fileSystem.rename(staged, hook);
-    return hooks;
-  }).pipe(Effect.scoped);
+    return hook;
+  }).pipe(
+    Effect.scoped,
+    Effect.orElseSucceed(() => null),
+  );
 
   const fetchRemoteForStatus = Effect.fn("GitVcsDriver.fetchRemoteForStatus.wait")(function* (
     gitCommonDir: string,
@@ -2907,11 +2922,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               "-v",
             ])
           : "";
-        const options = (writableObjects: string) => ({
+        const options = (writableObjects: string, hookEnv: NodeJS.ProcessEnv = {}) => ({
           ...fetchOptions,
           env: {
             ...refreshEnv,
             ...sshEnv,
+            ...hookEnv,
             ...privateObjectDirectoryEnv(writableObjects, objectsPath, objectDirectories),
           },
         });
@@ -2922,6 +2938,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ? invalidateListRefsSnapshots(gitCommonDir, currentListRefsGeneration(gitCommonDir))
             : Effect.sync(() => bumpListRefsGeneration(gitCommonDir)),
         );
+        // One fetch both downloads and moves the refs, so a remote that moves on in between
+        // cannot fail it. Its reference-transaction hook adopts the download once Git has locked
+        // the refs and before it moves them, so no ref points at an object the repository lacks.
+        // Later `-c` wins, so the repository's own hooks still do not run.
+        const hook = (yield* gitAtLeast(fetchCwd, 28)) ? yield* statusFetchHook : null;
         // Each refs invalidation republishes status and resets idle poll backoff, so a fetch that
         // moved nothing must not cause one.
         const refsMoved = path.join(privateObjects, "refs-moved");
@@ -2930,12 +2951,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           hostPlatform === "win32" ? directory.replaceAll("\\", "/") : directory;
         // Git skips a hook it may not execute (a noexec mount) and moves the refs all the same,
         // so the hook has to be seen to start first. Windows has no such permission.
-        const hookStarts = (hooks: string) =>
+        const hookStarts = (hook: string) =>
           hostPlatform === "win32"
             ? Effect.succeed(true)
             : commandSpawner
                 .spawn(
-                  ChildProcess.make(path.join(hooks, "reference-transaction"), [], {
+                  ChildProcess.make(hook, [], {
                     cwd: privateObjects,
                     env: {},
                     stdin: "ignore",
@@ -2950,30 +2971,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   Effect.map((exitCode) => Option.isSome(exitCode) && exitCode.value === 0),
                   Effect.catchCause(() => Effect.succeed(false)),
                 );
-        // One fetch both downloads and moves the refs, so a remote that moves on in between
-        // cannot fail it. Its reference-transaction hook adopts the download once Git has locked
-        // the refs and before it moves them, so no ref points at an object the repository lacks.
-        // Later `-c` wins, so the repository's own hooks still do not run.
-        const readyHooks = Effect.gen(function* () {
-          if (!(yield* gitAtLeast(fetchCwd, 28))) return null;
-          const hooks = yield* statusFetchHooks.pipe(Effect.orElseSucceed(() => null));
-          return hooks !== null && (yield* hookStarts(hooks)) ? hooks : null;
-        });
-        const hooks = yield* readyHooks;
-        if (hooks !== null) {
-          const { env, ...hookFetchOptions } = options(privateObjects);
+        if (hook !== null && (yield* hookStarts(hook))) {
           yield* executeGit(
             "GitVcsDriver.fetchRemoteForStatus",
             fetchCwd,
-            ["-c", `core.hooksPath=${hooks}`, ...fetchArgs("--quiet")],
-            {
-              ...hookFetchOptions,
-              env: {
-                ...env,
-                T3CODE_FETCHED_OBJECTS: hookPath(privateObjects),
-                T3CODE_REPOSITORY_OBJECTS: hookPath(objectsPath),
-              },
-            },
+            ["-c", `core.hooksPath=${path.dirname(hook)}`, ...fetchArgs("--quiet")],
+            options(privateObjects, {
+              T3CODE_FETCHED_OBJECTS: hookPath(privateObjects),
+              T3CODE_REPOSITORY_OBJECTS: hookPath(objectsPath),
+            }),
           ).pipe(
             // Keeps what a failed fetch finished downloading, so the next poll need not again.
             Effect.ensuring(
@@ -2987,7 +2993,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             Effect.onExit((exit) =>
               Exit.isFailure(exit)
                 ? invalidateRefs
-                : fileSystem.exists(refsMoved).pipe(
+                : Effect.all([fileSystem.exists(refsMoved), fileSystem.exists(hook)]).pipe(
+                    // Without its hook Git moves refs and leaves no mark.
+                    Effect.map(([moved, hookRemains]) => moved || !hookRemains),
                     Effect.orElseSucceed(() => true),
                     Effect.flatMap((moved) => (moved ? invalidateRefs : Effect.void)),
                   ),
