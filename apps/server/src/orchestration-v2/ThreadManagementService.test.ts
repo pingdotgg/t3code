@@ -5,18 +5,21 @@ import {
   EnvironmentId,
   EventId,
   MessageId,
-  type OrchestrationV2Command,
-  type OrchestrationV2TurnItem,
+  NodeId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Command,
+  OrchestrationV2Run,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { AgentScope } from "@t3tools/shared/AgentScope";
@@ -25,6 +28,8 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -42,11 +47,13 @@ import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import {
+  makeDynamicToolItem,
   makeMessage,
   makeProviderSession,
   makeProviderThread,
   makeRun,
   makeThread,
+  makeTurnItem,
   messageUpdatedEvent,
   providerThreadUpdatedEvent,
   runEvent,
@@ -105,7 +112,7 @@ const makeLayer = (options?: {
           ),
     ),
   );
-  const base = Layer.mergeAll(layerCore, layerReceipts, layerSettings, layerMgmt).pipe(
+  const base = Layer.mergeAll(layerDb, layerCore, layerReceipts, layerSettings, layerMgmt).pipe(
     Layer.provideMerge(NodeCrypto.layer),
   );
   return options?.agentScope === undefined ? base : base.pipe(Layer.provide(options.agentScope));
@@ -789,7 +796,175 @@ it.effect(
         },
       });
       expect((yield* wait).resultRun?.id).toBe(continuation.id);
+
+      // Claude reports each stopped shell after resuming. Those wakes have no report of their own.
+      const wakes = ["wake-1", "wake-2"].map((id, index) =>
+        makeRun(thread.id, RunId.make(id), now, { ordinal: 4 + index, providerThreadId }),
+      );
+      const reply = (run: typeof continuation, text: string) =>
+        turnItemUpdatedEvent(
+          `reply:${run.id}`,
+          makeTurnItem(thread.id, TurnItemId.make(`reply:${run.id}`), now, {
+            type: "assistant_message",
+            messageId: MessageId.make(`answer:${run.id}`),
+            runId: run.id,
+            text,
+            streaming: false,
+          }),
+        );
+      yield* sink.write({
+        events: [
+          reply(continuation, "FINAL"),
+          ...wakes.flatMap((wake) => [
+            runEvent(`run:${wake.id}`, "run.created", wake),
+            messageUpdatedEvent(
+              `message:${wake.id}`,
+              makeMessage(thread.id, wake.userMessageId, now, {
+                role: "user",
+                runId: wake.id,
+                notification: {
+                  source: { kind: "background_task" },
+                  outcome: "updated",
+                  summary: "Background activity updated",
+                },
+              }),
+            ),
+          ]),
+        ],
+      });
+      const named = yield* wait;
+      yield* sink.write({ events: wakes.map((wake) => reply(wake, "  ")) });
+      const waitUnscoped = threads.waitForThread({
+        threadId: thread.id,
+        projectId: thread.projectId,
+        untilDelegatedWorkSettled: true,
+        timeoutMs: 1000,
+      });
+      const unscoped = yield* waitUnscoped;
+      expect([named.resultRun?.id, unscoped.resultRun?.id]).toEqual([
+        continuation.id,
+        continuation.id,
+      ]);
+
+      // A question steered into the last wake went unanswered; FINAL is not its answer.
+      yield* sink.write({
+        events: [
+          messageUpdatedEvent(
+            "steer",
+            makeMessage(thread.id, MessageId.make("steer"), now, {
+              role: "user",
+              runId: RunId.make("wake-2"),
+            }),
+          ),
+        ],
+      });
+      expect((yield* waitUnscoped).resultRun?.id).toBe("wake-2");
     }).pipe(Effect.provide(makeLayer())),
+);
+
+// Every run here has ended; `older` sits below the child's newest run.
+it.effect.each([
+  { label: "leaves a finished child alone", stopped: false },
+  {
+    label: "stops a child whose older run still owes a wake",
+    older: {
+      delegatedCompletion: {
+        disposition: "open",
+        nextGeneration: 2,
+        delivery: { generation: 1, messageId: MessageId.make("wake"), taskIds: [] },
+      },
+    },
+    stopped: true,
+  },
+  { label: "stops a child whose older run left work open", openItem: true, stopped: true },
+  {
+    label: "ignores open work of a rolled-back run",
+    older: { status: "rolled_back" },
+    openItem: true,
+    stopped: false,
+  },
+] satisfies ReadonlyArray<{
+  label: string;
+  older?: Partial<OrchestrationV2Run>;
+  openItem?: boolean;
+  stopped: boolean;
+}>)("stopDelegatedTasks $label without reading its finished runs", (scenario) =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const sink = yield* EventSink.EventSinkV2;
+    const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const parent = makeThread(ThreadId.make("thread:stop-parent"), now);
+    const child = makeThread(ThreadId.make("thread:stop-child"), now);
+    const parentRun = makeRun(parent.id, RunId.make("parent-run"), now);
+    const older = makeRun(child.id, RunId.make("older"), now, {
+      ordinal: 2,
+      completedAt: now,
+      ...("older" in scenario ? scenario.older : {}),
+    });
+    const newest = makeRun(child.id, RunId.make("newest"), now, { ordinal: 3 });
+    yield* sink.write({
+      events: [
+        threadCreatedEvent("parent", parent),
+        threadCreatedEvent("child", child),
+        runEvent("parent-run", "run.created", parentRun),
+        {
+          id: EventId.make("task"),
+          type: "subagent.updated",
+          threadId: parent.id,
+          runId: parentRun.id,
+          occurredAt: now,
+          payload: {
+            id: NodeId.make("task"),
+            threadId: parent.id,
+            runId: parentRun.id,
+            parentNodeId: NodeId.make("parent-node"),
+            origin: "app_owned",
+            createdBy: "agent",
+            driver,
+            providerInstanceId: codexInstanceId,
+            providerThreadId: null,
+            childThreadId: child.id,
+            nativeTaskRef: null,
+            prompt: "Do child work",
+            title: null,
+            model: null,
+            status: "completed",
+            result: "Done",
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+          },
+        },
+        runEvent("older", "run.created", older),
+        runEvent("newest", "run.created", newest),
+        ...("openItem" in scenario
+          ? [
+              turnItemUpdatedEvent(
+                "open-item",
+                makeDynamicToolItem(child.id, TurnItemId.make("open-item"), now, {
+                  runId: older.id,
+                  status: "running",
+                }),
+              ),
+            ]
+          : []),
+      ],
+    });
+    // Reading this run fails.
+    yield* sql`INSERT INTO orchestration_v2_projection_runs
+      (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
+      VALUES ('obsolete-run', ${child.id}, 1, 'codex', 'completed', '1969-01-01T00:00:00.000Z',
+        '1969-01-01T00:00:00.000Z', '{"obsolete":true}')`;
+
+    yield* threads.stopDelegatedTasks({
+      threadId: parent.id,
+      commandId: CommandId.make("stop-parent"),
+    });
+    const receipt = yield* receipts.getByCommandId(CommandId.make(`stop-parent:stop:${child.id}`));
+    expect(Option.isSome(receipt)).toBe(scenario.stopped);
+  }).pipe(Effect.provide(makeLayer())),
 );
 
 it.effect("forceStopThread refuses once a newer run has started without killing anything", () => {

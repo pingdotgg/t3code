@@ -6,6 +6,7 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import {
   buildThreadListItems,
+  canLeadThreadList,
   buildThreadListRowItems,
   getThreadListOrderedSection,
   resolveOlderSettledScopes,
@@ -40,6 +41,7 @@ import {
 import {
   filterSearchableThreads,
   groupProjectIdsByEnvironment,
+  leadFor,
   nextShownOrder,
   threadSearchMatchKey,
   threadSearchSubject,
@@ -53,6 +55,7 @@ import {
 import {
   buildBoringProjectFolderScopes,
   buildHomeProjectScopes,
+  homeProjectDisplayNamesByKey,
   homeProjectIconFallbacksByKey,
   resolveHomeProjectFilterScope,
   resolveProjectFolderNewThreadProject,
@@ -70,16 +73,14 @@ import {
   resolveSidebarRowLayout,
   withoutSidebarRowItem,
 } from "@t3tools/client-runtime/thread-row-layout";
-import {
-  type EnvironmentId,
-  type EnvironmentMachineKind,
-  type ProjectId,
-  THREAD_JUMP_KEYBINDING_COMMANDS,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts/keybindings";
 import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
 import { msg } from "gt-i18n";
 import {
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -157,6 +158,7 @@ import {
 } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic, isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
+import { reviewPrompt } from "../appStore/reviewPrompt.ts";
 import { HostPressurePill } from "./HostPressurePill.tsx";
 import * as Actions from "./threadListActions.ts";
 import { ThreadListSelectionBar } from "./ThreadListSelectionBar.tsx";
@@ -257,6 +259,8 @@ type Rows = {
   };
   empty: { readonly title: string; readonly detail: string };
 };
+
+const LIST_END_GAP = 16;
 
 const SHELF_PREFERENCE = {
   working: "threadListWorkingShelfExpanded",
@@ -450,7 +454,8 @@ function sameListItem<Key extends keyof Rows & string>(
   );
 }
 
-const NO_MATCHES: ReadonlyMap<string, EnvironmentThreadSearchMatch> = new Map();
+const NO_MATCHES: ReadonlyMap<string, EnvironmentThreadSearchMatch & { readonly leads: boolean }> =
+  new Map();
 const NO_PROJECT_TITLES: ReadonlyMap<string, string> = new Map();
 const labelCollator = new Intl.Collator();
 
@@ -467,6 +472,7 @@ function useThreadListSearchMatches(input: {
     readonly projectId: ProjectId;
   }> | null;
   readonly query: string;
+  readonly selectedThreadKey: string | null;
   readonly projectTitleByKey: ReadonlyMap<string, string>;
   readonly environmentLabelById: ReadonlyMap<EnvironmentId, string> | undefined;
 }) {
@@ -481,18 +487,23 @@ function useThreadListSearchMatches(input: {
     [projectRefs],
   );
   const search = useThreadSearch(input.environmentIds, input.query, scope);
+  const hasMatches = search.matches.length > 0;
+  const subjectByKey = useMemo(
+    () =>
+      new Map(
+        (hasMatches ? filterSearchableThreads(threads) : []).map((thread) => [
+          threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
+          threadSearchSubject(
+            thread,
+            projectTitleByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null,
+            environmentLabelById?.get(thread.environmentId) ?? null,
+          ),
+        ]),
+      ),
+    [environmentLabelById, hasMatches, projectTitleByKey, threads],
+  );
   const rankedKeys = useMemo(() => {
     if (search.matches.length === 0) return [];
-    const subjectByKey = new Map(
-      filterSearchableThreads(threads).map((thread) => [
-        threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
-        threadSearchSubject(
-          thread,
-          projectTitleByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null,
-          environmentLabelById?.get(thread.environmentId) ?? null,
-        ),
-      ]),
-    );
     return rankMessageMatches(
       search.matches,
       (match) => subjectByKey.get(threadSearchMatchKey(match)),
@@ -500,21 +511,33 @@ function useThreadListSearchMatches(input: {
       now,
       { picks: false },
     ).map(threadSearchMatchKey);
-  }, [environmentLabelById, now, projectTitleByKey, search.matches, search.query, threads]);
+  }, [now, search.matches, search.query, subjectByKey]);
+  const matchByKey = useMemo(
+    () => new Map(search.matches.map((match) => [threadSearchMatchKey(match), match])),
+    [search.matches],
+  );
   const order = nextShownOrder(shownOrder, search.query, rankedKeys, Number.POSITIVE_INFINITY, {
     locked: search.isSettled,
+    canLead: (key) =>
+      canLeadThreadList({
+        match: matchByKey.get(key),
+        subject: subjectByKey.get(key),
+        openThreadKey: input.selectedThreadKey,
+        query: search.query,
+        now,
+      }),
   });
   if (order !== shownOrder) setShownOrder(order);
+  const leadKey = leadFor(order, input.query);
   const searchMatches = useMemo(() => {
     if (order.keys.length === 0) return NO_MATCHES;
-    const matchByKey = new Map(search.matches.map((match) => [threadSearchMatchKey(match), match]));
     return new Map(
       order.keys.flatMap((key) => {
         const match = matchByKey.get(key);
-        return match ? [[key, match] as const] : [];
+        return match ? [[key, { ...match, leads: key === leadKey }] as const] : [];
       }),
     );
-  }, [order, search.matches]);
+  }, [leadKey, matchByKey, order]);
   return { search, searchMatches };
 }
 
@@ -619,6 +642,10 @@ function ChatsContent() {
   const splitRole = useSplitRole();
   const splitExpanded = useIsSplitExpanded();
   const inSidebar = splitRole === "sidebar" && splitExpanded;
+  // Split views keep the thread open beside the list, so nothing marks the end of reading it.
+  const listAlone = focused && !inSidebar;
+  // Asks the store for its rating sheet when a finished thread closes; drops the ask if covered.
+  useEffect(() => (listAlone ? reviewPrompt.threadListShown() : undefined), [listAlone]);
   const selectedSplitDetail = useSelectedSplitDetail("Chats");
   const openSplitThreadKey =
     splitRole === "sidebar" &&
@@ -796,6 +823,7 @@ function ChatsContent() {
     environmentIds: searchEnvironmentIds,
     projectRefs,
     query,
+    selectedThreadKey,
     projectTitleByKey: searchProjectTitleByKey,
     environmentLabelById: searchEnvironmentLabelById,
   });
@@ -937,7 +965,7 @@ function ChatsContent() {
         environmentId: environmentFilter === "all" ? null : environmentFilter,
         projectRefs,
         searchQuery: query,
-        matchedThreadKeys: new Set(searchMatches.keys()),
+        messageMatches: searchMatches,
         projectTitleByKey: searchProjectTitleByKey,
         ...(searchEnvironmentLabelById === undefined
           ? {}
@@ -1179,6 +1207,10 @@ function ChatsContent() {
     };
   }, [listChips, chipsKey, hasVisibleThreads, m, selectionMode, cancelSelection, startMultiSelect]);
 
+  const projectDisplayNameByKey = useMemo(
+    () => homeProjectDisplayNamesByKey(projects, projectScopes),
+    [projects, projectScopes],
+  );
   const projectIconFallbacksByKey = useMemo(
     () => homeProjectIconFallbacksByKey(projectScopes),
     [projectScopes],
@@ -1212,6 +1244,7 @@ function ChatsContent() {
       const projectKey = `${environmentId}:${thread.projectId}`;
       return {
         project: projectByKey.get(projectKey) ?? null,
+        projectDisplayName: projectDisplayNameByKey.get(projectKey) ?? null,
         projectIconFallbacks: projectIconFallbacksByKey.get(projectKey),
         canOperate: operate?.canOperate ?? false,
         operateDenied: operate?.denied ?? false,
@@ -1249,6 +1282,7 @@ function ChatsContent() {
     },
     [
       projectByKey,
+      projectDisplayNameByKey,
       projectIconFallbacksByKey,
       operateScopes,
       environmentCount,
@@ -1369,7 +1403,7 @@ function ChatsContent() {
     ...(Platform.OS === "ios" && mightFitShelves ? ["top" as const] : []),
   ).top;
   const bottomInset = useBottomInset();
-  const listBottomPadding = useListBottomPadding(16, noticeClearance);
+  const listBottomPadding = useListBottomPadding(LIST_END_GAP, noticeClearance);
   const listHeight =
     height -
     listBottomPadding -

@@ -1,10 +1,11 @@
 import {
+  GitRefName,
+  NonBlankString,
   NonNegativeInt,
   PositiveInt,
-  ProviderDriverKind,
   TrimmedNonEmptyString,
-  isProviderDriverKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, isProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import type * as SchemaAST from "effect/SchemaAST";
@@ -47,6 +48,8 @@ const readDriver: Read = (value) => {
 const readers = new Map<SchemaAST.AST, Read | undefined>([
   // A brand keeps its schema's AST, so this also reads every entity id.
   [TrimmedNonEmptyString.ast, readTrimmed],
+  [NonBlankString.ast, readTrimmed],
+  [GitRefName.ast, readTrimmed],
   [ProviderDriverKind.ast, readDriver],
   [
     Schema.NonEmptyString.ast,
@@ -61,14 +64,17 @@ const readers = new Map<SchemaAST.AST, Read | undefined>([
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-function structReader(ast: SchemaAST.Objects): Read | undefined {
+function structReader(
+  ast: SchemaAST.Objects,
+  fieldReaders?: Readonly<Record<string, Read>>,
+): Read | undefined {
   if (ast.indexSignatures.length > 0) return undefined;
   const readFields = () =>
     ast.propertySignatures.map(({ name, type }) => ({
       name: String(name),
       // A key with an encoding can have a decoding default, which only the codec fills in.
       optional: type.context?.isOptional === true && type.encoding === undefined,
-      read: readerFor(type),
+      read: fieldReaders?.[String(name)] ?? readerFor(type),
     }));
   // Built on first use, so startup does not pay for item types no cached thread holds.
   let fields: ReturnType<typeof readFields> | undefined;
@@ -170,11 +176,15 @@ function buildReader(ast: SchemaAST.AST): Read | undefined {
 /**
  * Reads parsed JSON that already has the form `schema` encodes, without running its codec. It is
  * built from the schema's own fields, so it follows contract changes. Anything it does not fully
- * recognize, valid or not, returns undefined and needs the codec.
+ * recognize, valid or not, returns undefined and needs the codec. `fieldReaders` read the named
+ * fields of a struct instead, and must decode like the field's codec or return undefined.
  */
 export function makeJsonRowReader<S extends Schema.Top>(
   schema: S,
+  fieldReaders?: Readonly<Record<string, Read>>,
 ): (row: unknown) => S["Type"] | undefined {
-  const read = readerFor(schema.ast);
+  const { ast } = schema;
+  const read =
+    fieldReaders && ast._tag === "Objects" ? structReader(ast, fieldReaders) : readerFor(ast);
   return (row) => read?.(row) as S["Type"] | undefined;
 }
