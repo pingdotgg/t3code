@@ -50,7 +50,7 @@ const sizeChanged = (height: number) => ({
 describe("HtmlRenderDocument", () => {
   it("offers the same selection toolbar for preview text as for replies", async () => {
     const html = injectHtmlRenderBootstrap(
-      "<!doctype html><html><body><span>Revenue</span></body></html>",
+      '<!doctype html><html><body style="margin:0;height:1500px"><span style="position:absolute;top:276px">Revenue</span></body></html>',
     );
     const src = URL.createObjectURL(
       new Blob([html, HTML_RENDER_SELECTION_SCRIPT], { type: "text/html" }),
@@ -59,18 +59,26 @@ describe("HtmlRenderDocument", () => {
     const onCite = vi.fn(() => true);
     const onAskInSideChat = vi.fn(() => true);
     await using screen = await render(
-      <HtmlRenderDocument
-        src={src}
-        title="Chart"
-        onCite={onCite}
-        onAskInSideChat={onAskInSideChat}
-      />,
+      <div data-testid="scrollport" style={{ height: 300, overflowY: "auto" }}>
+        <div className="relative" style={{ height: 1500 }}>
+          <HtmlRenderDocument
+            src={src}
+            title="Chart"
+            className="block size-full"
+            onCite={onCite}
+            onAskInSideChat={onAskInSideChat}
+          />
+        </div>
+      </div>,
     );
     const revenue = page.frameLocator(screen.getByTitle("Chart")).getByText("Revenue");
     await revenue.dblClick();
     const cite = screen.getByRole("button", { name: "Cite selection in composer" });
     await expect.element(cite).toBeVisible();
     const menu = screen.getByRole("toolbar", { name: "Selection actions" });
+    expect(menu.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      screen.getByTestId("scrollport").element().getBoundingClientRect().bottom,
+    );
     await menu.getByRole("button", { name: "Ask in side chat" }).click();
     expect(onAskInSideChat).toHaveBeenCalledWith("Revenue");
     expect(onCite).not.toHaveBeenCalled();

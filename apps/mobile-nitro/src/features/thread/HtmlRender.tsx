@@ -1,4 +1,7 @@
-import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
+import {
+  htmlRenderCitation,
+  htmlRenderCiteTop,
+} from "@t3tools/client-runtime/html-render-citation";
 import { insertComposerCitation, useComposerQuoteLocked } from "./Composer.tsx";
 import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistantCitations";
 import type { AssetResource } from "@t3tools/contracts/assets";
@@ -17,7 +20,7 @@ import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { Text, View } from "nitro-ui-renderer";
+import { Text, useRootContext, View, type ViewRef } from "nitro-ui-renderer";
 
 import { currentFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -92,6 +95,9 @@ function HtmlRenderFrame(props: {
   const m = useMessages();
   const colors = useTheme();
   const [selected, setSelected] = useState("");
+  const [citeTop, setCiteTop] = useState(8);
+  const container = useRef<ViewRef>(null);
+  const root = useRootContext();
   const theme = useHtmlRenderTheme();
   const [initialTheme] = useState(theme);
   const [generation, setGeneration] = useState(0);
@@ -119,6 +125,7 @@ function HtmlRenderFrame(props: {
   };
   return (
     <View
+      ref={container}
       layout={
         props.nested
           ? { flex: 1 }
@@ -152,13 +159,24 @@ function HtmlRenderFrame(props: {
           const message = parseMessage(data);
           const selection = readHtmlRenderSelection(message);
           if (selection !== undefined) setSelected(selection?.text ?? "");
+          if (selection && props.nested && container.current) {
+            const frame = container.current.getFrameInWindow();
+            const screen = root.view.getFrameInWindow();
+            setCiteTop(
+              htmlRenderCiteTop({
+                selection,
+                frame: { top: frame.y, height: frame.height },
+                screen: { top: screen.y, height: screen.height },
+              }),
+            );
+          }
           const next = props.nested ? readOverflowMessage(message) : null;
           if (next !== null) setOverflow(next);
         }}
       />
       {props.onCite && selected ? (
         <Pressable
-          layout={{ position: "absolute", top: 8, right: 12, padding: 10 }}
+          layout={{ position: "absolute", top: citeTop, right: 12, padding: 10 }}
           style={{ background: colors.card, cornerRadius: 10 }}
           onPress={() => {
             if (selected.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) {

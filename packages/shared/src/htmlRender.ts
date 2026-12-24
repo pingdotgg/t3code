@@ -642,15 +642,17 @@ export function readHtmlRenderSelection(data: unknown) {
   const { jsonrpc, method, params } = data as Record<string, unknown>;
   if (jsonrpc !== "2.0" || method !== SELECTION_METHOD) return undefined;
   if (typeof params !== "object" || params === null) return undefined;
-  const { text, x, y } = params as Record<string, unknown>;
+  const { text, left, top, bottom } = params as Record<string, unknown>;
   if (
     typeof text !== "string" ||
     text.length > 8001 ||
-    typeof x !== "number" ||
-    !Number.isFinite(x) ||
-    typeof y !== "number" ||
-    !Number.isFinite(y)
+    typeof left !== "number" ||
+    !Number.isFinite(left) ||
+    typeof top !== "number" ||
+    !Number.isFinite(top) ||
+    typeof bottom !== "number" ||
+    !Number.isFinite(bottom)
   )
     return undefined;
-  return text.trim() ? { text, x, y } : null;
+  return text.trim() ? { text, left, top, bottom } : null;
 }

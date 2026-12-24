@@ -1,5 +1,10 @@
 import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistantCitations";
 import { AssistantSelectionMenu } from "../chat/AssistantSelectionMenu";
+import {
+  intersectSelectionRects,
+  resolveSelectionToolbarPosition,
+  selectionClipRects,
+} from "~/lib/selectionActions";
 import { useAtomValue } from "@effect/atom-react";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
@@ -600,8 +605,25 @@ export function HtmlRenderDocument(props: {
           ref={(menu) => {
             menuRef.current = menu;
             if (!menu) return;
-            menu.style.left = `clamp(0px, ${selection.x}px, 100% - ${menu.offsetWidth}px)`;
-            menu.style.top = `clamp(0px, ${selection.y + 4}px, 100% - ${menu.offsetHeight}px)`;
+            const frame = frameRef.current;
+            if (!frame) return;
+            const view = frame.ownerDocument.defaultView ?? window;
+            const box = frame.getBoundingClientRect();
+            // The expanded preview is zoomed; the page reports its own unzoomed pixels.
+            const zoom = box.width / frame.offsetWidth || 1;
+            const size = menu.getBoundingClientRect();
+            const position = resolveSelectionToolbarPosition({
+              bounds: intersectSelectionRects(box, selectionClipRects(frame.parentElement)),
+              viewport: { width: view.innerWidth, height: view.innerHeight },
+              selection: {
+                top: box.top + selection.top * zoom,
+                bottom: box.top + selection.bottom * zoom,
+              },
+              anchorLeft: box.left + selection.left * zoom,
+              size,
+            });
+            menu.style.left = `${(position.x - box.left) / zoom}px`;
+            menu.style.top = `${(position.y - box.top) / zoom}px`;
           }}
           style={{ position: "absolute", width: "max-content", maxWidth: "100%" }}
           onBlur={(event) => {
