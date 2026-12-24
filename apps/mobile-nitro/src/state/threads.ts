@@ -12,6 +12,8 @@ import {
   type EnvironmentProject,
 } from "@t3tools/client-runtime/state/shell";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
+import { appThreadOpens } from "@t3tools/client-runtime/state/thread-search";
+import { createThreadVisitTracker } from "@t3tools/client-runtime/state/thread-visits";
 import {
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
@@ -493,20 +495,15 @@ export function sendMessage(
     .finally(() => appAtomRegistry.update(inFlight, (count) => count - 1));
 }
 
-/** Marks the thread seen so its row stops showing an unseen completion. */
-export function visitThread(input: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-}) {
-  return runAtomCommand(
-    appAtomRegistry,
-    threadEnvironment.visit,
-    {
-      environmentId: input.environmentId,
-      input: { threadId: input.threadId, visitedAt: new Date().toISOString(), opened: true },
-    },
-    { reportFailure: false },
-  );
+/** Tracks a thread only while its Nitro screen is actually visible. */
+export function createNitroThreadVisitTracker(viewingAtom: Atom.Atom<boolean>) {
+  return createThreadVisitTracker({
+    threadOpens: appThreadOpens,
+    threadShellAtom: environmentThreadShells.threadShellAtom,
+    sessionGenerationAtom: environmentCatalog.sessionGenerationAtom,
+    visit: threadEnvironment.visit,
+    viewingAtom,
+  });
 }
 
 /**
