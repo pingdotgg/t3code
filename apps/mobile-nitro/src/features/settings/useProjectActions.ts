@@ -7,6 +7,7 @@ import {
   type ProjectActionInput,
   type ProjectActionRow,
   projectActionRows,
+  projectActionRowTargets,
   submitProjectAction,
   writeProjectActions,
 } from "@t3tools/client-runtime/project-actions";
@@ -29,8 +30,8 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
 import { environmentProjects } from "../../state/threads.ts";
-import { alert } from "../../ui/uikit.ts";
 import { settingsTargetsAtom } from "./EnvironmentPicker.tsx";
+import { showReason } from "./ProblemRow.tsx";
 import { settingsWritersAtom } from "./projectModel.ts";
 import { managedSettingReason, resolveMobileSettingsTargets } from "./scopedServerSettings.ts";
 
@@ -87,7 +88,8 @@ export function useProjectActions(members: ReadonlyArray<EnvironmentProject>) {
   };
   const saveNow = async (write: Parameters<typeof save>[0]) => {
     const error = await save(write);
-    if (error !== null) alert(m(msg("Actions not saved")), error);
+    if (error !== null)
+      void showReason(m(msg("Actions not saved")), error, () => void saveNow(write));
   };
   return {
     rows,
@@ -116,7 +118,8 @@ export function useProjectActions(members: ReadonlyArray<EnvironmentProject>) {
           targets:
             row === null
               ? context.targets
-              : (findProjectActionRow(context.targets, row.key)?.targets ?? row.targets),
+              : (findProjectActionRow(context.targets, row.key)?.targets ??
+                projectActionRowTargets(context.targets, row)),
           scriptId: row?.script.id ?? created?.id ?? null,
           action,
           onActionCreated: created?.onCreated,
@@ -128,13 +131,7 @@ export function useProjectActions(members: ReadonlyArray<EnvironmentProject>) {
       save((context) =>
         writeProjectActions({
           ...context,
-          targets: context.targets.filter((target) =>
-            row.targets.some(
-              (had) =>
-                had.environmentId === target.environmentId &&
-                had.project?.id === target.project?.id,
-            ),
-          ),
+          targets: projectActionRowTargets(context.targets, row),
           transform: (current) => current.filter((script) => script.id !== row.script.id),
           scriptId: row.script.id,
           keybinding: null,
@@ -142,8 +139,12 @@ export function useProjectActions(members: ReadonlyArray<EnvironmentProject>) {
       ),
     importAction: (script: T3ProjectFileScript) =>
       void saveNow((context) => importProjectAction({ ...context, file: script })),
-    restoreDefaults: () =>
-      void saveNow((context) => writeProjectActions({ ...context, transform: () => null })),
+    restoreDefaults: () => {
+      const removedIds = rows.map((row) => row.script.id);
+      void saveNow((context) =>
+        writeProjectActions({ ...context, transform: () => null, removedIds }),
+      );
+    },
   };
 }
 

@@ -158,6 +158,8 @@ export const GroupedRow = memo(function GroupedRow(props: {
   readonly selected?: boolean;
   /** Dims the row and ignores presses. */
   readonly disabled?: boolean;
+  /** What screen readers say instead of the row's texts, such as with its state. */
+  readonly accessibilityTitle?: string;
   readonly onPress?: () => void;
 }) {
   const theme = useTheme();
@@ -229,7 +231,14 @@ export const GroupedRow = memo(function GroupedRow(props: {
       {children}
     </View>
   ) : (
-    <Pressable onPress={props.onPress} layout={GROUPED_ROW_LAYOUT} style={rowStyle}>
+    <Pressable
+      onPress={props.onPress}
+      layout={GROUPED_ROW_LAYOUT}
+      style={rowStyle}
+      {...(props.accessibilityTitle === undefined
+        ? {}
+        : { accessibilityTitle: props.accessibilityTitle })}
+    >
       {children}
     </Pressable>
   );
