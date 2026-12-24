@@ -3,12 +3,13 @@ import {
   DesktopAppActivationPlatform,
 } from "@t3tools/contracts/desktopAppActivation";
 import * as Schema from "effect/Schema";
-import { FolderPlusIcon } from "lucide-react";
-import { useGT } from "gt-react";
+import { FolderPlusIcon, type LucideIcon, MessageSquareShareIcon } from "lucide-react";
+import { msg, useGT, useMessages } from "gt-react";
 import { useState, type DragEvent, type ReactNode } from "react";
 
 import { useOpenLocalWorkspace } from "../../hooks/useOpenLocalWorkspace";
 import { randomUUID } from "../../lib/utils";
+import { SIDE_CHAT_DROP_ATTRIBUTE, useSideChatDragStore } from "../../sideChatDragStore";
 import { resolveLocalFilePath } from "../chat/folderDrop";
 import { splitTransferredFiles } from "../chat/workspaceFileDrop";
 import { setFileDragActive } from "../Sidebar.logic";
@@ -98,6 +99,7 @@ export function SidebarFolderDrop(props: { children: ReactNode }) {
   return (
     <div
       className="relative flex min-h-0 flex-1 flex-col"
+      {...{ [SIDE_CHAT_DROP_ATTRIBUTE]: "" }}
       onDragEnter={onDragOver}
       onDragOver={onDragOver}
       onDragLeave={(event) => {
@@ -125,16 +127,37 @@ export function SidebarFolderDrop(props: { children: ReactNode }) {
     >
       {props.children}
       {isActive ? (
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-1.5 z-30 flex flex-col items-center justify-center gap-2 rounded-lg px-4 text-center bg-sidebar/90 text-sm text-sidebar-foreground ring-1 ring-inset ring-primary/70"
-        >
-          <FolderPlusIcon className="size-5 text-sidebar-muted-foreground" />
+        <SidebarDropOverlay icon={FolderPlusIcon}>
           {bridge === undefined
             ? gt`Dropping folders needs the desktop app`
             : gt`Drop folders to add projects`}
-        </div>
+        </SidebarDropOverlay>
       ) : null}
+      <SideChatDropOverlay />
     </div>
+  );
+}
+
+function SidebarDropOverlay(props: { icon: LucideIcon; children: ReactNode }) {
+  return (
+    <div
+      aria-hidden
+      className="pointer-events-none absolute inset-1.5 z-30 flex flex-col items-center justify-center gap-2 rounded-lg px-4 text-center bg-sidebar/90 text-sm text-sidebar-foreground ring-1 ring-inset ring-primary/70"
+    >
+      <props.icon className="size-5 text-sidebar-muted-foreground" />
+      {props.children}
+    </div>
+  );
+}
+
+/** Shown while a side chat's tab is held over the sidebar; the tab strip handles the drop. */
+function SideChatDropOverlay() {
+  const m = useMessages();
+  const over = useSideChatDragStore((state) => state.over);
+  if (over === null) return null;
+  return (
+    <SidebarDropOverlay icon={MessageSquareShareIcon}>
+      {m(over.blocker ?? msg("Drop to open as a thread"))}
+    </SidebarDropOverlay>
   );
 }

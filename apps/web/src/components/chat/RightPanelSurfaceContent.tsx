@@ -22,6 +22,7 @@ import { lazyPanel } from "../../lib/lazyPanel";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import {
   type FileTabMode,
+  type ThreadSurface,
   type RightPanelSurface,
   useRightPanelStore,
 } from "../../rightPanelStore";
@@ -108,6 +109,7 @@ interface RightPanelSurfaceContentProps {
   readonly onOpenInMainView?:
     | ((surface: Extract<RightPanelSurface, { kind: "thread" | "linked-thread" }>) => void)
     | undefined;
+  readonly onOpenAsThread?: ((surface: ThreadSurface) => void) | undefined;
 }
 
 type FilePanelSurface = Extract<RightPanelSurface, { kind: "files" | "file" }>;
@@ -422,6 +424,7 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
           onOpenInMainView={
             props.onOpenInMainView ? () => props.onOpenInMainView?.(surface) : undefined
           }
+          onOpenAsThread={props.onOpenAsThread ? () => props.onOpenAsThread?.(surface) : undefined}
         />
       );
     case "linked-thread":
