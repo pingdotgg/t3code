@@ -108,8 +108,7 @@ export default function ReadOnlySourcePreview(props: {
     const root = wrapper.current?.querySelector("diffs-container")?.shadowRoot;
     const pre = root?.querySelector("pre");
     if (!root || !pre || pre.childNodes.length === 0) return;
-    root.ownerDocument.getSelection()?.selectAllChildren(pre);
-    selection.sync(root, rows);
+    selection.selectAll(root, pre, rows);
   };
   const drawSelection = (
     node: HTMLElement,

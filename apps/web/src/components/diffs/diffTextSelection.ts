@@ -1,34 +1,34 @@
-import type { FileDiff, PostRenderPhase } from "@pierre/diffs";
+import type { FileDiff, FileDiffMetadata, PostRenderPhase } from "@pierre/diffs";
 
 import { isElementOfAnyWindow, isShadowRootOfAnyWindow } from "~/lib/ownerWindow";
 
 import {
   isEditableOrSearchTarget,
+  readRange,
   SourceSelection,
   type SourceRows,
 } from "../files/sourceSelection";
 
 type DiffInstance<LAnnotation> = FileDiff<LAnnotation, undefined>;
 
-/**
- * The rows a diff shows, as text. A split diff lists its old column before its new one, which is
- * the order of its elements. Rows carry an index that also counts hidden unchanged lines.
- */
-function diffRows<LAnnotation>(instance: DiffInstance<LAnnotation>): SourceRows | undefined {
-  // Not `fileDiff`: a refreshed diff stays off screen until it is highlighted.
-  const diff = instance["getRenderedDiff"]();
-  if (!diff) return undefined;
-  const unified = instance.options.diffStyle === "unified";
+/** An offset is `line * LINE + column`: more columns than a string can hold characters. */
+const LINE = 2 ** 30;
+/** A split diff lists its old column before its new one, which is the order of its elements. */
+const NEW_COLUMN = 2 ** 22;
+
+/** Every line a diff shows, in the order of its elements. Walks the whole file, so only for a copy. */
+function shownLines<LAnnotation>(
+  instance: DiffInstance<LAnnotation>,
+  diff: FileDiffMetadata,
+  unified: boolean,
+) {
   const expanded = instance["hunksRenderer"].getExpandedHunksMap();
-  const lines: string[] = [];
-  const oldLines: number[] = [];
-  const newLines: number[] = [];
+  const lines: { readonly line: number; readonly text: string }[] = [];
   const add = (side: "old" | "new", lineIndex: number, rowIndex: number, count: number) => {
     const source = side === "old" ? diff.deletionLines : diff.additionLines;
-    const rows = side === "old" && !unified ? oldLines : newLines;
+    const column = side === "new" && !unified ? NEW_COLUMN : 0;
     for (let index = 0; index < count; index++) {
-      rows[rowIndex + index] = lines.length;
-      lines.push(source[lineIndex + index] ?? "");
+      lines.push({ line: column + rowIndex + index, text: source[lineIndex + index] ?? "" });
     }
   };
   const addColumn = (side: "old" | "new") => {
@@ -82,31 +82,64 @@ function diffRows<LAnnotation>(instance: DiffInstance<LAnnotation>): SourceRows 
   if (!unified) addColumn("old");
   addColumn("new");
 
-  const lineStarts = [0];
-  let length = 0;
-  for (const [index, line] of lines.entries()) {
-    // The last line of a file without a final line break can be followed by other rows.
-    if (index < lines.length - 1 && !line.endsWith("\n")) lines[index] = line + "\n";
-    length += lines[index]!.length;
-    if (lines[index]!.endsWith("\n")) lineStarts.push(length);
-  }
-  return {
-    text: lines.join(""),
-    lineStarts: () => lineStarts,
-    lineOf: (row) => {
-      const [unifiedIndex, splitIndex] = (row.dataset.lineIndex ?? "").split(",").map(Number);
-      if (unified) return newLines[unifiedIndex ?? -1];
-      return (row.closest("[data-deletions]") ? oldLines : newLines)[splitIndex ?? -1];
-    },
-    owner: instance,
-  };
+  return lines;
 }
 
-/** What `diffRows` reads that changes in place: loading a file's contents rewrites its diff. */
-function rowsKey<LAnnotation>(instance: DiffInstance<LAnnotation>) {
+interface DiffRows extends SourceRows {
+  readonly diff: FileDiffMetadata;
+  readonly unified: boolean;
+}
+
+/** A diff's rows carry an index that also counts hidden unchanged lines, so that is their line. */
+function diffRows<LAnnotation>(instance: DiffInstance<LAnnotation>): DiffRows | undefined {
+  // Not `fileDiff`: a refreshed diff stays off screen until it is highlighted.
   const diff = instance["getRenderedDiff"]();
-  const expanded = instance["hunksRenderer"].getExpandedHunksMap();
-  return [diff, diff?.additionLines, instance.options.diffStyle, JSON.stringify([...expanded])];
+  if (!diff) return undefined;
+  const unified = instance.options.diffStyle === "unified";
+  const lineOf = (row: HTMLElement) => {
+    const [unifiedIndex = 0, splitIndex = 0] = (row.dataset.lineIndex ?? "").split(",").map(Number);
+    if (unified) return unifiedIndex;
+    return row.closest("[data-deletions]") ? splitIndex : NEW_COLUMN + splitIndex;
+  };
+  const between = (first: number, last: number) =>
+    shownLines(instance, diff, unified).filter(({ line }) => line >= first && line <= last);
+  return {
+    diff,
+    unified,
+    lineOf,
+    lineAt: (offset) => Math.floor(offset / LINE),
+    startOf: (line) => line * LINE,
+    endOf: (row) => {
+      const text = row.textContent;
+      // An empty line is drawn as a line break.
+      return lineOf(row) * LINE + (text.endsWith("\n") ? text.length - 1 : text.length);
+    },
+    end: Infinity,
+    distance: (first, last) => between(first, last).length - 1,
+    slice: (start, end) => {
+      const first = Math.floor(start / LINE);
+      const last = Math.floor(end / LINE);
+      return between(first, last)
+        .map(({ line, text }, index, all) => {
+          // The last line of a file without a final line break can be followed by other rows.
+          const whole = index < all.length - 1 && !text.endsWith("\n") ? text + "\n" : text;
+          return whole.slice(
+            line === first ? start - first * LINE : 0,
+            line === last ? end - last * LINE : undefined,
+          );
+        })
+        .join("");
+    },
+    isSame: (other) => {
+      if (!("diff" in other)) return false;
+      const previous = other as DiffRows;
+      if (previous.unified !== unified) return false;
+      return (
+        previous.diff === diff ||
+        (diff.cacheKey !== undefined && previous.diff.cacheKey === diff.cacheKey)
+      );
+    },
+  };
 }
 
 /** The node itself, or the element whose shadow tree it is in. */
@@ -116,90 +149,88 @@ function lightNode(node: Node): Node {
 }
 
 /**
- * Keeps the text selection of a viewer that holds many files, in the one file it is in. A
- * selection that spans files stays the browser's.
+ * Keeps the text selected in a viewer that holds many files, in the file last pressed. A selection
+ * that spans files stays the browser's. A caret is not kept, and the document is only listened to
+ * from a press in the viewer until the selection is elsewhere.
  */
 export class DiffTextSelection<LAnnotation> {
   #selection = new SourceSelection();
   #hosts = new Map<HTMLElement, DiffInstance<LAnnotation>>();
   #file: DiffInstance<LAnnotation> | undefined;
-  #pressed: DiffInstance<LAnnotation> | undefined;
-  #cache: { readonly key: readonly unknown[]; readonly rows: SourceRows | undefined } | undefined;
+  #unlisten: (() => void) | undefined;
 
-  #forget() {
-    if (!this.#file) return;
-    this.#file = undefined;
-    this.#cache = undefined;
-    this.#selection.forget();
+  #listen(viewer: HTMLElement) {
+    if (this.#unlisten) return;
+    // The viewer's own document: a thread pop-out is another one.
+    const doc = viewer.ownerDocument;
+    const view = doc.defaultView ?? window;
+    const sync = () => this.#sync(viewer);
+    const press = (event: PointerEvent) => {
+      // With its file scrolled away the browser holds no selection for this press to clear.
+      const elsewhere = event.button === 0 && !viewer.contains(event.target as Node);
+      if (elsewhere && !this.#root()) this.stop();
+    };
+    // A drag that autoscrolls is usually released outside the viewer.
+    const release = () => this.#release(viewer);
+    const copy = (event: ClipboardEvent) => this.#copy(viewer, event);
+    doc.addEventListener("selectionchange", sync);
+    doc.addEventListener("copy", copy);
+    view.addEventListener("pointerdown", press, true);
+    view.addEventListener("pointerup", release, true);
+    view.addEventListener("pointercancel", release, true);
+    this.#unlisten = () => {
+      doc.removeEventListener("selectionchange", sync);
+      doc.removeEventListener("copy", copy);
+      view.removeEventListener("pointerdown", press, true);
+      view.removeEventListener("pointerup", release, true);
+      view.removeEventListener("pointercancel", release, true);
+    };
   }
 
-  /** Built only for the file that holds the selection, and again only when its rows change. */
-  #rows(file: DiffInstance<LAnnotation>) {
-    const key = [file, ...rowsKey(file)];
-    if (!this.#cache || key.some((part, index) => part !== this.#cache!.key[index])) {
-      this.#cache = { key, rows: diffRows(file) };
-    }
-    return this.#cache.rows;
+  stop() {
+    this.#unlisten?.();
+    this.#unlisten = undefined;
+    this.#selection.clear();
   }
 
-  #rootOf(file: DiffInstance<LAnnotation>) {
+  #root() {
     for (const [host, instance] of this.#hosts) {
-      if (instance === file) return host.shadowRoot ?? undefined;
+      if (instance === this.#file) return host.shadowRoot ?? undefined;
     }
     return undefined;
   }
 
-  /** Finds the file the browser's selection is in, and reads the selection. */
-  sync(viewer: HTMLElement) {
-    const selection = viewer.ownerDocument.getSelection();
-    const anchor = selection?.anchorNode;
-    // Runs for every caret move in the app, most of them in the composer. Rows that unmounted can
-    // leave the anchor in a removed file.
-    if (anchor?.isConnected && !viewer.contains(lightNode(anchor))) return this.#forget();
-    if (this.#hosts.size === 0) return;
-    const shadowRoots = [...this.#hosts.keys()].flatMap((host) => host.shadowRoot ?? []);
-    let range: StaticRange | undefined;
-    try {
-      range = selection?.getComposedRanges({ shadowRoots })[0];
-    } catch {
-      // Engines without composed ranges keep their own selection and copy.
-      return this.#forget();
+  /** Reads the browser's selection. */
+  #sync(viewer: HTMLElement) {
+    const anchor = viewer.ownerDocument.getSelection()?.anchorNode;
+    // Rows that unmounted can leave the anchor in a removed file.
+    const light = anchor?.isConnected ? lightNode(anchor) : undefined;
+    if (light && !viewer.contains(light)) return this.stop();
+    const root = this.#root();
+    if (!root) {
+      // The caret the browser leaves between files is not the user's, but one in a comment is.
+      if (light === anchor && light?.parentElement?.closest("diffs-container")) {
+        this.#selection.forget();
+      }
+      return;
     }
+    const range = readRange(root);
     if (range) {
-      const host = this.#hostOfRows(range);
-      if (host) this.#file = this.#hosts.get(host);
-      else if (!this.#leftBehind(range)) this.#forget();
+      const { startContainer, startOffset, endContainer, endOffset } = range;
+      const caret = startContainer === endContainer && startOffset === endOffset;
+      if (caret && !this.#selection.held) return;
+      if (!caret && root.contains(startContainer) && root.contains(endContainer)) {
+        const code = root.querySelector("pre");
+        const selected = viewer.ownerDocument.createRange();
+        selected.setStart(startContainer, startOffset);
+        selected.setEnd(endContainer, endOffset);
+        // The file's header is in the same tree, and its text is not a row.
+        if (!code || !selected.intersectsNode(code)) return this.#selection.forget();
+      }
     }
-    const file = this.#file;
-    const root = file && this.#rootOf(file);
-    const rows = root && this.#rows(file);
-    if (root && rows) this.#selection.sync(root, rows);
-  }
-
-  #hostOfRows({ startContainer, startOffset, endContainer, endOffset }: StaticRange) {
-    for (const host of this.#hosts.keys()) {
-      const root = host.shadowRoot;
-      if (!root?.contains(startContainer)) continue;
-      const code = root.querySelector("pre");
-      if (!code || !root.contains(endContainer)) return undefined;
-      const range = host.ownerDocument.createRange();
-      range.setStart(startContainer, startOffset);
-      range.setEnd(endContainer, endOffset);
-      // The file's header is in the same tree, and its text is not a row.
-      return range.intersectsNode(code) ? host : undefined;
-    }
-    return undefined;
-  }
-
-  /** Whether this is the caret the browser keeps where the selected file was before it unmounted. */
-  #leftBehind({ startContainer, startOffset, endContainer, endOffset }: StaticRange) {
-    if (!this.#file || this.#rootOf(this.#file)) return false;
-    if (startContainer !== endContainer || startOffset !== endOffset) return false;
-    const element = isElementOfAnyWindow(startContainer)
-      ? startContainer
-      : startContainer.parentElement;
-    // A caret in a comment is the user's.
-    return !element?.closest("diffs-container");
+    const rows = this.#file && diffRows(this.#file);
+    if (rows) this.#selection.sync(root, rows);
+    if (!this.#selection.held) this.#selection.forget();
   }
 
   onPostRender(host: HTMLElement, instance: DiffInstance<LAnnotation>, phase: PostRenderPhase) {
@@ -209,31 +240,25 @@ export class DiffTextSelection<LAnnotation> {
       return;
     }
     this.#hosts.set(host, instance);
-    if (instance !== this.#file || !host.shadowRoot) return;
-    const rows = this.#rows(instance);
+    if (instance !== this.#file || !this.#selection.held || !host.shadowRoot) return;
+    const rows = diffRows(instance);
     if (rows) this.#selection.render(host.shadowRoot, rows);
   }
 
   press(viewer: HTMLElement, event: PointerEvent) {
-    const target = event.target as Node;
-    const extending = event.button !== 0 || event.shiftKey;
+    const { target } = event;
+    if (!isElementOfAnyWindow(target)) return;
     // Dragging the scrollbar keeps the selection.
-    if (
-      isElementOfAnyWindow(target) &&
-      viewer.contains(target) &&
-      target.matches(".diff-render-surface, [data-search-panel]")
-    ) {
-      return;
+    if (target.matches(".diff-render-surface, [data-search-panel]")) return;
+    const extending = event.button !== 0 || event.shiftKey;
+    if (!extending || !this.#selection.held) {
+      const host = target.closest<HTMLElement>("diffs-container");
+      const file = host ? this.#hosts.get(host) : undefined;
+      if (file !== this.#file || !this.#root()) this.#selection.forget();
+      this.#file = file;
     }
-    if (this.#file && !this.#rootOf(this.#file)) {
-      // With its file scrolled away the browser holds no selection for this press to clear.
-      if (extending) return;
-      this.#forget();
-    }
-    if (!viewer.contains(target)) return;
-    const host = isElementOfAnyWindow(target) ? target.closest("diffs-container") : null;
-    this.#pressed = host ? this.#hosts.get(host as HTMLElement) : undefined;
     this.#selection.press(extending);
+    this.#listen(viewer);
   }
 
   /**
@@ -241,27 +266,28 @@ export class DiffTextSelection<LAnnotation> {
    * on a line number or on selected text does not leave, and selects the whole page instead.
    */
   selectAll(viewer: HTMLElement) {
-    const code = this.#pressed && this.#rootOf(this.#pressed)?.querySelector("pre");
-    if (!code?.querySelector("[data-line]")) return false;
-    viewer.ownerDocument.getSelection()?.selectAllChildren(code);
-    this.sync(viewer);
+    const root = this.#root();
+    const code = root?.querySelector("pre");
+    const rows = this.#file && diffRows(this.#file);
+    if (!root || !rows || !code?.querySelector("[data-line]")) return false;
+    this.#selection.selectAll(root, code, rows);
+    this.#listen(viewer);
     return true;
   }
 
-  release(viewer: HTMLElement) {
-    this.sync(viewer);
-    const root = this.#file && this.#rootOf(this.#file);
-    const rows = this.#file && this.#rows(this.#file);
-    if (root && rows) this.#selection.release(root, rows);
-    else if (!this.#file) this.#selection.clear();
+  #release(viewer: HTMLElement) {
+    this.#sync(viewer);
+    const root = this.#root();
+    const rows = this.#file && diffRows(this.#file);
+    if (root && rows && this.#selection.held) this.#selection.release(root, rows);
+    else this.#selection.endPress();
   }
 
-  copy(viewer: HTMLElement, event: ClipboardEvent) {
+  #copy(viewer: HTMLElement, event: ClipboardEvent) {
     if (event.defaultPrevented || isEditableOrSearchTarget(event)) return;
-    this.sync(viewer);
-    const file = this.#file;
-    if (!file) return;
-    const root = this.#rootOf(file);
+    this.#sync(viewer);
+    if (!this.#file || !this.#selection.held) return;
+    const root = this.#root();
     if (!viewer.contains(event.target as Node)) {
       // Removing the selected rows leaves the document without a selection, and then `body` is asked.
       const { activeElement, body } = viewer.ownerDocument;
@@ -269,7 +295,7 @@ export class DiffTextSelection<LAnnotation> {
       if (root || !unselected) return;
       if (activeElement !== body && !viewer.contains(activeElement)) return;
     }
-    const rows = this.#rows(file);
+    const rows = diffRows(this.#file);
     const copied = rows && this.#selection.copy(root, rows);
     if (copied === undefined) return;
     event.clipboardData?.setData("text/plain", copied);

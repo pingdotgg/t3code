@@ -8,7 +8,7 @@ import {
 } from "@pierre/diffs/react";
 /* oxlint-enable eslint/no-restricted-imports */
 import { useGT } from "gt-react";
-import { type Ref, useEffect, useRef, useState } from "react";
+import { type Ref, useEffect, useState } from "react";
 
 import diffThemeCss from "~/lib/diffTheme.css?inline";
 import diffLineLabelsCss from "./diffLineLabels.css?inline";
@@ -79,43 +79,17 @@ export function StyledDiffCodeView<LAnnotation = undefined>({
   const noteLongLines = useLongLineNotes({ "change-deletion": removed, "change-addition": added });
   // Typed once for files and once for diffs, and a wrapper is called with either.
   const onPostRender = options?.onPostRender as ((...args: unknown[]) => unknown) | undefined;
-  const viewer = useRef<HTMLDivElement>(null);
   const [selection] = useState(() => new DiffTextSelection<LAnnotation>());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the document's selection, which only it reports
-  useEffect(() => {
-    const element = viewer.current;
-    if (!element) return;
-    const sync = () => selection.sync(element);
-    const press = (event: PointerEvent) => selection.press(element, event);
-    const copy = (event: ClipboardEvent) => selection.copy(element, event);
-    // A drag that autoscrolls is usually released outside the viewer.
-    const release = () => selection.release(element);
-    // The viewer's own document: a thread pop-out is another one.
-    const doc = element.ownerDocument;
-    const view = doc.defaultView ?? window;
-    doc.addEventListener("selectionchange", sync);
-    doc.addEventListener("copy", copy);
-    view.addEventListener("pointerdown", press, true);
-    view.addEventListener("pointerup", release, true);
-    view.addEventListener("pointercancel", release, true);
-    return () => {
-      doc.removeEventListener("selectionchange", sync);
-      doc.removeEventListener("copy", copy);
-      view.removeEventListener("pointerdown", press, true);
-      view.removeEventListener("pointerup", release, true);
-      view.removeEventListener("pointercancel", release, true);
-    };
-  }, [selection]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops the document listeners a press added
+  useEffect(() => () => selection.stop(), [selection]);
   return (
     <div
-      ref={viewer}
       className="contents"
       onKeyDown={(event) => {
         if (!isScopedSelectAllEvent(event) || isEditableOrSearchTarget(event.nativeEvent)) return;
         if (selection.selectAll(event.currentTarget)) event.preventDefault();
       }}
-      // Scrolling unmounts rows, and a selection made in the same task has not been reported yet.
-      onScrollCapture={(event) => selection.sync(event.currentTarget)}
+      onPointerDown={(event) => selection.press(event.currentTarget, event.nativeEvent)}
     >
       <DiffWorkerPoolProvider>
         <CodeView<LAnnotation>

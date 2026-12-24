@@ -3,6 +3,7 @@ import type { CodeViewHandle } from "@pierre/diffs/react";
 import { WorkerPoolManager } from "@pierre/diffs/worker";
 import { useState, type Ref } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 
@@ -167,7 +168,22 @@ it("finds a header's file when its shadow root belongs to a pop-out's window", (
   expect(getDiffHeaderFileKey(header)).toBe("a.ts");
 });
 
-it("copies the rows of a split diff after its whole file has scrolled away", async () => {
+/** Chromium before 137 has no composed ranges. */
+function withoutComposedRanges() {
+  const { getComposedRanges } = Selection.prototype;
+  Reflect.deleteProperty(Selection.prototype, "getComposedRanges");
+  return {
+    [Symbol.dispose]: () => {
+      Selection.prototype.getComposedRanges = getComposedRanges;
+    },
+  };
+}
+
+it.each([
+  ["with composed ranges", () => null],
+  ["without composed ranges", withoutComposedRanges],
+])("copies split diff rows after their whole file has scrolled away, %s", async (_, engine) => {
+  using _engine = engine();
   const contents = (prefix: string) =>
     Array.from({ length: 60 }, (_, index) =>
       index === 1 || index === 40 ? `${prefix} ${index}\n` : `same ${index}\n`,
@@ -194,6 +210,7 @@ it("copies the rows of a split diff after its whole file has scrolled away", asy
       ])
       .find((candidate) => candidate.textContent.trimEnd() === text);
   await vi.waitFor(() => expect(row("additions", "new 40")).toBeDefined());
+  await userEvent.click(row("additions", "new 1")!);
   const end = row("additions", "same 41")!;
   const selected = new Promise((resolve) =>
     document.addEventListener("selectionchange", resolve, { once: true }),
