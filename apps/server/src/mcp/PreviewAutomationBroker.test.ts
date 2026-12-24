@@ -724,55 +724,103 @@ it.effect("forgets a current tab that closed elsewhere instead of naming it", ()
   ),
 );
 
-it.effect.each([
-  { name: "the open ends last", order: ["status", "open"], expected: "tab-new" },
-  { name: "the status ends last", order: ["open", "status"], expected: "tab-new" },
+type TabAsk = readonly [
+  operation: "open" | "status" | "navigate" | "close",
+  answer: string | null,
+  named?: string,
+];
+const openNew: TabAsk = ["open", "tab-new"];
+const openReused: TabAsk = ["open", "tab-current"];
+const status: TabAsk = ["status", "tab-person"];
+const navigateNamed: TabAsk = ["navigate", "tab-named", "tab-named"];
+const navigateMissing: TabAsk = ["navigate", null];
+const closeCurrent: TabAsk = ["close", "tab-current"];
+
+// Requests are sent in `asked` order and answered in `order`; a null answer means the tab is missing.
+it.effect.each<{
+  name: string;
+  asked: ReadonlyArray<TabAsk>;
+  order: ReadonlyArray<number>;
+  expected: string | undefined;
+}>([
+  { name: "open, status", asked: [openNew, status], order: [0, 1], expected: "tab-new" },
+  { name: "status, open", asked: [openNew, status], order: [1, 0], expected: "tab-new" },
   {
-    name: "a tab was named meanwhile",
-    order: ["navigate", "open", "status"],
+    name: "status, named action",
+    asked: [navigateNamed, status],
+    order: [1, 0],
     expected: "tab-named",
   },
-])("acts on the tab the agent picked last when $name", ({ order, expected }) =>
+  {
+    name: "status, newer named action, open",
+    asked: [openNew, navigateNamed, status],
+    order: [2, 1, 0],
+    expected: "tab-named",
+  },
+  {
+    name: "close, open reusing the closed tab",
+    asked: [openReused, closeCurrent],
+    order: [1, 0],
+    expected: undefined,
+  },
+  {
+    name: "missing tab, open reusing it",
+    asked: [openReused, navigateMissing],
+    order: [1, 0],
+    expected: undefined,
+  },
+  {
+    name: "close, open of a new tab",
+    asked: [openNew, closeCurrent],
+    order: [1, 0],
+    expected: "tab-new",
+  },
+])("keeps the agent's newest tab pick when answers land as $name", ({ asked, order, expected }) =>
   Effect.gen(function* () {
     const broker = yield* makeBroker;
     const received = yield* Queue.unbounded<RoutedRequest>();
-    const requests = requestsFrom(yield* broker.connect(makeHost()));
+    const requests = requestsFrom(
+      yield* broker.connect(
+        makeHost({ supportedOperations: ["open", "status", "navigate", "close"] }),
+      ),
+    );
     yield* Stream.runForEach(requests, (request) => Queue.offer(received, request)).pipe(
       Effect.forkScoped,
     );
     yield* Effect.yieldNow;
-    const answer = (request: RoutedRequest, tabId: string) =>
-      broker.respond({
-        clientId: "client-1",
-        connectionId: request.connectionId,
-        requestId: request.requestId,
-        ok: true,
-        result: { tabId },
-      });
-    const ask = Effect.fnUntraced(function* (operation: "open" | "status" | "navigate") {
+    const ask = Effect.fnUntraced(function* ([operation, tabId, named]: TabAsk) {
       const fiber = yield* broker
         .invoke({
           scope,
           operation,
           input: {},
-          ...(operation === "navigate" ? { tabId: PreviewTabId.make("tab-named") } : {}),
+          ...(named === undefined ? {} : { tabId: PreviewTabId.make(named) }),
         })
-        .pipe(Effect.forkScoped);
-      return { fiber, request: yield* Queue.take(received) };
+        .pipe(Effect.exit, Effect.forkScoped);
+      const request = yield* Queue.take(received);
+      const reply = {
+        clientId: "client-1",
+        connectionId: request.connectionId,
+        requestId: request.requestId,
+      };
+      const answer = broker
+        .respond(
+          tabId === null
+            ? {
+                ...reply,
+                ok: false,
+                error: { _tag: "PreviewAutomationTabNotFoundError", message: "No tab." },
+              }
+            : { ...reply, ok: true, result: { tabId } },
+        )
+        .pipe(Effect.andThen(Fiber.join(fiber)));
+      return { request, answer };
     });
-    const asked = {
-      open: yield* ask("open"),
-      status: yield* ask("status"),
-      navigate: yield* ask("navigate"),
-    };
-    const answers = { open: "tab-new", status: "tab-person", navigate: "tab-named" };
+    yield* (yield* ask(openReused)).answer;
+    const pending = yield* Effect.forEach(asked, ask);
 
-    for (const operation of order as Array<keyof typeof asked>) {
-      yield* answer(asked[operation].request, answers[operation]);
-      yield* Fiber.join(asked[operation].fiber);
-    }
-    const next = yield* ask("status");
+    for (const index of order) yield* pending[index]!.answer;
 
-    expect(next.request.tabId).toBe(expected);
+    expect((yield* ask(status)).request.tabId).toBe(expected);
   }),
 );
