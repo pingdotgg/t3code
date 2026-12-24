@@ -26,6 +26,7 @@ import {
   RuntimeMode,
   ProviderInteractionMode,
   ProviderUserInputAnswers,
+  UserInputNotes,
 } from "@t3tools/contracts/providerPolicy";
 import { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import {
@@ -156,6 +157,7 @@ const question = Schema.Struct({
   multiSelect: Schema.optional(Schema.Boolean),
   minSelections: Schema.optional(PositiveInt),
   allowCustomAnswer: Schema.optional(Schema.Boolean),
+  supportsNote: Schema.optional(Schema.Boolean),
   initialAnswer: Schema.optional(Schema.String),
   required: Schema.optional(Schema.Boolean),
 });
@@ -169,6 +171,7 @@ const PendingRequestTool = Tool.make("t3_pending_request", {
     threadId: Schema.optional(ThreadId),
     requestId: Schema.optional(RuntimeRequestId),
     answers: Schema.optional(ProviderUserInputAnswers),
+    notesByQuestionId: Schema.optional(UserInputNotes),
   }),
   success: Schema.Union([
     Schema.Struct({ requestIds: Schema.Array(RuntimeRequestId) }),

@@ -93,7 +93,6 @@ export function questionAnswerEntries(
     ...Object.keys(answer.answers),
     ...Object.keys(answer.attachmentsByQuestionId),
   ]);
-  const notes = answer.notesByQuestionId;
   return Array.from(ids, (id) => {
     const question = questions?.find((candidate) => candidate.id === id);
     const value = stripAttachmentPathLines(answer.answers[id], answer.attachmentsByQuestionId[id]);
@@ -101,8 +100,10 @@ export function questionAnswerEntries(
       id,
       question: answer.questionTextById?.[id] || question?.question,
       text: getQuestionAnswerText(value, question),
-      /** What the user added to the option they chose. */
-      note: notes && Object.hasOwn(notes, id) ? getQuestionAnswerText(notes[id]) : "",
+      note:
+        answer.notesByQuestionId && Object.hasOwn(answer.notesByQuestionId, id)
+          ? getQuestionAnswerText(answer.notesByQuestionId[id])
+          : undefined,
       // Shown as translated copy, not as the answer's own text.
       noneSelected: Boolean(
         question?.multiSelect && !question.required && Array.isArray(value) && value.length === 0,

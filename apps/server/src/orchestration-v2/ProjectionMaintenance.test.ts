@@ -912,17 +912,24 @@ it.effect.each([false, true])(
           'effect:purge-backfill', 'command:purge-backfill', ${deleted.id}, 'terminal.cleanup',
           '{"type":"terminal.cleanup"}', 'pending', '2026-11-01T00:00:00.000Z',
           '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z'
+        ), (
+          'effect:failed', 'command:failed', ${deleted.id}, 'runtime-request.respond',
+          '{"type":"runtime-request.respond","answers":{"q":"A"},"notesByQuestionId":{"q":"private"}}',
+          'failed', '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z'
         )
       `;
 
       // An earlier effect still reads the thread, so the pass waits for it.
       yield* prune();
       assert.isAbove(yield* contentRowCount(deleted.id), 0);
-      yield* sql`UPDATE orchestration_v2_effect_outbox SET status = 'succeeded'`;
+      yield* sql`UPDATE orchestration_v2_effect_outbox SET status = 'succeeded' WHERE status = 'pending'`;
 
       assert.isAbove((yield* prune()).purgedRowCount, 0);
       assert.equal(yield* contentRowCount(deleted.id), 0);
-      assert.deepEqual(yield* sql`SELECT effect_id FROM orchestration_v2_effect_outbox`, []);
+      assert.deepEqual(
+        yield* sql`SELECT effect_id, payload_json FROM orchestration_v2_effect_outbox`,
+        [{ effect_id: "effect:failed", payload_json: '{"type":"runtime-request.respond"}' }],
+      );
       const stream = yield* EventStore.EventStoreV2.pipe(
         Effect.flatMap((store) => store.read({ threadId: deleted.id }).pipe(Stream.runCollect)),
       );
