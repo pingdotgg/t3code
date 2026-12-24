@@ -2,6 +2,7 @@ import type { AssetResource } from "@t3tools/contracts/assets";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import { mediaFileReference } from "./mediaReference.ts";
+import { projectPanelPath } from "./projectEntryPath.ts";
 
 /**
  * The server only signs `workspace-file` assets below the workspace root, so a
@@ -19,7 +20,7 @@ export function workspaceAssetResource(input: {
     return {
       _tag: "draft-workspace-file",
       cwd: input.workspaceRoot,
-      path: relativePath ?? input.absolutePath,
+      path: relativePath === undefined ? input.absolutePath : projectPanelPath(relativePath),
     };
   }
   return {

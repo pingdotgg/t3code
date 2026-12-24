@@ -34,6 +34,7 @@ describe("workspaceAssetResource", () => {
   it.each([
     ["/repo", "/repo/docs/index.html", "docs/index.html"],
     ["/repo", "/elsewhere/index.html", "/elsewhere/index.html"],
+    ["/repo", "/repo/~/index.html", "./~/index.html"],
     ["C:\\repo", "C:\\repo\\docs\\index.html", "docs/index.html"],
   ])(
     "names the workspace %s for a draft and sends %s as %s",
