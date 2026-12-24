@@ -297,6 +297,9 @@ const make = Effect.gen(function* () {
     yield* resumeWatches(threadId, input);
     const runId = yield* startContinuation(threadId, input);
     yield* queueMessages(threadId, input, runId !== null);
+    // Only once: a retry must not repeat what the first import did since. One cut off before this
+    // step loses the request, as a server restart does.
+    if (created) yield* closeAfterTurn(threadId, input, runId);
     return { threadId, projectId: input.projectId, created, runId };
   });
 
@@ -353,6 +356,29 @@ const make = Effect.gen(function* () {
         ),
       { discard: true },
     );
+
+  /** Closes it as its agent asked there: once the turn that goes on ends, or now when none does. */
+  const closeAfterTurn = (
+    threadId: ThreadId,
+    input: Parameters<ThreadImportService["Service"]["importThread"]>[0],
+    runId: RunId | null,
+  ): Effect.Effect<void> =>
+    // A turn that could not start leaves its work undone, so the thread stays open.
+    input.closeAfterTurn === undefined || (runId === null && input.continuationPrompt !== undefined)
+      ? Effect.void
+      : threads
+          .closeThread({
+            action: input.closeAfterTurn,
+            threadId,
+            commandId: CommandId.make(`command:thread-import:${threadId}:close`),
+            byOwnAgent: runId !== null,
+            ...(runId === null ? {} : { runId }),
+          })
+          .pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("thread-import.close-failed", { threadId, cause }),
+            ),
+          );
 
   /** Tags it with its profile before its first send, so placement keeps choosing its account. */
   const joinPlacementProfile = (
