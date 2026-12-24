@@ -214,6 +214,11 @@ function defaultWhenCondition(): KeybindingWhenNode {
   return { type: "identifier", name: DEFAULT_WHEN_VARIABLE };
 }
 
+// Leaves the expression's result unchanged until the user picks a variable.
+function neutralWhenCondition(operator: BooleanOperator): KeybindingWhenNode {
+  return { type: "identifier", name: operator === "and" ? "true" : "false" };
+}
+
 function defaultWhenGroup(operator: BooleanOperator = "and"): KeybindingWhenNode {
   return {
     type: operator,
@@ -483,11 +488,7 @@ function WhenExpressionNodeEditor({
       return true;
     });
     const nextNode = buildWhenExpressionGroup(nextChildren, operator);
-    if (nextNode) {
-      onChange(nextNode);
-    } else {
-      onChange(defaultWhenCondition());
-    }
+    if (nextNode) onChange(nextNode);
   };
 
   const setOperator = (nextOperator: BooleanOperator) => {
@@ -497,7 +498,10 @@ function WhenExpressionNodeEditor({
   };
 
   const addCondition = () => {
-    const nextNode = buildWhenExpressionGroup([...children, defaultWhenCondition()], operator);
+    const nextNode = buildWhenExpressionGroup(
+      [...children, neutralWhenCondition(operator)],
+      operator,
+    );
     if (nextNode) onChange(nextNode);
   };
 
@@ -617,10 +621,10 @@ function WhenExpressionBuilder({
 
   const addRootCondition = () => {
     if (!value) {
-      updateExpressionValue(defaultWhenCondition());
+      updateExpressionValue(neutralWhenCondition("and"));
       return;
     }
-    updateExpressionValue({ type: "and", left: value, right: defaultWhenCondition() });
+    updateExpressionValue({ type: "and", left: value, right: neutralWhenCondition("and") });
   };
 
   const addRootGroup = () => {
