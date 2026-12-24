@@ -2,7 +2,9 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import { desktopDownloadPage } from "@t3tools/shared/cliRelease";
 import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
@@ -85,10 +87,24 @@ const trackLabel = (channel: DesktopUpdateChannel) =>
     ? m(msg({ context: "release track" })`Nightly`)
     : m(msg({ context: "release track" })`Stable`);
 
+const menuCheckLock = Semaphore.makeUnsafe(1);
+
 const checkForUpdatesFromMenu = Effect.gen(function* () {
   const updates = yield* DesktopUpdates.DesktopUpdates;
   const electronDialog = yield* ElectronDialog.ElectronDialog;
-  let updateState = (yield* updates.check("menu")).state;
+  const checked = yield* updates.check("menu").pipe(
+    Effect.andThen(
+      // Another check may already be running.
+      Effect.repeat(updates.getState, {
+        while: ({ status }) => status === "checking",
+        schedule: Schedule.spaced("1 second"),
+        times: 90,
+      }),
+    ),
+    menuCheckLock.withPermitsIfAvailable(1),
+  );
+  // While an earlier click waits, show what is known now. "checking" has no dialog of its own.
+  let updateState = Option.isSome(checked) ? checked.value : yield* updates.getState;
   while (updateState.status === "downloaded") {
     const version = updateState.downloadedVersion ?? updateState.availableVersion;
     const { response } = yield* electronDialog.showMessageBox({
