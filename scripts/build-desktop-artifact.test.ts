@@ -393,6 +393,26 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }),
   );
 
+  it.effect.each([
+    ["mac", "dmg"],
+    ["linux", "AppImage"],
+    ["win", "nsis"],
+  ] as const)("ships Chromium locales beyond en-US on %s", ([platform, target]) =>
+    Effect.gen(function* () {
+      const config = yield* createBuildConfig(
+        platform,
+        target,
+        "0.0.33",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+      const languages = config.electronLanguages as readonly string[] | undefined;
+      assert.isTrue(languages === undefined || languages.includes("fr"));
+    }),
+  );
+
   it.effect("names updatable AppImages without a version and apart per channel", () =>
     Effect.gen(function* () {
       const appImageName = (version: string) =>
