@@ -1884,10 +1884,11 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       expected: [" foo\n+\n"],
     },
     {
-      case: "Write",
+      case: "declined Write",
       toolName: "Write",
       toolInput: { file_path: "/workspace/notes.md", content: "# Notes\nSome body.\n" },
       expected: ["Write replaces /workspace/notes.md with:", "# Notes\nSome body."],
+      decline: true,
     },
     {
       case: "oversized replace_all Edit",
@@ -1932,8 +1933,21 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       for (const line of row.expected) assert.include(prompt, line);
       if (row.toolName === "Edit") assert.notInclude(prompt, "No newline at end of file");
 
-      yield* h.runtime.respondToRuntimeRequest({ requestId: first.req.id, decision: "accept" });
-      assert.equal((yield* Fiber.join(decision))?.behavior, "allow");
+      const decline = row.decline === true;
+      yield* h.runtime.respondToRuntimeRequest({
+        requestId: first.req.id,
+        decision: decline ? "decline" : "accept",
+      });
+      assert.equal((yield* Fiber.join(decision))?.behavior, decline ? "deny" : "allow");
+      // The answered card keeps only a summary; the change stays on the file change row.
+      const answered = h.harness
+        .eventsOf("turn_item.updated")
+        .filter((e) => e.turnItem.type === "approval_request")
+        .at(-1)?.turnItem;
+      assert.equal(answered?.status, decline ? "cancelled" : "completed");
+      const answeredPrompt = answered?.type === "approval_request" ? answered.prompt : undefined;
+      assert.isDefined(answeredPrompt);
+      for (const line of row.expected) assert.notInclude(answeredPrompt, line);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 

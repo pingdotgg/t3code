@@ -15795,13 +15795,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               : undefined;
           // The user approves the change itself; Claude's title and description only summarize it.
           const command = inputRecordValue(nativeToolInput, "command");
-          const prompt =
-            (typeof command === "string" && command.trim() !== "" ? command : undefined) ??
-            fileChangePrompt ??
+          const summaryPrompt =
             callbackOptions.title ??
             callbackOptions.description ??
             callbackOptions.decisionReason ??
             summarizeClaudeToolRequest(toolName, nativeToolInput);
+          const prompt =
+            (typeof command === "string" && command.trim() !== "" ? command : undefined) ??
+            fileChangePrompt ??
+            summaryPrompt;
           const artifacts = yield* buildApprovalRequestArtifacts({
             context,
             subagent: background,
@@ -15855,7 +15857,32 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               }),
             ),
           );
-          if (!(yield* Deferred.isDone(decision))) yield* cancelWithdrawnRequest(artifacts);
+          // An answered card keeps only the summary: the change itself stays on the file change row.
+          // Cards the server closes without the adapter (restart recovery, session release, turn
+          // end, archive) keep the full preview until it moves out of `prompt` into its own field.
+          const answered =
+            prompt === fileChangePrompt && artifacts.turnItem.type === "approval_request"
+              ? { ...artifacts, turnItem: { ...artifacts.turnItem, prompt: summaryPrompt } }
+              : undefined;
+          if (!(yield* Deferred.isDone(decision))) {
+            yield* cancelWithdrawnRequest(answered ?? artifacts);
+          } else if (answered !== undefined) {
+            const now = yield* DateTime.now;
+            // Arrives after the orchestrator stored the answered card, so this version is kept.
+            yield* emitProviderEvent({
+              type: "turn_item.updated",
+              driver: CLAUDE_PROVIDER,
+              turnItem: {
+                ...answered.turnItem,
+                status:
+                  resolvedDecision.decision === "decline" || resolvedDecision.decision === "cancel"
+                    ? "cancelled"
+                    : "completed",
+                completedAt: now,
+                updatedAt: now,
+              },
+            });
+          }
 
           return permissionResultFromDecision({
             toolName,
