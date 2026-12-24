@@ -51,7 +51,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { dismissKeyboard, prompt } from "../../ui/uikit.ts";
-import { Note, SettingsPage, ValueRow, SettingsJumpTarget } from "./controls.tsx";
+import { Note, SettingsPage, StatusRow, ValueRow, SettingsJumpTarget } from "./controls.tsx";
 import { MERGE_METHOD_LABELS } from "../pull-requests/pullRequestPresentation.ts";
 import { SettingsFilterBar } from "./EnvironmentPicker.tsx";
 import { ModelSettingRow } from "./ModelSettingRow.tsx";
@@ -814,13 +814,12 @@ export function ServerSettingsScreen() {
               />
             )}
             {projectSelected ? null : (
-              <GroupedSection title={m(msg("Manage environments"))}>
+              <GroupedSection separated title={m(msg("Manage environments"))}>
                 {selectedTargets.map((target) => (
-                  <GroupedRow
+                  <StatusRow
                     key={target.environmentId}
                     icon={symbolOf(target.environmentId)}
                     title={target.label}
-                    chevron
                     onPress={() =>
                       navigation.push("Environment", { environmentId: target.environmentId })
                     }
