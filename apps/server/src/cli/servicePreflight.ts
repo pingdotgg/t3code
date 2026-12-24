@@ -21,7 +21,6 @@ import { databaseLiveBytes } from "../persistence/databaseMigrationHead.ts";
 import { migrationPrefetchBytes } from "../persistence/Migrations.ts";
 import { AGENT_THREAD_ENV } from "../preview/PortScanner.ts";
 import * as ProcessRunner from "../processRunner.ts";
-import { serviceTaskName } from "../serviceLauncher.ts";
 import { hostShellWord } from "./invocation.ts";
 
 // Remote and local updates pass the same arguments, but only the server's own request runs here
@@ -50,8 +49,6 @@ export const trialUnderLauncher = Effect.fn("cli.service_preflight.trial")(funct
   return {
     updateCommand: `t3 update ${packageJson.version} --yes ${home}`,
     restartCommand: `t3 service restart ${home}`,
-    platform,
-    windowsTask: serviceTaskName(environment.USERDOMAIN ?? "", environment.USERNAME ?? ""),
     runningLauncherVersion: running,
     // A server whose launcher cannot be told may not run under the service at all.
     nextLauncherVersion: running

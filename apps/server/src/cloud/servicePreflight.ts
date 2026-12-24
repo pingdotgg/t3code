@@ -1,3 +1,4 @@
+import { updatingTroubleshootingUrl } from "@t3tools/contracts/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import * as Duration from "effect/Duration";
@@ -29,6 +30,7 @@ import {
   isSupportedLauncherProtocol,
   SERVICE_LAUNCHER_CONTEXT_ENV,
   SERVICE_LAUNCHER_PROTOCOL,
+  serviceUnitBaseDirOf,
   serviceUnitProgramOf,
   type ServiceUpdateRecord,
   type SupportedLauncherProtocol,
@@ -70,9 +72,6 @@ export interface ServicePreflightTrial {
   readonly updateCommand: string;
   /** Restarts the service of that T3 home. */
   readonly restartCommand?: string | undefined;
-  readonly platform?: NodeJS.Platform | undefined;
-  /** The Task Scheduler name of this account's service on Windows. */
-  readonly windowsTask?: string | undefined;
   /** The launcher process that would run the trial: null when it cannot be identified, undefined
       when no server asked, as for a local update from a shell with a server's context. */
   readonly runningLauncherVersion?: string | null | undefined;
@@ -124,13 +123,14 @@ export function runServicePreflight(input: {
     running !== undefined &&
     (running === null || !rollsBackSafely(running))
   ) {
+    const moreInfo = `More info: ${updatingTroubleshootingUrl("update-refused-old-service-launcher")}`;
     // A committed remote update already repointed the service; only its old launcher still runs.
     // The command comes first because web cuts long errors short.
     if (trial.restartCommand && rollsBackSafely(trial.nextLauncherVersion ?? "")) {
       return {
         status: "blocked",
         version,
-        reason: `On the server, run \`${trial.restartCommand}\`, then update again. The background service still runs an old launcher that cannot install this update safely. Nothing was stopped or changed.`,
+        reason: `Run \`${trial.restartCommand}\` on the server, then update again. The service still runs an old launcher; nothing was changed. ${moreInfo}`,
       };
     }
     return {
@@ -138,19 +138,10 @@ export function runServicePreflight(input: {
       version,
       reason: [
         running === null
-          ? "Could not verify that the running service launcher can safely roll back this update."
-          : `The running t3@${running} service launcher can damage the database if an update rolls back.`,
-        "Nothing was stopped or changed.",
-        "Before stopping the service, disconnect all T3 Code SSH environments for this home. Keep them disconnected on every desktop until recovery is complete. Regular SSH terminals can stay open.",
-        "On the server, if you started `__service-launcher` in the foreground, press Ctrl-C in its terminal. Otherwise,",
-        trial.platform === "darwin"
-          ? "run `launchctl bootout gui/$(id -u)/com.t3tools.t3code.service`. Keep the plist."
-          : trial.platform === "win32"
-            ? `disable the \`${trial.windowsTask}\` task in Task Scheduler, then end it. Keep the task.`
-            : "run `systemctl --user stop t3code.service`. Keep the unit installed.",
-        `Wait for the launcher and server to exit, then copy ${input.databasePath} and any -wal and -shm files beside it (this way makes no backup).`,
-        `In a fresh ${trial.platform === "win32" ? "PowerShell window" : "terminal"} outside T3 Code, run \`${trial.updateCommand}\`.`,
-        "With the updated CLI and the same `--base-dir`, check `t3 service status` and run `t3 service install` if stopped, disabled or missing.",
+          ? "Could not verify that the running service launcher can update safely."
+          : `The running t3@${running} service launcher cannot update safely.`,
+        "Update manually on the server; nothing was changed.",
+        moreInfo,
       ].join(" "),
     };
   }
@@ -337,12 +328,20 @@ export const installedLauncherVersion = Effect.fn(
   const path = yield* Path.Path;
   const unitPath = yield* bootServiceUnitPath();
   if (unitPath === undefined) return undefined;
-  const program = yield* fs.readFile(unitPath).pipe(
-    Effect.map((bytes) => serviceUnitProgramOf(decodeServiceUnit(bytes))),
+  const unit = yield* fs.readFile(unitPath).pipe(
+    Effect.map(decodeServiceUnit),
     Effect.orElseSucceed(() => undefined),
   );
+  if (unit === undefined) return undefined;
+  const program = serviceUnitProgramOf(unit);
   if (program === undefined) return undefined;
-  if (baseDir !== undefined && !program.startsWith(path.join(baseDir, "runtime"))) return undefined;
+  if (baseDir !== undefined) {
+    const unitBaseDir = serviceUnitBaseDirOf(unit);
+    if (unitBaseDir === undefined) return undefined;
+    const canonical = (value: string) =>
+      fs.realPath(value).pipe(Effect.orElseSucceed(() => path.resolve(value)));
+    if ((yield* canonical(unitBaseDir)) !== (yield* canonical(baseDir))) return undefined;
+  }
   const directory = path.dirname(program);
   if (path.basename(directory) !== "launcher") return path.basename(directory);
   // A macOS launch agent runs a copy at a fixed path; the file beside it names its version.
