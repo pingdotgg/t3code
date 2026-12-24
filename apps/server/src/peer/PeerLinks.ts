@@ -689,7 +689,9 @@ const make = Effect.gen(function* () {
         RETURNING environment_id
       `.pipe(Effect.catch(failStorage));
       if (written.length === 0) {
-        yield* revokeAtPeer(peer.environmentId, urlsJson, issued.access_token);
+        // Through the link that landed: it may be encrypted, and this one's other addresses never saw the token.
+        const kept = Option.isSome(previous) ? previous.value.urls_json : urlsJson;
+        yield* revokeAtPeer(peer.environmentId, kept, issued.access_token);
         return yield* new PeerLinkError({
           reason: "pairing_rejected",
           message: `${peer.label} was linked again while this link was being made, so plain http (${primary}) did not replace it.`,

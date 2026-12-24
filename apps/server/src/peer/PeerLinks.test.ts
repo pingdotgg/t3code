@@ -805,8 +805,10 @@ it.effect(
           pairingCode: (yield* b.auth.issuePairingCredential()).credential,
           access: "auto",
         });
+        yield* Ref.set(lanRequests, 0);
         yield* Deferred.succeed(release, undefined);
         expect((yield* Fiber.join(racing)).message).toContain("did not replace it");
+        expect(yield* Ref.get(lanRequests)).toBe(0);
         expect(Option.getOrUndefined(yield* a.links.get(box.environmentId))?.urls).toEqual([b.url]);
         expect((yield* linkedSessions(b)).length).toBe(1);
       }),
