@@ -36,8 +36,9 @@ interface ResolveOptions {
 }
 
 /**
- * An app's own request can reopen its session, never start a turn. Showing an app only reports a
- * stopped session, so opening an old thread starts no agent process.
+ * An app's own tool call or resource read can reopen its session, never start a turn. That includes
+ * calls it makes while loading or polling, and each one restarts the idle timer. T3 showing an app
+ * only reports a stopped session.
  */
 export class McpAppRequests extends Context.Service<
   McpAppRequests,
