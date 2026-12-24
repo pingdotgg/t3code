@@ -11233,14 +11233,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     Effect.fn("listChangedSubmodules")(function* (cwd) {
       if (!(yield* hasGitmodules(cwd))) return [];
       // Each submodule reads its own status: the parent's --ignore-submodules flag does not
-      // reach nested submodules. `dirty` still reports a nested submodule's moved commit.
+      // reach nested submodules. A checkout whose HEAD left the commit its parent records also
+      // counts, even with a clean working tree. Any failed read fails the whole check.
       const stdout = yield* runGitStdout("GitVcsDriver.listChangedSubmodules", cwd, [
         ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
         "submodule",
         "foreach",
         "--quiet",
         "--recursive",
-        'if [ -n "$(git -c core.fsmonitor=false status --porcelain --ignore-submodules=dirty)" ]; then printf "%s\\0" "$displaypath"; fi',
+        [
+          "changes=$(git -c core.fsmonitor=false status --porcelain --untracked-files=normal --ignore-submodules=dirty) || exit $?",
+          "head=$(git rev-parse HEAD) || exit $?",
+          'recorded=$(git -C "$toplevel" rev-parse -q --verify "HEAD:$sm_path") || recorded=',
+          'if [ -n "$changes" ] || [ "$head" != "$recorded" ]; then printf "%s\\0" "$displaypath"; fi',
+        ].join("; "),
       ]);
       return stdout.split("\0").filter(Boolean);
     });

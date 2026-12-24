@@ -926,6 +926,7 @@ it.effect("lists changed submodules that their ignore setting hides from status"
     Effect.scoped(
       Effect.gen(function* () {
         const driver = yield* GitVcsDriver.GitVcsDriver;
+        const fileSystem = yield* FileSystem.FileSystem;
         // Both levels set `ignore = all`, so the root's status shows none of their edits.
         const addIgnoredSubmodule = (cwd: string, url: string, name: string) =>
           Effect.gen(function* () {
@@ -954,6 +955,22 @@ it.effect("lists changed submodules that their ignore setting hides from status"
         // An edit only in the nested submodule leaves its parent's own status clean.
         yield* git(NodePath.join(root, "library"), ["checkout", "--", "README.md"]);
         assert.deepEqual(yield* driver.listChangedSubmodules(root), ["library/nested"]);
+
+        // Untracked files count even when the submodule hides them from its own status.
+        const nestedPath = NodePath.join(root, "library", "nested");
+        yield* git(nestedPath, ["config", "status.showUntrackedFiles", "no"]);
+        assert.deepEqual(yield* driver.listChangedSubmodules(root), ["library/nested"]);
+        yield* fileSystem.remove(NodePath.join(nestedPath, "new.txt"));
+        assert.deepEqual(yield* driver.listChangedSubmodules(root), []);
+
+        // A commit the parent has not recorded yet leaves the submodule's own tree clean.
+        yield* git(nestedPath, ["commit", "--allow-empty", "-m", "moved"]);
+        assert.deepEqual(yield* driver.listChangedSubmodules(root), ["library", "library/nested"]);
+
+        // A submodule whose status cannot be read fails the check instead of reading as clean.
+        yield* git(nestedPath, ["reset", "--hard", "HEAD~1"]);
+        yield* git(nestedPath, ["config", "core.worktree", NodePath.join(root, "missing")]);
+        assert.isTrue(Result.isFailure(yield* Effect.result(driver.listChangedSubmodules(root))));
       }),
     ),
   ).pipe(Effect.provide(layerTest)),
