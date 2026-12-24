@@ -1090,6 +1090,7 @@ export const make = Effect.gen(function* () {
   const SAFE_USAGE_ENV_KEYS = new Set([
     "CLAUDE_CONFIG_DIR",
     "CODEX_HOME",
+    "COPILOT_HOME",
     "HOME",
     "USERPROFILE",
     "PI_CODING_AGENT_DIR",
@@ -1114,6 +1115,12 @@ export const make = Effect.gen(function* () {
         const normalizeEnvName = (name: string) =>
           hostPlatform === "win32" ? name.toUpperCase() : name;
         const safeEnvMap = new Map<string, string | null>();
+        if (instance.driver === "githubCopilot" && hostEnvironment.COPILOT_HOME) {
+          safeEnvMap.set(
+            "COPILOT_HOME",
+            `sha256:${hashCacheDiscriminator(hostEnvironment.COPILOT_HOME)}`,
+          );
+        }
         for (const variable of instance.environment ?? []) {
           const normalizedName = normalizeEnvName(variable.name);
           if (!SAFE_USAGE_ENV_KEYS.has(normalizedName)) continue;
