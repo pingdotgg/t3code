@@ -51,11 +51,12 @@ export function hostPressureMoveRequest(input: {
   const [first] = machines;
   if (first === undefined) return null;
 
-  const byMemory = hostPressureRanking(pressure) === "memory" || agent.cpuCores === null;
+  const byMemory = hostPressureRanking(pressure) === "memory";
   const problem = byMemory ? "low on memory" : "overloaded CPU";
-  const usage = byMemory
-    ? formatBytes(agent.memoryBytes)
-    : `${agent.cpuCores} CPU ${agent.cpuCores === 1 ? "core" : "cores"}`;
+  const usage =
+    byMemory || agent.cpuCores === null
+      ? formatBytes(agent.memoryBytes)
+      : `${agent.cpuCores} CPU ${agent.cpuCores === 1 ? "core" : "cores"}`;
   const names = machines.map(([, config]) => config.environment.label).join(", ");
   const move =
     machines.length === 1
@@ -71,9 +72,10 @@ type Command<Input, E> = (request: {
 }) => Promise<AtomCommandResult<unknown, E>>;
 
 /**
- * Stops the thread, then sends it `request`. A message alone waits for the command the agent
- * runs, which may be what strains the machine. The server starts a send that follows Stop as
- * the next turn, on every provider. Resolves to the first failed command's result, or the send's.
+ * Stops the thread, then sends it `request`. A message alone waits for the command the agent runs,
+ * which may be what strains the machine. The send also releases follow-ups that an earlier Stop
+ * held, which run first; clients cannot see those. Resolves to the first failed command's result,
+ * or the send's.
  */
 export async function askThreadToMove<E>(input: {
   readonly thread: Pick<

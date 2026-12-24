@@ -15,6 +15,7 @@ const working = {
   handoff: null,
   source: {},
   runtime: { status: "running" },
+  latestRun: { status: "running" },
   hasPendingApprovals: false,
   hasPendingUserInput: false,
   lineage: { relationshipToParent: null },
@@ -62,6 +63,7 @@ describe("hostPressureMoveRequest", () => {
     ["waits on an approval", { thread: { hasPendingApprovals: true } }],
     ["waits on an answer or secret", { thread: { hasPendingUserInput: true } }],
     ["works for another thread", { thread: { delegatedFrom: {} } }],
+    ["was just asked, or has a follow-up queued", { thread: { latestRun: { status: "queued" } } }],
     ["is already moving", { thread: { handoff: { state: "pending" } } }],
   ])("does not message a thread that %s", (_, options) => {
     expect(request(options)).toBeNull();
