@@ -102,7 +102,7 @@ export function questionAnswerEntries(
       text: getQuestionAnswerText(value, question),
       note:
         answer.notesByQuestionId && Object.hasOwn(answer.notesByQuestionId, id)
-          ? answer.notesByQuestionId[id]
+          ? getQuestionAnswerText(answer.notesByQuestionId[id])
           : undefined,
       // Shown as translated copy, not as the answer's own text.
       noneSelected: Boolean(
