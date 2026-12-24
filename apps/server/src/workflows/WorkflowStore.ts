@@ -586,6 +586,24 @@ export interface PlaceRow {
   readonly state: "queued" | "returning";
 }
 
+/**
+ * Which of these turns belong to a step of a run that has not ended. A turn whose step has not
+ * recorded it yet is not one of them: nothing could stop it if its run was cancelled.
+ */
+export const liveStepTurns = Effect.fn("WorkflowStore.liveStepTurns")(function* (
+  turnIds: ReadonlyArray<string>,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  // CROSS JOIN starts from the few running steps, which have an index.
+  const rows = yield* sql<{ turn_id: string }>`
+    SELECT s.turn_id FROM workflow_steps s
+    CROSS JOIN workflow_runs r ON r.run_id = s.run_id
+    WHERE s.status = 'running' AND s.environment_id IS NULL AND ${sql.in("s.turn_id", turnIds)}
+      AND r.ended_at IS NULL
+  `;
+  return new Set(rows.map((row) => row.turn_id));
+});
+
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const changes = yield* PubSub.unbounded<string>();

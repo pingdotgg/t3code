@@ -18,6 +18,8 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as WorkflowAgentThreads from "../workflows/WorkflowAgentThreads.ts";
 import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import { WorkflowForge, unavailable as unavailableForge } from "../workflows/WorkflowForge.ts";
+import * as WorkflowStore from "../workflows/WorkflowStore.ts";
+import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as ThreadIssueService from "./ThreadIssueService.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -4874,9 +4876,14 @@ const layerWorkflowAgentThreads = WorkflowAgentThreads.layer.pipe(
 );
 
 it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
-  it.effect.each(["new", "continued"] as const)(
-    "sends a workflow step's prompt in a %s thread again after a restart cut it unstarted",
-    (kind) =>
+  it.effect.each([
+    { name: "new", outcome: "starting", cancelled: false, recorded: true },
+    { name: "continued", outcome: "starting", cancelled: false, recorded: true },
+    { name: "cancelled", outcome: "cancelled", cancelled: true, recorded: true },
+    { name: "cancelled-unrecorded", outcome: "cancelled", cancelled: true, recorded: false },
+  ] as const)(
+    "leaves a workflow step's unstarted prompt $outcome after a restart: $name",
+    ({ name: kind, outcome, cancelled, recorded }) =>
       Effect.gen(function* () {
         const projects = yield* ProjectService.ProjectService;
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -4884,6 +4891,8 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
         const outbox = yield* EffectOutbox.EffectOutboxV2;
         const eventSink = yield* EventSink.EventSinkV2;
         const agents = yield* WorkflowAgents;
+        const store = yield* WorkflowStore.WorkflowStore;
+        const runId = `workflow-resend-${kind}`;
         const projectId = ProjectId.make(`workflow-resend-${kind}`);
         const continuedThreadId = ThreadId.make(`workflow-resend-${kind}`);
         yield* projects.create({
@@ -4892,7 +4901,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
           title: "Workflow resend",
           workspaceRoot: `/tmp/${projectId}`,
         });
-        if (kind === "continued") {
+        if (kind !== "new") {
           yield* orchestrator.dispatch({
             type: "thread.create",
             createdBy: "user",
@@ -4909,17 +4918,28 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
           });
         }
         const step = {
-          key: `resend/${kind}/0`,
-          origin: { runId: "resend", workflow: "resend", step: kind },
+          key: `${runId}/step/0`,
+          origin: { runId, workflow: "resend", step: "step" },
           title: "Step",
           prompt: "Do the step.",
           outputSchema: undefined,
           model: modelSelection,
           project: kind === "new" ? projectId : undefined,
           environment: undefined,
-          thread: kind === "continued" ? continuedThreadId : undefined,
+          thread: kind !== "new" ? continuedThreadId : undefined,
         };
+        yield* store.runStarted({
+          runId,
+          workflow: "resend",
+          version: 1,
+          engineTag: "resend@1",
+          idempotencyKey: kind,
+          input: {},
+        });
+        yield* store.stepStarted(runId, "step", "agent");
         const turn = yield* agents.start(step);
+        if (recorded) yield* store.stepThread(runId, "step", turn.threadId, null, turn.turnId);
+        if (cancelled) yield* store.runEnded(runId, "cancelled", null, null);
         const threadId = ThreadId.make(turn.threadId);
         yield* eventSink.stream({ threadId, afterSequence: 0 }).pipe(
           Stream.filter(
@@ -4938,17 +4958,26 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
             run.id,
             run.status,
           ]),
-          [[turn.turnId, "starting"]],
+          [[turn.turnId, outcome]],
         );
         const resends = yield* outbox.listByCommandId(
           CommandId.make(`command:restart-resend:${turn.turnId}`),
         );
         assert.deepEqual(
           resends.map((effect) => [effect.status, effect.request]),
-          [["pending", { type: "provider-turn.start", runId: RunId.make(turn.turnId) }]],
+          cancelled
+            ? []
+            : [["pending", { type: "provider-turn.start", runId: RunId.make(turn.turnId) }]],
         );
         assert.deepEqual(yield* agents.start(step), turn);
-      }).pipe(Effect.provide(layerWorkflowAgentThreads)),
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            layerWorkflowAgentThreads,
+            WorkflowStore.layer.pipe(Layer.provide(MilestoneHub.layer)),
+          ),
+        ),
+      ),
   );
 
   it.effect("collects a step's reply without reading the rest of its thread", () =>

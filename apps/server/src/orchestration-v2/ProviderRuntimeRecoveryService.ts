@@ -21,6 +21,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -28,6 +29,7 @@ import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { liveStepTurns } from "../workflows/WorkflowStore.ts";
 import {
   restartContinuationBlocked,
   restartContinuationRun,
@@ -186,6 +188,7 @@ export const make = Effect.gen(function* () {
   const eventSink = yield* EventSink.EventSinkV2;
   const ids = yield* IdAllocator.IdAllocatorV2;
   const outbox = yield* EffectOutbox.EffectOutboxV2;
+  const sql = yield* SqlClient.SqlClient;
   type RecoverySession = ProjectionStore.ProjectionRuntimeRecoveryState["providerSessions"][number];
   /** Shared sessions stop on their first recovered thread; later threads still decide wakes from pre-recovery liveness. */
   const sessionsLiveAtStart = (
@@ -447,6 +450,32 @@ export const make = Effect.gen(function* () {
           )
           .map((message) => message.id),
       );
+      const systemMessageIds = new Set(
+        queuedMessages
+          .filter(
+            (message) => message.createdBy === "system" && message.creationSource === "server",
+          )
+          .map((message) => message.id),
+      );
+      const systemRunIds = continueAfterRestart
+        ? unstartedRuns
+            .filter((run) => systemMessageIds.has(run.userMessageId))
+            .map((run) => run.id)
+        : [];
+      const workflowRunIds =
+        systemRunIds.length === 0
+          ? new Set<string>()
+          : yield* liveStepTurns(systemRunIds).pipe(
+              Effect.provideService(SqlClient.SqlClient, sql),
+              Effect.mapError(
+                (cause) =>
+                  new ProviderRuntimeRecoveryError({
+                    operation: "read-projections",
+                    threadId: projection.thread.id,
+                    cause,
+                  }),
+              ),
+            );
       const resendCandidates = continueAfterRestart
         ? unstartedRuns.filter((run) => {
             if (retryableMessageIds.has(run.userMessageId)) {
@@ -468,10 +497,7 @@ export const make = Effect.gen(function* () {
                 message.delegatedCompletion === undefined &&
                 (message.scheduledTaskId !== undefined ||
                   message.creationSource === "mcp" ||
-                  // WorkflowAgentThreads uses the same durable step ID on a new or existing thread.
-                  (message.createdBy === "system" &&
-                    message.creationSource === "server" &&
-                    /^workflow:[0-9a-f]{64}$/.test(message.id))),
+                  workflowRunIds.has(run.id)),
             );
           })
         : [];
