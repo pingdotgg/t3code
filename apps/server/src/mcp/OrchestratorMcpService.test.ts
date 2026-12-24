@@ -6406,8 +6406,8 @@ describe("OrchestratorMcpService thread list", () => {
       assert.deepStrictEqual(
         listed.threads.map((thread) => [thread.threadId, thread.projectId]),
         [
-          ["thread:a-snoozed", "project:a"],
-          ["thread:b-snoozed", "project:b"],
+          [ThreadId.make("thread:a-snoozed"), ProjectId.make("project:a")],
+          [ThreadId.make("thread:b-snoozed"), ProjectId.make("project:b")],
         ],
       );
       assert.deepStrictEqual(
