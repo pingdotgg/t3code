@@ -106,6 +106,7 @@ import {
   isPlacementCompactionMessage,
   placementHeldMoveMessageId,
   placementMoveMessageId,
+  placementRestartMessageId,
 } from "../placement/placementMessages.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 
@@ -748,7 +749,8 @@ const goesOnWithTurn = (run: OrchestrationV2Run, turn: ReadonlySet<RunId>) =>
       run.restartContinuationOfRunId === id ||
       run.usageLimitContinuationOfRunId === id ||
       run.userMessageId === placementMoveMessageId(run.threadId, id) ||
-      run.userMessageId === placementHeldMoveMessageId(run.threadId, id),
+      run.userMessageId === placementHeldMoveMessageId(run.threadId, id) ||
+      run.userMessageId === placementRestartMessageId(run.threadId, id),
   );
 
 const AFTER_RUN_WAIT_MS = 24 * 60 * 60 * 1_000;
@@ -1849,9 +1851,11 @@ const make = Effect.gen(function* () {
       turn.add(run.id);
       if (run.status !== "cancelled") last = run;
     }
+    const others = later.filter((run) => !turn.has(run.id));
+    const compactions = others.filter((run) => isPlacementCompactionMessage(run.userMessageId));
     // A message steered into the turn and read after the request supersedes it, as a user's Stop does.
     const { turnItems } = yield* getProjectThreadRecords(request, ["turnItems"], {
-      turnItemRunIds: [...turn],
+      turnItemRunIds: [...turn, ...compactions.map((run) => run.id)],
       turnItemTypes: ["user_message", "run_interrupt_request"],
     });
     if (
@@ -1860,11 +1864,11 @@ const make = Effect.gen(function* () {
           ? (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer") &&
             item.completedAt !== null &&
             !DateTime.isLessThan(DateTime.makeUnsafe(item.completedAt), requestedAt)
-          : item.type === "run_interrupt_request" && item.message === RUN_STOPPED_BY_USER_REASON,
+          : item.type === "run_interrupt_request" &&
+            (item.message === RUN_STOPPED_BY_USER_REASON || item.message === FORCE_STOP_REASON),
       )
     )
       return over;
-    const others = later.filter((run) => !turn.has(run.id));
     const cancelledMessageIds = others
       .filter((run) => run.status === "cancelled")
       .map((run) => run.userMessageId);
@@ -1879,7 +1883,6 @@ const make = Effect.gen(function* () {
               .filter((message) => message.runId != null && turn.has(message.runId))
               .map((message) => message.id),
           );
-    const compactions = others.filter((run) => isPlacementCompactionMessage(run.userMessageId));
     const following = others.filter(
       (run) =>
         !compactions.includes(run) &&
