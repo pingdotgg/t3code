@@ -58,6 +58,10 @@ function isActionableRemark(remark: PullRequestComment) {
     if (Number(findings[1]) > 0) return true;
     if (body === findings[0]) return false;
   }
+  // CodeRabbit puts this notice above its walkthrough, whose failed checks are still news.
+  if (body.startsWith("> [!warning] > ## review limit reached")) {
+    return body.includes("failed checks");
+  }
   return (
     body.length > 0 &&
     !BOT_STATUS_PREFIXES.some((prefix) => body.startsWith(prefix)) &&

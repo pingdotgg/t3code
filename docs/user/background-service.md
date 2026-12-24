@@ -103,7 +103,7 @@ Messages, answers, plans, failed steps, checkpoints, rendered pages, side chats 
 
 With or without it, very long tool input and output is shortened when it is saved.
 
-Older databases that still hold freed space show a **Reclaim** button in **Settings → Maintenance** when at least 1 GiB is reclaimable (pauses the server/agents during repair).
+T3 Code returns freed space to the disk in the background while you keep working. With 1 GiB or more to return, that takes minutes to a few hours. To get it back at once, use **Reclaim** in **Settings → Maintenance** on any client. T3 Code on that machine goes offline for a few minutes, and running agents stop. Databases from older versions never shrink on their own until you do this once.
 
 For manually started servers (or CLI use), stop any hand-started server or desktop app and run:
 

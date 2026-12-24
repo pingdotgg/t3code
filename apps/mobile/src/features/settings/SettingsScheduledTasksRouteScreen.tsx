@@ -566,18 +566,23 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
       Dialog.alert(gt`Saving task`, gt`Wait for the task to finish saving before leaving.`);
       return;
     }
-    Dialog.alert(gt`Discard changes?`, gt`Your unsaved changes will be lost.`, [
-      { text: gt`Keep editing`, style: "cancel" },
-      {
-        text: gt`Discard changes`,
-        style: "destructive",
-        onPress: () => {
-          discardDictation();
-          discardScheduledTaskEditor();
-          navigation.dispatch(data.action);
+    Dialog.alert(
+      gt`Discard changes?`,
+      gt`Your unsaved changes will be lost.`,
+      [
+        { text: gt`Keep editing`, style: "cancel" },
+        {
+          text: gt`Discard changes`,
+          style: "destructive",
+          onPress: () => {
+            discardDictation();
+            discardScheduledTaskEditor();
+            navigation.dispatch(data.action);
+          },
         },
-      },
-    ]);
+      ],
+      { cancelable: true },
+    );
   });
   return (
     <SettingsScreen

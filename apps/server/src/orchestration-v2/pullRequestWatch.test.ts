@@ -948,6 +948,8 @@ describe("evaluatePullRequestWatch", () => {
 
   it("ignores bot status chatter while retaining human comments and review findings", () => {
     const at = "2026-10-02T12:06:00Z";
+    const limitMarker = "<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->";
+    const limitNotice = `${limitMarker}\n\n> [!WARNING]\n> ## Review limit reached\n> \n> Wait.`;
     const statusBodies = [
       '<a href="https://app.coderabbit.ai/change-stack/123">View changes</a>',
       "## Codex Review Summary\nThis comment shows the latest Codex review activity.",
@@ -964,6 +966,7 @@ describe("evaluatePullRequestWatch", () => {
       "**Actionable comments posted: 0**",
       "**Rate limit exceeded**\nTry again later.",
       "LGTM.",
+      limitNotice,
     ] as const;
     const bot = { login: "review-bot", name: null, avatarUrl: null, isBot: true };
     const chatter = [
@@ -1029,6 +1032,20 @@ describe("evaluatePullRequestWatch", () => {
         kind: "review" as const,
         path: null,
         reviewState: "APPROVED",
+      },
+      {
+        ...remark(bot.login, at, `${limitNotice}\n<summary>❌ Failed checks (1 warning)</summary>`),
+        id: "limit-with-failed-checks",
+        author: bot,
+      },
+      {
+        ...remark(
+          bot.login,
+          at,
+          `${limitMarker}\n\n> [!IMPORTANT]\n> ## Review skipped\n> \n> Too many files!`,
+        ),
+        id: "too-many-files",
+        author: bot,
       },
       {
         ...remark(bot.login, at, "This dereferences a nullable value."),
