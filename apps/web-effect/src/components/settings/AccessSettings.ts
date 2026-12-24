@@ -101,7 +101,7 @@ import {
 } from "@t3tools/client-runtime/environment-access";
 import {
   type AccessEnvironment as MatrixAccessEnvironment,
-  deviceName,
+  buildAccessClientRows,
   deviceRevocationCopy,
   otherClientsRevocationCopy,
   sessionRevocationCopy,
@@ -1651,6 +1651,7 @@ const revokeStepsFor = (
   lists: AgentsAccess["lists"],
   canWrite: boolean,
   deviceKey: string | null,
+  nowMs: number,
   m: Messages,
 ) => {
   const { environmentId, label } = environment;
@@ -1666,6 +1667,7 @@ const revokeStepsFor = (
     canCreateLink: false,
     lists,
     approvalRequired: environment.requireConnectDeviceApproval ?? undefined,
+    scopes: null,
   };
   const offer = (signsBackIn: boolean) =>
     signsBackIn && environment.requireConnectDeviceApproval === false && canWrite
@@ -1678,7 +1680,7 @@ const revokeStepsFor = (
       if (session === undefined) return null;
       const place = { environment: target, sessions: [session], approved: null };
       return press({
-        ...sessionRevocationCopy(place, 0, deviceKey, formatAccessTimestamp, m),
+        ...sessionRevocationCopy(place, deviceKey, formatAccessTimestamp, m),
         confirm: m(msg("Revoke")),
         failed: false,
         requireApproval: offer(isConnectClientSession(session)),
@@ -1687,7 +1689,7 @@ const revokeStepsFor = (
     },
     others: () =>
       press({
-        ...otherClientsRevocationCopy(target, deviceKey, m),
+        ...otherClientsRevocationCopy([target], m),
         confirm: m(msg("Revoke others")),
         failed: false,
         requireApproval: offer(revokesConnectDevices(lists)),
@@ -1696,9 +1698,13 @@ const revokeStepsFor = (
     device: (proofKey: string) => {
       const device = lists?.connectDevices?.find((each) => each.proofKeyThumbprint === proofKey);
       if (device === undefined) return null;
+      // The Clients view's name for this device, as its revoke there says.
+      const row = buildAccessClientRows([target], deviceKey, nowMs, m).find(
+        (each) => each.proofKey === proofKey,
+      );
       const revocation = {
         proofKey,
-        name: deviceName(device, m),
+        name: row?.name ?? m(msg("Unknown device")),
         targets: [target],
         locked: [],
         unknown: [],
@@ -2148,6 +2154,7 @@ export const AccessSettings = Html.component({
               AsyncResult.isSuccess(access) ? access.value.lists : null,
               grantsScope(grants, AuthAccessWriteScope),
               deviceKey,
+              model.nowMs,
               m,
             );
       return Settings.Page(h).children(

@@ -69,10 +69,15 @@ it.effect(
       yield* play.click(HtmlLocator.role("button", { name: "Done" }));
       yield* play.expect(Locator.text("Phone")).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Revoke others" }));
-      // apps/web asks first, naming who is signed out.
+      // apps/web asks first, saying what is signed out.
       const confirm = HtmlLocator.role("alertdialog");
       yield* play
-        .expect(Locator.inside(confirm, Locator.text("This signs out: Living room iPad.")))
+        .expect(
+          Locator.inside(
+            confirm,
+            Locator.text("This signs every other client out of", { exact: false }),
+          ),
+        )
         .toExist();
       assert.lengthOf((yield* PlayServers).primary.access.othersRevokes, 0);
       yield* play.click(

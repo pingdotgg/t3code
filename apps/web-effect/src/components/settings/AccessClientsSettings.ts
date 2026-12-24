@@ -475,7 +475,7 @@ const ClientPage = (
   const sessionStep = (place: AccessPlace) =>
     AccessClientsMessage.PressedRevoke({
       step: {
-        ...sessionRevocationCopy(place, row.places.length - 1, deviceKey, formatAccessTimestamp, m),
+        ...sessionRevocationCopy(place, deviceKey, formatAccessTimestamp, m),
         confirm: m(msg("Revoke")),
         failed: false,
         requireApproval: null,

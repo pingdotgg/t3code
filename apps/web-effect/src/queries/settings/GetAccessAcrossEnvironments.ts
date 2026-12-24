@@ -1,7 +1,13 @@
 import * as Query from "effect/ui/Query";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { environmentAccessLists } from "@t3tools/client-runtime/environment-access";
-import { AuthAccessReadScope, AuthAccessWriteScope } from "@t3tools/contracts/auth";
+import {
+  AuthAccessReadScope,
+  AuthAccessWriteScope,
+  AuthEnvironmentScope,
+  sessionGrantsScope,
+} from "@t3tools/contracts/auth";
+import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
@@ -38,6 +44,8 @@ export const AccessMember = Schema.Struct({
   lists: Schema.NullOr(AccessLists),
   /** The host's setting, null on older servers. */
   approvalRequired: Schema.NullOr(Schema.Boolean),
+  /** What this client's own session may do there, null until the environment has said. */
+  scopes: Schema.NullOr(Schema.Array(AuthEnvironmentScope)),
 });
 export type AccessMember = typeof AccessMember.Type;
 
@@ -74,6 +82,7 @@ export class GetAccessAcrossEnvironments extends Query.StreamService<GetAccessAc
           canCreateLink: false,
           lists: null,
           approvalRequired: null,
+          scopes: null,
         }) as const;
       const follow = (entry: Environments.EnvironmentEntry) =>
         Stream.unwrap(
@@ -115,6 +124,12 @@ export class GetAccessAcrossEnvironments extends Query.StreamService<GetAccessAc
                 managedCapabilityDenial(config?.managedPolicy, "remoteClients") === undefined,
               lists,
               approvalRequired: config?.settings.requireConnectDeviceApproval ?? null,
+              scopes:
+                grants._tag === "Success"
+                  ? AUTH_SCOPE_OPTIONS.flatMap(({ scope }) =>
+                      sessionGrantsScope(grants.success, scope) ? [scope] : [],
+                    )
+                  : null,
             });
             if (!canRead) {
               return Stream.succeed(
