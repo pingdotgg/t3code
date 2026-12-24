@@ -857,10 +857,18 @@ describe("listChangeRequestsAcross", () => {
 
   it.effect("leaves a repository search does not cover to be read on its own", () =>
     Effect.gen(function* () {
+      const checks: Array<string> = [];
+      const page = { items: [searched("acme/web")], truncated: false };
       const read = yield* providerAnswering({
-        pages: [{ items: [searched("acme/web")], truncated: false }],
+        pages: [page, page, page],
         covered: (repository) => repository !== "acme/docs",
+        checks,
       });
+      // Its own read of a text or a cursor is the same search again.
+      const cursor = { updatedBefore: "2026-07-02T00:00:00Z", delivered: 1, seenAt: [] };
+      expect((yield* read({ ...across, query: "scroll" })).unresolved).toEqual([]);
+      expect((yield* read({ ...across, cursor })).unresolved).toEqual([]);
+      expect(checks).toEqual([]);
       expect((yield* read(across)).unresolved).toEqual(["acme/docs"]);
     }),
   );

@@ -202,6 +202,8 @@ export class PullRequestService extends Context.Service<
       input: PullRequestListInput & {
         /** Holds the merged list to `limit`, which otherwise bounds each repository. */
         readonly cutToLimit?: boolean;
+        /** Rows may lack mergeability, labels and review requests. Not for use with `filters`. */
+        readonly brief?: boolean;
       },
     ) => Effect.Effect<
       PullRequestListResult & {
@@ -1875,6 +1877,7 @@ const make = Effect.gen(function* () {
             limit,
             query: input.query,
             filters: input.filters,
+            brief: input.brief,
             ...(cursor === undefined
               ? {}
               : {
@@ -1998,6 +2001,7 @@ const make = Effect.gen(function* () {
         limit,
         query: input.query,
         filters: input.filters,
+        brief: input.brief,
         ...(cursor === undefined
           ? {}
           : {
@@ -3972,6 +3976,7 @@ const make = Effect.gen(function* () {
         limit,
         query,
         cutToLimit,
+        brief,
         cursorEntries,
       ] = JSON.parse(key) as [
         number,
@@ -3983,6 +3988,7 @@ const make = Effect.gen(function* () {
         string | null,
         number | null,
         string | null,
+        boolean,
         boolean,
         ReadonlyArray<[string, string]> | null,
       ];
@@ -3996,6 +4002,7 @@ const make = Effect.gen(function* () {
         ...(limit === null ? {} : { limit }),
         ...(query === null ? {} : { query }),
         cutToLimit,
+        brief,
         ...(cursorEntries === null ? {} : { cursors: Object.fromEntries(cursorEntries) }),
       } as Parameters<typeof listUncached>[0]);
     },
@@ -4033,6 +4040,7 @@ const make = Effect.gen(function* () {
       // Hosts' search answers canonically equivalent text differently (GitHub: "café" vs NFD).
       input.query?.normalize("NFC") ?? null,
       input.cutToLimit === true,
+      input.brief === true,
       input.cursors === undefined
         ? null
         : Object.entries(input.cursors).toSorted(([left], [right]) => left.localeCompare(right)),
