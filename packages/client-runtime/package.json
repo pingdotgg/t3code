@@ -82,6 +82,7 @@
     "./text-generators": "./src/textGenerators.ts",
     "./usage-sources": "./src/usageSources.ts",
     "./chatgpt-accounts": "./src/chatGptAccounts.ts",
+    "./provider-sign-in": "./src/providerSignIn.ts",
     "./provider-instance-draft": "./src/providerInstanceDraft.ts",
     "./provider-instance-saves": "./src/providerInstanceSaves.ts",
     "./provider-instance-settings": "./src/providerInstanceSettings.ts",
