@@ -3640,6 +3640,8 @@
   "d401d208d8c246e9": [["total", "plural", { "one": [["failed"], " von ", ["total"], " Anbieter-Updates fehlgeschlagen"], "other": [["failed"], " von ", ["total"], " Anbieter-Updates fehlgeschlagen"] }]],
   "c36d8cc2ca5c87b3": "Anbieter-Update fehlgeschlagen",
   "cddefc89c74b753c": "Anbieter-Updates fehlgeschlagen",
+  "ee259f524d89c2a9": [["count", "plural", { "one": [["count"], " Update auf ", ["environment"], "."], "other": [["count"], " Updates auf ", ["environment"], "."] }]],
+  "a2dc6f9019170ad9": [["count", "plural", { "one": [["count"], " Update in ", ["environments"], " Umgebungen."], "other": [["count"], " Updates in ", ["environments"], " Umgebungen."] }]],
   "f6fa827ac8537e98": [["provider"], " wird aktualisiert"],
   "a32905165825492a": [["count", "plural", { "one": [["count"], " Anbieter wird aktualisiert"], "other": [["count"], " Anbieter werden aktualisiert"] }]],
   "d46fa2743ebbb495": ["Update von ", ["providers"], " läuft."],

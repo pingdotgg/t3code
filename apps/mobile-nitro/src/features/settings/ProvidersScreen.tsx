@@ -61,6 +61,7 @@ import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { useSettingsEnvironmentMenu, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
 import { ProblemRow } from "./ProblemRow.tsx";
 import { useProviderAccounts } from "./providers.ts";
+import { UpdateAllProviders } from "./UpdateAllProviders.tsx";
 
 /** apps/mobile's Settings → Providers: every account once, with its state on each environment. */
 export function ProvidersScreen() {
@@ -103,6 +104,13 @@ export function ProvidersScreen() {
         {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}
       />
       <SettingsPage lazy>
+        {online.length === 0 || projectSelected ? null : (
+          <UpdateAllProviders
+            // A failure belongs to the environments it ran on.
+            key={`update-all:${environments.map(({ environmentId }) => environmentId).join()}`}
+            environments={online}
+          />
+        )}
         {online.length === 0 ? (
           <Note key="none">
             {scopeConfigPending

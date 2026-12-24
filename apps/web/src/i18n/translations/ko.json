@@ -2832,6 +2832,8 @@
   "d401d208d8c246e9": [["total", "plural", { "other": ["제공자 업데이트 ", ["total"], "개 중 ", ["failed"], "개 실패"] }]],
   "c36d8cc2ca5c87b3": "제공자 업데이트 실패",
   "cddefc89c74b753c": "제공자 업데이트 실패",
+  "ee259f524d89c2a9": [["count", "plural", { "one": [["environment"], "에 업데이트 ", ["count"], "개가 있습니다."], "other": [["environment"], "에 업데이트 ", ["count"], "개가 있습니다."] }]],
+  "a2dc6f9019170ad9": [["count", "plural", { "one": [["environments"], "개 환경에 업데이트 ", ["count"], "개가 있습니다."], "other": [["environments"], "개 환경에 업데이트 ", ["count"], "개가 있습니다."] }]],
   "f6fa827ac8537e98": [["provider"], " 업데이트 중"],
   "a32905165825492a": [["count", "plural", { "other": ["제공자 ", ["count"], "개 업데이트 중"] }]],
   "d46fa2743ebbb495": [["providers"], " 업데이트가 진행 중입니다."],

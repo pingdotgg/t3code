@@ -3576,6 +3576,8 @@
   "d401d208d8c246e9": [["total", "plural", { "other": [["total"], " 個中 ", ["failed"], " 個のプロバイダーの更新に失敗しました"] }]],
   "c36d8cc2ca5c87b3": "プロバイダーの更新に失敗しました",
   "cddefc89c74b753c": "プロバイダーの更新に失敗しました",
+  "ee259f524d89c2a9": [["count", "plural", { "one": [["environment"], " に ", ["count"], " 件の更新があります。"], "other": [["environment"], " に ", ["count"], " 件の更新があります。"] }]],
+  "a2dc6f9019170ad9": [["count", "plural", { "one": [["environments"], " 個の環境に ", ["count"], " 件の更新があります。"], "other": [["environments"], " 個の環境に ", ["count"], " 件の更新があります。"] }]],
   "f6fa827ac8537e98": [["provider"], " を更新しています"],
   "a32905165825492a": [["count", "plural", { "other": [["count"], " 個のプロバイダーを更新しています"] }]],
   "d46fa2743ebbb495": [["providers"], " を更新中です。"],

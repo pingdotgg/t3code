@@ -3002,6 +3002,8 @@
   "d401d208d8c246e9": [["total", "plural", { "one": [["failed"], " of ", ["total"], " provider updates failed"], "other": [["failed"], " of ", ["total"], " provider updates failed"] }]],
   "c36d8cc2ca5c87b3": "Provider update failed",
   "cddefc89c74b753c": "Provider updates failed",
+  "ee259f524d89c2a9": [["count", "plural", { "one": [["count"], " update on ", ["environment"], "."], "other": [["count"], " updates on ", ["environment"], "."] }]],
+  "a2dc6f9019170ad9": [["count", "plural", { "one": [["count"], " update on ", ["environments"], " environments."], "other": [["count"], " updates on ", ["environments"], " environments."] }]],
   "f6fa827ac8537e98": ["Updating ", ["provider"]],
   "a32905165825492a": [["count", "plural", { "one": ["Updating ", ["count"], " providers"], "other": ["Updating ", ["count"], " providers"] }]],
   "d46fa2743ebbb495": [["providers"], " update in progress."],
