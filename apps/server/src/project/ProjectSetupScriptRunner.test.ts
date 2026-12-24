@@ -713,4 +713,39 @@ describe.skipIf(!fishAvailable)("fish setup completion", () => {
       if (Option.isSome(result)) assert.equal(result.value.exitCode !== 0, failed);
     }).pipe(Effect.provide(NodePtyAdapter.layer.pipe(Layer.provide(NodeServices.layer)))),
   );
+
+  it.live("passes quotes, backslashes and line breaks through to the script unchanged", () =>
+    Effect.gen(function* () {
+      const ptyAdapter = yield* PtyAdapter.PtyAdapter;
+      const command = `set v "it's a \\\\ b"\ntest "$v" = 'it\\'s a \\\\ b'\nand sh -c 'exit 7'`;
+      const { completion } = yield* setup({ command, shell: "fish", ptyAdapter });
+      const result = yield* completion.pipe(Effect.timeoutOption("8 seconds"));
+      assert.deepEqual(
+        Option.map(result, ({ exitCode }) => exitCode),
+        Option.some(7),
+      );
+    }).pipe(Effect.provide(NodePtyAdapter.layer.pipe(Layer.provide(NodeServices.layer)))),
+  );
+
+  it.live("fails a command fish cannot parse again on retry and shows the shell's error", () =>
+    Effect.gen(function* () {
+      const ptyAdapter = yield* PtyAdapter.PtyAdapter;
+      const { completion, start, outputLines } = yield* setup({
+        command: 'node "${HOME:-.}/x.mjs" setup',
+        shell: "fish",
+        ptyAdapter,
+      });
+      yield* completion.pipe(Effect.timeoutOption("8 seconds"));
+      yield* Queue.clear(outputLines);
+      const retry = yield* start;
+      if (retry.status !== "started" || retry.completion === undefined) {
+        return yield* Effect.die("retry did not start an observed run");
+      }
+      const result = yield* retry.completion.pipe(Effect.timeoutOption("8 seconds"));
+      assert.isTrue(Option.isSome(result) && result.value.exitCode !== 0);
+      expect(yield* Queue.clear(outputLines)).toContain(
+        "fish: ${ is not a valid variable in fish.",
+      );
+    }).pipe(Effect.provide(NodePtyAdapter.layer.pipe(Layer.provide(NodeServices.layer)))),
+  );
 });

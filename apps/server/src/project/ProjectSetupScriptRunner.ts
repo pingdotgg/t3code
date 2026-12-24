@@ -264,7 +264,9 @@ function wrapCommandForCompletion(
       ].join("; ");
     }
     case "fish":
-      return `begin\r${body}\rend; printf '\\n${sentinel}%s\\n' $status`;
+      // Fish parses a submitted line whole and keeps a rejected one in its editor, sentinel included.
+      // Quoted, the script always submits and `eval` reports its syntax errors as a status.
+      return `eval '${body.replace(/[\\']/g, "\\$&")}'; printf '\\n${sentinel}%s\\n' $status`;
     case "nushell": {
       const escaped = command.replace(/["\\\x00-\x1f]/g, (char) =>
         char === '"' || char === "\\" ? `\\${char}` : `\\u{${char.charCodeAt(0).toString(16)}}`,
