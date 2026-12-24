@@ -11,7 +11,8 @@ it("reparses only what a streaming reply added after its last finished paragraph
         `## ${topic} ${n}\n\nOpen [PR #${n}](https://github.com/org/repo/pull/${n}) or ` +
         `<https://example.com/${n}>, then run \`curl https://api.example.com/${n}\`:\n\n` +
         `\`\`\`sh\ncurl -fsS https://api.example.com/v1/items/${n}\n\`\`\`\n\n` +
-        `- Check https://status.example.com/${n} before retrying.\n- Then continue.\n\n`,
+        `- Check https://status.example.com/${n} before retrying.\n- Then continue.\n\n` +
+        `देखें https://docs.example.com/${n}। फिर चलाएँ।\n\n`,
     ).join("");
   // Two replies streaming side by side, each delta interleaved with the other's.
   const replies = [reply("Step"), reply("Stage")];
@@ -34,7 +35,9 @@ it("streams to the same output as rewriting each snapshot whole", () => {
     "```sh\ncurl https://fenced.dev\n\nhttps://still.fenced\n```\n\n",
     "- item https://list.dev\n\n  more https://list2.dev\n\n",
     "| a |\n|---|\n| https://t.dev |\n\nMath $x https://m.dev$ end\n\n",
-    "[late] https://r.dev\n\n[late]: https://def.dev\n\nCJK https://c.dev，后\n\n",
+    "CJK https://c.dev，后 **https://b.dev。** 然后\n\nदेखें https://d.dev। फिर https://e.dev॥\n\n",
+    "- www.f.dev，https://g.dev\n\n> https://q.dev。\n> https://q2.dev\n\n",
+    "[late] https://r.dev\n\n[late]: https://def.dev\n\n",
     "CRLF https://cr.dev\r\n\r\nend https://e.dev\n\n",
   ].join("");
   const other = "Another reply https://other.dev\n\nmore https://other2.dev\n\n";

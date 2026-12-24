@@ -19,9 +19,17 @@ const autolinkParser = unified()
   .use(remarkKeepWindowsProsePaths)
   .use(remarkEndAutolinksAtScriptPunctuation);
 
-/** Ending URLs at CJK punctuation rewrites the tree, so such text needs `markdownWithNativeAutolinks`' own parse. */
+const URL_INTO_SCRIPT_PUNCTUATION = new RegExp(
+  `(?:https?://|www\\.)[!-~]*${SCRIPT_PUNCTUATION.source}`,
+  "iu",
+);
+
+/**
+ * Ending a URL at script punctuation rewrites the tree, so text where one runs into such a mark
+ * needs `markdownWithNativeAutolinks`' own parse. Marks elsewhere leave the tree alone.
+ */
 export const needsOwnAutolinkParse = (markdown: string): boolean =>
-  SCRIPT_PUNCTUATION.test(markdown);
+  URL_INTO_SCRIPT_PUNCTUATION.test(markdown);
 
 // md4c's `$` math rule: a run of one or two `$` opens after a line start, whitespace or punctuation
 // and closes, with the same run length, before a line end, whitespace or punctuation.
@@ -159,8 +167,8 @@ function settledEnd(tree: Root, source: string): number {
   return 0;
 }
 
-// Definitions (`]:`) link text on either side of them; CR, a BOM and script punctuation change
-// where blocks, offsets and URLs end. Such replies are rewritten whole.
+// Definitions (`]:`) link text on either side of them; CR and a BOM change where blocks and
+// offsets end. Such replies are rewritten whole.
 const UNSETTLED = /\]:|[\r\uFEFF]/;
 // Replies streaming side by side, and the messages prewarmed between their deltas, each keep one.
 const MAX_SETTLED_DOCUMENTS = 8;
@@ -180,8 +188,7 @@ export function createNativeAutolinker(): (markdown: string) => string {
   const documents: Settled[] = [];
   return (markdown) => {
     if (!HTTP_SCHEME.test(markdown)) return markdown;
-    if (UNSETTLED.test(markdown) || needsOwnAutolinkParse(markdown))
-      return wholeNativeAutolinks(markdown);
+    if (UNSETTLED.test(markdown)) return wholeNativeAutolinks(markdown);
     let index = -1;
     documents.forEach((document, at) => {
       const longer = document.source.length > (documents[index]?.source.length ?? -1);
