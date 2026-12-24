@@ -1,4 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  inlineContextReferenceReplacement,
+  mapCapturedTextRange,
+  removeInlineContextReference,
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { decodeUndeclaredUtf8Html } from "@t3tools/client-runtime/file-preview";
 import { IMAGE_ATTACHMENT_MAX_EDGE } from "@t3tools/client-runtime/image-attachment-size";
@@ -38,7 +43,16 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
 } from "@t3tools/contracts/chatAttachment";
+import {
+  COMPOSER_CONTEXT_MAX_RECORDS,
+  ComposerContextId,
+  type FileContextRecord,
+} from "@t3tools/contracts/composerContext";
 import type { ServerConfig } from "@t3tools/contracts/server";
+import {
+  collectComposerContextReferences,
+  sanitizeComposerContextLabel,
+} from "@t3tools/shared/composerContextReferences";
 import { T3UIKit, type PickedAttachment } from "app-t3uikit";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -54,7 +68,12 @@ import { randomUUID, t3Platform } from "../platform/native.ts";
 import { showAlert, showCameraError } from "../ui/uikit.ts";
 import { discardAttachmentFiles } from "./attachmentCache.ts";
 import { assetEnvironment } from "./assets.ts";
-import { readComposerDraft, setNewChatTarget } from "./composerDrafts.ts";
+import {
+  addComposerDraftRecord,
+  readComposerDraft,
+  setComposerDraftText,
+  setNewChatTarget,
+} from "./composerDrafts.ts";
 import { environmentPresentations } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -387,12 +406,60 @@ export function readDraftAttachments(key: string): ReadonlyArray<DraftAttachment
 
 export function removeDraftAttachment(key: string, environmentId: EnvironmentId, id: string): void {
   const attachments = readDraftAttachments(key);
+  const draft = readComposerDraft(key);
+  const contextIds = draft.records.flatMap((record) =>
+    "attachmentId" in record && record.attachmentId === id ? [record.contextId] : [],
+  );
+  let nextText = draft.text;
+  for (const contextId of contextIds) {
+    nextText = removeInlineContextReference(nextText, contextId).prompt;
+  }
+  Atom.batch(() => {
+    if (nextText !== draft.text) setComposerDraftText(key, nextText);
+    setDraft(
+      key,
+      environmentId,
+      attachments.filter((attachment) => attachment.id !== id),
+    );
+  });
+  discardAttachmentFiles(attachments.filter((attachment) => attachment.id === id));
+}
+
+/** Drops voice attachments whose last inline chip was just removed from the draft text. */
+export function pruneUnreferencedVoiceAttachments(
+  key: string,
+  environmentId: EnvironmentId,
+  previousText: string,
+  nextText: string,
+): void {
+  const previousIds = new Set(
+    collectComposerContextReferences(previousText).map((reference) => reference.contextId),
+  );
+  if (previousIds.size === 0) return;
+  const nextIds = new Set(
+    collectComposerContextReferences(nextText).map((reference) => reference.contextId),
+  );
+  const droppedAttachmentIds = new Set(
+    readComposerDraft(key).records.flatMap((record) =>
+      record.kind === "file" &&
+      "attachmentId" in record &&
+      voiceMessageDuration(record) !== null &&
+      previousIds.has(record.contextId) &&
+      !nextIds.has(record.contextId)
+        ? [record.attachmentId]
+        : [],
+    ),
+  );
+  if (droppedAttachmentIds.size === 0) return;
+  const attachments = readDraftAttachments(key);
+  const removed = attachments.filter((attachment) => droppedAttachmentIds.has(attachment.id));
+  if (removed.length === 0) return;
   setDraft(
     key,
     environmentId,
-    attachments.filter((attachment) => attachment.id !== id),
+    attachments.filter((attachment) => !droppedAttachmentIds.has(attachment.id)),
   );
-  discardAttachmentFiles(attachments.filter((attachment) => attachment.id === id));
+  discardAttachmentFiles(removed);
 }
 
 export function clearDraftAttachments(key: string, environmentId: EnvironmentId): void {
@@ -589,6 +656,12 @@ export async function addVoiceRecording(input: {
   readonly signal: AbortSignal;
   readonly maxBytes: number;
   readonly existingCount: number;
+  readonly insertion?: {
+    readonly text: string;
+    readonly start: number;
+    readonly end: number;
+  };
+  readonly onInserted?: (text: string, cursor: number) => void;
 }): Promise<void> {
   if (input.signal.aborted) return;
   const limit = clampFileAttachmentUploadBytes(input.maxBytes);
@@ -604,6 +677,8 @@ export async function addVoiceRecording(input: {
     ? await copyM4aRecording(input.path, name, limit)
     : await saveWavRecording(await input.decode(), limit);
   const existing = readDraftAttachments(input.key);
+  const draft = readComposerDraft(input.key);
+  const usedIds = new Set<string>(draft.records.map((record) => record.contextId));
   if (
     input.signal.aborted ||
     existing.length + input.existingCount >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS
@@ -615,7 +690,54 @@ export async function addVoiceRecording(input: {
       message: mNow(ATTACHMENT_LIMIT_MESSAGE),
     });
   }
-  setDraft(input.key, input.environmentId, [...existing, attachment]);
+  if (draft.records.length >= COMPOSER_CONTEXT_MAX_RECORDS) {
+    await t3Platform().removeCacheFiles(attachment.path);
+    throw new VoiceTranscriptionError({
+      code: "transcription-failed",
+      message: mNow(
+        msg`Remove context items until there are at most ${{ max: COMPOSER_CONTEXT_MAX_RECORDS }}.`,
+      ),
+    });
+  }
+  const baseId = attachment.id.replace(/[^a-z0-9_-]/gi, "_").slice(0, 110) || "file";
+  let contextId = baseId;
+  for (let suffix = 2; usedIds.has(contextId); suffix += 1) contextId = `${baseId}_${suffix}`;
+  const label = sanitizeComposerContextLabel("Voice", "file");
+  const record: FileContextRecord = {
+    version: 1,
+    kind: "file",
+    contextId: ComposerContextId.make(contextId),
+    label,
+    attachmentId: attachment.id,
+    name: attachment.name,
+    mimeType: attachment.mimeType,
+    sizeBytes: attachment.sizeBytes,
+  };
+  const range = input.insertion ? mapCapturedTextRange(input.insertion, draft.text) : null;
+  const edit = inlineContextReferenceReplacement(
+    draft.text,
+    range ?? { start: draft.text.length, end: draft.text.length },
+    [{ kind: "file", contextId: record.contextId, label: record.label }],
+  );
+  const nextText = draft.text.slice(0, edit.start) + edit.text + draft.text.slice(edit.end);
+  const cursor = edit.start + edit.text.length;
+  let added = false;
+  Atom.batch(() => {
+    added = addComposerDraftRecord(input.key, record);
+    if (!added) return;
+    setComposerDraftText(input.key, nextText);
+    setDraft(input.key, input.environmentId, [...existing, attachment]);
+  });
+  if (!added) {
+    await t3Platform().removeCacheFiles(attachment.path);
+    throw new VoiceTranscriptionError({
+      code: "transcription-failed",
+      message: mNow(
+        msg`Remove context items until there are at most ${{ max: COMPOSER_CONTEXT_MAX_RECORDS }}.`,
+      ),
+    });
+  }
+  input.onInserted?.(nextText, cursor);
 }
 
 async function copyM4aRecording(

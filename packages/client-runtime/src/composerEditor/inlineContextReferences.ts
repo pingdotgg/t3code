@@ -1,4 +1,8 @@
-import type { ComposerContextId, ComposerContextKind } from "@t3tools/contracts/composerContext";
+import type {
+  ComposerContextId,
+  ComposerContextKind,
+  OrchestrationMessageContext,
+} from "@t3tools/contracts/composerContext";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
@@ -148,4 +152,47 @@ export function ensureInlineContextReferences(
     result = appendInlineContextReference(result, reference);
   }
   return result;
+}
+
+/** Uploads change attachment ids; keep context bindings attached to the same ordered file. */
+export function uploadedComposerContext(
+  context: OrchestrationMessageContext | undefined,
+  drafts: readonly { readonly id: string }[],
+  uploaded: readonly { readonly id?: string }[],
+): OrchestrationMessageContext | undefined {
+  if (!context) return undefined;
+  const ids = new Map(drafts.map((draft, index) => [draft.id, uploaded[index]?.id]));
+  return {
+    version: 1,
+    records: context.records.map((record) =>
+      "attachmentId" in record
+        ? { ...record, attachmentId: ids.get(record.attachmentId) ?? record.attachmentId }
+        : record,
+    ),
+  };
+}
+
+/** Follows edits made after a caret was captured; returns null if a selection or edit touched it. */
+export function mapCapturedTextRange(
+  captured: { readonly text: string; readonly start: number; readonly end: number },
+  text: string,
+): { start: number; end: number } | null {
+  if (captured.text === text) return { start: captured.start, end: captured.end };
+  if (captured.start !== captured.end) return null;
+  const previous = captured.text;
+  const shared = Math.min(previous.length, text.length);
+  let prefix = 0;
+  while (prefix < shared && previous[prefix] === text[prefix]) prefix += 1;
+  let suffix = 0;
+  while (
+    suffix < shared - prefix &&
+    previous[previous.length - 1 - suffix] === text[text.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+  // Text typed at the caret lands after it, so the insertion stays before that text.
+  if (captured.start <= prefix) return { start: captured.start, end: captured.end };
+  if (captured.start < previous.length - suffix) return null;
+  const caret = captured.start + text.length - previous.length;
+  return { start: caret, end: caret };
 }

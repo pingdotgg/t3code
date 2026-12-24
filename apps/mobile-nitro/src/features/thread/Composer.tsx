@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { uploadedComposerContext } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   formatComposerModelMention,
   type ComposerModelMentionOccurrence,
@@ -104,6 +105,7 @@ import {
   draftImportsPending,
   pickDraftAttachments,
   previewDraftAttachments,
+  pruneUnreferencedVoiceAttachments,
   readDraftAttachments,
   removeDraftAttachment,
   restoreDraftAttachments,
@@ -986,9 +988,10 @@ export const Composer = memo(function Composer(props: {
     ownerKey: composerKey,
     recordingHandler:
       acceptsAudio && rawAudioEnabled
-        ? (path, { signal, durationMillis }) =>
-            addVoiceRecording({
-              key: composerDraftKey(props.threadRef),
+        ? (path, { signal, durationMillis, draft }) => {
+            const key = composerDraftKey(props.threadRef);
+            return addVoiceRecording({
+              key,
               environmentId,
               path,
               driver: audioModel?.driver,
@@ -999,7 +1002,12 @@ export const Composer = memo(function Composer(props: {
               signal,
               maxBytes: maxAudioBytes,
               existingCount: keptAttachments.length,
-            })
+              ...(draft ? { insertion: { text: draft.text, ...draft.selection } } : {}),
+              onInserted: (text, cursor) => {
+                if (latestDraftKey.current === key) latestReplaceDraft.current(text, cursor);
+              },
+            });
+          }
         : null,
     label: props.run !== undefined ? m(msg("Thread")) : m(msg("New thread")),
     readDraft: () => {
@@ -1303,6 +1311,7 @@ export const Composer = memo(function Composer(props: {
       return;
     }
     let references: ReadonlyArray<ChatAttachment> = [];
+    let sentRecords = records;
     if (sending.length > 0 && props.onSend === undefined) {
       setUploading(true);
       const uploaded = await uploadAttachmentsForSend(environmentId, sending);
@@ -1312,6 +1321,8 @@ export const Composer = memo(function Composer(props: {
         return;
       }
       references = uploaded.references;
+      sentRecords =
+        uploadedComposerContext({ version: 1, records }, sending, references)?.records ?? records;
     }
     const releaseAttachments = takeDraftAttachments(draftKey, environmentId, sending);
     // Only a message can wait. The outbox keeps a new chat, and a side chat fails at once.
@@ -1366,7 +1377,7 @@ export const Composer = memo(function Composer(props: {
         sendingReviewCommentIds,
         records.length,
       );
-      const sideRecords = [...records, ...(reviewComments.context?.records ?? [])];
+      const sideRecords = [...sentRecords, ...(reviewComments.context?.records ?? [])];
       const started = await startSideChat({
         source: props.threadRef,
         prompt: restoreAttachmentOnlyBootstrapPrompt(reviewComments.text, references.length > 0),
@@ -1410,7 +1421,7 @@ export const Composer = memo(function Composer(props: {
       sendingReviewCommentIds,
       records.length,
     );
-    const mergedRecords = [...records, ...(reviewComments.context?.records ?? [])];
+    const mergedRecords = [...sentRecords, ...(reviewComments.context?.records ?? [])];
     // The comments just left their own file, so the saved message carries them from here.
     messageSent();
     messageSent = keepUnsentMessage(draftKey, reviewComments.text, mergedRecords);
@@ -2014,7 +2025,11 @@ export const Composer = memo(function Composer(props: {
               attachments={attachments}
               queued={keptAttachments}
               enabled={editable}
-              onRemove={(id) => removeDraftAttachment(draftKey, environmentId, id)}
+              onRemove={(id) => {
+                removeDraftAttachment(draftKey, environmentId, id);
+                const text = readComposerDraft(draftKey).text;
+                if (text !== draftRef.current) replaceDraft(text);
+              }}
               onRemoveQueued={(id) => {
                 removeQueuedRunEditAttachment(props.threadRef, id);
                 // The native editor holds its own text, so it takes the draft without that chip.
@@ -2089,6 +2104,7 @@ export const Composer = memo(function Composer(props: {
                   draftRef.current = state.text;
                   setDraft(state.text);
                   setComposerDraftText(draftKey, state.text);
+                  pruneUnreferencedVoiceAttachments(draftKey, environmentId, previous, state.text);
                   track(state.text, { start: state.selectionStart, end: state.selectionEnd });
                   editor.current?.setChips(state.text, chipsFor(state.text));
                   offerToSecurePastedKeys(previous, state.text);
@@ -2147,7 +2163,11 @@ export const Composer = memo(function Composer(props: {
                     limit={splitExpanded ? 3 : 1}
                     {...(editable
                       ? {
-                          onRemove: (id) => removeDraftAttachment(draftKey, environmentId, id),
+                          onRemove: (id) => {
+                            removeDraftAttachment(draftKey, environmentId, id);
+                            const text = readComposerDraft(draftKey).text;
+                            if (text !== draftRef.current) replaceDraft(text);
+                          },
                         }
                       : {})}
                     onPreview={(id) => {

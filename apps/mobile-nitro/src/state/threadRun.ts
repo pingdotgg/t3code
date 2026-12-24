@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { uploadedComposerContext } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import {
   makeQueuedRunEditStore,
@@ -529,6 +530,12 @@ export async function saveQueuedRunEdit(
   );
   if (uploaded._tag === "Failed") return finish(false) ? uploaded.message : null;
   const attachments = [...keptAttachments, ...uploaded.references];
+  const reboundAddedRecords =
+    uploadedComposerContext(
+      addedRecords.length > 0 ? { version: 1, records: addedRecords } : undefined,
+      added,
+      uploaded.references,
+    )?.records ?? addedRecords;
   // The composer draft holds the mentions; the message's attachment records stay on edit.context.
   const keptRecords = (edit.context?.records ?? []).filter(
     (record) =>
@@ -536,7 +543,7 @@ export async function saveQueuedRunEdit(
       attachments.some((attachment) => attachment.id === record.attachmentId),
   );
   const recordsChanged =
-    addedRecords.length > 0 || keptRecords.length !== (edit.context?.records.length ?? 0);
+    reboundAddedRecords.length > 0 || keptRecords.length !== (edit.context?.records.length ?? 0);
   const result = await runAtomCommand(appAtomRegistry, threadEnvironment.editQueuedRun, {
     environmentId: ref.environmentId,
     input: {
@@ -553,7 +560,7 @@ export async function saveQueuedRunEdit(
                 version: 1,
                 records: [
                   ...new Map(
-                    [...keptRecords, ...addedRecords].map(
+                    [...keptRecords, ...reboundAddedRecords].map(
                       (record) => [record.contextId, record] as const,
                     ),
                   ).values(),

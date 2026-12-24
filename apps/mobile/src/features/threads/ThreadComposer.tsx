@@ -558,7 +558,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     ownerKey: composerDraftKey,
     recordingHandler:
       acceptsAudio && rawAudioEnabled
-        ? (uri, { signal, durationMillis }) =>
+        ? (uri, { signal, durationMillis, draft }) =>
             attachVoiceRecording({
               driver: selectedProviderStatus?.driver,
               selectableModels: modelOptions
@@ -573,6 +573,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               uri,
               signal,
               maxBytes: maxAudioBytes,
+              ...(draft ? { insertion: { text: draft.text, ...draft.selection } } : {}),
               readExistingCount: () => {
                 if (!queuedEdit) return 0;
                 const edit = getQueuedRunEdit(composerOwnerKey);

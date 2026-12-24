@@ -21,6 +21,7 @@ import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { uploadedComposerContext } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -364,6 +365,7 @@ async function deliver(chat: QueuedNewChat) {
     const workspace = await pullRequestWorkspace(chat, signal);
     if (workspace === null || signal.aborted) return;
     const isWorktree = workspace.workspaceMode === "worktree";
+    const context = uploadedComposerContext(chat.context, chat.attachments, uploaded.references);
     const result = await runAtomCommand(
       appAtomRegistry,
       threadEnvironment.startTurn,
@@ -378,7 +380,7 @@ async function deliver(chat: QueuedNewChat) {
             role: "user",
             text: restoreAttachmentOnlyBootstrapPrompt(chat.text, uploaded.references.length > 0),
             attachments: uploaded.references,
-            ...(chat.context ? { context: chat.context } : {}),
+            ...(context ? { context } : {}),
           },
           modelSelection: chat.modelSelection,
           titleSeed: chat.title,

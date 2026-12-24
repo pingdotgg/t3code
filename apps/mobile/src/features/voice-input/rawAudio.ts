@@ -19,7 +19,10 @@ import {
   removePersistedComposerAttachmentFile,
 } from "../../lib/composerImages";
 import { startComposerDraftOperation } from "../../state/composerDraftOperations";
-import { appendComposerDraftAttachments } from "../../state/use-composer-drafts";
+import {
+  appendComposerDraftAttachments,
+  type ComposerDraftInsertion,
+} from "../../state/use-composer-drafts";
 import { decodeRecording } from "./voiceDestination";
 
 export async function attachVoiceRecording(input: {
@@ -31,6 +34,7 @@ export async function attachVoiceRecording(input: {
   readonly durationMillis: number | undefined;
   readonly signal: AbortSignal;
   readonly maxBytes: number;
+  readonly insertion?: ComposerDraftInsertion;
   readonly readExistingCount: () => number | null;
 }) {
   const operation = startComposerDraftOperation(input.draftKey);
@@ -61,6 +65,8 @@ export async function attachVoiceRecording(input: {
       return "cancelled" as const;
     }
     const rejected = appendComposerDraftAttachments(input.draftKey, [attachment], {
+      appendReference: true,
+      ...(input.insertion ? { insertion: input.insertion } : {}),
       maxAttachments: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - existingCount,
     });
     if (rejected) {

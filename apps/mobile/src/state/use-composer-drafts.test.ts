@@ -917,6 +917,39 @@ describe("mobile composer drafts", () => {
     expect(cutComposerDraftImageIds(getComposerDraftSnapshot(key), environmentId).size).toBe(0);
   });
 
+  it("keeps inline voice recording references at the captured caret and across persistence", () => {
+    const key = "environment-1:voice-inline";
+    const recording = {
+      type: "file" as const,
+      id: "voice-1",
+      name: "recording-1700000000000.wav",
+      mimeType: "audio/wav",
+      sizeBytes: 32_044,
+      fileUri: "file:///documents/t3-composer-attachments/voice-1.wav",
+    };
+    setComposerDraftText(key, "before after");
+    appendComposerDraftAttachments(key, [recording], {
+      appendReference: true,
+      insertion: { text: "before after", start: 7, end: 7 },
+    });
+    const draft = getComposerDraftSnapshot(key);
+    expect(draft.context?.records).toEqual([
+      expect.objectContaining({
+        kind: "file",
+        label: "Voice",
+        attachmentId: "voice-1",
+        name: recording.name,
+      }),
+    ]);
+    const ref = formatComposerContextReference(draft.context!.records[0]!);
+    expect(draft.text).toBe(`before ${ref} after`);
+    const [, migrated] = migrateLegacyNewTaskDraft(key, draft, "2026-12-24T00:00:00.000Z");
+    expect(migrated.text).toBe(draft.text);
+    expect(migrated.context?.records).toEqual(draft.context?.records);
+    setComposerDraftText(key, "before after");
+    expect(getComposerDraftSnapshot(key).attachments).toEqual([]);
+  });
+
   it("drops duplicate attachments, releases their files, and keeps them on restore", async () => {
     const outboxLoad = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
     onTestFinished(() => outboxLoad.mockRestore());

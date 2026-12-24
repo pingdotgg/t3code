@@ -1,7 +1,9 @@
-import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
-import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
+import {
+  leadingBoundary,
+  mapCapturedTextRange,
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { useAtomValue } from "@effect/atom-react";
-import { getMessages, msg } from "gt-react-native";
+import { getMessages, mSource, msg } from "gt-react-native";
 
 import {
   EnvironmentId as EnvironmentIdSchema,
@@ -239,25 +241,7 @@ function mapCapturedRange(
   captured: ComposerDraftInsertion,
   text: string,
 ): { start: number; end: number } | null {
-  if (captured.text === text) return captured;
-  // A replaced selection is not safe to delete after edits; only a caret follows them.
-  if (captured.start !== captured.end) return null;
-  const previous = captured.text;
-  const shared = Math.min(previous.length, text.length);
-  let prefix = 0;
-  while (prefix < shared && previous[prefix] === text[prefix]) prefix += 1;
-  let suffix = 0;
-  while (
-    suffix < shared - prefix &&
-    previous[previous.length - 1 - suffix] === text[text.length - 1 - suffix]
-  ) {
-    suffix += 1;
-  }
-  // Text typed at the caret lands after it, so the insertion stays before that text.
-  if (captured.start <= prefix) return captured;
-  if (captured.start < previous.length - suffix) return null;
-  const caret = captured.start + text.length - previous.length;
-  return { start: caret, end: caret };
+  return mapCapturedTextRange(captured, text);
 }
 
 /** Keep a caret after the insertion where it was, or the next keystroke lands before typed text. */
@@ -752,7 +736,10 @@ function attachmentContextRecord(
   const common = {
     version: 1 as const,
     contextId,
-    label: sanitizeComposerContextLabel(attachment.name, attachment.type),
+    label:
+      voiceMessageDuration(attachment) === null
+        ? sanitizeComposerContextLabel(attachment.name, attachment.type)
+        : mSource(msg("Voice")),
     attachmentId: attachment.id,
     name: attachment.name,
     mimeType: attachment.mimeType,
@@ -768,10 +755,9 @@ function restoreMissingComposerFileReferences(
   draft: ComposerDraft,
   attachments = draft.attachments,
 ): ComposerDraft {
-  let text = withoutVoiceReferences(draft.text, draft.context, draft.attachments);
-  let changed = text !== draft.text;
-  const context = changed ? referencedComposerContext(text, draft.context) : draft.context;
-  const records = [...(context?.records ?? [])];
+  let text = draft.text;
+  let changed = false;
+  const records = [...(draft.context?.records ?? [])];
   const usedIds = new Set<string>(records.map((record) => record.contextId));
   const referenced = new Set(
     collectComposerContextReferences(text).map(
@@ -1692,7 +1678,6 @@ export function appendComposerDraftAttachments(
       replaceComposerContextReferences(existing.text, () => "").trim().length === 0;
     const needsReference = (attachment: DraftComposerAttachment) =>
       options?.appendReference === true &&
-      voiceMessageDuration(attachment) === null &&
       !(skipImageReferences && isImageDraftAttachment(attachment));
     const plan = (retained: ComposerDraft, allowReferences: boolean) => {
       const seen = [...retained.attachments];
