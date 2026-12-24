@@ -3775,11 +3775,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       runtimeMode: compatibleRuntimeMode,
       runtimeModeCeilingDenial,
       runtimeModeLimits,
-      // Writing to customAnswer clears selected options and is ignored when selections are required.
+      // Only a note can carry a path alongside selected or required options.
       canInsertComposerText:
         acceptsComposerText &&
-        (activePendingProgress?.selectedOptionValues.length ?? 0) === 0 &&
-        !requiresSelections,
+        (activePendingProgress?.activeQuestion?.supportsNote ||
+          ((activePendingProgress?.selectedOptionValues.length ?? 0) === 0 && !requiresSelections)),
       target,
     });
 
@@ -5120,6 +5120,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       answers={activePendingDraftAnswers}
                       questionIndex={activePendingQuestionIndex}
                       onToggleOption={onSelectActivePendingUserInputOption}
+                      onFocusNote={focusComposer}
                       onAdvance={onAdvanceActivePendingUserInput}
                       onDismiss={onDismissActivePendingUserInput}
                     />

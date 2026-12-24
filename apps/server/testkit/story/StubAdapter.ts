@@ -277,6 +277,7 @@ export const make = (input: {
               messageId: steer.message.messageId,
               text: steer.message.text,
               requeuedIfUnread: steer.requeuedIfUnread === true,
+              delegatedCompletion: steer.message.delegatedCompletion !== undefined,
               raw: steer,
             })
             .pipe(Effect.asVoid),
@@ -298,6 +299,7 @@ export const make = (input: {
               decision: response.decision,
               feedback: response.feedback,
               answers: response.answers,
+              notesByQuestionId: response.notesByQuestionId,
             })
             .pipe(Effect.asVoid),
         applyModelSelection: ({ providerThread, modelSelection }) =>

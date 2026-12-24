@@ -809,12 +809,30 @@ describe("Regressions: Steering & Stop Safety", () => {
   });
 
   it.effect(
-    "[PR #52085] refuses an agent steer into a turn waiting on a live user question",
+    "[PR #52085] refuses an agent steer on a live question and delivers the user's answer and note",
     () => {
       const t1 = Thread.ref("no-agent-steer-on-question");
+      const reply = { answers: { color: "Blue" }, notesByQuestionId: { color: "Navy" } };
       return story(
         Story.runningTurn(t1, "ask user"),
         Story.emit(Provider.userInputRequest(t1, { id: "q-live" })),
+        Story.emit(
+          Provider.turnItem(t1, {
+            id: "question-card",
+            type: "user_input_request",
+            requestId: RuntimeRequestId.make("q-live"),
+            status: "waiting",
+            questions: [
+              {
+                id: "color",
+                header: "Color",
+                question: "Which color?",
+                options: [],
+                supportsNote: true,
+              },
+            ],
+          }),
+        ),
 
         Story.when(
           Thread.steer(t1, "agent nudge", {
@@ -824,6 +842,9 @@ describe("Regressions: Steering & Stop Safety", () => {
         ),
         Story.rejected("OrchestratorSteerBlockedByQuestionError"),
 
+        Story.when(Thread.respond(t1, "q-live", reply)),
+        Story.call(Provider.respondToRuntimeRequest, { threadId: t1, ...reply }),
+        Story.succeed(Provider.respondToRuntimeRequest),
         Story.emit(Provider.turnCompleted(t1)),
         Story.runs(t1, ["completed"]),
       );

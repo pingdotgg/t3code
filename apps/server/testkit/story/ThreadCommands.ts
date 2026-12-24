@@ -22,6 +22,7 @@ import type {
   ProviderInteractionMode,
   ProviderUserInputAnswers,
   RuntimeMode,
+  UserInputNotes,
 } from "@t3tools/contracts/providerPolicy";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -584,6 +585,7 @@ export const Thread = {
     input: {
       readonly decision?: ProviderApprovalDecision;
       readonly answers?: ProviderUserInputAnswers;
+      readonly notesByQuestionId?: UserInputNotes;
       readonly feedback?: string;
     },
   ): CommandBuilder => ({
@@ -814,7 +816,7 @@ export const Thread = {
       readonly worktreePath?: string | null;
       readonly expectedWorktreePath?: string | null;
       readonly expectedEmpty?: boolean;
-      readonly continuation?: { readonly text: string } | "resume";
+      readonly continuation?: "resume";
     },
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
@@ -823,14 +825,14 @@ export const Thread = {
     build: Effect.fn("Story.Thread.updateMetadata")(function* (ctx, tid) {
       const { continuation, ...rest } = fields;
       const input =
-        continuation === "resume"
-          ? {
+        continuation === undefined
+          ? undefined
+          : {
               resumeRunId: yield* orFail(
                 activeRunId(yield* projectionOf(ctx.orchestrator, tid)),
-                "thread.metadata.update: no run to resume",
+                "thread.metadata.update: no run to continue",
               ),
-            }
-          : continuation;
+            };
       return {
         type: "thread.metadata.update",
         commandId: ctx.nextCommandId("metadata"),
