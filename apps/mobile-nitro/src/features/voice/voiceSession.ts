@@ -200,12 +200,21 @@ export async function playRecording(path: string, signal: AbortSignal): Promise<
   try {
     await new Promise<void>((resolve, reject) => {
       signal.addEventListener("abort", () => resolve(), { once: true });
+      let started = false;
+      let heard = false;
       player.setOnStatus((status) => {
         if (status.didJustFinish) resolve();
         else if (status.error) reject(new Error(status.error));
+        else if (status.playing) heard = true;
+        // A call or another app can take the audio, after which nothing else reports an end.
+        else if (heard) resolve();
+        else if (status.isLoaded && !started) {
+          // Android ignores `play` until the file is loaded.
+          started = true;
+          player.play();
+        }
       });
       player.load(path.startsWith("file:") ? path : `file://${path}`);
-      player.play();
     });
   } finally {
     player.setOnStatus(undefined);

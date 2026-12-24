@@ -259,7 +259,7 @@ export function SpeechEngineSection(props: { readonly environmentId: Environment
                 ? m(msg("The speech engine is busy."))
                 : loadState === "unloaded"
                   ? m(msg("No speech model is loaded."))
-                  : m(msg("The model reloads the next time you transcribe.")),
+                  : m(msg("Loads again when you transcribe.")),
           })}
     >
       <MenuRow
@@ -290,7 +290,6 @@ export function SpeechEngineSection(props: { readonly environmentId: Environment
       />
       {loadState === undefined ? null : (
         <ActionRow
-          icon="brain"
           title={m(msg("Unload now"))}
           busy={busy === "unload"}
           disabled={disabled || loadState !== "loaded"}

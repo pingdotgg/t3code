@@ -303,6 +303,7 @@ export function VoiceModelRow(props: {
         <ListActionRow
           icon="xmark"
           label={model.name}
+          oneLine
           description={
             model.state === "verifying"
               ? gt`Verifying download…`
@@ -364,6 +365,8 @@ export function LocalModelChoice(props: {
   const pending = voice.models.find(isDownloading);
   return (
     <ListRow
+      icon="waveform"
+      oneLine
       label={active?.model ?? gt`Local model`}
       description={
         pending
@@ -373,8 +376,8 @@ export function LocalModelChoice(props: {
           : active
             ? gt`Local model · ${{ size: formatBytes(active.size) }}`
             : voice.canManage
-              ? gt`No model installed · Choose one to download`
-              : gt`No model installed · Add one using ${{ product: "T3 Code" }} on ${{ environment: props.label }}`
+              ? gt`Choose a model to download`
+              : gt`Add a model on ${{ environment: props.label }}`
       }
       selected={props.selected}
       onPress={() => {
@@ -454,14 +457,14 @@ export function SpeechEngineSection(props: {
       />
       {tracked ? (
         <ListActionRow
-          icon="brain"
           label={gt`Unload now`}
+          oneLine
           description={
             loadState === "busy"
               ? gt`The speech engine is busy.`
               : loadState === "unloaded"
                 ? gt`No speech model is loaded.`
-                : gt`The model reloads the next time you transcribe.`
+                : gt`Loads again when you transcribe.`
           }
           loading={voice.busy}
           disabled={disabled || loadState !== "loaded"}
@@ -501,6 +504,7 @@ export function EnvironmentVoiceStatus(props: {
     return (
       <VoiceStatusRow
         label={gt`Local model`}
+        oneLine
         description={
           !voice.connection
             ? gt`Not available on this environment`
@@ -523,6 +527,7 @@ export function EnvironmentVoiceStatus(props: {
     return (
       <ListRow
         label={active}
+        oneLine
         description={gt`Ready on ${{ environment: props.label }}`}
         onPress={openModels}
       />
@@ -531,7 +536,8 @@ export function EnvironmentVoiceStatus(props: {
     return (
       <VoiceStatusRow
         label={gt`Local model`}
-        description={gt`No model installed · Add one using ${{ product: "T3 Code" }} on ${{ environment: props.label }}`}
+        oneLine
+        description={gt`Add a model on ${{ environment: props.label }}`}
       />
     );
   return (
@@ -573,7 +579,8 @@ function RecommendedModelRow(props: {
     return (
       <ListRow
         label={gt`Local model`}
-        description={gt`No model installed · Choose one to download`}
+        oneLine
+        description={gt`Choose a model to download`}
         onPress={props.onChoose}
       />
     );
@@ -582,6 +589,7 @@ function RecommendedModelRow(props: {
     <ListActionRow
       icon="tray.and.arrow.down"
       label={gt`Download ${{ model: choice.model.name }}`}
+      oneLine
       description={
         choice.language
           ? gt`Recommended for ${{ language: speechLanguageLabel(choice.language, locale) }} · ${{ size }}`

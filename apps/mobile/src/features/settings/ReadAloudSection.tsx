@@ -270,7 +270,7 @@ export function ReadAloudSection() {
     <>
       <ListSection
         title={gt`Read aloud`}
-        footer={gt`Hosted providers receive response text through your selected environment, use API billing, and share keys with dictation. A local model runs on that environment. Playback stops when you leave the thread.`}
+        footer={gt`Cloud providers receive the text and bill your API key.`}
       >
         <ListActionRow
           label={gt`Speech provider`}
@@ -345,10 +345,7 @@ export function ReadAloudSection() {
         )}
       </ListSection>
       {install && prepared && selectedModel && (
-        <ListSection
-          title={gt`Local model`}
-          footer={gt`Runs on the selected environment, so replies are read without leaving it.`}
-        >
+        <ListSection title={gt`Local model`} footer={gt`Runs on the selected environment.`}>
           {downloading ? (
             <ListActionRow
               label={gt`Cancel ${{ name: selectedModel.name }} download`}
@@ -381,11 +378,11 @@ export function ReadAloudSection() {
       {wordTiming && prepared && settings.provider !== "off" && (
         <ListSection
           title={gt`Word timing`}
-          footer={gt`Follows each spoken word exactly and starts reading right at the word you pick. Without it, the highlight is estimated. The model is for non-commercial use only.`}
+          footer={gt`Follows each spoken word exactly. For non-commercial use only.`}
         >
           {timingDownloading ? (
             <ListActionRow
-              label={gt`Cancel word timing download`}
+              label={gt`Cancel download`}
               detail={
                 wordTiming.state === "verifying"
                   ? gt`Verifying…`
@@ -403,7 +400,7 @@ export function ReadAloudSection() {
             />
           ) : wordTiming.state === "installed" ? (
             <ListActionRow
-              label={gt`Delete the word timing model`}
+              label={gt`Delete model`}
               detail={gt`Installed`}
               tone="danger"
               disabled={!canManage}
@@ -413,7 +410,7 @@ export function ReadAloudSection() {
             />
           ) : (
             <ListActionRow
-              label={gt`Download the word timing model`}
+              label={gt`Download model`}
               detail={gt`${{ size: Math.round(wordTiming.size / 1024 / 1024) }} MB`}
               disabled={!canManage}
               onPress={() =>
@@ -426,11 +423,7 @@ export function ReadAloudSection() {
       {cloud && prepared && canManage && (
         <ListSection
           title={gt`Speech API key`}
-          footer={
-            keySaved
-              ? gt`Leave this empty to keep using the key already saved for dictation.`
-              : undefined
-          }
+          footer={keySaved ? gt`Leave this empty to keep the saved key.` : undefined}
         >
           <View className="gap-3 p-4">
             {catalog.apiKeyProvider === "openrouter" && (

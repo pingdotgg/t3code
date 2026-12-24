@@ -27,6 +27,7 @@ import {
   VoiceTranscriptionError,
 } from "@t3tools/client-runtime/voice-input";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { VoiceDestinationEnvironment } from "@t3tools/client-runtime/voice-destination-menu";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { VoiceTranscriptionDestination } from "@t3tools/contracts/settings";
 import type { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
@@ -158,6 +159,20 @@ export const voiceConnectionAtom = makeVoiceConnections("voiceTranscription");
 
 /** The environment's prepared connection while it can proxy cloud speech transcription. */
 export const cloudVoiceConnectionAtom = makeVoiceConnections("cloudVoiceTranscription");
+
+/** Every environment dictation could be transcribed on, and what with. */
+export const voiceDestinationEnvironmentsAtom = Atom.make(
+  (get): ReadonlyArray<VoiceDestinationEnvironment> =>
+    [...get(environmentPresentations.presentationsAtom)].map(
+      ([environmentId, { entry, connection }]) => ({
+        environmentId,
+        label: entry.target.label,
+        connected: connection.phase === "connected",
+        local: get(voiceConnectionAtom(environmentId)) !== null,
+        cloud: get(cloudVoiceConnectionAtom(environmentId)) !== null,
+      }),
+    ),
+).pipe(Atom.withLabel("nitro:voice-destination-environments"));
 
 function refreshOnActive(refresh: () => void) {
   return onAppStateChange((state) => {
