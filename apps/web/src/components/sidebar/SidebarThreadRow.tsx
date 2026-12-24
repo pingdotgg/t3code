@@ -161,6 +161,7 @@ import { MiddleTruncate } from "../ui/middle-truncate";
 import {
   resolveSidebarRowLines,
   sidebarRowItemFlexClassName,
+  titleSharesStatusLine,
   type SidebarRowItemId,
   type SidebarRowLayout,
   type SidebarRowLine,
@@ -875,6 +876,26 @@ export function ThreadTopStatusLabel(props: {
   );
 }
 
+/** Keeps the width Done had, so the title beside it does not rewrap when the time replaces it. */
+function DoneWidth(props: { iconOnly?: boolean; children?: ReactNode }) {
+  const gt = useGT();
+  const done = resolveThreadStatusPresentation(gt, {
+    status: "ready",
+    goal: false,
+    woke: false,
+    unread: true,
+  });
+  return (
+    <span className="inline-grid justify-items-end">
+      {props.children}
+      <span aria-hidden className="invisible flex h-0 items-center gap-1 font-medium">
+        {done ? <TopStatusIcon icon={done.icon} /> : null}
+        {props.iconOnly ? null : done?.label}
+      </span>
+    </span>
+  );
+}
+
 type SidebarThreadRowProps = {
   thread: SidebarThreadSummary;
   // "folder" is a one-line row inside a boring sidebar project folder;
@@ -953,6 +974,9 @@ type SidebarThreadRowProps = {
   preview?: boolean | undefined;
 };
 
+/** Emphasis is a stroke: a heavier font is wider, so toggling it would rewrap the title. */
+const TITLE_EMPHASIS_CLASS_NAME = "[-webkit-text-stroke:0.02em_currentColor]";
+
 // Mounted only while renaming, so each rename starts uncommitted.
 function ThreadRenameInput(props: {
   title: string;
@@ -992,7 +1016,8 @@ function ThreadRenameInput(props: {
       onClick={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}
       className={cn(
-        "min-w-0 flex-1 rounded-sm bg-card px-1 text-sm font-medium text-card-foreground outline-none ring-1 ring-inset ring-input focus:ring-foreground",
+        "min-w-0 flex-1 rounded-sm bg-card px-1 text-sm font-normal text-card-foreground outline-none ring-1 ring-inset ring-input focus:ring-foreground",
+        TITLE_EMPHASIS_CLASS_NAME,
         props.className,
       )}
     />
@@ -1127,6 +1152,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     props.wokeAt,
     gt,
   );
+  const showsDone = !pendingSync && topStatus?.icon === "done";
+  const [keepsDoneWidth, setKeepsDoneWidth] = useState(showsDone);
+  if (showsDone && !keepsDoneWidth) setKeepsDoneWidth(true);
   const shouldRecede = shouldRecedeThreadListRow({
     status,
     isUnread,
@@ -1402,9 +1430,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     <span
       ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
       className={cn(
-        "min-w-0 text-start text-sm transition-opacity motion-reduce:transition-none",
+        "min-w-0 text-start text-sm font-normal transition-opacity motion-reduce:transition-none",
         sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, titleStretches),
-        shouldRecede ? "font-normal" : "font-medium",
+        !shouldRecede && TITLE_EMPHASIS_CLASS_NAME,
         isRegeneratingTitle
           ? "relative truncate text-muted-foreground"
           : variant !== "slim"
@@ -1727,7 +1755,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         return (
           // Inline, the status shrinks last rather than spilling, and its icon matches the line's text.
           <span className="min-w-0 shrink-[0.01] truncate text-secondary-label text-xs tabular-nums [&_svg]:size-3.5">
-            {statusNode ?? activityTime}
+            {statusNode ??
+              (keepsDoneWidth && titleSharesStatusLine(props.layout) ? (
+                <DoneWidth>{activityTime}</DoneWidth>
+              ) : (
+                activityTime
+              ))}
           </span>
         );
       case "title":
@@ -1882,6 +1915,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
 
   if (variant !== "card") {
     const outline = variant === "outline";
+    const slotTimeLabel = (
+      <RelativeTimeLabel
+        timestamp={
+          variantAction === "unsettle"
+            ? resolveSettledThreadTimestamp(thread)
+            : resolveThreadActivityTimestamp(thread)
+        }
+      />
+    );
     const multiline = variant === "folder-multiline" || outline;
     const inFolder = variant === "folder" || multiline;
     // content-visibility clips a box's contents to that box, and an outline row's connector crosses
@@ -2069,16 +2111,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       <TopStatusIcon icon={topStatus.icon} />
                       {outline ? null : topStatus.label}
                     </span>
-                  ) : outline ? null : (
-                    <span className="text-xs">
-                      <RelativeTimeLabel
-                        timestamp={
-                          variantAction === "unsettle"
-                            ? resolveSettledThreadTimestamp(thread)
-                            : resolveThreadActivityTimestamp(thread)
-                        }
-                      />
+                  ) : inFolder && keepsDoneWidth ? (
+                    <span className="inline-flex text-xs">
+                      <DoneWidth iconOnly={outline}>{outline ? null : slotTimeLabel}</DoneWidth>
                     </span>
+                  ) : outline ? null : (
+                    <span className="text-xs">{slotTimeLabel}</span>
                   )}
                 </span>
                 {!hoverControlRenders ? null : variantAction === "unsnooze" ? (
@@ -2268,6 +2306,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 >
                   {statusInSlot && statusNode !== null ? (
                     statusNode
+                  ) : statusInSlot && keepsDoneWidth && titleSharesStatusLine(props.layout) ? (
+                    <DoneWidth>{timeInStatusSlot ? activityTime : null}</DoneWidth>
                   ) : timeInStatusSlot ? (
                     <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
                   ) : null}

@@ -79,7 +79,9 @@ import {
   View,
   type GestureResponderEvent,
   type TextLayoutEvent,
+  type TextStyle,
 } from "react-native";
+import { useResolveClassNames } from "uniwind";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 
 import type { ThreadListProvider } from "../../state/thread-list-environments";
@@ -176,6 +178,7 @@ import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
 import {
   resolveSidebarRowLines,
+  titleSharesStatusLine,
   type SidebarRowLayout,
   type SidebarRowToken,
 } from "@t3tools/client-runtime/thread-row-layout";
@@ -393,6 +396,29 @@ export function ThreadRowStatus(props: {
           />
         )}
       </Text>
+    </View>
+  );
+}
+
+/** Keeps the width Done had, so the title beside it does not rewrap when the time replaces it. */
+function DoneWidth(props: { readonly environmentId: EnvironmentId; readonly children: ReactNode }) {
+  const label = threadRowStatusLabel("ready", { goalActive: false, unread: true });
+  return (
+    <View className="items-end">
+      {props.children}
+      <View
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        className="h-0 opacity-0"
+      >
+        {label ? (
+          <ThreadRowStatus
+            environmentId={props.environmentId}
+            selected={false}
+            value={{ kind: "run", label, timerStartedAt: null }}
+          />
+        ) : null}
+      </View>
     </View>
   );
 }
@@ -1289,9 +1315,10 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
     environmentId: pendingTask.environmentId,
     title: pendingTask.title,
     titleClassName: cn(
-      "text-base font-t3-medium",
+      "text-base",
       selected ? selectedThreadRowColors.foregroundClassName : rowAppearance.foregroundClassName,
     ),
+    titleEmphasized: true,
     project: props.project,
     projectDisplayName: props.projectDisplayName,
     projectIconFallbacks: props.projectIconFallbacks,
@@ -1605,6 +1632,10 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     // A completion read from rows that are still checking in can be old news.
     unread: isUnread && !syncing,
   });
+  const showsDone = isUnread && !syncing && !showsWoke;
+  // By thread, because the list recycles rows.
+  const [doneThreadId, setDoneThreadId] = useState(showsDone ? thread.id : null);
+  if (showsDone && doneThreadId !== thread.id) setDoneThreadId(thread.id);
   const statusLabel = statusEntry && {
     ...statusEntry,
     label: statusEntry.label === null ? null : m(statusEntry.label),
@@ -2340,12 +2371,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const rowItemContent: ThreadRowItemContent = {
     environmentId: thread.environmentId,
     title: thread.title,
-    titleClassName: cn(
-      "text-base",
-      !recede && "font-t3-medium",
-      titleColor,
-      isRegeneratingTitle && "opacity-55",
-    ),
+    titleClassName: cn("text-base", titleColor, isRegeneratingTitle && "opacity-55"),
+    titleEmphasized: !recede,
     project: props.project,
     projectDisplayName: props.projectDisplayName,
     projectIconFallbacks,
@@ -2391,6 +2418,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const showsError =
     (rawStatus === "failed" || rawStatus === "limited") && Boolean(thread.runtime?.lastError);
   const hasTopTrailing = Boolean(props.hasQueuedMessages || pinnedRow || hostPressure);
+  const cardLayout = props.outline
+    ? threadGroupRowLayout(props.outline.differences, rowLayout)
+    : rowLayout;
   const statusNode = pendingSync ? (
     <Text className={cn("text-xs", rowItemContent.tone.time)}>{pendingLabel}</Text>
   ) : showsWoke ? (
@@ -2414,6 +2444,21 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
               : null,
       }}
     />
+  ) : doneThreadId === thread.id && (inFolder || titleSharesStatusLine(cardLayout)) ? (
+    <DoneWidth environmentId={thread.environmentId}>
+      {!inFolder && cardLayout.hidden.some((token) => token.id === "time") ? null : (
+        <Text
+          className={cn(
+            "text-xs tabular-nums",
+            inFolder && selected
+              ? selectedThreadRowColors.mutedForegroundClassName
+              : rowItemContent.tone.time,
+          )}
+        >
+          {timeLabel}
+        </Text>
+      )}
+    </DoneWidth>
   ) : undefined;
   const replacesProjectIcon =
     selectionMode &&
@@ -2462,9 +2507,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const cardContent = (
     <ThreadRowLines
       content={rowItemContent}
-      layout={
-        props.outline ? threadGroupRowLayout(props.outline.differences, rowLayout) : rowLayout
-      }
+      layout={cardLayout}
       projectIconReplacement={replacesProjectIcon ? selectionCheckbox : undefined}
       error={
         showsError
@@ -2724,17 +2767,17 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             </>
           )}
           <View className="min-w-0 flex-1">
-            <Text
+            <ThreadRowTitle
+              emphasized={inFolder && !recede}
               className={cn(
                 "text-base",
-                inFolder && !recede && "font-t3-medium",
                 inFolder || selected ? titleColor : rowAppearance.mutedForegroundClassName,
                 (isRegeneratingTitle || (inFolder && fadeCard)) && "opacity-55",
               )}
               numberOfLines={1}
             >
               {thread.title}
-            </Text>
+            </ThreadRowTitle>
             {!inFolder && providerNameLabel ? (
               <Text
                 className={cn(
@@ -2915,6 +2958,7 @@ export interface ThreadRowItemContent {
   readonly environmentId: EnvironmentId;
   readonly title: string;
   readonly titleClassName: string;
+  readonly titleEmphasized: boolean;
   readonly project:
     | (Pick<
         ComponentProps<typeof ProjectFavicon>,
@@ -2983,6 +3027,29 @@ function ThreadWorktreeSymbol(props: {
   );
 }
 
+type ThreadRowTitleProps = Omit<ComponentProps<typeof Text>, "style"> & {
+  readonly className: string;
+};
+
+/** Emphasis is a hairline shadow: a heavier font is wider, so toggling it would rewrap the title. */
+function ThreadRowTitle({
+  emphasized,
+  ...props
+}: ThreadRowTitleProps & { readonly emphasized: boolean }) {
+  return emphasized ? <EmphasizedThreadRowTitle {...props} /> : <Text {...props} />;
+}
+
+function EmphasizedThreadRowTitle(props: ThreadRowTitleProps) {
+  const { color } = useResolveClassNames(props.className) as TextStyle;
+  return <Text {...props} style={[TITLE_EMPHASIS_STYLE, { textShadowColor: color }]} />;
+}
+
+const TITLE_EMPHASIS_STYLE = {
+  textShadowOffset: { width: 1 / 3, height: 0 },
+  // Android drops a shadow whose radius is zero.
+  textShadowRadius: Platform.OS === "android" ? 0.01 : 0,
+};
+
 /** Null when the thread has nothing to show for the item. */
 export function threadRowItemNode(
   token: SidebarRowToken,
@@ -2993,13 +3060,14 @@ export function threadRowItemNode(
   switch (token.id) {
     case "title":
       return (
-        <Text
+        <ThreadRowTitle
+          emphasized={content.titleEmphasized}
           className={content.titleClassName}
           numberOfLines={token.form === "truncate" ? 1 : 2}
           onTextLayout={metrics.onTitleTextLayout}
         >
           {content.title}
-        </Text>
+        </ThreadRowTitle>
       );
     case "projectIcon":
       return project ? (

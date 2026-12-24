@@ -5,6 +5,7 @@ export {
   type ImageViewerItem,
   type PickedAttachment,
 } from "./T3UIKit.nitro";
+export { AccessibilityHiddenView } from "./AccessibilityHiddenView.nitro";
 export { ActivityIndicatorView } from "./ActivityIndicatorView.nitro";
 export { ShimmerView } from "./ShimmerView.nitro";
 export {

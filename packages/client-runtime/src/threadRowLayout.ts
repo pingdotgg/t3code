@@ -170,6 +170,15 @@ export function storedSidebarRowLayout(
   return isDefaultSidebarRowLayout(layout, defaults) ? {} : storedLines(layout);
 }
 
+/** Whether the status sits beside the title, so that its width decides where the title wraps. */
+export function titleSharesStatusLine(layout: SidebarRowLayout): boolean {
+  const line = SIDEBAR_ROW_LINES.find((name) => layout[name].some((token) => token.id === "title"));
+  if (line === undefined) return false;
+  if (layout[line].some((token) => token.id === "time")) return true;
+  // With the time hidden, a status ends the top line.
+  return line === "top" && layout.hidden.some((token) => token.id === "time");
+}
+
 export function findSidebarRowToken(layout: SidebarRowLayout, key: string) {
   for (const line of SIDEBAR_ROW_LINES) {
     const index = layout[line].findIndex((token) => token.key === key);

@@ -12,10 +12,11 @@ import {
   splitSearchText,
   type SearchTextPart,
 } from "@t3tools/shared/paletteSearch";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
+import { AccessibilityHidden } from "../../ui/AccessibilityHidden.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ProjectFavicon, type ProjectFaviconSource } from "../../ui/ProjectFavicon.tsx";
@@ -140,6 +141,7 @@ const HIGHLIGHTED_TITLE_LAYOUT = {
   flexShrink: 1,
   ...TITLE_TEXT_LAYOUT,
 };
+const TITLE_LAYOUT = { flexShrink: 1, ...TITLE_TEXT_LAYOUT };
 const TITLE_PART_SHRINK_LAYOUT = { flexShrink: 1 } as const;
 const TITLE_PART_KEEP_LAYOUT = { flexShrink: 0 } as const;
 
@@ -148,6 +150,52 @@ export function searchTitleParts(title: string, query: string | undefined) {
   if (query === undefined || query.trim() === "") return null;
   const ranges = findSearchTokenRanges(title, query);
   return ranges.length === 0 ? null : splitSearchText(title, ranges);
+}
+
+const TITLE_EMPHASIS_LAYOUT = { position: "absolute", top: 0, left: 0, right: 0 } as const;
+const TITLE_EMPHASIS_STYLE = { translateX: 1 / 3 } as const;
+
+/**
+ * Emphasis is a second copy a hairline to the right: a heavier font is wider, so toggling it would
+ * rewrap the title.
+ */
+export function ThreadRowTitle(props: {
+  readonly title: string;
+  readonly emphasized: boolean;
+  readonly color: string;
+  readonly numberOfLines: 1 | 2;
+  readonly iosRenderer: "label" | "core-text";
+  readonly layout?: ComponentProps<typeof View>["layout"];
+  readonly style?: { readonly opacity: number } | undefined;
+}) {
+  const text = {
+    fontSize: 16,
+    lineHeight: TITLE_LINE_HEIGHT,
+    color: props.color,
+    ellipsizeMode: "tail" as const,
+    ...(props.iosRenderer === "core-text"
+      ? { numberOfLines: 1 as const, iosRenderer: "core-text" as const }
+      : { numberOfLines: props.numberOfLines, iosRenderer: "label" as const }),
+  };
+  const box = {
+    ...(props.layout === undefined ? {} : { layout: props.layout }),
+    ...(props.style === undefined ? {} : { style: props.style }),
+  };
+  if (!props.emphasized) {
+    return (
+      <Text {...text} {...box}>
+        {props.title}
+      </Text>
+    );
+  }
+  return (
+    <View {...box}>
+      <Text {...text}>{props.title}</Text>
+      <AccessibilityHidden layout={TITLE_EMPHASIS_LAYOUT} style={TITLE_EMPHASIS_STYLE}>
+        <Text {...text}>{props.title}</Text>
+      </AccessibilityHidden>
+    </View>
+  );
 }
 
 /** A searched title on one line, the matches bold and the rest regular, like Claude's results. */
@@ -195,7 +243,7 @@ export interface ThreadRowItemContent {
   readonly titleDimmed?: boolean;
   /** The list's search; the title shows its matches bold. */
   readonly searchQuery?: string;
-  /** Draws the title at regular weight: the row is busy, or read with nothing new. */
+  /** Draws the title without emphasis: the row is busy, or read with nothing new. */
   readonly recede?: boolean;
   /** Dims the whole card while its thread is busy. */
   readonly fade?: boolean;
@@ -283,18 +331,15 @@ export function renderThreadRowToken(
         );
       }
       return (
-        <Text
-          fontSize={16}
-          lineHeight={TITLE_LINE_HEIGHT}
-          fontWeight={content.recede === true ? "regular" : "medium"}
+        <ThreadRowTitle
+          title={content.title}
+          emphasized={content.recede !== true}
           color={content.titleColor ?? foreground}
           numberOfLines={token.form === "truncate" ? 1 : 2}
-          ellipsizeMode="tail"
-          {...(TITLE_TEXT_LAYOUT === undefined ? {} : { layout: TITLE_TEXT_LAYOUT })}
+          iosRenderer="label"
+          layout={TITLE_LAYOUT}
           style={content.titleDimmed || fade ? FADE_STYLE : undefined}
-        >
-          {content.title}
-        </Text>
+        />
       );
     }
     case "projectIcon":
