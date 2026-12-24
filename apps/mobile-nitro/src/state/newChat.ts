@@ -1,3 +1,4 @@
+import { balanceDraft, projectMachines } from "@t3tools/client-runtime/load-balancing";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
@@ -29,6 +30,7 @@ import { randomUUID } from "../platform/native.ts";
 import {
   type DraftAttachment,
   draftAttachmentsAtom,
+  draftImportsPending,
   readDraftAttachments,
   restoreDraftAttachments,
 } from "./composerAttachments.ts";
@@ -36,11 +38,14 @@ import {
   type ComposerDraft,
   composerDraftsAtom,
   forgetNewChatTarget,
+  isEmptyComposerDraft,
+  moveComposerDraft,
+  readComposerDraft,
   waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-import { readNewChatSeed } from "./newThreadProject.ts";
-import { readPreferences, savePreferences } from "./preferences.ts";
+import { readNewChatSeed, readProjectReady } from "./newThreadProject.ts";
+import { projectGroupingAtom, readPreferences, savePreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
 import { takeReviewComments, waitForReviewCommentsLoaded } from "./reviewComments.ts";
@@ -215,8 +220,16 @@ export function newChatSent(threadId: ThreadId): Promise<void> {
   );
 }
 
-/** Opens a draft: reuses the last project when `useLastProjectForNewThreads` is enabled. */
-export function beginNewChat(): void {
+/** Opens a draft on `target`, else on the last project if `useLastProjectForNewThreads` is on. */
+export function beginNewChat(target?: Pick<EnvironmentProject, "environmentId" | "id">): void {
+  if (target !== undefined) {
+    appAtomRegistry.set(newChatDraftAtom, {
+      ...freshDraft(),
+      environmentId: target.environmentId,
+      projectId: target.id,
+    });
+    return;
+  }
   const preferences = readPreferences();
   const previous = appAtomRegistry.get(newChatDraftAtom);
   const remembered = preferences.lastThreadProject;
@@ -252,6 +265,81 @@ export function beginNewChatFromPullRequest(input: {
   };
   appAtomRegistry.set(newChatDraftAtom, draft);
   return draft;
+}
+
+const projectScope = (project: EnvironmentProject) => ({
+  project,
+  projects: appAtomRegistry.get(environmentProjects.projectsAtom),
+  grouping: appAtomRegistry.get(projectGroupingAtom),
+});
+
+/** Whether a draft of `project` can pick its machine on its own: it is on, and there are several. */
+export const offersAutoBalance = (project: EnvironmentProject): boolean =>
+  readPreferences().loadBalancingEnabled && projectMachines(projectScope(project)).size > 1;
+
+/** Files, mentions and a picked branch belong to the machine they were picked on. */
+export function draftStaysOnMachine(threadId: ThreadId, project: EnvironmentProject): boolean {
+  const draft = appAtomRegistry.get(newChatDraftAtom);
+  const key = `${project.environmentId}:${threadId}`;
+  return (
+    draft?.threadId !== threadId ||
+    draft.environmentId !== project.environmentId ||
+    draft.projectId !== project.id ||
+    draft.baseBranch !== null ||
+    draft.repositories !== null ||
+    draft.pullRequestReference !== undefined ||
+    readDraftAttachments(key).length > 0 ||
+    draftImportsPending(key) ||
+    readComposerDraft(key).records.length > 0
+  );
+}
+
+/** The less busy machine's checkout for a draft whose machine the app picks, or null to stay. */
+export async function pickBalancedProject(
+  threadId: ThreadId,
+  project: EnvironmentProject,
+): Promise<EnvironmentProject | null> {
+  if (!readPreferences().loadBalancingEnabled || draftStaysOnMachine(threadId, project)) {
+    return null;
+  }
+  const { environmentId } = project;
+  const provider = (
+    appAtomRegistry.get(composerSettingsAtom({ environmentId, threadId })).modelSelection ??
+    defaultNewThreadModel(
+      appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)),
+      project,
+    )
+  )?.instanceId;
+  const target = await balanceDraft({
+    ...projectScope(project),
+    draftId: threadId,
+    registry: appAtomRegistry,
+    server: serverEnvironment,
+    weights: readPreferences().loadBalancingWeights,
+    isReady: (candidate) => readProjectReady(candidate, provider) === true,
+    now: Date.now,
+  });
+  return draftStaysOnMachine(threadId, project) ? null : target;
+}
+
+/** The model and permissions picked so far, for the same thread on another machine. */
+export function copyNewChatSettings(threadId: ThreadId, from: EnvironmentId, to: EnvironmentId) {
+  appAtomRegistry.set(
+    composerSettingsAtom({ environmentId: to, threadId }),
+    appAtomRegistry.get(composerSettingsAtom({ environmentId: from, threadId })),
+  );
+}
+
+/** Moves an automatic draft to the project's least busy machine, with what was typed so far. */
+export async function balanceNewChat(threadId: ThreadId, project: EnvironmentProject) {
+  const target = await pickBalancedProject(threadId, project);
+  if (target === null || sending.has(threadId)) return;
+  const fromKey = `${project.environmentId}:${threadId}`;
+  if (!isEmptyComposerDraft(readComposerDraft(fromKey))) {
+    moveComposerDraft(fromKey, `${target.environmentId}:${threadId}`);
+  }
+  copyNewChatSettings(threadId, project.environmentId, target.environmentId);
+  updateNewChat({ environmentId: target.environmentId, projectId: target.id, repositories: null });
 }
 
 export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): void {

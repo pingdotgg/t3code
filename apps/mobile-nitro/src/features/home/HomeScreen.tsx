@@ -117,7 +117,6 @@ import {
   newChatDraftAtom,
   type PendingTask,
   pendingTasksAtom,
-  selectNewChatProject,
 } from "../../state/newChat.ts";
 import { readNewThreadProject } from "../../state/newThreadProject.ts";
 import {
@@ -1341,8 +1340,7 @@ function ChatsContent() {
   }, []);
   const startNewThreadInProject = useCallback((picked: HomeProjectScope["representative"]) => {
     const project = readNewThreadProject(picked);
-    beginNewChat();
-    selectNewChatProject(project.environmentId, project.id);
+    beginNewChat(project);
     openNewChatWithDraft();
   }, []);
   const olderSettledState = olderSettledShelf.loading

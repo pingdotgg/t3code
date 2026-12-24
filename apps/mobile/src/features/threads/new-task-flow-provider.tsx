@@ -1,4 +1,10 @@
 import { ActiveNewTaskContext, ActiveNewTaskEnvironmentContext } from "../../state/active-new-task";
+import {
+  adoptNewThreadPlacement,
+  draftBalanceAtom,
+  keepDraftMachine,
+  newThreadPlacementAtom,
+} from "@t3tools/client-runtime/load-balancing";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { mSource, msg, useMessages } from "gt-react-native";
@@ -23,6 +29,7 @@ import { threadContextsOutsideEnvironment } from "@t3tools/shared/composerContex
 import { isTriagePrompt, replaceTriagePlaybookLink } from "@t3tools/shared/triagePrompt";
 import * as Arr from "effect/Array";
 import * as Function from "effect/Function";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { useProjects, useServerConfigs, useThreadShells } from "../../state/entities";
 import type { TurnCommandMetadata } from "../../lib/commandMetadata";
@@ -39,6 +46,8 @@ import {
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import { useAtomValue } from "@effect/atom-react";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { balanceNewTask, offersAutoBalance } from "../../state/new-thread-project";
+import { mobilePreferencesAtom } from "../../state/preferences";
 import { projectEnvironment } from "../../state/projects";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useEnvironmentQuery } from "../../state/query";
@@ -208,6 +217,17 @@ type NewTaskFlowContextValue = {
   readonly selectEnvironment: (environmentId: EnvironmentId) => void;
   readonly switchEnvironment: (environmentId: EnvironmentId) => Promise<boolean>;
   readonly switchingToEnvironmentId: EnvironmentId | null;
+  /** The app picking the machine: whether it can here, does for this draft, and is asking now. */
+  readonly autoBalance: {
+    readonly offered: boolean;
+    readonly auto: boolean;
+    readonly checking: boolean;
+  };
+  readonly chooseAutoBalance: () => void;
+  /** Where an automatic draft should start instead, asked again before it is sent. */
+  readonly pickBalancedProject: () => Promise<EnvironmentProject | null>;
+  /** The project's own workspace default is known, so what the draft shows is what it starts with. */
+  readonly isWorkspaceSettled: boolean;
   readonly setSelectedModelKey: (
     key: string | null,
     options?: ReadonlyArray<ProviderOptionSelection>,
@@ -671,6 +691,67 @@ export function NewTaskFlowProvider(
     });
   };
 
+  const placement = useAtomValue(newThreadPlacementAtom);
+  const draftBalance = useAtomValue(draftBalanceAtom(selectedProjectDraftKey ?? ""));
+  const loadBalancingEnabled = useAtomValue(mobilePreferencesAtom, (preferences) =>
+    AsyncResult.isSuccess(preferences) ? preferences.value.loadBalancingEnabled === true : false,
+  );
+  const autoBalance = {
+    offered:
+      selectedProject !== null &&
+      !isScratchDraft &&
+      offersAutoBalance(selectedProject, projects, loadBalancingEnabled),
+    auto: loadBalancingEnabled && draftBalance.auto,
+    checking: draftBalance.checking,
+  };
+  /** The less busy machine's checkout, unless what is in the draft belongs to this machine. */
+  const pickBalancedProject = async (): Promise<EnvironmentProject | null> => {
+    const draftKey = selectedProjectDraftKey;
+    if (selectedProject === null || draftKey === null || !loadBalancingEnabled) return null;
+    const staysHere = () => {
+      const draft = getComposerDraftSnapshot(draftKey);
+      return (
+        readFlow().draftKey !== draftKey ||
+        draft.project?.environmentId !== selectedProject.environmentId ||
+        draft.project.projectId !== selectedProject.id ||
+        draft.attachments.length > 0 ||
+        (draft.context?.records.length ?? 0) > 0 ||
+        draft.workspaceSelection !== undefined
+      );
+    };
+    if (staysHere()) return null;
+    const target = await balanceNewTask(draftKey, selectedProject, selectedModel?.instanceId);
+    return staysHere() ? null : target;
+  };
+  const balance = useEffectEvent(async () => {
+    const target = await pickBalancedProject();
+    // A send in the meantime asks again itself.
+    if (target !== null && !readFlow().submitting) setProject(target);
+  });
+  const placed =
+    props.active !== false &&
+    selectedProjectDraftKey !== null &&
+    placement !== null &&
+    placement.environmentId === selectedProject?.environmentId &&
+    placement.projectId === selectedProject.id;
+  const adoptPlacement = useEffectEvent(() => {
+    if (selectedProject === null || selectedProjectDraftKey === null) return;
+    if (adoptNewThreadPlacement(appAtomRegistry, selectedProjectDraftKey, selectedProject)) {
+      void balance();
+    }
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the project's machines how busy they are once a draft the app placed is open
+  useEffect(() => {
+    if (placed) adoptPlacement();
+  }, [placed]);
+  const chooseAutoBalance = () => {
+    if (selectedProjectDraftKey === null) return;
+    appAtomRegistry.set(draftBalanceAtom(selectedProjectDraftKey), { auto: true, checking: false });
+    void pickBalancedProject().then((target) => {
+      if (target !== null && !readFlow().submitting) setProject(target);
+    });
+  };
+
   const openScratch = useAtomCommand(projectEnvironment.openScratch, { reportFailure: false });
   const prepareTriage = usePrepareTriage();
   const [switchingToEnvironmentId, setSwitchingToEnvironmentId] = useState<EnvironmentId | null>(
@@ -678,6 +759,8 @@ export function NewTaskFlowProvider(
   );
   const latestSwitchRef = useRef<object | null>(null);
   const switchEnvironment = async (environmentId: EnvironmentId): Promise<boolean> => {
+    if (selectedProjectDraftKey !== null)
+      keepDraftMachine(appAtomRegistry, selectedProjectDraftKey);
     if (routeDraftAwaitsProject || environmentId === selectedEnvironmentId) {
       latestSwitchRef.current = null;
       setSwitchingToEnvironmentId(null);
@@ -990,6 +1073,10 @@ export function NewTaskFlowProvider(
 
   const value = {
     activeNewTask,
+    autoBalance,
+    chooseAutoBalance,
+    pickBalancedProject,
+    isWorkspaceSettled: projectDefaults.defaultWorkspaceModeSettled,
     projectScopes,
     selectedEnvironmentId,
     selectedProjectKey,

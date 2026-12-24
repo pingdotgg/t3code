@@ -12,6 +12,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText as Text } from "../../components/ui/AppText";
 
 import { SettingsScreen } from "./components/SettingsScreen";
+import { LoadBalancingSection } from "./LoadBalancingSection";
 import { CloudEnvironmentRows } from "../connection/CloudEnvironmentRows";
 import { LocalEnvironmentList } from "../connection/LocalEnvironmentList";
 import { PullRequestRoutingSettings } from "../connection/PullRequestRoutingSettings";
@@ -206,6 +207,11 @@ export function SettingsEnvironmentsRouteScreen() {
               }
             : {})}
         />
+        {connectedEnvironments.length > 1 ? (
+          <View className="mt-6">
+            <LoadBalancingSection environments={connectedEnvironments} />
+          </View>
+        ) : null}
         <PullRequestRoutingSettings />
       </ScrollView>
     </SettingsScreen>
