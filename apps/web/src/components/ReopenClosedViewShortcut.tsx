@@ -260,14 +260,20 @@ export function ReopenClosedViewShortcut() {
         ? restore.surface
         : null;
     const thread = globalPullRequests || globalIssues || workflowRun ? null : readThreadShell(ref);
+    let openedAt: ReopenNavigation["location"] | null = null;
     if (!workflowRun) {
       const owner = thread ?? drafts.getDraftThreadByRef(ref) ?? familyRow(ownerFamilies, ref);
       const project = owner
         ? readProject(scopeProjectRef(ref.environmentId, owner.projectId))
         : null;
-      if (
-        !(await reopenClosedView(restore, { openPreview, workspaceAvailable: project !== null }))
-      ) {
+      const reopened = await reopenClosedView(restore, {
+        openPreview,
+        workspaceAvailable: project !== null,
+        onOpen: () => {
+          openedAt = router.history.location;
+        },
+      });
+      if (!reopened) {
         useClosedViewStore.getState().defer(restore.id);
         return;
       }
@@ -317,7 +323,7 @@ export function ReopenClosedViewShortcut() {
     // if the user has already moved elsewhere.
     if (history.location !== request.location) {
       // A workflow run that shows this thread goes to its page as soon as the tab opens.
-      if (alreadyThere) request.location = history.location;
+      if (openedAt === request.location) request.location = history.location;
       return;
     }
     if (alreadyThere) {

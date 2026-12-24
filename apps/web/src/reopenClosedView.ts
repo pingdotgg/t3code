@@ -93,6 +93,8 @@ export async function reopenClosedView(
   options: {
     openPreview: OpenPreviewMutation;
     workspaceAvailable: boolean;
+    /** Runs right before the view opens, once nothing is left to wait for. */
+    onOpen?: () => void;
   },
 ): Promise<boolean> {
   const panels = useRightPanelStore.getState();
@@ -113,6 +115,7 @@ export async function reopenClosedView(
         : { colorScheme: view.snapshot.colorScheme }),
     });
     if (result._tag === "Failure") return false;
+    options.onOpen?.();
     openPanel(() => panels.openBrowser(ref, result.value.tabId));
     return true;
   }
@@ -122,6 +125,7 @@ export async function reopenClosedView(
     (surface.kind === "files" || (surface.kind === "file" && !surface.attachment))
   )
     return false;
+  options.onOpen?.();
   switch (surface.kind) {
     case "preview":
       if (surface.resourceId !== null) return false;
