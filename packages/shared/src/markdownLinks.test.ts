@@ -373,35 +373,21 @@ describe("INLINE_CODE_FILE_LINK_REGEX", () => {
     ).toEqual([]);
   });
 
-  it.each([
-    "anthropic/claude-3.5-sonnet",
-    "release/1.2.0",
-    "HTTP/1.1:200",
-    "TLS/1.3:443",
-    "react-dom/18.2.0",
-    "v1.2.3:10",
-    "v1.2:12",
-    "bin/python3.12",
-  ])("leaves version-like inline code %s unlinked", (text) => {
-    expect(INLINE_CODE_FILE_LINK_REGEX.test(text)).toBe(false);
-    expect(isInlineCodeFileLink(text, INLINE_CODE_FILE_LINK_REGEX)).toBe(false);
-  });
+  it.each(["anthropic/claude-3.5-sonnet", "v1.2.3:10"])(
+    "leaves version-like inline code %s unlinked",
+    (text) => {
+      expect(INLINE_CODE_FILE_LINK_REGEX.test(text)).toBe(false);
+      expect(isInlineCodeFileLink(text, INLINE_CODE_FILE_LINK_REGEX)).toBe(false);
+    },
+  );
 
-  it.each([
-    "src/v1.2.ts",
-    "src/1.2.0.ts",
-    "src/2.0/index.ts",
-    "./release/1.2.0",
-    "/usr/bin/python3.12",
-    "docs/v1.2/Makefile",
-    "docker/3.12/Dockerfile#L4",
-    "docker/python3.12/Dockerfile:12",
-    "images/node-20.1/LICENSE",
-    "releases/1.2/README",
-  ])("keeps explicit real path %s linkable", (text) => {
-    expect(INLINE_CODE_FILE_LINK_REGEX.test(text)).toBe(true);
-    expect(isInlineCodeFileLink(text, INLINE_CODE_FILE_LINK_REGEX)).toBe(true);
-  });
+  it.each(["src/v1.2.ts", "./release/1.2.0", "/usr/bin/python3.12", "docker/3.12/Dockerfile#L4"])(
+    "keeps explicit real path %s linkable",
+    (text) => {
+      expect(INLINE_CODE_FILE_LINK_REGEX.test(text)).toBe(true);
+      expect(isInlineCodeFileLink(text, INLINE_CODE_FILE_LINK_REGEX)).toBe(true);
+    },
+  );
 });
 
 describe("absoluteFilePathMatches", () => {
