@@ -114,11 +114,7 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
-import {
-  OPENCODE_PROVIDER,
-  openCodePermission,
-  openCodePermissionRequestKind,
-} from "../adapter.ts";
+import { OPENCODE_PROVIDER, openCodePermissionRequestKind } from "../adapter.ts";
 import {
   openCodeCodeModeHtmlRenders,
   openCodeCodeModeSentMessages,
@@ -3101,7 +3097,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               OrchestrationV2TurnItem,
               { type: "approval_request" }
             >["requestKind"];
-            readonly title: string;
             readonly prompt: string;
             readonly options: Extract<
               OrchestrationV2TurnItem,
@@ -3171,7 +3166,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         body.type === "approval_request"
           ? {
               ...base,
-              title: body.title,
+              title: native.type === "permission" ? native.action : null,
               type: "approval_request",
               requestId,
               requestKind: body.requestKind,
@@ -3209,20 +3204,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     const onPermissionAsked = Effect.fnUntraced(function* (data: Permission.Request) {
       const turn = threads.get(data.sessionID)?.active;
-      const tool = data.source === undefined ? undefined : turn?.tools.get(data.source.id);
-      const { permission, patterns, once } = openCodePermission(
-        { permission: data.action, patterns: [...data.resources], metadata: tool?.input ?? {} },
-        tool?.name,
-      );
-      const save = once ? [] : (data.save ?? []);
+      const toolName =
+        data.source === undefined ? undefined : turn?.tools.get(data.source.id)?.name;
+      const save = data.save ?? [];
       yield* showRequest(
         data.sessionID,
         { type: "permission", id: data.id, action: data.action, resources: data.resources, save },
         {
           type: "approval_request",
-          requestKind: openCodePermissionRequestKind(data.action, tool?.name),
-          title: permission,
-          prompt: patterns.length === 0 ? permission : patterns.join("\n"),
+          requestKind: openCodePermissionRequestKind(data.action, toolName),
+          prompt: data.resources.length === 0 ? data.action : data.resources.join("\n"),
           options: [
             { decision: "cancel", label: "Cancel" },
             { decision: "decline", label: "Decline" },
@@ -5453,7 +5444,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             config: new Mcp.RemoteConfig({
               type: "remote",
               url: mcpSession!.endpoint,
-              headers: McpProviderSession.deferredProxyHeaders(wanted.credential),
+              headers: { Authorization: wanted.credential },
               oauth: false,
             }),
           })

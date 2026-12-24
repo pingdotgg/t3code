@@ -23,7 +23,6 @@ import type { MuseSettings } from "../settings.ts";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { trackAgentProcess, AgentScope, createScopeStopper } from "@t3tools/shared/AgentScope";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
-import { t3ToolCallTarget } from "@t3tools/shared/t3McpToolPresentation";
 import { formatDuration } from "@t3tools/shared/orchestrationTiming";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -39,10 +38,7 @@ import * as Stream from "effect/Stream";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import {
-  T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
-  T3_CODE_DEFERRED_PROXY_INSTRUCTIONS,
-} from "@t3tools/provider-core/server/orchestrationInstructions";
+import { T3_CODE_BROWSER_TOOL_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import { museModelCapabilities, resolveMuseReasoningEffort } from "./modelCatalog.ts";
 import {
@@ -1211,9 +1207,6 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           title: null,
           completedAt: null,
         };
-        const proxy =
-          native.type === "approval" &&
-          t3ToolCallTarget(native.value.toolName, native.value.rawArgs);
         const item: OrchestrationV2TurnItem =
           native.type === "approval"
             ? {
@@ -1226,8 +1219,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                   native.value.subject.path ??
                   native.value.subject.host ??
                   native.value.subject.target ??
-                  (previous?.item.type === "approval_request" ? previous.item.prompt : undefined) ??
-                  (proxy ? `t3-code.${proxy.tool}` : native.value.toolName) ??
+                  native.value.toolName ??
                   "Muse requests permission",
                 options: museApprovalOptions(native.value),
               }
@@ -1279,15 +1271,15 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         switch (method) {
           case "approval/requested":
           case "approval/updated":
-            if (method === "approval/updated") {
-              const previous = [...pending.values()].find(
+            if (
+              method === "approval/updated" &&
+              ![...pending.values()].some(
                 (entry) =>
                   entry.native.type === "approval" &&
                   entry.native.value.approvalId === params.approvalId,
-              );
-              if (!previous) return;
-              params = { ...previous.native.value, ...params };
-            }
+              )
+            )
+              return;
             return yield* publishRequest({
               type: "approval",
               value: yield* decode(MuseApproval, params),
@@ -1911,9 +1903,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                     transport: "streamableHttp",
                     mode: "optional",
                     url: mcpSession.endpoint,
-                    headers: McpProviderSession.deferredProxyHeaders(
-                      mcpSession.authorizationHeader,
-                    ),
+                    headers: { Authorization: mcpSession.authorizationHeader },
                   },
                 },
               }
@@ -2175,8 +2165,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                         reasoningEffort: effort,
                         runtimePolicy: turnInput.runtimePolicy,
                       }) +
-                      (hasBrowserTools ? `\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : "") +
-                      (hasT3Mcp ? `\n${T3_CODE_DEFERRED_PROXY_INSTRUCTIONS}\n` : ""),
+                      (hasBrowserTools ? `\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : ""),
                   },
                   ...parts,
                 ],

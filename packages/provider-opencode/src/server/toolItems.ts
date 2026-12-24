@@ -2,7 +2,7 @@ import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { parseGrepOutput } from "@t3tools/shared/grepOutput";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
-import { resolveT3McpToolId, t3ToolCallTarget } from "@t3tools/shared/t3McpToolPresentation";
+import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import {
   commandDescription,
   formatReadToolLabel,
@@ -213,10 +213,6 @@ function openCodeCodeModeToolCalls(
   return toolCalls.flatMap((call: unknown, index) => {
     if (typeof call !== "object" || call === null) return [];
     const { tool, status, input } = call as Record<string, unknown>;
-    if (tool === `${mcpServerName}.tool_call` && status === "completed") {
-      const proxy = t3ToolCallTarget(tool, input);
-      return proxy?.tool === toolName ? [{ index, input: proxy.input }] : [];
-    }
     return tool === `${mcpServerName}.${toolName}` &&
       status === "completed" &&
       typeof input === "object" &&
@@ -455,7 +451,6 @@ export function openCodeToolTurnItem(
       };
     }
     case "dynamic_tool": {
-      const proxy = t3ToolCallTarget(tool.name, input);
       const readPath = recordString(input, "filePath", "path", "file");
       const cleanedOutput =
         tool.name === "read" && output !== undefined ? nativeReadOutput(output) : output;
@@ -466,8 +461,8 @@ export function openCodeToolTurnItem(
             ? formatReadToolLabel(readPath)
             : base.title,
         type: "dynamic_tool",
-        toolName: proxy ? `t3-code.${proxy.tool}` : tool.name,
-        input: proxy?.input ?? input,
+        toolName: tool.name,
+        input,
         ...(cleanedOutput === undefined && !tool.files?.length
           ? {}
           : { output: openCodeToolOutput(cleanedOutput, tool.files) }),

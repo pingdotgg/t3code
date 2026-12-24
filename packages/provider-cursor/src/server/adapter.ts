@@ -70,11 +70,7 @@ import {
   rewriteCursorSkillMentions,
 } from "./skills.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
-import { t3ToolCallTarget } from "@t3tools/shared/t3McpToolPresentation";
-import {
-  t3OrchestrationPrompt,
-  T3_CODE_DEFERRED_PROXY_INSTRUCTIONS,
-} from "@t3tools/provider-core/server/orchestrationInstructions";
+import { t3OrchestrationPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
@@ -134,7 +130,6 @@ const T3_MCP_SERVER = "t3-code";
 
 export function cursorMcpServers(
   session: McpProviderSession.McpProviderSessionConfig | undefined,
-  deferredProxy = true,
 ): Record<string, McpServerConfig> | undefined {
   if (session === undefined) {
     return undefined;
@@ -161,9 +156,9 @@ export function cursorMcpServers(
     [T3_MCP_SERVER]: {
       type: "http",
       url: session.endpoint,
-      headers: deferredProxy
-        ? McpProviderSession.deferredProxyHeaders(session.authorizationHeader)
-        : { Authorization: session.authorizationHeader },
+      headers: {
+        Authorization: session.authorizationHeader,
+      },
     },
   };
 }
@@ -988,7 +983,6 @@ interface ActiveCursorTextStream {
 }
 
 interface ActiveCursorTurn {
-  restoreInstructions: Effect.Effect<void>;
   readonly input: ProviderAdapter.ProviderAdapterTurnInput;
   readonly run: CursorAgentSdk.CursorAgentSdkRun;
   readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
@@ -1160,7 +1154,6 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
         const interruptedPrompt = yield* Ref.make<{
           readonly agent: string;
           readonly runId: string;
-          readonly restoreInstructions: Effect.Effect<void>;
           readonly text: string;
           readonly message: string | SDKUserMessage;
           readonly runtimeInstructions: string | undefined;
@@ -1847,23 +1840,22 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               };
               break;
             }
-            default: {
-              const mcp = toolCall.type === "mcp" ? toolCall.args : undefined;
-              const proxy = mcp && t3ToolCallTarget(mcp.toolName, mcp.args, mcp.providerIdentifier);
+            default:
               turnItem = {
                 ...base,
                 type: "dynamic_tool",
-                ...mcpToolPresentation({
-                  serverName: proxy?.server ?? mcp?.providerIdentifier,
-                  toolName: proxy?.tool ?? mcp?.toolName,
-                }),
-                toolName: proxy ? `t3-code.${proxy.tool}` : cursorToolName(toolCall),
-                input: proxy?.input ?? (mcp ? (mcp.args ?? {}) : toolCall.args),
+                ...(toolCall.type === "mcp"
+                  ? mcpToolPresentation({
+                      serverName: toolCall.args.providerIdentifier,
+                      toolName: toolCall.args.toolName,
+                    })
+                  : {}),
+                toolName: cursorToolName(toolCall),
+                input: toolCall.type === "mcp" ? (toolCall.args.args ?? {}) : toolCall.args,
                 ...(cursorToolOutput(toolCall) === undefined
                   ? {}
                   : { output: cursorToolOutput(toolCall) }),
               };
-            }
           }
           yield* emitProviderEvent({
             type: "node.updated",
@@ -2678,8 +2670,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             case "summary-completed":
               if (update.failed !== true) {
                 context.compacted = true;
-                // Also what a dropped prompt goes back to: compaction removed the instructions.
-                const restoreInstructions = Ref.set(told, {
+                yield* Ref.set(told, {
                   agent: context.run.agentId,
                   orchestration: false,
                   device: false,
@@ -2687,11 +2678,9 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                   backgroundWait: false,
                   runtime: undefined,
                 });
-                context.restoreInstructions = restoreInstructions;
-                yield* restoreInstructions;
                 yield* Ref.update(interruptedPrompt, (current) =>
                   current?.agent === context.run.agentId
-                    ? { ...current, runtimeInstructions: undefined, restoreInstructions }
+                    ? { ...current, runtimeInstructions: undefined }
                     : current,
                 );
               }
@@ -2891,7 +2880,6 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                   ...(promptDropped ? { promptDropped: true as const } : {}),
                 },
           );
-          if (promptDropped) yield* input.context.restoreInstructions;
           if (input.context.runtimeInstructions !== undefined) {
             const deliveredRuntime =
               input.status === "completed" && !input.context.compacted
@@ -2908,7 +2896,6 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               agent: input.context.run.agentId,
               runId: input.context.run.runId,
               text: input.context.prompt,
-              restoreInstructions: input.context.restoreInstructions,
               message: input.context.message,
               runtimeInstructions: input.context.compacted
                 ? undefined
@@ -3131,8 +3118,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             orchestrationDelivered: delivered.orchestration,
             deviceInstructionsDelivered: delivered.device,
             browserInstructionsDelivered: delivered.browser,
-            providerInstructions:
-              T3_CODE_DEFERRED_PROXY_INSTRUCTIONS + "\n\n" + CURSOR_BACKGROUND_WAIT_INSTRUCTIONS,
+            providerInstructions: CURSOR_BACKGROUND_WAIT_INSTRUCTIONS,
             providerInstructionsDelivered: delivered.backgroundWait,
           });
           const userText =
@@ -3233,7 +3219,6 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               known?.agent === agent.nativeThreadId
                 ? known
                 : {
-                    agent: agent.nativeThreadId,
                     orchestration: turnInput.nativeThreadHasTurns ?? turnInput.runOrdinal > 1,
                     device: false,
                     browser: false,
@@ -3271,10 +3256,9 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             let starting = true;
             // The message depends on which servers run, so a retry without blocked servers rebuilds it.
             const sendWithout = Effect.fnUntraced(function* (blocked: ReadonlySet<string>) {
-              // Native resume has no prompt. Proxy and background instructions travel together.
               const mcpServers = blocked.has(T3_MCP_SERVER)
                 ? undefined
-                : cursorMcpServers(mcpSession, resume !== "native" || delivered.backgroundWait);
+                : cursorMcpServers(mcpSession);
               const hasDeviceTools =
                 mcpServers !== undefined && mcpSession?.capabilities?.has("device") === true;
               const hasBrowserTools =
@@ -3422,8 +3406,6 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             context = {
               input: turnInput,
               run: sdkRun,
-              // A dropped replay loses both prompts, including any instructions they carried.
-              restoreInstructions: dropped?.restoreInstructions ?? Ref.set(told, delivered),
               providerTurnId,
               startedAt,
               completed,

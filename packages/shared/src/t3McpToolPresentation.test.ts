@@ -2,7 +2,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   T3_MCP_TOOL_NAMES,
-  t3ToolCallTarget,
   resolveT3McpSummaryAction,
   resolveT3McpToolPresentation,
 } from "./t3McpToolPresentation.ts";
@@ -55,12 +54,4 @@ describe("resolveT3McpSummaryAction", () => {
     );
     expect(resolveT3McpSummaryAction("delegate_task", { task: "x" })).toBe("delegate");
   });
-});
-
-it("unwraps qualified T3 proxies only, including JSON arguments", () => {
-  const args = { name: "mcp__t3-code__preview_open", arguments: '{"url":"local"}' };
-  expect(t3ToolCallTarget("tool_call", args, "other")).toBeUndefined();
-  const target = t3ToolCallTarget("tool_call", args, "t3-code");
-  expect(target?.tool).toBe("preview_open");
-  expect(target?.input).toEqual({ url: "local" });
 });

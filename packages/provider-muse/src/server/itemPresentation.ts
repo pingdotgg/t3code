@@ -3,7 +3,6 @@ import type {
   OrchestrationV2TurnItemStatus,
 } from "@t3tools/contracts/orchestrationV2";
 import { commandDescription } from "@t3tools/shared/toolActivity";
-import { t3ToolCallTarget } from "@t3tools/shared/t3McpToolPresentation";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -74,8 +73,7 @@ export function museToolPresentation(
     }
     return undefined;
   };
-  const proxy = item.kind === "toolCall" && t3ToolCallTarget(item.tool, args);
-  const toolName = proxy ? `t3-code.${proxy.tool}` : (item.tool ?? item.kind);
+  const toolName = item.tool ?? item.kind;
   const title =
     item.kind === "subagent"
       ? item.objective || item.role || "Muse agent"
@@ -96,7 +94,6 @@ export function museToolPresentation(
     "";
   const output = detail ? [detail, text].filter(Boolean).join("\n") : text;
 
-  if (proxy) return { ...shared, type: "dynamic_tool", toolName, input: proxy.input, output };
   if (isMuseCommand(item)) {
     return {
       ...shared,

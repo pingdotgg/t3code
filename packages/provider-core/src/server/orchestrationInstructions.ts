@@ -92,7 +92,7 @@ export const T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH = deviceToolInstr
 );
 
 export const T3_CODE_DEFERRED_PROXY_INSTRUCTIONS =
-  "T3 tools found via `tool_search` count as listed. Search for missing tools (including `delegate_task`, `pull_request_*`, `ci_logs`, `ci_rerun`, `link_pull_request`, `link_pull_requests`, `watch_pull_request`, `link_issue`, `preview_*`, `device_*`, `html_preview`, `html_render`, `t3_thread_*`, `t3_project_*`, `t3_worktree_*`, or `schedule_task`) to get their schemas, then run them with `tool_call({ name, arguments })`.";
+  "Deferred T3 tools: only core orchestration tools, `tool_search`, and `tool_call` are declared directly. For any T3 tool not declared directly (including `delegate_task` if omitted, or optional tools like `preview_*`, `device_*`, `html_preview`, `html_render`, `t3_thread_*`, `t3_project_*`, `t3_worktree_*`, pull requests, `schedule_task`, `request_secret`, etc.), call `tool_search` to get its schema and `tool_call({ name, arguments })` to run it.";
 
 // ACP only: some ACP agents accept the injected MCP server but never expose
 // its tools, so they need the terminal transport other harnesses never use.
@@ -256,8 +256,5 @@ export function t3OrchestrationSystemPrompt(
   hasDeviceTools: boolean,
   hasBrowserTools: boolean,
 ): string | undefined {
-  return hasT3Mcp
-    ? orchestrationInstructions(hasDeviceTools, hasBrowserTools) +
-        `\n${T3_CODE_DEFERRED_PROXY_INSTRUCTIONS}\n`
-    : undefined;
+  return hasT3Mcp ? orchestrationInstructions(hasDeviceTools, hasBrowserTools) : undefined;
 }
