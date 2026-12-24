@@ -24,6 +24,7 @@ import {
 } from "@t3tools/client-runtime/voice-input";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { VoiceDestinationEnvironment } from "@t3tools/client-runtime/voice-destination-menu";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { VoiceTranscriptionDestination } from "@t3tools/contracts/settings";
 import type { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
@@ -160,9 +161,10 @@ export const cloudVoiceConnectionAtom = makeVoiceConnections("cloudVoiceTranscri
 export const voiceDestinationEnvironmentsAtom = Atom.make(
   (get): ReadonlyArray<VoiceDestinationEnvironment> =>
     [...get(environmentPresentations.presentationsAtom)].map(
-      ([environmentId, { entry, connection }]) => ({
+      ([environmentId, { entry, connection, serverConfig }]) => ({
         environmentId,
         label: entry.target.label,
+        machine: resolveEnvironmentMachineKind(serverConfig),
         connected: connection.phase === "connected",
         local: get(voiceConnectionAtom(environmentId)) !== null,
         cloud: get(cloudVoiceConnectionAtom(environmentId)) !== null,

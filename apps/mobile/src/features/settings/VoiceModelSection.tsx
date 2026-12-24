@@ -39,6 +39,7 @@ import { ListRow } from "../../components/ui/ListRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { Progress } from "../../components/ui/Progress";
 import { formatBytes } from "@t3tools/shared/formatBytes";
+import { usePickedValues } from "../../lib/usePickedValues";
 import { useEnvironmentScope } from "../../state/session";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSelectRow } from "./components/SettingsSelectRow";
@@ -78,12 +79,15 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
     return () => clearInterval(timer);
   }, [downloading, refreshModels]);
 
+  /** Resolves whether it worked; a failure has been shown by then. */
   const run = async (title: string, work: () => Promise<unknown>, downloadId?: string) => {
+    let done = true;
     if (downloadId) setRequested(downloadId);
     else setBusy(true);
     try {
       await work();
     } catch (error) {
+      done = false;
       Dialog.alert(
         title,
         error instanceof Error ? (errorDisplayMessage(error, m) ?? error.message) : String(error),
@@ -93,6 +97,7 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
     else setBusy(false);
     refreshModels();
     refreshStatus();
+    return done;
   };
   const ready = connection !== null && status?.supported === true;
   return {
@@ -137,21 +142,22 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
     },
     refreshStatus,
     statusWaiting: statusResult.waiting,
-    setHardware: (acceleration: SpeechAcceleration) => {
-      if (!ready) return;
-      void run(gt`Could not change transcription hardware`, () =>
+    /** Resolves whether it was saved, like `setUnloadTimeout`. */
+    setHardware: async (acceleration: SpeechAcceleration) => {
+      if (!ready) return false;
+      return run(gt`Could not change transcription hardware`, () =>
         runSpeech(updateEnvironmentSpeechAcceleration(connection, acceleration)),
       );
     },
-    setUnloadTimeout: (timeout: SpeechModelUnloadTimeout) => {
-      if (!ready) return;
-      void run(gt`Could not change when the model unloads`, () =>
+    setUnloadTimeout: async (timeout: SpeechModelUnloadTimeout) => {
+      if (!ready) return false;
+      return run(gt`Could not change when the model unloads`, () =>
         runSpeech(updateEnvironmentSpeechModelUnloadTimeout(connection, timeout)),
       );
     },
-    unload: () => {
+    unload: async () => {
       if (!ready) return;
-      void run(gt`Could not unload the model`, () =>
+      await run(gt`Could not unload the model`, () =>
         runSpeech(unloadEnvironmentSpeechModel(connection)),
       );
     },
@@ -385,24 +391,20 @@ export function SpeechEngineSection(props: {
   const voice = useVoiceModels(props.environmentId, props.label);
   const focused = useIsFocused();
   const { status, refreshStatus, statusWaiting } = voice;
-  const disabled = !voice.canManage || voice.busy || voice.downloading;
+  // A save doesn't grey the rows: they show the pick at once.
+  const disabled = !voice.canManage || voice.downloading;
+  const { shown: engine, pick } = usePickedValues(status?.supported ? status : null);
+  const [unloading, setUnloading] = useState(false);
   const loadState = status?.supported ? status.modelLoadState : undefined;
   const tracked = status?.supported === true && status.modelLoadState !== undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- model memory changes on the environment while this screen is open
   useEffect(() => {
-    if (!tracked || disabled || !focused || statusWaiting) return;
+    if (!tracked || disabled || voice.busy || !focused || statusWaiting) return;
     // Wait for each request to finish: refreshing cancels a pending one.
     const timer = setTimeout(refreshStatus, 1_000);
     return () => clearTimeout(timer);
-  }, [tracked, disabled, focused, statusWaiting, refreshStatus]);
-  // The pick shows until the environment answers with what it saved.
-  const [picked, setPicked] = useState<{
-    readonly over: typeof status;
-    readonly acceleration?: SpeechAcceleration;
-    readonly modelUnloadTimeout?: SpeechModelUnloadTimeout;
-  } | null>(null);
-  if (!voice.connection || !status?.supported) return null;
-  const engine = voice.busy && picked?.over === status ? { ...status, ...picked } : status;
+  }, [tracked, disabled, voice.busy, focused, statusWaiting, refreshStatus]);
+  if (!voice.connection || engine === null) return null;
   const hardware = speechHardware(engine, m);
   return (
     <SettingsSection title={gt`Performance`}>
@@ -418,9 +420,9 @@ export function SpeechEngineSection(props: {
                 state: value === engine.acceleration ? "on" : "off",
               }))
         }
-        onSelect={(acceleration) => {
-          setPicked({ over: status, acceleration });
-          voice.setHardware(acceleration);
+        onSelect={(id) => {
+          const acceleration = id as SpeechAcceleration;
+          void pick({ acceleration }, () => voice.setHardware(acceleration));
         }}
       />
       <SettingsSelectRow
@@ -437,8 +439,7 @@ export function SpeechEngineSection(props: {
         }
         onSelect={(id) => {
           const modelUnloadTimeout = id as SpeechModelUnloadTimeout;
-          setPicked({ over: status, modelUnloadTimeout });
-          voice.setUnloadTimeout(modelUnloadTimeout);
+          void pick({ modelUnloadTimeout }, () => voice.setUnloadTimeout(modelUnloadTimeout));
         }}
       />
       {tracked ? (
@@ -452,9 +453,12 @@ export function SpeechEngineSection(props: {
                 ? gt`No speech model is loaded.`
                 : gt`The model reloads the next time you transcribe.`
           }
-          loading={voice.busy}
+          loading={unloading}
           disabled={disabled || loadState !== "loaded"}
-          onPress={voice.unload}
+          onPress={() => {
+            setUnloading(true);
+            void voice.unload().finally(() => setUnloading(false));
+          }}
         />
       ) : null}
     </SettingsSection>

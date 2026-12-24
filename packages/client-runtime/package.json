@@ -23,6 +23,7 @@
     "./zip/tree": "./src/zip/zipTree.ts",
     "./project-entry-path": "./src/projectEntryPath.ts",
     "./workspace-basename-lookup": "./src/workspaceBasenameLookup.ts",
+    "./picked-values": "./src/pickedValues.ts",
     "./relative-time": "./src/relativeTime.ts",
     "./voice-destination-menu": "./src/voiceDestinationMenu.ts",
     "./weekday-label": "./src/weekdayLabel.ts",

@@ -1,4 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { type M, msg } from "gt-i18n";
 
 /** The menu id of this phone itself. */
@@ -7,6 +8,7 @@ export const THIS_DEVICE = "";
 export interface VoiceDestinationEnvironment {
   readonly environmentId: EnvironmentId;
   readonly label: string;
+  readonly machine: EnvironmentMachineKind;
   readonly connected: boolean;
   /** What it can transcribe with for this client. */
   readonly local: boolean;
@@ -16,6 +18,8 @@ export interface VoiceDestinationEnvironment {
 export interface VoiceDestinationItem {
   readonly id: EnvironmentId | typeof THIS_DEVICE;
   readonly title: string;
+  /** Null for this phone. */
+  readonly machine: EnvironmentMachineKind | null;
   readonly subtitle: string;
   readonly selected: boolean;
   readonly disabled: boolean;
@@ -47,6 +51,7 @@ export function voiceDestinationMenu(
       {
         id: THIS_DEVICE,
         title: thisDevice,
+        machine: null,
         subtitle:
           deviceProblem ??
           (deviceChecking ? resolve(msg("Checking…")) : resolve(msg("Audio stays on this device"))),
@@ -54,13 +59,14 @@ export function voiceDestinationMenu(
         disabled: deviceProblem !== null || deviceChecking,
       },
       ...environments.flatMap((environment) => {
-        const { environmentId, label, connected, local, cloud } = environment;
+        const { environmentId, label, machine, connected, local, cloud } = environment;
         // One that is offline can't be picked, so it only shows while it is the choice.
         if (!connected && environmentId !== selected) return [];
         return [
           {
             id: environmentId,
             title: label,
+            machine,
             subtitle: !connected
               ? resolve(msg("Not connected"))
               : local
