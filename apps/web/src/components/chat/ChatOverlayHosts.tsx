@@ -5,9 +5,7 @@ import { rewindFileRestore } from "@t3tools/client-runtime/state/thread-reposito
 import { useAtomValue } from "@effect/atom-react";
 import { T, Var } from "gt-react";
 import * as Atom from "effect/reactivity/Atom";
-import { useContext } from "react";
 
-import { ComposerReadOnlyContext } from "~/composerHandleContext";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { DeviceSetup } from "../device/DeviceSetup";
@@ -226,7 +224,6 @@ export function RevertConfirmHost(props: {
   readonly worktreePath: string | null;
   readonly onConfirm: (turnCount: number, messageId: MessageId, restoreFiles: boolean) => void;
 }) {
-  const composerReadOnly = useContext(ComposerReadOnlyContext);
   const pending = useThreadOverlay(revertConfirmAtom, props.threadKey);
   const checkpoint =
     pending === null ? undefined : findRevertCheckpoint(props.projection, pending.turnCount);
@@ -249,7 +246,7 @@ export function RevertConfirmHost(props: {
           taskFolder: taskFolderQuery.data?.taskFolder,
         });
   const confirm = (restoreFiles: boolean) => {
-    if (composerReadOnly || pending === null || (restoreFiles && fileRestore === null)) return;
+    if (pending === null || (restoreFiles && fileRestore === null)) return;
     closeThreadOverlay(revertConfirmAtom);
     props.onConfirm(pending.turnCount, pending.messageId, restoreFiles);
   };
@@ -286,7 +283,7 @@ export function RevertConfirmHost(props: {
           </AlertDialogClose>
           <Button
             variant="destructive-outline"
-            disabled={composerReadOnly || fileRestore === null}
+            disabled={fileRestore === null}
             onClick={() => confirm(true)}
           >
             {fileRestore === "repositories" ? (
@@ -295,7 +292,7 @@ export function RevertConfirmHost(props: {
               <T>Revert files too</T>
             )}
           </Button>
-          <Button disabled={composerReadOnly} onClick={() => confirm(false)}>
+          <Button onClick={() => confirm(false)}>
             <T>Revert and keep changes</T>
           </Button>
         </AlertDialogFooter>

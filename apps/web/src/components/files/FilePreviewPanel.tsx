@@ -94,7 +94,6 @@ import { isHostPath } from "@t3tools/shared/path";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
-import { ComposerReadOnlyContext } from "~/composerHandleContext";
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import {
   buildFileReviewComment,
@@ -1067,13 +1066,12 @@ function EditableFileSurface({
   const diffThemeName = useDiffThemeName(resolvedTheme);
   const gt = useGT();
   const messages = useMessages();
-  const canComment = !useContext(ComposerReadOnlyContext);
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
   const removeReviewComment = useComposerDraftStore((store) => store.removeReviewComment);
   const reviewComments = useComposerDraftStore(
     (store) => store.getComposerDraft(composerDraftTarget)?.reviewComments ?? EMPTY_REVIEW_COMMENTS,
   );
-  const promptCommentIds = new Set(canComment ? reviewComments.map((comment) => comment.id) : []);
+  const promptCommentIds = new Set(reviewComments.map((comment) => comment.id));
   const [lineAnnotations, setLineAnnotations] = useState<FileCommentLineAnnotation[]>(() =>
     restoreFileCommentAnnotations(reviewComments, relativePath, contents),
   );
@@ -1155,7 +1153,7 @@ function EditableFileSurface({
     setEditedContents(nextContents);
     setProjectFileQueryData(environmentId, cwd, relativePath, nextContents, contents);
     changeFileSaveSession(saveTarget, nextContents);
-    if (!canComment || !nextLineAnnotations) return;
+    if (!nextLineAnnotations) return;
     const remapped = remapFileCommentAnnotations(nextLineAnnotations);
     // The editor hands back the array it was given until an edit moves an annotation.
     setLineAnnotations((current) => (current === nextLineAnnotations ? current : remapped));
@@ -1256,7 +1254,6 @@ function EditableFileSurface({
   };
 
   const beginComment = (range: SelectedLineRange) => {
-    if (!canComment) return;
     editorRef.current?.setSelections([]);
     editorRef.current?.blur();
     clearFileEditorNativeSelection(surfaceRef.current);
@@ -1403,8 +1400,8 @@ function EditableFileSurface({
             onEditChange={handleEditChange}
             options={{
               disableFileHeader: true,
-              enableGutterUtility: canComment && !hasOpenCommentForm,
-              enableLineSelection: canComment && !hasOpenCommentForm,
+              enableGutterUtility: !hasOpenCommentForm,
+              enableLineSelection: !hasOpenCommentForm,
               onGutterUtilityClick: setSelectedRange,
               onLineSelectionChange: setSelectedRange,
               onLineSelectionEnd: handleLineSelectionEnd,
@@ -1418,7 +1415,6 @@ function EditableFileSurface({
             selectedLines={selectedRange}
             lineAnnotations={lineAnnotations}
             renderAnnotation={(annotation) => {
-              if (!canComment) return null;
               // Sent comments stay annotated so a failed send can restore them at remapped lines.
               const entries = promptFileCommentEntries(
                 annotation.metadata.entries,
@@ -1466,7 +1462,7 @@ function EditableFileSurface({
         </Virtualizer>
         <FileSelectionToolbar
           container={scrollContainer}
-          disabled={!canComment || hasOpenCommentForm}
+          disabled={hasOpenCommentForm}
           resetKey={`${externalFile.cacheKey}:${selectionDismissRevision}`}
           watchKeyboard
           toolbarElementRef={toolbarElementRef}
@@ -1597,15 +1593,13 @@ function FilePreviewPanelContent({
   const relativePath =
     attachment === undefined ? resolveFilePreviewPath(requestedPath, cwd) : requestedPath;
   const draft = typeof composerDraftTarget === "string";
-  const canComment = !useContext(ComposerReadOnlyContext);
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
-  const quoteReadOnlySelection = (selection: ReadOnlySourceQuoteSelection) => {
-    if (!canComment || !relativePath) return;
+  const quoteReadOnlySelection = (filePath: string, selection: ReadOnlySourceQuoteSelection) => {
     addReviewComment(
       composerDraftTarget,
       buildFileReviewComment({
         id: nextFileCommentId(),
-        filePath: relativePath,
+        filePath,
         startLine: selection.startLine,
         endLine: selection.endLine,
         text: "",
@@ -2304,7 +2298,7 @@ function FilePreviewPanelContent({
               revealLine={revealLine}
               revealRequestId={revealRequestId}
               wordWrap={wordWrap}
-              {...(canComment ? { onQuoteSelection: quoteReadOnlySelection } : {})}
+              onQuoteSelection={(selection) => quoteReadOnlySelection(relativePath, selection)}
             />
           ) : relativePath &&
             absolutePath &&
@@ -2399,7 +2393,7 @@ function FilePreviewPanelContent({
                 text={file.data.contents}
                 onPostRender={fileLineReveal("codeView")}
                 wordWrap={wordWrap}
-                {...(canComment ? { onQuoteSelection: quoteReadOnlySelection } : {})}
+                onQuoteSelection={(selection) => quoteReadOnlySelection(relativePath, selection)}
               />
             ) : (
               <DiffWorkerPoolProvider>

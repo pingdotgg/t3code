@@ -18,7 +18,6 @@ interface WorkspaceFileDragEvent {
 }
 
 interface WorkspaceFileDropHost {
-  readonly disabled?: boolean;
   setDragActive(active: boolean): void;
   addFiles(files: File[]): void;
   addFolders(folders: File[]): void;
@@ -69,13 +68,13 @@ export function makeWorkspaceFileDropHandlers(host: WorkspaceFileDropHost) {
       if (!isFileDrag(event)) return;
       event.preventDefault();
       if (movedWithinDropTarget(event)) return;
-      host.setDragActive(!host.disabled);
+      host.setDragActive(true);
     },
     onDragOver(event: WorkspaceFileDragEvent) {
       if (!isFileDrag(event)) return;
       event.preventDefault();
-      event.dataTransfer.dropEffect = host.disabled ? "none" : "copy";
-      host.setDragActive(!host.disabled);
+      event.dataTransfer.dropEffect = "copy";
+      host.setDragActive(true);
     },
     onDragLeave(event: WorkspaceFileDragEvent) {
       if (!isFileDrag(event)) return;
@@ -87,7 +86,6 @@ export function makeWorkspaceFileDropHandlers(host: WorkspaceFileDropHost) {
       if (!isFileDrag(event)) return;
       event.preventDefault();
       host.setDragActive(false);
-      if (host.disabled) return;
       const { files, folders, unreadyImages } = splitTransferredFiles(event.dataTransfer);
       if (files.length > 0) host.addFiles(files);
       if (folders.length > 0) host.addFolders(folders);
